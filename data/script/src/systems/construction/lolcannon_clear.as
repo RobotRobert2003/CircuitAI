@@ -124,7 +124,8 @@ namespace LolCannonClear {
     {
         if (UnitHelpers::IsAnyFusionReactor(n)) return "fusion";
         if (CriticalNames.find(n) >= 0) return "critical";
-        if (UnitHelpers::IsEnergyStorage(n)) return "energy storage";
+        // owner 2026-12-16: T1 energy storage is on T3 unstick's list (ClearT3UnstickKinds); advanced stays
+        if (UnitHelpers::IsEnergyStorage(n) && !(Global::LolCannon::ClearT3UnstickKinds && T3Unstick::IsT1EnergyStorage(n))) return "energy storage";
         if (IsFactory(n)) return "factory";
         return "";
     }
@@ -134,7 +135,9 @@ namespace LolCannonClear {
     {
         if (Critical(n).length() > 0) return false;
         return Global::Team::AllyClearPorc.find(n) >= 0 || Global::Team::AllyClearEco.find(n) >= 0
-            || Global::LolCannon::ClearExtraKinds.find(n) >= 0;
+            || Global::LolCannon::ClearExtraKinds.find(n) >= 0
+            // owner 2026-12-16: "does not count the list of t3-unstick-reclaimable buildings as blocking construction"
+            || (Global::LolCannon::ClearT3UnstickKinds && T3Unstick::Clearable(n, 1));
     }
     // ... and, on a site well behind the front line (ClearDeepMargin past the line), the commander group's
     // construction turrets and T2 pop-up porc and heavy pop-up artillery (owner, 2026-11-18): Global::LolCannon::
@@ -186,7 +189,7 @@ namespace LolCannonClear {
         const string n = u.circuitDef.GetName();
         const string crit = Critical(n);
         if (crit.length() > 0) { why = crit; return 0; }
-        if (aiBuilderMgr.IsReclaimProtected(u.circuitDef)) { why = "protected"; return 0; }
+        if (T3Unstick::StaysProtected(u)) { why = "protected"; return 0; }   // TECH's T1 energy storage: lifted as T3 unstick does
         if (Kind(n)) return 1;
         if (DeepKind(n)) return 2;
         why = "not on the list";
@@ -459,9 +462,11 @@ namespace LolCannonClear {
             const int bid = b.id;
             const string name = b.circuitDef.GetName();
             // owner, 2026-11-18 (as T3Unstick): past TECH's bank gate, never an energy storage (Kind keeps those)
-            if (!Allowed(name) || aiBuilderMgr.IsReclaimProtected(b.circuitDef)) { list += " " + name + "(kept)"; continue; }
+            if (!Allowed(name) || T3Unstick::StaysProtected(b)) { list += " " + name + "(kept)"; continue; }
             Attribute(b);   // the [RECLAIM] audit line
-            IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, b, timeout));
+            // owner 2026-12-16: T3-unstick style (T3Unstick::EnqueueReclaim: TECH's T1 energy storage protection
+            // lifted for this order only, the reclaim sanctioned for TECH's audit)
+            IUnitTask@ t = T3Unstick::EnqueueReclaim(b, timeout, true);
             if (t is null || t.IsDead()) { list += " " + name + "(no task)"; continue; }
             @b = ai.GetTeamUnit(bid);   // Enqueue may dispatch callbacks: read the blocker again by id
             if (!ai.IsOwnedUnit(b)) { aiBuilderMgr.AbortTask(t); continue; }
@@ -632,7 +637,8 @@ namespace LolCannonClear {
         if (!gift && !Allowed(best.circuitDef.GetName())) return null;
         if (gift && !KeyKind(allyKey, best.circuitDef.GetName())) return null;
         Attribute(best);
-        IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, best, Global::LolCannon::ClearRoundSeconds * SECOND));
+        IUnitTask@ t = gift ? aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, best, Global::LolCannon::ClearRoundSeconds * SECOND))
+            : T3Unstick::EnqueueReclaim(best, Global::LolCannon::ClearRoundSeconds * SECOND, true);
         if (t is null || t.IsDead()) return null;
         @best = ai.GetTeamUnit(bid);
         if (!ai.IsOwnedUnit(best)) { aiBuilderMgr.AbortTask(t); return null; }
