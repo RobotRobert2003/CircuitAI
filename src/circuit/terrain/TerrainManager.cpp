@@ -1535,6 +1535,113 @@ bool CTerrainManager::CanReserveBuilding(CCircuitDef* cdef, const AIFloat3& posi
 			&& IsEngineBuildable(cdef, pos, facing);  // D-116: last, the one engine call
 }
 
+// Lolcannon site clearing (owner 2026-11-24, lolcannon_clear.as): 17 live rounds reclaimed their
+// blockers and none reserved its site, because the footprint was held by ground reclaim cannot free.
+// This answers, before a round, what would still refuse the footprint once the round's own
+// structures (ownIds) and the allied structures on it are gone. Their blocker marks are lifted for
+// the test and put back (counted marks, exact); nothing else changes. Reasons, in CanReserveBuilding's
+// order: factory corridor / exit lane, an allied plan (zone, slot, exit, task; a structure only when
+// !allyStructuresGo), one of our layout zones, a metal/geo spot, one of our reservations (named, and
+// whether it is the slot of a structure the round reclaims: MarkSlotRecycled frees that one), a
+// structure we keep. The engine's ground test is not run: the structures still stand.
+// O(footprint cells + allied entries + ownIds marks); planning time only, never per frame.
+std::string CTerrainManager::ClearedReserveBlock(CCircuitDef* cdef, const AIFloat3& position, int facing,
+	const std::vector<int>& ownIds, bool allyStructuresGo, std::string& allyDefs)
+{
+	allyDefs.clear();
+	if ((cdef == nullptr) || (cdef->GetDef() == nullptr)) return "no def";
+	if ((facing < 0) || (facing > 3)) facing = UNIT_FACING_SOUTH;
+	AIFloat3 pos = position;
+	CorrectPosition(pos);
+	pos = Pos2BuildPos(cdef, pos, facing);
+	int2 c1, c2;
+	if (!ReservationCells(cdef, pos, facing, c1, c2)) return "off map";
+	if (FactoryCorridorBlocked(c1, c2)) return "a factory corridor";
+	if (layout_rank::OverlapsAny(layout_rank::CellRect{c1.x, c1.y, c2.x, c2.y}, FactoryExitLanes())) return "a factory exit lane";
+	const int frame = circuit->GetLastFrame();
+	std::string why;
+	if (circuit->GetAllyTeam() != nullptr) {
+		const allied_layout::Rect rect{c1.x, c1.y, c2.x, c2.y};
+		circuit->GetAllyTeam()->GetLayoutReservations().ForEachBlockingOther(circuit->GetTeamId(), rect,
+			[&](int owner, int kind, int id, const allied_layout::Rect&) {
+				if (kind == allied_layout::Reservations::STRUCTURE) {
+					CAllyUnit* u = circuit->GetFriendlyUnit(id);
+					const bool standing = (u != nullptr) && (u->GetCircuitDef() != nullptr) && (u->GetUnit()->GetTeam() == owner);
+					if (standing) {
+						if (!allyDefs.empty()) allyDefs += ",";
+						allyDefs += u->GetCircuitDef()->GetDef()->GetName() + std::string(":") + std::to_string(id);
+						if (allyStructuresGo) return;
+						if (why.empty()) why = "team " + std::to_string(owner) + "'s " + u->GetCircuitDef()->GetDef()->GetName();
+						return;
+					}
+					// a record whose structure left that team (given away) or is gone: stale ground
+					if (why.empty()) why = "team " + std::to_string(owner) + "'s record of structure " + std::to_string(id)
+						+ ((u == nullptr) ? " (gone)" : " (now team " + std::to_string(u->GetUnit()->GetTeam()) + "'s)");
+					return;
+				}
+				if (why.empty()) {
+					static const char* names[] = {"slot", "zone", "exit corridor", "build task", "structure", "slot", "zone"};
+					why = "team " + std::to_string(owner) + "'s planned " + names[std::clamp(kind, 0, 6)] + " " + std::to_string(id);
+				}
+			});
+	}
+	if (!why.empty()) return why;
+	if (localReservations.OverlapsZone({c1.x, c1.y, c2.x, c2.y})) {
+		int zone = 0;
+		for (int z = c1.y; z < c2.y && zone == 0; ++z) for (int x = c1.x; x < c2.x && zone == 0; ++x) zone = ZoneAt(x, z);
+		std::string name;
+		for (const auto& kv : layoutZones) if (kv.second == zone) { name = " (" + kv.first + ")"; break; }
+		return "our layout zone " + std::to_string(zone) + name;
+	}
+	// lift the round's own structures (and, allyStructuresGo, the allied ones we mark) for the test
+	std::vector<SStructure> lifted;
+	if (allyStructuresGo) {
+		if (circuit->IsAllyAware()) MarkAllyBuildings();
+		for (const SStructure& s : markedAllies) {
+			int2 a, b;
+			if (!ReservationCells(s.cdef, s.pos, s.facing, a, b) || a.x >= c2.x + 8 || c1.x >= b.x + 8 || a.y >= c2.y + 8 || c1.y >= b.y + 8) continue;
+			MarkBlocker(s, false);
+			lifted.push_back(s);
+		}
+	}
+	for (int id : ownIds) {
+		CCircuitUnit* u = circuit->GetTeamUnit(id);
+		if ((u == nullptr) || (u->GetCircuitDef() == nullptr) || u->GetCircuitDef()->IsMobile()) continue;
+		const int f = u->GetUnit()->GetBuildingFacing();
+		SStructure s = {-1, u->GetCircuitDef(), u->GetPos(frame) + u->GetCircuitDef()->GetMidPosOffset(f), f};
+		MarkBlocker(s, false);
+		lifted.push_back(s);
+	}
+	const SBlockingMap::SM all = static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
+	for (int z = c1.y; z < c2.y && why.empty(); ++z) {
+		for (int x = c1.x; x < c2.x && why.empty(); ++x) {
+			if (!blockingMap.IsInBounds(x, z)) { why = "the map edge"; break; }
+			if (blockingMap.IsResourceSite(x, z)) { why = "a metal/geo spot"; break; }
+			if (!blockingMap.IsBlocked(x, z, all)) continue;
+			if (!blockingMap.IsReserved(x, z)) {
+				why = "a structure we keep (cell " + std::to_string(x * SQUARE_SIZE * 2) + ", " + std::to_string(z * SQUARE_SIZE * 2) + ")";
+				break;
+			}
+			// one of our reservations: which, and is it a round blocker's own slot
+			why = "our reservation";
+			for (const auto& kv : reservations) {
+				const SReservation& r = kv.second;
+				int2 r1, r2;
+				if (!ReservationCells(r.def, r.pos, r.facing, r1, r2) || x < r1.x || x >= r2.x || z < r1.y || z >= r2.y) continue;
+				// a round blocker's own slot: the round's reclaim marks it recycled (MarkSlotRecycled), so
+				// it is erased, not restored, when its structure goes
+				if ((r.unitId != 0) && (std::find(ownIds.begin(), ownIds.end(), r.unitId) != ownIds.end())) { why.clear(); break; }
+				why = std::string("our reservation ") + r.def->GetDef()->GetName() + " " + std::to_string(r.id)
+					+ (r.unitId != 0 ? " (a standing structure's slot)" : (layoutInts.count("native.lost." + std::to_string(r.id)) > 0
+						? " (a lost structure's slot, kept to be rebuilt)" : ""));
+				break;
+			}
+		}
+	}
+	for (const SStructure& s : lifted) MarkBlocker(s, true);
+	return why;
+}
+
 bool CTerrainManager::IsEngineBuildable(CCircuitDef* cdef, const AIFloat3& buildPos, int facing) const
 {
 	// The engine's own build test: false for ground it will not build on (slope

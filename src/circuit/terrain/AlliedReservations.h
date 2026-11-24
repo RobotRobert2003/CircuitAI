@@ -251,6 +251,16 @@ public:
                 visit(entry.second);
         }
     }
+    // Lolcannon clearing (owner 2026-11-24): every other owner's entry over a window that the
+    // asker's own queries see (its tier), with its key. O(entries); planning time only.
+    template <class Visit> void ForEachBlockingOther(int asker, const Rect& window, Visit&& visit) const {
+        for (const auto& entry : entries) {
+            const int owner = std::get<0>(entry.first), kind = std::get<1>(entry.first);
+            if (owner == asker || !entry.second.Overlaps(window)) continue;
+            if (Priority(asker) > LastTier(owner, kind)) continue;
+            visit(owner, kind, std::get<2>(entry.first), entry.second);
+        }
+    }
 private:
     int nextTaskId = 0;
     uint64_t revision = 0;

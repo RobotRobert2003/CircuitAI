@@ -775,6 +775,17 @@ int CBuilderManager::UnitCaptured(CCircuitUnit* unit, int oldTeamId, int newTeam
 	}
 	EraseUnfinishedUnit(unit);
 	braceUnits.erase(unit->GetId());
+	// Owner 2026-11-24 (lolcannon site clearing): a structure we hand to an ally (AllyClear, GeoRelease)
+	// is not lost to us: its layout slot is freed, not restored as a lost slot to rebuild (which shared
+	// it again as a planned slot over the very ground the ally clears), and its allied structure record
+	// goes (UnitDestroyed's ForgetBuildStructure never ran for a given unit: the stale record kept the
+	// ground blocked for every teammate after the new owner reclaimed it). IModule::UnitCaptured then
+	// runs UnitDestroyed, whose DelBlocker erases the recycled slot.
+	if (!unit->GetCircuitDef()->IsMobile() && (circuit->GetTeamId() == oldTeamId)) {
+		CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+		terrainMgr->MarkSlotRecycled(unit->GetCircuitDef(), unit->GetPos(circuit->GetLastFrame()));
+		terrainMgr->ForgetBuildStructure(unit->GetId());
+	}
 	return IModule::UnitCaptured(unit, oldTeamId, newTeamId);
 }
 

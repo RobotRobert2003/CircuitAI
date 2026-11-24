@@ -1431,6 +1431,63 @@ namespace LolCannon {
         hz = ((f & 1) == 0) ? halfAlong : halfAcross;
     }
 
+    // Owner 2026-11-24: 17 live clearing rounds reclaimed their blockers and none reserved its site: the
+    // candidates kept for clearing were refused for reserved ground too (our layout zones and slots, the
+    // allies' plans, factory lanes), and reclaim frees none of that. Before a round, the site must pass:
+    // the cannon (one of TrySite's slides) and MinTurrets turrets of either hand reserve once `own` (our
+    // blockers) and, allyGo, the allied structures on them are gone (native ClearedReserveBlock, which
+    // lifts their marks for the test only). "" passes, else why ("cannon: ..." / "turrets 9/16: ...").
+    // allyNames collects each allied structure over them ("name:id"). Also names what still holds a
+    // cleared site that is refused (own empty, allyGo false), so a fresh reservation over the reclaimed
+    // ground shows by name. O(5 slides x (1 + 2 x turret slots)) native tests; only when no free site.
+    string ReservedAfterClear(CCircuitDef@ gun, CCircuitDef@ nano, CCircuitDef@ st, const AIFloat3 &in p, int f,
+        const array<int> &in own, bool allyGo, array<string> &inout allyNames)
+    {
+        const AIFloat3 side = Layout::Side(f), fwd = Layout::Fwd(f);
+        const float w = LolCannonMath::Pitch(Layout::Across(gun, f));
+        const array<float> slide = { 0.0f, 0.5f, -0.5f, 1.0f, -1.0f };
+        string first = "";
+        string turretWhy = "";
+        int best = -1;
+        string ad;
+        for (uint k = 0; k < slide.length(); ++k) {
+            const AIFloat3 q = At(p, side, slide[k] * w, fwd, 0.0f);
+            const string why = aiTerrainMgr.ClearedReserveBlock(gun, q, f, own, allyGo, ad);
+            AddAllyNames(ad, allyNames);
+            if (why.length() > 0) { if (first.length() == 0) first = why; continue; }
+            const AIFloat3 gp = aiTerrainMgr.CanonicalBuildPosition(gun, q, f);
+            for (int h = 0; h < 2; ++h) {
+                array<AIFloat3> tc, sc;
+                AIFloat3 bc, stc;
+                Slots(gun, nano, st, gp, f, (h == 0) ? 1.0f : -1.0f, tc, sc, bc, stc);
+                int nFree = 0;
+                string firstT = "";
+                for (uint j = 0; j < tc.length(); ++j) {
+                    const string tw = aiTerrainMgr.ClearedReserveBlock(nano, tc[j], f, own, allyGo, ad);
+                    AddAllyNames(ad, allyNames);
+                    if (tw.length() == 0) ++nFree;
+                    else if (firstT.length() == 0) firstT = tw;
+                }
+                if (nFree >= Global::LolCannon::MinTurrets) return "";
+                if (nFree > best) { best = nFree; turretWhy = firstT; }
+            }
+        }
+        if (best >= 0) return "turrets " + best + "/" + Global::LolCannon::MinTurrets + ": " + turretWhy;
+        return "cannon: " + (first.length() > 0 ? first : "no footprint");
+    }
+    void AddAllyNames(const string &in list, array<string> &inout names)
+    {
+        if (list.length() == 0) return;
+        array<string>@ parts = list.split(",");
+        for (uint i = 0; i < parts.length(); ++i) if (parts[i].length() > 0 && names.find(parts[i]) < 0) names.insertLast(parts[i]);
+    }
+    string JoinNames(const array<string> &in names)
+    {
+        string r = "";
+        for (uint i = 0; i < names.length(); ++i) r += (i > 0 ? " " : "") + names[i];
+        return r;
+    }
+
     // From Plan, no free site: the nearest kept candidate that stands behind the front, on flat ground off
     // metal/geo spots, with only clearable structures of ours (or, once a cannon, none of ours: the allied
     // SMRTBARbs are asked) starts a clearing round. O(our units) once + O(cells) per candidate.
@@ -1442,7 +1499,8 @@ namespace LolCannon {
         LolCannonClear::Index();
         LolCannonClear::pFirstKept = "";
         LolCannonClear::pKeptShown = 0;
-        int front = 0, kept = 0, many = 0, ground = 0, allyOnly = 0;
+        int front = 0, kept = 0, many = 0, ground = 0, allyOnly = 0, reserved = 0;
+        string firstReserved = "";
         bool allies = false;   // an allied SMRTBARb that could answer an "lc." request
         array<Team::Roster::Entry@>@ roster = Team::Roster::All();
         for (uint i = 0; i < roster.length() && !allies; ++i) allies = roster[i] !is null && roster[i].teamId != ai.teamId;
@@ -1460,12 +1518,35 @@ namespace LolCannon {
             if (n == -2) { ++front; continue; }
             if (n == -1) { ++kept; continue; }
             if (n == -3) { ++many; continue; }
-            if (n == 0) {
-                // nothing of ours there: an allied SMRTBARb's building, or a reservation, or the ground. Ask the
-                // allies once per cannon, and only where no ally layout reservation sits (reclaim cannot clear one)
-                if (!allies || allyOnlyAsked || (IsFront() && !aiTerrainMgr.IsAlliedSpaceFree(gun, p, f))) { ++allyOnly; continue; }
-                allyOnlyAsked = true;
+            // owner 2026-11-24: reserved ground reclaim cannot free refuses the site here, before any round
+            array<int> own;
+            for (uint j = 0; j < hit.length(); ++j) {
+                CCircuitUnit@ b = LolCannonClear::sUnit[hit[j]];
+                if (ai.IsOwnedUnit(b)) own.insertLast(b.id);
             }
+            array<string> allyNames;
+            const string held = ReservedAfterClear(gun, nano, st, p, f, own, true, allyNames);
+            if (held.length() > 0) {
+                if (reserved++ == 0) firstReserved = LolCannonClear::At(p) + " " + held;
+                continue;
+            }
+            // an allied structure the allies never hand over (not on the "lc." list) keeps the site
+            string allyKeep = "";
+            for (uint a = 0; a < allyNames.length() && allyKeep.length() == 0; ++a) {
+                array<string>@ nm = allyNames[a].split(":");
+                if (!LolCannonClear::KeyKind("lc.", nm[0])) allyKeep = allyNames[a];
+            }
+            if (allyKeep.length() > 0) {
+                if (LolCannonClear::pKeptShown < 4) {
+                    LolCannonClear::pFirstKept += (LolCannonClear::pKeptShown > 0 ? "; " : "") + "allied " + allyKeep + " not on the list";
+                    ++LolCannonClear::pKeptShown;
+                }
+                ++kept;
+                continue;
+            }
+            // nothing of ours there: allied structures only (asked for), or nothing at all (refused for the
+            // engine's ground, which no round fixes)
+            if (n == 0 && (!allies || allyNames.length() == 0)) { ++allyOnly; continue; }
             ++LolCannonClear::nPicks;
             string how;
             const string pick = "candidate " + (i + 1) + " of " + cand.length() + ", " + int(sqrt(candD[i])) + " from home, "
@@ -1473,14 +1554,17 @@ namespace LolCannon {
                 + int(starts[candS[i]].z) + "), " + LolCannonClear::CannonsStanding() + " lolcannon(s) on our team"
                 + (i > 0 ? "; nearer: " + front + " in front, " + kept + " with a kept structure"
                 + (LolCannonClear::pFirstKept.length() > 0 ? " (" + LolCannonClear::pFirstKept + ")" : "") + ", " + many + " too many, "
-                + ground + " ground, " + allyOnly + " none of ours" : "");
+                + ground + " ground, " + allyOnly + " none of ours, " + reserved + " on reserved ground"
+                + (firstReserved.length() > 0 ? " (first " + firstReserved + ")" : "") : "")
+                + "; reserves once cleared (" + own.length() + " of ours" + (allyNames.length() > 0 ? ", allied " + JoinNames(allyNames) : "") + ")";
             if (LolCannonClear::Start(p, f, candS[i], starts[candS[i]], p, hx, hz, hit, pick, gun)) return true;
         }
         LolCannonClear::Log("no clearable site among " + cand.length() + " blocked candidates" + (maxSqD < 1.0e29f ? " within "
             + int(sqrt(maxSqD)) + " of home (a free one further out)" : "") + ": " + front + " in front of the front line, "
             + kept + " with a structure we keep" + (LolCannonClear::pFirstKept.length() > 0 ? " (first: " + LolCannonClear::pFirstKept + ")" : "")
             + ", " + many + " with too many or too dear blockers, " + ground + " on steep ground or a metal/geo spot, "
-            + allyOnly + " with nothing of ours on them");
+            + allyOnly + " with nothing of ours on them, " + reserved + " on reserved ground reclaim cannot free"
+            + (firstReserved.length() > 0 ? " (first " + firstReserved + ")" : ""));
         return false;
     }
 
@@ -1506,8 +1590,14 @@ namespace LolCannon {
         }
         if (!layoutOn) aiTerrainMgr.SetLayoutEnabled(false);
         if (!found) {
+            // owner 2026-11-24: name what holds it now (a reservation laid over the reclaimed ground shows here)
+            array<int> none;
+            array<string> allyNow;
+            const string holds = ReservedAfterClear(gun, nano, st, p, f, none, false, allyNow);
             LolCannonClear::Log("cleared site " + LolCannonClear::At(p) + " facing " + f + " refused: cannon refused " + refusedGun
-                + ", turrets short " + shortTurrets + " (best " + bestTurrets + "/" + Global::LolCannon::MinTurrets + ")");
+                + ", turrets short " + shortTurrets + " (best " + bestTurrets + "/" + Global::LolCannon::MinTurrets + "); held by "
+                + (holds.length() > 0 ? holds : "nothing the layout knows (the engine's ground test)")
+                + (allyNow.length() > 0 ? "; allied structures still on it: " + JoinNames(allyNow) : ""));
             return false;
         }
         siteTarget = LolCannonClear::target;

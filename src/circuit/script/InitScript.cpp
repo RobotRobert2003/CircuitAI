@@ -440,6 +440,18 @@ static bool CTerrainManager_CanUpgradeTerrain(CTerrainManager* mgr, CCircuitDef*
 	    && mgr->CanBeBuiltAtSafe(def,pos);
 }
 
+// Lolcannon site clearing (owner 2026-11-24): see CTerrainManager::ClearedReserveBlock
+static std::string CTerrainManager_ClearedReserveBlock(CTerrainManager* terrainMgr, const CCircuitDef* cdef, const AIFloat3& pos,
+	int facing, const CScriptArray* own, bool allyStructuresGo, std::string& allyDefs)
+{
+	std::vector<int> ids;
+	if (own != nullptr) {
+		ids.reserve(own->GetSize());
+		for (asUINT i = 0; i < own->GetSize(); ++i) ids.push_back(*static_cast<const int*>(own->At(i)));
+	}
+	return terrainMgr->ClearedReserveBlock(const_cast<CCircuitDef*>(cdef), pos, facing, ids, allyStructuresGo, allyDefs);
+}
+
 static float CTerrainManager_BuildableFraction(CTerrainManager* terrainMgr, const CCircuitDef* cdef, const AIFloat3& centre, float halfAcross, float halfAlong, int facing)
 {
 	return terrainMgr->BuildableFraction(const_cast<CCircuitDef*>(cdef), centre, halfAcross, halfAlong, facing);
@@ -1568,6 +1580,7 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CTerrainManager", "bool CanReserveNanoBlockAt(const CCircuitDef@ nanoDef, const CCircuitDef@ facDef, const AIFloat3& in facPos, int facing, int cols, int rows, int gap)", asFUNCTION(CTerrainManager_CanReserveNanoBlockAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveNanoBlock(CCircuitUnit@ factory, const CCircuitDef@ nanoDef, int cols, int rows, int gap)", asFUNCTION(CTerrainManager_ReserveNanoBlock), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "bool CanReserveBuilding(const CCircuitDef@, const AIFloat3& in, int facing)", asFUNCTION(CTerrainManager_CanReserveBuilding), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CTerrainManager", "string ClearedReserveBlock(const CCircuitDef@, const AIFloat3& in, int facing, const array<int>@, bool, string &out)", asFUNCTION(CTerrainManager_ClearedReserveBlock), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "AIFloat3 CanonicalBuildPosition(const CCircuitDef@, const AIFloat3& in, int facing) const", asMETHOD(CTerrainManager, CanonicalBuildPosition), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "float BuildableFraction(const CCircuitDef@, const AIFloat3& in centre, float halfAcross, float halfAlong, int facing)", asFUNCTION(CTerrainManager_BuildableFraction), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void ReleaseReservation(int)", asMETHOD(CTerrainManager, ReleaseReservation), asCALL_THISCALL); ASSERT(r >= 0);

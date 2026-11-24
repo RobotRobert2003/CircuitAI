@@ -258,6 +258,7 @@ namespace LolCannonClear {
     array<AIFloat3> blockerAt;
     array<float> blockerHalf;
     array<string> blockerName;
+    array<int> clearedNoted;         // blockers already handed to T3Unstick::AddCleared this round
     dictionary blockerUnit;          // id -> CCircuitUnit@ (identity of the round's blocker)
     dictionary reclaimTask;          // id -> IUnitTask@
     array<AIFloat3> failed;          // sites still blocked after a round (for this cannon)
@@ -490,7 +491,7 @@ namespace LolCannonClear {
             IUnitTask@ t = null;
             if (abort && reclaimTask.get("" + blockers[i], @t) && t !is null && !t.IsDead()) aiBuilderMgr.AbortTask(t);
         }
-        blockers.resize(0); blockerAt.resize(0); blockerHalf.resize(0); blockerName.resize(0);
+        blockers.resize(0); blockerAt.resize(0); blockerHalf.resize(0); blockerName.resize(0); clearedNoted.resize(0);
         blockerUnit.deleteAll();
         reclaimTask.deleteAll();
     }
@@ -519,6 +520,14 @@ namespace LolCannonClear {
     {
         if (!active) return;
         TryReserveEarly();
+        crewSize = crew;
+        // owner 2026-11-24: a blocker gone leaves TECH's plans at once, not at the round's end, so no
+        // weapon cluster or eco slot is laid over the reclaimed ground while the rest are still reclaimed
+        for (uint i = 0; i < blockers.length(); ++i) {
+            if (Live(blockers[i]) !is null || clearedNoted.find(blockers[i]) >= 0) continue;
+            clearedNoted.insertLast(blockers[i]);
+            T3Unstick::AddCleared(blockerAt[i], blockerHalf[i], "lolcannon site blocker " + blockerName[i] + " " + blockers[i]);
+        }
         if (ai.frame - lastPull >= 10 * SECOND) {
             lastPull = ai.frame;
             for (uint i = 0; i < blockers.length(); ++i)
@@ -533,9 +542,14 @@ namespace LolCannonClear {
             IUnitTask@ t = null;
             if (reclaimTask.get("" + blockers[i], @t) && t !is null && !t.IsDead()) workers += int(t.GetUnits().length());
         }
+        Team::AllyClear::ReceivedUnits(allyKey, gifts);
+        for (uint i = 0; i < gifts.length(); ++i) {
+            IUnitTask@ t = null;
+            if (reclaimTask.get("" + gifts[i].id, @t) && t !is null && !t.IsDead()) workers += int(t.GetUnits().length());
+        }
         Log("round at " + At(site) + ": " + left + " of " + blockers.length() + " blockers left, " + workers + " unit(s) reclaiming, crew "
             + crew + ", " + ((ai.frame - roundStart) / SECOND) + "/" + Global::LolCannon::ClearRoundSeconds + " s"
-            + (Team::AllyClear::Busy(allyKey) ? ", allied gifts pending" : ""));
+            + (gifts.length() > 0 ? ", " + gifts.length() + " allied gift(s) still standing" : (Team::AllyClear::Busy(allyKey) ? ", allied answer pending" : "")));
     }
 
     // The round is over (Busy false, or LolCannon gives it up): open reclaims aborted, gone blockers
@@ -548,7 +562,8 @@ namespace LolCannonClear {
             CCircuitUnit@ b = Live(blockers[i]);
             if (b !is null) { left += " " + blockerName[i] + " " + blockers[i]; continue; }
             ++gone;
-            T3Unstick::AddCleared(blockerAt[i], blockerHalf[i], "lolcannon site blocker " + blockerName[i] + " " + blockers[i]);
+            if (clearedNoted.find(blockers[i]) < 0)
+                T3Unstick::AddCleared(blockerAt[i], blockerHalf[i], "lolcannon site blocker " + blockerName[i] + " " + blockers[i]);
         }
         nReclaimed += gone;
         Log("round at " + At(site) + " ended (" + why + ") after " + ((ai.frame - roundStart) / SECOND) + " s: " + gone + " of "
@@ -568,18 +583,27 @@ namespace LolCannonClear {
         Log("site " + At(site) + " still not reservable after clearing; dropped (" + nBlocked + " so far)");
     }
 
-    // A lolcannon crew member in CLEAR: the nearest live blocker with fewer than ClearCrewPerBlocker on its
-    // reclaim (re-enqueued when its task died), else a building an ally gave us. Null: nothing to do.
+    // A lolcannon crew member in CLEAR (owner 2026-11-24: the whole crew clears, as fast as it builds): the
+    // nearest live target with room on its reclaim, our blockers and the buildings the allies gave us alike.
+    // Room = the crew spread evenly over the live targets (crewSize / targets, at least ClearCrewPerBlocker),
+    // so 50 air constructors on 3 blockers put ~17 on each instead of 3 and leaving 41 waiting.
+    // Null: nothing to do. O(blockers + gifts) per ask.
+    int crewSize = 0;                // LolCannon's crew this round (Tick)
+    array<CCircuitUnit@> gifts;      // reused buffer
     IUnitTask@ CrewTask(CCircuitUnit@ u)
     {
         if (!active || !ai.IsOwnedUnit(u)) return null;
-        const int cap = AiMax(1, Global::LolCannon::ClearCrewPerBlocker);
+        Team::AllyClear::ReceivedUnits(allyKey, gifts);
+        int targets = int(gifts.length());
+        for (uint i = 0; i < blockers.length(); ++i) if (Live(blockers[i]) !is null) ++targets;
+        if (targets == 0) return null;
+        const int cap = AiMax(AiMax(1, Global::LolCannon::ClearCrewPerBlocker), (crewSize + targets - 1) / targets);
         const AIFloat3 upos = u.GetPos(ai.frame);
         CCircuitUnit@ best = null;
         float bestSq = 1.0e30f;
-        for (uint i = 0; i < blockers.length(); ++i) {
-            CCircuitUnit@ b = Live(blockers[i]);
-            if (b is null || b is u) continue;
+        for (uint i = 0; i < blockers.length() + gifts.length(); ++i) {
+            CCircuitUnit@ b = (i < blockers.length()) ? Live(blockers[i]) : gifts[i - blockers.length()];
+            if (b is null || b is u || !ai.IsOwnedUnit(b)) continue;
             IUnitTask@ live = null;
             if (reclaimTask.get("" + b.id, @live) && Team::AllyClear::LiveReclaim(live, b)) {
                 if (live is u.task) return live;   // already on it
@@ -588,17 +612,20 @@ namespace LolCannonClear {
             const float sq = upos.SqDistance2D(b.GetPos(ai.frame));
             if (sq < bestSq) { bestSq = sq; @best = b; }
         }
-        if (best is null) return Team::AllyClear::BuilderTask(u);
+        if (best is null) return null;
         const int bid = best.id, uid = u.id;
         IUnitTask@ live = null;
         if (reclaimTask.get("" + bid, @live) && Team::AllyClear::LiveReclaim(live, best)) return live;
-        if (!Allowed(best.circuitDef.GetName())) return null;
+        const bool gift = blockerUnit.exists("" + bid) == false;
+        if (!gift && !Allowed(best.circuitDef.GetName())) return null;
+        if (gift && !KeyKind(allyKey, best.circuitDef.GetName())) return null;
         Attribute(best);
         IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, best, Global::LolCannon::ClearRoundSeconds * SECOND));
         if (t is null || t.IsDead()) return null;
         @best = ai.GetTeamUnit(bid);
         if (!ai.IsOwnedUnit(best)) { aiBuilderMgr.AbortTask(t); return null; }
         reclaimTask.set("" + bid, @t);
+        if (gift) Team::AllyClear::NoteReclaim(best, t);
         @u = ai.GetTeamUnit(uid);
         return ai.IsOwnedUnit(u) ? t : null;
     }

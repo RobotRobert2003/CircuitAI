@@ -175,6 +175,13 @@ public:
 	int ReserveNanoBlock(CCircuitUnit* factory, CCircuitDef* nanoDef, int cols, int rows, int gap);
 	// Dry run of ReserveBuilding: would it be accepted? No marks, no log.
 	bool CanReserveBuilding(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing);
+	// Lolcannon site clearing (owner 2026-11-24): what keeps cdef's footprint at pos from being
+	// reserved once our structures ownIds are reclaimed and (allyStructuresGo) every allied structure
+	// on it is gone; "" = nothing (the engine's own ground test is left to the real reserve, since the
+	// structures still stand). allyDefs gets "name:id" of each allied structure over it (comma list).
+	// Reclaim never frees reserved ground: layout zones, reservations and lanes are reported.
+	std::string ClearedReserveBlock(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing,
+		const std::vector<int>& ownIds, bool allyStructuresGo, std::string& allyDefs);
     springai::AIFloat3 CanonicalBuildPosition(const CCircuitDef* cdef, const springai::AIFloat3& pos, int facing) const;
     bool IsAlliedSpaceFree(const CCircuitDef* cdef, const springai::AIFloat3& pos, int facing) const;
     bool StrictReservationAllowed(int id) const;
