@@ -503,6 +503,34 @@ void CCommanderController::RefreshJamLeash(CCircuitUnit* unit,int frame) {
             L.active=!L.discs.empty();
         }
     }
+    // Owner 2026-11-25: the jammer died. Hold behind the furthest forward
+    // friendly porc on the lane until a live jammer returns. Same bounded
+    // query radius; only static armed finished structures within the lane.
+    const bool held=L.hold;
+    if(L.active || cfg->safety.jamLeash<=0 || cfg->safety.jamLeashHold<=0 || !role.frontDuty) L.hold=false;
+    else if(was) L.hold=true;
+    auto* battle=ai->GetBattle();
+    if(L.hold && battle->GetFrontLaneLength()>0) {
+        const auto pos=unit->GetPos(frame);
+        float furthest=-1; int porc=-1;
+        for(int id:ai->GetCallback()->GetFriendlyUnitIdsIn(pos,std::max(cfg->safety.jamLeashSearch,1000.f),false)) {
+            auto* ally=ai->GetFriendlyUnit(id);
+            if(!ally) continue;
+            auto* def=ally->GetCircuitDef();
+            if(!def || def->IsMobile() || !def->IsAttacker() || ally->GetUnit()->IsBeingBuilt()) continue;
+            const auto at=ally->GetPos(frame);
+            if(battle->GetFrontLaneDistance(at)>battle->GetFrontLaneWidth()) continue;
+            const float progress=battle->GetFrontLaneProgress(at);
+            if(progress>furthest) { furthest=progress; porc=id; }
+        }
+        const float own=battle->GetFrontLaneProgress(pos);
+        // No porc on the lane: hold where the commander stands (no advance).
+        L.holdProgress=porc>=0?std::max(0.f,furthest-cfg->safety.jamLeashHoldBehind):own;
+        L.holdPorc=porc;
+    } else if(!L.hold) { L.holdProgress=-1; L.holdPorc=-1; }
+    if(L.hold!=held)
+        ai->LOG("[CommanderJamLeash] unit=%i hold=%i porc=%i hold_progress=%.0f frame=%i",
+            unit->GetId(),int(L.hold),L.holdPorc,L.holdProgress,frame);
     if(L.active!=was) {
         float nearest=-1; int nearestId=-1;
         const Point here=P(unit->GetPos(frame));
@@ -522,8 +550,14 @@ void CCommanderController::RefreshJamLeash(CCircuitUnit* unit,int frame) {
 bool CCommanderController::JamLeashBlocks(CCircuitUnit* unit,const AIFloat3& site) const {
     if(!unit || !geom::is_valid(site)) return false; // the cache holds the preset's jam_leash
     const auto it=jamLeashCache.find(unit->GetId());
-    if(it==jamLeashCache.end() || !it->second.active || !Handles(unit)) return false;
+    if(it==jamLeashCache.end() || !(it->second.active || it->second.hold) || !Handles(unit)) return false;
     if(site.SqDistance2D(ai->GetSetupManager()->GetBasePos())<SQUARE(BASE_RADIUS)) return false;
+    if(it->second.hold) {
+        // Hold: nothing ahead of the hold line on the lane (64 elmos slack).
+        auto* battle=ai->GetBattle();
+        return it->second.holdProgress>=0 && battle->GetFrontLaneLength()>0
+            && battle->GetFrontLaneProgress(site)>it->second.holdProgress+64.f;
+    }
     const Point p=P(site);
     for(const auto& d:it->second.discs) if(commander::Length(p-d.center)<=d.allow) return false;
     return true;
@@ -532,6 +566,21 @@ bool CCommanderController::JamLeashBlocks(CCircuitUnit* unit,const AIFloat3& sit
 AIFloat3 CCommanderController::JamLeashGoal(CCircuitUnit* unit,const AIFloat3& goal) {
     if(goal.x<0 || !JamLeashBlocks(unit,goal)) return goal;
     const auto& L=jamLeashCache[unit->GetId()];
+    const int now=ai->GetLastFrame();
+    if(L.hold) {
+        // Hold line: the lane point jam_leash_hold_behind behind our furthest porc.
+        auto at=ai->GetBattle()->GetFrontLanePoint(L.holdProgress);
+        CTerrainManager::CorrectPosition(at);
+        at.y=ai->GetMap()->GetElevationAt(at.x,at.z);
+        if(!OnMap(at) || !ai->GetTerrainManager()->CanReachAt(unit,at,64.f)) at=unit->GetPos(now);
+        auto& log=jamLeashCache[unit->GetId()].logFrame;
+        if(now>=log+10*FRAMES_PER_SEC) {
+            log=now;
+            ai->LOG("[CommanderJamLeash] unit=%i hold goal=%.0f,%.0f to=%.0f,%.0f porc=%i hold_progress=%.0f",
+                unit->GetId(),goal.x,goal.z,at.x,at.z,L.holdPorc,L.holdProgress);
+        }
+        return at;
+    }
     // Deploy treats arrival within front_radius/2 of the goal, so the goal sits
     // that much inside the allowed disc (at least 40% of it in).
     const Point g=P(goal);

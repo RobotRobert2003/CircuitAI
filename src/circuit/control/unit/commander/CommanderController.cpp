@@ -84,6 +84,7 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Safety<&SC::jamSafe>("jam_safe",0,1),Safety<&SC::jamHeavyCost>("jam_heavy_cost",0,100000),
         Safety<&SC::jamLeash>("jam_leash",0,1),Safety<&SC::jamLeashMargin>("jam_leash_margin",0,500),
         Safety<&SC::jamLeashSearch>("jam_leash_search",0,10000),Safety<&SC::jamLeashMobileLead>("jam_leash_mobile_lead",0,500),
+        Safety<&SC::jamLeashHold>("jam_leash_hold",0,1),Safety<&SC::jamLeashHoldBehind>("jam_leash_hold_behind",0,3000),
         Safety<&SC::cloakEnergyRetreat>("cloak_energy_retreat",0,1),
         Safety<&SC::cloakRetreatDistance>("cloak_retreat_distance",128,2000),
         Safety<&SC::cloakEnergyRelease>("cloak_energy_release",0,600),

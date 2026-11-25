@@ -278,6 +278,9 @@
 		// disc (jam radius - margin, + mobile_lead for a mobile jammer). Off while no
 		// active jammer stands within jam_leash_search. Home base exempt.
 		"jam_leash": 1, "jam_leash_margin": 64, "jam_leash_search": 3000, "jam_leash_mobile_lead": 128,
+		// Owner 2026-11-25: when the last jammer near the commander dies, it holds
+		// jam_leash_hold_behind behind our furthest forward porc on its lane until a jammer is live again.
+		"jam_leash_hold": 1, "jam_leash_hold_behind": 300,
 		"front_push_ahead": 600, "front_push_screen": 0, "front_push_until_seconds": 0, "front_push_home_riot": 0,
 		"front_lane_margin": 150, "front_hold_seconds": 10, "front_standoff": 650, "front_radius": 500, "front_threat": 3,
 		"advance_roles": "FRONT,TACTICAL",

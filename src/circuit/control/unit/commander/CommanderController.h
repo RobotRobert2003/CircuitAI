@@ -259,6 +259,11 @@ struct CommanderSafetyConfig {
     // minus jamLeashMargin; a mobile jammer adds jamLeashMobileLead, it follows).
     // Off while no active jammer stands within jamLeashSearch (early game).
     float jamLeash=0,jamLeashMargin=64,jamLeashSearch=3000,jamLeashMobileLead=128;
+    // Owner 2026-11-25: once the leash was on and the last jammer is gone, the
+    // commander holds jamLeashHoldBehind behind the furthest forward friendly
+    // porc on its lane (no goal or work site ahead of that) until a new jammer
+    // is live (jamLeashHold 1).
+    float jamLeashHold=0,jamLeashHoldBehind=300;
     float cloakEnergyRetreat=0,cloakRetreatDistance=600;
     // D-472: seconds without threat after which an energy retreat whose
     // reserve the team cannot store ends anyway. 0 keeps the D-373 latch.
@@ -988,7 +993,11 @@ private:
     // Jammer leash cache, refreshed once a second per handled commander
     // (one bounded friendly query of jam_leash_search, jammer defs only kept).
     struct JamLeashDisc { commander::Point center; float allow=0; int id=-1; bool mobile=false; };
-    struct JamLeashState { std::vector<JamLeashDisc> discs; int frame=-10000,logFrame=-10000; bool active=false; };
+    struct JamLeashState {
+        std::vector<JamLeashDisc> discs; int frame=-10000,logFrame=-10000; bool active=false;
+        // Hold: latched when cover was active and every jammer vanished.
+        bool hold=false; float holdProgress=-1; int holdPorc=-1;
+    };
     std::map<int,JamLeashState> jamLeashCache;
     void RefreshJamLeash(CCircuitUnit* unit,int frame);
     springai::AIFloat3 JamLeashGoal(CCircuitUnit* unit,const springai::AIFloat3& goal);

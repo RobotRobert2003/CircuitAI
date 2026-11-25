@@ -283,6 +283,8 @@ namespace CommanderCombat {
             Option("jam_leash_margin",64.f);
             Option("jam_leash_search",3000.f);
             Option("jam_leash_mobile_lead",128.f);
+            Option("jam_leash_hold",0.f);          // owner 2026-11-25: jammer died -> hold behind our furthest lane porc
+            Option("jam_leash_hold_behind",300.f);
             Option("front_push_screen",0.f);
             Option("front_push_until_seconds",0.f);
             Option("front_push_home_riot",0.f);
