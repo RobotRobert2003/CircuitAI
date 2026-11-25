@@ -204,6 +204,7 @@ const CCommanderController::KeepOutZone* CCommanderController::KeepOutAt(Point p
 }
 
 bool CCommanderController::KeepOutBlocks(CCircuitUnit* unit,const AIFloat3& site) const {
+    if(JamLeashBlocks(unit,site)) return true; // owner 2026-11-25: work stays in jammer cover
     if(keepOut.empty() || !unit || !geom::is_valid(site)) return false;
     if(!Handles(unit) && !IsGroupMember(unit->GetId())) return false;
     // Heavy-unit discs refuse work away from home only, like their withdrawal.
@@ -237,7 +238,7 @@ const CCommanderController::KeepOutZone* CCommanderController::KeepOutOnWalk(CCi
 }
 
 bool CCommanderController::KeepOutWalkBlocks(CCircuitUnit* unit,const AIFloat3& site) const {
-    return KeepOutOnWalk(unit,site)!=nullptr;
+    return JamLeashBlocks(unit,site) || KeepOutOnWalk(unit,site)!=nullptr;
 }
 
 AIFloat3 CCommanderController::KeepOutGoal(CCircuitUnit* unit,const AIFloat3& goal) const {
@@ -461,6 +462,103 @@ bool CCommanderController::SafetyWithdraw(CCircuitUnit* unit,State& s,int frame)
     }
     if(s.keep.goal.SqDistance2D(pos)>SQUARE(32.f)) Move(unit,s,s.keep.goal,frame,true);
     return true;
+}
+
+// Owner 2026-11-25 (Swirly Rock, AI 14 armcom 573): the FRONT deploy ratchet,
+// the lane mex sweep and a ghost radar order walked the commander ~4000 elmos
+// forward, 1150-1450 from its nearest static jammer after the group's mobile
+// jammer died, where unseen long-range units and radar-directed fire hit it 7
+// times in 3 minutes. No forward rule read jammer cover. The leash: once an
+// active friendly jammer stands within jam_leash_search, the front goal and
+// every work site (task admission, lane/adopted mex, adopted work, script
+// keep-out walk) must lie inside a live jammer disc: its jam radius minus
+// jam_leash_margin, plus jam_leash_mobile_lead for a mobile jammer (it guards
+// the commander, so it trails). Home base (BASE_RADIUS) is exempt. The goal
+// outside cover is pulled onto the nearest disc, so a commander whose jammer
+// died walks back into cover. Cost: one bounded friendly query per commander
+// per second; per-site checks scan the cached discs (a few).
+void CCommanderController::RefreshJamLeash(CCircuitUnit* unit,int frame) {
+    auto& L=jamLeashCache[unit->GetId()];
+    L.frame=frame;
+    const bool was=L.active;
+    L.discs.clear(); L.active=false;
+    if(cfg->safety.jamLeash>0 && role.frontDuty && !HealthRetreat(unit) && !EnergyRetreat(unit)) {
+        InitJammerRadii();
+        if(maxJammerRadius>0) {
+            const auto pos=unit->GetPos(frame);
+            const float search=std::max(cfg->safety.jamLeashSearch,maxJammerRadius);
+            for(int id:ai->GetCallback()->GetFriendlyUnitIdsIn(pos,search,false)) {
+                if(id==unit->GetId()) continue;
+                const int def=ai->GetCallback()->Unit_GetDefId(id);
+                if(def<=0 || size_t(def)>=jammerRadii.size() || jammerRadii[def]<=0) continue;
+                auto* ally=ai->GetFriendlyUnit(id);
+                if(!ally || !ai->GetUnitAPI()->IsActiveSensor(id)) continue;
+                const bool mobile=ally->GetCircuitDef()->IsMobile();
+                const float allow=jammerRadii[def]-cfg->safety.jamLeashMargin+(mobile?cfg->safety.jamLeashMobileLead:0.f);
+                if(allow<=0) continue;
+                L.discs.push_back({P(ally->GetPos(frame)),allow,id,mobile});
+            }
+            L.active=!L.discs.empty();
+        }
+    }
+    if(L.active!=was) {
+        float nearest=-1; int nearestId=-1;
+        const Point here=P(unit->GetPos(frame));
+        for(const auto& d:L.discs) {
+            const float gap=commander::Length(here-d.center)-d.allow;
+            if(nearestId<0 || gap<nearest) { nearest=gap; nearestId=d.id; }
+        }
+        ai->LOG("[CommanderJamLeash] unit=%i active=%i discs=%u nearest=%i gap=%.0f frame=%i",
+            unit->GetId(),int(L.active),unsigned(L.discs.size()),nearestId,nearest,frame);
+    }
+    // Drop caches of commanders no longer handled (bounded by the states map).
+    if(jamLeashCache.size()>states.Size()+2)
+        for(auto it=jamLeashCache.begin();it!=jamLeashCache.end();)
+            it=states.Find(it->first)?std::next(it):jamLeashCache.erase(it);
+}
+
+bool CCommanderController::JamLeashBlocks(CCircuitUnit* unit,const AIFloat3& site) const {
+    if(!unit || !geom::is_valid(site)) return false; // the cache holds the preset's jam_leash
+    const auto it=jamLeashCache.find(unit->GetId());
+    if(it==jamLeashCache.end() || !it->second.active || !Handles(unit)) return false;
+    if(site.SqDistance2D(ai->GetSetupManager()->GetBasePos())<SQUARE(BASE_RADIUS)) return false;
+    const Point p=P(site);
+    for(const auto& d:it->second.discs) if(commander::Length(p-d.center)<=d.allow) return false;
+    return true;
+}
+
+AIFloat3 CCommanderController::JamLeashGoal(CCircuitUnit* unit,const AIFloat3& goal) {
+    if(goal.x<0 || !JamLeashBlocks(unit,goal)) return goal;
+    const auto& L=jamLeashCache[unit->GetId()];
+    // Deploy treats arrival within front_radius/2 of the goal, so the goal sits
+    // that much inside the allowed disc (at least 40% of it in).
+    const Point g=P(goal);
+    const JamLeashDisc* best=nullptr; float bestGap=0;
+    for(const auto& d:L.discs) {
+        const float gap=commander::Length(g-d.center)-d.allow;
+        if(!best || gap<bestGap) { best=&d; bestGap=gap; }
+    }
+    if(!best) return goal;
+    const float inner=std::max(best->allow*.4f,best->allow-cfg->front.radius*.5f);
+    Point dir=commander::Normal(g-best->center);
+    if(commander::Length(dir)<.1f) dir=commander::Normal(P(ai->GetSetupManager()->GetBasePos())-best->center);
+    const Point at=best->center+dir*inner;
+    AIFloat3 out(at.x,0,at.z);
+    CTerrainManager::CorrectPosition(out);
+    out.y=ai->GetMap()->GetElevationAt(out.x,out.z);
+    if(!ai->GetTerrainManager()->CanReachAt(unit,out,64.f)) {
+        out=AIFloat3(best->center.x,0,best->center.z);
+        CTerrainManager::CorrectPosition(out);
+        out.y=ai->GetMap()->GetElevationAt(out.x,out.z);
+    }
+    const int frame=ai->GetLastFrame();
+    auto& log=jamLeashCache[unit->GetId()].logFrame;
+    if(frame>=log+10*FRAMES_PER_SEC) {
+        log=frame;
+        ai->LOG("[CommanderJamLeash] unit=%i clamp goal=%.0f,%.0f to=%.0f,%.0f jammer=%i mobile=%i gap=%.0f",
+            unit->GetId(),goal.x,goal.z,out.x,out.z,best->id,int(best->mobile),bestGap);
+    }
+    return out;
 }
 
 } // namespace circuit

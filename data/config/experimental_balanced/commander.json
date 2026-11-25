@@ -273,6 +273,11 @@
         "cloak_energy_release": 5,
         "front_mex_aa_enabled": 1,
 		"jam_heavy_cost": 900,
+		// Owner 2026-11-25 (Swirly Rock, AI 14 commander 573 walked ~4000 forward out of
+		// jammer cover): FRONT front goal and work sites stay inside a live friendly jammer
+		// disc (jam radius - margin, + mobile_lead for a mobile jammer). Off while no
+		// active jammer stands within jam_leash_search. Home base exempt.
+		"jam_leash": 1, "jam_leash_margin": 64, "jam_leash_search": 3000, "jam_leash_mobile_lead": 128,
 		"front_push_ahead": 600, "front_push_screen": 0, "front_push_until_seconds": 0, "front_push_home_riot": 0,
 		"front_lane_margin": 150, "front_hold_seconds": 10, "front_standoff": 650, "front_radius": 500, "front_threat": 3,
 		"advance_roles": "FRONT,TACTICAL",

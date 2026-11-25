@@ -254,6 +254,11 @@ struct CommanderSafetyConfig {
     float decoyHealthRetreat=.9f,decoyHealthRecover=.95f;
     float decoyBait=1; // reuse safety/lane work, never plan a real-commander D-gun attack
     float jamSafe=0,jamHeavyCost=900;
+    // Owner 2026-11-25 (Swirly Rock, AI 14 armcom 573): a FRONT commander's front
+    // goal and work sites stay inside live friendly jammer cover (jammer radius
+    // minus jamLeashMargin; a mobile jammer adds jamLeashMobileLead, it follows).
+    // Off while no active jammer stands within jamLeashSearch (early game).
+    float jamLeash=0,jamLeashMargin=64,jamLeashSearch=3000,jamLeashMobileLead=128;
     float cloakEnergyRetreat=0,cloakRetreatDistance=600;
     // D-472: seconds without threat after which an energy retreat whose
     // reserve the team cannot store ends anyway. 0 keeps the D-373 latch.
@@ -610,6 +615,9 @@ public:
     // keep-out zone (scouted laser tower range, recent shelling).
     bool KeepOutBlocks(CCircuitUnit* unit,const springai::AIFloat3& site) const;
     bool KeepOutWalkBlocks(CCircuitUnit* unit,const springai::AIFloat3& site) const;
+    // Owner 2026-11-25 jammer leash: true when the leash is active for this
+    // commander and the site lies outside every allowed jammer disc.
+    bool JamLeashBlocks(CCircuitUnit* unit,const springai::AIFloat3& site) const;
     bool CanResumeFrontTask(CCircuitUnit* unit, IUnitTask* task) const;
     // D-490: true when IBuilderTask::Reevaluate must not re-ask the policy for
     // this FRONT commander, because the task is its own construction.
@@ -977,6 +985,13 @@ private:
     std::vector<int> jammerIds;
     std::vector<float> jammerRadii;
     void InitJammerRadii();
+    // Jammer leash cache, refreshed once a second per handled commander
+    // (one bounded friendly query of jam_leash_search, jammer defs only kept).
+    struct JamLeashDisc { commander::Point center; float allow=0; int id=-1; bool mobile=false; };
+    struct JamLeashState { std::vector<JamLeashDisc> discs; int frame=-10000,logFrame=-10000; bool active=false; };
+    std::map<int,JamLeashState> jamLeashCache;
+    void RefreshJamLeash(CCircuitUnit* unit,int frame);
+    springai::AIFloat3 JamLeashGoal(CCircuitUnit* unit,const springai::AIFloat3& goal);
     commander::JammerDemandMemory jammerDemand;
     std::map<int,commander::JammerOutage> jammerOutages;
     bool HealthControl(CCircuitUnit* unit,State& s,int frame);

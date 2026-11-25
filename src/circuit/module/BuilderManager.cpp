@@ -1646,7 +1646,11 @@ float CBuilderManager::GetCommanderEnergyDeficit() const { return circuit->GetCo
 int CBuilderManager::GetCommanderOperation() const { return circuit->GetCommanderController()->GetOperation(); }
 std::string CBuilderManager::DescribeCommanderFront(int id) const { return circuit->GetCommanderController()->DescribeFront(id); }
 IUnitTask* CBuilderManager::CommanderFrontWork(CCircuitUnit* unit,int kind,CCircuitDef* def,float radius) {
-    return circuit->GetCommanderController()->FrontWork(unit,kind,def,radius);
+    auto* commander=circuit->GetCommanderController();
+    IUnitTask* task=commander->FrontWork(unit,kind,def,radius);
+    // Owner 2026-11-25: the script's front ladder gets no site outside jammer cover (jam_leash).
+    if(auto* build=dynamic_cast<IBuilderTask*>(task); build && commander->JamLeashBlocks(unit,build->GetPosition())) return nullptr;
+    return task;
 }
 bool CBuilderManager::CommanderFrontAdopt(CCircuitUnit* unit,IUnitTask* task,float reach) {
     return circuit->GetCommanderController()->AdoptFrontWork(unit,task,reach);
