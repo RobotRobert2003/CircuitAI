@@ -500,6 +500,15 @@ public:
 		std::unordered_set<CCircuitDef::Id> t3Defs;
 		float t3MaxSqSpeed = 0.f;    // (elmos/frame)^2
 		std::unordered_set<CCircuitDef::Id> syncDefs;
+		// Owner 2026-11-24: these launchers (anti-porc Perdition) shoot the
+		// construction turrets that can reach a primary (heavy porc) structure
+		// before the structure itself. A turret counts when the porc is within its
+		// build distance + nanoPorcMargin.
+		std::unordered_set<CCircuitDef::Id> nanoFirstDefs;
+		float nanoPorcMargin = 64.f;
+		// Owner 2026-11-24: these launchers (Perdition) rank shields above every
+		// other primary target (below the construction turrets, owner 2026-11-25).
+		std::unordered_set<CCircuitDef::Id> shieldFirstDefs;
 		int syncMaxWaitFrames = 0;   // 0: wait for ever
 		int syncRecheckFrames = 30;
 		// Owner 2026-11-03 (same impact): a mixed volley (Catalyst + Perdition)

@@ -160,6 +160,7 @@ private:
 	bool IsAreaLauncher(CCircuitDef* cdef) const;
 	float LauncherImpactFrames(CCircuitUnit* unit, CCircuitDef* cdef, const springai::AIFloat3& pos) const;
 	int launcherCheckFrame = -1;
+	bool areaNano = false;        // the last launcher pick is a construction turret beside heavy porc (no sync volley)
 	bool areaPeacePool = false;   // SelectAreaTarget is scanning the peace (unarmed) pool
 	int syncHoldSince = -1;       // first frame of the current sync hold, -1 none
 	springai::AIFloat3 syncLogPos = springai::AIFloat3(-1.f, 0.f, -1.f);  // the hold logged last

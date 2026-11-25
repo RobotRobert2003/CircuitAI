@@ -818,15 +818,45 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 	const CMilitaryManager::SLauncherPrioInfo& lp = militaryMgr->GetLauncherPrioInfo();
 	const bool prio = lp.isEnabled && (lp.defs.count(cdef->GetId()) > 0);
 	const int canTargetCat = cdef->GetTargetCategory();
+	// Owner 2026-11-24, Perdition only (shield_first_units, nano_first_units):
+	// construction turrets in range that can reach a primary structure (heavy
+	// porc, shields) first (owner 2026-11-25); then shields; then the other primary targets
+	// (Pulsar, Bulwark, Bastion, ...). Each extra class pushes the stock ranks
+	// down one; after the scan areaRank is mapped back to the stock ranks, so a
+	// shield or primary pick still opens a synced volley and a turret pick never does.
+	const bool nanoFirst = prio && (lp.nanoFirstDefs.count(cdef->GetId()) > 0);
+	std::vector<AIFloat3> heavyPorc;
+	if (nanoFirst) {
+		const auto* enemies = manager->GetCircuit()->GetEnemyManager();
+		for (const auto* pool : {&enemies->GetHostileDatas(), &enemies->GetPeaceDatas()}) for (const SEnemyData& e : *pool) {
+			if (e.IsFake() || e.IsDead() || e.IsDying() || e.IsIgnore() || (e.cdef == nullptr) || e.cdef->IsMobile()) continue;
+			if (LauncherPriorityRank(e, e.cdef, cdef) == 0) heavyPorc.push_back(e.pos);
+		}
+	}
+	const int sFirst = (prio && (lp.shieldFirstDefs.count(cdef->GetId()) > 0)) ? 1 : 0;
+	const bool nanoOn = nanoFirst && !heavyPorc.empty();
+	const int nanoRank = 0;
+	const int shieldRank = nanoOn ? 1 : 0;
+	const int shift = sFirst + (nanoOn ? 1 : 0);
 	// Launcher priority (owner 2026-11-03): shields, Pulsar, Bulwark, Bastion;
 	// then slow commanders; then Persecutor, Rattlesnake, Eviscerator and
 	// stationary T3. Shields are unarmed, so the peace pool is scanned too, but
 	// only for priority targets: the ordinary pick is unchanged.
-	return SelectAreaTarget(unit, cdef, "LAUNCHER", SQUARE(cdef->GetAoe()),
+	const bool found = SelectAreaTarget(unit, cdef, "LAUNCHER", SQUARE(cdef->GetAoe()),
 			st.launcherMinTargets, st.launcherMobileMaxAge,
-			[this, &st, canTargetCat, prio, cdef, unit](const SEnemyData& e, CCircuitDef* edef, int& rank, float& value) {
+			[this, &st, &lp, &heavyPorc, shift, sFirst, nanoRank, shieldRank, nanoOn, canTargetCat, prio, cdef, unit](const SEnemyData& e, CCircuitDef* edef, int& rank, float& value) {
 		if ((canTargetCat & edef->GetCategory()) == 0) {
 			return false;  // outside the weapon's target category (aircraft for napalm)
+		}
+		if (nanoOn && !edef->IsMobile() && edef->IsAbleToAssist() && !edef->IsBuilder() && (edef->GetBuildDistance() > 0.f)) {
+			const float sqReach = SQUARE(edef->GetBuildDistance() + lp.nanoPorcMargin);
+			for (const AIFloat3& p : heavyPorc) {
+				if (p.SqDistance2D(e.pos) < sqReach) {
+					rank = nanoRank;  // a construction turret that can repair heavy porc
+					value = e.cost;
+					return true;
+				}
+			}
 		}
 		// Owner 2026-11-24 (Hera Planum, Perdition fired at empty ground): a
 		// mobile is a target only if it will still be inside the blast when the
@@ -842,16 +872,25 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 		value = e.cost;
 		const int pr = prio ? LauncherPriorityRank(e, edef, cdef) : -1;
 		if (pr >= 0) {
-			rank = pr;
+			rank = ((sFirst > 0) && (pr == 0) && !edef->IsMobile() && (edef->GetMaxShield() > 0.f)) ? shieldRank : pr + shift;
 			return true;
 		}
 		if (areaPeacePool) {
 			return false;
 		}
-		rank = ((st.launcherStructuresFirst && !edef->IsMobile()) ? 0 : 1) + (prio ? LAUNCHER_PRIO_RANKS : 0);
+		rank = ((st.launcherStructuresFirst && !edef->IsMobile()) ? 0 : 1) + (prio ? LAUNCHER_PRIO_RANKS + shift : 0);
 		return true;
 	}, minValue, /*avoidFriendly*/ true, /*allEnemies*/ prio, false, false, nullptr, nullptr, nullptr,
-			prio ? LAUNCHER_PRIO_RANKS : 0);
+			prio ? LAUNCHER_PRIO_RANKS + shift : 0);
+	// back to the stock ranks for SyncLaunch: a construction-turret pick is no
+	// primary target (no synced volley), a shield pick is primary
+	areaNano = found && nanoOn && (areaRank == nanoRank);
+	if (found && (shift > 0)) {
+		if (areaNano) areaRank = -1;
+		else if ((sFirst > 0) && (areaRank == shieldRank)) areaRank = 0;
+		else areaRank = std::max(0, areaRank - shift);
+	}
+	return found;
 }
 
 /*
@@ -2746,7 +2785,7 @@ bool CSuperTask::SyncLaunch(CCircuitUnit* unit, CCircuitDef* cdef, int frame)
 	CCircuitAI* circuit = manager->GetCircuit();
 	CMilitaryManager* militaryMgr = circuit->GetMilitaryManager();
 	const CMilitaryManager::SLauncherPrioInfo& lp = militaryMgr->GetLauncherPrioInfo();
-	if (!lp.isEnabled || (areaRank != 0) || (lp.syncDefs.count(cdef->GetId()) == 0)) {
+	if (!lp.isEnabled || (areaRank != 0) || areaNano || (lp.syncDefs.count(cdef->GetId()) == 0)) {
 		syncHoldSince = -1;
 		return false;
 	}

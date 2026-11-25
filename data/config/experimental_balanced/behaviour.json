@@ -414,6 +414,14 @@
 			"tertiary_t3": true,
 			"t3_max_speed": 3,
 			"sync_units": ["cortron", "legperdition"],
+			// Owner 2026-11-24: anti-porc Perditions burn the construction turrets in range that can reach a primary
+			// structure (heavy porc, shields: within the turret's build distance + nano_porc_margin) before the structure.
+			// Order for a Perdition (owner 2026-11-25): construction turrets, shields, other primary, commanders, tertiary, the rest.
+			// Not the Paralyzer or Catalyst. A turret pick never opens a synced volley.
+			"nano_first_units": ["legperdition"],
+			// Owner 2026-11-24: Perditions rank shields above Pulsar/Bulwark/Bastion (below the construction turrets, 11-25).
+			"shield_first_units": ["legperdition"],
+			"nano_porc_margin": 64,
 			"sync_max_wait_seconds": 150,
 			"sync_recheck_seconds": 1,
 			// Owner 2026-11-03: same impact. A mixed volley is timed so every shot lands on the same frame: the one that
