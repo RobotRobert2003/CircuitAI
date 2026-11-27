@@ -77,9 +77,20 @@ namespace AllyClear {
     // turrets, walls, T2 intel)
     bool fgRequests = false;
     bool IsGantryKey(const string &in key) { return key.findFirst("fg.") == 0; }
+    // TECH gantry front clearing (owner, 2026-11-27; roles/tech/tech_gantry_front.as): key "gf.<team>.<slot>.<round>";
+    // the owner gives what T3 unstick would take from round PopupRound (T1 porc and eco, construction turrets, T2 flak,
+    // pop-up porc and artillery, intel, converters, walls, storage, advanced solars), never fusions, and no mexes
+    // (their spot stays and would be built on again; new gantry sites keep spots out of their exits, IsExitClear)
+    bool gfRequests = false;
+    bool IsFrontKey(const string &in key) { return key.findFirst("gf.") == 0; }
+    bool GantryFrontKind(const string &in name)
+    {
+        return T3Unstick::Clearable(name, Global::T3Unstick::PopupRound) && !UnitHelpers::IsAnyFusionReactor(name)
+            && Global::T3Unstick::MexClear.find(name) < 0;
+    }
     bool IsRequester()
     {
-        return Enabled() && (t3Requests || lcRequests || fgRequests || Global::AISettings::Role == AiRole::TECH || Global::AISettings::Role == AiRole::AIR);
+        return Enabled() && (t3Requests || lcRequests || fgRequests || gfRequests || Global::AISettings::Role == AiRole::TECH || Global::AISettings::Role == AiRole::AIR);
     }
     bool Allowed(const string &in name)
     {
@@ -114,7 +125,8 @@ namespace AllyClear {
         // and remember the first owned identity for the lifetime of this request.
         const string name = u.circuitDef.GetName();
         if (IsLolKey(r.key) ? !LolCannonClear::KeyKind(r.key, name)
-            : IsGantryKey(r.key) ? !FrontGantryClear::Kind(name) : !(Allowed(name) || T3Eligible(r.key, name))) return null;
+            : IsGantryKey(r.key) ? !FrontGantryClear::Kind(name)
+            : IsFrontKey(r.key) ? !GantryFrontKind(name) : !(Allowed(name) || T3Eligible(r.key, name))) return null;
         r.received.set("" + id, @u);
         return u;
     }
@@ -128,6 +140,7 @@ namespace AllyClear {
         if (Enabled() && IsT3Key(key)) t3Requests = true;
         if (Enabled() && IsLolKey(key)) lcRequests = true;
         if (Enabled() && IsGantryKey(key)) fgRequests = true;
+        if (Enabled() && IsFrontKey(key)) gfRequests = true;
         if (!IsRequester()) return false;
         Req@ r = null;
         if (reqs.get(key, @r) && r !is null) {
@@ -156,6 +169,16 @@ namespace AllyClear {
         Req@ r = null;
         if (!reqs.get(key, @r) || r is null) return false;
         return ai.frame < r.replyUntil || (Pending(r) && ai.frame < r.reclaimUntil);
+    }
+    // The buildings an ally gave us for `key` that are still ours and standing (TECH gantry front clearing pulls
+    // construction turrets onto them). O(given).
+    array<int>@ Granted(const string &in key)
+    {
+        array<int> ids;
+        Req@ r = null;
+        if (!reqs.get(key, @r) || r is null) return ids;
+        for (uint i = 0; i < r.units.length(); ++i) if (Received(r, r.units[i]) !is null) ids.insertLast(r.units[i]);
+        return ids;
     }
     bool Pending(Req@ r)
     {
@@ -249,7 +272,8 @@ namespace AllyClear {
             const bool t3 = IsT3Key(f[2]);   // T3Unstick: any SMRTBARb role, and its wider list (turrets, T2 flak/arty)
             const bool lc = IsLolKey(f[2]);   // lolcannon site (FRONT or TECH asks): LolCannonClear::Kind only
             const bool fg = IsGantryKey(f[2]);   // FRONT gantry site: FrontGantryClear::Judge decides on our side
-            if (who is null || (!t3 && !lc && !fg && who.role != AiRole::TECH && who.role != AiRole::AIR)) return true;
+            const bool gf = IsFrontKey(f[2]);    // TECH gantry front: GantryFrontKind
+            if (who is null || (!t3 && !lc && !fg && !gf && who.role != AiRole::TECH && who.role != AiRole::AIR)) return true;
             if (fg) FrontGantryClear::PrepareJudge();
             if (f[2].length() == 0 || f[2].findFirst(",") >= 0) return true;   // a malformed key could not be granted back
             const float x = float(parseInt(f[3])), z = float(parseInt(f[4]));
@@ -263,7 +287,8 @@ namespace AllyClear {
                 if (!ai.IsOwnedUnit(u) || u.circuitDef.IsMobile()) continue;
                 const string name = u.circuitDef.GetName();
                 const bool fusion = UnitHelpers::IsAnyFusionReactor(name);
-                const bool eligible = lc ? LolCannonClear::AllyGive(u) : fg ? FrontGantryClear::Kind(name) : (Allowed(name) || T3Eligible(f[2], name));
+                const bool eligible = lc ? LolCannonClear::AllyGive(u) : fg ? FrontGantryClear::Kind(name)
+                    : gf ? GantryFrontKind(name) : (Allowed(name) || T3Eligible(f[2], name));
                 if (!eligible || (keepEnergy && (IsEco(name) || fusion))) continue;
                 if (aiBuilderMgr.IsReclaimProtected(u.circuitDef)) continue;   // never hand over what we may not reclaim ourselves
                 const AIFloat3 p = u.GetPos(ai.frame);
@@ -278,6 +303,8 @@ namespace AllyClear {
                         + (FrontGantryClear::IsPorc(name) || FrontGantryClear::IsWall(name) ? " behind line +" + int(FrontGantryClear::RearDepth(p)) : "")
                         + " to team " + sender + " for its gantry (" + f[2] + ")", 1);
                 }
+                if (gf) GenericHelpers::LogUtil("[GantryFront] giving " + name + " " + u.id + " at (" + int(p.x) + "," + int(p.z)
+                    + ") to team " + sender + ": it stands in front of that team's gantry (" + f[2] + ")", 1);
                 give.insertLast(u); ids.insertLast(u.id);
             }
             if (give.length() == 0) return true;

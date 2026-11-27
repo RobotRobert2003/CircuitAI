@@ -364,6 +364,9 @@ namespace FrontPorcClusterCounter {
                 if (ea * ea + ec * ec > 1.0f) continue;   // outside the half disc
                 const AIFloat3 p(anchor.x + bx * along + sx * across, 0.0f, anchor.z + bz * along + sz * across);
                 if (!OnMap(p) || !aiTerrainMgr.CanUpgradeTerrain(d, p)) continue;
+                // owner 2026-11-27 (Glitters: an AI 13 Eviscerator on AI 8's reserved gantry front): never on an ally's
+                // plan (a TECH gantry front, slot or exit lane). Footprint-local index query (CoverageIndex), O(1) in claims.
+                if (aiTerrainMgr.IsAllyLayoutBlocked(d, p, 0)) continue;
                 const float clear = GunClear(p, near);
                 if (vehicle && clear < vmargin) continue;
                 // furthest out of enemy guns' reach first (capped: beyond it the nearest site wins); vehicles weigh
