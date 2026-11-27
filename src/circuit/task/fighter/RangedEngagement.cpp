@@ -188,9 +188,6 @@ void CRangedEngagement::SelectTarget(CCircuitUnit* unit,int selected,int weapon,
             if(target<0) return;
         }
     }
-    // Owner 2026-10-25: unit-count throttle on target changes (10 s at 2,500
-    // AI units, 20 s at 3,000, 30 s at 3,500, util/LagLoad.h). A held-back change keeps the old intent.
-    if((target>=0 || selected>=0) && !unit->LagAllowTarget()) return;
     if(selected!=target || weapon!=weaponIndex) world.ReleaseShot(id);
     TRY_UNIT(ai,unit,
         // Through the unit, so a D-352 commander lock keeps BAR's list.

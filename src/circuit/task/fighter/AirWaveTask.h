@@ -266,8 +266,8 @@ private:
     std::map<CCircuitUnit*, springai::AIFloat3> operationDestinations;
     std::set<CCircuitUnit*> operationArrived;
     // 2026-11-12 (ATG 11-11): next frame an un-arrived member may be re-asked its leg MOVE.
-    // A cohort MOVE can be dropped by the LagLoad move floor when another owner moved the
-    // unit moments before; the idle-only re-ask never saw a patrolling fighter again.
+    // Another owner can replace a cohort MOVE moments after it was sent; the idle-only
+    // re-ask never saw a patrolling fighter again.
     std::map<CCircuitUnit*, int> operationReask;
     int assemblyTimeoutFrames = 0;
     int operationReasks = 0;  // non-idle re-asks this leg (logged at assembly end)
