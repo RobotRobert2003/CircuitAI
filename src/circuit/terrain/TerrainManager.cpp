@@ -7668,6 +7668,127 @@ bool CTerrainManager::SnapSteepGoal(CCircuitUnit* unit, const AIFloat3& from, AI
 	return false;
 }
 
+const CTerrainManager::SGroundIslands* CTerrainManager::GetGroundIslands(int mobileId)
+{
+	const SMobileType* mt = GetMobileTypeById(mobileId);
+	const FloatVec& slope = terrainData->GetSlopeMap();
+	const int w = terrainData->GetSlopeMapXSize();
+	if ((mt == nullptr) || slope.empty() || (w <= 0)) return nullptr;
+	const int h = int(slope.size()) / w;
+	const int frame = circuit->GetLastFrame();
+	SGroundIslands& gi = groundIslands[mobileId];
+	if ((gi.builtFrame >= 0) && (frame - gi.builtFrame < FRAMES_PER_SEC * 180)
+			&& (gi.label.size() == size_t(w) * size_t(h))) {
+		return &gi;
+	}
+	gi.builtFrame = frame;
+	gi.label.assign(size_t(w) * size_t(h), 0);
+	gi.size.assign(1, 0);
+	std::vector<std::uint8_t> ok(size_t(w) * size_t(h));
+	for (int z = 0; z < h; ++z) {
+		for (int x = 0; x < w; ++x) ok[z * w + x] = GroundCellOk(mt, x, z) ? 1 : 0;
+	}
+	int next = 1;
+	for (int i0 = 0; i0 < w * h; ++i0) {
+		if (!ok[i0] || (gi.label[i0] != 0)) continue;
+		const std::uint16_t id = (next < 65535) ? std::uint16_t(next++) : std::uint16_t(65535);
+		if (gi.size.size() <= id) gi.size.resize(size_t(id) + 1, 0);
+		groundIslandQueue.clear();
+		groundIslandQueue.push_back(i0);
+		gi.label[i0] = id;
+		for (size_t q = 0; q < groundIslandQueue.size(); ++q) {
+			const int i = groundIslandQueue[q];
+			const int x = i % w, z = i / w;
+			auto push = [&](int j) {
+				if (ok[j] && (gi.label[j] == 0)) { gi.label[j] = id; groundIslandQueue.push_back(j); }
+			};
+			if (x > 0) push(i - 1);
+			if (x < w - 1) push(i + 1);
+			if (z > 0) push(i - w);
+			if (z < h - 1) push(i + w);
+		}
+		gi.size[id] += int(groundIslandQueue.size());
+	}
+	return &gi;
+}
+
+std::uint16_t CTerrainManager::GroundIslandAt(const CCircuitDef* cdef, const AIFloat3& pos)
+{
+	if ((cdef == nullptr) || cdef->IsAbleToFly()) return 65535;
+	const SGroundIslands* gi = GetGroundIslands(cdef->GetMobileId());
+	if (gi == nullptr) return 65535;
+	const std::vector<std::uint16_t>* lab = &gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab->size()) / std::max(1, w);
+	const int x = int(pos.x) / GR_CELL, z = int(pos.z) / GR_CELL;
+	if ((x < 0) || (z < 0) || (x >= w) || (z >= h)) return 0;
+	return (*lab)[z * w + x];
+}
+
+bool CTerrainManager::SnapIslandGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius, const char*& why)
+{
+	why = "";
+	if ((unit == nullptr) || unit->GetCircuitDef()->IsAbleToFly()) return false;
+	const SGroundIslands* gi = GetGroundIslands(unit->GetCircuitDef()->GetMobileId());
+	if (gi == nullptr) return false;
+	const std::vector<std::uint16_t>& lab = gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab.size()) / std::max(1, w);
+	auto at = [&](int x, int z) -> std::uint16_t {
+		return ((x < 0) || (z < 0) || (x >= w) || (z >= h)) ? std::uint16_t(0) : lab[z * w + x];
+	};
+	// the unit's island: its own cell, or a standable neighbour when it stands on a slope edge
+	const int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	std::uint16_t home = at(fx, fz);
+	for (int r = 1; (r <= 2) && (home == 0); ++r) {
+		for (int dz = -r; (dz <= r) && (home == 0); ++dz) {
+			for (int dx = -r; (dx <= r) && (home == 0); ++dx) home = at(fx + dx, fz + dz);
+		}
+	}
+	if ((home == 0) || (home == 65535)) return false;  // unknown: keep the order
+	const int gx = int(to.x) / GR_CELL, gz = int(to.z) / GR_CELL;
+	const std::uint16_t goal = at(gx, gz);
+	if (goal == home) return false;
+	// The unit stands on a small island (wedged on a ledge, or the slope model is stricter
+	// than the engine here), or the goal's island is the bigger one: do not trap it; the
+	// steep-only snap (caller fallback) handles it as before.
+	const int homeSize = (home < gi->size.size()) ? gi->size[home] : 0;
+	const int goalSize = (goal < gi->size.size()) ? gi->size[goal] : 0;
+	if ((homeSize < 256) || ((goal != 0) && (goalSize >= homeSize))) return false;
+	why = (goal == 0) ? "steep" : "island";
+	// nearest cell of the unit's island around the goal, ring by ring
+	const int rmax = std::max(1, int(radius) / GR_CELL);
+	for (int r = 1; r <= rmax; ++r) {
+		float bestScore = std::numeric_limits<float>::max();
+		AIFloat3 best;
+		for (int dz = -r; dz <= r; ++dz) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if ((std::abs(dx) != r) && (std::abs(dz) != r)) continue;
+				if (at(gx + dx, gz + dz) != home) continue;
+				AIFloat3 p((gx + dx) * GR_CELL + GR_CELL / 2, to.y, (gz + dz) * GR_CELL + GR_CELL / 2);
+				if (!geom::is_in_map(p)) continue;
+				const float score = p.SqDistance2D(to) + 0.0625f * p.SqDistance2D(from);
+				if (score < bestScore) { bestScore = score; best = p; }
+			}
+		}
+		if (bestScore < std::numeric_limits<float>::max()) {
+			to = best;
+			return true;
+		}
+	}
+	// none near: walk the straight line from the goal back toward the unit
+	const float dist = std::sqrt(from.SqDistance2D(to));
+	const int steps = std::min(1024, int(dist / (GR_CELL / 2)) + 1);
+	for (int k = 1; k <= steps; ++k) {
+		const float t = float(k) / steps;
+		const AIFloat3 p(to.x + (from.x - to.x) * t, to.y, to.z + (from.z - to.z) * t);
+		const int px = int(p.x) / GR_CELL, pz = int(p.z) / GR_CELL;
+		if (at(px, pz) == home) {
+			to = AIFloat3(px * GR_CELL + GR_CELL / 2, to.y, pz * GR_CELL + GR_CELL / 2);
+			return true;
+		}
+	}
+	return false;
+}
+
 void CTerrainManager::MarkGroundGoalBad(CCircuitUnit* unit, const AIFloat3& to)
 {
 	if (unit == nullptr) return;

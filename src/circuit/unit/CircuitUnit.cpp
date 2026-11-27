@@ -320,13 +320,26 @@ static AIFloat3 GroundGoal(CCircuitUnit* u, ITaskModule* manager, const AIFloat3
 	AIFloat3 goal = pos;
 	const int frame = circuit->GetLastFrame();
 	const AIFloat3 here = u->GetPos(frame);
-	if (!circuit->GetTerrainManager()->SnapSteepGoal(u, here, goal, 160.f)) return pos;
+	// Owner 2026-11-27 (All That Glitters): the steep-only snap put Fatboys and Thugs on
+	// standable ledges in cliff faces and on cliff-locked plateaus they could never walk
+	// to; they stopped at the foot and idled. The goal now has to be on the unit's own
+	// ground island (TerrainManager::SnapIslandGoal); the steep-only snap stays as the
+	// fallback when the islands are unknown.
+	const char* why = "";
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	if (!terrainMgr->SnapIslandGoal(u, here, goal, 480.f, why)) {
+		if (why[0] != 0) return pos;  // off the unit's island and no cell of it found: unchanged
+		goal = pos;
+		why = "steep";
+		if (!terrainMgr->SnapSteepGoal(u, here, goal, 160.f)) return pos;
+	}
 	static std::map<int, int> logged;
 	int& last = logged[circuit->GetSkirmishAIId()];
 	if (frame - last >= FRAMES_PER_SEC * 10) {
 		last = frame;
-		circuit->LOG("[ReachSnap] %s %i goal (%.0f, %.0f) not standable, sent to (%.0f, %.0f)",
-				u->GetCircuitDef()->GetDef()->GetName(), u->GetId(), pos.x, pos.z, goal.x, goal.z);
+		circuit->LOG("[ReachSnap] %s %i goal (%.0f, %.0f) %s, sent to (%.0f, %.0f)",
+				u->GetCircuitDef()->GetDef()->GetName(), u->GetId(), pos.x, pos.z,
+				(why[0] == 'i') ? "on another ground island" : "not standable", goal.x, goal.z);
 	}
 	return goal;
 }
