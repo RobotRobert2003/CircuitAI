@@ -619,6 +619,9 @@ namespace TechRules {
         table.insertLast(Rule("eco.support", CONSTRUCTORS, W0(), @DoEconomySupport, "build support for an admitted economy site before its reactor or converter"));
         table.insertLast(Rule("air.convert.assist", CONSTRUCTORS, W0(), @DoAirConvertAssist, "owner 2026-11-23: while energy floats, air constructors without a dedicated role help the nearest advanced converter frame (at most AirConverterAssistPerFrame each)"));
         table.insertLast(Rule("air.reactor", CONSTRUCTORS, W0(), @DoAirReactor, "idle air constructors prioritize the shared advanced fusion while energy is short; a floating bank yields to conversion and bounded build power"));
+        // owner 2026-11-28: Frontline Engineering off for TECH (FrontlineEngineeringEnabled); the row stays out
+        // so released T2 bots keep their AFUS/converter/antinuke/Pinpointer work
+        if (Global::RoleSettings::Tech::FrontlineEngineeringEnabled)
         table.insertLast(Rule("engineering.front", MOBILE, W1(@T2LandReleased), @DoEngineering, "Released T2 bots and fast assistants reinforce the least-progressed reachable FRONT lane"));
         table.insertLast(Rule("eco.recover",       MOBILE,       W0(), @DoRecovery, "D-306: restore safe lost layout capacity before discretionary growth"));
         table.insertLast(Rule("eco.flak", CON_T2, W0(), @DoEcoFlak, "D-321: perimeter flak minimum, air response and replacement; shared cooldown and per-cluster cap"));
