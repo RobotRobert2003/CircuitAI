@@ -45,6 +45,11 @@ using namespace springai;
 #define WAVE_ATTACK_TIMEOUT		(FRAMES_PER_SEC * 150)
 // Smart bearing: probes on a ring at the stand-off distance.
 #define WAVE_BEARING_SAMPLES	12
+// Regroup between passes (owner 2026-11-28): the pass is over once the assembly fraction of
+// bombers has released and none has for WAVE_REGROUP_SETTLE, or WAVE_REGROUP_PASS_WINDOW after
+// the first release (bombers that never drop do not hold the wave over the target).
+#define WAVE_REGROUP_SETTLE		(FRAMES_PER_SEC * 2)
+#define WAVE_REGROUP_PASS_WINDOW	(FRAMES_PER_SEC * 12)
 
 CAirWaveTask::CAirWaveTask(ITaskModule* mgr)
 		: IFighterTask(mgr, FightType::WAVE, 1.f)
@@ -153,9 +158,15 @@ void CAirWaveTask::OnWeaponFired(CCircuitUnit* unit, int weaponDefId)
     if (!safeFlight || state_ != EState::ATTACKING || releasedAt.count(unit)) return;
     CWeaponDef* weapon = manager->GetCircuit()->GetWeaponDef(weaponDefId);
     if (weapon == nullptr || weapon->IsParalyzer() || weapon->GetDamage() <= 0.f) return;
-    releasedAt[unit] = manager->GetCircuit()->GetLastFrame();
+    const int frame = manager->GetCircuit()->GetLastFrame();
+    releasedAt[unit] = frame;
     // Escorts fire too; only a bomber's release counts as a bombing run.
     if (!operationPolicy || IsOperationBomber(unit)) ++releasedTotal;
+    if (operationPolicy && IsOperationBomber(unit)) {
+        // O(1) pass bookkeeping for the regroup check; reset by BeginOperationAttack.
+        if (attackBomberReleases++ == 0) attackFirstRelease = frame;
+        attackLastRelease = frame;
+    }
     manager->GetCircuit()->LOG("WAVE: released unit=%i weapon=%i", unit->GetId(), weaponDefId);
 }
 
@@ -997,17 +1008,20 @@ void CAirWaveTask::SetImmediateKillPasses(float passes)
     immediateKillPasses = std::isfinite(passes) ? std::clamp(passes, 0.f, 100.f) : 0.f;
 }
 
-void CAirWaveTask::AddQueuedRouteDef(CCircuitDef* def)
-{
-    if (def != nullptr) queuedRouteDefs.insert(def->GetId());
-}
-
 void CAirWaveTask::SetRepickPolicy(float maxPasses, float passPenalty, float overScale)
 {
     if (!std::isfinite(maxPasses) || !std::isfinite(passPenalty) || !std::isfinite(overScale)) return;
     repickMaxPasses = std::clamp(maxPasses, 0.f, 100.f);
     repickPassPenalty = std::clamp(passPenalty, 0.f, 10.f);
     repickOverScale = std::clamp(overScale, 0.f, 1.f);
+}
+
+void CAirWaveTask::SetRegroupPolicy(float standoff, int timeoutSeconds, bool betweenPasses)
+{
+    if (!std::isfinite(standoff)) return;
+    regroupStandoff = std::clamp(standoff, 0.f, 6000.f);
+    regroupTimeoutFrames = std::clamp(timeoutSeconds, 0, 120) * FRAMES_PER_SEC;
+    regroupBetweenPasses = betweenPasses;
 }
 
 void CAirWaveTask::SetWindGridPolicy(int minimum, int depth, float link, float priority)
@@ -1156,6 +1170,14 @@ bool CAirWaveTask::TryImmediateStrike()
     if (!committed || !offensive || operationPhase == 0 || immediateStrikeRadius <= 0.f) return false;
     auto* circuit = manager->GetCircuit();
     CEnemyInfo* current = GetStrikeTarget();
+    if (RegroupEnabled() && !regroupedPick) {
+        // Owner 2026-11-28: no straight dash at a new target from a scattered pass. While
+        // regrouping, after the victim is gone, or once a bomb has dropped, the next target
+        // is chosen by FinishRegroup from the rally.
+        if (operationPhase == 4) return false;
+        if (operationPhase == 2 && (current == nullptr || current->GetUnit() == nullptr || current->IsHidden()
+            || attackBomberReleases > 0)) return false;
+    }
     if (immediateStrikePriority <= 0.f) return TryWindGridStrike(current);
     bool finishedOnly = false;
     float finishedFloor = 0.f;
@@ -1244,6 +1266,7 @@ bool CAirWaveTask::BeginOperationAttack(const char* reason)
     dir = length > 1.f ? dir / length : AIFloat3(0.f, 0.f, 1.f);
     operationPhase = 2;
     operationIdle.clear(); operationArrived.clear(); operationDestinations.clear(); releasedAt.clear();
+    attackBomberReleases = 0; attackFirstRelease = -1; attackLastRelease = -1;
     for (auto* unit : units) {
         if (IsOperationBomber(unit)) {
             // HOLD prevents incidental T1 attacks; explicit target attacks fire.
@@ -1260,6 +1283,76 @@ bool CAirWaveTask::BeginOperationAttack(const char* reason)
     circuit->LOG("WAVE: committed attack target=%i bombers=%i escorts=%zu offensive=%i handoff=%s distance=%.0f",
         strikeTargetId, GetBomberCount(), units.size()-GetBomberCount(), offensive, reason, length);
     return true;
+}
+
+void CAirWaveTask::BeginRegroup(const char* reason, bool repass)
+{
+    auto* circuit = manager->GetCircuit();
+    const int frame = circuit->GetLastFrame();
+    CEnemyInfo* target = GetStrikeTarget();
+    const AIFloat3 victim = (target != nullptr && target->GetUnit() != nullptr) ? target->GetPos() : aim;
+    const AIFloat3 centre = OperationCentre();
+    AIFloat3 toHome(assemblyPos.x-victim.x, 0.f, assemblyPos.z-victim.z);
+    const float homeLength = std::sqrt(toHome.SqLength2D());
+    AIFloat3 rally;
+    if (centre.SqDistance2D(victim) >= SQUARE(regroupStandoff) || homeLength <= 1.f) {
+        rally = centre;  // already clear of the target: close up where they are
+    } else {
+        rally = victim + toHome * (std::min(regroupStandoff, homeLength) / homeLength);
+    }
+    rally.y = 0.f;
+    CTerrainManager::CorrectPosition(rally);
+    // Bombers form up on the home side of the rally, escorts screen towards the target.
+    AIFloat3 facing(victim.x-rally.x, 0.f, victim.z-rally.z);
+    const float facingLength = std::sqrt(facing.SqLength2D());
+    if (facingLength > 1.f) facing = facing / facingLength;
+    else if (homeLength > 1.f) facing = toHome / -homeLength;
+    else facing = AIFloat3(0.f, 0.f, 1.f);
+    operationPhase = 4;
+    regroupRepass = repass;
+    regroupStartFrame = frame;
+    operationIssuedFrame = frame;
+    ++regroupCount;
+    operationDestinations.clear(); operationArrived.clear(); operationIdle.clear(); operationReask.clear();
+    // One MOVE per member per regroup: the same command volume as one cohort leg.
+    for (auto* unit : units) {
+        const bool bomber = IsOperationBomber(unit);
+        const auto slot = air_geometry::FormationSlot(slots[unit], maxWidth, spacing, rankSpacing);
+        const float forward = bomber ? -std::min(slot.behind, 600.f) : escortLead - std::min(slot.behind, escortLead * .5f);
+        AIFloat3 p(rally.x-facing.z*slot.lateral+facing.x*forward, 0.f, rally.z+facing.x*slot.lateral+facing.z*forward);
+        CTerrainManager::CorrectPosition(p);
+        operationDestinations[unit] = p;
+        TRY_UNIT(circuit, unit, unit->CmdMoveTo(p, 0, frame + FRAMES_PER_SEC * 3600);)
+    }
+    circuit->LOG("WAVE: regroup reason=%s target=%i rally=(%.0f, %.0f) from=%.0f bombers=%i aircraft=%zu repass=%i n=%i",
+        reason, strikeTargetId, rally.x, rally.z, std::sqrt(rally.SqDistance2D(victim)), GetBomberCount(), units.size(),
+        int(repass), regroupCount);
+}
+
+void CAirWaveTask::FinishRegroup(int arrived, int total, bool timedOut)
+{
+    auto* circuit = manager->GetCircuit();
+    const int frame = circuit->GetLastFrame();
+    circuit->LOG("WAVE: regrouped bombers=%i/%i after %is%s", arrived, total,
+        (frame - regroupStartFrame) / FRAMES_PER_SEC, timedOut ? " (timeout)" : "");
+    // From the rally the wave is cohesive again: the in-flight handoff scan runs once from here,
+    // then a re-pass on a live target, then an ordinary staged route to the next pick.
+    operationPhase = 2;
+    releasedAt.clear(); attackBomberReleases = 0; attackFirstRelease = -1; attackLastRelease = -1;
+    regroupedPick = true;
+    const bool handed = TryImmediateStrike();
+    regroupedPick = false;
+    if (handed) return;
+    CEnemyInfo* target = GetStrikeTarget();
+    if (regroupRepass && target != nullptr && target->GetUnit() != nullptr && !target->IsHidden()
+        && BeginOperationAttack("regrouped")) return;
+    if (target == nullptr && strikeTargetId >= 0 && completedTargets.insert(strikeTargetId).second) ++targetsDestroyed;
+    operationScanFrame = frame;
+    if (NextOperationTarget()) return;
+    operationPhase = 3;
+    operationRoute = {searchPoints.empty() ? aim : searchPoints[searchIndex++ % searchPoints.size()]};
+    operationLeg = 0;
+    IssueOperationLeg();
 }
 
 bool CAirWaveTask::PickOperationTarget(const AIFloat3& from, float minStaticCost, bool includePrimary)
@@ -1337,23 +1430,6 @@ void CAirWaveTask::IssueOperationLeg()
     if (air_geometry::FinalAttackLeg(earlyAttackApproach, operationPhase, operationLeg, int(operationRoute.size()))
         && BeginOperationAttack("final-approach")) return;
     const int frame = circuit->GetLastFrame();
-    if (operationPhase == 1 && operationLeg == 0) {
-        CEnemyInfo* target = GetStrikeTarget();
-        const CCircuitDef* def = target == nullptr ? nullptr : target->GetCircuitDef();
-        queuedRoute = def != nullptr && queuedRouteDefs.count(def->GetId()) != 0;
-    } else if (operationPhase != 1) {
-        queuedRoute = false;
-    }
-    if (queuedRoute) {
-        // Fix E: one burst of orders for the whole remaining path (legs operationLeg..QueuedRouteLastLeg()).
-        // Total orders equal the stop-and-go legs; arrival is still tracked per leg for the final handoff.
-        operationDestinations.clear(); operationArrived.clear(); operationIdle.clear(); operationReask.clear();
-        for (auto* unit : units) IssueQueuedRoute(unit, frame);
-        operationIssuedFrame = frame;
-        circuit->LOG("WAVE: queued route legs=%i-%i/%zu bombers=%i aircraft=%zu target=%i", operationLeg, QueuedRouteLastLeg(),
-            operationRoute.size(), GetBomberCount(), units.size(), strikeTargetId);
-        return;
-    }
     const AIFloat3 from = OperationCentre();
     const AIFloat3 goal = operationRoute[operationLeg];
     AIFloat3 dir(goal.x-from.x, 0.f, goal.z-from.z);
@@ -1376,40 +1452,6 @@ void CAirWaveTask::IssueOperationLeg()
     operationIssuedFrame = frame;
     circuit->LOG("WAVE: operation leg=%i/%zu bombers=%i aircraft=%zu offensive=%i", operationLeg,
         operationRoute.size(), GetBomberCount(), units.size(), offensive);
-}
-
-int CAirWaveTask::QueuedRouteLastLeg() const
-{
-    // With the early attack the last point is never flown as a MOVE: the attack is issued instead.
-    return int(operationRoute.size()) - (earlyAttackApproach ? 2 : 1);
-}
-
-AIFloat3 CAirWaveTask::OperationLegPoint(CCircuitUnit* unit, int leg) const
-{
-    const AIFloat3 goal = operationRoute[leg];
-    const AIFloat3 from = leg > 0 ? operationRoute[leg - 1] : OperationCentre();
-    AIFloat3 dir(goal.x-from.x, 0.f, goal.z-from.z);
-    const float length = std::sqrt(dir.SqLength2D());
-    dir = length > 1.f ? dir / length : AIFloat3(0.f,0.f,1.f);
-    const auto it = slots.find(unit);
-    const auto slot = air_geometry::FormationSlot(it == slots.end() ? 0 : it->second, maxWidth, spacing, rankSpacing);
-    const float forward = IsOperationBomber(unit) ? -std::min(slot.behind, 600.f) : escortLead - std::min(slot.behind, escortLead * .5f);
-    AIFloat3 p(goal.x-dir.z*slot.lateral+dir.x*forward, 0.f, goal.z+dir.x*slot.lateral+dir.z*forward);
-    CTerrainManager::CorrectPosition(p);
-    return p;
-}
-
-void CAirWaveTask::IssueQueuedRoute(CCircuitUnit* unit, int frame)
-{
-    const int last = QueuedRouteLastLeg();
-    if (operationLeg > last || operationLeg >= int(operationRoute.size())) return;
-    auto* circuit = manager->GetCircuit();
-    operationDestinations[unit] = OperationLegPoint(unit, operationLeg);
-    TRY_UNIT(circuit, unit,
-        for (int leg = operationLeg; leg <= last; ++leg)
-            unit->CmdMoveTo(OperationLegPoint(unit, leg), leg == operationLeg ? 0 : UNIT_COMMAND_OPTION_SHIFT_KEY,
-                frame + FRAMES_PER_SEC * 3600);
-    )
 }
 
 bool CAirWaveTask::NextOperationTarget()
@@ -1466,7 +1508,7 @@ void CAirWaveTask::UpdateOperation()
         return;
     }
     if (TryImmediateStrike()) return;
-    if (operationPhase == 0 || operationPhase == 1 || operationPhase == 3) {
+    if (operationPhase == 0 || operationPhase == 1 || operationPhase == 3 || operationPhase == 4) {
         int arrived = 0, total = 0, escortArrived = 0, escortTotal = 0;
         for (auto* unit : units) {
             const auto dest = operationDestinations.find(unit);
@@ -1485,10 +1527,7 @@ void CAirWaveTask::UpdateOperation()
                     operationReask[unit] = frame + OPERATION_REASK_FRAMES;
                     auto* api = circuit->GetUnitAPI();
                     const int count = api->GetCMDQueueSize(unit->GetId());
-                    if (queuedRoute && operationPhase == 1) {
-                        // The queue ends at the route end, not at this leg: repair only an emptied queue.
-                        if (count <= 0) { IssueQueuedRoute(unit, frame); if (!idle) ++operationReasks; }
-                    } else if (count <= 0 || !api->LastMoveAt(unit->GetId(), count, dest->second.x, dest->second.z, 16.f)) {
+                    if (count <= 0 || !api->LastMoveAt(unit->GetId(), count, dest->second.x, dest->second.z, 16.f)) {
                         TRY_UNIT(circuit, unit, unit->CmdMoveTo(dest->second, 0, frame + FRAMES_PER_SEC * 3600);)
                         if (!idle) ++operationReasks;
                     }
@@ -1496,6 +1535,12 @@ void CAirWaveTask::UpdateOperation()
             }
         }
         formedCount = arrived;
+        if (operationPhase == 4) {
+            const bool timedOut = frame - regroupStartFrame >= regroupTimeoutFrames;
+            const bool ready = arrived >= std::max(1, int(std::ceil(total*assemblyFraction)));
+            if (ready || timedOut) FinishRegroup(arrived, total, timedOut && !ready);
+            return;
+        }
         // Owner 2026-11-12: phase 0 never waits on escorts past assemblyTimeoutFrames.
         const int escortNeed = int(std::ceil(escortTotal*assemblyFraction));
         const bool assemblyTimedOut = operationPhase == 0 && assemblyTimeoutFrames > 0
@@ -1513,13 +1558,6 @@ void CAirWaveTask::UpdateOperation()
             PrepareOperationRoute();
             operationLeg = 0; operationPhase = 1;
             EnterState(EState::ATTACKING); IssueOperationLeg(); return;
-        }
-        if (queuedRoute && operationPhase == 1 && operationLeg + 1 <= QueuedRouteLastLeg()) {
-            // Fix E: the next leg is already queued; move the arrival disc on, emit nothing.
-            ++operationLeg;
-            operationArrived.clear(); operationIdle.clear(); operationReask.clear();
-            for (auto* unit : units) operationDestinations[unit] = OperationLegPoint(unit, operationLeg);
-            return;
         }
         if (++operationLeg < int(operationRoute.size())) { IssueOperationLeg(); return; }
         if (operationPhase == 3) {
@@ -1541,6 +1579,16 @@ void CAirWaveTask::UpdateOperation()
         const float health = target->GetUnit()->GetHealth();
         if (operationTargetHealth > health) operationDamage += operationTargetHealth-health;
         operationTargetHealth = health;
+        if (RegroupEnabled() && regroupBetweenPasses && attackBomberReleases > 0) {
+            // Owner 2026-11-28: the pass is over; gather and come back together instead of
+            // each bomber looping over the target's AA on its own.
+            const int need = std::max(1, int(std::ceil(GetBomberCount()*assemblyFraction)));
+            if ((attackBomberReleases >= need && frame - attackLastRelease >= WAVE_REGROUP_SETTLE)
+                || frame - attackFirstRelease >= WAVE_REGROUP_PASS_WINDOW) {
+                BeginRegroup("pass complete", true);
+                return;
+            }
+        }
         // A target order persists across reloads/passes. Only repair a genuinely empty queue.
         for (auto* unit : units) if (IsOperationBomber(unit) && operationIdle.erase(unit)
             && !circuit->GetCallback()->Unit_HasCommands(unit->GetId())) {
@@ -1551,6 +1599,7 @@ void CAirWaveTask::UpdateOperation()
     if (frame-operationScanFrame < FRAMES_PER_SEC) return;
     operationScanFrame = frame;
     if (target == nullptr) { completedTargets.insert(strikeTargetId); ++targetsDestroyed; }
+    if (RegroupEnabled()) { BeginRegroup(target == nullptr ? "target destroyed" : "target lost", false); return; }
     if (NextOperationTarget()) return;
     if (!offensive) { ReturnHome("defensive threats cleared"); return; }
     operationPhase = 3;

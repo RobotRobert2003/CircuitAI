@@ -86,9 +86,14 @@ public:
     // up to maxPasses passes keeps its score divided by 1 + passPenalty * (passes - 1); one needing more is
     // multiplied by overScale. A preference, never a filter. maxPasses <= 0 turns it off.
     void SetRepickPolicy(float maxPasses, float passPenalty, float overScale);
-    // Owner 2026-11-25 (fix E): a committed run on a target of these defs gets its whole route as one
-    // queued path (no stop-and-go legs). The in-flight handoff still overrides it at any point.
-    void AddQueuedRouteDef(CCircuitDef* def);
+    // Owner 2026-11-28 (All That Glitters: one run, then bombers flew straight at each new target):
+    // a committed offensive wave regroups before it attacks again. After its target dies, and once
+    // the pass is over when betweenPasses is set, the bombers gather at a rally standoff elmos from
+    // the target towards home (or where they are, when already that far out), escorts screening
+    // towards the target; the next attack or route starts from there once the assembly fraction of
+    // bombers has arrived or timeoutSeconds pass. No in-flight handoff once a bomb has dropped until
+    // the wave has regrouped. timeoutSeconds <= 0 turns it off (old behaviour).
+    void SetRegroupPolicy(float standoff, int timeoutSeconds, bool betweenPasses);
     /*
      * Wind grids: minimum touching winds (0 disables), minimum depth in winds
      * both ways, link distance between neighbours, and the strike priority a
@@ -116,10 +121,10 @@ public:
 private:
     void UpdateOperation();
     void IssueOperationLeg();
-    void IssueQueuedRoute(CCircuitUnit* unit, int frame);
-    springai::AIFloat3 OperationLegPoint(CCircuitUnit* unit, int leg) const;
-    int QueuedRouteLastLeg() const;
     bool BeginOperationAttack(const char* reason);
+    bool RegroupEnabled() const { return regroupTimeoutFrames > 0 && committed && offensive; }
+    void BeginRegroup(const char* reason, bool repass);
+    void FinishRegroup(int arrived, int total, bool timedOut);
     bool TryImmediateStrike();
     bool TryWindGridStrike(CEnemyInfo* current);
     struct SWindGrid {
@@ -230,12 +235,21 @@ private:
     float immediateStrikePriority = 0.f;
     float immediateStrikeRadius = 0.f;
     float immediateKillPasses = 0.f;
-    std::set<int> queuedRouteDefs;
-    bool queuedRoute = false;  // the current phase-1 route is one queued path
     float repickMaxPasses = 0.f;
     float repickPassPenalty = 0.f;
     float repickOverScale = 1.f;
     int releasedTotal = 0;
+    // Regroup (owner 2026-11-28). Bomber releases since the current attack began, for the pass check.
+    float regroupStandoff = 0.f;
+    int regroupTimeoutFrames = 0;
+    bool regroupBetweenPasses = false;
+    bool regroupRepass = false;        // the regroup follows a pass on a live target: attack it again
+    bool regroupedPick = false;        // FinishRegroup's own handoff scan, allowed through the regroup guard
+    int regroupStartFrame = -1;
+    int regroupCount = 0;
+    int attackBomberReleases = 0;
+    int attackFirstRelease = -1;
+    int attackLastRelease = -1;
     int windGridMinimum = 0;
     int windGridDepth = 3;
     float windGridLink = 72.f;

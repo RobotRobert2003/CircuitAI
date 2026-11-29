@@ -385,9 +385,14 @@ int FusionsBeforeAfus = 2;
             float RepickMaxPasses = 4.0f;
             float RepickPassPenalty = 0.25f;
             float RepickOverPassScale = 0.1f;
-            // Owner 2026-11-25 (fix E): a committed run on an AFUS flies its whole route as one queued path
-            // (no stop-and-go legs); the in-flight AFUS handoff still overrides it.
-            bool QueuedRouteAfus = true;
+            // Owner 2026-11-28 (All That Glitters: one run, then each bomber flew straight at the next target):
+            // a committed wave regroups after its target dies and, with RegroupBetweenPasses, after each pass on
+            // a target that lives. Rally RegroupStandoff elmos from the target towards home (where the bombers
+            // are if already that far out); attack again or route on once StrikeAssemblyFraction of the bombers
+            // are there or RegroupTimeoutSeconds pass. 0 seconds = off.
+            float RegroupStandoff = 1500.0f;
+            int RegroupTimeoutSeconds = 20;
+            bool RegroupBetweenPasses = true;
             // Owner 2026-11-24: an offensive bomber operation that ends with no bomb released excludes its
             // launch and final aims from target picks for this long (StrikeFailedRegionRadius around each).
             int NoBombRaidExcludeSeconds = 300;
