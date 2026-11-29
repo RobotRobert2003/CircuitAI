@@ -615,6 +615,10 @@ void CBattleSquads::Decide(Squad& s, int frame)
             ai->LOG("SQUAD: squad=%i %s ghost porc reach frame=%i", s.id, ghost ? "holds at" : "clear of", frame);
         s.ghostHeld = ghost;
         if (!ghost || s.dive) s.anchor = next;   // a dive walks through porc reach
+        // Owner 2026-11-29: a step taken because the wait ran out restarts the wait, so a lagging
+        // member costs one pace_step per wait_seconds instead of letting the anchor run to the goal
+        // (headless 11-29: the anchor reached the far start 4,800 elmos ahead of its Myrmidons in 20 s).
+        if (step > 0.f && waitOver) s.waitSince = frame;
     }
     Place(s, t, target, frame);
 
@@ -697,13 +701,15 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
     const int perRow = squad_formation::PerRow(t.rowWidth, t.spacing);
     const auto* area = ai->GetTerrainManager()->GetAreaData();
     // Owner 2026-11-29: where the screen actually stands along the axis (its members' mean, O(M)),
-    // so the utility and artillery rows trail it (squad_formation::Trail).
+    // so the utility and artillery rows trail it (squad_formation::Trail). Every live screen
+    // member counts, on the squad route or not (headless 11-29, isolated Glitters: with the
+    // screen off the route this second the utility had no sample and ran 3,400 elmos ahead).
     float screenAlong = 0.f; int screenCount = 0;
     if (t.utilityTrail >= 0.f || t.artilleryTrail >= 0.f) {
         for (const Member& m : s.members) {
             if (m.rank != Rank::SCREEN) continue;
             CCircuitUnit* unit = ai->GetTeamUnit(m.id);
-            if (unit == nullptr || unit->GetTask() != route) continue;
+            if (unit == nullptr || unit->IsDead()) continue;
             const AIFloat3& p = unit->GetPos(frame);
             screenAlong += (p.x - s.anchor.x) * fwd.x + (p.z - s.anchor.z) * fwd.z;
             ++screenCount;
