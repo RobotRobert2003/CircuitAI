@@ -23,7 +23,7 @@ namespace WhyDidILetPtaQ {
 		// Team 1
 		StartSpot(AIFloat3(  3928, 0,   5147), AiRole::FRONT,  false), // P1  lane 2/7, middle of 3 mexes (moved from a lane it shared)
 		StartSpot(AIFloat3(  5005, 0,   5861), AiRole::SEA,    false), // P2  middle of 3 mexes, engine team 1
-		StartSpot(AIFloat3(  5989, 0,   5989), AiRole::FRONT,  false), // P3  lane 3/7, middle of 3 mexes (engine spawn was in this lane)
+		StartSpot(AIFloat3(  6005, 0,   5989), AiRole::FRONT,  false), // P3  lane 3/7, middle of 3 mexes (engine spawn was in this lane); 16 elmos off a blocking tree (2026-11-29)
 		StartSpot(AIFloat3(  2083, 0,   6397), AiRole::TECH,   false), // P4  lane 3/7 shared (only 6 lanes had a site), middle of 3 mexes
 		StartSpot(AIFloat3(  2405, 0,   7861), AiRole::AIR,    false), // P5  lane 4/7, middle of 3 mexes (engine spawn was in this lane)
 		StartSpot(AIFloat3(  2952, 0,   9064), AiRole::FRONT,  false), // P6  lane 5/7, middle of 3 mexes (engine spawn was in this lane)
@@ -31,7 +31,7 @@ namespace WhyDidILetPtaQ {
 		StartSpot(AIFloat3(  5931, 0,  12835), AiRole::FRONT,  false), // P8  lane 7/7, middle of 3 mexes (moved from a lane it shared)
 		// Team 2
 		StartSpot(AIFloat3( 11109, 0,   5704), AiRole::SEA,    false), // P9  middle of 3 mexes, engine team 8
-		StartSpot(AIFloat3( 10133, 0,   5805), AiRole::FRONT,  false), // P10 lane 6/7, middle of 3 mexes (engine spawn was in this lane)
+		StartSpot(AIFloat3( 10149, 0,   5805), AiRole::FRONT,  false), // P10 lane 6/7, middle of 3 mexes (engine spawn was in this lane); 16 elmos off a blocking tree (2026-11-29)
 		StartSpot(AIFloat3( 13005, 0,   5808), AiRole::TECH,   false), // P11 lane 6/7 shared (only 6 lanes had a site), middle of 3 mexes
 		StartSpot(AIFloat3( 12341, 0,   7333), AiRole::FRONT,  false), // P12 lane 5/7, middle of 3 mexes (engine spawn was in this lane)
 		StartSpot(AIFloat3( 12099, 0,   8523), AiRole::FRONT,  false), // P13 lane 4/7, middle of 3 mexes (engine spawn was in this lane)

@@ -21,7 +21,7 @@ namespace SpecialHotstepper {
 	// slopes ignored); a heuristic, not a path check.
 	StartSpot@[] spots = {
 		// Team 1
-		StartSpot(AIFloat3(  1178, 0,   1232), AiRole::TECH,   false), // P1  lane 1/8, labeled P0 (engine spawn was in this lane)
+		StartSpot(AIFloat3(  1193, 0,   1235), AiRole::TECH,   false), // P1  lane 1/8, labeled P0 (engine spawn was in this lane); 16 elmos off a blocking crystal the game rejected (2026-11-29)
 		StartSpot(AIFloat3(  2779, 0,   3107), AiRole::FRONT,  false), // P2  lane 2/8, labeled P5 (engine spawn was in this lane)
 		StartSpot(AIFloat3(  1785, 0,   4498), AiRole::FRONT,  false), // P3  lane 3/8, labeled P7 (engine spawn was in this lane)
 		StartSpot(AIFloat3(  1581, 0,   6241), AiRole::FRONT,  false), // P4  lane 4/8, labeled P56 (engine spawn was in this lane)

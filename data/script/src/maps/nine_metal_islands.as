@@ -28,7 +28,7 @@ namespace NineMetalIslands {
 		// Team 2
 		StartSpot(AIFloat3( 13328, 0,   5120), AiRole::FRONT,  true), // P9  engine spawn, engine team 15
 		StartSpot(AIFloat3( 14352, 0,   5120), AiRole::FRONT,  true), // P10 engine spawn, engine team 8
-		StartSpot(AIFloat3( 14352, 0,   6144), AiRole::SEA,    true), // P11 engine spawn, engine team 13
+		StartSpot(AIFloat3( 14352, 0,   6160), AiRole::SEA,    true), // P11 engine spawn, engine team 13; 16 elmos to where an Armada commander passes the move test (2026-11-29)
 		StartSpot(AIFloat3( 13328, 0,   9216), AiRole::FRONT,  true), // P12 engine spawn, engine team 14
 		StartSpot(AIFloat3( 14352, 0,   9216), AiRole::FRONT,  true), // P13 engine spawn, engine team 9
 		StartSpot(AIFloat3( 15376, 0,   9216), AiRole::AIR,    true), // P14 engine spawn, engine team 11
