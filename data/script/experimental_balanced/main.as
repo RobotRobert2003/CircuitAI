@@ -267,6 +267,10 @@ namespace Main {
         CommanderCombat::Update();
         FrontWaveEscort::Update();   // T2 tank wave escorts follow their wave (no-op without a wave)
         FrontArtySquad::Update();   // T2 artillery squads follow their lead (no-op without a squad)
+        HeavyWave::Update();        // owner 2026-11-24: a held T3 wave launches as a battle squad (no-op otherwise)
+        TechRushSquad::Update();    // owner 2026-11-24: the t3rush opening's squad moves out once full
+        BattleSquads::Update();     // owner 2026-11-24: lane goals of the launched battle squads
+        SquadUtility::Update();     // owner 2026-11-29: T3 squad radar / jammer / flak orders and ally gifts
         PorcFrontLine::Tick();  // owner 2026-11-18: our porc front line for site clearing (systems/world/porc_front_line.as)
         Team::AllyPaths::Tick(); // owner 2026-11-27: publish our T2 lab / gantry exit paths to the allies (systems/team/ally_paths.as)
         T3Unstick::Tick();      // free T3 units penned in by our T1 porc, eco and construction turrets

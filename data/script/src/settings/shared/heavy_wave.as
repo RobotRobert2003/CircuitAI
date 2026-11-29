@@ -23,5 +23,26 @@ namespace HeavyWave {
     int GatherSecondsPerUnit = 240;
     // the held units wait this far from the gantry towards the nearest enemy start (off its exit)
     float RallyOffset = 300.0f;
+    // Owner 2026-11-24: the wave is a native battle squad (behaviour.json "squad_formations" t3_heavy):
+    // held at the rally until the last unit is out or the deadline, then down the lane with the battle
+    // group's orders, merges and break-up. False (or no template) keeps the native gather + ATTACK squad.
+    bool BattleSquad = true;
+    // Owner 2026-11-29: every faction has at least two T3 squads, heavy and artillery, and Armada a
+    // superheavy one too. Each hit rolls the wave's kind by these weights (0 = never), among the kinds
+    // the side has, the gantry can build and the map allows (no Thor on a moated start):
+    //   heavy       WaveSize (late LateWaveSize) Titan / Juggernaut / Sol Invictus      template t3_heavy
+    //   artillery   ArtilleryFront (late ..Late) of that heavy as the frontliner, then
+    //               ArtilleryGuns (late ..Late) Vanguard / Catapult / Astraeus          template t3_artillery
+    //   superheavy  SuperWaveSize (late SuperLateWaveSize) Thor (Armada only)           template t3_superheavy
+    // Each kind's squad also gets radar, jammer and flak (Global::BattleSquads::Utility*).
+    float KindHeavyWeight = 1.0f;
+    float KindArtilleryWeight = 1.0f;
+    float KindSuperWeight = 1.0f;
+    int ArtilleryFront = 1;
+    int ArtilleryFrontLate = 2;
+    int ArtilleryGuns = 2;
+    int ArtilleryGunsLate = 3;
+    int SuperWaveSize = 2;
+    int SuperLateWaveSize = 3;
 }
 }

@@ -14,6 +14,9 @@
 #include "../systems/world/coverage_lanes.as"
 #include "../systems/construction/commander_group.as"
 #include "../systems/production/heavy_wave.as"
+#include "../systems/combat/battle_squads.as"
+#include "../systems/production/tech_rush_squad.as"
+#include "../systems/production/squad_utility.as"
 
 namespace Military {
 
@@ -130,6 +133,13 @@ namespace Military {
 			return st;
 		}
 
+        // Owner 2026-11-24: a battle squad member keeps its squad's route: before TECH's home
+        // response and the native ranged task, so no other owner pulls it away each second
+        // owner 2026-11-29: a T3 squad's radar, jammer or flak (ours or given by an ally) joins its squad first
+        IUnitTask@ squadTask = SquadUtility::MilitaryTask(u);
+        if (squadTask !is null) return squadTask;
+        @squadTask = BattleSquads::MilitaryTask(u);
+        if (squadTask !is null) return squadTask;
         IUnitTask@ home = TechBaseResponse::TaskFor(u);
         if (home !is null) return home;
 		IUnitTask@ t = HeavyWave::MilitaryTask(u);   // owner 2026-11-16: a held heavy wave waits at its gantry
@@ -195,6 +205,8 @@ namespace Military {
 		GremlinEcoFire::UnitAdded(unit);  // Gremlins fire only at enemy economy
 		ThugFireAtWill::UnitAdded(unit);  // Thugs and Maces always fire at will (owner 2026-10-19)
 		HeavyWave::UnitAdded(unit);       // owner 2026-11-16: counts our gantry heavies, admits held wave members
+		TechRushSquad::UnitAdded(unit);   // owner 2026-11-24: the t3rush opening's battle squad
+		SquadUtility::UnitAdded(unit);    // owner 2026-11-29: T3 squad radar / jammer / flak (and the ones we build for an ally)
 		AirEmergencyDefense::UnitAdded(unit);   // owner 2026-11-24: TECH heavy T3s an air emergency can send
 		MobileAntiNuke::UnitAdded(unit);        // owner 2026-11-24: the FRONT mobile antinuke we ordered (ours or an ally's)
 
@@ -211,6 +223,7 @@ namespace Military {
         CommanderGroup::OnRemoved(unit);
         TechHeavyDelivery::Removed(unit);
         HeavyWave::UnitRemoved(unit);
+        TechRushSquad::UnitRemoved(unit);
         TechCapitalRush::Removed(unit);
 		Team::Ferry::OnUnitRemoved(unit);
 		IdleReclaim::UnitRemoved(unit); // a lost unit marks a wreck site
@@ -234,6 +247,9 @@ namespace Military {
         AmphibiousOps::lastTick = -100000; // a loaded frame may precede the last live update
         FrontOpener::Load(); // retire ephemeral opener task ownership after reload
         HeavyWave::Load(); // held heavies back to ordinary military policy
+        BattleSquads::Load(); // owner 2026-11-24: native squads keep their last lane goal
+        TechRushSquad::Load();
+        SquadUtility::Load();
         FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy
         FrontArtySquad::Load(); // T2 artillery squads too
         ScoutRaid::Reset(); // raid routes are rebuilt through Military::AiMakeTask

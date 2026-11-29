@@ -31,6 +31,13 @@ latched once reached.
 Log tag [HeavyWave]: count, roll (hit/miss), build k/n, held k/n, launch,
 abort. One wave per AI at a time; no periodic job, no world scan.
 
+Owner 2026-11-24: with Global::HeavyWave::BattleSquad and the behaviour.json
+"squad_formations" template t3_heavy, the same rolls, sizes, late rule and
+deadline hold the wave as a native battle squad at the rally instead of the
+gather task (systems/combat/battle_squads.as). Update (every 30 frames) launches
+it once every expected unit is out, or at the deadline, and it then walks down
+the lane under the battle group's orders, merges and break-up.
+
 ******************************************************************************/
 namespace HeavyWave {
     int heavies = 0;          // heavies produced by our gantries (the first FirstHeavies arm the rolls)
@@ -41,8 +48,10 @@ namespace HeavyWave {
 
     bool active = false;
     int gantryId = -1;
-    int defId = -1;
-    string unitName;
+    string unitName;          // the wave's plan for the log ("1 x armbanth + 2 x armvang")
+    string kind = "heavy";    // owner 2026-11-29: heavy, artillery or superheavy (settings/shared/heavy_wave.as)
+    array<string> plan;       // what the gantry builds, in order (frontliners first)
+    array<int> need;          // def ids still to be admitted (one entry per unit)
     int size = 0;             // units this wave builds
     int ordered = 0;          // recruits placed (cancelled ones are placed again)
     int expected = 0;         // units the hold waits for (size less losses)
@@ -52,6 +61,7 @@ namespace HeavyWave {
     float unitPower = 0.0f;
     AIFloat3 rally;
     IUnitTask@ gather;
+    int squad = -1;           // owner 2026-11-24: the native battle squad holding this wave (-1: the gather task)
     array<IUnitTask@> recruits;
     array<int> members;
     array<bool> departed;
@@ -67,6 +77,21 @@ namespace HeavyWave {
         if (side == "cortex") return "corkorg";            // Juggernaut
         if (side == "legion") return "legeheatraymech";    // Sol Invictus
         return "armbanth";                                 // Titan
+    }
+    // Owner 2026-11-29: the side's T3 artillery and superheavy ("" = the side has none).
+    string GunName(const string &in side) {
+        if (side == "cortex") return "corcat";             // Catapult
+        if (side == "legion") return "legelrpcmech";       // Astraeus
+        return "armvang";                                  // Vanguard
+    }
+    string SuperName(const string &in side) {
+        if (side == "cortex" || side == "legion") return "";
+        return "armthor";                                  // Thor
+    }
+    string Template(const string &in k) {
+        if (k == "artillery") return "t3_artillery";
+        if (k == "superheavy") return "t3_superheavy";
+        return "t3_heavy";
     }
 
     void UpdateLate() {
@@ -93,15 +118,49 @@ namespace HeavyWave {
         return n;
     }
 
+    bool SquadMode(const string &in k) { return Global::HeavyWave::BattleSquad && BattleSquads::Has(Template(k)); }
+
+    // Owner 2026-11-24: the battle squad leaves the rally; true when it did.
+    bool LaunchSquad(const string &in why) {
+        if (squad < 0) return false;
+        const int alive = aiMilitaryMgr.BattleSquadSize(squad);
+        if (alive <= 0) {
+            if (alive == 0) aiMilitaryMgr.BattleSquadRelease(squad);
+            squad = -1;
+            return false;
+        }
+        aiMilitaryMgr.BattleSquadLaunch(squad);
+        BattleSquads::Track(squad, rally);
+        GenericHelpers::LogUtil(Tag() + "wave " + waves + " LAUNCH as battle squad " + squad + " (" + kind + "): " + alive + " unit(s), plan " + unitName
+            + " (built " + admitted + "/" + size + ") after " + ((ai.frame - started) / SECOND) + " s (" + why + ")", 1);
+        squad = -1;
+        return true;
+    }
+
+    // AiUpdate: launches a held battle squad wave. O(1).
+    void Update() {
+        if (!active || squad < 0) return;
+        // owner 2026-11-29: complete = every T3 unit out and its radar, jammer and flak in (or their wait over)
+        if (Alive() > 0 && ((Alive() >= expected && SquadUtility::Ready(squad)) || ai.frame >= deadline)) {
+            if (LaunchSquad(ai.frame >= deadline ? "deadline" : "complete, " + aiMilitaryMgr.BattleSquadSize(squad) + " in the squad, "
+                + SquadUtility::Waiting(squad) + " still coming")) Close("launched");
+        } else if (admitted == 0 && ai.frame >= deadline) {
+            Close("deadline with no unit out");
+        } else if (admitted > 0 && Alive() == 0 && expected == 0) {
+            Close("every held unit lost");
+        }
+    }
+
     void Close(const string &in why) {
         if (!active) return;
+        if (squad >= 0 && !LaunchSquad(why)) squad = -1;   // survivors leave as a squad
         GenericHelpers::LogUtil(Tag() + "wave " + waves + " closed (" + why + "): built " + admitted + "/" + size
             + " alive " + Alive() + "; next roll at " + (nextRoll / SECOND) + " s", 1);
         if (gather !is null && !gather.IsDead()) aiMilitaryMgr.SetGatherPower(gather, 0.0f);   // release survivors
         active = false;
         @gather = null;
         recruits.resize(0); members.resize(0); departed.resize(0);
-        gantryId = -1; defId = -1; size = 0; ordered = 0; expected = 0; admitted = 0;
+        gantryId = -1; plan.resize(0); need.resize(0); size = 0; ordered = 0; expected = 0; admitted = 0;
     }
 
     AIFloat3 RallyFor(CCircuitUnit@ g) {
@@ -133,23 +192,67 @@ namespace HeavyWave {
             + (late ? "late " : "") + "size " + n + ") at gantry " + g.circuitDef.GetName() + " " + g.id
             + " t=" + (ai.frame / SECOND) + " s; next roll at " + (nextRoll / SECOND) + " s", 1);
         if (!hit) return;
-        unitName = HeavyName(side);
-        CCircuitDef@ def = ai.GetCircuitDef(unitName);
-        if (def is null || !g.circuitDef.CanBuild(def) || def.power <= 0.0f) {
-            GenericHelpers::LogUtil(Tag() + "roll hit but " + g.circuitDef.GetName() + " cannot build '" + unitName + "'", 1);
+        // Owner 2026-11-29: the wave's kind (heavy / artillery / superheavy) and its build plan
+        CCircuitDef@ heavy = Buildable(g, HeavyName(side));
+        CCircuitDef@ gun = Buildable(g, GunName(side));
+        CCircuitDef@ superDef = StrategicSites::Moated() ? null : Buildable(g, SuperName(side));   // a Thor cannot cross a moat
+        array<string> kinds;
+        array<float> weights;
+        if (heavy !is null && Global::HeavyWave::KindHeavyWeight > 0.0f) { kinds.insertLast("heavy"); weights.insertLast(Global::HeavyWave::KindHeavyWeight); }
+        if (heavy !is null && gun !is null && Global::HeavyWave::KindArtilleryWeight > 0.0f) { kinds.insertLast("artillery"); weights.insertLast(Global::HeavyWave::KindArtilleryWeight); }
+        if (superDef !is null && Global::HeavyWave::KindSuperWeight > 0.0f) { kinds.insertLast("superheavy"); weights.insertLast(Global::HeavyWave::KindSuperWeight); }
+        if (kinds.length() == 0) {
+            GenericHelpers::LogUtil(Tag() + "roll hit but " + g.circuitDef.GetName() + " cannot build '" + HeavyName(side) + "'", 1);
             return;
+        }
+        const int pick = kinds.length() == 1 ? 0 : AiDice(weights);
+        kind = kinds[AiMax(0, AiMin(int(kinds.length()) - 1, pick))];   // AiDice's rare -1 picks the first kind (KI-628)
+        plan.resize(0);
+        if (kind == "artillery") {
+            const int front = AiMax(1, late ? Global::HeavyWave::ArtilleryFrontLate : Global::HeavyWave::ArtilleryFront);
+            const int guns = AiMax(1, late ? Global::HeavyWave::ArtilleryGunsLate : Global::HeavyWave::ArtilleryGuns);
+            for (int i = 0; i < front; ++i) plan.insertLast(heavy.GetName());
+            for (int i = 0; i < guns; ++i) plan.insertLast(gun.GetName());
+            unitName = front + " x " + heavy.GetName() + " + " + guns + " x " + gun.GetName();
+        } else if (kind == "superheavy") {
+            const int m = AiMax(1, late ? Global::HeavyWave::SuperLateWaveSize : Global::HeavyWave::SuperWaveSize);
+            for (int i = 0; i < m; ++i) plan.insertLast(superDef.GetName());
+            unitName = m + " x " + superDef.GetName();
+        } else {
+            for (int i = 0; i < n; ++i) plan.insertLast(heavy.GetName());
+            unitName = n + " x " + heavy.GetName();
+        }
+        const int count = int(plan.length());
+        need.resize(0);
+        float power = 0.0f;
+        for (uint i = 0; i < plan.length(); ++i) {
+            CCircuitDef@ d = ai.GetCircuitDef(plan[i]);
+            need.insertLast(d.id);
+            power += d.power;
         }
         ++waves;
         active = true;
-        gantryId = g.id; defId = def.id; unitPower = def.power;
-        size = n; ordered = 0; expected = n; admitted = 0;
+        gantryId = g.id; unitPower = power / float(count);
+        size = count; ordered = 0; expected = count; admitted = 0;
         started = ai.frame;
-        deadline = started + n * AiMax(1, Global::HeavyWave::GatherSecondsPerUnit) * SECOND;
+        deadline = started + count * AiMax(1, Global::HeavyWave::GatherSecondsPerUnit) * SECOND;
         rally = RallyFor(g);
         @gather = null;
+        squad = SquadMode(kind) ? aiMilitaryMgr.BattleSquadCreate(Template(kind), kind + " wave " + waves, rally) : -1;
         recruits.resize(0); members.resize(0); departed.resize(0);
-        GenericHelpers::LogUtil(Tag() + "wave " + waves + " hold: " + n + " x " + unitName + " back to back at gantry "
-            + g.id + ", rally (" + int(rally.x) + "," + int(rally.z) + "), deadline " + (deadline / SECOND) + " s", 1);
+        GenericHelpers::LogUtil(Tag() + "wave " + waves + " hold (" + kind + "): " + unitName + " back to back at gantry "
+            + g.id + ", rally (" + int(rally.x) + "," + int(rally.z) + "), deadline " + (deadline / SECOND) + " s"
+            + (squad >= 0 ? ", battle squad " + squad + " (" + Template(kind) + ")" : ""), 1);
+        // owner 2026-11-29: its radar, jammer and flak from a T2 lab (a Thor squad asks the vehicle plant first)
+        if (squad >= 0) SquadUtility::Request(squad, rally, kind == "superheavy", "[HeavyWave] " + kind + " wave " + waves);
+    }
+
+    // `name` when this gantry can build it and it is available now; null otherwise (and for "").
+    CCircuitDef@ Buildable(CCircuitUnit@ g, const string &in name) {
+        if (name.length() == 0) return null;
+        CCircuitDef@ d = ai.GetCircuitDef(name);
+        if (d is null || !g.circuitDef.CanBuild(d) || d.power <= 0.0f || !d.IsAvailable(ai.frame)) return null;
+        return d;
     }
 
     // Called by the TECH and FRONT gantry policies before their rotation; null = rotate as usual
@@ -160,11 +263,11 @@ namespace HeavyWave {
         if (active && gather is null && admitted == 0 && ai.frame >= deadline) Close("deadline with no unit out");
         if (!active && nextRoll >= 0 && ai.frame >= nextRoll) Roll(g, side);
         if (!active || g.id != gantryId || ordered >= size) return null;
-        array<string> one = {unitName};
+        array<string> one = {plan[ordered]};
         IUnitTask@ task = Factory::EnqueueGantryBatchFrom(g, one, 1, Task::Priority::HIGH);
         if (task is null) {
             // capped or unavailable: the wave is what was already placed
-            GenericHelpers::LogUtil(Tag() + "wave " + waves + ": '" + unitName + "' unavailable, wave cut to " + ordered, 1);
+            GenericHelpers::LogUtil(Tag() + "wave " + waves + ": '" + plan[ordered] + "' unavailable, wave cut to " + ordered, 1);
             size = ordered; expected = AiMin(expected, ordered);
             if (ordered == 0) Close("no unit buildable");
             else RefreshPower();
@@ -172,7 +275,7 @@ namespace HeavyWave {
         }
         recruits.insertLast(task);
         ++ordered;
-        GenericHelpers::LogUtil(Tag() + "wave " + waves + " build " + ordered + "/" + size + " " + unitName
+        GenericHelpers::LogUtil(Tag() + "wave " + waves + " build " + ordered + "/" + size + " " + plan[ordered - 1]
             + " at gantry " + g.id, 1);
         return task;
     }
@@ -181,10 +284,13 @@ namespace HeavyWave {
         if (!active || unit is null || unit.circuitDef is null) return false;
         const int member = members.find(unit.id);
         if (member >= 0) return !departed[member];
-        if (admitted >= size || unit.circuitDef.id != defId
+        const int k = need.find(int(unit.circuitDef.id));
+        if (admitted >= size || k < 0
             || unit.GetProducerId() != gantryId || unit.GetProductionFrame() < started) return false;
+        need.removeAt(uint(k));
         members.insertLast(unit.id); departed.insertLast(false); ++admitted;
-        GenericHelpers::LogUtil(Tag() + "wave " + waves + " held " + admitted + "/" + size + " " + unitName
+        if (squad >= 0) aiMilitaryMgr.BattleSquadAdd(squad, unit);
+        GenericHelpers::LogUtil(Tag() + "wave " + waves + " held " + admitted + "/" + size + " " + unit.circuitDef.GetName()
             + " " + unit.id + " (alive " + Alive() + ")", 1);
         return true;
     }
@@ -210,6 +316,7 @@ namespace HeavyWave {
         if (!active || unit is null) return null;
         const int member = members.find(unit.id);
         if (member < 0 || departed[member]) return null;
+        if (squad >= 0) return aiMilitaryMgr.BattleSquadTask(unit);   // the battle squad holds it at the rally
         if (gather !is null && gather.IsDead()) { Close("gather task gone"); return null; }
         if (gather is null) {
             const int until = AiMax(deadline, ai.frame + SECOND);
@@ -225,7 +332,7 @@ namespace HeavyWave {
         if (member < 0 || departed[member]) return;
         departed[member] = true;
         expected = AiMax(0, expected - 1);
-        GenericHelpers::LogUtil(Tag() + "wave " + waves + " lost held " + unitName + " " + unit.id
+        GenericHelpers::LogUtil(Tag() + "wave " + waves + " lost held " + unit.circuitDef.GetName() + " " + unit.id
             + " (alive " + Alive() + ", waiting for " + expected + ")", 1);
         RefreshPower();
     }
@@ -266,13 +373,14 @@ namespace HeavyWave {
             return;
         }
         GenericHelpers::LogUtil(Tag() + "wave " + waves + (Alive() > 0 ? " LAUNCH: " : " gone before launch: ")
-            + Alive() + " x " + unitName + " (built "
+            + Alive() + " of " + unitName + " (built "
             + admitted + "/" + size + ") after " + ((ai.frame - started) / SECOND) + " s"
             + (ai.frame >= deadline ? " at the deadline" : ""), 1);
         Close("launched");
     }
 
     void Load() {
+        squad = -1;   // a native squad outlives a script reload
         Close("reload");
     }
 }  // namespace HeavyWave
