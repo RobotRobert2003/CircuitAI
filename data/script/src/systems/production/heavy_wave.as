@@ -142,7 +142,7 @@ namespace HeavyWave {
         if (!active || squad < 0) return;
         // owner 2026-11-29: complete = every T3 unit out and its radar, jammer and flak in (or their wait over)
         if (Alive() > 0 && ((Alive() >= expected && SquadUtility::Ready(squad)) || ai.frame >= deadline)) {
-            if (LaunchSquad(ai.frame >= deadline ? "deadline" : "complete, utility " + aiMilitaryMgr.BattleSquadSize(squad) + " in the squad, "
+            if (LaunchSquad(ai.frame >= deadline ? "deadline" : "complete, " + aiMilitaryMgr.BattleSquadSize(squad) + " in the squad, "
                 + SquadUtility::Waiting(squad) + " still coming")) Close("launched");
         } else if (admitted == 0 && ai.frame >= deadline) {
             Close("deadline with no unit out");
