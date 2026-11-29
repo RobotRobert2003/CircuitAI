@@ -137,6 +137,7 @@ private:
         Rank rank = Rank::SCREEN;
         springai::AIFloat3 sent = springai::AIFloat3(-1.f, 0.f, -1.f);
         int fireFrame = -100000;
+        int sentFrame = -100000;  // owner 2026-11-29: when its slot was last sent (displaced-member resend)
         int joined = 0;  // frame it joined (the loss log's field life)
     };
     struct Squad {

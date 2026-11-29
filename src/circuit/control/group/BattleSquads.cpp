@@ -751,8 +751,14 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             AIFloat3 point(slot.x, 0.f, slot.z);
             CTerrainManager::CorrectPosition(point);
             point.y = area->GetElevationAt(point.x, point.z);
-            if (Valid(m.sent) && m.sent.SqDistance2D(point) < t.repath * t.repath) continue;
-            if (route->SetUnitRoute(items[i].unit, {point}, rank == Rank::SCREEN ? 32.f : 48.f)) m.sent = point;
+            // Owner 2026-11-29: an unchanged slot is sent again when the member stands more than
+            // 2 x repath off it 10 s after the last send (another system moved it with a raw order:
+            // headless 11-29, T3Unstick pushed a Legion squad's radar away and they stayed there).
+            // At most one order per displaced member per 10 s.
+            const bool displaced = Valid(m.sent) && frame - m.sentFrame >= 10 * FRAMES_PER_SEC
+                && items[i].unit->GetPos(frame).SqDistance2D(m.sent) > 4.f * t.repath * t.repath;
+            if (Valid(m.sent) && m.sent.SqDistance2D(point) < t.repath * t.repath && !displaced) continue;
+            if (route->SetUnitRoute(items[i].unit, {point}, rank == Rank::SCREEN ? 32.f : 48.f)) { m.sent = point; m.sentFrame = frame; }
         }
     }
 }
