@@ -9,7 +9,7 @@
 // 11-27 its t3rush squad left with no utility), so with no lab of ours the squad asks the allied
 // BARbs (barbsqu|req|token|vehicle); every ally with a finished T2 ground lab answers
 // barbsqu|offer|token|vehicle; after UtilityOfferSeconds the requester accepts one (lab type
-// matching first, then the nearest start) with barbsqu|accept|token|each. The donor queues the six
+// matching first, then the nearest start) with barbsqu|accept|token|each|vehicle. The donor queues the six
 // in its lab and gives each one as it finishes (ai.GiveUnits + barbsqu|sent|token|id); the
 // requester puts it into the squad (Military::AiMakeTask / AiUnitAdded). The squad waits for its
 // utility until UtilityWaitSeconds from the request (SquadUtility::Ready); a unit arriving later
@@ -50,6 +50,7 @@ namespace SquadUtility {
     // donor side
     class Owed {
         int team = -1, token = -1, since = -1, lab = -1, each = 0;
+        bool vehicle = false;      // the lab type we offered (bot lab or vehicle plant)
         bool queued = false;
         array<string> names;       // still to be built for them
         array<int> gifts;          // built for them, not given yet
@@ -274,7 +275,7 @@ namespace SquadUtility {
                 continue;
             }
             o.donor = o.offerTeam[best]; o.state = 2; o.acceptFrame = ai.frame;
-            AiSendMessage(MSG + "|accept|" + o.token + "|" + Each(), o.donor);
+            AiSendMessage(MSG + "|accept|" + o.token + "|" + Each() + "|" + (o.offerVehicle[best] ? 1 : 0), o.donor);
             Log(o.label + " (squad " + o.squad + "): team " + o.donor + " builds our utility in its "
                 + (o.offerVehicle[best] ? "vehicle plant" : "bot lab") + " (" + o.offerTeam.length() + " offer(s))");
         }
@@ -322,7 +323,7 @@ namespace SquadUtility {
                 continue;
             }
             if (!o.queued) {
-                CCircuitUnit@ lab = OwnLab(false, Global::Map::StartPos);
+                CCircuitUnit@ lab = OwnLab(o.vehicle, Global::Map::StartPos);   // the type we offered
                 if (lab is null) { Log("utility for team " + o.team + ": our T2 ground lab is gone"); owedTo.removeAt(uint(i)); continue; }
                 o.names = Queue(lab, o.each);
                 o.queued = true; o.lab = lab.id;
@@ -377,6 +378,7 @@ namespace SquadUtility {
             Owed@ o = Owed();
             o.team = from; o.token = tok; o.since = ai.frame;
             o.each = p.length() >= 4 ? AiMax(1, AiMin(4, int(parseInt(p[3])))) : AiMax(1, Each());
+            o.vehicle = p.length() >= 5 && p[4] == "1";
             owedTo.insertLast(o);
             Log("team " + from + " asks for " + (3 * o.each) + " squad utility (request " + tok + ")");
             return true;

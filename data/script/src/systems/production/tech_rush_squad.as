@@ -85,7 +85,7 @@ namespace TechRushSquad {
         aiMilitaryMgr.BattleSquadLaunch(squad);
         BattleSquads::Track(squad, rally);
         GenericHelpers::LogUtil("[TECH][RushSquad] battle squad " + squad + " moves out with " + alive + " unit(s) after "
-            + ((ai.frame - started) / SECOND) + " s (" + (full ? "full" : "deadline, " + expected + " rush expected") + ", "
+            + ((ai.frame - started) / SECOND) + " s (" + (full ? "rush units out" : "deadline, " + expected + " rush expected") + ", "
             + SquadUtility::Waiting(squad) + " utility still coming)", 1);
         squad = -1;
     }
