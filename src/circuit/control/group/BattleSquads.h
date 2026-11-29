@@ -79,6 +79,11 @@ struct BattleSquadTemplate {
     // the enemy backline (script sets that goal), attacks economy first, ignores the balance
     // (no withdraw short of break-up) and the ghost hold. 0: never (the ordinary battle).
     float diveChance = 0.f;
+    // Owner 2026-11-29: the utility (radar, jammer, flak) and the artillery trail the screen's
+    // actual place: a row never stands more than screen centre - trail along the axis, so fast
+    // utility does not run past slow heavies to its target-relative slot (headless 11-29: vehicle
+    // utility 800 elmos ahead of the Juggernauts in a fight). Negative: off (the planned slot).
+    float utilityTrail = -1.f, artilleryTrail = -1.f;
 };
 
 class CBattleSquads {

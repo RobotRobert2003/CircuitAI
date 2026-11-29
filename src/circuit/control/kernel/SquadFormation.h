@@ -55,6 +55,13 @@ inline Rows Stack(bool hasUtility, bool hasArtillery, float utilityAhead, float 
     return r;
 }
 
+// Owner 2026-11-29: a rear row (utility, artillery) trails the screen's actual place: its distance
+// ahead of the anchor is at most `screenAlong - trail` (screenAlong: the screen members' mean
+// along the axis, measured from the anchor). trail < 0 keeps the planned row. O(1).
+inline float Trail(float plannedAhead, float screenAlong, float trail) {
+    return trail < 0.f ? plannedAhead : std::min(plannedAhead, screenAlong - trail);
+}
+
 // Members per row: as many as fit `width` at `spacing`, at least one.
 inline int PerRow(float width, float spacing) {
     if (width <= 0.f || spacing <= 0.f) return 1;

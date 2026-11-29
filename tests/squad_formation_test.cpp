@@ -30,6 +30,11 @@ int main() {
         const Rows clamped = Stack(true, true, -5.f, -5.f);
         assert(Near(clamped.utility, 0.f) && Near(clamped.screen, 0.f));
     }
+    {  // Owner 2026-11-29: a rear row trails the screen where it actually stands.
+        assert(Near(Trail(120.f, 300.f, 100.f), 120.f));   // the screen well ahead: the planned row
+        assert(Near(Trail(120.f, 50.f, 100.f), -50.f));    // a slow screen: the utility stays 100 behind it
+        assert(Near(Trail(120.f, 50.f, -1.f), 120.f));     // off
+    }
     {  // Row slots: centred across the axis, a full row wraps backwards.
         assert(PerRow(400.f, 80.f) == 6 && PerRow(0.f, 80.f) == 1 && PerRow(10.f, 80.f) == 1);
         const ranged::Point forward{1.f, 0.f};  // enemy to the +x side: lateral is z

@@ -64,6 +64,8 @@ const Lever LEVERS[] = {
     {"ghost_margin", &BattleSquadTemplate::ghostMargin, 0.f, 500.f},
     {"ghost_max_range", &BattleSquadTemplate::ghostMaxRange, 0.f, 5000.f},
     {"dive_chance", &BattleSquadTemplate::diveChance, 0.f, 1.f},
+    {"utility_trail", &BattleSquadTemplate::utilityTrail, -1.f, 2000.f},
+    {"artillery_trail", &BattleSquadTemplate::artilleryTrail, -1.f, 2000.f},
     {"period", &BattleSquadTemplate::period, 0.5f, 30.f},
     {"log", &BattleSquadTemplate::log, 0.f, 1.f},
 };
@@ -694,6 +696,20 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
 
     const int perRow = squad_formation::PerRow(t.rowWidth, t.spacing);
     const auto* area = ai->GetTerrainManager()->GetAreaData();
+    // Owner 2026-11-29: where the screen actually stands along the axis (its members' mean, O(M)),
+    // so the utility and artillery rows trail it (squad_formation::Trail).
+    float screenAlong = 0.f; int screenCount = 0;
+    if (t.utilityTrail >= 0.f || t.artilleryTrail >= 0.f) {
+        for (const Member& m : s.members) {
+            if (m.rank != Rank::SCREEN) continue;
+            CCircuitUnit* unit = ai->GetTeamUnit(m.id);
+            if (unit == nullptr || unit->GetTask() != route) continue;
+            const AIFloat3& p = unit->GetPos(frame);
+            screenAlong += (p.x - s.anchor.x) * fwd.x + (p.z - s.anchor.z) * fwd.z;
+            ++screenCount;
+        }
+        if (screenCount > 0) screenAlong /= float(screenCount);
+    }
     for (int r = 0; r < int(Rank::COUNT); ++r) {
         const Rank rank = Rank(r);
         const Stance stance = rank == Rank::SCREEN ? screenStance : rearStance;
@@ -712,7 +728,9 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
             return a.lateral != b.lateral ? a.lateral < b.lateral : a.m->id < b.m->id;
         });
-        const float ahead = rank == Rank::SCREEN ? s.rows.screen : (rank == Rank::UTILITY ? s.rows.utility : s.rows.artillery);
+        float ahead = rank == Rank::SCREEN ? s.rows.screen : (rank == Rank::UTILITY ? s.rows.utility : s.rows.artillery);
+        if (screenCount > 0 && rank != Rank::SCREEN)
+            ahead = squad_formation::Trail(ahead, screenAlong, rank == Rank::UTILITY ? t.utilityTrail : t.artilleryTrail);
         const ranged::Point rowCentre{s.anchor.x + fwd.x * ahead, s.anchor.z + fwd.z * ahead};
         for (int i = 0; i < int(items.size()); ++i) {
             Member& m = *items[i].m;
