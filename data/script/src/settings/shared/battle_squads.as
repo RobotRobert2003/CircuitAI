@@ -19,5 +19,17 @@ namespace BattleSquads {
     float LaneFriendBonus = 1.25f;
     int LaneHoldSeconds = 120;
     float LaneSwitchBack = 1.0f;
+    // Owner 2026-11-29: squad utility (systems/production/squad_utility.as). Every T3 squad gets
+    // UtilityEach radar, UtilityEach jammer and UtilityEach flak from a T2 ground lab (bot lab: bot
+    // ones, vehicle plant: vehicle ones; ours first, else an allied BARb's, asked by message and
+    // given unit by unit). The squad waits for them up to UtilityWaitSeconds from its start; later
+    // ones still join it. UtilityOfferSeconds: how long the requester collects offers;
+    // UtilityDeliverSeconds: an order (either side) is dropped this long after it began;
+    // UtilityMaxOwed: open orders a donor takes from one ally at a time.
+    int UtilityEach = 2;
+    int UtilityWaitSeconds = 300;
+    int UtilityOfferSeconds = 3;
+    int UtilityDeliverSeconds = 900;
+    int UtilityMaxOwed = 2;
 }
 }

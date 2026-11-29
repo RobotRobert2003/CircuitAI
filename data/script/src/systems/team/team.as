@@ -72,6 +72,7 @@ namespace Team {
         if (AirEmergencyDefense::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-12: AIR base emergency -> nearest FRONTs
         if (CatalystTrade::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-13: Legion FRONT asks a Cortex FRONT for a T2 constructor
         if (MobileAntiNuke::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-24: FRONT without the lab asks for a mobile antinuke
+        if (SquadUtility::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-29: T3 squad utility from an allied T2 lab
         if (AllyPaths::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-27: allied T2 lab / gantry exit paths
         if (Roster::HandleMessage(msg, fromTeamId)) return;
         if (EngineeringLanes::Handle(msg, fromTeamId)) return;

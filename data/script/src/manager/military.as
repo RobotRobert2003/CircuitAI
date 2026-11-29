@@ -16,6 +16,7 @@
 #include "../systems/production/heavy_wave.as"
 #include "../systems/combat/battle_squads.as"
 #include "../systems/production/tech_rush_squad.as"
+#include "../systems/production/squad_utility.as"
 
 namespace Military {
 
@@ -134,7 +135,10 @@ namespace Military {
 
         // Owner 2026-11-24: a battle squad member keeps its squad's route: before TECH's home
         // response and the native ranged task, so no other owner pulls it away each second
-        IUnitTask@ squadTask = BattleSquads::MilitaryTask(u);
+        // owner 2026-11-29: a T3 squad's radar, jammer or flak (ours or given by an ally) joins its squad first
+        IUnitTask@ squadTask = SquadUtility::MilitaryTask(u);
+        if (squadTask !is null) return squadTask;
+        @squadTask = BattleSquads::MilitaryTask(u);
         if (squadTask !is null) return squadTask;
         IUnitTask@ home = TechBaseResponse::TaskFor(u);
         if (home !is null) return home;
@@ -202,6 +206,7 @@ namespace Military {
 		ThugFireAtWill::UnitAdded(unit);  // Thugs and Maces always fire at will (owner 2026-10-19)
 		HeavyWave::UnitAdded(unit);       // owner 2026-11-16: counts our gantry heavies, admits held wave members
 		TechRushSquad::UnitAdded(unit);   // owner 2026-11-24: the t3rush opening's battle squad
+		SquadUtility::UnitAdded(unit);    // owner 2026-11-29: T3 squad radar / jammer / flak (and the ones we build for an ally)
 		AirEmergencyDefense::UnitAdded(unit);   // owner 2026-11-24: TECH heavy T3s an air emergency can send
 		MobileAntiNuke::UnitAdded(unit);        // owner 2026-11-24: the FRONT mobile antinuke we ordered (ours or an ally's)
 
@@ -244,6 +249,7 @@ namespace Military {
         HeavyWave::Load(); // held heavies back to ordinary military policy
         BattleSquads::Load(); // owner 2026-11-24: native squads keep their last lane goal
         TechRushSquad::Load();
+        SquadUtility::Load();
         FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy
         FrontArtySquad::Load(); // T2 artillery squads too
         ScoutRaid::Reset(); // raid routes are rebuilt through Military::AiMakeTask
