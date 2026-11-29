@@ -88,16 +88,47 @@ namespace SquadUtility {
         return best;
     }
 
+    // Unit caps (headless 11-29: an ally's legalab queued only the 2 flak of 6 because its own T2
+    // squads held the radar and jammer bots at their owner cap of 5, behaviour.json "limit"). A
+    // squad order lifts the cap of each kind it queues by the units it still waits for, and puts the
+    // saved cap back once the last held unit of that kind is out or the order closes (as
+    // MobileAntiNuke does for its one unit). O(1) per unit.
+    dictionary savedCap;     // name -> the cap before the first hold
+    dictionary held;         // name -> units still held open
+    void Hold(CCircuitDef@ d, int k) {
+        const string n = d.GetName();
+        int64 h = 0;   // dictionary ints are int64 (an int out-arg can come back as garbage)
+        if (!held.get(n, h)) { savedCap.set(n, int64(d.maxThisUnit)); h = 0; }
+        h += k;
+        held.set(n, h);
+        const int want = int(d.count) + aiFactoryMgr.GetPendingRecruitCount(d) + k;
+        if (int(d.maxThisUnit) >= 0 && int(d.maxThisUnit) < want) d.maxThisUnit = want;
+    }
+    void Unhold(const string &in n) {
+        int64 h = 0;
+        if (!held.get(n, h)) return;
+        if (--h > 0) { held.set(n, h); return; }
+        held.delete(n);
+        int64 cap = -1;
+        CCircuitDef@ d = ai.GetCircuitDef(n);
+        if (savedCap.get(n, cap) && d !is null) d.maxThisUnit = int(cap);
+        savedCap.delete(n);
+    }
+    void UnholdAll(const array<string> &in names) { for (uint i = 0; i < names.length(); ++i) Unhold(names[i]); }
+
     // Queues `each` of every kind in `lab`; the names queued (empty when none could be). O(kinds x each).
     array<string> Queue(CCircuitUnit@ lab, int each) {
         array<string> queued;
         const array<string> kinds = KindsFor(lab.circuitDef.GetName());
         for (uint k = 0; k < kinds.length(); ++k) {
             CCircuitDef@ d = ai.GetCircuitDef(kinds[k]);
-            if (d is null || !lab.circuitDef.CanBuild(d) || !d.IsAvailable(ai.frame)) continue;
+            if (d is null || !lab.circuitDef.CanBuild(d)) continue;
+            Hold(d, each);
+            if (!d.IsAvailable(ai.frame)) { for (int i = 0; i < each; ++i) Unhold(kinds[k]); continue; }
             for (int i = 0; i < each; ++i) {
                 IUnitTask@ r = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, d, lab.GetPos(ai.frame), 64.f));
                 if (r !is null) queued.insertLast(kinds[k]);
+                else Unhold(kinds[k]);
             }
         }
         return queued;
@@ -193,6 +224,7 @@ namespace SquadUtility {
             CCircuitUnit@ p = ai.GetTeamUnit(o.lab);
             if (p is null || p.circuitDef is null) continue;
             o.owed.removeAt(uint(k));
+            Unhold(n);
             return Enlist(o, unit, "our " + p.circuitDef.GetName() + " " + p.id);
         }
         return false;
@@ -222,6 +254,7 @@ namespace SquadUtility {
             const bool stale = ai.frame - o.started > AiMax(60, Global::BattleSquads::UtilityDeliverSeconds) * SECOND;
             if (gone || done || stale) {
                 if (o.state == 2 && o.donor >= 0 && !done) AiSendMessage(MSG + "|cancel|" + o.token, o.donor);
+                UnholdAll(o.owed);   // our lab's units that never came: caps back
                 Log(o.label + " (squad " + o.squad + "): utility order closed, " + o.admitted + "/" + o.wanted + " joined ("
                     + (done ? "complete" : (gone ? "squad gone" : "timed out")) + ")");
                 orders.removeAt(uint(i));
@@ -272,6 +305,7 @@ namespace SquadUtility {
             if (k < 0) continue;
             if (unit.GetProducerId() != o.lab) continue;
             o.names.removeAt(uint(k));
+            Unhold(n);
             o.gifts.insertLast(unit.id);
             return;
         }
@@ -283,6 +317,7 @@ namespace SquadUtility {
             if (!Team::IsAlly(o.team) || ai.frame - o.since > AiMax(60, Global::BattleSquads::UtilityDeliverSeconds) * SECOND) {
                 Log("utility for team " + o.team + " (request " + o.token + ") dropped: " + (Team::IsAlly(o.team) ? "timed out" : "not an ally")
                     + ", " + o.given + " given");
+                UnholdAll(o.names);
                 owedTo.removeAt(uint(i));
                 continue;
             }
@@ -348,7 +383,11 @@ namespace SquadUtility {
         }
         if (verb == "cancel") {
             const int at = FindOwed(from, tok);
-            if (at >= 0) { Log("utility for team " + from + " cancelled (" + owedTo[at].given + " given; the rest stays ours)"); owedTo.removeAt(uint(at)); }
+            if (at >= 0) {
+                Log("utility for team " + from + " cancelled (" + owedTo[at].given + " given; the rest stays ours)");
+                UnholdAll(owedTo[at].names);
+                owedTo.removeAt(uint(at));
+            }
             return true;
         }
         const int i = FindToken(tok);
@@ -370,6 +409,13 @@ namespace SquadUtility {
     }
 
     void Load() {
+        array<string>@ keys = savedCap.getKeys();
+        for (uint i = 0; i < keys.length(); ++i) {
+            int64 cap = -1;
+            CCircuitDef@ d = ai.GetCircuitDef(keys[i]);
+            if (savedCap.get(keys[i], cap) && d !is null) d.maxThisUnit = int(cap);
+        }
+        savedCap.deleteAll(); held.deleteAll();
         orders.resize(0); incoming.resize(0); incomingSquad.resize(0); incomingAt.resize(0); owedTo.resize(0);
     }
 }
