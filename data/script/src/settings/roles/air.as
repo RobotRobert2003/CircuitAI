@@ -73,8 +73,8 @@ float EcoPadReclaimAtFusionProgress = 0.5f; // T1 energy reclaim starts while th
 int EcoPadReclaimConcurrent = 16;
 float EcoPadReclaimEnergyShare = 0.5f;   // T1 energy output retired up to this share of the reactors' energy    // reclaim jobs at once (every T1 constructor; the energy margin still holds)
 float EcoPadConverterEnergyShare = 0.8f; // advanced converters' draw up to this share of the reactors' energy
-float EcoPadReactorFundSeconds = 120.0f; // next pad reactor once bank + this many seconds of income covers it
-float EcoPadReactorIncomeShare = 0.7f;
+float EcoPadReactorFundSeconds = 240.0f; // next pad reactor once bank + this many seconds of income covers it (Glitters v1: 120 s left 2.4 min gaps between AFUS)
+float EcoPadReactorIncomeShare = 0.85f;
 // Owner 2026-11-24: two ordinary fusions stand before the first advanced fusion
 // (the energy-income gate below still opens it earlier when reached); 0 = income gate only.
 int FusionsBeforeAfus = 2;
