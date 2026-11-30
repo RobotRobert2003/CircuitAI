@@ -193,7 +193,20 @@ namespace TechGrowth {
     // a floating bank sends the AFUS seat to converters; no conversion headroom sends the converter
     // seat to the AFUS frame. Each branch is one admission check and at most one bounded native
     // lookup (FindUnfinishedNear) on this worker's own ask; no scan, no extra commands.
-    IUnitTask@ SeatWork(CCircuitUnit@ u,int seat) {
+    // Seat diagnostics: the branch each seat took, logged when it changes (at most one line per
+    // seat per 20 s). Two strings and two ints; no scan.
+    array<string> seatWhy={"","","",""};
+    array<int> seatWhyFrame={-100000,-100000,-100000,-100000};
+    IUnitTask@ Note(int seat,CCircuitUnit@ u,const string &in why,IUnitTask@ work) {
+        if(seat>=0 && seat<4 && (seatWhy[seat]!=why) && ai.frame-seatWhyFrame[seat]>=20*SECOND) {
+            seatWhy[seat]=why; seatWhyFrame[seat]=ai.frame;
+            GenericHelpers::LogUtil("[TECH][Growth] seat "+(seat==2?"AFUS":"converter")+" "+u.id+": "+why
+                +" | M +"+int(aiEconomyMgr.metal.income)+" bank "+int(aiEconomyMgr.metal.current)
+                +", E +"+int(aiEconomyMgr.energy.income)+" bank "+int(aiEconomyMgr.energy.current)+"/"+int(aiEconomyMgr.energy.storage),1);
+        }
+        return work;
+    }
+    IUnitTask@ SeatWork(CCircuitUnit@ u,int seat,const EcoPlanner::State@ state) {
         const string side=Global::AISettings::Side;
         const string afusName=UnitHelpers::GetAdvFusionNameForSide(side);
         const string convName=UnitHelpers::GetAdvEnergyConverterNameForSide(side);
@@ -208,28 +221,41 @@ namespace TechGrowth {
             aiEconomyMgr.metal.current,Global::RoleSettings::Tech::GrowthMetalReserve,afus.costM,
             aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,aiEconomyMgr.energy.income,afus.costE,
             Global::RoleSettings::Tech::GrowthDrainSeconds,aiEconomyMgr.isEnergyStalling);
+        const string flags=(floats?" floats":"")+(headroom?" headroom":"")+(funded?" funded":"");
         if(seat==3 || (floats && !funded)) {
             if(headroom || floats) {
                 TechBuild::LiftCapForRole(convName);
                 @work=TechBuild::BuildByLayout(u,convName,Task::BuildType::CONVERT);
-                if(work is null) @work=TechBuild::AssistNearestOf(u,convName);
-                if(work !is null) return work;
+                if(work !is null) return Note(seat,u,"builds a converter"+flags,work);
+                @work=TechBuild::AssistNearestOf(u,convName);
+                if(work !is null) return Note(seat,u,"helps a converter frame"+flags,work);
             }
         }
         if(seat==2 || !headroom) {
             TechBuild::LiftCapForRole(afusName);
-            if(seat==2 && (!floats || funded)) @work=TechBuild::BuildByLayout(u,afusName,Task::BuildType::ENERGY,funded);
-            if(work is null) @work=TechBuild::AssistAfus(u);
+            if(seat==2) {
+                // Turrets at the reactor first while its local build power is short of the
+                // income-scaled target: the AFUS goes up faster each time (the growth curve).
+                @work=SupportCurrentReactor(u,state);
+                if(work !is null) return Note(seat,u,"turret for the AFUS frame"+flags,work);
+            }
+            if(seat==2 && (!floats || funded)) {
+                @work=TechBuild::BuildByLayout(u,afusName,Task::BuildType::ENERGY,funded);
+                if(work !is null) return Note(seat,u,"builds/assists an AFUS"+flags,work);
+            }
+            @work=TechBuild::AssistAfus(u);
             if(work is null) @work=TechBuild::AssistNearestOf(u,afusName);
-            if(work !is null) return work;
+            if(work !is null) return Note(seat,u,"helps the AFUS frame"+flags,work);
         }
         // A reserved site waiting for its support turret: build that turret rather than wait.
         @work=Layout::EconomySupport(u);
-        if(work !is null) return work;
+        if(work !is null) return Note(seat,u,"support turret for a reserved site"+flags,work);
         // No AFUS or converter to start: help any energy project of ours already going up.
         if(Builder::EnergyBuildTask !is null && !Builder::EnergyBuildTask.IsDead())
-            return Builder::EnqueueAssistEnergy(Task::Priority::HIGH,30*SECOND,Global::RoleSettings::Tech::EnergyFocusMaxAssists);
-        return null;
+            return Note(seat,u,"helps the energy project"+flags,
+                Builder::EnqueueAssistEnergy(Task::Priority::HIGH,30*SECOND,Global::RoleSettings::Tech::EnergyFocusMaxAssists));
+        string afusWhy=afus is null?"no def":(!TechBuild::CanStartAfus(afus)?"AFUS commitment":(!TechBuild::EnergyAllowed(afusName)?"energy not allowed":"no AFUS site"));
+        return Note(seat,u,"waits ("+afusWhy+")"+flags,null);
     }
     IUnitTask@ Work(CCircuitUnit@ u, const EcoPlanner::State@ state, CCircuitUnit@ project) {
         const int seat=Claim(u);
@@ -255,7 +281,7 @@ namespace TechGrowth {
                 @work=Layout::NanoTask(u,Task::Priority::HIGH,1);
             }
         } else if(Global::RoleSettings::Tech::GrowthSeatsAtFusion) {
-            @work=SeatWork(u,seat);
+            @work=SeatWork(u,seat,state);
         } else {
             const string name=seat==2?UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side)
                 :UnitHelpers::GetAdvEnergyConverterNameForSide(Global::AISettings::Side);
