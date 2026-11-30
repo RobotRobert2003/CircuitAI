@@ -202,7 +202,13 @@ namespace TechGrowth {
         IUnitTask@ work;
         const bool floats=TechChain::EnergyBankFloats();
         const bool headroom=conv !is null && EcoPlanner::TechConversionHeadroom()>=aiEconomyMgr.GetEnergyUse(conv);
-        if(seat==3 || floats) {
+        // Both banks full (headless 11-30 Bismuth 15 min: metal 3,854 with energy floating): the metal
+        // already funds the next AFUS, so the AFUS seat starts it instead of more converters.
+        const bool funded=afus !is null && TechEconomyMath::FundedGrowthReactor(
+            aiEconomyMgr.metal.current,Global::RoleSettings::Tech::GrowthMetalReserve,afus.costM,
+            aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,aiEconomyMgr.energy.income,afus.costE,
+            Global::RoleSettings::Tech::GrowthDrainSeconds,aiEconomyMgr.isEnergyStalling);
+        if(seat==3 || (floats && !funded)) {
             if(headroom || floats) {
                 TechBuild::LiftCapForRole(convName);
                 @work=TechBuild::BuildByLayout(u,convName,Task::BuildType::CONVERT);
@@ -212,11 +218,7 @@ namespace TechGrowth {
         }
         if(seat==2 || !headroom) {
             TechBuild::LiftCapForRole(afusName);
-            const bool funded=afus !is null && TechEconomyMath::FundedGrowthReactor(
-                aiEconomyMgr.metal.current,Global::RoleSettings::Tech::GrowthMetalReserve,afus.costM,
-                aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,aiEconomyMgr.energy.income,afus.costE,
-                Global::RoleSettings::Tech::GrowthDrainSeconds,aiEconomyMgr.isEnergyStalling);
-            if(seat==2 && !floats) @work=TechBuild::BuildByLayout(u,afusName,Task::BuildType::ENERGY,funded);
+            if(seat==2 && (!floats || funded)) @work=TechBuild::BuildByLayout(u,afusName,Task::BuildType::ENERGY,funded);
             if(work is null) @work=TechBuild::AssistAfus(u);
             if(work is null) @work=TechBuild::AssistNearestOf(u,afusName);
             if(work !is null) return work;
