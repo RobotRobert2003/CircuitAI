@@ -20,6 +20,19 @@ namespace TechGrowth {
         return true;
     }
     bool SeatsOn() { return active || T2SeatsOn(); }
+    int Finished(const string &in name) {
+        CCircuitDef@ d=ai.GetCircuitDef(name);
+        return d is null?0:d.count-aiBuilderMgr.GetUnfinishedCount(d);
+    }
+    bool FoundationReady() {
+        const string side=Global::AISettings::Side;
+        if(UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2BotConstructors())
+            +UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2AirConstructors())==0) return false;
+        if(Finished(UnitHelpers::GetFusionNameForSide(side))+Finished(UnitHelpers::GetAdvFusionNameForSide(side))==0) return false;
+        const int owned=int(Economy::MexTracker::myMexes.length());
+        return EarlyMexUpgraders::OpenCount()==0
+            || EarlyMexUpgraders::UpgradedCount()>=AiMin(Global::RoleSettings::Tech::GrowthSeatMexUpgrades,AiMax(1,owned));
+    }
     bool reclaimMarked=false;
     int lastTick=-SECOND;
     int nanoId=-1, afusId=-1, converterId=-1;
@@ -50,13 +63,13 @@ namespace TechGrowth {
         if(!Global::RoleSettings::Tech::GrowthEnabled || Global::AISettings::Role!=AiRole::TECH) {
             active=false; nanoId=-1; afusId=-1; converterId=-1; return;
         }
-        // Owner 2026-11-30: the seats open with the first finished T2 constructor (land or air).
-        // Once a second until latched: six fixed-roster count reads, no unit scan.
-        if(!t2Seats && Global::RoleSettings::Tech::GrowthSeatsFromFirstT2
-            && UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2BotConstructors())
-               +UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2AirConstructors())>0) {
+        // Owner 2026-11-30: the seats open with a T2 constructor, a standing fusion/AFUS and the mex
+        // foundation (GrowthSeatMexUpgrades own mexes upgraded, or none open). Once a second until
+        // latched: a few fixed-roster count reads, no unit scan.
+        if(!t2Seats && Global::RoleSettings::Tech::GrowthSeatsAtFusion && FoundationReady()) {
             t2Seats=true;
-            GenericHelpers::LogUtil("[TECH][Growth] first T2 constructor: AFUS and converter seats open (dedicated eco builders)",1);
+            GenericHelpers::LogUtil("[TECH][Growth] fusion and mex foundation stand (upgraded "+EarlyMexUpgraders::UpgradedCount()
+                +", open "+EarlyMexUpgraders::OpenCount()+"): AFUS and converter seats open (dedicated eco builders)",1);
         }
         if(!active && (reclaimMarked || aiTerrainMgr.GetLayoutInt("tech.growth.reclaim",0)>0)) {
             active=true;
@@ -88,7 +101,7 @@ namespace TechGrowth {
     }
     // A newly finished T2 constructor fills a vacant AFUS/converter seat before donation can take it.
     bool ClaimOnBuilt(CCircuitUnit@ u) {
-        if(!Global::RoleSettings::Tech::GrowthSeatsFromFirstT2 || u is null) return false;
+        if(!Global::RoleSettings::Tech::GrowthSeatsAtFusion || u is null) return false;
         Tick();
         if(!SeatsOn() || (afusId>=0 && converterId>=0)) return false;
         const int seat=Claim(u);
@@ -98,7 +111,7 @@ namespace TechGrowth {
     // The seat has been open EcoSeatVacantSeconds: the T2 bot lab makes a constructor for it.
     int vacantSince=-1;
     bool SeatVacantLong() {
-        if(!Global::RoleSettings::Tech::GrowthSeatsFromFirstT2 || !SeatsOn() || (afusId>=0 && converterId>=0)) { vacantSince=-1; return false; }
+        if(!Global::RoleSettings::Tech::GrowthSeatsAtFusion || !SeatsOn() || (afusId>=0 && converterId>=0)) { vacantSince=-1; return false; }
         if(vacantSince<0) vacantSince=ai.frame;
         return ai.frame-vacantSince>=Global::RoleSettings::Tech::EcoSeatVacantSeconds*SECOND;
     }
@@ -239,7 +252,7 @@ namespace TechGrowth {
                 // nano order at a time; no speculative queue of new projects.
                 @work=Layout::NanoTask(u,Task::Priority::HIGH,1);
             }
-        } else if(Global::RoleSettings::Tech::GrowthSeatsFromFirstT2) {
+        } else if(Global::RoleSettings::Tech::GrowthSeatsAtFusion) {
             @work=SeatWork(u,seat);
         } else {
             const string name=seat==2?UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side)
