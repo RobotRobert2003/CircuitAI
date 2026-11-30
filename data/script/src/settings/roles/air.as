@@ -186,7 +186,7 @@ int FusionsBeforeAfus = 2;
             // standing plant, completing its twenty-turret bank before expansion,
             // and PlantBankFraction of its cost banked. INV-243 reports a bank
             // full PlantOverflowSeconds with fewer plants than the income wants.
-            float T2PlantSecondMetalIncome = 50.0f;
+            float T2PlantSecondMetalIncome = 70.0f; // owner 2026-11-30: 50 -> 70 to help AIR eco before the 2nd plant
             float T2PlantMetalIncomeStep = 40.0f;
             int MaxT2AirPlants = 8;
             int T2PlantExpansionTurrets = 20;
