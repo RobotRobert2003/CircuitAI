@@ -29,4 +29,8 @@ namespace Global { namespace StartPick {
 	float ClusterRadius = 450.0f;
 	// An extra spot keeps this far from every spot already taken by the team.
 	float ExtraSpacing = 900.0f;
+	// A map's secondary big-team spot set (MapConfig.BigTeamSpots, e.g. the 12v12 sets of Special
+	// Creek, Special Reef and All That Glitters Extended) replaces its 8v8 spots when our ally team
+	// has at least the set's BigTeamSize AIs of ours. Off = always the 8v8 spots (plus extras).
+	bool BigTeamSets = true;
 }}

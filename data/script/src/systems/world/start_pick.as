@@ -255,6 +255,20 @@ namespace StartPick {
 		GenericHelpers::LogUtil("[StartPick] " + msg, 1);
 	}
 
+	// Big-team spot set (owner 2026-11-30): when the map config has a secondary set and our ally
+	// team has at least its BigTeamSize AIs of ours (GetAllySameAITeams: same AI, our ally team),
+	// the set replaces cfg.StartSpots. Called on StartPick::Run's copy and on Global::Map::Config in
+	// setupMap, so the start pick, the role and every later reader of the map's spots use one set.
+	// Every ally sees the same team list, so they all switch together. Cost: once per AI at start.
+	bool UseBigTeamSet(MapConfig@ cfg) {
+		if (cfg is null || !Global::StartPick::BigTeamSets || cfg.BigTeamSpots.length() == 0) return false;
+		const uint ais = aiSetupMgr.GetAllySameAITeams().length();
+		const bool used = cfg.UseBigTeamSet(ais);
+		Log("map '" + cfg._mapNameMatch + "' has a " + cfg.BigTeamSize + "-AI spot set; our team has " + ais
+			+ " AIs: " + (used ? "using the big-team set (" + cfg.StartSpots.length() + " spots)" : "keeping the regular spots"));
+		return used;
+	}
+
 	void Run() {
 		if (done) return;
 		done = true;
@@ -264,6 +278,7 @@ namespace StartPick {
 			return;
 		}
 		MapConfig cfg = Maps::mapManager.getMapConfig(ai.GetMapName());
+		UseBigTeamSet(cfg);
 		const uint n = cfg.StartSpots.length();
 		if (n == 0) {
 			Log("no StartSpots for '" + ai.GetMapName() + "'; game guesses the start");

@@ -293,6 +293,9 @@ namespace Setup {
 		Global::Map::MapName = ai.GetMapName();
 		GenericHelpers::LogUtil("MAP_NAME: " + Global::Map::MapName, 1);
 		Global::Map::Config = Maps::mapManager.getMapConfig(Global::Map::MapName);
+		// 12v12 (owner 2026-11-30): the map's big-team spot set when our team is that large,
+		// the same switch StartPick::Run made, so the picked spot index means the same list
+		StartPick::UseBigTeamSet(Global::Map::Config);
 
 		GenericHelpers::LogUtil("Selected Map Config: " + Global::Map::Config._mapNameMatch, 1);
 
