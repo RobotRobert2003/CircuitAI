@@ -887,13 +887,27 @@ namespace AirEcoLayout {
             if (b.spine) {
                 // Half pad: fusions on its fusion slots, advanced fusions and advanced
                 // converters on their pre-reserved bays, nearest the turrets first.
-                const int bay = PadSlot(b, d, u);
+                int bay = PadSlot(b, d, u);
+                bool packed = false;
+                // Played (Glitters 11-30 v4): a cramped home gave an 8-row pad (4 AFUS bays,
+                // 14 converter bays), no wind site or block fitted after it, and 12,000 E
+                // floated from minute 30 with AFUS stuck at 4. Once its bays are used the pad
+                // packs into its own spare ground (the service ends), nearest the turrets.
+                const string padKey = b.key + ".pack." + d.GetName();
+                int padUntil = 0;
+                if (bay < 0 && !(blockNoRoom.get(padKey, padUntil) && ai.frame < padUntil)) {
+                    bay = aiTerrainMgr.PackNearGroup(b.zone, d, b.group, b.facing, b.centre, 0.0f, 0.0f, 0);
+                    if (bay < 0) blockNoRoom.set(padKey, ai.frame + 20 * SECOND);
+                    else if (!aiTerrainMgr.CanReachAt(u, aiTerrainMgr.GetReservationPos(bay), u.circuitDef.GetBuildDistance())) {
+                        aiTerrainMgr.ReleaseReservation(bay); bay = -1;
+                    } else packed = true;
+                }
                 if (bay < 0) continue;
                 IUnitTask@ padTask = AirLayout::Pinned(type, priority, d, bay);
-                if (padTask is null) continue;
+                if (padTask is null) { if (packed) aiTerrainMgr.ReleaseReservation(bay); continue; }
                 b.work.insertLast(bay);
                 if (IsFusion(d)) fusionFailSince = -1;
-                GenericHelpers::LogUtil("[AIR][Pad] place " + d.GetName() + " slot=" + bay + " at "
+                GenericHelpers::LogUtil("[AIR][Pad] place " + d.GetName() + (packed ? " (spare ground)" : "") + " slot=" + bay + " at "
                     + int(aiTerrainMgr.GetReservationPos(bay).x) + "," + int(aiTerrainMgr.GetReservationPos(bay).z)
                     + " reactorsE=" + int(ReactorEnergy()) + " converters=" + (d.count + aiBuilderMgr.GetUnfinishedCount(d)), 1);
                 return padTask;
