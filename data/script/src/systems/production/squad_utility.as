@@ -34,6 +34,7 @@ namespace SquadUtility {
         int started = -1, readyBy = -1;
         int lab = -1;              // our lab building it, -1 none
         array<string> owed;        // names still to come from our lab
+        array<string> toPlace;     // of those, not yet handed to the lab (FactoryMakeTask)
         int state = 0;             // 0 our lab, 1 asking allies, 2 an ally builds it, 3 none to be had
         int askFrame = -1, acceptFrame = -1, donor = -1;
         array<int> offerTeam;
@@ -53,6 +54,7 @@ namespace SquadUtility {
         bool vehicle = false;      // the lab type we offered (bot lab or vehicle plant)
         bool queued = false;
         array<string> names;       // still to be built for them
+        array<string> toPlace;     // of those, not yet handed to our lab (FactoryMakeTask)
         array<int> gifts;          // built for them, not given yet
         int given = 0;
     }
@@ -117,7 +119,10 @@ namespace SquadUtility {
     }
     void UnholdAll(const array<string> &in names) { for (uint i = 0; i < names.length(); ++i) Unhold(names[i]); }
 
-    // Queues `each` of every kind in `lab`; the names queued (empty when none could be). O(kinds x each).
+    // `each` of every kind `lab` builds, caps lifted; the names planned (empty when none can be).
+    // Headless 11-29: recruits enqueued up front were never taken by a FRONT vehicle plant whose
+    // policy hands it its own task each ask (LandSiege Merls); the lab now gets them one by one
+    // from Factory::AiMakeTask (FactoryMakeTask below). O(kinds x each).
     array<string> Queue(CCircuitUnit@ lab, int each) {
         array<string> queued;
         const array<string> kinds = KindsFor(lab.circuitDef.GetName());
@@ -126,13 +131,50 @@ namespace SquadUtility {
             if (d is null || !lab.circuitDef.CanBuild(d)) continue;
             Hold(d, each);
             if (!d.IsAvailable(ai.frame)) { for (int i = 0; i < each; ++i) Unhold(kinds[k]); continue; }
-            for (int i = 0; i < each; ++i) {
-                IUnitTask@ r = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, d, lab.GetPos(ai.frame), 64.f));
-                if (r !is null) queued.insertLast(kinds[k]);
-                else Unhold(kinds[k]);
-            }
+            for (int i = 0; i < each; ++i) queued.insertLast(kinds[k]);
         }
         return queued;
+    }
+
+    // The next planned unit as this lab's task, or null; a kind the lab cannot build now is
+    // dropped from `toPlace` and `owed`. Returns the dropped count through `dropped`. O(planned).
+    IUnitTask@ Next(CCircuitUnit@ lab, array<string>@ toPlace, array<string>@ owed, int &out dropped) {
+        dropped = 0;
+        while (toPlace.length() > 0) {
+            const string n = toPlace[0];
+            toPlace.removeAt(0);
+            CCircuitDef@ d = ai.GetCircuitDef(n);
+            if (d !is null && lab.circuitDef.CanBuild(d) && d.IsAvailable(ai.frame)) {
+                IUnitTask@ r = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, d, lab.GetPos(ai.frame), 64.f));
+                if (r !is null) return r;
+            }
+            const int k = owed.find(n);
+            if (k >= 0) owed.removeAt(uint(k));
+            Unhold(n);
+            ++dropped;
+        }
+        return null;
+    }
+
+    // Factory::AiMakeTask, before the role policies: a lab that owes squad utility (ours or an
+    // ally's) builds it first. O(orders + owed) per ask; null at once when nothing is owed.
+    IUnitTask@ FactoryMakeTask(CCircuitUnit@ u) {
+        if (u is null || (orders.length() == 0 && owedTo.length() == 0)) return null;
+        int dropped = 0;
+        for (uint i = 0; i < orders.length(); ++i) {
+            Order@ o = orders[i];
+            if (o.state != 0 || o.lab != u.id || o.toPlace.length() == 0) continue;
+            IUnitTask@ t = Next(u, o.toPlace, o.owed, dropped);
+            o.wanted = AiMax(o.admitted, o.wanted - dropped);
+            if (t !is null) return t;
+        }
+        for (uint i = 0; i < owedTo.length(); ++i) {
+            Owed@ o = owedTo[i];
+            if (!o.queued || o.lab != u.id || o.toPlace.length() == 0) continue;
+            IUnitTask@ t = Next(u, o.toPlace, o.names, dropped);
+            if (t !is null) return t;
+        }
+        return null;
     }
 
     int FindSquad(int squad) { for (uint i = 0; i < orders.length(); ++i) if (orders[i].squad == squad) return int(i); return -1; }
@@ -156,6 +198,7 @@ namespace SquadUtility {
         CCircuitUnit@ lab = OwnLab(vehicle, near);
         if (lab !is null) {
             o.owed = Queue(lab, Each());
+            o.toPlace = o.owed;
             if (o.owed.length() > 0) {
                 o.lab = lab.id; o.wanted = int(o.owed.length()); o.state = 0;
                 orders.insertLast(o);
@@ -326,6 +369,7 @@ namespace SquadUtility {
                 CCircuitUnit@ lab = OwnLab(o.vehicle, Global::Map::StartPos);   // the type we offered
                 if (lab is null) { Log("utility for team " + o.team + ": our T2 ground lab is gone"); owedTo.removeAt(uint(i)); continue; }
                 o.names = Queue(lab, o.each);
+                o.toPlace = o.names;
                 o.queued = true; o.lab = lab.id;
                 Log("building " + o.names.length() + " utility for team " + o.team + " in our " + lab.circuitDef.GetName() + " " + lab.id
                     + " (" + Join(o.names) + ")");
