@@ -47,6 +47,33 @@ int EcoBlockSiteLeftover = 2;       // modes 1-2: the site counts as clear with 
 int EcoBlockSiteReclaimConcurrent = 4; // reclaim jobs at once while a site is clearing
 float EcoBlockConverterDrawShare = 1.0f; // advanced converters' total draw stays under this share of energy income
 int EcoBlockFirstSeconds = 90;     // the first block's ground is reserved this early (no T1 sprawl over it)
+// Owner 2026-11-30 (half pad): AIR's first eco block is a half-length copy of TECH's
+// economy spine (native PlanEconomySpine: a support column, reactor bays on one half of
+// each wing, advanced converter bays on the other), reserved in the opening, before the
+// winds spread, and never over an ally's ground (TECH's pad is an ally reservation).
+// Its first EcoPadFusions reactor bays become the fusions, EcoPadEarlyNanos turrets go
+// up with them, the T1 energy is reclaimed by every T1 constructor while the fusions
+// rise, then one advanced fusion after another fills the reactor bays, with advanced
+// converters matched to the reactors' energy. false = the EcoBlocks flow above alone.
+bool EcoPadSpine = true;
+int EcoPadSpineRows = 12;            // TECH LayoutSpineMaximumRows 24, halved
+int EcoPadSpineReactors = 12;        // reactor bays kept (EcoPadFusions become fusions); TECH 21
+int EcoPadSpineServiceDepth = 7;     // TECH 14, halved (native minimum 6)
+int EcoPadSpineCandidates = 96;      // per origin; startup only
+float EcoPadSpineSearchRadius = 384.0f;
+float EcoPadSpineNeighbourClearance = 256.0f; // the pad never touches an ally's start
+float EcoPadSpineTechRadius = 1024.0f;  // TECH starts as expansion preferences (TECH does the same for AIR)
+int EcoPadSpineFirstSeconds = 8;     // after TECH's own spine (planned at setup)
+int EcoPadSpineGiveUpSeconds = 150;  // then the ordinary first block
+int EcoPadFusions = 2;               // ordinary fusions on the pad before the advanced fusions
+int EcoPadEarlyNanos = 8;            // pad turrets raised with the first reactors
+int EcoPadNanosPerAfus = 2;          // and this many more per completed advanced fusion
+int EcoPadNanosInFlight = 3;
+float EcoPadReclaimAtFusionProgress = 0.5f; // T1 energy reclaim starts while the first fusion is this far built
+int EcoPadReclaimConcurrent = 16;    // reclaim jobs at once (every T1 constructor; the energy margin still holds)
+float EcoPadConverterEnergyShare = 0.8f; // advanced converters' draw up to this share of the reactors' energy
+float EcoPadReactorFundSeconds = 120.0f; // next pad reactor once bank + this many seconds of income covers it
+float EcoPadReactorIncomeShare = 0.7f;
 // Owner 2026-11-24: two ordinary fusions stand before the first advanced fusion
 // (the energy-income gate below still opens it earlier when reached); 0 = income gate only.
 int FusionsBeforeAfus = 2;

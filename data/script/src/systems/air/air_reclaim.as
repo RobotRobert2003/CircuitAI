@@ -10,16 +10,50 @@ namespace AirReclaim {
 
     void Tick()
     {
+        // Owner 2026-11-30: guard every handle; a job, its task or its target can be
+        // gone between asks (target reclaimed or killed, task aborted by native).
         for (int i = int(jobs.length()) - 1; i >= 0; --i) {
-            if (ai.GetTeamUnit(jobs[i].target) is null) {
-                if (jobs[i].slot >= 0) aiTerrainMgr.ReleasePersistentBuilding(jobs[i].slot);
+            Job@ job = jobs[i];
+            if (job is null) { jobs.removeAt(i); continue; }
+            if (job.target < 0 || ai.GetTeamUnit(job.target) is null) {
+                if (job.slot >= 0) aiTerrainMgr.ReleasePersistentBuilding(job.slot);
                 jobs.removeAt(i);
-            } else if (jobs[i].task is null || jobs[i].task.IsDead()) jobs.removeAt(i);
+            } else if (job.task is null || job.task.IsDead()) jobs.removeAt(i);
         }
+    }
+    // Owner 2026-11-30 (half pad): the T1 energy is reclaimed while the first fusion
+    // rises (from EcoPadReclaimAtFusionProgress built), so its metal funds the pad's
+    // fusions; the energy-margin test below still keeps the remaining income over pull.
+    bool PadEarly()
+    {
+        if (!AirEcoLayout::PadActive()) return false;
+        const string fusion = UnitHelpers::GetFusionNameForSide(Global::AISettings::Side);
+        for (uint i = 0; i < AirEconomy::owned.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(AirEconomy::owned[i]);
+            if (u !is null && u.circuitDef !is null && u.circuitDef.GetName() == fusion
+                && u.GetBuildProgress() >= Global::RoleSettings::Air::EcoPadReclaimAtFusionProgress) return true;
+        }
+        return false;
     }
     bool Allowed()
     {
-        return AirEconomy::HasReactor() && !AirEconomy::recovery && !aiEconomyMgr.isEnergyStalling;
+        return (AirEconomy::HasReactor() || PadEarly()) && !AirEconomy::recovery && !aiEconomyMgr.isEnergyStalling;
+    }
+    int Concurrent()
+    {
+        const int base = AirThinHome::ReclaimConcurrent();
+        return AirEcoLayout::PadActive() ? AiMax(base, Global::RoleSettings::Air::EcoPadReclaimConcurrent) : base;
+    }
+    // Half pad: a T1 converter goes only once standing advanced converters already
+    // convert what it did (metal income never dips): advanced draw >= retired T1 draw.
+    bool T1ConverterReplaced(const CCircuitDef@ t1)
+    {
+        if (!AirEcoLayout::PadActive() || t1 is null) return true;
+        CCircuitDef@ adv = ai.GetCircuitDef(UnitHelpers::GetAdvEnergyConverterNameForSide(Global::AISettings::Side));
+        if (adv is null) return false;
+        const float t1Use = AiMax(1.0f, aiEconomyMgr.GetEnergyUse(t1));
+        const int retired = aiTerrainMgr.GetLayoutInt("air.halfpad.t1convRetired", 0);
+        return float(adv.count) * aiEconomyMgr.GetEnergyUse(adv) >= float(retired + 1) * t1Use;
     }
     float Output(CCircuitUnit@ unit) {
         const string name=unit.circuitDef.GetName();
@@ -44,12 +78,15 @@ namespace AirReclaim {
         Tick();
         // Reuse one owned-ID snapshot; O(3N + J) for fixed three energy types,
         // J bounded cleanup jobs. Reserve output and refunds before another order.
-        if (worker is null || !worker.circuitDef.IsMobile() || !Allowed()
-            || jobs.length() >= uint(AirThinHome::ReclaimConcurrent())) return null;
+        if (worker is null || worker.circuitDef is null || !worker.circuitDef.IsMobile() || !Allowed()
+            || jobs.length() >= uint(Concurrent())) return null;
+        // Half pad: the T1 constructors reclaim; T2 constructors build the pad's reactors.
+        if (AirEcoLayout::PadActive() && UnitHelpers::GetConstructorTier(worker.circuitDef) >= 2) return null;
         float pendingOutput=0.0f,pendingRefund=0.0f;
         for(uint j=0;j<jobs.length();++j) {
+            if (jobs[j] is null) continue;
             CCircuitUnit@ target=ai.GetTeamUnit(jobs[j].target);
-            if(target !is null) {pendingOutput+=Output(target);pendingRefund+=target.circuitDef.costM;}
+            if(target !is null && target.circuitDef !is null) {pendingOutput+=Output(target);pendingRefund+=target.circuitDef.costM;}
         }
         const string side = Global::AISettings::Side;
         array<string> names = {UnitHelpers::GetWindNameForSide(side), UnitHelpers::GetSolarNameForSide(side), UnitHelpers::GetAdvSolarNameForSide(side)};
@@ -74,9 +111,10 @@ namespace AirReclaim {
             float distance = Global::RoleSettings::Air::ReclaimEnergyRadius * Global::RoleSettings::Air::ReclaimEnergyRadius;
             for (uint i = 0; i < ids.length(); ++i) {
                 CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
-                if (u is null || u.GetBuildProgress() < 1.0f || u.circuitDef.GetName() != names[tier]) continue;
+                if (u is null || u.circuitDef is null || u.GetBuildProgress() < 1.0f || u.circuitDef.GetName() != names[tier]) continue;
+                if (tier == 3 && !T1ConverterReplaced(u.circuitDef)) continue;
                 bool pending = false;
-                for (uint j = 0; j < jobs.length(); ++j) if (jobs[j].target == u.id) pending = true;
+                for (uint j = 0; j < jobs.length(); ++j) if (jobs[j] !is null && jobs[j].target == u.id) pending = true;
                 if (pending || !CandidateFits(u,pendingOutput,pendingRefund) || !AirHome::EconomySite(u.GetPos(ai.frame))
                     || !aiTerrainMgr.CanReachAt(worker, u.GetPos(ai.frame), worker.circuitDef.GetBuildDistance())) continue;
                 const bool first = AirEcoLayout::ReclaimFirst(u.GetPos(ai.frame));
@@ -85,18 +123,23 @@ namespace AirReclaim {
                 const float sq = MapHelpers::SqDist(worker.GetPos(ai.frame), u.GetPos(ai.frame)) * (first ? 0.0001f : 1.0f);
                 if (sq < distance) { @best = u; distance = sq; }
             }
-            if (best is null) continue;
+            if (best is null || ai.GetTeamUnit(best.id) is null || best.circuitDef is null) continue;
             IUnitTask@ task = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::NORMAL, best, 120 * SECOND));
             if (task is null) continue;
             Job job; job.target = best.id; @job.task = task;
-            for (uint c = 0; c < AirLayout::windClusters.length(); ++c)
-                for (uint s = 0; s < AirLayout::windClusters[c].slots.length(); ++s)
-                    if (aiTerrainMgr.GetReservationUnit(AirLayout::windClusters[c].slots[s]) is best)
-                        job.slot = AirLayout::windClusters[c].slots[s];
+            for (uint c = 0; c < AirLayout::windClusters.length(); ++c) {
+                if (AirLayout::windClusters[c] is null) continue;
+                for (uint s = 0; s < AirLayout::windClusters[c].slots.length(); ++s) {
+                    CCircuitUnit@ occupant = aiTerrainMgr.GetReservationUnit(AirLayout::windClusters[c].slots[s]);
+                    if (occupant !is null && occupant.id == best.id) job.slot = AirLayout::windClusters[c].slots[s];
+                }
+            }
             jobs.insertLast(job);
             if (tier == 3 && creditedConverters) AirThinHome::replaceCredit -= Global::RoleSettings::Air::ConverterDraw;
+            if (tier == 3 && AirEcoLayout::PadActive())
+                aiTerrainMgr.SetLayoutInt("air.halfpad.t1convRetired", aiTerrainMgr.GetLayoutInt("air.halfpad.t1convRetired", 0) + 1);
             Lifecycle::Retire(best, tier == 3 ? "AIR T1 converter retired past the first fusion (thin home)" : "AIR low-tier energy replaced by completed reactor");
-            if (!AirEconomy::HasReactor()) Invariants::Violation("INV-110", "AIR", "low-tier energy reclaim without completed reactor");
+            if (!AirEconomy::HasReactor() && !PadEarly()) Invariants::Violation("INV-110", "AIR", "low-tier energy reclaim without completed reactor");
             GenericHelpers::LogUtil("[AIR][Reclaim] " + names[tier] + " id=" + best.id + " worker=" + worker.id, 1);
             return task;
         }

@@ -13,6 +13,55 @@ namespace AirGrowth {
         return AirBuild::Assist(u, true, null, false, UnitHelpers::IsAirConstructor(u.circuitDef)
             ? Global::RoleSettings::Air::HomeEconomyRadius * 2.0f : 1800.0f);
     }
+    // Owner 2026-11-30 (half pad): TECH's eco scaling on the pad. After the first fusion
+    // (FirstFusion's timing) the second pad fusion, then one advanced fusion after
+    // another, each on the pad's next bay, one reactor at a time (TECH AfusAtOnce 1):
+    // the next is ordered once bank + EcoPadReactorFundSeconds of income share covers
+    // it; while one rises, idle T2 constructors assist it. Converters are not ordered
+    // here: they follow the reactors' energy (AirEcoLayout::PadConverterCap).
+    int padLog = -100000;
+    IUnitTask@ PadReactor(CCircuitUnit@ u)
+    {
+        if (u is null || u.circuitDef is null || !AirEcoLayout::PadActive() || AirEconomy::recovery
+            || UnitHelpers::GetConstructorTier(u.circuitDef) < 2 || !AirEconomy::HasReactor()) return null;
+        const string side = Global::AISettings::Side;
+        CCircuitDef@ fusion = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(side));
+        CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(side));
+        const int fusions = AirEconomy::CompletedFusions(), afus = AirEconomy::CompletedAfus();
+        const bool fusionNext = afus == 0 && fusions < Global::RoleSettings::Air::EcoPadFusions;
+        CCircuitDef@ d = fusionNext ? fusion : af;
+        if (d is null || !AirBuild::Can(u, d)) return null;
+        // One reactor at a time: help the one under way.
+        CCircuitUnit@ frame = null;
+        for (uint i = 0; i < 2 && frame is null; ++i) {
+            CCircuitDef@ kind = i == 0 ? af : fusion;
+            if (kind !is null) @frame = aiBuilderMgr.FindUnfinishedNear(Global::Map::StartPos, Global::RoleSettings::Air::HomeEconomyRadius, kind);
+        }
+        if (frame !is null || AirBuild::ReactorPending()) return frame is null ? null : AssistReactor(u);
+        if (!AirEconomy::MexesReady() || AirEconomy::PlantUnbanked()) return null;
+        if (!fusionNext) {
+            // AIR's advanced fusion cap stands at 0 until lifted (as in MakeTask below).
+            if (!d.IsBuildAllowed()) return null;
+            if (d.maxThisUnit <= d.count) d.maxThisUnit = d.count + 1;
+        }
+        const float share = Global::RoleSettings::Air::EcoPadReactorIncomeShare;
+        const float horizon = Global::RoleSettings::Air::EcoPadReactorFundSeconds;
+        if (!ProductionMath::Funded(AirEconomy::bankM, AirEconomy::metal * share, 150.0f, AirBuild::Committed(false), d.costM, horizon)
+            || !ProductionMath::Funded(AirEconomy::bankE, AirEconomy::energy * share, 500.0f, AirBuild::Committed(true), d.costE, horizon)) {
+            if (ai.frame - padLog >= 30 * SECOND) {
+                padLog = ai.frame;
+                GenericHelpers::LogUtil("[AIR][Pad] next " + d.GetName() + " waits for funding: bank " + int(AirEconomy::bankM)
+                    + " M " + int(AirEconomy::bankE) + " E, income " + int(AirEconomy::metal) + " M " + int(AirEconomy::energy)
+                    + " E, cost " + int(d.costM) + " M " + int(d.costE) + " E", 1);
+            }
+            return null;
+        }
+        IUnitTask@ t = AirLayout::Place(u, d, Task::BuildType::ENERGY, Task::Priority::HIGH, true);
+        if (t !is null)
+            GenericHelpers::LogUtil("[AIR][Pad] " + d.GetName() + " ordered: fusions " + fusions + " AFUS " + afus
+                + " M=" + int(AirEconomy::metal) + " E=" + int(AirEconomy::energy) + " bank " + int(AirEconomy::bankM), 1);
+        return t;
+    }
     IUnitTask@ MakeTask(CCircuitUnit@ u)
     {
         if (!AirEconomy::TechGrowth()) return null;
