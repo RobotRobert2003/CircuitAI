@@ -354,6 +354,15 @@ int FusionsBeforeAfus = 2;
             float RadarBacklineInset = 256.0f;
             int MassBomberOrdersClear = 8;
             int MassBomberOrdersParity = 5;
+            // owner 2026-11-30: once the home fighter screen is at its target (HomeTarget,
+            // capped by HomeFighterCeiling), a bigger enemy air force no longer zeroes the
+            // bomber share (played: 272 home fighters vs target 60, 495 fallback fighters
+            // and 19 bombers). Above LateBomberMetal income each T2 air plant then orders
+            // its bombers LateBomberBatch at a time, and its fallback order is a bomber.
+            float LateBomberMetal = 100.0f;   // metal/s
+            int LateBomberBatch = 5;          // consecutive bomber orders per plant
+            int LateBomberOrders = 8;         // bomber orders per ten once the screen is full
+            float LateFighterOverfill = 1.25f; // fallback fighters stop above HomeTarget x this
             float StrikeReserveSeconds = 120.0f;
             float StrikeUnknownReserve = 0.25f;
             float StrikeRiskScale = 0.002f;

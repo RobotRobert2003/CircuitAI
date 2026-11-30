@@ -250,9 +250,13 @@ namespace AirProduction {
         // Produce() above already funds the ground-defense deficit first.
         // A lingering contact must not veto replacement bomber production
         // once that reserve is funded. An air superiority emergency still can.
-        const int strikeOrders = airEmergency ? 0 : AirMath::BomberOrders(homeValue, AirEconomy::EnemyAir(),
-            AirEconomy::MassBombers() ? Global::RoleSettings::Air::MassBomberOrdersClear : Global::RoleSettings::Air::BomberOrdersClear,
-            AirEconomy::MassBombers() ? Global::RoleSettings::Air::MassBomberOrdersParity : Global::RoleSettings::Air::BomberOrdersParity);
+        // owner 2026-11-30: late game (LateBomberMetal income) a T2 plant finishes its
+        // bomber batch (LateBomberBatch in a row) before any discretionary fighter.
+        if (advanced && !airEmergency) {
+            @t = LateBomberBatch(u, side);
+            if (t !is null) return t;
+        }
+        const int strikeOrders = airEmergency ? 0 : AirEconomy::StrikeOrders(homeValue);
         const bool strike = strikeOrders > 0 && AirMath::BomberTurn(aiTerrainMgr.GetLayoutInt("air.mix." + u.id, 0), strikeOrders);
         if (basic && strike && !AirRaids::OpeningPending() && AirEconomy::metal >= 12.0f) {
             const string bomber = side == "cortex" ? "corshad" : side == "legion" ? "legmos" : "armthund";
@@ -302,7 +306,7 @@ namespace AirProduction {
                 }
                 if (t is null && bombersWanted) {
                     @t = Recruit(u, bomber, Projected(bd) + 1, "wave.bomber", Task::Priority::NORMAL);
-                    if (t !is null) AirLiches::Ordered(false);
+                    if (t !is null) { AirLiches::Ordered(false); StartBomberBatch(u); }
                 }
             }
             if (t !is null) return t;
@@ -318,11 +322,41 @@ namespace AirProduction {
         if (advanced && !fundedProduction && AirEconomy::TechGrowth() && !AirEconomy::MassBombers()
             && homeValue + futureValue >= AirEconomy::HomeValueTarget())
             return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+        // owner 2026-11-30: a full home screen at late income takes bombers, not more
+        // fighters (played: 495 fallback fighters, 272 at home against a target of 60).
+        if (advanced && !airEmergency && AirEconomy::LateBombers() && homeValue + futureValue
+            >= AirEconomy::HomeValueTarget() * Global::RoleSettings::Air::LateFighterOverfill) {
+            const string lateBomber = UnitHelpers::GetT2WaveBomberForSide(side);
+            @t = Recruit(u, lateBomber, Projected(ai.GetCircuitDef(lateBomber)) + 1, "wave.late", Task::Priority::NORMAL);
+            if (t !is null) { StartBomberBatch(u); return t; }
+        }
         CCircuitDef@ fd = ai.GetCircuitDef(fighter);
         @t = Recruit(u, fighter, Projected(fd) + 1, "air.control", Task::Priority::NORMAL);
         if (fundedProduction && t is null && fd !is null && fd.IsAvailable(ai.frame) && u.circuitDef.CanBuild(fd))
             Invariants::Violation("INV-187", "" + u.id, "funded T2 AIR factory failed to queue its available fallback fighter");
         return t is null ? aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND)) : t;
+    }
+    // A late-game bomber order opens a batch: the plant's next LateBomberBatch-1 orders
+    // are bombers too, unless an air emergency or the held-wave cap intervenes.
+    void StartBomberBatch(CCircuitUnit@ plant)
+    {
+        if (plant is null || !AirEconomy::LateBombers()) return;
+        aiTerrainMgr.SetLayoutInt("air.bomber.batch." + plant.id, AiMax(0, Global::RoleSettings::Air::LateBomberBatch - 1));
+    }
+    IUnitTask@ LateBomberBatch(CCircuitUnit@ plant, const string &in side)
+    {
+        const string key = "air.bomber.batch." + plant.id;
+        const int left = aiTerrainMgr.GetLayoutInt(key, 0);
+        if (left <= 0) return null;
+        if (!AirEconomy::LateBombers()) { aiTerrainMgr.SetLayoutInt(key, 0); return null; }
+        const string bomber = UnitHelpers::GetT2WaveBomberForSide(side);
+        CCircuitDef@ bd = ai.GetCircuitDef(bomber);
+        if (bd is null || Projected(bd) - AirOperations::BomberCount(bomber) >= Global::RoleSettings::Air::StrikeWaveCap) {
+            aiTerrainMgr.SetLayoutInt(key, 0); return null;
+        }
+        IUnitTask@ t = Recruit(plant, bomber, Projected(bd) + 1, "wave.batch", Task::Priority::NORMAL);
+        aiTerrainMgr.SetLayoutInt(key, t is null ? 0 : left - 1);
+        return t;
     }
     void Reset() { home.deleteAll(); AirScreen::Reset(); countLog = -100000; }
     void Leave()
