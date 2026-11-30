@@ -509,6 +509,9 @@ public:
 		// Owner 2026-11-24: these launchers (Perdition) rank shields above every
 		// other primary target (below the construction turrets, owner 2026-11-25).
 		std::unordered_set<CCircuitDef::Id> shieldFirstDefs;
+		// Owner 2026-11-30: these launchers (Perdition) rank slow commanders right
+		// after the shields, above Pulsar/Bulwark/Bastion and the other primary targets.
+		std::unordered_set<CCircuitDef::Id> commFirstDefs;
 		int syncMaxWaitFrames = 0;   // 0: wait for ever
 		int syncRecheckFrames = 30;
 		// Owner 2026-11-03 (same impact): a mixed volley (Catalyst + Perdition)

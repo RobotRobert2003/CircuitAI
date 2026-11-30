@@ -843,13 +843,24 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 	const int nanoRank = 0;
 	const int shieldRank = nanoOn ? 1 : 0;
 	const int shift = sFirst + (nanoOn ? 1 : 0);
+	// Owner 2026-11-30, Perdition only (commander_first_units): slow commanders
+	// right after the shields, ahead of Pulsar/Bulwark/Bastion and the other
+	// primary targets. Ladder: [turrets] [shields] [commanders] primary tertiary.
+	const int cFirst = (prio && (lp.commFirstDefs.count(cdef->GetId()) > 0)) ? 1 : 0;
+	const int commRank = shift;                   // with cFirst
+	const int primaryRank = shift + cFirst;       // stock rank 0 (not a shield, with sFirst)
+	auto ladder = [&](int pr) {                   // stock rank 0..2 -> this launcher's rank
+		if (pr == 0) return primaryRank;
+		if (pr == 1) return (cFirst > 0) ? commRank : primaryRank + 1;
+		return primaryRank + ((cFirst > 0) ? 1 : 2);  // ranks stay 0 .. LAUNCHER_PRIO_RANKS + shift - 1
+	};
 	// Launcher priority (owner 2026-11-03): shields, Pulsar, Bulwark, Bastion;
 	// then slow commanders; then Persecutor, Rattlesnake, Eviscerator and
 	// stationary T3. Shields are unarmed, so the peace pool is scanned too, but
 	// only for priority targets: the ordinary pick is unchanged.
 	const bool found = SelectAreaTarget(unit, cdef, "LAUNCHER", SQUARE(cdef->GetAoe()),
 			st.launcherMinTargets, st.launcherMobileMaxAge,
-			[this, &st, &lp, &heavyPorc, battle, sqRange, &arcRejects, shift, sFirst, nanoRank, shieldRank, nanoOn, canTargetCat, prio, cdef, unit](const SEnemyData& e, CCircuitDef* edef, int& rank, float& value) {
+			[this, &st, &lp, &heavyPorc, battle, sqRange, &arcRejects, &ladder, shift, sFirst, nanoRank, shieldRank, nanoOn, canTargetCat, prio, cdef, unit](const SEnemyData& e, CCircuitDef* edef, int& rank, float& value) {
 		if ((canTargetCat & edef->GetCategory()) == 0) {
 			return false;  // outside the weapon's target category (aircraft for napalm)
 		}
@@ -888,7 +899,7 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 		value = e.cost;
 		const int pr = prio ? LauncherPriorityRank(e, edef, cdef) : -1;
 		if (pr >= 0) {
-			rank = ((sFirst > 0) && (pr == 0) && !edef->IsMobile() && (edef->GetMaxShield() > 0.f)) ? shieldRank : pr + shift;
+			rank = ((sFirst > 0) && (pr == 0) && !edef->IsMobile() && (edef->GetMaxShield() > 0.f)) ? shieldRank : ladder(pr);
 			return true;
 		}
 		if (areaPeacePool) {
@@ -905,10 +916,14 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 		manager->GetCircuit()->LOG("LAUNCHER %s(%i): %i target(s) in range the shot cannot reach or clear (terrain)",
 				cdef->GetDef()->GetName(), unit->GetId(), arcRejects);
 	}
-	if (found && (shift > 0)) {
+	if (found && ((shift > 0) || (cFirst > 0))) {
 		if (areaNano) areaRank = -1;
 		else if ((sFirst > 0) && (areaRank == shieldRank)) areaRank = 0;
-		else areaRank = std::max(0, areaRank - shift);
+		else if ((cFirst > 0) && (areaRank == commRank)) areaRank = 1;
+		else if (areaRank == primaryRank) areaRank = 0;
+		else if (areaRank == ladder(1)) areaRank = 1;
+		else if (areaRank == ladder(2)) areaRank = 2;
+		else areaRank = std::max(0, areaRank - shift);       // the ordinary ranks
 	}
 	return found;
 }

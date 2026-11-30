@@ -812,6 +812,7 @@ void CMilitaryManager::ReadConfig()
 			readDefs(lpCfg["nano_first_units"], lp.nanoFirstDefs);
 			lp.nanoPorcMargin = std::max(0.f, lpCfg.get("nano_porc_margin", 64.f).asFloat());
 			readDefs(lpCfg["shield_first_units"], lp.shieldFirstDefs);
+			readDefs(lpCfg["commander_first_units"], lp.commFirstDefs);
 			lp.syncMaxWaitFrames = int(std::max(0.f, lpCfg.get("sync_max_wait_seconds", 150.f).asFloat()) * FRAMES_PER_SEC);
 			lp.syncRecheckFrames = std::max(1, int(lpCfg.get("sync_recheck_seconds", 1.f).asFloat() * FRAMES_PER_SEC));
 			// "sync_timing": {def: {"delay": [[dist, frames], ...], "flight": [[dist, frames], ...],
