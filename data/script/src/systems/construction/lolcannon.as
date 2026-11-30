@@ -137,13 +137,19 @@ this program (owner, 2026-10-26):
           below and sets FireState (2, fire at will, owner 2026-10-26; kept
           once a minute); a roster target in range is ordered, best tier first:
             1 advanced fusions, advanced geothermals
-            2 fusions, land and naval (owner 2026-11-19: above the heavy porc)
+            2 fusions, land and naval (owner 2026-11-19: above the heavy porc);
+              geothermals, land and offshore (owner 2026-11-30)
             3 Pulsar, Bulwark, Bastion
             4 Keeper, Overseer, Soteria; anti-nukes (Citadel, Prevailer,
-              Aegis, Rampart)
+              Aegis, Rampart); Prude, Cerberus (owner 2026-11-30)
             5 commanders, advanced energy converters
-            6 T3 units (what a gantry builds), T2 porc
-            7 T1 porc, T1 economy
+            6 T3 units (what a gantry builds)
+            7 T2 factories of every kind (a factory that builds a T2
+              constructor); dense nano fields (owner 2026-11-30): a nano
+              turret counts only where NanoFieldMin (9) or more of them stand
+              within the gun's NanoField*Radius, the ground one volley kills
+              them on (CSuperTask::SetTierCluster)
+            8 T1 porc, T1 economy, T2 porc (owner 2026-11-30: was tier 6)
           Porc is any armed structure that is not a super weapon; T1 is what a
           T1 constructor or commander can build, T2 what only a T2
           constructor can. Native picks the best tier in range, keeps its
@@ -276,7 +282,7 @@ namespace LolCannon {
     array<AIFloat3> badStoreSpots;   // storage spots whose orders kept failing: not chosen again
     array<AIFloat3> failedSites;     // sites this cannon moved back from: later searches keep SiteAvoidRadius off them
 
-    // the fire roster: def id -> tier 1..7, 0 none
+    // the fire roster: def id -> tier 1..8, 0 none
     array<int> tierByDef;
     bool rosterReady = false;
 
@@ -1135,7 +1141,7 @@ namespace LolCannon {
         const int nc = aiBattle.GetGroundContactCount(), ng = aiBattle.GetGhostCount();
         for (int i = 0; i < nc + ng; ++i) {
             const int defId = (i < nc) ? aiBattle.GetGroundContactDefId(i) : aiBattle.GetGhostDefId(i - nc);
-            if (defId <= 0 || defId >= int(tierByDef.length()) || tierByDef[defId] <= 0) continue;
+            if (defId <= 0 || defId >= int(tierByDef.length()) || tierByDef[defId] <= 0 || IsNanoDef(defId)) continue;
             CCircuitDef@ d = ai.GetCircuitDef(defId);
             if (d is null || d.IsMobile()) continue;
             const AIFloat3 p = (i < nc) ? aiBattle.GetGroundContactPos(i) : aiBattle.GetGhostPos(i - nc);
@@ -2377,6 +2383,21 @@ namespace LolCannon {
         return false;
     }
 
+    // d builds one of `units`
+    bool BuildsAny(CCircuitDef@ d, const array<CCircuitDef@> &in units)
+    {
+        for (uint i = 0; i < units.length(); ++i) if (d.CanBuild(units[i])) return true;
+        return false;
+    }
+
+    // nano turret defs on the roster (tier 7, dense fields only)
+    array<CCircuitDef@> nanoDefs;
+    bool IsNanoDef(int defId)
+    {
+        for (uint i = 0; i < nanoDefs.length(); ++i) if (nanoDefs[i].id == defId) return true;
+        return false;
+    }
+
     // Once a game: the first tier a def is put in wins.
     void BuildRoster()
     {
@@ -2392,10 +2413,15 @@ namespace LolCannon {
         // 2 fusions (owner 2026-11-19: all 3 factions' fusions above the T2 heavy porc)
         TierNames(2, UnitHelpers::GetAllFusionReactors());
         TierNames(2, array<string> = { "armckfus", "armuwfus", "coruwfus", "leganavalfusion" });
+        // owner 2026-11-30: the plain geothermals, land and offshore (tier 1 keeps only the advanced ones)
+        TierNames(2, array<string> = { "armgeo", "corgeo", "leggeo", "armuwgeo", "coruwgeo", "leguwgeo" });
         // 3 Pulsar, Bulwark, Bastion
         TierNames(3, array<string> = { "armanni", "cordoom", "legbastion" });
         // 4 Keeper, Overseer, Soteria; the anti-nukes (Citadel, Prevailer, Aegis, Rampart)
         TierNames(4, array<string> = { "armgate", "corgate", "legdeflector", "legrampart" });
+        // owner 2026-11-30: Prude (armgmm, safe geothermal) and Cerberus (corbhmth, geothermal plasma
+        // battery); Rampart (legrampart) was already here
+        TierNames(4, array<string> = { "armgmm", "corbhmth" });
         TierNames(4, UnitHelpers::GetAllAntiNukes());
         // 5 commanders, advanced energy converters
         for (int i = 1; i < n; ++i) {
@@ -2406,7 +2432,7 @@ namespace LolCannon {
             Tier(5, ai.GetCircuitDef(UnitHelpers::GetAdvEnergyConverterNameForSide(sides[s])));
             Tier(5, ai.GetCircuitDef(UnitHelpers::GetAdvNavalEnergyConverterNameForSide(sides[s])));
         }
-        // 6 and 7 from the build trees: who can build it decides its tech level
+        // 6, 7 and 8 from the build trees: who can build it decides its tech level
         array<CCircuitDef@> t1, t2, gantries;
         for (int i = 1; i < n; ++i) {
             CCircuitDef@ d = ai.GetCircuitDef(i);
@@ -2423,23 +2449,39 @@ namespace LolCannon {
             "armwin", "corwin", "legwin", "armtide", "cortide", "legtide", "armgeo", "corgeo", "leggeo", "armuwgeo", "coruwgeo", "leguwgeo",
             "armmakr", "cormakr", "legeconv", "armfmkr", "corfmkr", "legfeconv",
             "armestor", "corestor", "legestor", "armmstor", "cormstor", "legmstor", "armuwes", "coruwes", "leguwestore", "armuwms", "coruwms", "leguwmstore" };
+        // 6 T3 units
         for (int i = 1; i < n; ++i) {
             CCircuitDef@ d = ai.GetCircuitDef(i);
-            if (d is null || tierByDef[i] != 0) continue;
-            if (d.IsMobile()) {
-                if (BuiltBy(d, gantries)) Tier(6, d);   // T3 units
-                continue;
-            }
+            if (d !is null && tierByDef[i] == 0 && d.IsMobile() && BuiltBy(d, gantries)) Tier(6, d);
+        }
+        // 7 (owner 2026-11-30) T2 factories of every kind: a structure that builds a T2
+        // constructor (bot, vehicle, aircraft, seaplane, ship, hover...); gantries build none.
+        // Nano turrets (every side's *nanotc*: T1, T2, platforms): their tier only counts
+        // in dense fields (FireControl: SetTierCluster). Air repair pads also build and make
+        // nothing, so the name, not the build tree, says what a nano is.
+        nanoDefs.resize(0);
+        for (int i = 1; i < n; ++i) {
+            CCircuitDef@ d = ai.GetCircuitDef(i);
+            if (d is null || tierByDef[i] != 0 || d.IsMobile() || d.GetBuildSpeed() <= 0.0f) continue;
+            if (BuildsAny(d, t2)) { Tier(7, d); continue; }   // T2 factories
+            if (d.GetName().findFirst("nanotc") < 0) continue;
+            Tier(7, d);
+            nanoDefs.insertLast(d);
+        }
+        // 8 T1 porc, T1 economy, T2 porc (owner 2026-11-30: T2 porc down from 6)
+        for (int i = 1; i < n; ++i) {
+            CCircuitDef@ d = ai.GetCircuitDef(i);
+            if (d is null || tierByDef[i] != 0 || d.IsMobile()) continue;
             const bool armed = d.HasSurfToLand() || d.HasSurfToWater() || d.HasSubToWater() || d.HasSurfToAir();
             const bool porc = armed && !d.IsRoleAny(Unit::Role::SUPER.mask);
             const bool eco = !armed && (d.GetExtractsMetal() > 0.0f || t1Eco.find(d.GetName()) >= 0);
             if (!porc && !eco) continue;
-            if (BuiltBy(d, t1)) Tier(7, d);             // T1 porc, T1 economy
-            else if (porc && BuiltBy(d, t2)) Tier(6, d);   // T2 porc
+            if (BuiltBy(d, t1)) Tier(8, d);             // T1 porc, T1 economy
+            else if (porc && BuiltBy(d, t2)) Tier(8, d);   // T2 porc
         }
-        array<int> per(8, 0);
-        for (int i = 0; i < n; ++i) if (tierByDef[i] > 0 && tierByDef[i] < 8) ++per[tierByDef[i]];
-        for (int t = 1; t <= 7 && ai.teamId == ai.GetLeadTeamId(); ++t) {   // the names, once per ally team
+        array<int> per(9, 0);
+        for (int i = 0; i < n; ++i) if (tierByDef[i] > 0 && tierByDef[i] < 9) ++per[tierByDef[i]];
+        for (int t = 1; t <= 8 && ai.teamId == ai.GetLeadTeamId(); ++t) {   // the names, once per ally team
             string names = "";
             for (int i = 0; i < n; ++i) {
                 if (tierByDef[i] != t) continue;
@@ -2449,7 +2491,8 @@ namespace LolCannon {
             GenericHelpers::LogUtil("[LolCannon] fire roster tier " + t + " (" + per[t] + "): " + names, 1);
         }
         GenericHelpers::LogUtil("[LolCannon] fire roster: tier 1 " + per[1] + ", 2 " + per[2] + ", 3 " + per[3] + ", 4 " + per[4]
-            + ", 5 " + per[5] + ", 6 " + per[6] + ", 7 " + per[7] + " defs (" + t1.length() + " T1 and " + t2.length() + " T2 constructor defs, "
+            + ", 5 " + per[5] + ", 6 " + per[6] + ", 7 " + per[7] + " (" + nanoDefs.length() + " nano turrets, fields of "
+            + Global::LolCannon::NanoFieldMin + "+), 8 " + per[8] + " defs (" + t1.length() + " T1 and " + t2.length() + " T2 constructor defs, "
             + gantries.length() + " gantries)", 1);
     }
 
@@ -2494,6 +2537,11 @@ namespace LolCannon {
         BuildRoster();
         for (uint i = 0; i < tierByDef.length(); ++i)
             if (tierByDef[i] > 0) st.SetTargetTier(ai.GetCircuitDef(int(i)), tierByDef[i]);
+        // owner 2026-11-30: nano turrets only where one volley's ground holds NanoFieldMin of them
+        const string gunName = u.circuitDef.GetName();
+        const float fieldR = (gunName == "legstarfall") ? Global::LolCannon::NanoFieldRadiusStarfall
+            : (gunName == "corbuzz" ? Global::LolCannon::NanoFieldRadiusCalamity : Global::LolCannon::NanoFieldRadiusRagnarok);
+        for (uint i = 0; i < nanoDefs.length(); ++i) st.SetTierCluster(nanoDefs[i], fieldR, Global::LolCannon::NanoFieldMin);
         st.SetTierRetarget(Global::LolCannon::FireRetargetFrames);
         if (u.circuitDef.GetName() == "legstarfall")
             st.SetTierRotation(Global::LolCannon::StarfallAreas, SECOND, Global::LolCannon::StarfallShotsPerArea, Global::LolCannon::AreaRadius);

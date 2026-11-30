@@ -1785,6 +1785,18 @@ void CSuperTask::SetTargetTier(const CCircuitDef* edef, int tier)
 	else tierByDef.erase(edef->GetId());
 }
 
+void CSuperTask::SetTierCluster(const CCircuitDef* edef, float radius, int minCount)
+{
+	if (edef == nullptr) return;
+	if ((radius > 0.f) && (minCount > 1)) {
+		tierClusterDefs.insert(edef->GetId());
+		tierClusterRadius = radius;
+		tierClusterMin = minCount;
+	} else {
+		tierClusterDefs.erase(edef->GetId());
+	}
+}
+
 /*
  * Tiered fire (lolcannons, owner 2026-10-26). One pass over the enemy datas
  * (hostile and peaceful: an advanced fusion is unarmed) every
@@ -1867,6 +1879,22 @@ void CSuperTask::UpdateTiered(CCircuitUnit* unit)
 	tier::Candidate best{-1, 0, 0.f, 0.f};
 	const SEnemyData* bestData = nullptr;
 	const auto* enemies = circuit->GetEnemyManager();
+	// Clusters (owner 2026-11-30): every known enemy of a marked def, in range or not
+	// (a shell landing at the edge of the reach still kills the ones beyond it)
+	const bool clusterOn = !tierClusterDefs.empty() && (tierClusterMin > 1) && (tierClusterRadius > 0.f);
+	std::vector<std::pair<float, float>> clusterPos;
+	if (clusterOn) {
+		for (const auto* pool : {&enemies->GetHostileDatas(), &enemies->GetPeaceDatas()}) {
+			for (const SEnemyData& e : *pool) {
+				if (e.IsFake() || e.IsDead() || e.IsDying() || (e.cdef == nullptr)
+					|| (tierClusterDefs.find(e.cdef->GetId()) == tierClusterDefs.end())) {
+					continue;
+				}
+				clusterPos.emplace_back(e.pos.x, e.pos.z);
+			}
+		}
+	}
+	const float clusterSqRadius = SQUARE(tierClusterRadius);
 	for (const auto* pool : {&enemies->GetHostileDatas(), &enemies->GetPeaceDatas()}) {
 		for (const SEnemyData& e : *pool) {
 			if (e.IsFake() || e.IsDead() || e.IsDying() || e.IsIgnore() || (e.cdef == nullptr)) {
@@ -1917,6 +1945,16 @@ void CSuperTask::UpdateTiered(CCircuitUnit* unit)
 				}
 			}
 			tier::Candidate c{e.id, it->second, e.cost, sqDist, e.pos.x, e.pos.z};
+			if (clusterOn && (tierClusterDefs.find(e.cdef->GetId()) != tierClusterDefs.end())) {
+				int nearCount = 0;
+				for (const auto& q : clusterPos) {
+					if (SQUARE(q.first - e.pos.x) + SQUARE(q.second - e.pos.z) <= clusterSqRadius) ++nearCount;
+				}
+				if (nearCount < tierClusterMin) {
+					continue;  // a thin spot: the splash would not kill enough of them
+				}
+				c.cost = e.cost * float(nearCount);
+			}
 			if (likelyKilled) {
 				c = tier::Downranked(c, tierBlastPenalty);
 				tierDeadNow.insert(e.id);
