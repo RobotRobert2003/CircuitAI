@@ -2031,6 +2031,11 @@ namespace Builder {
 		if (Team::Ferry::IsGift(u.id)) return Team::Ferry::GiftTask(u);
 		if (Team::Recovery::IsGift(u.id))
 			return aiBuilderMgr.Enqueue(TaskB::Wait(2 * SECOND));
+		// owner 2026-11-30: TECH's dedicated eco builders (AFUS and converter seats, D-108 air roles) go
+		// straight to TECH's rule table, which limits them to their own rows (and the rush's chain).
+		// No program below (AA drops, mex upgraders, crews, squads, pools, clearing) sees them.
+		// Two ID comparisons per ask.
+		if (TechGrowth::Exclusive(u)) return TechBuild::MakeTask(u);
 		// owner, 2026-11-18: crew released from a lolcannon site abandoned for its casualties fly home first
 		{ IUnitTask@ ev = LolCannon::EvacWork(u); if (ev !is null) return ev; }
 		// owner, 2026-11-24: a builder that sees enemy air drops one AA turret, then resumes (air_sight_aa.as)

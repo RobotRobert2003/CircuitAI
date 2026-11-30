@@ -283,6 +283,7 @@ namespace Donation {
         // behind our land base; it must not consume a pending bot order.
         if (UnitHelpers::GetAllT2BotConstructors().find(unit.circuitDef.GetName())<0) return;
         if (ordered > 0) --ordered;
+        if (TechGrowth::ClaimOnBuilt(unit)) return;   // owner 2026-11-30: a vacant eco seat first, never donated
         if(EngineeringReplacements::Claim(unit)) return;
         if (TechGantryCrew::ClaimOnBuilt(unit)) return;   // owner, 2026-11-17: built for the due gantry, never donated
         if (_OwnT2Constructors() <= Global::RoleSettings::Tech::DonationKeepT2Constructors) {

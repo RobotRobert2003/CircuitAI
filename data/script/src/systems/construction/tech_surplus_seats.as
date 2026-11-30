@@ -175,6 +175,8 @@ namespace TechSurplusSeats {
         if (worker is null) return false;
         return worker.id == converter.id || worker.id == TechBuild::airConvId
             || (TechGrowth::active && worker.id == TechGrowth::converterId)
+            // owner 2026-11-30: the dedicated eco seats (open from the first T2 constructor) convert too
+            || (TechGrowth::SeatsOn() && (worker.id == TechGrowth::converterId || worker.id == TechGrowth::afusId))
             || TechDefenceCrew::Owns(worker.id);   // owner 2026-11-23: the antinuke/Pinpointer crew builds converters between jobs
     }
     bool ConverterSeatWaived(CCircuitUnit@ worker)

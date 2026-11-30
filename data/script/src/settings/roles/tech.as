@@ -13,6 +13,14 @@ namespace Tech {
             bool GrowthEnabled = true;
             bool GrowthT2SeatsAfterMexUpgrade = true;   // owner 2026-11-24: AFUS + T2 converter seats open once our own mexes are T2
             bool DefenceWorkCrewOnly = true;            // owner 2026-11-24: with a defence crew alive, only it builds Pinpointers and antinukes
+            // Owner 2026-11-30 (dedicated eco builders): the AFUS and converter seats open with TECH's first
+            // T2 constructor (land or air), not at T1 energy reclaim or full mex upgrade; their holders scale
+            // the economy only. Exclusive: no other program or rule row can take them, only the rush itself
+            // (the nuke rush's chain until the silo stands). Played: live 11-30 team 8 metal stuck at +52..75
+            // from 10 to 22 min with 6,000 E/s, the three T2 constructors on antinuke, Pinpointers, flak.
+            bool GrowthSeatsFromFirstT2 = true;
+            bool EcoSeatsExclusive = true;
+            int EcoSeatVacantSeconds = 20;               // a seat open this long with no free T2 constructor: the T2 bot lab makes one
             // D-489 (owner, 2026-11-07): surplus seats. While metal floats, one T1
             // constructor at base only builds construction turrets on free economy
             // slots; while energy floats, one T2 constructor at base only builds
