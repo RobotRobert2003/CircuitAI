@@ -137,8 +137,9 @@ namespace NukeScoutProbe {
             // Same axis as AirScoutSweep::Plan: with no enemy script starts (lobby games,
             // Pawn Retreat 11-04 and Rosetta 11-06) the enemy is the mirrored start,
             // never home itself, which left a zero axis and logged furthest=0% for ever.
-            home=AirScoutSweep::Mean(Lanes::ScriptStarts(false),Global::Map::StartPos);
-            const AIFloat3 enemy=AirScoutSweep::Mean(Lanes::ScriptStarts(true),AirScreen::Enemy(home));
+            // owner 2026-11-30: the wave's own axis, our team's starts to the enemy's
+            AIFloat3 enemy;
+            AirScoutSweep::WaveAxis(home,enemy);
             length=sqrt((enemy.x-home.x)*(enemy.x-home.x)+(enemy.z-home.z)*(enemy.z-home.z));
             if (length>=1.0f) axis=AIFloat3((enemy.x-home.x)/length,0,(enemy.z-home.z)/length);
         }
