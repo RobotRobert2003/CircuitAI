@@ -370,9 +370,19 @@ namespace AirProduction {
                 @openingScout = cast<CRouteTask>(aiMilitaryMgr.Enqueue(TaskF::Route()));
                 if (openingScout !is null) {
                     array<AIFloat3> route;
-                    array<AIFloat3> starts = Lanes::ScriptStarts(true);
+                    // owner 2026-11-30 (Kings Assault): lobby games list no script starts, so the
+                    // drone patrolled the map centre and never saw a base. It now patrols the enemy
+                    // start spots (lobby boxes, Lanes::EnemyStarts), nearest first then each next
+                    // nearest (<= 8 spots, once per drone).
+                    array<AIFloat3> starts = Lanes::EnemyStarts();
                     if (starts.length() == 0) starts.insertLast(LayoutHelpers::TerrainCentre());
-                    for (uint i = 0; i < starts.length(); ++i) route.insertLast(AirScreen::Clamp(starts[i]));
+                    AIFloat3 at = u.GetPos(ai.frame);
+                    while (!starts.isEmpty()) {
+                        uint best = 0;
+                        for (uint i = 1; i < starts.length(); ++i)
+                            if (MapHelpers::SqDist(at, starts[i]) < MapHelpers::SqDist(at, starts[best])) best = i;
+                        at = starts[best]; route.insertLast(AirScreen::Clamp(at)); starts.removeAt(best);
+                    }
                     if (route.length() == 1) route.insertLast(AirScreen::Clamp(AIFloat3(route[0].x+512.0f,0,route[0].z+512.0f)));
                     openingScout.SetAirControl(true); openingScout.SetPatrol(true);
                     u.SetIdleMode(0); u.SetFireState(0);
