@@ -19,6 +19,11 @@ namespace BattleSquads {
     float LaneFriendBonus = 1.25f;
     int LaneHoldSeconds = 120;
     float LaneSwitchBack = 1.0f;
+    // Owner 2026-11-30: squads walk the FRONT lanes (coverage corridors): the goal is LaneAhead
+    // elmos down the lane past the squad's place; the lane rule samples the rest of a lane every
+    // LaneSampleStep elmos.
+    float LaneAhead = 700.0f;
+    float LaneSampleStep = 400.0f;
     // Owner 2026-11-29: squad utility (systems/production/squad_utility.as). Every T3 squad gets
     // UtilityEach radar, UtilityEach jammer and UtilityEach flak from a T2 ground lab (bot lab: bot
     // ones, vehicle plant: vehicle ones; ours first, else an allied BARb's, asked by message and

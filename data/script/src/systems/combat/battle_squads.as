@@ -22,6 +22,12 @@ namespace BattleSquads {
     array<int> lanes;        // parallel: -1 = its own AI's lane (AiGroundObjective), else the D-127 lane it moved to
     array<int> switchedAt;   // parallel: frame of the last lane move
     array<int> nextCheck;    // parallel: frame of the next lane assessment
+    // Owner 2026-11-30: "the squads should move down their respective lanes". A FRONT squad walks
+    // its own seat lane (CoverageLanes fixed corridor), any other squad the allied FRONT lane
+    // nearest its rally; the lane switch below picks among those lanes. -1: no lane published,
+    // the D-127 lane fallback (lanes[]).
+    array<int> homeTeams;    // parallel: the lane (team id) the squad belongs to
+    array<int> laneTeams;    // parallel: the lane it walks now (homeTeams unless switched)
     const int SAMPLES = 20;
 
     bool Has(const string &in tmpl) { return aiMilitaryMgr.BattleSquadTemplate(tmpl); }
@@ -37,6 +43,10 @@ namespace BattleSquads {
         ids.insertLast(squad);
         goals.insertLast(first);
         lanes.insertLast(-1); switchedAt.insertLast(-1); nextCheck.insertLast(ai.frame + SECOND * (1 + squad % 10));
+        const int home = HomeLane(first);
+        homeTeams.insertLast(home); laneTeams.insertLast(home);
+        GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " walks " + (home < 0 ? "the D-127 lane (no FRONT lane published)"
+            : (home == ai.teamId ? "our own lane" : "team " + home + "'s lane")), 1);
         aiMilitaryMgr.BattleSquadGoal(squad, first);
     }
 
@@ -47,6 +57,7 @@ namespace BattleSquads {
             if (aiMilitaryMgr.BattleSquadSize(squad) < 0) {
                 ids.removeAt(uint(i)); goals.removeAt(uint(i)); lanes.removeAt(uint(i));
                 switchedAt.removeAt(uint(i)); nextCheck.removeAt(uint(i));
+                homeTeams.removeAt(uint(i)); laneTeams.removeAt(uint(i));
                 continue;
             }
             CCircuitUnit@ m = ai.GetTeamUnit(aiMilitaryMgr.BattleSquadMember(squad));
@@ -54,12 +65,20 @@ namespace BattleSquads {
             const bool dive = aiMilitaryMgr.BattleSquadDive(squad) == 1;
             if (!dive && Global::BattleSquads::LaneSwitch && ai.frame >= nextCheck[i]) {
                 nextCheck[i] = ai.frame + AiMax(1, Global::BattleSquads::LaneCheckSeconds) * SECOND;
-                CheckLane(uint(i), m);
+                if (homeTeams[i] >= 0) CheckCorridor(uint(i), m); else CheckLane(uint(i), m);
             }
             AIFloat3 goal;
+            array<AIFloat3>@ path = null;
+            if (!dive && laneTeams[i] >= 0) @path = CoverageLanes::LaneOf(laneTeams[i]);
             if (dive) {
                 // Owner 2026-11-25: a diving heavy squad heads through the front for the enemy's backline.
                 goal = Backline(m.GetPos(ai.frame), goals[i]);
+            } else if (path !is null) {
+                // owner 2026-11-30: down its lane, LaneAhead elmos past the squad's place on it
+                float off;
+                const float at = CoverageLanes::Progress(path, m.GetPos(ai.frame), off);
+                int index;
+                goal = CoverageLanes::PointAt(path, at + Global::BattleSquads::LaneAhead, index);
             } else if (lanes[i] >= 0) {
                 const AIFloat3 pos = m.GetPos(ai.frame);
                 goal = aiBattle.GetLanePoint(lanes[i], float(AiMin(SAMPLES, NearestSample(lanes[i], pos) + 2)) / float(SAMPLES));
@@ -176,7 +195,90 @@ namespace BattleSquads {
         lanes[i] = best; switchedAt[i] = ai.frame;
     }
 
+    // The lane a squad rallying at `rally` belongs to: ours when we hold a FRONT seat, else the
+    // allied FRONT lane passing nearest the rally; -1 none. O(lanes x points).
+    int HomeLane(const AIFloat3 &in rally) {
+        const array<int>@ teams = CoverageLanes::LaneTeams();
+        if (teams.find(ai.teamId) >= 0) return ai.teamId;
+        int best = -1; float nearest = 1e30f;
+        for (uint t = 0; t < teams.length(); ++t) {
+            array<AIFloat3>@ path = CoverageLanes::LaneOf(teams[t]);
+            if (path is null) continue;
+            float d;
+            CoverageLanes::Progress(path, rally, d);
+            if (d < nearest) { nearest = d; best = teams[t]; }
+        }
+        return best;
+    }
+    // The rest of a lane from the squad's place, one point per LaneSampleStep elmos. O(points).
+    array<AIFloat3> AheadOn(array<AIFloat3>@ path, const AIFloat3 &in pos) {
+        array<AIFloat3> out;
+        float off;
+        const float at = CoverageLanes::Progress(path, pos, off);
+        const float len = CoverageLanes::Length(path);
+        const float step = AiMax(100.0f, Global::BattleSquads::LaneSampleStep);
+        int index;
+        for (float d = at; d <= len; d += step) out.insertLast(CoverageLanes::PointAt(path, d, index));
+        out.insertLast(path[path.length() - 1]);
+        return out;
+    }
+    float RatioOn(int squad, array<AIFloat3>@ path, const AIFloat3 &in pos, float own, float &out enemy, float &out friends) {
+        const array<AIFloat3> ahead = AheadOn(path, pos);
+        const float width = Global::BattleSquads::LaneWidth;
+        enemy = aiMilitaryMgr.BattleSquadPathEnemy(ahead, width, Global::BattleSquads::LaneStaticWeight);
+        friends = aiMilitaryMgr.BattleSquadPathFriends(ahead, width, squad);
+        return enemy <= 0.0f ? 1.0e6f : (own + friends) / enemy;
+    }
+
+    // Owner 2026-11-25/30: the lane rule on the FRONT lanes. Stay on the squad's own lane while it is
+    // winnable; well behind there, move to the allied lane with the best ratio (friends preferred);
+    // back home once the own lane is even again. O(lanes x samples x contacts near).
+    void CheckCorridor(uint i, CCircuitUnit@ m) {
+        const int squad = ids[i];
+        const float own = aiMilitaryMgr.BattleSquadValue(squad);
+        if (own <= 0.0f) return;
+        const AIFloat3 pos = m.GetPos(ai.frame);
+        array<AIFloat3>@ current = CoverageLanes::LaneOf(laneTeams[i]);
+        array<AIFloat3>@ home = CoverageLanes::LaneOf(homeTeams[i]);
+        if (home is null) { homeTeams[i] = HomeLane(pos); laneTeams[i] = homeTeams[i]; return; }   // that FRONT's lane is gone
+        if (current is null) { laneTeams[i] = homeTeams[i]; @current = home; }
+        float enemy, friends;
+        const float here = RatioOn(squad, current, pos, own, enemy, friends);
+        const bool held = switchedAt[i] >= 0 && ai.frame - switchedAt[i] < Global::BattleSquads::LaneHoldSeconds * SECOND;
+        if (laneTeams[i] != homeTeams[i] && !held) {
+            float e2, f2;
+            const float back = RatioOn(squad, home, pos, own, e2, f2);
+            if (back >= Global::BattleSquads::LaneSwitchBack) {
+                GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " back to its own lane (ratio " + back + ")", 1);
+                laneTeams[i] = homeTeams[i]; switchedAt[i] = ai.frame;
+                return;
+            }
+        }
+        if (here >= Global::BattleSquads::LaneSwitchBelow || held) return;
+        const array<int>@ teams = CoverageLanes::LaneTeams();
+        int best = -1; float bestScore = 0.0f, bestRatio = 0.0f, bestEnemy = 0.0f, bestFriends = 0.0f;
+        for (uint t = 0; t < teams.length(); ++t) {
+            if (teams[t] == laneTeams[i]) continue;
+            array<AIFloat3>@ path = CoverageLanes::LaneOf(teams[t]);
+            if (path is null) continue;
+            float e, f;
+            const float r = RatioOn(squad, path, pos, own, e, f);
+            const float score = r * (f > 0.0f ? Global::BattleSquads::LaneFriendBonus : 1.0f);
+            if (best < 0 || score > bestScore) { best = teams[t]; bestScore = score; bestRatio = r; bestEnemy = e; bestFriends = f; }
+        }
+        if (best < 0 || bestRatio < Global::BattleSquads::LaneSwitchMin || bestRatio < here * Global::BattleSquads::LaneSwitchGain) {
+            GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " behind on team " + laneTeams[i] + "'s lane (own " + int(own)
+                + " + friends " + int(friends) + " vs enemy " + int(enemy) + "), no better lane", 2);
+            return;
+        }
+        GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " lane of team " + laneTeams[i] + " -> team " + best + ": own " + int(own)
+            + " + friends " + int(friends) + " vs enemy " + int(enemy) + " (ratio " + here + "); there friends " + int(bestFriends)
+            + " vs enemy " + int(bestEnemy) + " (ratio " + bestRatio + ")", 1);
+        laneTeams[i] = best; switchedAt[i] = ai.frame;
+    }
+
     void Load() {
         ids.resize(0); goals.resize(0); lanes.resize(0); switchedAt.resize(0); nextCheck.resize(0);
+        homeTeams.resize(0); laneTeams.resize(0);
     }
 }
