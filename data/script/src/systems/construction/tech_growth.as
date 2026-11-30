@@ -206,6 +206,7 @@ namespace TechGrowth {
         }
         return work;
     }
+    int floatStallSince=-1;   // energy floats and no converter could be placed or helped since this frame
     IUnitTask@ SeatWork(CCircuitUnit@ u,int seat,const EcoPlanner::State@ state) {
         const string side=Global::AISettings::Side;
         const string afusName=UnitHelpers::GetAdvFusionNameForSide(side);
@@ -222,13 +223,15 @@ namespace TechGrowth {
             aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,aiEconomyMgr.energy.income,afus.costE,
             Global::RoleSettings::Tech::GrowthDrainSeconds,aiEconomyMgr.isEnergyStalling);
         const string flags=(floats?" floats":"")+(headroom?" headroom":"")+(funded?" funded":"");
+        if(!floats) floatStallSince=-1;
         if(seat==3 || (floats && !funded)) {
             if(headroom || floats) {
                 TechBuild::LiftCapForRole(convName);
                 @work=TechBuild::BuildByLayout(u,convName,Task::BuildType::CONVERT);
-                if(work !is null) return Note(seat,u,"builds a converter"+flags,work);
+                if(work !is null) { floatStallSince=-1; return Note(seat,u,"builds a converter"+flags,work); }
                 @work=TechBuild::AssistNearestOf(u,convName);
-                if(work !is null) return Note(seat,u,"helps a converter frame"+flags,work);
+                if(work !is null) { floatStallSince=-1; return Note(seat,u,"helps a converter frame"+flags,work); }
+                if(floats && floatStallSince<0) floatStallSince=ai.frame;
             }
         }
         if(seat==2 || !headroom) {
@@ -239,8 +242,14 @@ namespace TechGrowth {
                 @work=SupportCurrentReactor(u,state);
                 if(work !is null) return Note(seat,u,"turret for the AFUS frame"+flags,work);
             }
-            if(seat==2 && (!floats || funded)) {
-                @work=TechBuild::BuildByLayout(u,afusName,Task::BuildType::ENERGY,funded);
+            // A floating bank whose converters cannot be placed (their support turret pending,
+            // no room) for EcoSeatFloatStallSeconds: the AFUS goes up anyway (headless 11-30
+            // Glitters nuke rush: no AFUS from 11:20 to 14:47 while the converters waited).
+            const bool stalled=seat==2 && floats && floatStallSince>=0
+                && ai.frame-floatStallSince>=Global::RoleSettings::Tech::EcoSeatFloatStallSeconds*SECOND;
+            if(seat==2 && (!floats || funded || stalled)) {
+                @work=TechBuild::BuildByLayout(u,afusName,Task::BuildType::ENERGY,funded || stalled);
+                if(work !is null && stalled) return Note(seat,u,"builds/assists an AFUS (converters stalled)"+flags,work);
                 if(work !is null) return Note(seat,u,"builds/assists an AFUS"+flags,work);
             }
             @work=TechBuild::AssistAfus(u);

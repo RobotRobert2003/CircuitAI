@@ -23,6 +23,7 @@ namespace Tech {
             bool GrowthSeatsAtFusion = true;
             int GrowthSeatMexUpgrades = 4;
             bool EcoSeatsExclusive = true;
+            int EcoSeatFloatStallSeconds = 30;           // energy floating with no converter placeable this long: the AFUS seat builds the AFUS anyway
             int EcoSeatVacantSeconds = 20;               // a seat open this long with no free T2 constructor: the T2 bot lab makes one
             // D-489 (owner, 2026-11-07): surplus seats. While metal floats, one T1
             // constructor at base only builds construction turrets on free economy
