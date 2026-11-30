@@ -67,9 +67,9 @@
 		"break_size": 2, "size_max": 16, "merge_radius": 2000, "home_radius": 1500,
 		"ghost_margin": 50, "ghost_max_range": 2000, "period": 1, "log": 1
 	},
-	// superheavy: Armada Thor (Cortex Behemoth if a profile builds it), utility trailing
+	// superheavy (owner 2026-11-29): a 6-10 heavy T3 wave, Titan (+ Thor) / Juggernaut / Sol Invictus, utility trailing
 	"t3_superheavy": {
-		"screen": ["armthor", "corjugg"],
+		"screen": ["armbanth", "armthor", "corkorg", "legeheatraymech", "corjugg"],
 		"utility": ["armmark", "armaser", "armaak", "armseer", "armjam", "armyork", "corvoyr", "corspec", "coraak", "corvrad", "coreter", "corsent",
 			"legaradk", "legajamk", "legadvaabot", "legavrad", "legavjam", "legvflak"],
 		"artillery": [],
@@ -80,7 +80,7 @@
 		"pace_step": 350, "pace_tolerance": 260, "wait_seconds": 25, "repath": 80, "withdraw_step": 600,
 		"withdraw_screen_delay": 0, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
-		"break_size": 1, "size_max": 12, "merge_radius": 2000, "home_radius": 1500, "period": 1, "log": 1,
+		"break_size": 3, "size_max": 18, "merge_radius": 2000, "home_radius": 1500, "period": 1, "log": 1,
 		"dive_chance": 0.5
 	}
 },
