@@ -38,7 +38,10 @@ namespace AirGrowth {
             if (kind !is null) @frame = aiBuilderMgr.FindUnfinishedNear(Global::Map::StartPos, Global::RoleSettings::Air::HomeEconomyRadius, kind);
         }
         if (frame !is null || AirBuild::ReactorPending()) return frame is null ? null : AssistReactor(u);
-        if (!AirEconomy::MexesReady() || AirEconomy::PlantUnbanked()) return null;
+        // Played (Glitters 11-30 v1): MexesReady stayed false (new T1 mexes kept coming), so
+        // the second pad fusion never came; TECH's chain has no such gate. Mex upgrades run
+        // earlier in the rule order. A wanted advanced plant still goes first.
+        if (AirEconomy::PlantUnbanked()) return null;
         if (!fusionNext) {
             // AIR's advanced fusion cap stands at 0 until lifted (as in MakeTask below).
             if (!d.IsBuildAllowed()) return null;

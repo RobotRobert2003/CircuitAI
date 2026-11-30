@@ -39,6 +39,31 @@ namespace AirReclaim {
     {
         return (AirEconomy::HasReactor() || PadEarly()) && !AirEconomy::recovery && !aiEconomyMgr.isEnergyStalling;
     }
+    // Played (Glitters 11-30 v1): with the energy margin alone every wind and solar went
+    // by minute 24 (energy 3,250 vs the live AIR's 5,100) and converter metal fell with it
+    // (102 vs 232 M/s at 30). On the pad, T1 energy output is retired only up to
+    // EcoPadReclaimEnergyShare of the reactors' energy (frames past the reclaim progress
+    // count by their progress), so energy income keeps rising while the metal comes back.
+    float PadReactorEnergy()
+    {
+        float e = AirEcoLayout::ReactorEnergy();
+        const string side = Global::AISettings::Side;
+        const string fusion = UnitHelpers::GetFusionNameForSide(side), advanced = UnitHelpers::GetAdvFusionNameForSide(side);
+        for (uint i = 0; i < AirEconomy::owned.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(AirEconomy::owned[i]);
+            if (u is null || u.circuitDef is null || u.GetBuildProgress() >= 1.0f
+                || u.GetBuildProgress() < Global::RoleSettings::Air::EcoPadReclaimAtFusionProgress) continue;
+            const string n = u.circuitDef.GetName();
+            if (n == fusion || n == advanced) e += u.GetBuildProgress() * aiEconomyMgr.GetEnergyMake(u.circuitDef);
+        }
+        return e;
+    }
+    bool PadEnergyRoom(float output)
+    {
+        if (!AirEcoLayout::PadActive() || output <= 0.0f) return true;
+        const float retired = float(aiTerrainMgr.GetLayoutInt("air.halfpad.reclaimedE", 0));
+        return retired + output <= Global::RoleSettings::Air::EcoPadReclaimEnergyShare * PadReactorEnergy();
+    }
     int Concurrent()
     {
         const int base = AirThinHome::ReclaimConcurrent();
@@ -113,6 +138,7 @@ namespace AirReclaim {
                 CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
                 if (u is null || u.circuitDef is null || u.GetBuildProgress() < 1.0f || u.circuitDef.GetName() != names[tier]) continue;
                 if (tier == 3 && !T1ConverterReplaced(u.circuitDef)) continue;
+                if (tier < 3 && !PadEnergyRoom(Output(u))) continue;
                 bool pending = false;
                 for (uint j = 0; j < jobs.length(); ++j) if (jobs[j] !is null && jobs[j].target == u.id) pending = true;
                 if (pending || !CandidateFits(u,pendingOutput,pendingRefund) || !AirHome::EconomySite(u.GetPos(ai.frame))
@@ -138,6 +164,8 @@ namespace AirReclaim {
             if (tier == 3 && creditedConverters) AirThinHome::replaceCredit -= Global::RoleSettings::Air::ConverterDraw;
             if (tier == 3 && AirEcoLayout::PadActive())
                 aiTerrainMgr.SetLayoutInt("air.halfpad.t1convRetired", aiTerrainMgr.GetLayoutInt("air.halfpad.t1convRetired", 0) + 1);
+            if (tier < 3 && AirEcoLayout::PadActive())
+                aiTerrainMgr.SetLayoutInt("air.halfpad.reclaimedE", aiTerrainMgr.GetLayoutInt("air.halfpad.reclaimedE", 0) + int(Output(best) + 0.5f));
             Lifecycle::Retire(best, tier == 3 ? "AIR T1 converter retired past the first fusion (thin home)" : "AIR low-tier energy replaced by completed reactor");
             if (!AirEconomy::HasReactor() && !PadEarly()) Invariants::Violation("INV-110", "AIR", "low-tier energy reclaim without completed reactor");
             GenericHelpers::LogUtil("[AIR][Reclaim] " + names[tier] + " id=" + best.id + " worker=" + worker.id, 1);
