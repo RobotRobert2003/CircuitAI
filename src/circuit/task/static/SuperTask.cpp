@@ -63,6 +63,8 @@ using namespace springai;
 #define DEBUG_ORDER_RENEW	(FRAMES_PER_SEC * 30)
 // Launcher priority: ranks 0..2 (LauncherPriorityRank); the ordinary pick is shifted above them.
 #define LAUNCHER_PRIO_RANKS	3
+// The aim height over a launcher target's ground for the shot-reach test (CanHitFrom).
+#define LAUNCHER_TARGET_AIM	16.f
 
 CSuperTask::CSuperTask(ITaskModule* mgr)
 		: IFighterTask(mgr, IFighterTask::FightType::SUPER, 1.f)
@@ -833,6 +835,9 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 			if (LauncherPriorityRank(e, e.cdef, cdef) == 0) heavyPorc.push_back(e.pos);
 		}
 	}
+	CBattleAnalysis* battle = manager->GetCircuit()->GetBattle();
+	const float sqRange = SQUARE(cdef->GetMaxRange());
+	int arcRejects = 0;
 	const int sFirst = (prio && (lp.shieldFirstDefs.count(cdef->GetId()) > 0)) ? 1 : 0;
 	const bool nanoOn = nanoFirst && !heavyPorc.empty();
 	const int nanoRank = 0;
@@ -844,9 +849,20 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 	// only for priority targets: the ordinary pick is unchanged.
 	const bool found = SelectAreaTarget(unit, cdef, "LAUNCHER", SQUARE(cdef->GetAoe()),
 			st.launcherMinTargets, st.launcherMobileMaxAge,
-			[this, &st, &lp, &heavyPorc, shift, sFirst, nanoRank, shieldRank, nanoOn, canTargetCat, prio, cdef, unit](const SEnemyData& e, CCircuitDef* edef, int& rank, float& value) {
+			[this, &st, &lp, &heavyPorc, battle, sqRange, &arcRejects, shift, sFirst, nanoRank, shieldRank, nanoOn, canTargetCat, prio, cdef, unit](const SEnemyData& e, CCircuitDef* edef, int& rank, float& value) {
 		if ((canTargetCat & edef->GetCategory()) == 0) {
 			return false;  // outside the weapon's target category (aircraft for napalm)
+		}
+		// Owner 2026-11-25 (Swirly Rock, AI 12 Perdition held 7 shells all game: the
+		// Persecutors it aimed at stood 582 elmos up a cliff and the engine's line of
+		// fire failed every time): only targets the shot can reach and clear, by the
+		// shared shot model (CanHitFrom: height-aware reach, then the arc, the high root
+		// for the Perdition). Only for candidates in range: the test reads ~280 heights.
+		if ((battle != nullptr) && (position.SqDistance2D(e.pos) < sqRange)
+			&& !battle->CanHitFrom(cdef, position, e.pos, LAUNCHER_TARGET_AIM))
+		{
+			++arcRejects;
+			return false;
 		}
 		if (nanoOn && !edef->IsMobile() && edef->IsAbleToAssist() && !edef->IsBuilder() && (edef->GetBuildDistance() > 0.f)) {
 			const float sqReach = SQUARE(edef->GetBuildDistance() + lp.nanoPorcMargin);
@@ -885,6 +901,10 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 	// back to the stock ranks for SyncLaunch: a construction-turret pick is no
 	// primary target (no synced volley), a shield pick is primary
 	areaNano = found && nanoOn && (areaRank == nanoRank);
+	if (!found && (arcRejects > 0) && ((manager->GetCircuit()->GetLastFrame() / TARGET_DELAY) % 6 == 0)) {
+		manager->GetCircuit()->LOG("LAUNCHER %s(%i): %i target(s) in range the shot cannot reach or clear (terrain)",
+				cdef->GetDef()->GetName(), unit->GetId(), arcRejects);
+	}
 	if (found && (shift > 0)) {
 		if (areaNano) areaRank = -1;
 		else if ((sFirst > 0) && (areaRank == shieldRank)) areaRank = 0;
