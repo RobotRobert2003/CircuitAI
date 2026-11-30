@@ -196,7 +196,7 @@
 				"static": 0.05,  // additional 64-elmo-cells for static units
 				"speed": [0.75, 4.0]  // [<64elmo_cells_speed_mod>, <max_64elmo_cells>]
 			},
-			"num_batch": 5, //repeat unit build if response factory build is called
+			"num_batch": 3, //repeat unit build if response factory build is called (was 5 until 2026-11-30)
 			"anti_cap": 2.0  // probability 0.0~1.0 of AntiCapture action
 		},
 	
