@@ -595,8 +595,12 @@ namespace AirScoutSweep {
             array<AIFloat3>@ route = null;
             if (Targeted()) @route = LolCannonRecon::Route(starts[slot],wantAt,slot,int(starts.length()),wantSpread);
             else if (wantUrgent && slot < int(edges.length())) {
-                // a nuke wave: one waypoint at the lane's far edge, then back to staging
-                @route = array<AIFloat3>(); route.insertLast(edges[slot]); route.insertLast(starts[slot]);
+                // a nuke wave: out to the lane's opposite map edge, then (owner 2026-11-30) a
+                // diagonal rebound home: back to the staging point half the package's width
+                // along, so the return leg crosses ground the outbound lanes did not
+                const int lanes = int(starts.length());
+                const int back = lanes > 1 ? (slot + lanes / 2) % lanes : slot;
+                @route = array<AIFloat3>(); route.insertLast(edges[slot]); route.insertLast(starts[back]);
                 turning.set(ids[i], edges[slot]);
             }
             else { @route = array<AIFloat3>(); route.insertLast(goals[slot]); }
