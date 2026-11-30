@@ -152,13 +152,19 @@
 		// D-493: static artillery fire control (control/unit/artillery/). Every gun aims,
 		// once per aim_period, at an enemy construction turret or resurrection bot in range,
 		// then a heavy unit (heavy role or heavy_cost metal) within heavy_share of its range,
+		// (enemy artillery and commanders before heavies, owner 2026-11-23)
 		// then the known enemy structure with the longest range until it is dead; else the
 		// engine targets. Pop-up guns are armoured only while closed: under fire they cannot
 		// answer they drop a structure aim and close for close_seconds.
 		"artillery_battery": {
 			"type": "artillery",
 			"aim_period": 1, "reissue_seconds": 15, "order_seconds": 60,
-			"heavy_cost": 600, "heavy_share": 0.5, "close_under_fire": 0, "log": 1,
+			"heavy_cost": 600, "heavy_share": 1.0, "close_under_fire": 0, "log": 1,
+			// Owner 2026-11-30 (All That Glitters, AI 10 Eviscerator shelled spam while Banishers at 800 and
+			// Sharpshooters at 900 were in range): heavies count across the whole range (was 0.5); with
+			// nothing above in reach, the priciest mobile of mid_cost metal before the engine's own pick;
+			// heavies within out_share of the range but out of reach are logged every out_log_seconds.
+			"mid_cost": 300, "out_log_seconds": 30, "out_share": 1.5,
 			// Owner 2026-11-19 (Ascendancy, AI 11 Agitator): never aim at a ghost image (structure out
 			// of LOS and radar); an aim with no shot fired for no_shot_seconds is released to the
 			// engine and that target skipped for skip_seconds. Visible targets are attacked as units.

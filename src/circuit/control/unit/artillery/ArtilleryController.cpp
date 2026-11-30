@@ -49,13 +49,16 @@ const control::CConfigTable<ArtilleryConfig>& ArtilleryTable()
 		Lever<&AC::noShotSeconds>("no_shot_seconds", 0, 120),
 		Lever<&AC::skipSeconds>("skip_seconds", 0, 600),
 		Lever<&AC::counterSnipe>("counter_snipe", 0, 1),
+		Lever<&AC::midCost>("mid_cost", 0, 100000),
+		Lever<&AC::outLogSeconds>("out_log_seconds", 0, 600),
+		Lever<&AC::outShare>("out_share", 1, 4),
 		Lever<&AC::log>("log", 0, 1),
 	});
 	return table;
 }
 const char* KindName(Kind kind)
 {
-	return kind == Kind::Counter ? "counter" : kind == Kind::Support ? "support" : kind == Kind::Heavy ? "heavy" : kind == Kind::Static ? "static" : "none";
+	return kind == Kind::Counter ? "counter" : kind == Kind::Support ? "support" : kind == Kind::Heavy ? "heavy" : kind == Kind::Static ? "static" : kind == Kind::Mid ? "mid" : "none";
 }
 }
 
@@ -188,12 +191,17 @@ void CArtilleryController::Decide(CCircuitUnit* unit, control::ArtilleryState& s
 	scratch.clear(); scratchPos.clear(); scratchMobile.clear();
 	const std::vector<int>* counters = CountersFor(unit->GetCircuitDef());
 	bool threatInReach = false, threatOutOfReach = false;
-	snapshot.Query({at.x, at.z}, std::max(range, popup ? range * 2.f : range), [&](const CCombatSnapshot::Entry& e) {
+	// Owner 2026-11-30: heavies just out of reach are counted for the log line below.
+	const bool outLog = cfg->log > 0.f && cfg->outLogSeconds > 0.f;
+	const float outer = outLog ? range * std::max(1.f, cfg->outShare) : range;
+	int outCount = 0, outNearestId = -1;
+	float outNearestSq = 0.f;
+	snapshot.Query({at.x, at.z}, std::max(outer, popup ? range * 2.f : range), [&](const CCombatSnapshot::Entry& e) {
 		const float dx = e.pos.x - at.x, dz = e.pos.z - at.z;
 		const float distSq = dx * dx + dz * dz;
 		// Who can hit this gun (pop-up rule): within its own published range of us.
 		if (popup && distSq <= e.landRange * e.landRange) (distSq <= rangeSq ? threatInReach : threatOutOfReach) = true;
-		if (distSq > rangeSq || e.defId < 0) return;
+		if (distSq > outer * outer || e.defId < 0) return;
 		const CCircuitDef* def = ai->GetCircuitDefSafe(e.defId);
 		if (def == nullptr) return;
 		const artillery::DefFacts facts = Facts(def);
@@ -201,7 +209,13 @@ void CArtilleryController::Decide(CCircuitUnit* unit, control::ArtilleryState& s
 		// fired on only with ghost_fire (owner 2026-11-19: these guns never fire at ghosts).
 		if ((facts.mobile || cfg->ghostFire <= 0.f) && !(e.los || e.radar)) return;
 		if (!s.skip.empty() && skipped(e.id)) return;
-		artillery::Contact c{e.id, artillery::Classify(facts, cfg->heavyCost), facts.range, distSq};
+		artillery::Contact c{e.id, artillery::Classify(facts, cfg->heavyCost, cfg->midCost), facts.range, distSq, facts.costM};
+		const auto countOut = [&]() {
+			if (!outLog || c.kind != Kind::Heavy) return;
+			if (outNearestId < 0 || distSq < outNearestSq) { outNearestId = e.id; outNearestSq = distSq; }
+			++outCount;
+		};
+		if (distSq > rangeSq) { countOut(); return; }
 		// Owner 2026-11-23: an enemy counter-artillery gun (our tier's list) or an
 		// enemy commander in height-aware reach: second only to construction turrets.
 		if (counters != nullptr && cfg->counterSnipe > 0.f && c.kind != Kind::Support
@@ -210,7 +224,7 @@ void CArtilleryController::Decide(CCircuitUnit* unit, control::ArtilleryState& s
 			const float reach = ai->GetBattle()->EffectiveRange(unit->GetCircuitDef(), at, to);
 			if (distSq <= reach * reach) c.kind = Kind::Counter;
 		}
-		if (!artillery::InReach(c, range, cfg->heavyShare)) return;
+		if (!artillery::InReach(c, range, cfg->heavyShare)) { countOut(); return; }
 		scratch.push_back(c);
 		scratchPos.push_back(AIFloat3(e.pos.x, e.elevation, e.pos.z));
 		scratchMobile.push_back(facts.mobile ? 1 : 0);
@@ -236,6 +250,16 @@ void CArtilleryController::Decide(CCircuitUnit* unit, control::ArtilleryState& s
 	}
 
 	const int chosen = artillery::Choose(s.target, scratch);
+	if (outCount > 0 && (chosen < 0 || int(scratch[chosen].kind) < int(Kind::Heavy))
+		&& (s.outLogged < 0 || frame - s.outLogged >= int(cfg->outLogSeconds * FRAMES_PER_SEC)))
+	{
+		s.outLogged = frame;
+		CEnemyInfo* nearInfo = ai->GetEnemyInfo(outNearestId);
+		const CCircuitDef* nearDef = nearInfo != nullptr ? nearInfo->GetCircuitDef() : nullptr;
+		ai->LOG("[Artillery] heavy out of reach unit=%i heavies=%i nearest=%i def=%s dist=%.0f range=%.0f share=%.2f doing=%s",
+			unit->GetId(), outCount, outNearestId, nearDef != nullptr ? nearDef->GetDef()->GetName() : "?",
+			std::sqrt(outNearestSq), range, cfg->heavyShare, chosen < 0 ? "engine" : KindName(scratch[chosen].kind));
+	}
 	if (chosen < 0) {
 		if (s.target >= 0) Release(unit, s, "none in reach: engine targeting");
 		return;
