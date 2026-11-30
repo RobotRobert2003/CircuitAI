@@ -318,6 +318,9 @@ namespace AirEmergencyDefense {
         if (t !is null && (t.IsExternalControlled() || t.GetType() == int(Task::Type::PLAYER))) return "player order";
         if (t !is null && t.GetType() == int(Task::Type::RETREAT)) return "retreating";
         if (TechHeavyDelivery::deliveries.exists("" + u.id)) return "heavy delivery";
+        // owner 2026-11-30 (All That Glitters): a held or launched battle squad keeps its heavies; taking
+        // the Titan broke a T3 artillery squad and sent its radar, jammer and flak home
+        if (aiMilitaryMgr.BattleSquadOf(u.id) >= 0) return "battle squad";
         return "";
     }
 
