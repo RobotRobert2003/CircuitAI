@@ -242,9 +242,10 @@ namespace T3Unstick {
         if (tech && (sanctioned || lift)) TechReclaim::Sanction(b.id);
         // owner 2026-11-29: Enqueue may dispatch callbacks (the blocker can die or change hands, a turret's own
         // task end): its def and id are read before, never through the handle after
-        CCircuitDef@ def = b.circuitDef;
         const int bid = b.id;
-        const string name = def.GetName();
+        const string name = b.circuitDef.GetName();
+        CCircuitDef@ def = ai.GetCircuitDef(name);   // a non-const handle for the protection toggle
+        if (def is null) return null;
         if (lift) aiBuilderMgr.SetReclaimProtected(def, false);
         IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, b, timeout));
         if (lift) aiBuilderMgr.SetReclaimProtected(def, true);
