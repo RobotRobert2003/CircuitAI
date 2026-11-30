@@ -27,13 +27,15 @@ namespace HeavyWave {
     // held at the rally until the last unit is out or the deadline, then down the lane with the battle
     // group's orders, merges and break-up. False (or no template) keeps the native gather + ATTACK squad.
     bool BattleSquad = true;
-    // Owner 2026-11-29: every faction has at least two T3 squads, heavy and artillery, and Armada a
-    // superheavy one too. Each hit rolls the wave's kind by these weights (0 = never), among the kinds
-    // the side has, the gantry can build and the map allows (no Thor on a moated start):
+    // Owner 2026-11-29: every faction has at least two T3 squads, heavy and artillery, and a
+    // superheavy one: "By super heavy I mean an 6-10 heavy t3 wave, not a particular unit." Each hit
+    // rolls the wave's kind by these weights (0 = never), among the kinds the gantry can build:
     //   heavy       WaveSize (late LateWaveSize) Titan / Juggernaut / Sol Invictus      template t3_heavy
     //   artillery   ArtilleryFront (late ..Late) of that heavy as the frontliner, then
     //               ArtilleryGuns (late ..Late) Vanguard / Catapult / Astraeus          template t3_artillery
-    //   superheavy  SuperWaveSize (late SuperLateWaveSize) Thor (Armada only)           template t3_superheavy
+    //   superheavy  SuperMin..SuperMax (random) heavies, Armada alternating Titan and
+    //               Thor (Titans only on a moated start); only once the wave is late
+    //               when SuperOnlyLate (6-10 T3s is 80k-290k metal)                       template t3_superheavy
     // Each kind's squad also gets radar, jammer and flak (Global::BattleSquads::Utility*).
     float KindHeavyWeight = 1.0f;
     float KindArtilleryWeight = 1.0f;
@@ -42,7 +44,8 @@ namespace HeavyWave {
     int ArtilleryFrontLate = 2;
     int ArtilleryGuns = 2;
     int ArtilleryGunsLate = 3;
-    int SuperWaveSize = 2;
-    int SuperLateWaveSize = 3;
+    int SuperMin = 6;
+    int SuperMax = 10;
+    bool SuperOnlyLate = true;
 }
 }

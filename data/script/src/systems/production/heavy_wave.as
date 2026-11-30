@@ -78,13 +78,14 @@ namespace HeavyWave {
         if (side == "legion") return "legeheatraymech";    // Sol Invictus
         return "armbanth";                                 // Titan
     }
-    // Owner 2026-11-29: the side's T3 artillery and superheavy ("" = the side has none).
+    // Owner 2026-11-29: the side's T3 artillery, and its second heavy that a superheavy wave
+    // alternates with ("" = none: the wave is all HeavyName).
     string GunName(const string &in side) {
         if (side == "cortex") return "corcat";             // Catapult
         if (side == "legion") return "legelrpcmech";       // Astraeus
         return "armvang";                                  // Vanguard
     }
-    string SuperName(const string &in side) {
+    string SecondHeavyName(const string &in side) {
         if (side == "cortex" || side == "legion") return "";
         return "armthor";                                  // Thor
     }
@@ -195,12 +196,13 @@ namespace HeavyWave {
         // Owner 2026-11-29: the wave's kind (heavy / artillery / superheavy) and its build plan
         CCircuitDef@ heavy = Buildable(g, HeavyName(side));
         CCircuitDef@ gun = Buildable(g, GunName(side));
-        CCircuitDef@ superDef = StrategicSites::Moated() ? null : Buildable(g, SuperName(side));   // a Thor cannot cross a moat
+        CCircuitDef@ second = StrategicSites::Moated() ? null : Buildable(g, SecondHeavyName(side));   // a Thor cannot cross a moat
+        const bool superOk = heavy !is null && (late || !Global::HeavyWave::SuperOnlyLate);
         array<string> kinds;
         array<float> weights;
         if (heavy !is null && Global::HeavyWave::KindHeavyWeight > 0.0f) { kinds.insertLast("heavy"); weights.insertLast(Global::HeavyWave::KindHeavyWeight); }
         if (heavy !is null && gun !is null && Global::HeavyWave::KindArtilleryWeight > 0.0f) { kinds.insertLast("artillery"); weights.insertLast(Global::HeavyWave::KindArtilleryWeight); }
-        if (superDef !is null && Global::HeavyWave::KindSuperWeight > 0.0f) { kinds.insertLast("superheavy"); weights.insertLast(Global::HeavyWave::KindSuperWeight); }
+        if (superOk && Global::HeavyWave::KindSuperWeight > 0.0f) { kinds.insertLast("superheavy"); weights.insertLast(Global::HeavyWave::KindSuperWeight); }
         if (kinds.length() == 0) {
             GenericHelpers::LogUtil(Tag() + "roll hit but " + g.circuitDef.GetName() + " cannot build '" + HeavyName(side) + "'", 1);
             return;
@@ -215,9 +217,17 @@ namespace HeavyWave {
             for (int i = 0; i < guns; ++i) plan.insertLast(gun.GetName());
             unitName = front + " x " + heavy.GetName() + " + " + guns + " x " + gun.GetName();
         } else if (kind == "superheavy") {
-            const int m = AiMax(1, late ? Global::HeavyWave::SuperLateWaveSize : Global::HeavyWave::SuperWaveSize);
-            for (int i = 0; i < m; ++i) plan.insertLast(superDef.GetName());
-            unitName = m + " x " + superDef.GetName();
+            // owner 2026-11-29: a 6-10 heavy wave (Armada: Titan, Thor, Titan ...)
+            const int lo = AiMax(1, Global::HeavyWave::SuperMin);
+            const int hi = AiMax(lo, Global::HeavyWave::SuperMax);
+            const int m = lo + int(AiRandom(0, hi - lo));
+            int seconds = 0;
+            for (int i = 0; i < m; ++i) {
+                const bool alt = second !is null && i % 2 == 1;
+                plan.insertLast(alt ? second.GetName() : heavy.GetName());
+                if (alt) ++seconds;
+            }
+            unitName = (m - seconds) + " x " + heavy.GetName() + (seconds > 0 ? " + " + seconds + " x " + second.GetName() : "");
         } else {
             for (int i = 0; i < n; ++i) plan.insertLast(heavy.GetName());
             unitName = n + " x " + heavy.GetName();
@@ -243,8 +253,8 @@ namespace HeavyWave {
         GenericHelpers::LogUtil(Tag() + "wave " + waves + " hold (" + kind + "): " + unitName + " back to back at gantry "
             + g.id + ", rally (" + int(rally.x) + "," + int(rally.z) + "), deadline " + (deadline / SECOND) + " s"
             + (squad >= 0 ? ", battle squad " + squad + " (" + Template(kind) + ")" : ""), 1);
-        // owner 2026-11-29: its radar, jammer and flak from a T2 lab (a Thor squad asks the vehicle plant first)
-        if (squad >= 0) SquadUtility::Request(squad, rally, kind == "superheavy", "[HeavyWave] " + kind + " wave " + waves);
+        // owner 2026-11-29: its radar, jammer and flak from a T2 lab (the bot lab first: the heavies are mechs)
+        if (squad >= 0) SquadUtility::Request(squad, rally, false, "[HeavyWave] " + kind + " wave " + waves);
     }
 
     // `name` when this gantry can build it and it is available now; null otherwise (and for "").
