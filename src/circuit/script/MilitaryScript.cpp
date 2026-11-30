@@ -197,6 +197,10 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "IUnitTask@+ EnqueueExternalControl(const string& in)", asMETHOD(CMilitaryManager, EnqueueExternalControl), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "IUnitTask@+ EnqueueEscortStrike()", asMETHOD(CMilitaryManager, EnqueueEscortStrike), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool TransferUnit(CCircuitUnit@, IUnitTask@)", asFUNCTION(CMilitaryManager_TransferUnit), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	// Owner 2026-11-30: air attacker ledger (T3 heavy fighter escort)
+	r = engine->RegisterObjectMethod("CMilitaryManager", "void AirAttackWatch(CCircuitDef@, CCircuitDef@)", asMETHOD(CMilitaryManager, AirAttackWatch), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "int AirAttackers(int, int) const", asMETHOD(CMilitaryManager, AirAttackers), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "int AirAttackLast(int) const", asMETHOD(CMilitaryManager, AirAttackLast), asCALL_THISCALL); ASSERT(r >= 0);
 	// Owner 2026-11-24: battle squads (control/group/BattleSquads.h)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadTemplate(const string& in)", asFUNCTION(CMilitaryManager_BattleSquadTemplate), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadCreate(const string& in, const string& in, const AIFloat3& in)", asFUNCTION(CMilitaryManager_BattleSquadCreate), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

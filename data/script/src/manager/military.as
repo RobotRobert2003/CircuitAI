@@ -208,6 +208,7 @@ namespace Military {
 		TechRushSquad::UnitAdded(unit);   // owner 2026-11-24: the t3rush opening's battle squad
 		SquadUtility::UnitAdded(unit);    // owner 2026-11-29: T3 squad radar / jammer / flak (and the ones we build for an ally)
 		AirEmergencyDefense::UnitAdded(unit);   // owner 2026-11-24: TECH heavy T3s an air emergency can send
+		HeavyAirEscort::UnitAdded(unit);        // owner 2026-11-30: T3 heavies that can call AIR fighters
 		MobileAntiNuke::UnitAdded(unit);        // owner 2026-11-24: the FRONT mobile antinuke we ordered (ours or an ally's)
 
 		// Delegate to role-specific handler if registered
@@ -232,6 +233,7 @@ namespace Military {
         ScoutRaid::UnitRemoved(unit);
         StealthScout::UnitRemoved(unit);
         AirEmergencyDefense::UnitRemoved(unit);
+        HeavyAirEscort::UnitRemoved(unit);
 
 		// Delegate to role-specific handler if registered
 		RoleConfig@ cfg = (Global::profileController is null) ? null : Global::profileController.RoleCfg;

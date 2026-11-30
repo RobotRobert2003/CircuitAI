@@ -1156,6 +1156,7 @@ int CMilitaryManager::UnitIdle(CCircuitUnit* unit)
 int CMilitaryManager::UnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
 	DroneAAStrike(unit, attacker);  // owner 2026-11-04: light AA against drones hitting structures
+	AirAttackHit(unit, attacker);   // owner 2026-11-30: capital-air hits on T3 heavies (fighter escort)
 	auto search = damagedHandler.find(unit->GetCircuitDef()->GetId());
 	if (search != damagedHandler.end()) {
 		search->second(unit, attacker);
@@ -1168,6 +1169,7 @@ int CMilitaryManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
 	if (battleSquads) battleSquads->UnitDestroyed(unit, circuit->GetLastFrame());  // owner 2026-11-24: the trade ledger
 	DroneAAUnitDestroyed(unit, attacker);  // owner 2026-11-08: dead T1.5 site memory + re-order
+	if (!airAtkHits.empty()) airAtkHits.erase(unit->GetId());  // owner 2026-11-30: air attacker ledger
 	if (unit->GetCircuitDef()->IsAttrFence()) {
 		UnmarkPorc(unit);
 	}
@@ -1185,6 +1187,52 @@ int CMilitaryManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	}
 
 	return 0; //signaling: OK
+}
+
+// Owner 2026-11-30: air attacker ledger for the T3 heavy fighter escort (see header).
+void CMilitaryManager::AirAttackWatch(CCircuitDef* victim, CCircuitDef* attacker)
+{
+	if ((victim == nullptr) || (attacker == nullptr)) return;
+	airAtkVictimDefs.insert(victim->GetId());
+	airAtkAttackerDefs.insert(attacker->GetId());
+}
+
+void CMilitaryManager::AirAttackHit(CCircuitUnit* unit, CEnemyInfo* attacker)
+{
+	if ((unit == nullptr) || (attacker == nullptr) || airAtkVictimDefs.empty()) return;
+	const CCircuitDef* udef = unit->GetCircuitDef();
+	const CCircuitDef* adef = attacker->GetCircuitDef();
+	if ((udef == nullptr) || (adef == nullptr)
+		|| (airAtkVictimDefs.count(udef->GetId()) == 0) || (airAtkAttackerDefs.count(adef->GetId()) == 0)) return;
+	const int frame = circuit->GetLastFrame();
+	auto& hits = airAtkHits[unit->GetId()];
+	for (auto it = hits.begin(); it != hits.end();) {
+		it = (frame - it->second > 60 * FRAMES_PER_SEC) ? hits.erase(it) : std::next(it);
+	}
+	if ((hits.size() >= 32) && (hits.find(attacker->GetId()) == hits.end())) return;
+	hits[attacker->GetId()] = frame;
+}
+
+int CMilitaryManager::AirAttackers(ICoreUnit::Id unitId, int sinceFrame) const
+{
+	auto it = airAtkHits.find(unitId);
+	if (it == airAtkHits.end()) return 0;
+	int count = 0;
+	for (const auto& kv : it->second) {
+		if (kv.second >= sinceFrame) ++count;
+	}
+	return count;
+}
+
+int CMilitaryManager::AirAttackLast(ICoreUnit::Id unitId) const
+{
+	auto it = airAtkHits.find(unitId);
+	if (it == airAtkHits.end()) return -1;
+	int last = -1;
+	for (const auto& kv : it->second) {
+		last = std::max(last, kv.second);
+	}
+	return last;
 }
 
 IFighterTask* CMilitaryManager::Enqueue(const TaskF::SFightTask& ti)

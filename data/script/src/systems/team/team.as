@@ -16,6 +16,7 @@
 #include "../combat/front_radar.as"
 #include "../combat/anti_spam.as"
 #include "../combat/air_emergency_defense.as"
+#include "../combat/heavy_air_escort.as"
 #include "../world/coverage_lanes.as"
 #include "../production/rez_replenish.as"
 #include "engineering_lanes.as"
@@ -40,7 +41,7 @@ namespace Team {
     }
 
     // Shared experimental-role recovery, replacing spare-only orphan donations.
-    void CheckOrphaned() { Recovery::Update(); SeaTech::Tick(); AirEmergencyDefense::Tick(); SiloAntiNukes::Tick(); }
+    void CheckOrphaned() { Recovery::Update(); SeaTech::Tick(); AirEmergencyDefense::Tick(); SiloAntiNukes::Tick(); HeavyAirEscort::Tick(); }
 
     // True when teamId is on our ally team (ai.GetTeamIds() lists our own ally team).
     bool IsAlly(int teamId) {
@@ -70,6 +71,7 @@ namespace Team {
         if (EdgeLanes::HandleMessage(msg, fromTeamId)) return;    // owner, 2026-11-01: an edge-lane FRONT judged dead
         if (ScoutRaid::HandleMessage(msg, fromTeamId)) return;    // owner, 2026-11-07: allied scout pile-up pins and rush calls
         if (AirEmergencyDefense::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-12: AIR base emergency -> nearest FRONTs
+        if (HeavyAirEscort::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-30: T3 heavy under capital air attack -> AIR fighter escort
         if (CatalystTrade::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-13: Legion FRONT asks a Cortex FRONT for a T2 constructor
         if (MobileAntiNuke::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-24: FRONT without the lab asks for a mobile antinuke
         if (SquadUtility::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-29: T3 squad utility from an allied T2 lab
