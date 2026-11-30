@@ -660,6 +660,8 @@ namespace LolCannon {
     {
         if (Global::AISettings::Role != AiRole::TECH || u is null) return false;
         if (TechBuild::IsDedicatedAirCon(u) || TechGrowth::Dedicated(u)) return true;
+        // owner 2026-11-29 (Scylla laptop: the gantry's corack 25921 became the starter 15 s after it joined)
+        if (TechGantryCrew::Holds(u)) return true;
         return TechBuild::IsT2AirCon(u) && TechBuild::AirRoleVacant();
     }
 

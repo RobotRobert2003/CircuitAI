@@ -240,11 +240,16 @@ namespace T3Unstick {
         const bool tech = Global::AISettings::Role == AiRole::TECH;
         const bool lift = tech && IsT1EnergyStorage(b.circuitDef.GetName()) && aiBuilderMgr.IsReclaimProtected(b.circuitDef);
         if (tech && (sanctioned || lift)) TechReclaim::Sanction(b.id);
-        if (lift) aiBuilderMgr.SetReclaimProtected(b.circuitDef, false);
+        // owner 2026-11-29: Enqueue may dispatch callbacks (the blocker can die or change hands, a turret's own
+        // task end): its def and id are read before, never through the handle after
+        CCircuitDef@ def = b.circuitDef;
+        const int bid = b.id;
+        const string name = def.GetName();
+        if (lift) aiBuilderMgr.SetReclaimProtected(def, false);
         IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, b, timeout));
-        if (lift) aiBuilderMgr.SetReclaimProtected(b.circuitDef, true);
+        if (lift) aiBuilderMgr.SetReclaimProtected(def, true);
         if (lift && t !is null && !t.IsDead())
-            GenericHelpers::LogUtil("[T3Unstick] T1 energy storage " + b.circuitDef.GetName() + " " + b.id + " reclaimed for a stuck T3 (protection lifted for this order)", 1);
+            GenericHelpers::LogUtil("[T3Unstick] T1 energy storage " + name + " " + bid + " reclaimed for a stuck T3 (protection lifted for this order)", 1);
         return t;
     }
     // Protected by the native set and not the owner's T1 energy storage exception

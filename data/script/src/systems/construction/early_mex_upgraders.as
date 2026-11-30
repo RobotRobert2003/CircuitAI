@@ -2,7 +2,9 @@
 // builds 1-2 T2 constructors ahead of its normal production (EarlyMexUpgraders::FactoryMakeTask), and
 // those constructors only upgrade our own T1 mexes (Economy::MexTracker, nearest first, reachable and
 // safe: IsMexSpotSafe reads the threat map and enemy porc, ghosts too) or assist a mex upgrade.
-// With none of ours left safe to upgrade they upgrade allies' T1 mexes the same way (owner, same day).
+// With none of ours left safe to upgrade they upgrade allies' T1 mexes the same way (owner, same day);
+// not on TECH (owner, 2026-11-29: a TECH constructor helps allies only on a TECH program's order,
+// Tech::MexUpgradersHelpAllies), whose upgraders go back to normal duty once its own are done.
 // They go back to normal duty once no owned or allied T1 mex is left that is safe to upgrade (all
 // upgraded, or the rest under enemy porc / on the threat map) for EarlyMexUpgradersReleaseSeconds;
 // after that the phase is over and no more are claimed or built.
@@ -217,6 +219,12 @@ namespace EarlyMexUpgraders {
     AIFloat3 PickAllied(CCircuitUnit@ u, CCircuitDef@ moho) {
         AIFloat3 best(-1, -1, -1);
         if (u is null || moho is null || u.circuitDef is null || !Global::RoleSettings::EarlyMexUpgradersAllied) return best;
+        // Owner 2026-11-29 (Scylla, laptop, team 8 TECH): ours were all upgraded at 11:13, then corack 12884 spent
+        // 11:00-28:37 upgrading 21 allied mexes across the map (allies kept building T1 mexes, so the release never
+        // came). It was one of TECH's 4 T2 constructors: the chain's moho step read 5 of 6 (the allied frame under way
+        // counts against it and restarts its stall clock), so the air plants after it were never ordered and the
+        // gantry crew never got a constructor. A TECH constructor helps allies only when a TECH program orders it.
+        if (Global::AISettings::Role == AiRole::TECH && !Global::RoleSettings::Tech::MexUpgradersHelpAllies) return best;
         ScanAllied();
         const AIFloat3 from = u.GetPos(ai.frame);
         float bestSq = 3.4e+38f;

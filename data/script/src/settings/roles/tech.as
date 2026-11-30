@@ -392,6 +392,16 @@ namespace Tech {
             int GantryCrewClaimSeconds = 60;
             int GantryCrewRecruitSeconds = 90;
             int GantryCrewRecruitRetrySeconds = 120;   // a recruit that never reached the crew: another after this
+            // Owner 2026-11-29 (Scylla laptop, team 8): air constructors build gantries first (TechGantryCrew).
+            bool GantryCrewPreferAir = true;           // a T2 air constructor asking while due is claimed at once
+            float GantryCrewAirSwapElmos = 600.0f;     // a land crew further than this from the site gives way to one
+            int GantryAirHelpers = 4;                  // free T2 air constructors that join the gantry order / frame
+            bool GantryCrewOverCap = true;             // the lab's crew recruit is built over the T2 constructor cap
+            // Owner 2026-11-29: TECH's dedicated mex upgraders upgrade only our own mexes (no allied phase)
+            bool MexUpgradersHelpAllies = false;
+            // Owner 2026-11-29: no reservable T3 cluster site for a due gantry: the nearest site only our own and the
+            // allied SMRTBARbs' clearable structures block is cleared first (FrontGantryClear, shared with FRONT)
+            bool GantrySiteClear = true;
             // Gantry fill (owner, 2026-11-19; tech_gantry_fill.as): every finished TECH gantry climbs to
             // GantryFillTurrets construction turrets within GantryFillSeconds of its finish. Played Scylla and
             // Charybdis 11-19: the t3rush gantry stopped near 24 of a 32-slot block (the ramp topped out at the

@@ -60,6 +60,13 @@ for null / IsDead before it is returned, compared or aborted.
 Log [GantryClear]: search, round (each blocker with its rear depth), allied
 gifts, verified / still blocked, ordered, framed (RESCUED), finished, died.
 
+TECH (owner, 2026-11-29; Tech::GantrySiteClear): the same rounds run for a TECH gantry that is due while
+TechFactories::Plan finds no T3 cluster site (TechGantryScale::Work, roles/tech/tech_gantry.as). Its
+anchors are TECH's T3 cluster sites (held or abandoned), else its start; the cleared site is ordered by
+TechGantryScale::ClearedSite like Front_TryLadderGantry orders it; TECH's gantry crew and its air helpers
+join that order and help its frame (LiveOrder, Frame). A TECH round is over once our gantry count rises
+past the count at its start (TECH may already stand gantries; FRONT: any gantry of ours).
+
 Cost: a search is one pass over our units to index structures in a 256-elmo
 cell dictionary, then <= 17 rings x 12 angles x anchors candidates, each
 O(structures in 2-6 cells) plus, for the few that pass, 4 native terrain
@@ -108,8 +115,40 @@ namespace FrontGantryClear {
     int lastWatch = -100000;
     // report counters
     int nSearch = 0, nNoSite = 0, nRound = 0, nVerified = 0, nBlocked = 0, nOrdered = 0, nFramed = 0, nFinished = 0, nDied = 0;
+    int baseGantries = 0;       // our gantries (standing or framed) when the round started (TECH may have some)
 
-    bool On() { return Global::AISettings::Role == AiRole::FRONT && Global::RoleSettings::Front::GantryClear; }
+    bool Tech() { return Global::AISettings::Role == AiRole::TECH; }
+    bool On() {
+        return (Global::AISettings::Role == AiRole::FRONT && Global::RoleSettings::Front::GantryClear)
+            || (Tech() && Global::RoleSettings::Tech::GantrySiteClear);
+    }
+    int Gantries() { return UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllGantries()); }
+    // A gantry of ours came up since the round started (FRONT: any; TECH: one more than it had)
+    bool GantryAdded() { return Gantries() > (Tech() ? baseGantries : 0); }
+    // The rings' centres: FRONT's ladder anchors; TECH's T3 cluster sites (held, activated or abandoned), else its start
+    array<AIFloat3>@ Anchors()
+    {
+        if (!Tech()) return FrontEcoLadder::GantryAnchors();
+        array<AIFloat3> a;
+        for (uint i = 0; i < TechFactories::clusters.length(); ++i) {
+            TechFactories::Cluster@ c = TechFactories::clusters[i];
+            if (c is null || c.tier < 3) continue;
+            bool dup = false;
+            for (uint k = 0; k < a.length() && !dup; ++k) dup = a[k].SqDistance2D(c.pos) < 128.0f * 128.0f;
+            if (!dup) a.insertLast(c.pos);
+        }
+        if (a.length() == 0 && Global::Map::HasStart) a.insertLast(Global::Map::StartPos);
+        return a;
+    }
+    // The cleared site's gantry order while it waits for its frame (TECH's crew joins it); null otherwise
+    IUnitTask@ LiveOrder() { return (state == ORDERED && gantryId < 0 && order !is null && !order.IsDead()) ? order : null; }
+    // Our gantry frame at the cleared site while it goes up; null otherwise
+    CCircuitUnit@ Frame()
+    {
+        if (state != ORDERED || gantryId < 0) return null;
+        CCircuitUnit@ g = ai.GetTeamUnit(gantryId);
+        return (ai.IsOwnedUnit(g) && g is gantryUnit && g.GetBuildProgress() < 1.0f) ? g : null;
+    }
     void Log(const string &in s) { GenericHelpers::LogUtil("[GantryClear] " + s, 1); }
     string At(const AIFloat3 &in p) { return "(" + int(p.x) + "," + int(p.z) + ")"; }
 
@@ -198,6 +237,9 @@ namespace FrontGantryClear {
         const string crit = Critical(n);
         if (crit.length() > 0) { why = crit; return false; }
         if (!Kind(n)) { why = "not on the list"; return false; }
+        // TECH (owner 2026-11-29): our own construction turrets stay. A TECH cluster or gantry fill re-orders a lost
+        // turret on its slot (a loop), and a turret's own build order would lose its builder mid-task.
+        if (Tech() && UnitHelpers::IsT1Nano(n)) { why = "our turret"; return false; }
         if (aiBuilderMgr.IsReclaimProtected(u.circuitDef)) { why = "protected"; return false; }
         if (IsPorc(n) || IsWall(n)) {
             const AIFloat3 p = u.GetPos(ai.frame);
@@ -330,7 +372,7 @@ namespace FrontGantryClear {
     {
         PrepareJudge();
         Index();
-        array<AIFloat3>@ anchors = FrontEcoLadder::GantryAnchors();
+        array<AIFloat3>@ anchors = Anchors();
         const float gh = Half(gantry);
         const float W = float(aiTerrainMgr.GetTerrainWidth()), H = float(aiTerrainMgr.GetTerrainHeight());
         array<int> hit;
@@ -342,7 +384,7 @@ namespace FrontGantryClear {
                     const float ang = 0.5236f * float(k);
                     const AIFloat3 p(anchors[a].x + cos(ang) * 128.0f * float(ring), 0.0f, anchors[a].z + sin(ang) * 128.0f * float(ring));
                     if (p.x < 200.0f || p.z < 200.0f || p.x > W - 200.0f || p.z > H - 200.0f) continue;
-                    if (Failed(p) || RoleFront::Front_GantrySiteFailed(p)) continue;
+                    if (Failed(p) || (!Tech() && RoleFront::Front_GantrySiteFailed(p))) continue;
                     ++tested;
                     AIFloat3 c; float hx, hz;
                     Rect(p, f, gh, c, hx, hz);
@@ -396,6 +438,8 @@ namespace FrontGantryClear {
         }
         site = p; facing = f;
         @gantryDef = gantry;
+        baseGantries = Gantries();
+        gantryId = -1; @gantryUnit = null; @order = null;
         ReleaseReservation();
         Rect(p, f, Half(gantry), rectCentre, rectHX, rectHZ);
         ReleaseRound(false);
@@ -653,7 +697,7 @@ namespace FrontGantryClear {
     {
         if (!On()) return;
         if (state == CLEARING) {
-            if (ai.frame - lastPull >= 10 * SECOND && UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllGantries()) > 0) {
+            if (ai.frame - lastPull >= 10 * SECOND && GantryAdded()) {
                 // a gantry of ours came up meanwhile (Front_TryLadderGantry no longer asks): the round is not needed
                 ReleaseRound(true);
                 ReleaseReservation();
@@ -672,7 +716,7 @@ namespace FrontGantryClear {
         if (state != ORDERED || ai.frame - lastWatch < 2 * SECOND) return;
         lastWatch = ai.frame;
         if (gantryId < 0) {
-            if (UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllGantries()) > 0) {
+            if (GantryAdded()) {
                 // a gantry of ours stands or is framed: ours at the cleared site?
                 CCircuitUnit@ g = null;
                 float bestSq = 1.0e30f;

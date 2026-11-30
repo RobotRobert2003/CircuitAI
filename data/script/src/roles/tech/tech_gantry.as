@@ -959,8 +959,60 @@ namespace TechGantryScale {
         const int units = ai.GetOwnedUnitIds().length();
         return "units " + units + "/" + limit + (limit > 0 && units >= limit - 2 ? " UNIT LIMIT" : "");
     }
+    // Owner 2026-11-29: TECH gantry site clearing (FrontGantryClear, shared with FRONT). A round running: this
+    // builder reclaims a blocker near it (or holds); a cleared site ready: the gantry is ordered there, as FRONT's
+    // ladder orders it; the order out: builders join it. noSite: TechFactories::Plan found no cluster site, so a
+    // round may start. Every unit is read again by id after an Enqueue.
+    IUnitTask@ ClearedSite(CCircuitUnit@ builder, bool noSite) {
+        if (!FrontGantryClear::On() || builder is null || landDef is null) return null;
+        const int id = builder.id;
+        IUnitTask@ live = FrontGantryClear::LiveOrder();
+        if (live !is null) {
+            if (live is builder.task) return live;
+            return (live.GetUnits().length() < uint(AiMax(1, Global::RoleSettings::Tech::GantryMaximumTaskBuilders))) ? live : null;
+        }
+        AIFloat3 site;
+        int f = 0;
+        const int st = FrontGantryClear::Pending(landDef, site, f);
+        if (st == 1) {
+            lastReason = "clearing a gantry site at (" + int(site.x) + "," + int(site.z) + ")";
+            return FrontGantryClear::BuilderTask(builder);
+        }
+        if (st == 2) {
+            if (!landDef.IsAvailable(ai.frame)) { lastReason = "cleared site ready, gantry cap " + landDef.maxThisUnit; return null; }
+            IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::NOW, landDef, site, landDef, SQUARE_SIZE * 4, false, true, 600 * SECOND));
+            if (t is null || t.IsDead()) {
+                FrontGantryClear::OrderFailed();
+                lastReason = "cleared site " + int(site.x) + "," + int(site.z) + ": order refused";
+                return null;
+            }
+            IBuilderTask@ gbt = cast<IBuilderTask>(t);
+            if (gbt !is null) gbt.canAutoAbort = false;   // as FRONT's: native's unlogged auto-aborts killed such orders
+            Builder::MarkGantryEnqueued();
+            FrontGantryClear::Ordered(t);
+            GenericHelpers::LogUtil("[TECH][GantryScale] gantry " + landDef.GetName() + " ordered at cleared site ("
+                + int(site.x) + "," + int(site.z) + ") facing " + f + " (have=" + have + " target=" + highWater + ")", 1);
+            @builder = ai.GetTeamUnit(id);   // Enqueue may dispatch callbacks
+            return ai.IsOwnedUnit(builder) ? t : null;
+        }
+        if (!noSite || !Global::Map::HasStart) return null;
+        const AIFloat3 centre(float(aiTerrainMgr.GetTerrainWidth()) * 0.5f, 0.0f, float(aiTerrainMgr.GetTerrainHeight()) * 0.5f);
+        if (!FrontGantryClear::Try(landDef, LayoutHelpers::FacingToward(Global::Map::StartPos, centre))) return null;
+        lastReason = "clearing a gantry site";
+        @builder = ai.GetTeamUnit(id);
+        return ai.IsOwnedUnit(builder) ? FrontGantryClear::BuilderTask(builder) : null;
+    }
+
     IUnitTask@ Work(CCircuitUnit@ builder) {
         if ((!Due() && !PrebuildDue()) || builder is null || landDef is null) return null;
+        if (Due()) {
+            // a clearing round or its order first (owner 2026-11-29)
+            const int bid = builder.id;
+            IUnitTask@ cleared = ClearedSite(builder, false);
+            if (cleared !is null) return cleared;
+            @builder = ai.GetTeamUnit(bid);
+            if (!ai.IsOwnedUnit(builder)) return null;
+        }
         bool routed = false;
         TechGantry::why = "none";
         TechGantry::prebuildOpen = !Due();
@@ -976,7 +1028,15 @@ namespace TechGantryScale {
             else if (TechFactories::ExistingGantry(landDef.GetName()) !is null) lastReason = "cluster not ready (relocating a blocked slot)";
             else if (!landDef.IsAvailable(ai.frame)) lastReason = "gantry cap " + landDef.maxThisUnit + " reached (count " + landDef.count + ")";
             else if (!Builder::IsGantryOffCooldown()) lastReason = "gantry cooldown";
-            else lastReason = "no cluster site (TechFactories::Plan found no spot)";
+            else {
+                lastReason = "no cluster site (TechFactories::Plan found no spot)";
+                // owner 2026-11-29: the nearest site only our own and allied clearable structures block is cleared
+                const int bid = builder.id;
+                IUnitTask@ cleared = ClearedSite(builder, true);
+                if (cleared !is null) return cleared;
+                @builder = ai.GetTeamUnit(bid);
+                if (!ai.IsOwnedUnit(builder)) return null;
+            }
         } else {
             @task = Builder::EnqueueLandGantry(Global::AISettings::Side);
             if (task !is null) return task;
@@ -1015,8 +1075,17 @@ namespace TechGantryScale {
 // The crew runs TechGantryScale::Work first at every ask, helps our gantry frame until it stands, and is
 // released when no gantry is due and none is going up. One unit id, O(1) per builder ask; the cluster
 // lookups are TechGantryScale's own (O(clusters), a handful).
+// Air first (owner, 2026-11-29; played Scylla laptop 11-29, team 8: due from 24:56, the one corack built for it
+// at 43:19 was taken 15 s later by the lolcannon; a T2 bot walking to the site is the slow part):
+//   - a T2 air constructor that asks while the gantry is due is claimed at once (no GantryCrewClaimSeconds wait);
+//   - a land crew still more than GantryCrewAirSwapElmos from the site gives way to an asking air constructor;
+//   - up to GantryAirHelpers more free T2 air constructors join the gantry order or its frame (repair);
+//   - the lab's recruit is built over the T2 constructor cap (GantryCrewOverCap), and the crew, its helpers and
+//     the recruit in flight are never taken by the lolcannon crews (Holds).
+// Every unit is read again by id after an Enqueue; the helper list is ids only, pruned at each ask.
 namespace TechGantryCrew {
     int crewId = -1;
+    array<int> airHelpers;       // T2 air constructors helping the gantry order / frame (owner 2026-11-29)
     IUnitTask@ recruit = null;
     int recruitFrame = -1;       // frame our lab order went out (-1: none)
     string recruitName = "";     // what it builds: only that kind joins as "built for it"
@@ -1061,6 +1130,66 @@ namespace TechGantryCrew {
         IBuilderTask@ b = (u.task is null) ? null : cast<IBuilderTask>(u.task);
         return b !is null && !b.IsDead() && b.target !is null && b.target.GetBuildProgress() < 1.0f;
     }
+    bool IsAirBuilder(CCircuitUnit@ u) {
+        return u !is null && u.circuitDef !is null && TechBuild::IsT2AirCon(u) && IsT2Builder(u);
+    }
+    // The crew, a helper, or the recruit our lab is building for it: never another program's crew (lolcannon.as)
+    bool Holds(CCircuitUnit@ u) {
+        if (!On() || u is null || u.circuitDef is null) return false;
+        if (u.id == crewId || airHelpers.find(u.id) >= 0) return true;
+        return recruitFrame >= 0 && TechGantryScale::Due() && u.circuitDef.GetName() == recruitName
+            && (crewId < 0 || ai.GetTeamUnit(crewId) is null);
+    }
+    // Where the due gantry goes: its frame, else the activated T3 cluster's site, else the nearest held one.
+    // O(clusters).
+    bool SitePos(AIFloat3 &out p) {
+        CCircuitUnit@ frame = Frame();
+        if (frame !is null) { p = frame.GetPos(ai.frame); return true; }
+        bool any = false;
+        float best = 1.0e30f;
+        for (uint i = 0; i < TechFactories::clusters.length(); ++i) {
+            TechFactories::Cluster@ c = TechFactories::clusters[i];
+            if (c.tier < 3 || c.labRes < 0 || TechFactories::LabAt(c) !is null) continue;
+            if (!c.ahead) { p = c.pos; return true; }
+            const float d = c.pos.SqDistance2D(Global::Map::StartPos);
+            if (d < best) { best = d; p = c.pos; any = true; }
+        }
+        return any;
+    }
+    void DropHelper(int id) {
+        const int k = airHelpers.find(id);
+        if (k >= 0) airHelpers.removeAt(uint(k));
+    }
+    // A free T2 air constructor (not the crew) helps the gantry order or frame, up to GantryAirHelpers of them
+    IUnitTask@ AirHelp(CCircuitUnit@ u) {
+        const int want = Global::RoleSettings::Tech::GantryAirHelpers;
+        if (want <= 0 || u is null || u.id == crewId || !IsAirBuilder(u)) return null;
+        for (int i = int(airHelpers.length()) - 1; i >= 0; --i) {
+            CCircuitUnit@ h = ai.GetTeamUnit(airHelpers[i]);
+            if (!ai.IsOwnedUnit(h) || OwnedElsewhere(h)) airHelpers.removeAt(uint(i));
+        }
+        const int id = u.id;
+        if (OwnedElsewhere(u) || Steered(u.task)) { DropHelper(id); return null; }
+        CCircuitUnit@ frame = Frame();
+        IUnitTask@ order = (frame is null) ? Order() : null;
+        if (frame is null && (order is null || order.IsDead())) { DropHelper(id); return null; }
+        if (airHelpers.find(id) < 0) {
+            if (int(airHelpers.length()) >= want || OnFrame(u)) return null;
+            airHelpers.insertLast(id);
+            GenericHelpers::LogUtil("[TECH][GantryCrew] air helper " + airHelpers.length() + " of " + want + ": "
+                + u.circuitDef.GetName() + " " + id + (frame !is null ? " on frame " + frame.id : " on the order"), 1);
+        }
+        if (frame !is null) {
+            IBuilderTask@ cur = (u.task is null) ? null : cast<IBuilderTask>(u.task);
+            if (cur !is null && !cur.IsDead() && cur.target !is null && cur.target.id == frame.id) return u.task;
+            IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, frame, Global::RoleSettings::Tech::GantryAssistSeconds * SECOND));
+            @u = ai.GetTeamUnit(id);   // Enqueue may dispatch callbacks: read the unit again by id
+            if (!ai.IsOwnedUnit(u)) { DropHelper(id); return null; }
+            return (t is null || t.IsDead()) ? null : t;
+        }
+        if (order is u.task) return u.task;
+        return order;   // the order has no frame yet: more build power on it from the start
+    }
     string Status() {
         if (!On()) return "crew off";
         if (crewId >= 0) return "crew " + crewId;
@@ -1083,6 +1212,8 @@ namespace TechGantryCrew {
     // with the first gantry standing, the second's crew was released while its order was out).
     // O(clusters), a handful, as TechGantryScale::Have.
     CCircuitUnit@ Frame() {
+        CCircuitUnit@ cleared = FrontGantryClear::Frame();   // owner 2026-11-29: the gantry at a cleared site
+        if (cleared !is null) return cleared;
         for (uint i = 0; i < TechFactories::clusters.length(); ++i) {
             TechFactories::Cluster@ c = TechFactories::clusters[i];
             if (c.ahead || c.tier < 3 || c.labRes < 0) continue;
@@ -1094,6 +1225,8 @@ namespace TechGantryCrew {
     // Our gantry order out with no frame yet (Have() counts it, so the gantry is no longer due).
     // Played s2 11-17: the crew ordered the gantry and was released the same second, before the frame.
     IUnitTask@ Order() {
+        IUnitTask@ cleared = FrontGantryClear::LiveOrder();   // owner 2026-11-29: the order at a cleared site
+        if (cleared !is null) return cleared;
         for (uint i = 0; i < TechFactories::clusters.length(); ++i) {
             TechFactories::Cluster@ c = TechFactories::clusters[i];
             if (c.ahead || c.tier < 3 || c.labRes < 0 || c.labTask is null || c.labTask.IsDead()) continue;
@@ -1107,15 +1240,27 @@ namespace TechGantryCrew {
     IUnitTask@ Work(CCircuitUnit@ u) {
         if (!On() || u is null || u.circuitDef is null) return null;
         if (crewId >= 0 && ai.GetTeamUnit(crewId) is null) Release("lost");
+        // owner 2026-11-29: an air constructor takes over from a land crew still far from the site
+        const bool airNow = Global::RoleSettings::Tech::GantryCrewPreferAir && TechGantryScale::Due() && IsAirBuilder(u)
+            && airHelpers.find(u.id) < 0 && !OwnedElsewhere(u) && !Steered(u.task) && !OnFrame(u);
+        if (crewId >= 0 && u.id != crewId && airNow) {
+            CCircuitUnit@ crew = ai.GetTeamUnit(crewId);
+            AIFloat3 site;
+            if (ai.IsOwnedUnit(crew) && !TechBuild::IsT2AirCon(crew) && Frame() is null && SitePos(site)) {
+                const float d = sqrt(crew.GetPos(ai.frame).SqDistance2D(site));
+                if (d > Global::RoleSettings::Tech::GantryCrewAirSwapElmos)
+                    Release("an air constructor takes over (" + crew.circuitDef.GetName() + " " + int(d) + " from the site)");
+            }
+        }
         if (crewId < 0) {
             // our recruit (the kind the lab builds for us, while the order is pending) joins at its first ask;
             // a T2 air constructor never passes donation.as OnConstructorBuilt, where ClaimOnBuilt sits
             const bool ours = recruitFrame >= 0 && TechGantryScale::Due() && u.circuitDef.GetName() == recruitName;
-            if (!(ours || DueFor(Global::RoleSettings::Tech::GantryCrewClaimSeconds)) || !IsT2Builder(u) || OwnedElsewhere(u)
+            if (!(ours || airNow || DueFor(Global::RoleSettings::Tech::GantryCrewClaimSeconds)) || !IsT2Builder(u) || OwnedElsewhere(u)
                 || Steered(u.task) || OnFrame(u)) return null;
-            Claim(u, ours ? "built for it" : "a free T2 constructor at its ask");
+            Claim(u, ours ? "built for it" : airNow ? "a free T2 air constructor at its ask" : "a free T2 constructor at its ask");
         }
-        if (u.id != crewId) return null;
+        if (u.id != crewId) return AirHelp(u);
         if (OwnedElsewhere(u)) { Release("taken by another program"); return null; }
         if (Steered(u.task)) return null;
         CCircuitUnit@ frame = Frame();
@@ -1140,7 +1285,7 @@ namespace TechGantryCrew {
             if (order.GetUnits().length() < uint(AiMax(1, Global::RoleSettings::Tech::GantryMaximumTaskBuilders))) return order;
             return null;   // the order has its builders: normal duty meanwhile, still the crew until the frame stands
         }
-        if (!TechGantryScale::Due()) Release("no gantry due or going up");
+        if (!TechGantryScale::Due()) { Release("no gantry due or going up"); airHelpers.resize(0); }
         return null;   // due but not orderable yet (funding, cooldown): normal duty meanwhile, still the crew
     }
 
@@ -1164,6 +1309,10 @@ namespace TechGantryCrew {
         // land labs: EarlyMexUpgraders' pick (bots, vehicles); the T2 air plant: its air constructor
         CCircuitDef@ d = air ? ai.GetCircuitDef(UnitHelpers::GetT2AirConstructorNameForSide(UnitHelpers::GetSideForUnitName(facName)))
             : EarlyMexUpgraders::ConstructorFor(factory);
+        // owner 2026-11-29 (Scylla laptop: "cannot build a gantry constructor (capped)" for 18 min): the crew's one
+        // recruit goes over the T2 constructor cap, as D-108's vacant air role does
+        if (d !is null && Global::RoleSettings::Tech::GantryCrewOverCap && factory.circuitDef.CanBuild(d)
+            && d.maxThisUnit >= 0 && d.count >= d.maxThisUnit) d.maxThisUnit = d.count + 1;
         if (d !is null && (!factory.circuitDef.CanBuild(d) || !d.IsAvailable(ai.frame) || (d.maxThisUnit >= 0 && d.count >= d.maxThisUnit))) @d = null;
         CCircuitDef@ gantry = TechGantryScale::landDef;
         if (d is null || gantry is null || !d.CanBuild(gantry)) {

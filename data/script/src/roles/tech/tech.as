@@ -600,6 +600,7 @@ namespace RoleTech
         NukeRecon::Tick();   // TECH's first silo calls the allied AIR nuke scout wave
         TechGantryFill::Tick();   // owner 2026-11-19: every finished gantry fills to 40 turrets
         TechGantryFront::Tick();  // owner 2026-11-27: the reserved ground in front of an activated gantry is cleared early
+        FrontGantryClear::Tick(); // owner 2026-11-29: a due gantry with no cluster site clears one (front_gantry_clear.as)
 	}
 
 	// Release the first-strike override once the silo has had time to fire, so its
