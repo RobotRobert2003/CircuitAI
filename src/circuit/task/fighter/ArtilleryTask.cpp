@@ -688,6 +688,7 @@ static void AllySnipePublish(CCircuitAI* circuit, const CCircuitUnit* unit, cons
 	a.goFrame = st.goFrame;
 	a.hitFrame = st.hitFrame;
 	a.holdSince = st.holdSince;
+	a.first = (st.stage >= 2) && !st.recruited;  // owner 2026-11-30: started it itself (call_first_radius)
 	a.lastCall = frame;
 	a.x = pos.x;
 	a.z = pos.z;
@@ -1903,7 +1904,8 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			const CEnemyUnit* t = enemyMgr->GetEnemyUnit(a.threat);
 			if (!SnipeAlive(t)) continue;
 			// the old rule (an ally going in within recruit_radius of its threat) or the call radius
-			const bool inCall = (callSq <= SQUARE(info.callRadius))
+			// owner 2026-11-30: 750 from the launcher that started it, 400 from one that joined
+			const bool inCall = (callSq <= SQUARE(a.first ? info.callFirstRadius : info.callRadius))
 					|| (a.go && (a.team != circuit->GetTeamId()) && (pos.SqDistance2D(t->GetPos()) <= SQUARE(info.recruitRadius)));
 			if (!inCall) continue;
 			const int rank = rankOf(t);
@@ -2153,7 +2155,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 				// Pulsar + Rattlesnake for 3 min, outside the 1500 trigger (reach + 0).
 				// A double heavy, or a threat an allied group is going in on, now
 				// starts from recruit_radius (2000); a single heavy still does not.
-				if (direct || (sq >= SQUARE(std::max(trigger, info.recruitRadius)))) continue;
+				if (direct || (sq >= SQUARE(std::max(trigger, info.startRadius)))) continue;  // 2026-11-30: start_radius (was recruit_radius)
 			}
 			// Only a threat that can start (a double heavy, or one an allied group is
 			// going in on) is a candidate, so a nearer single heavy cannot block it.
@@ -2199,7 +2201,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 		// ghost heavy starts a sequence, straight to the gather (no prep porc).
 		// Owner 2026-11-23: allied BARb launchers (other teams) count too; a threat
 		// an allied group is already going in on is joined without the checks.
-		const SAllySnipeCount ally = AllySnipeCount(circuit, best->GetId(), {pos, best->GetPos()}, info.recruitRadius, frame);
+		const SAllySnipeCount ally = AllySnipeCount(circuit, best->GetId(), {pos}, info.recruitRadius, frame);
 		if (ally.going == 0) {
 			const CEnemyUnit* with = nullptr;
 			const float share = DoubleHeavyShare(military, enemyMgr, best, pos, frame, with);
@@ -2214,7 +2216,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 		// snipe states) per 0.5 s scan, only with a double heavy near.
 		{
 			int squad = 0;
-			int area = 1 + RecruitArtillery(circuit, {pos, best->GetPos()}, best->GetId(), bestDirect, false, -1, frame, squad, false, unit->GetId());
+			int area = 1 + RecruitArtillery(circuit, {pos}, best->GetId(), bestDirect, false, -1, frame, squad, false, unit->GetId());
 			for (const auto& kv : military->GetArtySnipeStates()) {
 				const CMilitaryManager::SArtySnipeState& o = kv.second;
 				if ((kv.first != unit->GetId()) && (o.threat == best->GetId()) && (o.stage != 0)
@@ -2637,7 +2639,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			if (!st.recruited && (frame >= st.recruitScan)) {
 				st.recruitScan = frame + FRAMES_PER_SEC / 2;
 				int squad = 0;
-				const int n = RecruitArtillery(circuit, {pos, threat->GetPos()}, st.threat, st.direct, false, -1, frame, squad);
+				const int n = RecruitArtillery(circuit, {pos}, st.threat, st.direct, false, -1, frame, squad);
 				if (n > 0) {
 					circuit->LOG("SNIPE: %s %i recruits %i within %.0f for %s %i (squad %i)", cdef->GetDef()->GetName(),
 							unit->GetId(), n, info.recruitRadius, SnipeName(threat), st.threat, squad);
@@ -2656,7 +2658,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			}
 			// Owner 2026-11-23: allied BARb launchers on it (and, for the first in,
 			// free allied ones in the area, which start themselves) count too.
-			const SAllySnipeCount ally = AllySnipeCount(circuit, st.threat, {pos, threat->GetPos()}, info.recruitRadius, frame);
+			const SAllySnipeCount ally = AllySnipeCount(circuit, st.threat, {pos}, info.recruitRadius, frame);
 			members += ally.onIt;
 			going += ally.going;
 			syncGo = std::max(syncGo, ally.syncGo);
@@ -2669,7 +2671,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			if (going == 0) {
 				// First in: every free launcher in the area joins this volley group.
 				int squad = 0;
-				const int n = RecruitArtillery(circuit, {pos, threat->GetPos()}, st.threat, st.direct, true, frame, frame, squad);
+				const int n = RecruitArtillery(circuit, {pos}, st.threat, st.direct, true, frame, frame, squad);
 				if (n > 0) {
 					circuit->LOG("SNIPE: %s %i recruits %i within %.0f for %s %i (squad %i)", cdef->GetDef()->GetName(),
 							unit->GetId(), n, info.recruitRadius, SnipeName(threat), st.threat, squad);
@@ -3024,10 +3026,11 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 		std::vector<int> called;
 		{
 			const int cframe = circuit->GetLastFrame();
-			const float cr = circuit->GetMilitaryManager()->GetArtySnipeInfo().callRadius;
+			const CMilitaryManager::SArtySnipeInfo& ci = circuit->GetMilitaryManager()->GetArtySnipeInfo();
 			for (const auto& kv : circuit->GetAllyTeam()->GetAllySnipes()) {
 				const CAllyTeam::SAllySnipe& a = kv.second;
 				if ((kv.first == unit->GetId()) || (a.stage < 2) || (a.threat < 0) || (cframe - a.lastCall > FRAMES_PER_SEC * 10)) continue;
+				const float cr = a.first ? ci.callFirstRadius : ci.callRadius;  // owner 2026-11-30: 750 first, 400 joined
 				if (SQUARE(a.x - pos.x) + SQUARE(a.z - pos.z) > SQUARE(cr)) continue;
 				if (std::find(called.begin(), called.end(), a.threat) == called.end()) called.push_back(a.threat);
 			}

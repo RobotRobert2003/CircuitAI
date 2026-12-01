@@ -892,7 +892,11 @@ void CMilitaryManager::ReadConfig()
 		artySnipeInfo.syncWaveBand = std::max(0.f, snipeArtyCfg.get("sync_wave_band", 500.f).asFloat());
 		artySnipeInfo.syncWaveWaitFrames = std::max(0, int(snipeArtyCfg.get("sync_wave_wait_seconds", 20.f).asFloat() * FRAMES_PER_SEC));
 		artySnipeInfo.syncJoinEngaged = std::max(0, snipeArtyCfg.get("sync_join_engaged", 2).asInt());
-		artySnipeInfo.callRadius = std::max(0.f, snipeArtyCfg.get("call_radius", 3500.f).asFloat());
+		artySnipeInfo.callRadius = std::max(0.f, snipeArtyCfg.get("call_radius", 400.f).asFloat());
+		// Owner 2026-11-30: the launcher that starts a snipe calls within call_first_radius,
+		// every launcher that joined it within call_radius.
+		artySnipeInfo.callFirstRadius = std::max(0.f, snipeArtyCfg.get("call_first_radius", 750.f).asFloat());
+		artySnipeInfo.startRadius = std::max(0.f, snipeArtyCfg.get("start_radius", 2000.f).asFloat());
 		readDefs("direct_threats", artySnipeInfo.directThreats);
 		readDefs("ghost_mid", artySnipeInfo.ghostMid);  // owner 2026-11-25
 		artySnipeInfo.ghostVolleysMid = std::max(1, snipeArtyCfg.get("ghost_volleys_mid", 2).asInt());

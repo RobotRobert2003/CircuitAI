@@ -577,7 +577,11 @@ public:
 		int syncJoinEngaged = 2;
 		// Owner 2026-11-24 23:38Z: "join me in attacking this target". A launcher on a snipe (stage 2+)
 		// calls every artillery within this radius of it onto its threat (see ArtySnipeStep / FindTarget).
-		float callRadius = 3500.f;
+		float callRadius = 400.f;       // owner 2026-11-30: a launcher that joined a snipe calls within this
+		float callFirstRadius = 750.f;  // owner 2026-11-30: the launcher that started the snipe calls within this
+		// A double heavy (or a threat an allied group is on) starts a snipe from this far (was recruit_radius,
+		// 2026-11-23 Smolders: 6 Ambassadors idle 1640-1730 from a Pulsar outside the 1500 trigger).
+		float startRadius = 2000.f;
 		// Owner 2026-11-03 01:36Z: Pulsar, Bulwark, Bastion. No prep porc: attacked
 		// from snipe_range_fraction (seen: until dead, at most visible_max_volleys;
 		// ghost: "volleys", then "volleys" more if seen alive).

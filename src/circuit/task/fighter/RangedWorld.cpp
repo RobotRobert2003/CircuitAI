@@ -50,9 +50,9 @@ bool CRangedWorld::PeerSeesCommander(const Contact& contact,CCircuitDef* def,con
 }
 bool CRangedWorld::Called(int contact,const AIFloat3& shooter) const
 {
-    const float radius=circuit->GetMilitaryManager()->GetArtySnipeInfo().callRadius;
-    if(radius<=0.f) return false;
-    return circuit->GetAllyTeam()->ArtyCallers(contact,shooter.x,shooter.z,radius,circuit->GetLastFrame(),FRAMES_PER_SEC*10)>0;
+    const auto& info=circuit->GetMilitaryManager()->GetArtySnipeInfo();
+    if((info.callRadius<=0.f)&&(info.callFirstRadius<=0.f)) return false;
+    return circuit->GetAllyTeam()->ArtyCallers(contact,shooter.x,shooter.z,info.callRadius,info.callFirstRadius,circuit->GetLastFrame(),FRAMES_PER_SEC*10)>0;
 }
 CRangedWorld::CRangedWorld(CCircuitAI* circuit)
     : circuit(circuit), observation(circuit->GetAllyTeam()->GetRangedObservation(circuit)),
