@@ -330,6 +330,11 @@ int FusionsBeforeAfus = 2;
             // The early (silo-frame) nuke package waits at staging for the half-stockpile
             // call at most this long, then flies with what it has (owner 2026-11-06).
             int NukeScoutHoldSeconds = 300;
+            // Mini scout wave (owner 2026-11-30): at ScoutMiniSeconds of game time AIR builds
+            // ScoutMiniT1Count T1 scouts (ungated) that cross to the opposite map edge and come
+            // home on a 45-degree diagonal; <= 0 seconds or count turns it off.
+            int ScoutMiniSeconds = 300;
+            int ScoutMiniT1Count = 3;
             // Base emergency (owner 2026-11-03): when the base response's contact goes on
             // while a package is forming or due, the scouts and radar planes already built
             // fly it at once (never fighters: the base needs them); the rest is owed and

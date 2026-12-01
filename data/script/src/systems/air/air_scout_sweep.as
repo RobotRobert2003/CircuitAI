@@ -50,6 +50,34 @@ namespace AirScoutSweep {
     // call releases it; each plane to the far buildable edge of its lane and
     // back to its staging point (edges, turning).
     bool pendFull = false, untilFull = false;
+    // The mini wave (owner 2026-11-30): ScoutMiniT1Count T1 scouts at ScoutMiniSeconds, across
+    // to the opposite map edge and back on a 45-degree diagonal (Diagonal). Once a game.
+    bool miniDone = false, pendMini = false, wantMini = false;
+    void Mini() {
+        miniDone = true;
+        const int count = Global::RoleSettings::Air::ScoutMiniT1Count;
+        if (count <= 0 || forming || requested) {
+            GenericHelpers::LogUtil("[AIR][ScoutSweep] mini wave skipped: "+(count <= 0 ? "off" : "a package is already due"),1);
+            return;
+        }
+        pendT1 = count; pendRadar = 0; pendAt = AIFloat3(-1,0,-1); pendSpread = 0.0f;
+        pendUrgent = true; pendFull = true; pendMini = true; requested = true;
+        GenericHelpers::LogUtil("[AIR][ScoutSweep] mini wave: T1="+count+" across to the opposite edge, 45-degree diagonal home",1);
+    }
+    // From the edge point back toward home at 45 degrees: as far sideways (to the roomier
+    // side, inside the map) as it comes back along the axis, then on to its staging point.
+    AIFloat3 Diagonal(const AIFloat3 &in edge, const AIFloat3 &in home) {
+        AIFloat3 h, e;
+        WaveAxis(h, e);
+        const float dx = e.x-h.x, dz = e.z-h.z, length = sqrt(dx*dx+dz*dz);
+        if (length < 1.0f) return home;
+        const float fx = dx/length, fz = dz/length;
+        const float back = AiMax(0.0f, (edge.x-home.x)*fx+(edge.z-home.z)*fz);
+        const float left = LolCannonRecon::ToEdge(edge,-fz,fx,128.0f), right = LolCannonRecon::ToEdge(edge,fz,-fx,128.0f);
+        const float side = left >= right ? 1.0f : -1.0f;
+        const float run = AiMin(back, AiMax(left, right));
+        return AIFloat3(edge.x-fx*run+(-fz)*side*run, 0, edge.z-fz*run+fx*side*run);
+    }
     array<AIFloat3> edges;
     dictionary turning;  // flying wave planes not yet at their edge point
     bool Held() { return heldUntil >= 0 && ai.frame < heldUntil; }
@@ -283,6 +311,7 @@ namespace AirScoutSweep {
         if (probeSince < 0) probeSince = ai.frame;
         probeCall = ai.frame; probeCallBest = -1000.0f;
         owedNuke = false;  // the wave flies across, never to the latest nuke
+        pendMini = false; wantMini = false;  // a nuke wave takes over a mini wave
         if (forming && !dispatching) {
             wantUrgent = true; untilFull = !released;
             if (wantT1 >= 0) wantT1 = AiMax(wantT1, Global::RoleSettings::Air::ScoutSweepT1Count);
@@ -385,12 +414,12 @@ namespace AirScoutSweep {
     }
     void Begin() {
         if (ai.frame<planAfter) return;
-        wantT1=pendT1; wantRadar=pendRadar; wantAt=pendAt; wantSpread=pendSpread; wantUrgent=pendUrgent; untilFull=pendFull;
+        wantT1=pendT1; wantRadar=pendRadar; wantAt=pendAt; wantSpread=pendSpread; wantUrgent=pendUrgent; untilFull=pendFull; wantMini=pendMini;
         if (wantUrgent && firstPlantFrame<0) wantRadar=0;  // radar planes need the T2 plant
         if (Wanted(0)+Wanted(1)<=0) { pendT1=-1; pendRadar=-1; pendAt=AIFloat3(-1,0,-1); pendUrgent=false; requested=false; owedNuke=false;
             wantT1=-1; wantRadar=-1; wantAt=AIFloat3(-1,0,-1); wantUrgent=false; return; }
         if (!Plan()) { wantT1=-1; wantRadar=-1; wantAt=AIFloat3(-1,0,-1); wantUrgent=false; planAfter=ai.frame+10*SECOND; return; }
-        pendT1=-1; pendRadar=-1; pendAt=AIFloat3(-1,0,-1); pendUrgent=false; pendFull=false; released=false;
+        pendT1=-1; pendRadar=-1; pendAt=AIFloat3(-1,0,-1); pendUrgent=false; pendFull=false; pendMini=false; released=false;
         excluded.deleteAll(); members.deleteAll(); arrived.deleteAll();
         array<Id>@ ids = ai.GetOwnedUnitIds();
         for (uint i=0;i<ids.length();++i) {
@@ -499,6 +528,7 @@ namespace AirScoutSweep {
         if (probeSince >= 0) { int count = 0; ProbeNow(count); }
         // Lifecycle factory list: O(F) only until the first completed T2 plant.
         if (firstPlantFrame<0) for (uint i=0;i<Factory::factoryList.length();++i) PlantFinished(Factory::factoryList[i]);
+        if (!miniDone && Global::RoleSettings::Air::ScoutMiniSeconds > 0 && ai.frame >= Global::RoleSettings::Air::ScoutMiniSeconds*SECOND) Mini();
         if (nextPeriodic>=0 && ai.frame>=nextPeriodic) {
             GenericHelpers::LogUtil("[AIR][ScoutSweep] periodic due="+nextPeriodic,1);
             requested=true;
@@ -600,7 +630,9 @@ namespace AirScoutSweep {
                 // along, so the return leg crosses ground the outbound lanes did not
                 const int lanes = int(starts.length());
                 const int back = lanes > 1 ? (slot + lanes / 2) % lanes : slot;
-                @route = array<AIFloat3>(); route.insertLast(edges[slot]); route.insertLast(starts[back]);
+                @route = array<AIFloat3>(); route.insertLast(edges[slot]);
+                if (wantMini) { route.insertLast(Diagonal(edges[slot],starts[slot])); route.insertLast(starts[slot]); }  // 45-degree home
+                else route.insertLast(starts[back]);
                 turning.set(ids[i], edges[slot]);
             }
             else { @route = array<AIFloat3>(); route.insertLast(goals[slot]); }
@@ -621,7 +653,7 @@ namespace AirScoutSweep {
                 members.delete(left[i]); arrived.delete(left[i]);
             }
         }
-        if (members.isEmpty()) { assembly.Abort(); @assembly=null; forming=false; excluded.deleteAll(); wantT1=-1; wantRadar=-1; wantAt=AIFloat3(-1,0,-1); wantUrgent=false; released=false; untilFull=false; }
+        if (members.isEmpty()) { assembly.Abort(); @assembly=null; forming=false; excluded.deleteAll(); wantT1=-1; wantRadar=-1; wantAt=AIFloat3(-1,0,-1); wantUrgent=false; released=false; untilFull=false; wantMini=false; }
     }
     void Reset() {
         array<string>@ controlled=members.getKeys();
@@ -639,7 +671,7 @@ namespace AirScoutSweep {
         for(uint i=0;i<ids.length();++i) { CCircuitDef@ def=ai.GetCircuitDef(ids[i]); int cap=0; if(def !is null && caps.get(ids[i],cap)) def.maxThisUnit=cap; }
         pendT1=-1; pendRadar=-1; wantT1=-1; wantRadar=-1; pendAt=AIFloat3(-1,0,-1); wantAt=AIFloat3(-1,0,-1); pendUrgent=false; wantUrgent=false;
         draftT1=-1; draftRadar=0; formedAt=-1; probeSince=-1; probe80=-1; probeBestId=-1; probeBest=-1000.0f; probeCall=-1; probeCallBest=-1000.0f; nukedAt=AIFloat3(-1,0,-1); nukedSpread=0.0f; owedNuke=false; heldUntil=-1; released=false; pendFull=false; untilFull=false;
-        emergencyDraftFrame=-1; owedEmergency=false;
+        emergencyDraftFrame=-1; owedEmergency=false; miniDone=false; pendMini=false; wantMini=false;
         @assembly=null; forming=false; dispatching=false; requested=false; firstPlantFrame=-1; nextPeriodic=-1; checked=-SECOND; planAfter=0;
         excluded.deleteAll(); members.deleteAll(); arrived.deleteAll(); flying.deleteAll(); endpoints.deleteAll(); expires.deleteAll(); caps.deleteAll(); starts.resize(0); goals.resize(0); edges.resize(0); turning.deleteAll();
     }
