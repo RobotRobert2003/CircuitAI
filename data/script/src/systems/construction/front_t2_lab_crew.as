@@ -238,7 +238,6 @@ namespace FrontT2LabCrew {
         if (!Enabled()) return;
         IBuilderTask@ b = cast<IBuilderTask>(task);
         if (b is null || b.IsDead() || !IsT2Factory(b.buildDef)) return;
-        lastLab = b.buildDef.GetName();
         @anyOrder = task;
     }
     void TaskRemoved(IUnitTask@ task, bool done) {
@@ -344,6 +343,12 @@ namespace FrontT2LabCrew {
             latched = "rebuild";
             recruitFrame = -100000;
             GenericHelpers::LogUtil("[FRONT][T2Lab] lost " + lastLab + ": crew re-armed to rebuild it", 1);
+        }
+        // a T2 factory frame of ours stands: that kind is the one a loss brings back (an unframed order does not count:
+        // headless Hades 11-30, an early unframed legalab order latched "rebuild" and recruited the crew at 2 min)
+        if (Live(anyOrder)) {
+            IBuilderTask@ fb = cast<IBuilderTask>(anyOrder);
+            if (fb !is null && fb.target !is null && fb.buildDef !is null) lastLab = fb.buildDef.GetName();
         }
         // an unstaffed frame: since when (HelpFrame waits HelpAfterFrames); the helper ends with the order or its unit
         if (IdleFrame() is null) frameIdleSince = -1;
