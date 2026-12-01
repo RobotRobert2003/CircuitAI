@@ -24,10 +24,13 @@ class CCircuitUnit;
  * the def can be built on, that `builder` reaches within its build distance, that lies
  * outside known enemy porc reach (when `site` does), and that is no more than maxForward
  * elmos further along `forward` (a unit vector; zero = no limit) than `site`. Only the 8
- * highest samples get the engine checks. Returns `site` when none qualifies.
+ * highest samples get the engine checks. Returns `site` when none qualifies. A builder reaches a site
+ * only from a walkable standing spot within its build distance in 3D. airOnly (optional) receives the
+ * highest buildable candidate no ground standing spot reaches (x < 0: none), for an air-constructor fallback.
  */
 springai::AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const springai::AIFloat3& site,
-	CCircuitUnit* builder, const springai::AIFloat3& forward, float radius, float minGain, float maxForward);
+	CCircuitUnit* builder, const springai::AIFloat3& forward, float radius, float minGain, float maxForward,
+	springai::AIFloat3* airOnly = nullptr);
 
 } // namespace circuit
 

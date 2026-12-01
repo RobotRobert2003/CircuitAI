@@ -23,6 +23,7 @@
 #include "catalyst_trade.as"
 #include "../combat/mobile_antinuke.as"
 #include "../construction/silo_antinukes.as"
+#include "air_artillery.as"   // owner 2026-12-01: AIR air constructors build a FRONT's high-ground artillery
 
 namespace Team {
     // Return true if the def represents a T2 constructor (land or air)
@@ -41,7 +42,7 @@ namespace Team {
     }
 
     // Shared experimental-role recovery, replacing spare-only orphan donations.
-    void CheckOrphaned() { Recovery::Update(); SeaTech::Tick(); AirEmergencyDefense::Tick(); SiloAntiNukes::Tick(); HeavyAirEscort::Tick(); }
+    void CheckOrphaned() { Recovery::Update(); SeaTech::Tick(); AirEmergencyDefense::Tick(); SiloAntiNukes::Tick(); HeavyAirEscort::Tick(); AirArtillery::Tick(); }
 
     // True when teamId is on our ally team (ai.GetTeamIds() lists our own ally team).
     bool IsAlly(int teamId) {
@@ -72,6 +73,7 @@ namespace Team {
         if (ScoutRaid::HandleMessage(msg, fromTeamId)) return;    // owner, 2026-11-07: allied scout pile-up pins and rush calls
         if (AirEmergencyDefense::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-12: AIR base emergency -> nearest FRONTs
         if (HeavyAirEscort::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-30: T3 heavy under capital air attack -> AIR fighter escort
+        if (AirArtillery::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-12-01: high-ground artillery by AIR air constructors
         if (CatalystTrade::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-13: Legion FRONT asks a Cortex FRONT for a T2 constructor
         if (MobileAntiNuke::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-24: FRONT without the lab asks for a mobile antinuke
         if (SquadUtility::HandleMessage(msg, fromTeamId)) return;   // owner, 2026-11-29: T3 squad utility from an allied T2 lab

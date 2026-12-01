@@ -713,6 +713,17 @@ namespace Front {
             // (PorcClusterHeavyTurrets) of ours stand within PadHltRadius (the commander group's pad cap is 2 / 500 as well)
             int PadHltMax = 2;
             float PadHltRadius = 500.0f;
+            // owner 2026-12-01: porc cluster guns whose higher ground no group builder can stand within build range of are
+            // built by an AIR ally's air constructors (AirBuildCons of them; T1 guns by T1, T2 guns by T2 air constructors),
+            // and our T1 constructor puts a nano turret within its range of the site. No answer in AirBuildAckSeconds: the next
+            // AIR; none, or a failed build: the ground site, and no air request for that cluster for AirBuildRetrySeconds.
+            // An air-built gun covers its cluster for AirBuildServeSeconds.
+            bool AirBuildEnabled = true;
+            int AirBuildCons = 2;
+            int AirBuildAckSeconds = 20;
+            int AirBuildOrderSeconds = 240;
+            int AirBuildServeSeconds = 1200;
+            int AirBuildRetrySeconds = 600;
             float PorcClusterT2JoinRadius = 1200.0f;      // a T2 seat this near the group centre has reached it
             float PorcClusterT2MinMetalIncome = 65.0f;    // 10 s minimum, exclusive ("> 65")
             // owner 2026-11-18: a T1 gun this rule built is flagged; once the T2 gate passes and a T2 seat is at the group,
