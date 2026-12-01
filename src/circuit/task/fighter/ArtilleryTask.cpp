@@ -613,6 +613,7 @@ static int RecruitArtillery(CCircuitAI* circuit, const std::vector<AIFloat3>& an
 		rs.go = go;
 		rs.goFrame = go ? goFrame : -1;
 		rs.syncWait = go;
+		rs.atSpot = false;  // 2026-11-30: a stale "at the ring" from an earlier snipe would count it in a wave
 		rs.atHold = false;
 		rs.holdSince = -1;
 		rs.gatherStart = -1;
@@ -686,6 +687,7 @@ static void AllySnipePublish(CCircuitAI* circuit, const CCircuitUnit* unit, cons
 	a.atSpot = st.atSpot;
 	a.goFrame = st.goFrame;
 	a.hitFrame = st.hitFrame;
+	a.holdSince = st.holdSince;
 	a.lastCall = frame;
 	a.x = pos.x;
 	a.z = pos.z;
@@ -2675,8 +2677,13 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			}
 			st.go = true;
 			st.goFrame = (syncGo >= 0) ? syncGo : frame;  // a late one joins the waiting group's volley
-			st.syncWait = (going == 0) || (syncGo >= 0);   // owner 21:04Z: walk in with fire held, one synced volley
+			// Owner 2026-11-30 (Project SD-129, 2 Pulsars): every launcher on an outranging
+			// double heavy waits for its wave at the hold ring outside the threat's reach;
+			// "fires on arrival" sent 14 Ambassadors/Negotiators in one by one, all lost.
+			// A late one still joins a fight under way at the ring (see the wave below).
+			st.syncWait = true;
 			st.atSpot = false;
+			st.holdSince = -1;
 			st.hitFrame = -1;
 			st.lastHp = -1.f;  // headless 11-19: a stale health from minutes ago read as "hit" and released a lone volley at once
 			st.stageFrame = frame;
@@ -2684,7 +2691,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			st.orderKey = -1;
 			circuit->LOG("SNIPE: %s %i goes in on %s %i: %i on it, %i going%s (double heavy)", cdef->GetDef()->GetName(),
 					unit->GetId(), SnipeName(threat), st.threat, members, going,
-					(going == 0) ? ", first" : ((syncGo >= 0) ? ", joins the volley" : ", fires on arrival"));
+					(going == 0) ? ", first" : ((syncGo >= 0) ? ", joins the wave" : ", starts a new wave"));
 		}
 	}
 	if (st.stage == 2) {
@@ -2704,8 +2711,14 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 					threatSeen ? "visible" : "ghost");
 			return true;
 		}
-		if (frame - std::max(st.stageFrame, st.lastVolley) > info.stageFrames) {
-			return finish("no volley, gives up");
+		// 2026-11-30: a launcher waiting for its wave is timed from its arrival at
+		// the hold ring (stage_max_seconds there), and walking to it at most 4x that;
+		// SD-129 launchers called from 3,000-7,800 away gave up after 60 s of walking.
+		if (st.syncWait ? ((st.holdSince >= 0) ? (frame - st.holdSince > info.stageFrames)
+		                                       : (frame - st.stageFrame > info.stageFrames * 4))
+		                : (frame - std::max(st.stageFrame, st.lastVolley) > info.stageFrames))
+		{
+			return finish(st.syncWait ? "no wave in time, gives up" : "no volley, gives up");
 		}
 		const float snipeRange = range * info.snipeFraction;
 		if (st.orderKey != -2 - st.threat) {
@@ -2716,75 +2729,140 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 		}
 		const bool move = pos.SqDistance2D(threat->GetPos()) > SQUARE(snipeRange + 16.f);
 		if (st.syncWait) {
-			// Owner 2026-11-03 21:04Z: the gathered group walks to its spots with
-			// fire held and opens fire in one frame once all are in range, after
-			// 20 s, or when any of them is hit, so the shells land together.
-			// Group = units on this threat released within 10 s of each other.
-			// O(snipe states) per waiting unit per call.
-			// Owner 2026-11-24 (Bismuth): one attack command, no move order; the
-			// engine walks it to its maximum range. While the group waits, a unit
-			// stops sync_hold_band outside its own range, so no one fires early;
-			// the release attack walks them all the last stretch together.
-			const bool nearHold = pos.SqDistance2D(threat->GetPos()) <= SQUARE(range + info.syncHoldBand);
+			// Owner 2026-11-03 21:04Z: the gathered group walks in with fire held and
+			// opens fire in one frame, so the shells land together.
+			// Owner 2026-11-30 (Project SD-129 ~28:00, two Pulsars 64 apart, reach 1400
+			// against 1300-1310): the first launcher counted only itself and released a
+			// 1-unit "volley"; every later one then saw that release and walked in alone
+			// from 1,300-7,800 away, so 14+ were lost one by one and no volley landed.
+			// Waves now: a launcher waits with fire held at the hold ring (outside the
+			// threat's reach + threat_margin, and sync_hold_band outside its own range),
+			// backing out if it stands inside the threat's weapon range. A wave fires
+			// when sync_wave_min (at most the whole group, at least 3) are at the ring
+			// and nobody else is within sync_wave_band of it, or with 3+ at the ring
+			// after sync_wave_wait_seconds or a hit. Only launchers at the ring fire;
+			// the rest form the next wave. At the ring a launcher also joins a fight
+			// under way (sync_join_engaged released launchers within range of it).
+			// Fewer than 3 on the threat for sync_wave_wait_seconds: given up.
+			// O(own snipe states + allied launchers) per waiting unit per call.
+			const float threatRange = rangeOf(threat, range);
+			const float holdR = std::max(range + info.syncHoldBand, threatRange + info.threatMargin);
+			const AIFloat3& tpos = threat->GetPos();
+			const float sqThreat = pos.SqDistance2D(tpos);
+			const bool nearHold = sqThreat <= SQUARE(holdR + 50.f);
+			const bool inside = sqThreat < SQUARE(threatRange + 50.f);
 			st.atSpot = nearHold;
+			if (!nearHold) {
+				st.holdSince = -1;
+			} else if (st.holdSince < 0) {
+				st.holdSince = frame;
+			}
 			const float hp = unit->GetHealthPercent();
 			if ((st.lastHp >= 0.f) && (hp < st.lastHp - 0.001f)) st.hitFrame = frame;
 			st.lastHp = hp;
-			bool allIn = true, hit = (st.hitFrame >= st.goFrame);
-			int n = 0;
+			const float sqClose = SQUARE(holdR + info.syncWaveBand);
+			const float sqEngaged = SQUARE(range + 100.f);
+			int atHold = 0, close = 0, far = 0, engaged = 0;
+			int firstHold = std::numeric_limits<int>::max();
+			bool hit = false;
+			auto tally = [&](float sqD, bool going, bool wait, int goF, bool at, int holdS, int hitF) {
+				if (going && !wait) {  // released earlier: fighting if within range of it
+					if (sqD <= sqEngaged) ++engaged;
+					return;
+				}
+				if (wait && (std::abs(goF - st.goFrame) > FRAMES_PER_SEC * 10)) return;  // another wave
+				if (wait && at) {
+					++atHold;
+					if (holdS >= 0) firstHold = std::min(firstHold, holdS);
+					hit = hit || (hitF >= goF);
+				} else if (sqD <= sqClose) {
+					++close;  // walking in (or recruited, not yet going): this wave waits for it
+				} else {
+					++far;    // next wave
+				}
+			};
+			tally(sqThreat, true, true, st.goFrame, nearHold, st.holdSince, st.hitFrame);
 			for (const auto& kv : military->GetArtySnipeStates()) {
 				const CMilitaryManager::SArtySnipeState& o = kv.second;
-				if ((o.threat != st.threat) || (o.stage != 2) || !o.syncWait || (frame - o.lastCall > FRAMES_PER_SEC * 10)
-					|| (std::abs(o.goFrame - st.goFrame) > FRAMES_PER_SEC * 10)) continue;
-				++n;
-				allIn = allIn && o.atSpot;
-				hit = hit || (o.hitFrame >= o.goFrame);
+				if ((kv.first == unit->GetId()) || (o.threat != st.threat) || (o.stage < 2)
+					|| (frame - o.lastCall > FRAMES_PER_SEC * 10)) continue;
+				CCircuitUnit* u = circuit->GetTeamUnit(kv.first);
+				if ((u == nullptr) || u->IsDead()) continue;
+				tally(u->GetPos(frame).SqDistance2D(tpos), o.go || (o.stage > 2), o.syncWait && (o.stage == 2), o.goFrame, o.atSpot, o.holdSince, o.hitFrame);  // stage 3-4: still firing on it
 			}
-			// Owner 2026-11-23: allied BARb launchers of the same group (goFrame
-			// within 10 s) count for "all in" / "hit", and a release by any of them
-			// releases this group too. O(allied launchers).
+			// Owner 2026-11-23: allied BARb launchers on this threat count the same way.
 			if (allyListed) {
 				AllySnipePublish(circuit, unit, st, pos, frame);
 				const int me = circuit->GetTeamId();
 				CAllyTeam* allyTeam = circuit->GetAllyTeam();
 				for (const auto& kv : allyTeam->GetAllySnipes()) {
 					const CAllyTeam::SAllySnipe& a = kv.second;
-					if ((a.team == me) || (a.threat != st.threat) || (a.stage != 2) || !a.syncWait
-						|| (frame - a.lastCall > FRAMES_PER_SEC * 10) || (std::abs(a.goFrame - st.goFrame) > FRAMES_PER_SEC * 10)
-						|| (allyTeam->GetFriendlyUnit(kv.first) == nullptr)) continue;
-					++n;
-					allIn = allIn && a.atSpot;
-					hit = hit || (a.hitFrame >= a.goFrame);
+					if ((a.team == me) || (a.threat != st.threat) || (a.stage < 2)
+						|| (frame - a.lastCall > FRAMES_PER_SEC * 10) || (allyTeam->GetFriendlyUnit(kv.first) == nullptr)) continue;
+					tally(AIFloat3(a.x, 0.f, a.z).SqDistance2D(tpos), a.go || (a.stage > 2), a.syncWait && (a.stage == 2), a.goFrame, a.atSpot, a.holdSince, a.hitFrame);
 				}
 			}
-			bool allyReleased = false;
+			int allyReleaseFrame = -1;
 			{
 				const auto& rel = circuit->GetAllyTeam()->GetAllySnipeReleases();
 				auto rit = rel.find(st.threat);
-				allyReleased = (rit != rel.end()) && (rit->second.first >= st.goFrame)
-						&& (std::abs(rit->second.second - st.goFrame) <= FRAMES_PER_SEC * 10);
+				if ((rit != rel.end()) && (rit->second.first >= st.goFrame)
+					&& (std::abs(rit->second.second - st.goFrame) <= FRAMES_PER_SEC * 10)) allyReleaseFrame = rit->second.first;
 			}
-			if (!allIn && !hit && !allyReleased && (frame - st.goFrame < FRAMES_PER_SEC * 20)) {
+			if ((allyReleaseFrame >= 0) && (!nearHold || (frame - allyReleaseFrame > FRAMES_PER_SEC * 2))) {
+				// Its wave fired without it (not at the ring then): it waits for the next one,
+				// or joins the fight under way below; it never walks in alone on an old release.
+				st.goFrame = allyReleaseFrame + 1;
+				allyReleaseFrame = -1;
+			}
+			const int total = atHold + close + far;
+			const int need = std::max(3, std::min(info.syncWaveMin, total));
+			const bool waited = nearHold && (firstHold != std::numeric_limits<int>::max())
+					&& (frame - firstHold >= info.syncWaveWaitFrames);
+			const char* why = nullptr;
+			if (nearHold) {
+				if (allyReleaseFrame >= 0) why = " (an ally released)";
+				else if ((info.syncJoinEngaged > 0) && (engaged >= info.syncJoinEngaged)) why = " (joins the fight under way)";
+				else if ((atHold >= need) && (close == 0)) why = "";
+				else if ((atHold >= 3) && hit) why = " (one was hit)";
+				else if ((atHold >= 3) && waited) why = " (wave wait)";
+			}
+			if ((why == nullptr) && waited && (total < 3) && (engaged == 0)) {
+				stop();
+				return finish("double heavy, fewer than 3 for a wave");
+			}
+			if (why == nullptr) {
 				if (!st.fireHeld) {
 					st.fireHeld = true;
 					unit->TrySetFireState(CCircuitDef::FireType::HOLD);
 				}
-				const int key = !nearHold ? (-8 - st.threat) : (-9 - st.threat);
-				if ((st.orderKey != key) || (!nearHold && (frame >= st.orderUntil))) {
+				// Walk to (or back out to) the hold ring on the line from the threat; stop there.
+				const bool moveOut = !nearHold || inside;
+				const int key = moveOut ? (inside ? (-10 - st.threat) : (-8 - st.threat)) : (-9 - st.threat);
+				if ((st.orderKey != key) || (moveOut && (frame >= st.orderUntil))) {
 					st.orderKey = key;
 					st.orderUntil = frame + FRAMES_PER_SEC * 8;
+					AIFloat3 hold = pos;
+					if (moveOut) {
+						AIFloat3 dir = pos - tpos;
+						dir.y = 0.f;
+						if (dir.Length2D() > 1.f) {
+							dir.Normalize2D();
+							hold = AIFloat3(tpos.x + dir.x * (holdR - 25.f), 0.f, tpos.z + dir.z * (holdR - 25.f));
+							CTerrainManager::CorrectPosition(hold);
+						}
+					}
 					if (unit->GetTravelAct() != nullptr) unit->GetTravelAct()->StateWait();
 					TRY_UNIT(circuit, unit,
-						if (nearHold) unit->CmdStop();
-						else if (threatSeen && (threat->GetUnit() != nullptr)) unit->GetUnit()->Attack(threat->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 12);
-						else unit->CmdAttackGround(threat->GetPos(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 12);
+						if (moveOut) unit->CmdMoveTo(hold, 0, frame + FRAMES_PER_SEC * 12);
+						else unit->CmdStop();
 					)
 				}
 				return true;
 			}
-			// Release: every unit of the group fires in this frame.
-			circuit->LOG("SNIPE: %s %i synced volley on %s %i: %i units%s", cdef->GetDef()->GetName(), unit->GetId(),
-					SnipeName(threat), st.threat, n, hit ? " (one was hit)" : (allIn ? "" : (allyReleased ? " (an ally released)" : " (20 s)")));
+			// Release: every launcher of this wave at the ring fires in this frame.
+			circuit->LOG("SNIPE: %s %i synced volley on %s %i: %i at the ring, %i walking in, %i farther, %i fighting%s",
+					cdef->GetDef()->GetName(), unit->GetId(), SnipeName(threat), st.threat, atHold, close, far, engaged, why);
 			const int goGroup = st.goFrame;
 			circuit->GetAllyTeam()->GetAllySnipeReleases()[st.threat] = {frame, goGroup};
 			// Ids first: GetArtySnipeState may prune the map being iterated.
@@ -2799,7 +2877,12 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 				CCircuitUnit* u = circuit->GetTeamUnit(id);
 				if (u == nullptr) continue;
 				CMilitaryManager::SArtySnipeState& os = military->GetArtySnipeState(id, frame);
+				if (!os.atSpot) {
+					os.goFrame = frame + 1;  // not at the ring: the next wave
+					continue;
+				}
 				os.syncWait = false;
+				os.stageFrame = frame;
 				os.orderKey = -2 - st.threat;
 				os.orderUntil = frame + FRAMES_PER_SEC * 8;
 				if (os.fireHeld) {
@@ -2818,11 +2901,13 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 				)
 			}
 			st.syncWait = false;
+			st.stageFrame = frame;
 			st.orderKey = -1;
 			if (st.fireHeld) {
 				st.fireHeld = false;
 				unit->TrySetFireState(cdef->GetFireState());
 			}
+			if (allyListed) AllySnipePublish(circuit, unit, st, pos, frame);  // allies see the release at once
 		}
 		issue(threat, !threatSeen, false, -2 - st.threat);  // owner 2026-11-24: one attack command, engine walks to max range
 		return true;
@@ -2902,7 +2987,7 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 
 	const CCircuitAI::EnemyInfos& enemies = circuit->GetEnemyInfos();
 	if (isPosSafe) {
-		// Трубка 15, прицел 120, бац, бац …и мимо!
+		// Ð¢Ñ€ÑƒÐ±ÐºÐ° 15, Ð¿Ñ€Ð¸Ñ†ÐµÐ» 120, Ð±Ð°Ñ†, Ð±Ð°Ñ† â€¦Ð¸ Ð¼Ð¸Ð¼Ð¾!
 		float maxThreat = .0f;
 		CEnemyInfo* bestTarget = nullptr;
 		CEnemyInfo* mediumTarget = nullptr;

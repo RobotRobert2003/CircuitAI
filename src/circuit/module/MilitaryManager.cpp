@@ -887,6 +887,11 @@ void CMilitaryManager::ReadConfig()
 			}
 		}
 		artySnipeInfo.syncHoldBand = std::max(0.f, snipeArtyCfg.get("sync_hold_band", 150.f).asFloat());
+		// 2026-11-30 (SD-129 Pulsars): synced-volley waves at the hold ring.
+		artySnipeInfo.syncWaveMin = std::max(3, snipeArtyCfg.get("sync_wave_min", 4).asInt());
+		artySnipeInfo.syncWaveBand = std::max(0.f, snipeArtyCfg.get("sync_wave_band", 500.f).asFloat());
+		artySnipeInfo.syncWaveWaitFrames = std::max(0, int(snipeArtyCfg.get("sync_wave_wait_seconds", 20.f).asFloat() * FRAMES_PER_SEC));
+		artySnipeInfo.syncJoinEngaged = std::max(0, snipeArtyCfg.get("sync_join_engaged", 2).asInt());
 		artySnipeInfo.callRadius = std::max(0.f, snipeArtyCfg.get("call_radius", 3500.f).asFloat());
 		readDefs("direct_threats", artySnipeInfo.directThreats);
 		readDefs("ghost_mid", artySnipeInfo.ghostMid);  // owner 2026-11-25

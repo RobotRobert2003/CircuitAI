@@ -196,6 +196,7 @@ public:
 		bool atSpot = false;
 		int goFrame = -1;
 		int hitFrame = -1;
+		int holdSince = -1;  // 2026-11-30: at the synced-volley hold ring since (wave wait)
 		int lastCall = -1;
 		float x = 0.f, z = 0.f;
 		std::map<int, int> skip;  // threat id: frame it is skipped until (given up for repeat_seconds)

@@ -567,6 +567,14 @@ public:
 		std::unordered_set<CCircuitDef::Id> threats;  // what it snipes
 		std::unordered_map<CCircuitDef::Id, int> threatRank;  // fallback tier ("fallback_tiers", else position in "threats"): lower goes first
 		float syncHoldBand = 150.f;  // synced volley: wait this far outside own range (owner 2026-11-24)
+		// 2026-11-30 (SD-129, two Pulsars): an outranged double heavy is hit in waves from a hold
+		// ring outside its reach. A wave fires with syncWaveMin (at most the group, at least 3) at
+		// the ring and none else within syncWaveBand of it, or 3+ after syncWaveWaitFrames / a hit;
+		// a launcher at the ring joins a fight with syncJoinEngaged released launchers in range.
+		int syncWaveMin = 4;
+		float syncWaveBand = 500.f;
+		int syncWaveWaitFrames = 20 * 30;
+		int syncJoinEngaged = 2;
 		// Owner 2026-11-24 23:38Z: "join me in attacking this target". A launcher on a snipe (stage 2+)
 		// calls every artillery within this radius of it onto its threat (see ArtySnipeStep / FindTarget).
 		float callRadius = 3500.f;
