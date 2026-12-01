@@ -1110,6 +1110,7 @@ static void CCircuitUnit_CmdOrderOnce(CCircuitUnit* unit, const CScriptArray* ro
 		|| unit->GetManager() == nullptr) return;
 	// Owner 2026-11-30 (MAX_MOVE_WAYPOINTS): 2 points now, the rest kept on
 	// the unit for CPlayerTask::OnUnitIdle (SendOrderRoute).
+	// Aircraft and all-terrain units are exempt: their whole route at once.
 	unit->orderRoute.clear();
 	unit->orderFight = fight;
 	for (asUINT i = 0; i < route->GetSize(); ++i) {
@@ -1120,6 +1121,17 @@ static void CCircuitUnit_CmdOrderOnce(CCircuitUnit* unit, const CScriptArray* ro
 	TRY_UNIT(unit->GetManager()->GetCircuit(), unit,
 		unit->GetUnit()->Stop(0, INT_MAX);
 	)
+	if (unit->IsMoveCapExempt()) {
+		TRY_UNIT(unit->GetManager()->GetCircuit(), unit,
+			for (size_t i = 0; i < unit->orderRoute.size(); ++i) {
+				const short options = (i == 0) ? 0 : UNIT_COMMAND_OPTION_SHIFT_KEY;
+				if (fight) unit->GetUnit()->Fight(unit->orderRoute[i], options, INT_MAX);
+				else unit->GetUnit()->MoveTo(unit->orderRoute[i], options, INT_MAX);
+			}
+		)
+		unit->orderRoute.clear();
+		return;
+	}
 	CPlayerTask::SendOrderRoute(unit);
 }
 

@@ -549,7 +549,7 @@ bool CRouteTask::WindowOpen(CCircuitUnit* unit) const
     const auto we=windowEnd.find(unit);
     if (we==windowEnd.end()) return false;
     const size_t n=RouteFor(unit).size();
-    if (patrol) return n>MAX_MOVE_WAYPOINTS;
+    // a windowed patrol keeps windowEnd < n; a whole loop or full route sets n
     return we->second<n;
 }
 
@@ -703,7 +703,7 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
         // TopUp sends the next ones. windowEnd maps the last point sent back
         // to its route index (compaction keeps original points, so nearest).
         unsigned int end = unsigned(route.size());
-        if (projected.size() > MAX_MOVE_WAYPOINTS) {
+        if (!unit->IsMoveCapExempt() && projected.size() > MAX_MOVE_WAYPOINTS) {  // air + all-terrain: full route
             projected.resize(MAX_MOVE_WAYPOINTS);
             if (original.empty()) {
                 end = fromIdx + MAX_MOVE_WAYPOINTS;
@@ -775,7 +775,8 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
 	dispatches.erase(unit);
 	movesLeft.erase(unit);
 	const unsigned int n = unsigned(route.size());
-	if (patrol && n > MAX_MOVE_WAYPOINTS) {
+	const bool exempt = unit->IsMoveCapExempt();  // air + all-terrain: full route
+	if (patrol && !exempt && n > MAX_MOVE_WAYPOINTS) {
 		// Owner 2026-11-30: windowed patrol, 2 points at a time (move to one,
 		// patrol to the next); TopUp moves the window on at its second point.
 		const unsigned int a = fromIdx % n, b = (a + 1) % n;
@@ -790,7 +791,7 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
 		return;
 	}
 	// A short patrol loops whole; other routes send 2 points (MAX_MOVE_WAYPOINTS).
-	const unsigned int end = patrol ? n : std::min(n, fromIdx + MAX_MOVE_WAYPOINTS);
+	const unsigned int end = (patrol || exempt) ? n : std::min(n, fromIdx + MAX_MOVE_WAYPOINTS);
 	windowEnd[unit] = end;
 	TRY_UNIT(circuit, unit,
 		unit->CmdWantedSpeed(NO_SPEED_LIMIT);

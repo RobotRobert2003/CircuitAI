@@ -126,6 +126,9 @@ public:
 	// sends the next 2 when the unit idles. Cleared once sent out.
 	std::vector<springai::AIFloat3> orderRoute;
 	bool orderFight = false;
+	// Owner 2026-11-30: aircraft and all-terrain units (movedef maxSlope > 0.8,
+	// as MexOwnership's field classes) keep their full routes: no 2-waypoint cap.
+	bool IsMoveCapExempt() const;
 	void SetProducerId(int value, int frame) { producerId = value; productionFrame = frame; }
 
 	void SetAllowedToJump(bool value) { isAllowedToJump = value; }

@@ -211,11 +211,6 @@ private:
     std::vector<std::pair<springai::AIFloat3, float>> excludedStrikeRegions;
     std::vector<springai::AIFloat3> ingress;
     std::set<CCircuitUnit*> routed;
-    // Owner 2026-11-30 (MAX_MOVE_WAYPOINTS): the ingress is flown 2 points at
-    // a time. next = first ingress point not yet flown, sent = points in the
-    // live window; an empty queue means the window was flown.
-    struct FormStep { size_t next = 0, sent = 0; };
-    std::map<CCircuitUnit*, FormStep> formSteps;
     std::map<CCircuitUnit*, int> attackAt;
     std::set<CCircuitUnit*> attackIssued;
     std::map<CCircuitUnit*, std::vector<springai::AIFloat3>> returnRoutes;

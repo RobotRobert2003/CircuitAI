@@ -335,9 +335,19 @@ static AIFloat3 GroundGoal(CCircuitUnit* u, ITaskModule* manager, const AIFloat3
 // Owner 2026-11-30: never queue a 3rd movement order (MAX_MOVE_WAYPOINTS). A
 // non-queued order replaces the list; a SHIFT one is dropped when the unit
 // already holds 2 of its own MOVE/FIGHT/PATROL (engine-internal legs aside).
+bool CCircuitUnit::IsMoveCapExempt() const
+{
+	if (circuitDef == nullptr) return false;
+	if (circuitDef->IsAbleToFly()) return true;
+	if (manager == nullptr) return false;
+	const auto* mt = manager->GetCircuit()->GetTerrainManager()->GetMobileTypeById(circuitDef->GetMobileId());
+	return mt != nullptr && !mt->canHover && mt->maxElevation >= 0.f && mt->maxSlope > 0.8f;
+}
+
 static bool MoveQueueFull(CCircuitUnit* u, ITaskModule* manager, short options)
 {
 	if (!(options & UNIT_COMMAND_OPTION_SHIFT_KEY) || manager == nullptr) return false;
+	if (u->IsMoveCapExempt()) return false;
 	return manager->GetCircuit()->GetUnitAPI()->CountMoveOrders(u->GetId()) >= int(MAX_MOVE_WAYPOINTS);
 }
 
