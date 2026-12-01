@@ -7,4 +7,4 @@ const int SQUARE_SIZE = 8;
 
 const AIFloat3 RgtVector(1.0f, 0.0f, 0.0f);
 
-const uint LOG_LEVEL = 1;
+const uint LOG_LEVEL = 0;  // temporarily 0 (was 1): fewer AI lines in the infolog and in LuaUI chat memory
