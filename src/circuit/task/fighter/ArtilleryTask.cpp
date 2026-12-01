@@ -2075,6 +2075,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 		const CEnemyUnit* best = nullptr;
 		bool bestDirect = true;
 		bool bestClear = false;
+		bool bestInRange = false;
 		int bestRank = std::numeric_limits<int>::max();
 		float bestSq = std::numeric_limits<float>::max();
 		// Test round 3: the nearest threat (a Pulsar 370 from a Persecutor) was
@@ -2164,32 +2165,30 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 				const float sh = DoubleHeavyShare(military, enemyMgr, e, pos, frame, w);
 				if ((w == nullptr) || (sh <= info.doubleHeavyOverlap)) continue;
 			}
-			// A threat other units already work on comes first among equals, so
-			// the group is not split (O(snipe states), only for threats in range).
-			for (const auto& kv2 : military->GetArtySnipeStates()) {
-				if ((kv2.second.threat == e->GetId()) && (kv2.second.stage != 0) && (kv2.first != unit->GetId())) {
-					sq *= 0.25f;
-					break;
-				}
-			}
 			if (skipped(e->GetId())) continue;
-			// The fallback tier first (fallback_tiers, owner 2026-11-24: Pulsar/Bulwark/
-			// Bastion, then Persecutor/Rattlesnake/Eviscerator; Ambassadors walked through
-			// closer Pulsars to a Rattlesnake); inside a tier a clear firing spot, then the
-			// nearest. Headless 11-24: clear-spot-first still took a Persecutor over a Bulwark.
+			// Owner 2026-11-30 (Hades Ponds 37-44 min, Ambassadors sent to a deep ghost
+			// Persecutor): a high-priority target already in this launcher's range comes
+			// first, then the nearest one to it; the fallback tier (owner 2026-11-24:
+			// Pulsar/Bulwark/Bastion, then Persecutor/Rattlesnake/Eviscerator) and a clear
+			// firing spot only break ties. The old "a threat others already work on counts
+			// at half distance" bonus is gone: with the 750/400 call it pulled launchers
+			// past nearer targets to a far group's threat.
+			const bool inRange = sq <= SQUARE(range);
 			const bool clear = clearSpot(e);
 			int rank = std::numeric_limits<int>::max();
 			auto rit = info.threatRank.find(e->GetCircuitDef()->GetId());
 			if (rit != info.threatRank.end()) rank = rit->second;
 			const bool better = (best == nullptr)
-				|| (rank < bestRank)
-				|| ((rank == bestRank) && ((clear && !bestClear) || ((clear == bestClear) && (sq < bestSq))));
+				|| (inRange && !bestInRange)
+				|| ((inRange == bestInRange) && ((sq < bestSq - 1.f)
+					|| ((std::abs(sq - bestSq) <= 1.f) && ((rank < bestRank) || ((rank == bestRank) && clear && !bestClear)))));
 			if (better) {
 				bestSq = sq;
 				best = e;
 				bestDirect = direct;
 				bestClear = clear;
 				bestRank = rank;
+				bestInRange = inRange;
 			}
 		}
 		if (best == nullptr) {
