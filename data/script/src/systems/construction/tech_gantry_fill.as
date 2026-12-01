@@ -13,7 +13,8 @@
 //     reserved beside the gantry (ReserveNanoBlockAt with the facing turned a quarter, so the exit
 //     stays clear), then to engine-sited turrets beside it; the shared turret cap does not hold them
 //     (at most GantryFillParallel open per gantry);
-//   - up to GantryFillCons T1 constructors (land within GantryFillReach, air from anywhere; idle ones
+//   - up to GantryFillCons T1 constructors (land within GantryFillReach, air from anywhere; each only while
+//     the gantry is safe on its own threat layer, as the native site search requires; idle ones
 //     first, never one on a factory frame, steered, or owned by another TECH program) are requisitioned
 //     with AssignTask; each gets a turret order, else helps a turret frame of the gantry; when every
 //     gantry is full they go back to the idle pool.
@@ -51,6 +52,7 @@ namespace TechGantryFill {
         int startStanding = -1;
         int completeFrame = -1;
         int fails = 0;
+        int lastUnsafeLog = -100000;
         int onBlock = 0, onSide = 0, sited = 0;
         bool alive = true;
         bool log2 = false, log5 = false;
@@ -141,11 +143,14 @@ namespace TechGantryFill {
     // Blocks beside the gantry for what the cluster block cannot hold; once, when first needed
     void Reserve(Gantry@ g) {
         if (g.reserved || nanoDef is null) return;
-        g.reserved = true;
         CCircuitUnit@ unit = ai.GetTeamUnit(g.id);
         if (unit is null || unit.circuitDef is null) return;
         int need = g.want - Committed(g) - FreeIn(g.clusterGroup);
+        // Not yet spent while the cluster block still counts enough free slots: those slots may be refused only
+        // for now (threat, a unit on them), and once they are used up the blocks beside the gantry are still owed.
+        // FreeIn is O(reservations), asked only when no slot was found for an order.
         if (need <= 0) return;
+        g.reserved = true;
         const bool layoutOn = aiTerrainMgr.IsLayoutEnabled();
         if (!layoutOn && !aiTerrainMgr.SetLayoutEnabled(true)) return;
         const array<int> turns = { 1, 3 };
@@ -401,11 +406,19 @@ namespace TechGantryFill {
         return p;
     }
 
+    // Safe as the native site search judges it (IBuilderTask::FindBuildSite: CanReachAtSafe on the builder's own
+    // threat layer). Owner 2026-12-01, live AI 8 armshltx 26647: enemy anti-air over the TECH base held the air
+    // layer above THREAT_MIN, so every turret order an armca took found no site ("RESERVE: no site ... within 400",
+    // pinned slots refused); 10 air constructors were requisitioned, failed and taken again for 5 minutes at 14/40
+    // while the surface gate (SurfThreat) said 0. An unsafe constructor is not in reach: it stays in the idle pool.
+    bool Safe(CCircuitUnit@ u, Gantry@ g) {
+        return aiTerrainMgr.CanReachAtSafe(u, g.pos, u.circuitDef.GetBuildDistance());
+    }
     bool InReach(CCircuitUnit@ u, Gantry@ g, float &out sq) {
         sq = MapHelpers::SqDist(u.GetPos(ai.frame), g.pos);
-        if (UnitHelpers::IsAirConstructor(u.circuitDef)) return true;
+        if (UnitHelpers::IsAirConstructor(u.circuitDef)) return Safe(u, g);
         const float reach = Global::RoleSettings::Tech::GantryFillReach;
-        return sq <= reach * reach && aiTerrainMgr.CanReachAt(u, g.pos, Global::RoleSettings::Tech::GantryFillRadius);
+        return sq <= reach * reach && aiTerrainMgr.CanReachAt(u, g.pos, Global::RoleSettings::Tech::GantryFillRadius) && Safe(u, g);
     }
     Gantry@ NearestShort(CCircuitUnit@ u) {
         if (u is null) return null;
@@ -456,18 +469,30 @@ namespace TechGantryFill {
                 int pick = -1;
                 bool pickIdle = false;
                 float bestSq = 1.0e12f;
+                int unsafe = 0;
                 for (uint i = 0; i < scanCons.length(); ++i) {
                     if (IsCon(scanCons[i])) continue;
                     CCircuitUnit@ c = ai.GetTeamUnit(scanCons[i]);
                     if (c is null || !Eligible(c) || IsOurs(c.task)) continue;
                     float sq;
-                    if (!InReach(c, g, sq)) continue;
+                    if (!InReach(c, g, sq)) {
+                        if (UnitHelpers::IsAirConstructor(c.circuitDef)) ++unsafe;
+                        continue;
+                    }
                     const bool idle = Idle(c);
                     if (pickIdle && !idle) continue;
                     if (idle == pickIdle && sq >= bestSq) continue;
                     bestSq = sq; pick = scanCons[i]; pickIdle = idle;
                 }
-                if (pick < 0) break;
+                if (pick < 0) {
+                    if (unsafe > 0 && ai.frame - g.lastUnsafeLog >= RecheckSeconds * SECOND) {
+                        g.lastUnsafeLog = ai.frame;
+                        GenericHelpers::LogUtil("[TECH][GantryFill] " + g.defName + " " + g.id + ": " + unsafe
+                            + " air constructors left idle, the gantry is under enemy anti-air (" + g.standing + "/" + g.want + " standing, "
+                            + cons.length() + " constructors)", 1);
+                    }
+                    break;
+                }
                 CCircuitUnit@ u = ai.GetTeamUnit(pick);
                 if (u is null) break;
                 const string wasName = pickIdle ? "idle" : ("task type " + u.task.GetType());
@@ -497,6 +522,13 @@ namespace TechGantryFill {
                 else if (own < 0 && ++g.fails == FallbackFailLimit)
                     GenericHelpers::LogUtil("[TECH][GantryFill] " + g.fails + " turret orders for " + g.defName + " " + g.id
                         + " ended unframed in a row: engine-sited turrets from now", 1);
+                else if (own < 0 && g.fails >= 2 * FallbackFailLimit) {
+                    // the engine-sited fallback fails as well (live 12-01: every cell within 400 of the site points
+                    // refused): the blocks get their turn again rather than the fallback for the rest of the game
+                    g.fails = 0;
+                    GenericHelpers::LogUtil("[TECH][GantryFill] " + FallbackFailLimit + " engine-sited turret orders for " + g.defName + " " + g.id
+                        + " ended unframed in a row as well: back to the turret blocks", 1);
+                }
             }
             orders.removeAt(i); orderGantry.removeAt(i); orderGiven.removeAt(i); orderFrame.removeAt(i);
             return;

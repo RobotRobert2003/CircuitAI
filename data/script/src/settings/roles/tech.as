@@ -428,7 +428,7 @@ namespace Tech {
             int GantryFillSeconds = 300;              // the deadline the +2/+5 min log lines measure
             int GantryFillCons = 10;                  // T1 constructors requisitioned at once (over all gantries)
             int GantryFillParallel = 10;              // turret orders open at once per gantry
-            float GantryFillReach = 4000.0f;          // land constructors this near the gantry are requisitioned (air: any distance)
+            float GantryFillReach = 4000.0f;          // land constructors this near the gantry are requisitioned (air: any distance; both only while safe at the gantry)
             float GantryFillRadius = 550.0f;          // a turret this near the gantry (and nearer it than any other factory) is its
             int GantryFillScanSeconds = 2;            // count and requisition refresh while a gantry is short
             int FrontT3TurretsFirst = 10;                  // D-119: the gantry is ordered once this many of its turrets stand; the rest keep filling
