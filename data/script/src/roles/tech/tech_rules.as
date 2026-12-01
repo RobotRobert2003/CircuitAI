@@ -335,7 +335,7 @@ namespace TechRules {
     // antinukes, and while the defence crew lives it alone builds them (one T2 constructor each job)
     bool DefenceWorkBarred(CCircuitUnit@ u)
     {
-        if (TechGrowth::Dedicated(u) || TechBuild::IsDedicatedAirCon(u)) return true;
+        if ((TechGrowth::Dedicated(u) || TechBuild::IsDedicatedAirCon(u)) && !TechGrowth::AntiNukeOwed()) return true;
         if (!Global::RoleSettings::Tech::DefenceWorkCrewOnly || TechDefenceCrew::crewId < 0 || TechDefenceCrew::Owns(u.id)) return false;
         return ai.GetTeamUnit(TechDefenceCrew::crewId) !is null;
     }

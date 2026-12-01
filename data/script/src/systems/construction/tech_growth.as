@@ -97,7 +97,16 @@ namespace TechGrowth {
     // and the rush's chain while the nuke rush runs (eco.growth/air.dedicated are skipped then).
     bool SeatRow(const string &in key, bool nukeRush) {
         return key=="ferry.cargo" || key=="keep.current" || key=="eco.growth" || key=="air.dedicated"
-            || key=="eco.support" || (nukeRush && key=="chain.next");
+            || key=="eco.support" || (nukeRush && key=="chain.next")
+            || (key=="defence.antinuke" && AntiNukeOwed());
+    }
+    // The first antinuke is owed (due by time, none standing, or its frame up) and no defence crew
+    // lives to build it: the seats may build or help it. Headless 11-30 Carrot nuke batch: the seats
+    // held the only free T2 constructors, no antinuke was ordered and both candidate bases fell.
+    bool AntiNukeOwed() {
+        if(ai.frame<Global::RoleSettings::Tech::AntiNukeAfterSeconds*SECOND) return false;
+        if(TechDefenceCrew::crewId>=0 && ai.GetTeamUnit(TechDefenceCrew::crewId) !is null) return false;
+        return Layout::AntiNukeFrame() !is null || EconomyHelpers::GetAntiNukeCount()==0;
     }
     // A newly finished T2 constructor fills a vacant AFUS/converter seat before donation can take it.
     bool ClaimOnBuilt(CCircuitUnit@ u) {
