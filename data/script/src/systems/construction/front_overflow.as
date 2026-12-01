@@ -353,6 +353,9 @@ namespace FrontOverflow {
 
     IUnitTask@ OrderCell(CCircuitUnit@ u, CCircuitDef@ d, const string &in why)
     {
+        // owner 2026-11-30: a FRONT's mini TECH eco pad takes T2 converters on its own bays first (front_eco_pad.as)
+        IUnitTask@ pad = FrontEcoPad::Converter(u, d, why);
+        if (pad !is null) return pad;
         RefreshCells(d);
         if (cells.length() == 0 || (OpenCell() < 0 && BlockFinished())) {
             if (!ChooseBlock(d, u)) return null;
@@ -415,7 +418,7 @@ namespace FrontOverflow {
     IUnitTask@ Work(CCircuitUnit@ u)
     {
         if (!On() && Tidy() && u !is null && u.circuitDef !is null && FrontMexUp::IsT2Constructor(u)) {
-            if (IsCellTask(u.task)) return u.task;
+            if (IsCellTask(u.task) || FrontEcoPad::IsPadTask(u.task)) return u.task;
             if (FrontFactoryNanos::Free(u)) return Orphan(u);   // a block cell nobody is on (null: native work)
             return null;
         }
@@ -433,7 +436,7 @@ namespace FrontOverflow {
         // a constructor on one of our cells keeps it, a busy one is left alone, and an order nobody is on
         // is reused before a new cell is ordered (arm C, 2026-10-31: re-asks orphaned most cell orders, which
         // then timed out with no builder)
-        if (IsCellTask(u.task)) return u.task;
+        if (IsCellTask(u.task) || FrontEcoPad::IsPadTask(u.task)) return u.task;
         if (!FrontFactoryNanos::Free(u)) return null;
         IUnitTask@ orphan = Orphan(u);
         if (orphan !is null) return orphan;
@@ -456,7 +459,7 @@ namespace FrontOverflow {
     array<IUnitTask@> natives;
     void NoteNative(IUnitTask@ task)
     {
-        if (!Tidy() || ordering || task is null) return;
+        if (!Tidy() || ordering || FrontEcoPad::ordering || task is null) return;
         IBuilderTask@ b = cast<IBuilderTask>(task);
         if (b is null || b.GetBuildType() != int(Task::BuildType::CONVERT)) return;
         CCircuitDef@ d = ConvDef();
@@ -469,7 +472,7 @@ namespace FrontOverflow {
         for (int i = int(natives.length()) - 1; i >= 0; --i) {
             IBuilderTask@ b = cast<IBuilderTask>(natives[i]);
             natives.removeAt(uint(i));
-            if (d is null || b is null || b.IsDead() || b.target !is null || IsCellTask(b)) continue;
+            if (d is null || b is null || b.IsDead() || b.target !is null || IsCellTask(b) || FrontEcoPad::IsPadTask(b)) continue;
             array<CCircuitUnit@>@ on = b.GetUnits();
             CCircuitUnit@ u = (on is null || on.length() == 0) ? null : on[0];
             IUnitTask@ t = OrderCell(u, d, "native fill-in, tidied into the block");
@@ -481,7 +484,7 @@ namespace FrontOverflow {
 
     IUnitTask@ TidyNative(CCircuitUnit@ u, IBuilderTask@ nat)
     {
-        if (!Tidy() || u is null || nat is null || nat.IsDead() || IsCellTask(nat)) return null;
+        if (!Tidy() || u is null || nat is null || nat.IsDead() || IsCellTask(nat) || FrontEcoPad::IsPadTask(nat)) return null;
         CCircuitDef@ d = ConvDef();
         if (d is null || !(nat.buildDef is d) || !u.circuitDef.CanBuild(d)) return null;
         IUnitTask@ t = Orphan(u);

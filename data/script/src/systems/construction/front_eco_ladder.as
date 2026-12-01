@@ -428,6 +428,9 @@ namespace FrontEcoLadder {
     {
         if (d is null || !u.circuitDef.CanBuild(d) || !d.IsAvailable(ai.frame)) return null;
         if (d.count >= target || Pending(d, Task::BuildType::CONVERT) > 0 || !ConvertBankOk()) return null;
+        // owner 2026-11-30: the mini eco pad's converter bays first (front_eco_pad.as)
+        IUnitTask@ pad = FrontEcoPad::Converter(u, d, "eco ladder " + label);
+        if (pad !is null) return pad;
         IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::CONVERT, Task::Priority::NORMAL, d, Anchor(), SQUARE_SIZE * 32, true, 120 * SECOND));
         if (t !is null) GenericHelpers::LogUtil("[FRONT][Eco] " + label + " " + (d.count + 1) + "/" + target + " " + d.GetName()
             + " by " + u.circuitDef.GetName() + " " + u.id + " | E +" + int(aiEconomyMgr.energy.income) + " pull " + int(aiEconomyMgr.energy.pull)
@@ -665,7 +668,9 @@ namespace FrontEcoLadder {
                 // ordered at 15:02 never framed and none was ordered again to 22:05)
                 const int first = (!fusionStep && Global::RoleSettings::Front::EcoLadderLaterAdvFusionAtStart && AdvFusionsTotal() >= 1) ? 1 : 0;
                 const AIFloat3 at = ReactorAnchor(first);
-                IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::ENERGY, Task::Priority::HIGH, reactor, at, SQUARE_SIZE * 32, true, 0));
+                // owner 2026-11-30: an AFUS goes on the mini eco pad's bays when it has one free (front_eco_pad.as)
+                IUnitTask@ t = fusionStep ? null : FrontEcoPad::Reactor(u, "eco ladder");
+                if (t is null) @t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::ENERGY, Task::Priority::HIGH, reactor, at, SQUARE_SIZE * 32, true, 0));
                 if (t !is null) {
                     if (fusionStep) @Builder::FusionBuildTask = t; else @Builder::AdvancedFusionBuildTask = t;
                     @reactorTask = t; reactorOrdered = ai.frame; reactorBefore = reactor.count;   // WatchReactor compares our own def's count

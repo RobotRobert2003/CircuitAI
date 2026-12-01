@@ -22,6 +22,7 @@
 #include "../../systems/construction/front_recovery.as"
 #include "../../systems/construction/front_mex_upgrade.as"
 #include "../../systems/construction/front_overflow.as"
+#include "../../systems/construction/front_eco_pad.as"
 #include "../../systems/construction/front_factory_nanos.as"
 #include "../../systems/construction/front_gantry_nanos.as"
 #include "../../systems/construction/front_gantry_clear.as"
@@ -235,6 +236,7 @@ namespace RoleFront {
         FrontGantryNanos::Tick();     // owner 2026-11-12: gantry caretakers, T1 constructors requisitioned (front_gantry_nanos.as)
         FrontGantryClear::Tick();     // owner 2026-11-18: a gantry site cleared of our rear porc / eco (front_gantry_clear.as)
         FrontT2LabCrew::Tick();       // owner 2026-11-23: first T2 factory crew release + [FRONT][T2Lab] gate line
+        FrontEcoPad::Tick();          // owner 2026-11-30: mini TECH eco pad after the second fusion; native AFUS orders moved onto it
         // Delay dynamic quota adjustments until 5 minutes into the game to avoid
         // early-game oscillations while armies and caches are still forming.
         if (ai.frame < FRONT_DYNAMIC_QUOTA_DELAY_FRAMES) {
@@ -796,6 +798,9 @@ namespace RoleFront {
         // energy task. Overriding an already-created task would leak work.
         IUnitTask@ geothermal=FrontGeothermal::Work(builder);
         if (geothermal !is null) return geothermal;
+        // Owner (2026-11-30): the mini eco pad's turrets beside its AFUS / converters (front_eco_pad.as)
+        IUnitTask@ padTurret=FrontEcoPad::Turret(builder);
+        if (padTurret !is null) return padTurret;
         // Owner (2026-10-16): fusion, second fusion, advanced fusion, second advanced fusion, gantry
         // Owner (2026-10-31): an overflowing energy bank goes into T2 converter blocks (mexes first)
         IUnitTask@ overflow=FrontOverflow::Work(builder);
@@ -824,6 +829,11 @@ namespace RoleFront {
             if (UnitHelpers::IsCommander(udef) && (dbt == Task::BuildType::MEX || dbt == Task::BuildType::MEXUP)) {
                 IUnitTask@ factory = Front_StartFactoryBeforeFarMex(builder, defaultBuilderTask);
                 if (factory !is null) { aiBuilderMgr.AbortTask(defaultTask); return factory; }
+            }
+            // Owner (2026-11-30): native's AFUS goes on the mini eco pad's AFUS bays (front_eco_pad.as)
+            if (dbt == Task::BuildType::ENERGY) {
+                IUnitTask@ padReactor = FrontEcoPad::TidyReactor(builder, defaultBuilderTask);
+                if (padReactor !is null) return padReactor;
             }
             if (dbt == Task::BuildType::MEX || dbt == Task::BuildType::MEXUP ||
                 dbt == Task::BuildType::GEO || dbt == Task::BuildType::GEOUP ||
@@ -1029,6 +1039,7 @@ namespace RoleFront {
     void Front_BuilderAiTaskAdded(IUnitTask@ task) {
         GenericHelpers::LogUtil("[Front_BuilderAiTaskAdded] called for task", 3);
         FrontOverflow::NoteNative(task);   // owner 2026-11-13: native T2 converters into tidy blocks
+        FrontEcoPad::NoteNative(task);     // owner 2026-11-30: native AFUS orders onto the mini eco pad
     }
 
     void Front_BuilderAiTaskRemoved(IUnitTask@ task, bool done) {
@@ -1042,6 +1053,7 @@ namespace RoleFront {
         FrontLongAA::TaskRemoved(task, done);
         CommanderGroupAirAA::TaskRemoved(task, done);
         FrontOverflow::TaskRemoved(task, done);
+        FrontEcoPad::TaskRemoved(task, done);
         Front_GantryTaskRemoved(task);
     }
 

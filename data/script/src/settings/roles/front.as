@@ -303,6 +303,24 @@ namespace Front {
             bool OverflowLog = true;
             // Owner 2026-11-13: native's T2 converter fill-in placed in the same gap-free blocks (any profile)
             bool TidyNativeConverters = true;
+            // Owner 2026-11-30 (systems/construction/front_eco_pad.as): once the second fusion stands, a mini
+            // TECH eco pad: TECH's native economy spine at 4 x 4 turrets, one AFUS row and one T2 converter row
+            // on each wing. Native and ladder AFUS / T2 converter orders go to its bays. Off here, on in
+            // experimental_balanced.
+            bool EcoPad = false;
+            int EcoPadAfterFusions = 2;            // finished fusions (any faction, not geos) before the pad is planned
+            int EcoPadRows = 4;                    // turret rows; below 6 the native spine keeps 4 columns (4 x 4)
+            int EcoPadReactors = 6;                // AFUS bays kept (3 per wing)
+            int EcoPadServiceDepth = 6;            // native minimum: free service bays at both ends
+            int EcoPadCandidates = 72;             // native candidates per planning call (one origin per call)
+            float EcoPadSearchRadius = 256.0f;
+            float EcoPadNeighbourClearance = 256.0f;   // never within this of an ally's start
+            float EcoPadAllyRadius = 768.0f;           // allied TECH / AIR starts: the pad grows away from them
+            int EcoPadPlanTries = 12;              // planning calls (10 s apart, cycling 5 origins) before giving up
+            int EcoPadFirstNanos = 4;              // turrets once the pad has reactor or converter work
+            int EcoPadNanosPerAfus = 4;            // and this many more per AFUS standing on the pad (16 at most)
+            int EcoPadNanosInFlight = 2;
+            int EcoPadAfusInFlight = 2;            // pad AFUS orders open at once; more native ones join them
             float OverflowNanoBonus = 300.0f;     // owner 2026-11-13: block site score per nano turret of ours reaching it...
             int OverflowNanoCount = 4;            // ...counting at most this many
             float OverflowBankPercent = 0.9f;     // the energy bank this full...

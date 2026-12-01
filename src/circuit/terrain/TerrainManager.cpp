@@ -3799,7 +3799,11 @@ bool CTerrainManager::PlanEconomySpine(const std::string& name, CCircuitDef* nan
     if (!layoutEnabled || nano == nullptr || reactor == nullptr || converter == nullptr
         || !base_layout::IsFacingValid(initialFacing)) return false;
     if (GetLayoutInt(name + ".zone", 0) > 0) return true;
-    maximumRows = std::clamp(maximumRows, 6, 24);
+    // FRONT mini pad (owner 2026-11-30): below six rows the support block is a
+    // fixed four-column square (4 x 4 turrets) with TECH's wings around it.
+    // TECH (24) and AIR (12) pass six or more and keep the size ladder below.
+    maximumRows = std::clamp(maximumRows, 4, 24);
+    const bool compact = maximumRows < 6;
     serviceDepth = std::clamp(serviceDepth, 6, 32);
     candidateLimit = std::clamp(candidateLimit, 1, 192);
     searchRadius = std::clamp(searchRadius, 0.f, 768.f);
@@ -3854,11 +3858,11 @@ bool CTerrainManager::PlanEconomySpine(const std::string& name, CCircuitDef* nan
         const int shape = prefer ? order[index].shape : index % 6;
         const int size = 2 - shape / 2, wings = 2 - shape % 2;
         const auto& offset = offsets[oi];
-        const int rows = (6 + size * (maximumRows - 6) / 2) / 2 * 2;
+        const int rows = compact ? maximumRows / 2 * 2 : (6 + size * (maximumRows - 6) / 2) / 2 * 2;
         // Grow capacity along the spine, not by widening the early support
         // block. Four columns keep both economy banks close to shared build
         // power; extra rows provide the late-game reservation capacity.
-        const int columns = size == 0 ? 2 : 4;
+        const int columns = compact || size != 0 ? 4 : 2;
         const int face = (initialFacing + turn) % 4;
         const base_layout::Point anchor{
             int(std::lround((origin.x + offset.x2 * (prefer ? 8.f : searchRadius)) / 16.f)) * 2,
