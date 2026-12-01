@@ -29,6 +29,7 @@ namespace TechGantryFill {
     const int GiveLimit = 6;           // hand-outs of one order before it is dropped
     const int OrphanSeconds = 5;       // an order nobody is on this long after it was handed out is free to take
     const int FallbackFailLimit = 6;   // pinned orders dying unframed in a row before engine-sited turrets
+    const int HoldSeconds = 30;        // no new order after the engine-sited ones failed as well
 
     // beside-the-gantry block shapes, biggest useful first (cols, rows)
     const array<int> Shapes = { 8, 2, 6, 2, 5, 2, 4, 2, 3, 2, 4, 1, 3, 1, 2, 1 };
@@ -53,6 +54,7 @@ namespace TechGantryFill {
         int completeFrame = -1;
         int fails = 0;
         int lastUnsafeLog = -100000;
+        int holdUntil = -1;     // no new turret order before this frame (both placements failed)
         int onBlock = 0, onSide = 0, sited = 0;
         bool alive = true;
         bool log2 = false, log5 = false;
@@ -356,7 +358,7 @@ namespace TechGantryFill {
             orderGiven[i]++; orderFrame[i] = ai.frame;
             return orders[i];
         }
-        if (Committed(g) < g.want && LiveOrders(g.id) < AiMax(1, Global::RoleSettings::Tech::GantryFillParallel)
+        if (Committed(g) < g.want && ai.frame >= g.holdUntil && LiveOrders(g.id) < AiMax(1, Global::RoleSettings::Tech::GantryFillParallel)
             && aiBattle.SurfThreat(g.pos) <= Global::RoleSettings::Tech::GantryMaximumSurfaceThreat) {
             if (nanoDef.maxThisUnit >= 0 && nanoDef.count >= nanoDef.maxThisUnit) nanoDef.maxThisUnit = nanoDef.count + 1;
             if (nanoDef.IsAvailable(ai.frame)) {
@@ -525,9 +527,14 @@ namespace TechGantryFill {
                 else if (own < 0 && g.fails >= 2 * FallbackFailLimit) {
                     // the engine-sited fallback fails as well (live 12-01: every cell within 400 of the site points
                     // refused): the blocks get their turn again rather than the fallback for the rest of the game
+                    // Both ways failed: no new order for this gantry for HoldSeconds, so its constructors go back to
+                    // the pool and a crowded corner (headless Glitters 12-01: corgant at (1120,1184), 332 empty
+                    // searches in 5 min) does not run a 600-cell site search every few seconds.
                     g.fails = 0;
+                    g.holdUntil = ai.frame + HoldSeconds * SECOND;
                     GenericHelpers::LogUtil("[TECH][GantryFill] " + FallbackFailLimit + " engine-sited turret orders for " + g.defName + " " + g.id
-                        + " ended unframed in a row as well: back to the turret blocks", 1);
+                        + " ended unframed in a row as well: no new turret order for " + HoldSeconds + " s, then the turret blocks again ("
+                        + g.standing + "/" + g.want + " standing)", 1);
                 }
             }
             orders.removeAt(i); orderGantry.removeAt(i); orderGiven.removeAt(i); orderFrame.removeAt(i);
