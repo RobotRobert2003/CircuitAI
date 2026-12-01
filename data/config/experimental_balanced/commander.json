@@ -25,19 +25,25 @@
         // surplus defences, so a front spending its income keeps porcing.
         "surplus_income": 10,
         "surplus_fire_seconds": 10, "surplus_limit": 32,
+        // Owner 2026-11-30: spare-metal (surplus) porc only from T2 group seats, only while the commander is within
+        // 600 elmos of the held front, in the series 2 T2 artillery (step 1) -> 1 T2 pop-up (step 2) -> 1 heavy
+        // (Pulsar/Bulwark/Bastion, step 3) per pad (the rules' surplus_step / surplus_count); no T1/T1.5 surplus porc.
+        "surplus_t2_only": 1, "surplus_front_window": 600,
         // Gates are admission policy, not a claim of optimal PvP thresholds.
         // Full project funding + operating energy + readiness still apply.
         "rules": {
-            "light": {"surplus_priority": 1, "metal": 0, "energy": 0, "limit": 2},
+            "light": {"surplus_priority": 0, "metal": 0, "energy": 0, "limit": 2},
             // D-469: the commander's own light laser, only while no group seat
             // can start "light" (slot 0); fallback_for names that slot.
-            "llt": {"surplus_priority": 1, "metal": 0, "energy": 0, "limit": 2, "fallback_for": 0},
-            "hlt": {"surplus_priority": 2, "metal": 20, "energy": 500, "limit": 3},
-            "t2": {"surplus_priority": 4, "metal": 50, "energy": 1000, "seconds": 90, "limit": 4},
-            "heavy": {"metal": 120, "energy": 2500, "seconds": 120, "value_ratio": 0.75, "limit": 3},
+            "llt": {"surplus_priority": 0, "metal": 0, "energy": 0, "limit": 2, "fallback_for": 0},
+            // Owner 2026-11-30: pad_limit = at most 2 Overwatch/Warden (and the Legion Cacophony) and 2 T2
+            // pop-up artillery within the group radius; surplus spending (surplus_limit) cannot raise it.
+            "hlt": {"surplus_priority": 0, "metal": 20, "energy": 500, "limit": 3, "pad_limit": 2},
+            "t2": {"surplus_priority": 4, "metal": 50, "energy": 1000, "seconds": 90, "limit": 4, "surplus_step": 2, "surplus_count": 1},
+            "heavy": {"surplus_priority": 2, "metal": 120, "energy": 2500, "seconds": 120, "value_ratio": 0.75, "limit": 3, "surplus_step": 3, "surplus_count": 1},
             // Owner 2026-11-02: Persecutor / Eviscerator / Rattlesnake build at the T2 pop-up's gates
             // (+50 / +1000, 90 s, surplus spending), just behind it in surplus order
-            "artillery": {"surplus_priority": 3, "metal": 50, "energy": 1000, "seconds": 90, "limit": 3},
+            "artillery": {"surplus_priority": 3, "metal": 50, "energy": 1000, "seconds": 90, "limit": 3, "pad_limit": 2, "surplus_step": 1, "surplus_count": 2},
             "lrpc": {"metal": 200, "energy": 5000, "seconds": 240, "value_ratio": 1, "limit": 2},
             "antinuke": {"metal": 50, "energy": 1000, "seconds": 240, "limit": 2},
             "shield": {"metal": 100, "energy": 2500, "seconds": 150, "limit": 2}
@@ -92,6 +98,40 @@
         // when the first one is placed. Seconds: retry (block search), order (job).
         // D-476: expansion jobs the group runs at once, one per constructor.
         "commander_group_expansion_jobs": 3,
+        // Owner 2026-11-30: a pad = pad_radius round a group build site: at most 2 T2 pop-up artillery
+        // (Rattlesnake, Persecutor, Eviscerator) and 2 T1.5 heavy laser towers (Overwatch, Warden,
+        // Cacophony) of ours there, from any group source; further forward is a new pad.
+        "commander_group_pad_radius": 500,
+        "commander_group_pad_artillery_max": 2,
+        "commander_group_pad_hlt_max": 2,
+        // Owner 2026-11-30: at most 2 construction turrets of ours per pad; nano debt past that is dropped.
+        "commander_group_pad_nano_max": 2,
+        // Owner 2026-11-30: the build chain of a finished defence (LLT 1, Rattlesnake/Persecutor/Eviscerator 4,
+        // Bastion 3 nanos) adds no nano turret while 2 of that nano of ours stand within 500 of it. Every role.
+        "defence_chain_nano_max": 2,
+        "defence_chain_nano_radius": 500,
+        // Owner 2026-11-30: group static artillery (T1 and T2) onto the highest buildable ground its builder reaches,
+        // at least high_ground_gain above the planned site within high_ground_radius and no more than
+        // high_ground_forward closer to the enemy; with none, the planned site.
+        "commander_group_high_ground": 1,
+        "commander_group_high_ground_radius": 300,
+        "commander_group_high_ground_gain": 24,
+        "commander_group_high_ground_forward": 64,
+        // Owner 2026-11-30: a finished Paralyzer/Catalyst/Perdition near the group gets a T2 heavy porc
+        // (Pulsar, Bulwark, Bastion) launcher_heavy_ahead elmos towards the enemy, by a T2 seat.
+        "commander_group_launcher_heavy": 1,
+        "commander_group_launcher_heavy_ahead": 260,
+        "commander_group_launcher_heavy_radius": 350,
+        "commander_group_launcher_heavy_search": 1400,
+        "commander_group_launcher_heavy_bank": 0.5,
+        // Owner 2026-11-30: T2 seats rebuild T2 jammers (Veil, Shroud, Erebus) until jammer_rebuild_target
+        // of the lane from jammer_rebuild_behind behind to jammer_rebuild_ahead ahead of the commander is jammed.
+        "commander_group_jammer_rebuild": 1,
+        "commander_group_jammer_rebuild_target": 0.6,
+        "commander_group_jammer_rebuild_behind": 1000,
+        "commander_group_jammer_rebuild_ahead": 300,
+        "commander_group_jammer_rebuild_seconds": 5,
+        "commander_group_jammer_rebuild_energy": 500,
         "commander_group_tactical_t2": 2,
         "commander_group_tactical_metal": 4000,
         "commander_group_tactical_energy": 0.25,

@@ -367,6 +367,9 @@ IUnitTask* CCommanderController::GroupTacticalWork(CCircuitUnit* unit,CCircuitUn
         }
         // fewer than two guns placed: falls through to one of the block's first two guns
     }
+    // Owner 2026-11-30: at most pad_artillery_max T2 pop-up artillery per pad (the block and
+    // pad_radius round it), launcher or not; the next guns go to a block further forward.
+    if(IsArtilleryDef(def) && !IsArtilleryT1Def(def) && PadCapReached(def,block.centre)) return nullptr;
     const int slot=terrain->NextSlotAny(block.group,unit->GetPos(frame));
     if(slot<0) return nullptr;
     // Owner 2026-11-20: a slot inside known enemy porc reach (seen or ghost) gets no order: CON SAFETY would
@@ -386,18 +389,24 @@ IUnitTask* CCommanderController::GroupTacticalWork(CCircuitUnit* unit,CCircuitUn
     // in the same frame, 37 of 45 artillery jobs. Do not start one it would drop.
     if(!terrain->CanReachAtSafe(unit,terrain->GetReservationPos(slot),unit->GetCircuitDef()->GetBuildDistance(),
         unit->GetCircuitDef()->GetPower())) return nullptr;
-    const auto order=TaskB::Common(BT::DEFENCE,IBuilderTask::Priority::HIGH,def,terrain->GetReservationPos(slot),
-        0.f,true,int(cfg->group.tacticalOrderSeconds*FRAMES_PER_SEC));
     const bool t1=IsArtilleryT1Def(def);
+    // Owner 2026-11-30: a T2 gun goes onto higher ground near its slot when there is some (extra range); the
+    // slot is then left unpinned. The T1 gun keeps its planned site (D-495: chosen for reach to its target).
+    const AIFloat3 slotPos=terrain->GetReservationPos(slot);
+    AIFloat3 site=t1?slotPos:ArtilleryHighGround(def,slotPos,unit);
+    // kept only within the block's group reach of the anchor (TacticalJobAllowed / GroupMayBuild would drop it)
+    if(site.SqDistance2D(anchor->GetPos(frame))>SQUARE(cfg->group.radius+block.radius)) site=slotPos;
+    const bool moved=site.x!=slotPos.x || site.z!=slotPos.z;
+    const auto order=TaskB::Common(BT::DEFENCE,IBuilderTask::Priority::HIGH,def,site,
+        0.f,true,int(cfg->group.tacticalOrderSeconds*FRAMES_PER_SEC));
     auto* task=t1?builder->EnqueueVetoed(order):builder->Enqueue(order);  // D-495: only a planned T1 gun passes the veto
     if(!task) return nullptr;
-    if(!task->PinReservation(slot)) { builder->AbortTask(task); return nullptr; }
+    if(!moved && !task->PinReservation(slot)) { builder->AbortTask(task); return nullptr; }
     tacticalJob=task;
     t1Job=t1?task:nullptr;
     if(t1) { t1JobTarget=t1Plan.target; t1JobRange=def->GetMaxRange(); t1JobChecked=false; }
-    const auto at=terrain->GetReservationPos(slot);
-    ai->LOG("[CommanderGroup] job_start queue=tactical def=%s slot=%i x=%.0f z=%.0f unit=%i team=%i",
-        def->GetDef()->GetName(),slot,at.x,at.z,id,ai->GetTeamId());
+    ai->LOG("[CommanderGroup] job_start queue=tactical def=%s slot=%i x=%.0f z=%.0f high=%i unit=%i team=%i",
+        def->GetDef()->GetName(),slot,site.x,site.z,int(moved),id,ai->GetTeamId());
     return task;
 }
 
@@ -413,7 +422,10 @@ int CCommanderController::BlockArtilleryBuilt(const TacticalBlock& block,bool fr
     auto* clb=ai->GetCallback();
     const int team=ai->GetTeamId();
     int built=0;
-    auto& units=clb->GetFriendlyUnitsIn(block.centre,block.radius);
+    // Owner 2026-11-30: with a pad cap, guns anywhere in the pad count as the block's (its launcher
+    // still follows two guns when other group work filled the pad first).
+    const float radius=cfg->group.padArtilleryMax>0?std::max(block.radius,cfg->group.padRadius):block.radius;
+    auto& units=clb->GetFriendlyUnitsIn(block.centre,radius);
     for(springai::Unit* u:units) {
         if(u && u->GetTeam()==team && (frames || !u->IsBeingBuilt())) {
             const CCircuitDef* d=ai->GetCircuitDefSafe(clb->Unit_GetDefId(u->GetUnitId()));

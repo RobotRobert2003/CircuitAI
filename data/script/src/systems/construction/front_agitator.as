@@ -214,6 +214,7 @@ namespace FrontAgitator {
         array<AIFloat3> pos(4);
         array<int> slots = { -1, -1, -1, -1 };
         array<int> units = { -1, -1, -1, -1 };
+        bool highChecked = false;   // owner 2026-11-30: the gun's higher-ground site was looked for
     }
     PrepLayout@ prep;
 
@@ -296,6 +297,23 @@ namespace FrontAgitator {
         return null;
     }
 
+    // owner 2026-11-30: our heavy laser towers (Front::PorcClusterHeavyTurrets) within Front::PadHltRadius of p, when
+    // d is one of them; true at Front::PadHltMax or more. One owned-unit pass, only on a step-3 ask.
+    bool HltPadFull(CCircuitDef@ d, const AIFloat3 &in p) {
+        const array<string>@ hlt = Global::RoleSettings::Front::PorcClusterHeavyTurrets;
+        const int cap = Global::RoleSettings::Front::PadHltMax;
+        if (cap <= 0 || hlt.find(d.GetName()) < 0) return false;
+        const float r = Global::RoleSettings::Front::PadHltRadius;
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        if (ids is null) return false;
+        int n = 0;
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ o = ai.GetTeamUnit(ids[i]);
+            if (o is null || o.circuitDef is null || hlt.find(o.circuitDef.GetName()) < 0) continue;
+            if (MapHelpers::SqDist(o.GetPos(ai.frame), p) <= r * r && ++n >= cap) return true;
+        }
+        return false;
+    }
     IUnitTask@ PrepWork(CCircuitUnit@ u) {
         PrepLayout@ plan = prep;
         if (plan is null || u is null || u.circuitDef is null) return null;
@@ -308,12 +326,25 @@ namespace FrontAgitator {
                 if (built.GetBuildProgress() >= 1.0f) continue;
             } else @built = null;
             CCircuitDef@ d = plan.defs[j];
+            // owner 2026-11-30 (Mescaline, a Legion FRONT stacked 5 Cacophonies): step 3's T1.5 heavy laser tower
+            // (Overwatch / Warden / Cacophony) is skipped while PadHltMax of ours stand within PadHltRadius of it
+            if (j == 2 && d !is null && HltPadFull(d, plan.pos[j])) continue;
             if (d is null || !u.circuitDef.CanBuild(d)
                 || !aiTerrainMgr.CanReachAt(u, plan.pos[j], u.circuitDef.GetBuildDistance())) return null;
             IUnitTask@ task;
             if (built !is null) {
                 @task = aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, built, OrderTimeoutSeconds * SECOND));
             } else {
+                // owner 2026-11-30: the gun (step 4) goes onto nearby higher ground once, if there is any: its planned
+                // reservation is released and the plan moves, so the normal path below reserves the new footprint
+                if (j == 3 && !plan.highChecked) {
+                    plan.highChecked = true;
+                    const AIFloat3 hp = FrontPorcClusterCounter::HighGroundAhead(d, plan.pos[j], u);
+                    if (hp.x != plan.pos[j].x || hp.z != plan.pos[j].z) {
+                        if (plan.slots[j] >= 0) aiTerrainMgr.ReleaseReservation(plan.slots[j]);
+                        plan.slots[j] = -1; plan.pos[j] = hp;
+                    }
+                }
                 // Consumed/destroyed reservations are recreated only at the
                 // same planned footprint. Never issue an unpinned fallback.
                 int slot = plan.slots[j];

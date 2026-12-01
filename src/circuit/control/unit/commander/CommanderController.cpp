@@ -147,6 +147,25 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Group<&GC::tacticalRetrySeconds>("commander_group_tactical_retry_seconds",1,600),
         Group<&GC::tacticalOrderSeconds>("commander_group_tactical_order_seconds",30,1200),
         Group<&GC::expansionJobs>("commander_group_expansion_jobs",1,6),
+        Group<&GC::padRadius>("commander_group_pad_radius",0,3000),             // owner 2026-11-30 pad caps
+        Group<&GC::padArtilleryMax>("commander_group_pad_artillery_max",0,20),
+        Group<&GC::padHltMax>("commander_group_pad_hlt_max",0,20),
+        Group<&GC::padNanoMax>("commander_group_pad_nano_max",0,20),
+        Group<&GC::highGround>("commander_group_high_ground",0,1),              // owner 2026-11-30 artillery high ground
+        Group<&GC::highGroundRadius>("commander_group_high_ground_radius",0,1000),
+        Group<&GC::highGroundGain>("commander_group_high_ground_gain",0,500),
+        Group<&GC::highGroundForward>("commander_group_high_ground_forward",-1000,1000),
+        Group<&GC::launcherHeavy>("commander_group_launcher_heavy",0,1),        // owner 2026-11-30 heavy ahead of launcher
+        Group<&GC::launcherHeavyAhead>("commander_group_launcher_heavy_ahead",0,2000),
+        Group<&GC::launcherHeavyRadius>("commander_group_launcher_heavy_radius",0,2000),
+        Group<&GC::launcherHeavySearch>("commander_group_launcher_heavy_search",0,6000),
+        Group<&GC::launcherHeavyBank>("commander_group_launcher_heavy_bank",0,10),
+        Group<&GC::jammerRebuild>("commander_group_jammer_rebuild",0,1),         // owner 2026-11-30 front jammer rebuild
+        Group<&GC::jammerRebuildTarget>("commander_group_jammer_rebuild_target",0,1),
+        Group<&GC::jammerRebuildBehind>("commander_group_jammer_rebuild_behind",0,6000),
+        Group<&GC::jammerRebuildAhead>("commander_group_jammer_rebuild_ahead",0,3000),
+        Group<&GC::jammerRebuildSeconds>("commander_group_jammer_rebuild_seconds",1,120),
+        Group<&GC::jammerRebuildEnergy>("commander_group_jammer_rebuild_energy",0,100000),
         Group<&GC::artilleryT2Income>("commander_group_artillery_t2_income",0,100000),
         Group<&GC::artilleryT1Income>("commander_group_artillery_t1_income",0,100000),
         Group<&GC::artilleryBank>("commander_group_artillery_bank",0,1),
@@ -462,7 +481,12 @@ bool CCommanderController::SetOption(const std::string& name,float value) {
         std::vector<int>* defs=name=="commander_group_geo_definition"?&geoDefs
             :name=="commander_group_geo_guard_definition"?&geoGuardDefs
             :name=="commander_group_geo_guard_front_definition"?&geoGuardFrontDefs
-            :name=="commander_group_geo_guard_side_definition"?&geoGuardSideDefs:nullptr;
+            :name=="commander_group_geo_guard_side_definition"?&geoGuardSideDefs
+            // owner 2026-11-30: the pad's T1.5 heavy laser towers, the T2 special launchers, their heavy porc
+            :name=="commander_group_pad_hlt_definition"?&padHltDefs
+            :name=="commander_group_pad_nano_definition"?&padNanoDefs
+            :name=="commander_group_launcher_definition"?&launcherDefs
+            :name=="commander_group_launcher_heavy_definition"?&launcherHeavyDefs:nullptr;
         if(defs) {
             if(value==-1) {defs->clear();return true;}
             if(value<0 || value!=std::floor(value) || value>100000 || !ai->GetCircuitDefSafe(int(value))) return false;

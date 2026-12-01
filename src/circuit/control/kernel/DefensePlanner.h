@@ -29,6 +29,9 @@ struct Settings {
     // D-470: seconds a commander waits for a group seat to start a choice it
     // cannot build itself before it builds its own best defence instead.
     float seatGrace=5;
+    // Owner 2026-11-30: surplus porc only from T2 group seats (1), and only while the group anchor is
+    // within surplusFrontWindow elmos (lane progress) of the held front (0: anywhere).
+    float surplusT2Only=0, surplusFrontWindow=0;
 };
 inline float CoverRange(int channel, float range, const Settings& s) {
     return (channel == LIGHT || channel == HEAVY) ? range + std::max(0.f, s.approach) : range;
@@ -40,6 +43,12 @@ struct Rule {
     // only when that slot has no seat able to start it (a lone commander's
     // light laser for the constructor-only Beamer/Twin Guard). -1: always.
     int fallbackFor = -1;
+    // Owner 2026-11-30: a hard cap on this rule's count within the group radius
+    // (one "pad") that surplus spending cannot raise (surplusLimit). 0: none.
+    int padLimit = 0;
+    // Owner 2026-11-30: the surplus series. Surplus spending builds only the rule with the lowest
+    // surplusStep > 0 whose count in the group radius is below its surplusCount (0: never surplus).
+    int surplusStep = 0, surplusCount = 0;
     float minMetal = 0, minEnergy = 0, seconds = 90, window = 30;
     float efficiency = .65f, valueRatio = 0, priority = 1, reserve = .2f;
     float surplusPriority = 0;
@@ -132,7 +141,7 @@ inline Evaluation Evaluate(const Rule& r, const Project& p, const Economy& e,
     Evaluation v; v.band = r.band;
     if (r.def < 0 || r.priority <= 0) return v;
     if (p.buildPower <= 0) { v.reason = Reason::NO_BUILDER; return v; }
-    if (count >= r.limit) { v.reason = Reason::LIMIT; return v; }
+    if (count >= r.limit || (r.padLimit > 0 && count >= r.padLimit)) { v.reason = Reason::LIMIT; return v; }
     if (e.metalIncome < r.minMetal || e.energyIncome < r.minEnergy) { v.reason = Reason::INCOME; return v; }
     if (p.shotEnergy > e.energy * (1 - r.reserve)
         || BankedFiring(p, e, r) > std::max(0.f, e.energy * (1 - r.reserve) - p.energy)) { v.reason = Reason::ENERGY; return v; }
@@ -162,6 +171,7 @@ inline Evaluation EvaluateSurplus(const Settings& s, const Rule& r, Project p,
     Rule funded = r;
     funded.minMetal = 0; // the bank funds this project; energy income still gates it
     funded.limit = std::max(r.limit, int(s.surplusLimit));
+    if (r.padLimit > 0) funded.limit = std::min(funded.limit, r.padLimit);  // owner 2026-11-30: pad cap
     funded.band = 0; // all demand-driven responses take precedence
     p.energy += firingReserve;
     v = Evaluate(funded, p, e, 1, count);

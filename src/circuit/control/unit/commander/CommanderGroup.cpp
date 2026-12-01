@@ -322,7 +322,7 @@ IUnitTask* CCommanderController::JoinExpansionJob(CCircuitUnit* unit,bool nearby
 IUnitTask* CCommanderController::TrackGroupJob(IUnitTask* task,bool earnsNano) {
     // Dedicated queues retain their own jobs; assistance must not alias them
     // into expansionJobs (the Entrenched Plains geo completion crash).
-    if(task && (task==junoJob || task==geoJob || task==tacticalJob)) return task;
+    if(task && (task==junoJob || task==geoJob || task==tacticalJob || task==launcherHeavyJob || task==jammerRebuildJob)) return task;
     // D-476: a job already in the queue (a second worker found the same task)
     // is not tracked twice; with no free slot the task runs untracked.
     if(task && !IsExpansionJob(task)) {
@@ -354,6 +354,19 @@ void CCommanderController::TaskFinished(IUnitTask* task,bool done) {
     if(wasGeo) geoJob=nullptr;
     if(wasTactical) tacticalJob=nullptr;
     if(task==t1Job) t1Job=nullptr;
+    if(task==jammerRebuildJob) {  // owner 2026-11-30
+        jammerRebuildJob=nullptr;
+        ai->LOG("[CommanderGroup] jammer_rebuild end done=%i team=%i",int(done),ai->GetTeamId());
+    }
+    if(task==launcherHeavyJob) {  // owner 2026-11-30: a failed order counts against its launcher
+        launcherHeavyJob=nullptr;
+        if(!done && launcherHeavyFor>=0) {
+            auto& entry=launcherHeavies[launcherHeavyFor];
+            ++entry.tries; entry.next=ai->GetLastFrame()+30*FRAMES_PER_SEC;
+        }
+        ai->LOG("[CommanderGroup] launcher_heavy end done=%i launcher=%i team=%i",int(done),launcherHeavyFor,ai->GetTeamId());
+        launcherHeavyFor=-1;
+    }
     ExpansionJob finished{};
     bool wasExpansion=false;
     for(auto& job:expansionJobs) if(job.task==task) {
@@ -458,6 +471,14 @@ void CCommanderController::TaskFinished(IUnitTask* task,bool done) {
         owed=unsigned(std::max(0.f,DefTier(def)>=2?cfg->group.nanoT2:cfg->group.nanoT1));
     }
     const auto at=build->GetPosition();
+    // Owner 2026-11-30: never owe more nanos than the pad round this defence still has room for.
+    if(owed>0 && OnMap(at) && cfg->group.padNanoMax>0) {
+        const int room=std::max(0,int(cfg->group.padNanoMax)-PadCount(at,padNanoDefs));
+        if(int(owed)>room) {
+            ai->LOG("[CommanderGroup] nano_owed_capped def=%s owed=%u room=%i",def?def->GetDef()->GetName():"none",owed,room);
+            owed=unsigned(room);
+        }
+    }
     if(owed>0 && OnMap(at)) {
         groupNanoSite=at;groupNanoOwed+=owed;groupNanoDue=true;
         ai->LOG("[CommanderGroup] nano_owed def=%s owed=%u total=%u",def?def->GetDef()->GetName():"none",owed,groupNanoOwed);
@@ -536,6 +557,21 @@ IUnitTask* CCommanderController::GroupBuild(CCircuitUnit* unit,CCircuitDef* def,
         }
     }
     if(!OnMap(at)) return traceReject("no_site");
+    // Owner 2026-11-30: at most pad_artillery_max T2 pop-up artillery / pad_hlt_max HLTs per pad.
+    if(PadCapReached(def,at)) {
+        // Owner 2026-11-30: a full pad of nanos drops the debt still unassigned (else it blocks every
+        // later defence: nano_due) instead of packing more turrets round the same site.
+        if(nano && groupNanoOwed>unsigned(NanoJobCount())) {
+            ai->LOG("[CommanderGroup] nano_debt_dropped owed=%u jobs=%i at=%.0f,%.0f team=%i",groupNanoOwed,NanoJobCount(),at.x,at.z,ai->GetTeamId());
+            groupNanoOwed=unsigned(NanoJobCount()); groupNanoDue=groupNanoOwed>0;
+        }
+        return traceReject("pad_cap");
+    }
+    // Owner 2026-11-30: planner artillery onto nearby higher ground, when that ground passes the same site gates.
+    if(!nano && IsArtilleryDef(def)) {
+        const AIFloat3 high=ArtilleryHighGround(def,at,unit);
+        if((high.x!=at.x || high.z!=at.z) && admit(high)) at=high;
+    }
     if(defenseSlot>=0) {
         const auto& rule=defenseRules[defenseSlot];
         const auto& facts=DefenseFactsFor(def);
@@ -677,7 +713,8 @@ IUnitTask* CCommanderController::GroupLocalMaintenance(CCircuitUnit* unit,CCircu
         auto* build=dynamic_cast<IBuilderTask*>(project);
         // D-475: the tactical job is the other queue's; adopting it as the
         // expansion job held the one expansion slot for a whole launcher (b05).
-        if(build && build->GetBuildDef() && project!=tacticalJob && project!=junoJob && project!=geoJob && !IsTacticalDef(build->GetBuildDef())
+        if(build && build->GetBuildDef() && project!=tacticalJob && project!=junoJob && project!=geoJob
+            && project!=launcherHeavyJob && project!=jammerRebuildJob && !IsTacticalDef(build->GetBuildDef())
             && !project->IsExternalControlled()
             && !project->IsEnemyReclaim() && GroupProjectAllowed(unit,project) && project->CanAssignTo(unit))
         {
@@ -1143,6 +1180,12 @@ IUnitTask* CCommanderController::GroupWork(CCircuitUnit* unit) {
     const auto center=anchor->GetPos(frame);
     const bool builder=unit->GetCircuitDef()->IsBuilder();
     const bool nearby=unit->GetPos(frame).SqDistance2D(center)<=SQUARE(cfg->group.radius);
+    // Owner 2026-11-30 (CommanderPad.cpp): T2 seats rebuild the front's T2 jammers, then put a
+    // heavy porc ahead of each standing T2 special launcher, before other group work.
+    if(builder) {
+        if(auto* task=GroupJammerRebuildWork(unit,anchor,frame)) return task;
+        if(auto* task=GroupLauncherHeavyWork(unit,anchor,frame)) return task;
+    }
     // Owner 2026-11-03: the probe Juno keeps its builder until it is done.
     // Owner 2026-11-04: a seat that cannot build the Juno (commander, T2
     // constructor) only helps once the frame stands (it can assist, not start

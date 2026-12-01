@@ -14,6 +14,7 @@
 #include "util/DefinitionCounts.h"
 #include "spring/ResurrectionClaim.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <deque>
@@ -370,6 +371,11 @@ public:
 	bool SuppressEconomyChain(IBuilderTask::BuildType type) const {
 		return recoverConstruction && experimentalBuild && IsLayoutEconomy(type);
 	}
+	// Owner 2026-11-30: a finished defence's build chain orders no nano turret while defenceChainNanoMax
+	// of that nano def of ours (or queued) stand within defenceChainNanoRadius of it (0: no cap; script lever).
+	void SetDefenceChainNanoCap(int max, float radius) { defenceChainNanoMax = std::max(0, max); defenceChainNanoRadius = std::max(0.f, radius); }
+	int GetDefenceChainNanoMax() const { return defenceChainNanoMax; }
+	float GetDefenceChainNanoRadius() const { return defenceChainNanoRadius; }
 	bool IsExperimentalAirDirect() const { return experimentalAirDirect; }
 	float GetExperimentalDirectRange() const { return experimentalDirectRange; }
 	float GetExperimentalSearchRadius() const { return experimentalSearchRadius; }
@@ -626,7 +632,9 @@ private:
 
 	CCircuitDef* terraDef = nullptr;
 	std::unique_ptr<CRestoreControl> restoreControl;
-	std::unordered_map<IBuilderTask::BT, std::unordered_map<CCircuitDef*, SBuildChain*>> buildChains;  // owner
+	std::unordered_map<IBuilderTask::BT, std::unordered_map<CCircuitDef*, SBuildChain*>> buildChains;
+	int defenceChainNanoMax = 0;  // owner 2026-11-30, SetDefenceChainNanoCap
+	float defenceChainNanoRadius = 500.f;  // owner
 	struct SSuper {
 		float minIncome;  // metal per second
 		float maxTime;  // seconds

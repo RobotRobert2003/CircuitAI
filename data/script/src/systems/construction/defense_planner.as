@@ -24,6 +24,8 @@ namespace DefensePlanner {
         Option(slot,"light",light,path);Option(slot,"heavy",heavy,path);Option(slot,"air",air,path);
         Option(slot,"static",stationary,path);Option(slot,"nuclear",nuclear,path);Option(slot,"plasma",plasma,path);
         Option(slot,"fallback_for",-1,path); // D-469: an earlier slot this rule stands in for
+        Option(slot,"surplus_step",0,path);Option(slot,"surplus_count",0,path);   // owner 2026-11-30: surplus series
+        Option(slot,"pad_limit",0,path);     // owner 2026-11-30: count cap in the group radius surplus cannot raise (0: none)
         // Local saturation is native. Keep a separate per-AI safety cap so
         // defenses left at an old front do not consume the new station's quota.
         const int total=int(aiSetupMgr.ConfigFloat(path+"total_limit",32));
@@ -47,6 +49,7 @@ namespace DefensePlanner {
         Option(-1,"baseline_health",1000,path);Option(-1,"stable_seconds",60,path);Option(-1,"stable_distance",160,path);
         Option(-1,"urgent_band",4,path);
         Option(-1,"approach",0,path); // D-469: elmos past turret range an approaching ground army still counts
+        Option(-1,"surplus_t2_only",0,path);Option(-1,"surplus_front_window",0,path);   // owner 2026-11-30
         Option(-1,"seat_grace",5,path); // D-470: seconds a commander waits for a seat to start a choice it cannot build
         Option(-1,"shield_in_plasma_zone",1,path);Option(-1,"shield_safe_seconds",10,path);
         const string side=Global::AISettings::Side.length()>0?Global::AISettings::Side:ai.GetSideName();
@@ -58,6 +61,8 @@ namespace DefensePlanner {
         // Legion has no HLT row: the Cacophony moved up to slot 0, and the hive
         // in BAR's HLT slot fires drones the planner cannot model (0 damage).
         Rule(0,cor?"corhllt":leg?"legmg":"armbeamer","light",2,2,0,0,60,1,0,1,.15f,0,0,0,0);
+        // Owner 2026-11-30: the Cacophony counts as Legion's T1.5 heavy laser tower: it takes the hlt pad cap.
+        if(leg) Option(0,"pad_limit",0,"commander/defense/rules/hlt/");
         if(!leg) Rule(1,cor?"corhlt":"armhlt","hlt",2,3,20,500,90,2,0,1,.6f,0,0,0,0);
         Rule(2,cor?"corvipe":leg?"legapopupdef":"armpb","t2",2,4,50,1000,90,4,0,1,1,0,0,0,0);
         Rule(3,cor?"cordoom":leg?"legbastion":"armanni","heavy",2,3,120,2500,120,3,.75f,cor||leg?.5f:0,1,0,0,0,0);

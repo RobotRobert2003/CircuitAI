@@ -411,6 +411,31 @@ struct CommanderGroupConfig {
     // D-476: expansion jobs the group runs at once (one per constructor); 1
     // keeps the single shared job of D-470 and earlier.
     float expansionJobs=1;
+    // Owner 2026-11-30 (CommanderPad.cpp): a "pad" is the ground within padRadius of a group
+    // build site. At most padArtilleryMax T2 pop-up artillery (artilleryT2Defs) and padHltMax
+    // T1.5 heavy laser towers (padHltDefs) of ours stand or are queued in one pad (0: no cap).
+    // Further forward is a new pad; porc_front_line.as reclaims the ones left behind.
+    float padRadius=500,padArtilleryMax=0,padHltMax=0;
+    // Owner 2026-11-30 (Mescaline, AI 15: 9 Twin Guard nanos within ~550 elmos): at most padNanoMax construction
+    // turrets (padNanoDefs) of ours per pad; the nano debt (D-483) owed past that is dropped, not kept. 0: no cap.
+    float padNanoMax=0;
+    // Owner 2026-11-30 (terrain/HighGround.h): group static artillery goes to the highest reachable buildable
+    // ground at least highGroundGain above its site within highGroundRadius, no more than highGroundForward
+    // further towards the enemy; else the site stands. highGround 0: off.
+    float highGround=0,highGroundRadius=300,highGroundGain=24,highGroundForward=64;
+    // Owner 2026-11-30: a finished T2 special launcher (launcherDefs) of ours within
+    // launcherHeavySearch of the anchor gets one T2 heavy porc (launcherHeavyDefs)
+    // launcherHeavyAhead elmos ahead of it towards the enemy, by a T2 seat; a heavy of
+    // any team within launcherHeavyRadius of that point covers it. Metal: bank at least
+    // launcherHeavyBank of the heavy's cost, or spare income >= artillerySpare. 0: off.
+    float launcherHeavy=0,launcherHeavyAhead=260,launcherHeavyRadius=350,launcherHeavySearch=1400;
+    float launcherHeavyBank=.5f;
+    // Owner 2026-11-30: T2 seats rebuild T2 static jammers (groupJammer2) until at least
+    // jammerRebuildTarget of the lane samples from jammerRebuildBehind behind to
+    // jammerRebuildAhead ahead of the anchor are jammed; checked every
+    // jammerRebuildSeconds, from jammerIncome metal/s and jammerRebuildEnergy energy/s. 0: off.
+    float jammerRebuild=0,jammerRebuildTarget=.6f,jammerRebuildBehind=1000,jammerRebuildAhead=300;
+    float jammerRebuildSeconds=5,jammerRebuildEnergy=500;
 };
 struct CommanderFrontConfig {
     float workers=2;
@@ -659,6 +684,27 @@ private:
         const IUnitTask* launcherTask=nullptr;  // the block's live launcher order; done=1 marks it standing
     };
     std::map<int,TacticalBlock> tacticalBlocks;
+    // Owner 2026-11-30 (CommanderPad.cpp): pad caps, the heavy porc ahead of a standing T2
+    // launcher and the front jammer rebuild. Definition lists are script-owned. Jobs are
+    // borrowed like tacticalJob and cleared in TaskFinished; nothing here is serialized.
+    std::vector<int> padHltDefs,padNanoDefs,launcherDefs,launcherHeavyDefs;
+    IUnitTask* launcherHeavyJob=nullptr;
+    IUnitTask* jammerRebuildJob=nullptr;
+    int launcherHeavyNext=0,jammerRebuildNext=0,launcherHeavyFor=-1;
+    mutable int padCapLog=-100000;
+    struct LauncherHeavy { int tries=0,next=0; };
+    std::map<int,LauncherHeavy> launcherHeavies;  // by launcher unit id; pruned when the launcher is gone
+    // The cap that applies to def (artillery or HLT), and the list it counts; 0 when none.
+    int PadCapFor(const CCircuitDef* def,const std::vector<int>** defs) const;
+    // Our units of defs (finished or not) plus our queued group jobs of defs within padRadius of at.
+    int PadCount(const springai::AIFloat3& at,const std::vector<int>& defs) const;
+    bool PadCapReached(const CCircuitDef* def,const springai::AIFloat3& at) const;
+    IUnitTask* GroupLauncherHeavyWork(CCircuitUnit* unit,CCircuitUnit* anchor,int frame);
+    IUnitTask* GroupJammerRebuildWork(CCircuitUnit* unit,CCircuitUnit* anchor,int frame);
+    bool T2Seat(const CCircuitUnit* unit) const;
+    springai::AIFloat3 ForwardAt(const springai::AIFloat3& at) const;
+    // Owner 2026-11-30: `site`, or nearby higher ground for a group artillery def (cfg highGround*).
+    springai::AIFloat3 ArtilleryHighGround(CCircuitDef* def,const springai::AIFloat3& site,CCircuitUnit* builder) const;
     int BlockArtilleryBuilt(const TacticalBlock& block,bool frames=false) const;
     // Owner 2026-11-19: no block gun unless this team has a finished EMP launcher
     // (armemp, cortron, legperdition) standing anywhere; answer cached per frame.
