@@ -289,6 +289,7 @@ namespace Main {
 		Team::SeaAssist::Update();  // SEA seeds a TACTICAL ally with a construction ship
 		Team::Donation::Update();   // a teammate without T2 asks TECH for a constructor
 		RezReplenish::Update();     // rez bot stat lines; replenishment state and sharing (owner, 2026-10-26)
+		T1FactoryLock::Update();    // owner, 2026-12-01: T1 labs after the T2 timer (on/off and stat lines)
 		Team::CheckOrphaned();   // recover lost mobile constructors through TECH
 	}
 

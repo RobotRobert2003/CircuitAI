@@ -21,6 +21,7 @@
 #include "shared/lolcannon.as"
 #include "shared/lrpc_block.as"
 #include "shared/rez_replenish.as"
+#include "shared/t1_factory_lock.as"
 #include "shared/heavy_wave.as"
 #include "shared/battle_squads.as"
 #include "roles/tech.as"
