@@ -266,7 +266,7 @@ private:
 	// Owner 2026-12-01: one of our ground units standing still on a finished
 	// factory's yard (its footprint, or the lane in front of its door) blocks
 	// that factory's next unit. Every yardClearSeconds each factory's yard is
-	// checked; a unit seen there, not moving, on two checks in a row is walked
+	// checked; a unit seen there, not moving, for two periods (about 6 s, so a fresh unit gets its first order first) is walked
 	// off to the side of the door. Log "YARD:". 0 disables
 	// (economy.factory_yard_clear_seconds).
 	void ClearYards();

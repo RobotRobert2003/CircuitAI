@@ -2397,7 +2397,7 @@ void CFactoryManager::Watchdog()
 // yard after it rolled out: the script gave it no job, so it stayed idle where
 // the plant had put it, and the plant's next unit had no room). Any of our
 // ground units on a finished factory's yard - the footprint, plus the lane in
-// front of the door - that has not moved since the previous check is walked
+// front of the door - that has stood still for two checks (about 6 s) is walked
 // off to the side of the door. Units under player control, still being built
 // or flying are left alone. A unit is moved at most once per 10 s; one that is
 // back on the yard after 5 moves is left (its own task keeps parking it there)
@@ -2458,7 +2458,7 @@ void CFactoryManager::ClearYards()
 			const bool still = (it != yardSeen.end()) && (it->second.factoryId == factory->GetId())
 					&& (it->second.pos.SqDistance2D(p) < SQUARE(SQUARE_SIZE * 3));
 			if (!still) cur.frame = frame;
-			if (still && (frame - cur.frame >= period) && (cur.kicks < 5)
+			if (still && (frame - cur.frame >= 2 * period) && (cur.kicks < 5)
 				&& ((cur.kickFrame < 0) || (frame - cur.kickFrame >= FRAMES_PER_SEC * 10)))
 			{
 				// to the side of the door nearer the unit, clear of the exit lane
