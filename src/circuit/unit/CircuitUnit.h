@@ -121,6 +121,11 @@ public:
 	// last product while the AI's next order is delayed (RecruitTask::ExecuteLagRepeat)
 	bool IsLagRepeat() const { return lagRepeat; }
 	void SetLagRepeat(bool value) { lagRepeat = value; }
+	// Owner 2026-11-30 (mass mode, MAX_MOVE_WAYPOINTS): the rest of a script
+	// one-shot route (CmdOrderOnce) beyond the 2 points sent; the player task
+	// sends the next 2 when the unit idles. Cleared once sent out.
+	std::vector<springai::AIFloat3> orderRoute;
+	bool orderFight = false;
 	void SetProducerId(int value, int frame) { producerId = value; productionFrame = frame; }
 
 	void SetAllowedToJump(bool value) { isAllowedToJump = value; }

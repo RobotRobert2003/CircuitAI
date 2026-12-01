@@ -94,7 +94,7 @@ void CAirWaveTask::RemoveAssignee(CCircuitUnit* unit)
     releasedAt.erase(unit);
     outbound.erase(unit);
     assembled.erase(unit);
-    routed.erase(unit); attackAt.erase(unit); attackIssued.erase(unit);
+    routed.erase(unit); attackAt.erase(unit); attackIssued.erase(unit); formSteps.erase(unit);
     returnRoutes.erase(unit); returnSteps.erase(unit);
     operationIdle.erase(unit); operationDestinations.erase(unit); operationArrived.erase(unit); operationReask.erase(unit);
     if (safeFlight) {
@@ -796,12 +796,26 @@ void CAirWaveTask::IssueForm(CCircuitUnit* unit)
 	CCircuitAI* circuit = manager->GetCircuit();
 	TRY_UNIT(circuit, unit,
 		unit->CmdWantedSpeed(NO_SPEED_LIMIT);
-        bool queued = false;
-        if (missionPolicy && !operationPolicy && routed.insert(unit).second) for (const auto& point : ingress) {
-            unit->CmdMoveTo(point, queued ? UNIT_COMMAND_OPTION_SHIFT_KEY : 0, circuit->GetLastFrame() + formTimeout + assemblyTravelFrames + FRAMES_PER_SEC * 30);
-            queued = true;
+        const int timeout = circuit->GetLastFrame() + formTimeout + assemblyTravelFrames + FRAMES_PER_SEC * 30;
+        if (missionPolicy && !operationPolicy && routed.insert(unit).second && !ingress.empty()) formSteps[unit] = FormStep{};
+        auto step = formSteps.find(unit);
+        if (step != formSteps.end()) {
+            // Owner 2026-11-30: ingress then slot, 2 points per order
+            // (MAX_MOVE_WAYPOINTS). Called again on an empty queue / idle.
+            if (step->second.sent > 0 && !circuit->GetCallback()->Unit_HasCommands(unit->GetId()))
+                step->second.next += step->second.sent;
+            step->second.sent = 0;
+            if (step->second.next >= ingress.size()) {
+                formSteps.erase(step);
+            } else {
+                const size_t s = step->second.next;
+                unit->CmdMoveTo(ingress[s], 0, timeout);
+                unit->CmdMoveTo(s + 1 < ingress.size() ? ingress[s + 1] : SlotPos(unit), UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);
+                step->second.sent = 2;
+                return;
+            }
         }
-		unit->CmdMoveTo(SlotPos(unit), queued ? UNIT_COMMAND_OPTION_SHIFT_KEY : 0, circuit->GetLastFrame() + formTimeout + assemblyTravelFrames + FRAMES_PER_SEC * 30);
+		unit->CmdMoveTo(SlotPos(unit), 0, timeout);
 	)
 }
 

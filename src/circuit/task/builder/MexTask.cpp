@@ -313,11 +313,9 @@ bool CBMexTask::CheckLandBlock(CCircuitUnit* unit)
 		AIFloat3 dir = (buildPos - pos).Normalize2D();
 		const float step = unit->GetCircuitDef()->GetBuildDistance() / 4;
 		TRY_UNIT(circuit, unit,
+			// Owner 2026-11-30: 2 moves (MAX_MOVE_WAYPOINTS), same end point as the old 3
 			unit->CmdMoveTo(pos + dir * step);
-			for (int i = 2; i < 4; ++i) {
-				AIFloat3 newPos = pos + dir * (step * i);
-				unit->CmdMoveTo(newPos, UNIT_COMMAND_OPTION_SHIFT_KEY);
-			}
+			unit->CmdMoveTo(pos + dir * (step * 3), UNIT_COMMAND_OPTION_SHIFT_KEY);
 			if (!BuildAtSite(unit, UNIT_COMMAND_OPTION_SHIFT_KEY, CmdTimeout(frame))) return false;
 		);
 		return true;

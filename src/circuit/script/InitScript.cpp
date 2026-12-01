@@ -30,7 +30,9 @@
 #include "task/fighter/FerryTask.h"
 #include "task/fighter/AirWaveTask.h"
 #include "task/fighter/EscortStrikeTask.h"
+#include "task/PlayerTask.h"
 #include "unit/CircuitUnit.h"
+#include "unit/RouteLimit.h"
 #include "unit/ally/AllyTeam.h"
 #include "unit/ally/AllyUnit.h"
 #include "unit/TransportUtils.h"
@@ -1106,16 +1108,19 @@ static void CCircuitUnit_CmdOrderOnce(CCircuitUnit* unit, const CScriptArray* ro
 {
 	if (unit == nullptr || route == nullptr || route->GetSize() == 0 || unit->GetUnit() == nullptr
 		|| unit->GetManager() == nullptr) return;
+	// Owner 2026-11-30 (MAX_MOVE_WAYPOINTS): 2 points now, the rest kept on
+	// the unit for CPlayerTask::OnUnitIdle (SendOrderRoute).
+	unit->orderRoute.clear();
+	unit->orderFight = fight;
+	for (asUINT i = 0; i < route->GetSize(); ++i) {
+		AIFloat3 p = *static_cast<const AIFloat3*>(route->At(i));
+		CTerrainManager::CorrectPosition(p);
+		unit->orderRoute.push_back(p);
+	}
 	TRY_UNIT(unit->GetManager()->GetCircuit(), unit,
 		unit->GetUnit()->Stop(0, INT_MAX);
-		for (asUINT i = 0; i < route->GetSize(); ++i) {
-			AIFloat3 p = *static_cast<const AIFloat3*>(route->At(i));
-			CTerrainManager::CorrectPosition(p);
-			const short options = (i == 0) ? 0 : UNIT_COMMAND_OPTION_SHIFT_KEY;
-			if (fight) unit->GetUnit()->Fight(p, options, INT_MAX);
-			else unit->GetUnit()->MoveTo(p, options, INT_MAX);
-		}
 	)
+	CPlayerTask::SendOrderRoute(unit);
 }
 
 // D-111: a factory's repeat flag (a spam lab keeps its one build cycling)
@@ -1140,7 +1145,10 @@ static void CCircuitUnit_CmdFactoryRoute(CCircuitUnit* unit, const CScriptArray*
 	if (route == nullptr) {
 		return;
 	}
-	for (asUINT i = 0; i < route->GetSize(); ++i) {
+	// Owner 2026-11-30: at most MAX_MOVE_WAYPOINTS points; the route task
+	// that takes each new unit sends the rest of its lane 2 at a time.
+	const asUINT count = std::min(route->GetSize(), asUINT(MAX_MOVE_WAYPOINTS));
+	for (asUINT i = 0; i < count; ++i) {
 		const AIFloat3& p = *static_cast<const AIFloat3*>(route->At(i));
 		unit->CmdMoveTo(p, (i == 0) ? 0 : UNIT_COMMAND_OPTION_SHIFT_KEY);
 	}
