@@ -83,6 +83,7 @@ namespace SquadUtility {
         for (uint i = 0; i < keys.length(); ++i) {
             CCircuitUnit@ f = null;
             if (!Factory::allFactories.get(keys[i], @f) || f is null || f.circuitDef is null || f.GetBuildProgress() < 1.0f) continue;
+            if (Lifecycle::IsRetiring(f)) continue;   // owner 2026-11-30 (Hera): a lab being reclaimed builds nothing
             const string n = f.circuitDef.GetName();
             if (KindsFor(n).length() == 0) continue;
             const float score = f.GetPos(ai.frame).SqDistance2D(near) + (IsVehicleLab(n) == vehicle ? 0.0f : 1e12f);
@@ -304,6 +305,22 @@ namespace SquadUtility {
                 orders.removeAt(uint(i));
                 continue;
             }
+            if (o.state == 0 && o.owed.length() > 0) {
+                CCircuitUnit@ lab = ai.GetTeamUnit(o.lab);
+                if (lab is null || Lifecycle::IsRetiring(lab)) {
+                    // owner 2026-11-30 (Hera): the lab went before it built them; the squad would wait out
+                    // UtilityWaitSeconds for nothing. Ask the allies for the rest instead.
+                    Log(o.label + " (squad " + o.squad + "): our lab " + o.lab + " is " + (lab is null ? "gone" : "retiring") + " with "
+                        + o.owed.length() + " utility owed; asking the allies");
+                    UnholdAll(o.owed);
+                    o.owed.resize(0); o.toPlace.resize(0); o.lab = -1;
+                    if (Allies() == 0) { o.state = 3; continue; }
+                    o.state = 1; o.askFrame = ai.frame; o.offerTeam.resize(0); o.offerVehicle.resize(0);
+                    o.readyBy = AiMax(o.readyBy, ai.frame + AiMax(0, Global::BattleSquads::UtilityWaitSeconds) * SECOND / 2);
+                    AiSendMessage(MSG + "|req|" + o.token + "|" + (o.vehicle ? 1 : 0));
+                    continue;
+                }
+            }
             if (o.state != 1 || ai.frame - o.askFrame < AiMax(1, Global::BattleSquads::UtilityOfferSeconds) * SECOND) continue;
             int best = -1; float bd = 1e30f;
             for (uint k = 0; k < o.offerTeam.length(); ++k) {
@@ -330,7 +347,7 @@ namespace SquadUtility {
         for (uint i = 0; i < keys.length(); ++i) {
             CCircuitUnit@ f = null;
             if (Factory::allFactories.get(keys[i], @f) && f !is null && f.circuitDef !is null && f.GetBuildProgress() >= 1.0f
-                && KindsFor(f.circuitDef.GetName()).length() > 0) return true;
+                && !Lifecycle::IsRetiring(f) && KindsFor(f.circuitDef.GetName()).length() > 0) return true;
         }
         return false;
     }
@@ -364,6 +381,15 @@ namespace SquadUtility {
                 UnholdAll(o.names);
                 owedTo.removeAt(uint(i));
                 continue;
+            }
+            if (o.queued && o.names.length() > 0) {
+                CCircuitUnit@ l = ai.GetTeamUnit(o.lab);
+                if (l is null || Lifecycle::IsRetiring(l)) {
+                    Log("utility for team " + o.team + ": our lab " + o.lab + " is " + (l is null ? "gone" : "retiring") + ", " + o.given + " given; dropped");
+                    UnholdAll(o.names);
+                    o.names.resize(0); o.toPlace.resize(0);
+                    if (o.gifts.length() == 0) { owedTo.removeAt(uint(i)); continue; }
+                }
             }
             if (!o.queued) {
                 CCircuitUnit@ lab = OwnLab(o.vehicle, Global::Map::StartPos);   // the type we offered
