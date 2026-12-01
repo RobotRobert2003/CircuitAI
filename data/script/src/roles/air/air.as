@@ -581,6 +581,8 @@ namespace RoleAir {
                 && energyIncome >= Global::RoleSettings::Air::SecondT2AirConstructorEnergyIncome) {
                 minT2Cons = maxT2Cons;
             }
+            // owner 2026-12-01: T2 air constructors lent to a FRONT's high-ground artillery (AirArtillery) are replaced at once
+            minT2Cons += AirArtillery::LentT2();
             if (minT2Cons > 0) {
                 array<string> t2AirCons; t2AirCons = { "armaca", "coraca", "legaca" };
                 int haveT2Cons = UnitDefHelpers::SumUnitDefCounts(t2AirCons);

@@ -410,7 +410,10 @@ namespace FrontPorcClusterCounter {
     // From AirArtillery::HandleMessage (the AIR's replies)
     void AirReply(const string &in kind, int serial, const string &in arg, int fromTeam) {
         AirReq@ r = FindReq("", serial);
-        if (r is null || r.team != fromTeam) return;
+        if (r is null || r.team != fromTeam) {   // a late answer to a request we gave up or moved on: release that AIR's crew
+            if (kind == "ack") AiSendMessage("barbairbuild|cancel|" + serial, fromTeam);
+            return;
+        }
         if (kind == "ack") { r.ackFrame = ai.frame; Log("cluster " + r.key + ": AIR team " + fromTeam + " builds " + arg + " by air (request " + serial + ")"); }
         else if (kind == "nack") { r.tried.insertLast(fromTeam); Log("cluster " + r.key + ": AIR team " + fromTeam + " refused (" + arg + ")"); if (!SendReq(r)) AirEnd(r, false, "no AIR took it"); }
         else if (kind == "done") AirEnd(r, true, "AIR gun " + arg);
@@ -428,7 +431,11 @@ namespace FrontPorcClusterCounter {
                 if (!SendReq(r)) AirEnd(r, false, "no AIR answered");
                 continue;
             }
-            if (r.ackFrame >= 0 && ai.frame - r.ackFrame > (Global::RoleSettings::Front::AirBuildOrderSeconds + 30) * SECOND) { AirEnd(r, false, "no report"); continue; }
+            if (r.ackFrame >= 0 && ai.frame - r.ackFrame > (Global::RoleSettings::Front::AirBuildOrderSeconds + 30) * SECOND) {
+                AiSendMessage("barbairbuild|cancel|" + r.serial, r.team);
+                AirEnd(r, false, "no report");
+                continue;
+            }
             if (r.ackFrame < 0 || r.nanoDone || stage != 0 || r.nanoTries >= 3) continue;
             CCircuitUnit@ con = ai.GetTeamUnit(FrontConstructors::seats[FrontConstructors::COMMANDER]);
             if (con is null || !CommanderGroup::Eligible(con) || !Free(con)) continue;

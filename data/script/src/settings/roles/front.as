@@ -724,6 +724,7 @@ namespace Front {
             int AirBuildOrderSeconds = 240;
             int AirBuildServeSeconds = 1200;
             int AirBuildRetrySeconds = 600;
+            int AirBuildCrewlessSeconds = 30;               // AIR side: a job with no air constructor left this long is aborted
             float PorcClusterT2JoinRadius = 1200.0f;      // a T2 seat this near the group centre has reached it
             float PorcClusterT2MinMetalIncome = 65.0f;    // 10 s minimum, exclusive ("> 65")
             // owner 2026-11-18: a T1 gun this rule built is flagged; once the T2 gate passes and a T2 seat is at the group,
