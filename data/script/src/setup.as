@@ -35,6 +35,7 @@
 namespace Factory {
 	CCircuitDef@ AiGetFactoryToBuild(const AIFloat3& in pos, bool isStart, bool isReset) {
 		CCircuitDef@ result = null;
+		bool fromRole = false;   // the role named this factory (else native's fallback)
 
 		@result = GetDefaultFactory(pos, isStart, isReset);
 
@@ -69,8 +70,23 @@ namespace Factory {
 					if (!isReset && Global::AISettings::StartFactory.length()==0)
 						Global::AISettings::StartFactory = fac;
 					@result = def;
+					fromRole = true;
 				}
 			}
+		}
+
+		// Owner 2026-11-30 (Hades Ponds, 89% land): when the role's own pick was unavailable, native's
+		// fallback (ally-team factory count first, importance second) handed a FRONT a hover plant. Land
+		// roles on a land map never take a hover/floating hover plant or shipyard from that fallback.
+		if (result !is null && !fromRole && IsWaterFactoryForLandRole(result)) {
+			const string refused = result.GetName();
+			@result = null;
+			if (!isReset) {
+				CCircuitDef@ lab = ai.GetCircuitDef(UnitHelpers::GetT1BotLabForSide(Global::AISettings::Side));
+				if (isStart && lab !is null && lab.IsAvailable(ai.frame)) @result = lab;
+			}
+			GenericHelpers::LogUtil("[Factory] land role refused " + refused + " on a land map (land "
+				+ int(aiTerrainMgr.GetLandPercent()) + "%) -> " + (result is null ? "none" : result.GetName()), 1);
 		}
 
 		if (result !is null) {
@@ -82,6 +98,17 @@ namespace Factory {
 		}
 
 		return result;
+	}
+
+	// Owner 2026-11-30: FRONT, TECH and SUPPORT never fall back to a hover or naval plant on a land map
+	// (at least native's min_land, 40% land)
+	bool IsWaterFactoryForLandRole(CCircuitDef@ def) {
+		const AiRole role = Global::AISettings::Role;
+		if (role != AiRole::FRONT && role != AiRole::TECH && role != AiRole::SUPPORT) return false;
+		if (aiTerrainMgr.GetLandPercent() < 40.0f) return false;
+		const string n = def.GetName();
+		return UnitHelpers::IsT1HoverPlant(n) || UnitHelpers::IsFloatingHoverPlant(n)
+			|| UnitHelpers::IsT1Shipyard(n) || UnitHelpers::IsT2Shipyard(n);
 	}
 
 	CCircuitDef@ GetDefaultFactory(const AIFloat3& in pos, bool isStart, bool isReset) {

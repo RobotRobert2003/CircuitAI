@@ -562,7 +562,41 @@ namespace RoleFront {
         return aiFactoryMgr.DefaultMakeTask(u);
     }
 
+    // Owner 2026-11-30 (Hades Ponds, team 11): an unfinished legavp frame went away, native's
+    // ReplaceLostFactory found no factory with an available builder (legcv at its cap) and asked
+    // isStart+isReset; the opening re-roll named legvp (limit 1, standing, so unavailable) and native's
+    // fallback, sorted by ally-team factory count first, picked leghp (0 of that kind on the team).
+    // While one of our ground labs stands nothing is replaced here: the T2 crew (front_t2_lab_crew.as)
+    // rebuilds the lost T2 lab as the same kind, at FRONT's own site. With no ground lab left, the
+    // opening factory comes back if it can.
+    string Front_ResetFactory() {
+        const int ground = UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT1BotLabs())
+            + UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT1VehicleLabs())
+            + UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2BotLabs())
+            + UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2VehicleLabs());
+        if (ground > 0) {
+            GenericHelpers::LogUtil("[FRONT][Reset] " + ground + " ground lab(s) stand: no replacement factory (T2 crew rebuilds "
+                + (FrontT2LabCrew::lastLab.length() > 0 ? FrontT2LabCrew::lastLab : "nothing") + ")", 1);
+            return "none";
+        }
+        const string opening = Global::AISettings::StartFactory;
+        CCircuitDef@ def = opening.length() > 0 ? ai.GetCircuitDef(opening) : null;
+        if (def !is null && def.IsAvailable(ai.frame)) {
+            GenericHelpers::LogUtil("[FRONT][Reset] no ground lab left: rebuild opening " + opening, 1);
+            return opening;
+        }
+        return "";   // the weighted re-roll below
+    }
+
     string Front_SelectFactoryHandler(const AIFloat3& in pos, bool isStart, bool isReset) {
+        if (isStart && isReset) {
+            const string reset = Front_ResetFactory();
+            if (reset == "none") return reset;
+            if (reset.length() > 0) {
+                FrontLayout::Plan(reset, Global::AISettings::Side);
+                return reset;
+            }
+        }
         if(isStart) {
             if(Global::Map::NearestMapStartPosition !is null) {
                 const string selected=FactoryHelpers::SelectStartFactoryForRole(Global::AISettings::Role, Global::AISettings::Side);
