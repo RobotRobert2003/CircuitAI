@@ -61,6 +61,39 @@ namespace AirDefence {
         retry.set(d.GetName(), int64(ai.frame + 5 * SECOND));
         return null;
     }
+    // Owner 2026-11-30: enemy air rushes AIR early. Once the T1 air plant stands and the
+    // opening energy is up (OpeningAAWinds winds or OpeningAASolars solars finished), AIR
+    // builds OpeningAATurrets light T1 AA turrets at home, once per game.
+    int Finished(const string &in name)
+    {
+        int count = 0;
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ unit = ai.GetTeamUnit(ids[i]);
+            if (unit !is null && unit.circuitDef.GetName() == name && unit.GetBuildProgress() >= 1.0f) ++count;
+        }
+        return count;
+    }
+    IUnitTask@ OpeningAA(CCircuitUnit@ u)
+    {
+        const int wanted = Global::RoleSettings::Air::OpeningAATurrets;
+        if (wanted <= 0 || aiTerrainMgr.GetLayoutInt("air.opening.aa.done", 0) != 0 || AirEconomy::t1 + AirEconomy::t2 == 0) return null;
+        const string side = Global::AISettings::Side;
+        CCircuitDef@ d = ai.GetCircuitDef(UnitHelpers::GetStaticAALightNameForSide(side));
+        if (d is null || !AirBuild::Can(u, d)) return null;
+        const int planned = AirEconomy::Planned(d, Task::BuildType::DEFENCE);
+        if (planned >= wanted) {
+            aiTerrainMgr.SetLayoutInt("air.opening.aa.done", 1);
+            GenericHelpers::LogUtil("[AIR][OpeningAA] " + planned + " " + d.GetName() + " ordered or standing", 1);
+            return null;
+        }
+        if (Finished(UnitHelpers::GetWindNameForSide(side)) < Global::RoleSettings::Air::OpeningAAWinds
+            && Finished(UnitHelpers::GetSolarNameForSide(side)) < Global::RoleSettings::Air::OpeningAASolars) return null;
+        IUnitTask@ t = Place(u, d, false);
+        if (t !is null) GenericHelpers::LogUtil("[AIR][OpeningAA] order " + (planned + 1) + "/" + wanted + " " + d.GetName()
+            + " frame=" + ai.frame, 1);
+        return t;
+    }
     IUnitTask@ MakeTask(CCircuitUnit@ u, bool antiOnly = false)
     {
         if (AirEconomy::recovery) return null;

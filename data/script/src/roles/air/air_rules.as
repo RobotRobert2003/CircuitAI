@@ -62,6 +62,8 @@ namespace AirRules {
         }
         @t = AirBuild::Factory(u, false);
         if (t !is null) return AirBuild::Record(t, Team::Ferry::requestPending ? "transport.plant" : "opening.plant", u);
+        @t = AirDefence::OpeningAA(u);
+        if (t !is null) return AirBuild::Record(t, "opening.aa", u);
         if (!AirEconomy::recovery && AirEconomy::OpeningSupportNeeded()) {
             @t = AirBuild::Nano(u, true);
             if (t !is null) return AirBuild::Record(t, "opening.support", u);

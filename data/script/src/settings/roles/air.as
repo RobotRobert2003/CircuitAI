@@ -99,6 +99,11 @@ int FusionsBeforeAfus = 2;
             float TheatreGeoRetrySeconds = 10.0f;
             float HomeEconomyRadius = 2400.0f;
             float HomeDefenceRadius = 1500.0f;
+            // owner 2026-11-30: light T1 AA turrets (armrl/corrl/legrl) once the T1 air plant
+            // stands and OpeningAAWinds winds or OpeningAASolars solars are finished (0 = off)
+            int OpeningAATurrets = 2;
+            int OpeningAAWinds = 6;
+            int OpeningAASolars = 3;
             float AntiNukeCoreRadius = 800.0f;
             // First antinuke on its reserved pad: from nine minutes at a natural
             // T2 opening's income, so one interceptor is stocked before twelve.
