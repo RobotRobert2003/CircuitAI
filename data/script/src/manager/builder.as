@@ -2092,6 +2092,9 @@ namespace Builder {
             // seat or not (front_gantry_nanos.as); none left: null and it goes on below as usual
             IUnitTask@ caretaker=FrontGantryNanos::Work(u);
             if(caretaker !is null) return caretaker;
+            // owner, 2026-11-30: a T2 factory frame nobody works on gets one idle FRONT constructor (front_t2_lab_crew.as)
+            IUnitTask@ frameHelp=FrontT2LabCrew::HelpFrame(u);
+            if(frameHelp !is null) return frameHelp;
             // Delivery at the first mex is useful only if later providers do
             // not immediately send the economy constructor to a distant vent.
             // Keep combat-group seats and external/retreat ownership intact.
