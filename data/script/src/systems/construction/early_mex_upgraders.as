@@ -252,12 +252,16 @@ namespace EarlyMexUpgraders {
         const AIFloat3 at = u.GetPos(ai.frame);
         for (uint i = 0; i < ours.length(); ++i) {
             IBuilderTask@ b = cast<IBuilderTask>(ours[i]);
-            if (b is null) continue;
+            if (b is null || OwnedEconomy::OnAllySpot(b.GetBuildPos())) continue;   // owner 2026-12-01
             const float d = MapHelpers::SqDist(at, b.GetBuildPos());
             if (d < bestSq) { bestSq = d; @best = ours[i]; }
         }
         if (best !is null) return best;
-        return aiBuilderMgr.FindQueuedTask(u, int(Task::BuildType::MEXUP));
+        IUnitTask@ queued = aiBuilderMgr.FindQueuedTask(u, int(Task::BuildType::MEXUP));
+        IBuilderTask@ qb = cast<IBuilderTask>(queued);
+        // owner 2026-12-01 (live AI 8 armack 14592 helped an upgrade on ally team 11's spot)
+        if (qb !is null && OwnedEconomy::OnAllySpot(qb.GetBuildPos())) return null;
+        return queued;
     }
 
     // manager/builder.as AiMakeTask, first: work for a dedicated constructor (or a claim of a fresh one).
