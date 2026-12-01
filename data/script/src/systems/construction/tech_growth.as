@@ -98,7 +98,11 @@ namespace TechGrowth {
     bool SeatRow(const string &in key, bool nukeRush) {
         return key=="ferry.cargo" || key=="keep.current" || key=="eco.growth" || key=="air.dedicated"
             || key=="eco.support" || (nukeRush && key=="chain.next")
-            || (key=="defence.antinuke" && AntiNukeOwed());
+            || (key=="defence.antinuke" && AntiNukeOwed())
+            // The AFUS block's flak (EcoFlak: the minimum once an AFUS stands, more when enemy air
+            // comes near; one order per 30 s cooldown): headless 12-01, the seats held the T2
+            // constructors that used to build it and bomber raids set off the packed AFUS.
+            || key=="eco.flak";
     }
     // The first antinuke is owed (due by time, none standing, or its frame up) and no defence crew
     // lives to build it: the seats may build or help it. Headless 11-30 Carrot nuke batch: the seats
@@ -299,6 +303,11 @@ namespace TechGrowth {
                 @work=Layout::NanoTask(u,Task::Priority::HIGH,1);
             }
         } else if(Global::RoleSettings::Tech::GrowthSeatsAtFusion) {
+            // The AFUS block's flak first when EcoFlak owes one (its minimum once an AFUS stands, or
+            // enemy air near a cluster; 30 s cooldown, one order at a time): headless 12-01, candidate
+            // bases fell to 5-7 bomber raids at 22-30 min while the seats held the T2 constructors.
+            @work=EcoFlak::Work(u);
+            if(work !is null) return Note(seat,u,"flak for the economy block",work);
             @work=SeatWork(u,seat,state);
         } else {
             const string name=seat==2?UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side)
