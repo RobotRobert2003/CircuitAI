@@ -7,7 +7,7 @@
 //
 //     t3esc|call|<heavyId>   (to one AIR team; the sender's team id is the heavy's team)
 //     t3esc|keep|<heavyId>   (every KeepSeconds while the call stands)
-//     t3esc|end|<heavyId>    (no capital hit for ReleaseSeconds, or the heavy is gone)
+//     t3esc|end|<heavyId>|<why> (no capital hit for ReleaseSeconds, or the heavy is gone)
 //     t3esc|nack|<heavyId>   (AIR -> caller: cooldown, no wall fighters; the caller tries the next AIR)
 //
 // AIR side: at most one detachment per CooldownSeconds (owner: once per
@@ -126,7 +126,7 @@ namespace HeavyAirEscort {
     void End(Call@ c, const string &in why)
     {
         if (c is null || !c.active) return;
-        if (c.airTeam >= 0) AiSendMessage(MSG + "|end|" + c.heavyId, c.airTeam);
+        if (c.airTeam >= 0) AiSendMessage(MSG + "|end|" + c.heavyId + "|" + why, c.airTeam);
         GenericHelpers::LogUtil("[T3Escort] end heavy " + c.heavyId + " AIR team " + c.airTeam + ": " + why, 1);
         c.active = false; c.airTeam = -1; c.tried.resize(0);
     }
@@ -332,7 +332,7 @@ namespace HeavyAirEscort {
             Escort@ e = null;
             if (escorts.get(Key(fromTeamId, heavy), @e) && e !is null) e.lastCall = ai.frame;
         }
-        else if (p[1] == "end") Release(heavy, fromTeamId, "heavy safe for " + ReleaseSeconds + " s");
+        else if (p[1] == "end") Release(heavy, fromTeamId, p.length() > 3 ? p[3] : "caller ended");
         return true;
     }
 }
