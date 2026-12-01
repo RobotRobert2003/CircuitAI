@@ -125,6 +125,19 @@ bool CUnitAPI::LastMoveAt(int unitId, int count, float x, float z, float toleran
     return dx * dx + dz * dz <= tolerance * tolerance;
 }
 
+int CUnitAPI::CountMoveOrders(int unitId) const
+{
+    const int count = sAICallback->Unit_getCurrentCommands(skirmishAIId, unitId);
+    int moves = 0;
+    for (int i = 0; i < count; ++i) {
+        const int id = sAICallback->Unit_CurrentCommand_getId(skirmishAIId, unitId, i);
+        if (id != CMD_MOVE && id != CMD_FIGHT && id != CMD_PATROL) continue;
+        if ((sAICallback->Unit_CurrentCommand_getOptions(skirmishAIId, unitId, i) & INTERNAL_ORDER) != 0) continue;
+        ++moves;
+    }
+    return moves;
+}
+
 bool CUnitAPI::HasRouteIntent(int unitId, const std::vector<routecommand::Command>& issued, int frame) const
 {
     const int count = sAICallback->Unit_getCurrentCommands(skirmishAIId, unitId);

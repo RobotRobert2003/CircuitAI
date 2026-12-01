@@ -19,6 +19,7 @@
 #include "CircuitAI.h"
 #include "util/Utils.h"
 #include "util/LagLoad.h"
+#include "unit/RouteLimit.h"
 #include "task/UnitTask.h"
 #include "task/fighter/FighterTask.h"
 #include <cstdlib>
@@ -331,9 +332,19 @@ static AIFloat3 GroundGoal(CCircuitUnit* u, ITaskModule* manager, const AIFloat3
 	return goal;
 }
 
+// Owner 2026-11-30: never queue a 3rd movement order (MAX_MOVE_WAYPOINTS). A
+// non-queued order replaces the list; a SHIFT one is dropped when the unit
+// already holds 2 of its own MOVE/FIGHT/PATROL (engine-internal legs aside).
+static bool MoveQueueFull(CCircuitUnit* u, ITaskModule* manager, short options)
+{
+	if (!(options & UNIT_COMMAND_OPTION_SHIFT_KEY) || manager == nullptr) return false;
+	return manager->GetCircuit()->GetUnitAPI()->CountMoveOrders(u->GetId()) >= int(MAX_MOVE_WAYPOINTS);
+}
+
 void CCircuitUnit::CmdMoveTo(const AIFloat3& pos, short options, int timeout)
 {
 	if (IsMicroBlocked()) return;
+	if (MoveQueueFull(this, manager, options)) return;
 	assert(geom::is_in_map(pos));
     // Optional provenance for command storms outside RouteTask too. IDs only,
     // bounded by AI/unit IDs for this process; no allocation/query in normal
@@ -378,6 +389,7 @@ void CCircuitUnit::CmdJumpTo(const AIFloat3& pos, short options, int timeout)
 void CCircuitUnit::CmdFightTo(const AIFloat3& pos, short options, int timeout)
 {
 	if (IsMicroBlocked()) return;
+	if (MoveQueueFull(this, manager, options)) return;
 	assert(geom::is_in_map(pos));
 	if (!LagAllowMove() || !LagAllowTurret()) return;
 	unit->Fight(GroundGoal(this, manager, pos), options, timeout);
@@ -386,6 +398,7 @@ void CCircuitUnit::CmdFightTo(const AIFloat3& pos, short options, int timeout)
 void CCircuitUnit::CmdPatrolTo(const AIFloat3& pos, short options, int timeout)
 {
 	if (IsMicroBlocked()) return;
+	if (MoveQueueFull(this, manager, options)) return;
 	assert(geom::is_in_map(pos));
 	if (!LagAllowMove() || !LagAllowTurret()) return;
 	unit->PatrolTo(GroundGoal(this, manager, pos), options, timeout);

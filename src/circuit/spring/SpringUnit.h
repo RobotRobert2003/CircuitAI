@@ -27,6 +27,9 @@ public:
     // The live queue's last command is a MOVE within `tolerance` (2D) of (x, z).
     // O(1): two callbacks plus one params copy.
     bool LastMoveAt(int unitId, int count, float x, float z, float tolerance) const;
+    // Owner 2026-11-30 (MAX_MOVE_WAYPOINTS): the queue's MOVE/FIGHT/PATROL orders
+    // that are not engine-internal. O(queue) callbacks.
+    int CountMoveOrders(int unitId) const;
 	bool HasGuardIntent(int unitId, int targetId, int frame) const;
 	// Callback-thread snapshots, without allocating per-unit C++ wrappers.
 	// The buffer retains MAX_UNITS elements; only the returned prefix is valid.
