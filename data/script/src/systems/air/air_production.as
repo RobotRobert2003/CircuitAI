@@ -208,7 +208,7 @@ namespace AirProduction {
         }
         @t = AirBaseResponse::Produce(u);
         if (t !is null) return t;
-        if (!fundedProduction && (!affordable || AirEconomy::recovery)) return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+        if (!fundedProduction && (!affordable || AirEconomy::recovery)) return Hold(advanced, "energy");
         @t = AirNavalSupport::Produce(u);
         if (t !is null) return t;
         if (openingReady) {
@@ -230,7 +230,7 @@ namespace AirProduction {
         // plant's cost banked, then the growth reserve), whatever the income does; the old
         // saving hold switched off whenever the income dipped under its minimum and the
         // plant spent the bank it was meant to fill (played: the first plant at 25 min).
-        if (!AirEconomy::ProductionFunded()) return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+        if (!AirEconomy::ProductionFunded()) return Hold(advanced, "growthReserve");
         // A lost scout gets another route. Utility never consumes a strike slot.
         if (basic && side != "legion" && ai.frame >= aiTerrainMgr.GetLayoutInt("air.scout.next", 0)) {
             @t = Recruit(u, UnitHelpers::GetT1AirScoutForSide(side), 1, "recon.replace", Task::Priority::NORMAL, true);
@@ -313,7 +313,7 @@ namespace AirProduction {
         }
         // A sustainable production share leaves resources for growth. Emergency floor above bypasses this.
         if (!fundedProduction && AirEconomy::bankM < 80.0f && aiEconomyMgr.metal.pull > AirEconomy::metal * 1.2f)
-            return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+            return Hold(advanced, "pull");
         // Keep the old lab available for economic crews and finite land support;
         // sustained advanced fighter production belongs to the advanced bays.
         if (basic && AirEconomy::t2 > 0 && AirEconomy::metal >= Global::RoleSettings::Air::TransitionMinMetal) {
@@ -321,7 +321,7 @@ namespace AirProduction {
         }
         if (advanced && !fundedProduction && AirEconomy::TechGrowth() && !AirEconomy::MassBombers()
             && homeValue + futureValue >= AirEconomy::HomeValueTarget())
-            return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+            return Hold(advanced, "techGrowth");
         // owner 2026-11-30: a full home screen at late income takes bombers, not more
         // fighters (played: 495 fallback fighters, 272 at home against a target of 60).
         if (advanced && !airEmergency && AirEconomy::LateBombers() && homeValue + futureValue
@@ -334,7 +334,7 @@ namespace AirProduction {
         @t = Recruit(u, fighter, Projected(fd) + 1, "air.control", Task::Priority::NORMAL);
         if (fundedProduction && t is null && fd !is null && fd.IsAvailable(ai.frame) && u.circuitDef.CanBuild(fd))
             Invariants::Violation("INV-187", "" + u.id, "funded T2 AIR factory failed to queue its available fallback fighter");
-        return t is null ? aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND)) : t;
+        return t is null ? Hold(advanced, "fallbackFailed") : t;
     }
     // A late-game bomber order opens a batch: the plant's next LateBomberBatch-1 orders
     // are bombers too, unless an air emergency or the held-wave cap intervenes.
@@ -357,6 +357,26 @@ namespace AirProduction {
         IUnitTask@ t = Recruit(plant, bomber, Projected(bd) + 1, "wave.batch", Task::Priority::NORMAL);
         aiTerrainMgr.SetLayoutInt(key, t is null ? 0 : left - 1);
         return t;
+    }
+    // Diagnostics (owner 2026-11-30, replay: T2 air plants idle ~50% after 40 min): why the
+    // advanced plants wait, counted per reason and logged once a minute.
+    dictionary holds;
+    int holdLog = -100000;
+    IUnitTask@ Hold(bool advanced, const string &in reason)
+    {
+        if (advanced) {
+            int64 n = 0; holds.get(reason, n); holds.set(reason, n + 1);
+            if (ai.frame - holdLog >= 60 * SECOND) {
+                holdLog = ai.frame;
+                string line = "[AIR][PlantWait] last 60 s:";
+                array<string>@ keys = holds.getKeys();
+                for (uint i = 0; i < keys.length(); ++i) { int64 c = 0; holds.get(keys[i], c); line += " " + keys[i] + "=" + c; }
+                GenericHelpers::LogUtil(line + " M=" + int(AirEconomy::metal) + " bankM=" + int(AirEconomy::bankM)
+                    + " pull=" + int(aiEconomyMgr.metal.pull) + " funded=" + AirEconomy::ProductionFunded(), 1);
+                holds.deleteAll();
+            }
+        }
+        return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
     }
     void Reset() { home.deleteAll(); AirScreen::Reset(); countLog = -100000; }
     void Leave()
