@@ -690,9 +690,11 @@ namespace AirEcoLayout {
     {
         if (conv is null) return 0;
         const float use = AiMax(1.0f, aiEconomyMgr.GetEnergyUse(conv));
-        int cap = int(Global::RoleSettings::Air::EcoPadConverterEnergyShare * ReactorEnergy() / use);
-        if (AirEconomy::EnergyFloating() && !AirEconomy::MetalFloating()) cap += 2;
-        return cap;
+        // Played (Starwatcher 11-30 v4): at minute 42 the bank sat full (97k of 99k E) with
+        // ~1,000 E/s wasted while the cap held 31 converters; the live AIR had 46. While the
+        // energy floats (and metal does not) only the draw-share rule above limits them.
+        if (AirEconomy::EnergyFloating() && !AirEconomy::MetalFloating()) return 1 << 20;
+        return int(Global::RoleSettings::Air::EcoPadConverterEnergyShare * ReactorEnergy() / use);
     }
     int padNanoLog = -100000;
     // The pad's turrets with its reactors: EcoPadEarlyNanos with the first fusions, then
