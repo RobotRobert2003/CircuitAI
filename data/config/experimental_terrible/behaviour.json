@@ -1553,7 +1553,7 @@
 				"retreat": 0
 			},
 			"armflea": {
-				"role": ["scout", "spam", "anti_spam"],
+				"role": ["scout", "spam"],
 				"attribute": ["rare"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "commander": 10.0, "vs": {"air": 0.0, "surf": 0.0, "water": 0.0, "commander": 10.0}},
 				"ignore": true,
@@ -2254,7 +2254,7 @@
 			// CORTEX T1 VEHICLE - corvp
 	
 			"corfav": {
-				"role": ["scout", "spam", "anti_spam"],
+				"role": ["scout", "spam"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
