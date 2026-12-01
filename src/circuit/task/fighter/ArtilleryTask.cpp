@@ -2762,7 +2762,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			st.lastHp = hp;
 			const float sqClose = SQUARE(holdR + info.syncWaveBand);
 			const float sqEngaged = SQUARE(range + 100.f);
-			int atHold = 0, close = 0, far = 0, engaged = 0;
+			int atHold = 0, nClose = 0, nFar = 0, engaged = 0;
 			int firstHold = std::numeric_limits<int>::max();
 			bool hit = false;
 			auto tally = [&](float sqD, bool going, bool wait, int goF, bool at, int holdS, int hitF) {
@@ -2776,9 +2776,9 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 					if (holdS >= 0) firstHold = std::min(firstHold, holdS);
 					hit = hit || (hitF >= goF);
 				} else if (sqD <= sqClose) {
-					++close;  // walking in (or recruited, not yet going): this wave waits for it
+					++nClose;  // walking in (or recruited, not yet going): this wave waits for it
 				} else {
-					++far;    // next wave
+					++nFar;    // next wave
 				}
 			};
 			tally(sqThreat, true, true, st.goFrame, nearHold, st.holdSince, st.hitFrame);
@@ -2815,7 +2815,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 				st.goFrame = allyReleaseFrame + 1;
 				allyReleaseFrame = -1;
 			}
-			const int total = atHold + close + far;
+			const int total = atHold + nClose + nFar;
 			const int need = std::max(3, std::min(info.syncWaveMin, total));
 			const bool waited = nearHold && (firstHold != std::numeric_limits<int>::max())
 					&& (frame - firstHold >= info.syncWaveWaitFrames);
@@ -2823,7 +2823,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			if (nearHold) {
 				if (allyReleaseFrame >= 0) why = " (an ally released)";
 				else if ((info.syncJoinEngaged > 0) && (engaged >= info.syncJoinEngaged)) why = " (joins the fight under way)";
-				else if ((atHold >= need) && (close == 0)) why = "";
+				else if ((atHold >= need) && (nClose == 0)) why = "";
 				else if ((atHold >= 3) && hit) why = " (one was hit)";
 				else if ((atHold >= 3) && waited) why = " (wave wait)";
 			}
@@ -2862,7 +2862,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			}
 			// Release: every launcher of this wave at the ring fires in this frame.
 			circuit->LOG("SNIPE: %s %i synced volley on %s %i: %i at the ring, %i walking in, %i farther, %i fighting%s",
-					cdef->GetDef()->GetName(), unit->GetId(), SnipeName(threat), st.threat, atHold, close, far, engaged, why);
+					cdef->GetDef()->GetName(), unit->GetId(), SnipeName(threat), st.threat, atHold, nClose, nFar, engaged, why);
 			const int goGroup = st.goFrame;
 			circuit->GetAllyTeam()->GetAllySnipeReleases()[st.threat] = {frame, goGroup};
 			// Ids first: GetArtySnipeState may prune the map being iterated.
