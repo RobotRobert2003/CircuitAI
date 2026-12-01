@@ -212,15 +212,15 @@ namespace BattleSquads {
     }
     // The rest of a lane from the squad's place, one point per LaneSampleStep elmos. O(points).
     array<AIFloat3> AheadOn(array<AIFloat3>@ path, const AIFloat3 &in pos) {
-        array<AIFloat3> out;
+        array<AIFloat3> pts;
         float off;
         const float at = CoverageLanes::Progress(path, pos, off);
         const float len = CoverageLanes::Length(path);
         const float step = AiMax(100.0f, Global::BattleSquads::LaneSampleStep);
         int index;
-        for (float d = at; d <= len; d += step) out.insertLast(CoverageLanes::PointAt(path, d, index));
-        out.insertLast(path[path.length() - 1]);
-        return out;
+        for (float d = at; d <= len; d += step) pts.insertLast(CoverageLanes::PointAt(path, d, index));
+        pts.insertLast(path[path.length() - 1]);
+        return pts;
     }
     float RatioOn(int squad, array<AIFloat3>@ path, const AIFloat3 &in pos, float own, float &out enemy, float &out friends) {
         const array<AIFloat3> ahead = AheadOn(path, pos);
