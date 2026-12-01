@@ -571,7 +571,7 @@ public:
 		// ring outside its reach. A wave fires with syncWaveMin (at most the group, at least 3) at
 		// the ring and none else within syncWaveBand of it, or 3+ after syncWaveWaitFrames / a hit;
 		// a launcher at the ring joins a fight with syncJoinEngaged released launchers in range.
-		int syncWaveMin = 4;
+		int syncWaveMin = 6;
 		float syncWaveBand = 500.f;
 		int syncWaveWaitFrames = 20 * 30;
 		int syncJoinEngaged = 2;

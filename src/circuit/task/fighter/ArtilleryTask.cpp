@@ -2745,9 +2745,17 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			// under way (sync_join_engaged released launchers within range of it).
 			// Fewer than 3 on the threat for sync_wave_wait_seconds: given up.
 			// O(own snipe states + allied launchers) per waiting unit per call.
-			const float threatRange = rangeOf(threat, range);
-			const float holdR = std::max(range + info.syncHoldBand, threatRange + info.threatMargin);
+			// Height-aware reaches (SD-129: the Pulsar on higher ground killed launchers at
+			// 1,310-1,390 and they only fired from ~1,050): the threat's reach down to this
+			// unit and this unit's reach up to it, never below the flat ranges' ring.
 			const AIFloat3& tpos = threat->GetPos();
+			CBattleAnalysis* battle = circuit->GetBattle();
+			const float flatThreat = rangeOf(threat, range);
+			const float hillThreat = (battle != nullptr) ? battle->EffectiveRange(threat->GetCircuitDef(), tpos, pos) : 0.f;
+			const float threatRange = std::max(flatThreat, hillThreat);
+			const float ownReach = (battle != nullptr) ? battle->EffectiveRange(cdef, pos, tpos) : 0.f;
+			const float holdR = std::max((ownReach > 0.f) ? std::max(range, ownReach) + info.syncHoldBand : range + info.syncHoldBand,
+					threatRange + info.threatMargin);
 			const float sqThreat = pos.SqDistance2D(tpos);
 			const bool nearHold = sqThreat <= SQUARE(holdR + 50.f);
 			const bool inside = sqThreat < SQUARE(threatRange + 50.f);

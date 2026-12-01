@@ -460,7 +460,7 @@
 			// at least 3) are at the ring and none else is within sync_wave_band of it, or 3+ after sync_wave_wait_seconds
 			// or a hit; only launchers at the ring fire, the rest form the next wave. A launcher at the ring joins a fight
 			// with sync_join_engaged released launchers in range (0 off). Fewer than 3 on it for the wait: given up.
-			"sync_wave_min": 4,
+			"sync_wave_min": 6,          // SD-129: uphill the wave walks ~450 inside a Pulsar's reach before it can fire (2 Pulsars: ~1 loss / 5 s)
 			"sync_wave_band": 500,
 			"sync_wave_wait_seconds": 20,
 			"sync_join_engaged": 2,
