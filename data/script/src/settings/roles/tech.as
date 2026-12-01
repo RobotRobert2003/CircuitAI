@@ -24,7 +24,11 @@ namespace Tech {
             int GrowthSeatMexUpgrades = 4;
             bool EcoSeatsExclusive = true;
             int EcoSeatFloatStallSeconds = 30;           // energy floating with no converter placeable this long: the AFUS seat builds the AFUS anyway
-            int EcoSeatVacantSeconds = 20;               // a seat open this long with no free T2 constructor: the T2 bot lab makes one
+            int EcoSeatVacantSeconds = 20;
+            // Owner 2026-12-01 (live, AI 8 armack 31456): TECH's mex upgraders leave TECH's own T1 mexes that
+            // stand on a spot the mex-territory resolver gives to another ally (the rush chain's mex step placed
+            // them there); the ally's ground is the ally's to upgrade.
+            bool MexUpgradeSkipAllySpots = true;               // a seat open this long with no free T2 constructor: the T2 bot lab makes one
             // D-489 (owner, 2026-11-07): surplus seats. While metal floats, one T1
             // constructor at base only builds construction turrets on free economy
             // slots; while energy floats, one T2 constructor at base only builds

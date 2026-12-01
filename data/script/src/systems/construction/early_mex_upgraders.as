@@ -173,6 +173,7 @@ namespace EarlyMexUpgraders {
         for (uint i = 0; i < Economy::MexTracker::myMexes.length(); ++i) {
             Economy::MexTracker::MexInfo@ m = Economy::MexTracker::myMexes[i];
             if (m is null || m.isUpgraded || m.isUpgradeInProgress || BackedOff(m.pos)) continue;
+            if (OwnedEconomy::OnAllySpot(m.pos)) continue;   // owner 2026-12-01: an ally's spot is the ally's
             const float d = MapHelpers::SqDist(from, m.pos);
             if (d >= bestSq) continue;
             if (!aiTerrainMgr.CanUpgradeTerrain(moho, m.pos)
