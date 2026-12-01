@@ -425,6 +425,7 @@ void CFactoryManager::ReadConfig()
 	enemyReclaimEnabled = root["economy"].get("turret_enemy_reclaim", true).asBool();
 	// D-472: seconds between replacement asks while every factory is gone (0: off).
 	factoryRecoverySeconds = std::clamp(root["economy"].get("factory_recovery_seconds", 0.f).asFloat(), 0.f, 600.f);
+	yardClearSeconds = std::clamp(root["economy"].get("factory_yard_clear_seconds", 3.f).asFloat(), 0.f, 60.f);
 	const std::string& cfgName = circuit->GetSetupManager()->GetConfigName();
 
 	CMaskHandler& sideMasker = circuit->GetGameAttribute()->GetSideMasker();
@@ -1156,6 +1157,11 @@ void CFactoryManager::InitFactory()
 			const int recovery = std::max(1, int(factoryRecoverySeconds * FRAMES_PER_SEC));
 			scheduler->RunJobEvery(CScheduler::GameJob(&CFactoryManager::RecoverFactory, this),
 					recovery, circuit->GetSkirmishAIId() % recovery);
+		}
+		if (yardClearSeconds > 0.f) {  // owner 2026-12-01: nothing parks on a factory's yard
+			const int yard = std::max(FRAMES_PER_SEC, int(yardClearSeconds * FRAMES_PER_SEC));
+			scheduler->RunJobEvery(CScheduler::GameJob(&CFactoryManager::ClearYards, this),
+					yard, (circuit->GetSkirmishAIId() * 7 + 5) % yard);
 		}
 		scheduler->RunJobEvery(CScheduler::GameJob(&CFactoryManager::Watchdog, this),
 								FRAMES_PER_SEC * 60,
@@ -2385,6 +2391,132 @@ void CFactoryManager::Watchdog()
 
 	for (auto& kv : assists) {
 		checkIdler(kv.first);
+	}
+}
+
+// Owner 2026-12-01 (T2 constructor 8349 stood ~2 min on its T2 vehicle plant's
+// yard after it rolled out: the script gave it no job, so it stayed idle where
+// the plant had put it, and the plant's next unit had no room). Any of our
+// ground units on a finished factory's yard - the footprint, plus the lane in
+// front of the door - that has not moved since the previous check is walked
+// off to the side of the door. Units under player control, still being built
+// or flying are left alone. A unit is moved at most once per 10 s; one that is
+// back on the yard after 5 moves is left (its own task keeps parking it there)
+// and logged. Cost: one friendly-unit query per factory per check.
+void CFactoryManager::ClearYards()
+{
+	ZoneScopedN(__PRETTY_FUNCTION__);
+
+	const int frame = circuit->GetLastFrame();
+	const int period = std::max(FRAMES_PER_SEC, int(yardClearSeconds * FRAMES_PER_SEC));
+	std::unordered_map<int, SYardSeen> seen;
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+
+	for (const SFactory& fac : factories) {
+		CCircuitUnit* factory = fac.unit;
+		if ((factory == nullptr) || factory->IsDead() || (circuit->GetTeamUnit(factory->GetId()) != factory)) continue;
+		if (factory->GetUnit()->IsBeingBuilt()) continue;
+		const CCircuitDef* fdef = factory->GetCircuitDef();
+		const AIFloat3& fp = factory->GetPos(frame);
+		const int facing = factory->GetUnit()->GetBuildingFacing();
+		float hx = fdef->GetDef()->GetXSize() * SQUARE_SIZE * 0.5f;
+		float hz = fdef->GetDef()->GetZSize() * SQUARE_SIZE * 0.5f;
+		if ((facing == UNIT_FACING_EAST) || (facing == UNIT_FACING_WEST)) std::swap(hx, hz);
+		// door direction (south +z, east +x, north -z, west -x)
+		float dx = 0.f, dz = 1.f;
+		switch (facing) {
+			case UNIT_FACING_EAST:  dx = 1.f;  dz = 0.f;  break;
+			case UNIT_FACING_NORTH: dx = 0.f;  dz = -1.f; break;
+			case UNIT_FACING_WEST:  dx = -1.f; dz = 0.f;  break;
+			default: break;
+		}
+		const float lane = SQUARE_SIZE * 6;  // exit lane in front of the door
+		float x1 = fp.x - hx, x2 = fp.x + hx, z1 = fp.z - hz, z2 = fp.z + hz;
+		if (dx > 0.f) x2 += lane; else if (dx < 0.f) x1 -= lane;
+		if (dz > 0.f) z2 += lane; else if (dz < 0.f) z1 -= lane;
+		const float radius = std::sqrt(SQUARE(hx + lane) + SQUARE(hz + lane));
+
+		// copied: the callback reuses its buffer and FindDropSpot may query again
+		const std::vector<int> ids = circuit->GetCallback()->GetFriendlyUnitIdsIn(fp, radius, false);
+		for (int id : ids) {
+			CCircuitUnit* u = circuit->GetTeamUnit(id);
+			if ((u == nullptr) || (u == factory) || u->IsDead()) continue;
+			CCircuitDef* cdef = u->GetCircuitDef();
+			if (!cdef->IsMobile() || cdef->IsAbleToFly()) continue;
+			if (u->GetUnit()->IsBeingBuilt()) continue;  // the factory's current build
+			IUnitTask* task = u->GetLiveTask();
+			if ((task != nullptr) && (task->GetType() == IUnitTask::Type::PLAYER)) continue;
+			const AIFloat3& p = u->GetPos(frame);
+			if ((p.x < x1) || (p.x > x2) || (p.z < z1) || (p.z > z2)) continue;
+
+			SYardSeen cur{factory->GetId(), frame, p, -1, 0};
+			auto it = yardSeen.find(id);
+			if (it != yardSeen.end()) {
+				cur.kickFrame = it->second.kickFrame;
+				cur.kicks = it->second.kicks;
+				if (it->second.factoryId == factory->GetId()) cur.frame = it->second.frame;
+			}
+			const bool still = (it != yardSeen.end()) && (it->second.factoryId == factory->GetId())
+					&& (it->second.pos.SqDistance2D(p) < SQUARE(SQUARE_SIZE * 3));
+			if (!still) cur.frame = frame;
+			if (still && (frame - cur.frame >= period) && (cur.kicks < 5)
+				&& ((cur.kickFrame < 0) || (frame - cur.kickFrame >= FRAMES_PER_SEC * 10)))
+			{
+				// to the side of the door nearer the unit, clear of the exit lane
+				const float sx = -dz, sz = dx;  // sideways
+				const float side = ((p.x - fp.x) * sx + (p.z - fp.z) * sz) >= 0.f ? 1.f : -1.f;
+				const float halfLen = (dx != 0.f) ? hx : hz;
+				const float halfWid = (dx != 0.f) ? hz : hx;
+				const float r = cdef->GetRadius();
+				AIFloat3 want(fp.x + dx * (halfLen + SQUARE_SIZE * 4 + r) + sx * side * (halfWid + SQUARE_SIZE * 4 + r), p.y,
+							  fp.z + dz * (halfLen + SQUARE_SIZE * 4 + r) + sz * side * (halfWid + SQUARE_SIZE * 4 + r));
+				AIFloat3 out = terrainMgr->FindDropSpot(u, want, SQUARE_SIZE * 24, {}, 0.f);
+				if (!geom::is_valid(out)) {
+					want = AIFloat3(fp.x + sx * side * (halfWid + SQUARE_SIZE * 6 + r), p.y,
+									fp.z + sz * side * (halfWid + SQUARE_SIZE * 6 + r));
+					out = terrainMgr->FindDropSpot(u, want, SQUARE_SIZE * 24, {}, 0.f);
+				}
+				if (geom::is_valid(out) && terrainMgr->CanMoveToPos(u->GetArea(), out)) {
+					TRY_UNIT(circuit, u,
+						u->CmdMoveTo(out, 0, frame + FRAMES_PER_SEC * 10);
+					)
+					cur.kickFrame = frame;
+					++cur.kicks;
+					++yardKicks;
+					const char* tname = (task == nullptr) ? "none"
+							: (task->GetType() == IUnitTask::Type::IDLE) ? "idle"
+							: (task->GetType() == IUnitTask::Type::WAIT) ? "wait"
+							: (task->GetType() == IUnitTask::Type::RETREAT) ? "retreat"
+							: (task->GetType() == IUnitTask::Type::BUILDER) ? "builder"
+							: (task->GetType() == IUnitTask::Type::FIGHTER) ? "fighter" : "other";
+					circuit->LOG("YARD: %s %i stood %i s on %s %i's yard (task %s); moved to (%.0f, %.0f), move %i",
+							cdef->GetDef()->GetName(), id, (frame - cur.frame) / FRAMES_PER_SEC,
+							fdef->GetDef()->GetName(), factory->GetId(), tname, out.x, out.z, cur.kicks);
+					if (cur.kicks >= 5) {
+						circuit->LOG("YARD: %s %i keeps going back onto %s %i's yard; left there", cdef->GetDef()->GetName(), id,
+								fdef->GetDef()->GetName(), factory->GetId());
+					}
+					cur.frame = frame;
+				}
+			}
+			seen[id] = cur;
+		}
+	}
+	// a unit off every yard is forgotten, except its move count for a minute
+	for (auto& kv : yardSeen) {
+		if ((seen.find(kv.first) == seen.end()) && (kv.second.kickFrame >= 0)
+			&& (frame - kv.second.kickFrame < FRAMES_PER_SEC * 60))
+		{
+			SYardSeen keep = kv.second;
+			keep.factoryId = -1;
+			seen[kv.first] = keep;
+		}
+	}
+	yardSeen.swap(seen);
+	if ((yardKicks > 0) && (frame - yardLogFrame >= FRAMES_PER_SEC * 300)) {
+		circuit->LOG("YARD: %i unit(s) walked off factory yards in the last 5 min", yardKicks);
+		yardKicks = 0;
+		yardLogFrame = frame;
 	}
 }
 
