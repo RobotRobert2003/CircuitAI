@@ -84,7 +84,7 @@ namespace AirScoutSweep {
     // mostly dead base after arriving): a plain sweep plane, on reaching its lane goal, tours
     // every enemy spawn spot (map file, enemy box: Lanes::EnemyStarts) nearest first, then
     // flies home. tours: planes still due their tour. <= 8 spots, once per arrival.
-    dictionary tours;
+    dictionary tours, touring;  // touring: on the tour now (its end is logged with the reason)
     array<AIFloat3>@ Tour(const AIFloat3 &in from) {
         array<AIFloat3> left = Lanes::EnemyStarts();
         array<AIFloat3> route;
@@ -233,6 +233,9 @@ namespace AirScoutSweep {
     void EmergencyStarted() {
         if (!Enabled() || !AirEconomy::Active() || !Global::RoleSettings::Air::ScoutSweepEmergencyDraft) return;
         if (dispatching || (!forming && !requested)) return;   // nothing due, or the package is already flying out
+        // owner 2026-11-30: the 5:00 mini wave keeps its own route (opposite edge, 45-degree home);
+        // headless Kings Assault 12-02 drafted it to single enemy spawns at the first base contact
+        if ((forming && wantMini) || (!forming && pendMini)) return;
         if (emergencyDraftFrame >= 0 && ai.frame - emergencyDraftFrame < Global::RoleSettings::Air::ScoutSweepEmergencyRearmSeconds * SECOND) return;
         // the due package's counts and target: the forming one's, else the pending request's
         const int dueT1 = forming ? Wanted(0) : (pendT1 >= 0 ? pendT1 : Global::RoleSettings::Air::ScoutSweepT1Count);
@@ -577,9 +580,17 @@ namespace AirScoutSweep {
                         endpoints.set(away[i], tour[tour.length()-1]);
                         expires.set(away[i], ai.frame+Global::RoleSettings::Air::ScoutSweepTimeoutSeconds*SECOND);
                         GenericHelpers::LogUtil("[AIR][ScoutSweep] spawn tour unit="+u.id+" spawns="+(tour.length()-1)+" then home",1);
+                        touring.set(away[i], ai.frame);
                         continue;
                     }
                 }
+            }
+            int64 toured = -1;  // int64: dictionary::get into an int can read garbage
+            if (touring.get(away[i], toured)) {
+                const string why = u is null ? "lost" : (u.task !is task || task is null || task.IsDead()) ? "taken"
+                    : MapHelpers::SqDist(u.GetPos(ai.frame),end)<=256.0f*256.0f ? "home" : "timeout";
+                GenericHelpers::LogUtil("[AIR][ScoutSweep] spawn tour ended unit="+away[i]+" "+why+" after "+(ai.frame-int(toured))/SECOND+" s",1);
+                touring.delete(away[i]);
             }
             if (u !is null && u.task is task) { u.SetIdleMode(1); u.SetFireState(u.circuitDef.GetFireState()); }
             flying.delete(away[i]); endpoints.delete(away[i]); expires.delete(away[i]); turning.delete(away[i]); tours.delete(away[i]);
@@ -702,6 +713,6 @@ namespace AirScoutSweep {
         draftT1=-1; draftRadar=0; formedAt=-1; probeSince=-1; probe80=-1; probeBestId=-1; probeBest=-1000.0f; probeCall=-1; probeCallBest=-1000.0f; nukedAt=AIFloat3(-1,0,-1); nukedSpread=0.0f; owedNuke=false; heldUntil=-1; released=false; pendFull=false; untilFull=false;
         emergencyDraftFrame=-1; owedEmergency=false; miniDone=false; pendMini=false; wantMini=false;
         @assembly=null; forming=false; dispatching=false; requested=false; firstPlantFrame=-1; nextPeriodic=-1; checked=-SECOND; planAfter=0;
-        excluded.deleteAll(); members.deleteAll(); arrived.deleteAll(); flying.deleteAll(); endpoints.deleteAll(); expires.deleteAll(); caps.deleteAll(); starts.resize(0); goals.resize(0); edges.resize(0); turning.deleteAll(); tours.deleteAll();
+        excluded.deleteAll(); members.deleteAll(); arrived.deleteAll(); flying.deleteAll(); endpoints.deleteAll(); expires.deleteAll(); caps.deleteAll(); starts.resize(0); goals.resize(0); edges.resize(0); turning.deleteAll(); tours.deleteAll(); touring.deleteAll();
     }
 }
