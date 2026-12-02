@@ -391,7 +391,7 @@ namespace TechChain
             // blocked the converters, energy floated 600 s and the chain held the
             // advanced fusion for the converters: none by 28 min): an upgrade is not
             // a dear order worth waiting on while the metal floats
-            if (s.key == "moho" && TechBuild::MetalFullLong()) continue;
+            if (s.key == "moho" && FusionBeforeMohos()) continue;
             CCircuitDef@ d = ai.GetCircuitDef(s.defName);
             if (d is null || d.costM < Global::RoleSettings::Tech::ChainParallelCostM) continue;
             if (Standing(s, d) >= s.target) continue;
@@ -713,9 +713,39 @@ namespace TechChain
     // gantry or a silo from IsAvailable.
     // D-100: the moho step is not met and a mex within ChainMexFarRadius is
     // still T1 with no upgrade under way: the fusion waits for the upgrades
+    // Owner 2026-12-02 (Scylla and Charybdis, TECH team 8): six upgrades one at a time held the
+    // fusion from 5:27 to 9:48 with the energy bank at 39-524 of 7,900 while the metal bank rose
+    // 2,000 -> 3,000 (never 90 % full, so the MetalFullLong escape never fired). The upgrades also
+    // yield when the energy bank is under ChainFusionFirstEnergyPercent and the metal bank is rising
+    // over the full PowerAheadSeconds window (ReactorMetalSurplus). O(1): reads the existing samples.
+    bool FusionBeforeMohos()
+    {
+        if (TechBuild::MetalFullLong()) return true;
+        const float stor = aiEconomyMgr.energy.storage;
+        return stor > 0.0f && aiEconomyMgr.energy.current < stor * Global::RoleSettings::Tech::ChainFusionFirstEnergyPercent
+            && TechBuild::ReactorMetalSurplus();
+    }
+    // Owner 2026-12-02: the chain's first fusion comes before any advanced fusion. True while the
+    // chain is running (not the nuke rush, whose fusion has its own supported site) and its fusion
+    // step is neither skipped nor standing. A frame of it counts as owed (it is assisted).
+    bool FusionOwed()
+    {
+        if (!Active() || NukeRush()) return false;
+        for (uint i = 0; i < steps.length(); ++i) {
+            Step@ s = steps[i];
+            if (s.key != "fusion" || (i < skipped.length() && skipped[i])) continue;
+            CCircuitDef@ d = ai.GetCircuitDef(s.defName);
+            if (d is null) return false;
+            CCircuitDef@ afus = ai.GetCircuitDef(DefFor("afus"));
+            if (afus !is null && afus.count - aiBuilderMgr.GetUnfinishedCount(afus) > 0) return false;
+            return Standing(s, d) < s.target;
+        }
+        return false;
+    }
+
     bool MohosPending()
     {
-        if (!Active() || TechBuild::MetalFullLong() || Global::RoleSettings::Tech::ChainMohoRadius <= 0.0f) return false;   // metal floating: the upgrades are not what it waits on
+        if (!Active() || FusionBeforeMohos() || Global::RoleSettings::Tech::ChainMohoRadius <= 0.0f) return false;   // metal floating (or energy empty with metal rising): the upgrades are not what it waits on
         // played (Thermal Shock 2026-11-01): a mex no constructor could upgrade
         // kept the fusion and advanced fusion out of the eco planner for good
         if (ai.frame < mohoBlockedUntil) return false;
@@ -1340,8 +1370,9 @@ namespace TechChain
             // not what the metal waits on (played: 9 upgrades one at a time, the
             // fusion 3 min later, 12,747 metal banked): an upgrade in flight keeps its
             // builder and the next builder goes on to the next step
-            if (s.key == "moho" && (unfinished > 0 || queued > 0 || pending) && TechBuild::MetalFullLong()) {
-                Trace("metal floats: an upgrade is in flight, on to the next step", int(i), s, have, u);
+            if (s.key == "moho" && (unfinished > 0 || queued > 0 || pending) && FusionBeforeMohos()) {
+                Trace(TechBuild::MetalFullLong() ? "metal floats: an upgrade is in flight, on to the next step"
+                    : "energy empty, metal rising: an upgrade is in flight, on to the fusion", int(i), s, have, u);
                 continue;
             }
             if (unfinished > 0) {
