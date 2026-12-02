@@ -208,6 +208,10 @@ namespace AirRules {
             @t = AirBuild::Utility(u, UnitHelpers::GetEnergyStorageNameForSide(side), Task::BuildType::STORE, 1);
             if (t !is null) return AirBuild::Record(t, "storage.buffer", u);
         }
+        // Owner 2026-12-02: while the first fusion rises, the builders that would grow T1
+        // energy (advanced solars) help the fusion instead.
+        @t = AirBuild::AssistFirstFusion(u);
+        if (t !is null) return AirBuild::Record(t, "fusion.first.assist", u);
         // Production demand is a floor, plus energy for the next stage of T1 growth.
         const float targetE = AiMax(160.0f, AiMax(AirEconomy::metal * 45.0f, AirEconomy::demandE * 1.3f));
         if (!AirEconomy::TechGrowth() && (AirEconomy::energy < targetE || AirEconomy::recovery)) {

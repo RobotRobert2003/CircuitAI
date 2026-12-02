@@ -172,7 +172,13 @@ namespace AirGrowth {
         if (key.length() == 0 && s.builderIsT2 && !AirEconomy::GrowthComplete() && !s.energyBuilding)
             key = EcoPlanner::PickEnergy(s, why, "growth objective");   // ordinary fusions under the D-366 gate
         IUnitTask@ task = null;
-        if (key == "nano") @task = AirBuild::Nano(u);
+        // Owner 2026-12-02: an advanced solar asked while the first fusion rises helps the fusion instead.
+        if (key == "advsolar" && Global::RoleSettings::Air::FirstFusionHoldsAdvSolar && AirBuild::FirstFusionUnderway()) {
+            @task = AirBuild::AssistFirstFusion(u);
+            key = task is null ? "" : "assist.firstfusion";
+        }
+        if (task !is null) {}
+        else if (key == "nano") @task = AirBuild::Nano(u);
         else if (key == "assistnano") @task = AirBuild::Assist(u, false, ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(side)));
         else if (key == "assistenergy") @task = AssistReactor(u);
         else if (key.length() > 0) {

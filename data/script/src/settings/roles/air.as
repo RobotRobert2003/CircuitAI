@@ -96,6 +96,9 @@ int EcoPadSiteMinConverters = 8;
 // Owner 2026-12-02: the first pad fusion comes as soon as a T2 constructor exists, ahead of
 // the mex upgrades, without waiting for every mex to be upgraded or the 20-minute target.
 bool EcoPadFirstFusionEarly = true;
+// Owner 2026-12-02: no advanced solars while the first fusion is under construction; those
+// builders assist the fusion instead (rule fusion.first.assist).
+bool FirstFusionHoldsAdvSolar = true;
 float EcoPadFirstFusionFundSeconds = 150.0f;
 float EcoPadFirstFusionIncomeShare = 0.7f;
 // Owner 2026-11-24: two ordinary fusions stand before the first advanced fusion
