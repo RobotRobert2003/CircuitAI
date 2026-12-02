@@ -124,6 +124,104 @@ bool CMilitaryManager::IsCarrierDef(CCircuitDef* cdef, float* reach)
 	return it->second > 0.f;
 }
 
+void CMilitaryManager::DroneAACarriers(std::vector<SDroneAACarrier>& out)
+{
+	out.clear();
+	for (const auto& kv : circuit->GetEnemyManager()->GetEnemyUnits()) {
+		const CEnemyUnit* e = kv.second;
+		if (e == nullptr) continue;
+		CCircuitDef* edef = e->GetCircuitDef();
+		float reach = 0.f;
+		if ((edef == nullptr) || !IsCarrierDef(edef, &reach)) continue;  // static Hive or mobile Mantis (owner 2026-11-08)
+		const auto& g = e->GetData();
+		if (g.losStatus & (SEnemyData::DEAD | SEnemyData::DYING | SEnemyData::NEUTRAL | SEnemyData::HIDDEN)) continue;
+		out.push_back({e->GetPos(), reach + droneAA.carrierMargin});
+	}
+}
+
+int CMilitaryManager::DroneAACovered(const AIFloat3& at, float cover, int tier)
+{
+	// Static AA (ours or allied, built or under construction; for T1.5 only
+	// air range >= heavy_min_range) covering `at`, plus our unstarted drone AA
+	// tasks of the tier.
+	COOAICallback* clb = circuit->GetCallback();
+	int covered = 0;
+	const std::vector<int> friendlies = clb->GetFriendlyUnitIdsIn(at, cover, false);  // copy: the callback reuses its buffer
+	for (int id : friendlies) {
+		CCircuitDef* fdef = circuit->GetCircuitDefSafe(clb->Unit_GetDefId(id));
+		if ((fdef == nullptr) || fdef->IsMobile() || !fdef->HasSurfToAir()) continue;
+		if ((tier == 1) && (fdef->GetMaxRange(CCircuitDef::RangeType::AIR) < droneAA.heavyMinRange)) {
+			// A listed T1.5 counts whatever its parsed air range (Lupara's AA is a VTOL-only cannon).
+			const std::string fname = fdef->GetDef()->GetName();
+			auto listed = [&fname](const std::vector<std::string>& v) { return std::find(v.begin(), v.end(), fname) != v.end(); };
+			if (!listed(droneAA.longUnits) && !listed(droneAA.hardUnits)) continue;
+		}
+		++covered;
+	}
+	// Entries leave droneAATasks in CBuilderManager::DequeueTask, before the task is freed.
+	// Owner 2026-11-08 (White Fire AI 13): a just-started frame counts too, so
+	// a second tower is not ordered beside it; counted once, by its task.
+	for (const auto& kv : droneAATasks) {
+		if (kv.second != tier) continue;
+		const IBuilderTask* t = static_cast<const IBuilderTask*>(kv.first);
+		if (t->IsDead() || (t->GetPosition().SqDistance2D(at) > SQUARE(cover + 200.f))) continue;
+		const CCircuitUnit* frameUnit = t->GetTarget();
+		if ((frameUnit == nullptr)
+			|| (std::find(friendlies.begin(), friendlies.end(), frameUnit->GetId()) == friendlies.end())) ++covered;
+	}
+	return covered;
+}
+
+void CMilitaryManager::DroneAAPickSites(CCircuitDef* aaDef, const AIFloat3& at, float cover, int tier, int need,
+	const std::vector<SDroneAACarrier>& carriers, std::vector<SDroneAASite>& chosen)
+{
+	chosen.clear();
+	if ((aaDef == nullptr) || (need <= 0)) return;
+	CBuilderManager* builderMgr = circuit->GetBuilderManager();
+	CEconomyManager* economyMgr = circuit->GetEconomyManager();
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	auto skipCarrier = [this](CCircuitDef* d) { return IsCarrierDef(d, nullptr); };
+	auto carrierClear = [&carriers](const AIFloat3& p) {
+		float best = std::numeric_limits<float>::infinity();
+		for (const SDroneAACarrier& c : carriers) best = std::min(best, std::sqrt(c.pos.SqDistance2D(p)) - c.reach);
+		return best;
+	};
+	// Candidate sites: 4 rings x 16 bearings inside AA cover of `at`.
+	std::vector<SDroneAASite> sites;
+	sites.reserve(64);
+	const float rings[4] = {0.25f, 0.45f, 0.65f, 0.85f};
+	for (int ri = 0; ri < 4; ++ri) {
+		const float r = std::max(96.f, cover * rings[ri]);
+		for (int i = 0; i < 16; ++i) {
+			const float a = (i + ((ri % 2) ? 0.5f : 0.f)) * 0.39269908f;
+			AIFloat3 p(at.x + std::cos(a) * r, at.y, at.z + std::sin(a) * r);
+			CTerrainManager::CorrectPosition(p);
+			if (p.SqDistance2D(at) > SQUARE(cover)) continue;
+			const float gunClear = economyMgr->EnemyPorcClearance(p, skipCarrier);
+			if (gunClear < 0.f) continue;  // never inside enemy gun porc reach
+			if ((tier == 1) && DroneAAInZone(p)) continue;  // owner 2026-11-08: not in front of a dead T1.5
+			if (!builderMgr->IsBuildPositionAllowed(aaDef, p) || !terrainMgr->CanBeBuiltAtSafe(aaDef, p)) continue;
+			const bool inCarrier = carrierClear(p) < 0.f;
+			sites.push_back({p, std::sqrt(p.SqDistance2D(at)), inCarrier, gunClear});
+		}
+	}
+	// Outside the carrier's reach first, then closest to `at`.
+	std::sort(sites.begin(), sites.end(), [](const SDroneAASite& a, const SDroneAASite& b) {
+		if (a.inCarrier != b.inCarrier) return !a.inCarrier;
+		return a.score < b.score;
+	});
+	for (const SDroneAASite& st : sites) {
+		if ((int)chosen.size() >= need) break;
+		bool spaced = true;
+		for (const SDroneAASite& c : chosen) spaced = spaced && (c.pos.SqDistance2D(st.pos) >= SQUARE(192.f));
+		// Away from our other open drone AA sites too (light and T1.5 apart).
+		for (const auto& kv : droneAATasks) {
+			spaced = spaced && (static_cast<const IBuilderTask*>(kv.first)->GetPosition().SqDistance2D(st.pos) >= SQUARE(128.f));
+		}
+		if (spaced) chosen.push_back(st);
+	}
+}
+
 void CMilitaryManager::DroneAAStrike(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
 	if (!droneAA.enabled || (attacker == nullptr) || (unit == nullptr)) return;
@@ -192,26 +290,8 @@ void CMilitaryManager::DroneAAStrike(CCircuitUnit* unit, CEnemyInfo* attacker)
 	std::vector<bool> taken(nearby.size(), false);
 
 	// Carriers in sight or remembered (ghosts): their drone reach is a soft limit.
-	struct SCarrier { AIFloat3 pos; float reach; };
-	std::vector<SCarrier> carriers;
-	for (const auto& kv : circuit->GetEnemyManager()->GetEnemyUnits()) {
-		const CEnemyUnit* e = kv.second;
-		if (e == nullptr) continue;
-		CCircuitDef* edef = e->GetCircuitDef();
-		float reach = 0.f;
-		if ((edef == nullptr) || !IsCarrierDef(edef, &reach)) continue;  // static Hive or mobile Mantis (owner 2026-11-08)
-		const auto& g = e->GetData();
-		if (g.losStatus & (SEnemyData::DEAD | SEnemyData::DYING | SEnemyData::NEUTRAL | SEnemyData::HIDDEN)) continue;
-		carriers.push_back({e->GetPos(), reach + droneAA.carrierMargin});
-	}
-	auto carrierClear = [&](const AIFloat3& p) {
-		float best = std::numeric_limits<float>::infinity();
-		for (const SCarrier& c : carriers) best = std::min(best, std::sqrt(c.pos.SqDistance2D(p)) - c.reach);
-		return best;
-	};
-	auto skipCarrier = [this](CCircuitDef* d) { return IsCarrierDef(d, nullptr); };
-	COOAICallback* clb = circuit->GetCallback();
-
+	std::vector<SDroneAACarrier> carriers;
+	DroneAACarriers(carriers);
 	// One answer: `want` towers of tier (0 light, 1 T1.5) from `names`,
 	// the nearest free builder's faction deciding the definition.
 	auto respond = [&](int tier, const std::vector<std::string>& names, int want, const char* label) {
@@ -232,33 +312,8 @@ void CMilitaryManager::DroneAAStrike(CCircuitUnit* unit, CEnemyInfo* attacker)
 		const float aaRange = aaDef->GetMaxRange(CCircuitDef::RangeType::AIR);
 		const float cover = std::max(160.f, aaRange - droneAA.coverMargin);
 
-		// Already answered? Static AA (ours or allied, built or under
-		// construction; for T1.5 only air range >= heavy_min_range) covering
-		// the struck structure, plus our unstarted drone AA tasks of the tier.
-		int covered = 0;
-		const std::vector<int> friendlies = clb->GetFriendlyUnitIdsIn(strike, cover, false);  // copy: the callback reuses its buffer
-		for (int id : friendlies) {
-			CCircuitDef* fdef = circuit->GetCircuitDefSafe(clb->Unit_GetDefId(id));
-			if ((fdef == nullptr) || fdef->IsMobile() || !fdef->HasSurfToAir()) continue;
-			if ((tier == 1) && (fdef->GetMaxRange(CCircuitDef::RangeType::AIR) < droneAA.heavyMinRange)) {
-				// A listed T1.5 counts whatever its parsed air range (Lupara's AA is a VTOL-only cannon).
-				const std::string fname = fdef->GetDef()->GetName();
-				auto listed = [&fname](const std::vector<std::string>& v) { return std::find(v.begin(), v.end(), fname) != v.end(); };
-				if (!listed(droneAA.longUnits) && !listed(droneAA.hardUnits)) continue;
-			}
-			++covered;
-		}
-		// Entries leave droneAATasks in CBuilderManager::DequeueTask, before the task is freed.
-		// Owner 2026-11-08 (White Fire AI 13): a just-started frame counts too, so
-		// a second tower is not ordered beside it; counted once, by its task.
-		for (const auto& kv : droneAATasks) {
-			if (kv.second != tier) continue;
-			const IBuilderTask* t = static_cast<const IBuilderTask*>(kv.first);
-			if (t->IsDead() || (t->GetPosition().SqDistance2D(strike) > SQUARE(cover + 200.f))) continue;
-			const CCircuitUnit* frameUnit = t->GetTarget();
-			if ((frameUnit == nullptr)
-				|| (std::find(friendlies.begin(), friendlies.end(), frameUnit->GetId()) == friendlies.end())) ++covered;
-		}
+		// Already answered? (DroneAACovered)
+		const int covered = DroneAACovered(strike, cover, tier);
 		const int need = want - covered;
 		if (need <= 0) {
 			logLine("[DroneAA] %s drone hit %s %i at (%.0f,%.0f) swarm=%i: %i %s AA already cover it",
@@ -266,41 +321,8 @@ void CMilitaryManager::DroneAAStrike(CCircuitUnit* unit, CEnemyInfo* attacker)
 			return;
 		}
 
-		// Candidate sites: 4 rings x 16 bearings inside AA cover of the structure.
-		struct SSite { AIFloat3 pos; float score; bool inCarrier; float gunClear; };
-		std::vector<SSite> sites;
-		const float rings[4] = {0.25f, 0.45f, 0.65f, 0.85f};
-		for (int ri = 0; ri < 4; ++ri) {
-			const float r = std::max(96.f, cover * rings[ri]);
-			for (int i = 0; i < 16; ++i) {
-				const float a = (i + ((ri % 2) ? 0.5f : 0.f)) * 0.39269908f;
-				AIFloat3 p(strike.x + std::cos(a) * r, strike.y, strike.z + std::sin(a) * r);
-				CTerrainManager::CorrectPosition(p);
-				if (p.SqDistance2D(strike) > SQUARE(cover)) continue;
-				const float gunClear = economyMgr->EnemyPorcClearance(p, skipCarrier);
-				if (gunClear < 0.f) continue;  // never inside enemy gun porc reach
-				if ((tier == 1) && DroneAAInZone(p)) continue;  // owner 2026-11-08: not in front of a dead T1.5
-				if (!builderMgr->IsBuildPositionAllowed(aaDef, p) || !terrainMgr->CanBeBuiltAtSafe(aaDef, p)) continue;
-				const bool inCarrier = carrierClear(p) < 0.f;
-				sites.push_back({p, std::sqrt(p.SqDistance2D(strike)), inCarrier, gunClear});
-			}
-		}
-		// Outside the carrier's reach first, then closest to the structure.
-		std::sort(sites.begin(), sites.end(), [](const SSite& a, const SSite& b) {
-			if (a.inCarrier != b.inCarrier) return !a.inCarrier;
-			return a.score < b.score;
-		});
-		std::vector<const SSite*> chosen;
-		for (const SSite& st : sites) {
-			if ((int)chosen.size() >= need) break;
-			bool spaced = true;
-			for (const SSite* c : chosen) spaced = spaced && (c->pos.SqDistance2D(st.pos) >= SQUARE(192.f));
-			// Away from our other open drone AA sites too (light and T1.5 apart).
-			for (const auto& kv : droneAATasks) {
-				spaced = spaced && (static_cast<const IBuilderTask*>(kv.first)->GetPosition().SqDistance2D(st.pos) >= SQUARE(128.f));
-			}
-			if (spaced) chosen.push_back(&st);
-		}
+		std::vector<SDroneAASite> chosen;
+		DroneAAPickSites(aaDef, strike, cover, tier, need, carriers, chosen);
 		if (chosen.empty()) {
 			logLine("[DroneAA] %s drone hit %s %i at (%.0f,%.0f) swarm=%i: no %s site within %.0f outside enemy porc reach",
 				adef->GetDef()->GetName(), udef->GetDef()->GetName(), unit->GetId(), strike.x, strike.z, swarm,
@@ -308,7 +330,8 @@ void CMilitaryManager::DroneAAStrike(CCircuitUnit* unit, CEnemyInfo* attacker)
 			return;
 		}
 
-		for (const SSite* st : chosen) {
+		for (const SDroneAASite& site : chosen) {
+			const SDroneAASite* st = &site;
 			IBuilderTask* task = builderMgr->Enqueue(TaskB::Common(IBuilderTask::BuildType::DEFENCE,
 					IBuilderTask::Priority::HIGH, aaDef, st->pos, SQUARE_SIZE * 2, true, droneAA.timeout));
 			if (task == nullptr) continue;
@@ -699,6 +722,78 @@ void CMilitaryManager::UpdateDroneAA()
 	}
 	droneAAPending.insert(droneAAPending.end(), keep.begin(), keep.end());
 	if (droneAAPending.size() > 16) droneAAPending.erase(droneAAPending.begin(), droneAAPending.begin() + (droneAAPending.size() - 16));
+}
+
+// ---------------------------------------------------------------------------
+// Owner 2026-12-02: commander groups (commander included) answer several enemy
+// drones attacking our structures or units near the group with light T1 AA of
+// their faction. The trigger, cooldown and cap live in the commander controller
+// (commander.json commander_group_drone_*); this side only counts remembered
+// drone hits and places one tower by the drone AA site rules.
+
+int CMilitaryManager::DroneAAHitsNear(const AIFloat3& at, float radius, int window) const
+{
+	const int frame = circuit->GetLastFrame();
+	const float rSq = SQUARE(radius);
+	int n = 0;
+	for (const auto& kv : droneAAHits) {  // one entry per drone id
+		if ((frame - kv.second.first <= window) && (kv.second.second.SqDistance2D(at) <= rSq)) ++n;
+	}
+	return n;
+}
+
+bool CMilitaryManager::DroneAAGroupCanBuild(CCircuitUnit* w) const
+{
+	if (!droneAA.enabled || (w == nullptr)) return false;
+	const int frame = circuit->GetLastFrame();
+	for (const std::string& name : droneAA.units) {
+		CCircuitDef* def = circuit->GetCircuitDef(name.c_str());
+		if ((def != nullptr) && def->IsAvailable(frame) && DroneAAFreeBuilder(w, def)) return true;
+	}
+	return false;
+}
+
+IBuilderTask* CMilitaryManager::DroneAAGroupOrder(CCircuitUnit* worker, const AIFloat3& at, int want, int* covered, const char** why)
+{
+	auto fail = [why](const char* w) -> IBuilderTask* { if (why != nullptr) *why = w; return nullptr; };
+	if (covered != nullptr) *covered = 0;
+	if (!droneAA.enabled || (worker == nullptr) || worker->IsDead()) return fail("off");
+	const int frame = circuit->GetLastFrame();
+	CCircuitDef* aaDef = nullptr;
+	for (const std::string& name : droneAA.units) {
+		CCircuitDef* def = circuit->GetCircuitDef(name.c_str());
+		if ((def != nullptr) && def->IsAvailable(frame) && DroneAAFreeBuilder(worker, def)) { aaDef = def; break; }
+	}
+	if (aaDef == nullptr) return fail("no_def");
+	const float aaRange = aaDef->GetMaxRange(CCircuitDef::RangeType::AIR);
+	const float cover = std::max(160.f, aaRange - droneAA.coverMargin);
+	const int have = DroneAACovered(at, cover, 0);
+	if (covered != nullptr) *covered = have;
+	if (have >= want) return fail("covered");
+	std::vector<SDroneAACarrier> carriers;
+	DroneAACarriers(carriers);
+	std::vector<SDroneAASite> chosen;
+	DroneAAPickSites(aaDef, at, cover, 0, 4, carriers, chosen);  // up to 4 spaced sites; the first the worker reaches wins
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	const SDroneAASite* site = nullptr;
+	for (const SDroneAASite& st : chosen) {
+		if (terrainMgr->CanReachAt(worker, st.pos, worker->GetCircuitDef()->GetBuildDistance())) { site = &st; break; }
+	}
+	if (site == nullptr) return fail(chosen.empty() ? "no_site" : "no_reach");
+	CBuilderManager* builderMgr = circuit->GetBuilderManager();
+	IBuilderTask* task = builderMgr->Enqueue(TaskB::Common(IBuilderTask::BuildType::DEFENCE,
+			IBuilderTask::Priority::HIGH, aaDef, site->pos, SQUARE_SIZE * 2, true, droneAA.timeout));
+	if (task == nullptr) return fail("enqueue");
+	if (!task->CanAssignTo(worker) || task->IsPorcBlocked(worker)) {
+		if (task->GetAssignees().empty()) builderMgr->AbortTask(task);
+		return fail("assign");
+	}
+	droneAATasks[task] = 0;
+	circuit->LOG("[DroneAA] group %s at (%.0f,%.0f) for (%.0f,%.0f) gun_clear=%.0f carrier=%s builder=%s %i (want %i, covered %i)",
+		aaDef->GetDef()->GetName(), site->pos.x, site->pos.z, at.x, at.z,
+		std::isfinite(site->gunClear) ? site->gunClear : -1.f, site->inCarrier ? "inside" : "outside",
+		worker->GetCircuitDef()->GetDef()->GetName(), worker->GetId(), want, have);
+	return task;
 }
 
 } // namespace circuit
