@@ -3,8 +3,9 @@
 // FRONT mini TECH eco pad (owner 2026-11-30; Front::EcoPad, on in experimental_balanced). "Change FRONTs to
 // drop a mini-TECH eco pad after their second fusion, where it reserves a 4x4 compact nano pad and places AFUS
 // and t2 extractors in a compact arrangement identical to how TECH does their t2 eco."
-//   - Once Front::EcoPadAfterFusions fusions of ours are finished (any faction's fusion or AFUS; geos are not
-//     fusions), the pad is planned by the same native transaction TECH's economy spine uses
+//   - The pad's ground is reserved at Front::EcoPadPlanSeconds (the base is still empty; headless 11-30: planned
+//     mid-game it found no room), and it is used once Front::EcoPadAfterFusions fusions of ours are finished (any
+//     faction's fusion or AFUS; geos are not fusions). It is planned by the same native transaction TECH's spine uses
 //     (aiTerrainMgr.PlanEconomySpine): a 4 x 4 construction turret square (EcoPadRows < 6 keeps four columns),
 //     one AFUS row of three and one T2 converter row of four on each wing, service bays at both ends, all in one
 //     native zone. "T2 extractors" are read as T2 energy converters (metal makers): TECH's T2 eco pad has no
@@ -63,6 +64,13 @@ namespace FrontEcoPad {
         tries = aiTerrainMgr.GetLayoutInt(PAD + ".tries", 0);
     }
     bool Active() { if (!On()) return false; Load(); return zone > 0; }
+    // Headless g1 (All That Glitters 11-30, 12 FRONTs): planned only after the second fusion, 3 of 4 FRONTs
+    // found no room (their bases were full by 20-38 min) and the fourth got 10 of 30 slots. The ground is
+    // now reserved early (EcoPadPlanSeconds, base still empty) and the pad is used from the second fusion.
+    bool opened = false;
+    bool InUse() { return Active() && opened; }
+    int nativeSeenCount = 0, nativeMoved = 0, nativeKept = 0;
+    int keptLog = -100000;
 
     // ---- trigger --------------------------------------------------------------------------------------
     // Fusions and AFUS of any faction (rezzed ones included), finished; geothermals are not fusions here.
@@ -242,7 +250,7 @@ namespace FrontEcoPad {
     // else an open one (u joins it); null when the pad has no free bay (native placement stands).
     IUnitTask@ Reactor(CCircuitUnit@ u, const string &in why)
     {
-        if (!Active() || u is null || u.circuitDef is null) return null;
+        if (!InUse() || u is null || u.circuitDef is null) return null;
         CCircuitDef@ afus = AfusDef();
         if (afus is null || !u.circuitDef.CanBuild(afus)) return null;
         Prune(afusTasks, afusSlots);
@@ -270,11 +278,13 @@ namespace FrontEcoPad {
     // Front_BuilderAiMakeTask: native's default task is an AFUS order: the pad's instead (null keeps native's)
     IUnitTask@ TidyReactor(CCircuitUnit@ u, IBuilderTask@ nat)
     {
-        if (!Active() || u is null || nat is null || nat.IsDead() || IsPadTask(nat) || nat.target !is null) return null;
+        if (!InUse() || u is null || nat is null || nat.IsDead() || IsPadTask(nat) || nat.target !is null) return null;
         CCircuitDef@ afus = AfusDef();
         if (afus is null || !(nat.buildDef is afus)) return null;
+        nativeSeenCount++;
         IUnitTask@ t = Reactor(u, "native default task moved to the pad");
-        if (t is null) return null;
+        if (t is null) { Kept(u, "default task"); return null; }
+        nativeMoved++;
         aiBuilderMgr.AbortTask(nat);
         return t;
     }
@@ -282,12 +292,26 @@ namespace FrontEcoPad {
     // native economy); noted here and moved on the next tick while nobody has framed them
     void NoteNative(IUnitTask@ task)
     {
-        if (ordering || task is null || !Active()) return;
+        if (ordering || task is null || !InUse()) return;
         IBuilderTask@ b = cast<IBuilderTask>(task);
         if (b is null || b.GetBuildType() != int(Task::BuildType::ENERGY)) return;
         CCircuitDef@ afus = AfusDef();
         if (afus is null || !(b.buildDef is afus)) return;
         natives.insertLast(task); nativeSeen.insertLast(ai.frame);
+        nativeSeenCount++;
+    }
+    // Why a native AFUS order stayed where native put it (throttled diagnostic)
+    void Kept(CCircuitUnit@ u, const string &in from)
+    {
+        nativeKept++;
+        if (ai.frame - keptLog < 30 * SECOND) return;
+        keptLog = ai.frame;
+        CCircuitDef@ afus = AfusDef();
+        const int free = Count(reactorGroup, afus, 0);
+        string why = free == 0 ? "no free AFUS bay" : (u is null ? "no builder" : "no free bay in reach of " + u.circuitDef.GetName() + " " + u.id);
+        if (u !is null && afus !is null && !u.circuitDef.CanBuild(afus)) why = u.circuitDef.GetName() + " cannot build " + afus.GetName();
+        GenericHelpers::LogUtil("[FRONT][Pad] native AFUS order (" + from + ") kept: " + why + " | bays free " + free + "/" + Count(reactorGroup, afus, -1)
+            + ", open pad AFUS " + afusTasks.length(), 1);
     }
     void SwapNatives()
     {
@@ -305,7 +329,8 @@ namespace FrontEcoPad {
             }
             natives.removeAt(uint(i)); nativeSeen.removeAt(uint(i));
             IUnitTask@ t = Reactor(u, "native order moved to the pad");
-            if (t is null) continue;   // no free bay: native's order stands
+            if (t is null) { Kept(u, "task added"); continue; }   // no free bay: native's order stands
+            nativeMoved++;
             aiBuilderMgr.AbortTask(b);
             if (ai.GetTeamUnit(u.id) !is null) aiBuilderMgr.AssignTask(u, t);
         }
@@ -315,7 +340,7 @@ namespace FrontEcoPad {
     // FrontOverflow::OrderCell: the pad's free converter bay first (u may be null: native assigns a builder)
     IUnitTask@ Converter(CCircuitUnit@ u, CCircuitDef@ d, const string &in why)
     {
-        if (!Active() || d is null || !(d is ConvDef())) return null;
+        if (!InUse() || d is null || !(d is ConvDef())) return null;
         if (u !is null && (u.circuitDef is null || !u.circuitDef.CanBuild(d))) return null;
         Prune(convTasks, convSlots);
         const int slot = Bay(converterGroup, d, u, centre);
@@ -341,7 +366,7 @@ namespace FrontEcoPad {
     }
     IUnitTask@ Turret(CCircuitUnit@ u)
     {
-        if (!Active() || u is null || u.circuitDef is null || UnitHelpers::IsCommander(u.circuitDef)) return null;
+        if (!InUse() || u is null || u.circuitDef is null || UnitHelpers::IsCommander(u.circuitDef)) return null;
         if (Holds(nanoTasks, u.task)) return u.task;
         CCircuitDef@ nano = NanoDef();
         if (nano is null || !u.circuitDef.CanBuild(nano) || !FrontFactoryNanos::Free(u)) return null;
@@ -397,10 +422,20 @@ namespace FrontEcoPad {
         if (!On()) return;
         Load();
         if (zone <= 0) {
-            if (givenUp || ai.frame < retryAfter) return;
-            if (FinishedFusions() < AiMax(1, Global::RoleSettings::Front::EcoPadAfterFusions)) return;
+            if (givenUp || ai.frame < retryAfter || ai.frame < Global::RoleSettings::Front::EcoPadPlanSeconds * SECOND) return;
             Plan();
             return;
+        }
+        if (!opened) {
+            if (FinishedFusions() < AiMax(1, Global::RoleSettings::Front::EcoPadAfterFusions)) return;
+            opened = true;
+            CCircuitDef@ n0 = NanoDef();
+            CCircuitDef@ a0 = AfusDef();
+            CCircuitDef@ c0 = ConvDef();
+            GenericHelpers::LogUtil("[FRONT][Pad] pad opens at " + FrontEcoLadder::Clock(ai.frame) + ": " + FinishedFusions() + " fusions finished"
+                + " | free turret " + Count(supportGroup, n0, 0) + "/" + Count(supportGroup, n0, -1)
+                + " AFUS " + Count(reactorGroup, a0, 0) + "/" + Count(reactorGroup, a0, -1)
+                + " converter " + Count(converterGroup, c0, 0) + "/" + Count(converterGroup, c0, -1), 1);
         }
         SwapNatives();
         if (ai.frame - statusLog < 60 * SECOND) return;
@@ -413,6 +448,7 @@ namespace FrontEcoPad {
             + " | AFUS " + Count(reactorGroup, afus, 3) + " standing, " + Count(reactorGroup, afus, 2) + " framed, " + Count(reactorGroup, afus, 1) + " ordered of " + Count(reactorGroup, afus, -1)
             + " | converters " + Count(converterGroup, conv, 3) + " standing, " + Count(converterGroup, conv, 2) + " framed of " + Count(converterGroup, conv, -1)
             + " | open orders AFUS " + afusTasks.length() + " conv " + convTasks.length() + " turret " + nanoTasks.length()
+            + " | native AFUS seen " + nativeSeenCount + " moved " + nativeMoved + " kept " + nativeKept
             + " | E +" + int(aiEconomyMgr.energy.income) + " bank " + int(aiEconomyMgr.energy.current) + "/" + int(aiEconomyMgr.energy.storage)
             + " M +" + int(Economy::GetMinMetalIncomeLast10s()), 1);
     }
@@ -420,7 +456,7 @@ namespace FrontEcoPad {
     // Front_BuilderAiTaskRemoved: how a pad order ended
     void TaskRemoved(IUnitTask@ task, bool done)
     {
-        if (task is null || !Active()) return;
+        if (task is null || !InUse()) return;
         string what = "";
         int slot = -1;
         for (uint i = 0; i < afusTasks.length() && slot < 0; ++i) if (afusTasks[i] is task) { what = "AFUS"; slot = afusSlots[i]; }

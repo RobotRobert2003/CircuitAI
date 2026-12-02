@@ -308,7 +308,8 @@ namespace Front {
             // on each wing. Native and ladder AFUS / T2 converter orders go to its bays. Off here, on in
             // experimental_balanced.
             bool EcoPad = false;
-            int EcoPadAfterFusions = 2;            // finished fusions (any faction, not geos) before the pad is planned
+            int EcoPadPlanSeconds = 20;            // the pad's ground is reserved this early (headless 11-30: mid-game bases had no room)
+            int EcoPadAfterFusions = 2;            // finished fusions (any faction, not geos) before the pad is used
             int EcoPadRows = 4;                    // turret rows; below 6 the native spine keeps 4 columns (4 x 4)
             int EcoPadReactors = 6;                // AFUS bays kept (3 per wing)
             int EcoPadServiceDepth = 6;            // native minimum: free service bays at both ends
