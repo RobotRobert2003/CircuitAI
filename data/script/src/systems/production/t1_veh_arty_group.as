@@ -18,7 +18,7 @@ t1_vehicle_artillery, control/group/BattleSquads.h) and
   - hands it the ArtyCount free artillery nearest the plant (they walk to the
     squad's rally ArtySquadRallyOffset off the plant and wait there);
   - queues ScreenCount short-range tanks of its faction - Blitz (armflash),
-    Incisor (corgator), Legion ScreenLegion (Alaris, leghades) - and AACount
+    Incisor (corgator), Legion ScreenLegion (Helios, leghelios) - and AACount
     anti-air - Whistler (armsam), Lasher (cormist), Legion Lance (legrail).
 
 The template ranks them: tanks screen in front of the guns and keep in front of
@@ -71,7 +71,7 @@ namespace T1VehArtyGroup {
     void Composition(const string &in s, string &out screen, string &out aa) {
         if (s == "armada") { screen = "armflash"; aa = "armsam"; }              // Blitz, Whistler
         else if (s == "cortex") { screen = "corgator"; aa = "cormist"; }        // Incisor, Lasher
-        else if (s == "legion") { screen = Global::T1VehArtyGroup::ScreenLegion; aa = "legrail"; }   // Alaris, Lance
+        else if (s == "legion") { screen = Global::T1VehArtyGroup::ScreenLegion; aa = "legrail"; }   // Helios, Lance
         else { screen = ""; aa = ""; }
     }
 

@@ -9,7 +9,7 @@ namespace T1VehArtyGroup {
         // the plant then builds ScreenCount Blitz/Incisor/ScreenLegion and AACount Whistler/Lasher/Lance
         int ScreenCount = 5;
         int AACount = 1;
-        string ScreenLegion = "leghades";   // Alaris (Fast Assault Tank); "leghelios" = Helios (Skirmisher Tank)
+        string ScreenLegion = "leghelios";   // Helios (owner 12-02); "leghades" = Alaris
         int GatherSeconds = 180;
         int CheckSeconds = 5;
         float RallyOffset = 250.0f;

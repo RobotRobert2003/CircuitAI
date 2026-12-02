@@ -19,7 +19,7 @@
 // T2 squads stay script squads here (owner 2026-11-29: T3 only).
 "squad_formations": {
 	// Owner 2026-12-02: T1 vehicle artillery group (systems/production/t1_veh_arty_group.as). Once 5 of our
-	// Shellshocker/Wolverine/Barrage/Lance stand, the T1 vehicle plant adds 5 Blitz/Incisor/Alaris as the screen and
+	// Shellshocker/Wolverine/Barrage/Lance stand, the T1 vehicle plant adds 5 Blitz/Incisor/Helios as the screen and
 	// 1 Whistler/Lasher (AA, middle) or, for Legion, 1 Lance (AA and long range, with the artillery).
 	"t1_vehicle_artillery": {
 		"screen": ["armflash", "corgator", "leghades", "leghelios"],
