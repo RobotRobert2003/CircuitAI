@@ -118,6 +118,11 @@ namespace AirArtillery {
         IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::HIGH, gun, site, 0.0f, true,
             Global::RoleSettings::Front::AirBuildOrderSeconds * SECOND));
         if (t is null || t.IsDead()) { AiSendMessage(MSG + "|nack|" + serial + "|order refused", fromTeam); return; }
+        // owner 2026-12-02: no native auto-abort (IBuilderTask::UpdatePath drops an unstarted order whose walk is not
+        // safe at the builder's power: air constructors at the front, Mescaline 12-02 "never placed" 4 frames after
+        // the ack). The job's own timeout, crew replacement and crewless rule end it instead.
+        IBuilderTask@ bt0 = cast<IBuilderTask>(t);
+        if (bt0 !is null) bt0.canAutoAbort = false;
         Job@ j = Job(); j.serial = serial; j.team = fromTeam; j.tier = tier; j.site = site; @j.task = t; @j.gun = gun;
         j.until = ai.frame + Global::RoleSettings::Front::AirBuildOrderSeconds * SECOND;
         for (uint i = 0; i < cons.length(); ++i) {
