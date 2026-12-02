@@ -82,6 +82,7 @@ float EcoPadReactorIncomeShare = 0.85f;
 bool EcoPadSiteSearch = true;
 float EcoPadSiteRadius = 1400.0f;        // origins out to this far from the start
 float EcoPadSiteStep = 160.0f;           // origin grid step
+float EcoPadSiteMaxSlope = 0.08f;       // FlatFraction's slope (1 - cos) for the flat share
 float EcoPadSiteHalfAcross = 224.0f;     // the scored rectangle (a 12-row half pad, wings included)
 float EcoPadSiteHalfAlong = 288.0f;
 float EcoPadSiteReliefFree = 40.0f;      // height range (max - min) over the rectangle with no penalty
@@ -99,6 +100,8 @@ bool EcoPadFirstFusionEarly = true;
 // Owner 2026-12-02: no advanced solars while the first fusion is under construction; those
 // builders assist the fusion instead (rule fusion.first.assist).
 bool FirstFusionHoldsAdvSolar = true;
+float EcoPadFirstFusionProductionShare = 0.3f; // aircraft income share from the first T2 plant until the first pad fusion stands
+bool MexUpgradersHelpAllies = false;           // AIR's early T2 mex upgraders leave allied mexes to their owners
 float EcoPadFirstFusionFundSeconds = 150.0f;
 float EcoPadFirstFusionIncomeShare = 0.7f;
 // Owner 2026-11-24: two ordinary fusions stand before the first advanced fusion

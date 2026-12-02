@@ -598,8 +598,11 @@ namespace AirEcoLayout {
     float PadSiteScore(CCircuitDef@ nano, const AIFloat3 &in c, int f, float &out flat, float &out build, float &out relief)
     {
         const float ha = Global::RoleSettings::Air::EcoPadSiteHalfAcross, hl = Global::RoleSettings::Air::EcoPadSiteHalfAlong;
-        flat = aiTerrainMgr.FlatFraction(c, f, ha, hl, Global::RoleSettings::Tech::LayoutBoxMaxSlope);
-        build = flat <= 0.0f ? 0.0f : aiTerrainMgr.BuildableFraction(nano, c, ha, hl, f);
+        // Played (Glitters v1): TECH's 0.02 box slope left no origin above the floor, so the
+        // old origin list ran. The engine's own build test (BuildableFraction) carries the
+        // weight; flatness only shades it.
+        flat = aiTerrainMgr.FlatFraction(c, f, ha, hl, Global::RoleSettings::Air::EcoPadSiteMaxSlope);
+        build = aiTerrainMgr.BuildableFraction(nano, c, ha, hl, f);
         relief = PadRelief(c, f, ha, hl);
         const float span = AiMax(1.0f, Global::RoleSettings::Air::EcoPadSiteReliefSpan);
         const float reliefFactor = AiMax(0.05f, AiMin(1.0f, 1.0f - AiMax(0.0f, relief - Global::RoleSettings::Air::EcoPadSiteReliefFree) / span));
@@ -612,7 +615,7 @@ namespace AirEcoLayout {
         const float forward = AiMax(0.0f, (c.x - start.x) * fx + (c.z - start.z) * fz);
         const float place = AiMax(0.05f, 1.0f - Global::RoleSettings::Air::EcoPadSiteDistanceWeight * AiMin(1.0f, d / radius)
             - Global::RoleSettings::Air::EcoPadSiteForwardWeight * AiMin(1.0f, forward / radius));
-        return flat * build * reliefFactor * place;
+        return build * (0.5f + 0.5f * flat) * reliefFactor * place;
     }
     void ReleasePadPlan()
     {
@@ -633,15 +636,22 @@ namespace AirEcoLayout {
         const int n = int(radius / step);
         array<AIFloat3> sites;
         array<float> scores, flats, builds, reliefs;
+        int off = 0, foreign = 0, ally = 0, low = 0;
+        float top = 0.0f;
         for (int z = -n; z <= n; ++z) for (int x = -n; x <= n; ++x) {
             if (x * x + z * z > n * n) continue;
             const AIFloat3 c(start.x + float(x) * step, 0.0f, start.z + float(z) * step);
-            if (!AirLayout::Inside(c, margin * 0.5f) || !AirHome::EconomySite(c) || aiTerrainMgr.IsZoneAlly(c)) continue;
+            if (!AirLayout::Inside(c, margin * 0.5f)) { ++off; continue; }
+            if (!AirHome::EconomySite(c)) { ++foreign; continue; }
+            if (aiTerrainMgr.IsZoneAlly(c)) { ++ally; continue; }
             float fl, bu, re;
             const float s = PadSiteScore(nano, c, f, fl, bu, re);
-            if (s <= 0.05f) continue;
+            top = AiMax(top, s);
+            if (s <= 0.05f) { ++low; continue; }
             sites.insertLast(c); scores.insertLast(s); flats.insertLast(fl); builds.insertLast(bu); reliefs.insertLast(re);
         }
+        GenericHelpers::LogUtil("[AIR][PadSite] survey: " + sites.length() + " origins kept, off map " + off + ", outside home "
+            + foreign + ", ally zone " + ally + ", low score " + low + ", best " + int(top * 100.0f), 1);
         const int tries = AiMax(1, Global::RoleSettings::Air::EcoPadSiteTries);
         for (int t = 0; t < tries; ++t) {
             int best = -1;
