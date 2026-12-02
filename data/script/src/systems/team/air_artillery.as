@@ -19,7 +19,8 @@
 // replaced at once: air.as raises its T2 target by LentT2() while they are away.
 // tier 1: the AIR's T1 gun (Gauntlet / Agitator / Amputator) by T1 air constructors; tier 2: its T2 gun
 // (Rattlesnake / Persecutor / Eviscerator) by T2 air constructors (BAR buildoptions: armca/corca/legca build
-// the T1 gun, armaca/coraca/legaca the T2 gun). The requester side lives in front_porc_cluster_counter.as.
+// the T1 gun, armaca/coraca/legaca the T2 gun). The requester side lives in air_build_request.as (owner 2026-12-02:
+// porc cluster, forward agitator and commander group guns alike).
 // Cost: AIR side one owned-unit pass per accepted request and one task check per live job per Tick.
 #include "../../global.as"
 #include "../../helpers/units/unit_helpers.as"
@@ -53,6 +54,12 @@ namespace AirArtillery {
             if (d !is null && builder.circuitDef.CanBuild(d) && d.IsAvailable(ai.frame)) return d;
         }
         return null;
+    }
+    // The task is one of our jobs' orders (air_build.as must not cancel it as an unowned native order)
+    bool Ours(IUnitTask@ t) {
+        if (t is null) return false;
+        for (uint j = 0; j < jobs.length(); ++j) if (jobs[j] !is null && jobs[j].task is t) return true;
+        return false;
     }
     bool OnJob(CCircuitUnit@ u) {
         if (u is null || u.task is null) return false;
@@ -180,7 +187,7 @@ namespace AirArtillery {
             for (uint j = 0; j < jobs.length(); ++j)
                 if (jobs[j] !is null && jobs[j].serial == serial && jobs[j].team == fromTeamId) { End(j, "", "cancelled by team " + fromTeamId); break; }
         } else {
-            FrontPorcClusterCounter::AirReply(p[1], serial, p.length() >= 4 ? p[3] : "", fromTeamId);
+            AirBuildRequest::Reply(p[1], serial, p.length() >= 4 ? p[3] : "", fromTeamId);
         }
         return true;
     }

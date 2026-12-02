@@ -80,6 +80,7 @@ namespace FrontAgitator {
         for (int k = 0; k < KINDS; ++k) kinds.insertLast(Kind());
         ClearPrep();
         prepNanos.resize(0); prepLlts.resize(0); prepGuns.resize(0);
+        airGuns.resize(0); airGunUntil.resize(0);
         lastScan = -100000;
         nextPrepPlan = -1;
         defsDone = false;
@@ -215,6 +216,16 @@ namespace FrontAgitator {
         array<int> slots = { -1, -1, -1, -1 };
         array<int> units = { -1, -1, -1, -1 };
         bool highChecked = false;   // owner 2026-11-30: the gun's higher-ground site was looked for
+        string airKey = "";         // owner 2026-12-02: the gun is asked of an AIR (AirBuildRequest), "" when not
+        AIFloat3 airSite;
+    }
+    // owner 2026-12-02: guns an AIR's air constructors built for us (their units, not ours): they cover their spot and
+    // count as our most forward artillery for AirBuildServeSeconds, like one of ours
+    array<AIFloat3> airGuns;
+    array<int> airGunUntil;
+    void AirGunStands(const AIFloat3 &in p) {
+        airGuns.insertLast(p);
+        airGunUntil.insertLast(ai.frame + Global::RoleSettings::Front::AirBuildServeSeconds * SECOND);
     }
     PrepLayout@ prep;
 
@@ -335,14 +346,43 @@ namespace FrontAgitator {
             if (built !is null) {
                 @task = aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, built, OrderTimeoutSeconds * SECOND));
             } else {
+                // owner 2026-12-02: the gun asked of an AIR: wait while it is pending; built: the cluster is done;
+                // failed: the ground site (its footprint is reserved again by the normal path below)
+                if (j == 3 && plan.airKey != "") {
+                    if (AirBuildRequest::Pending(plan.airKey)) return null;
+                    if (AirBuildRequest::Served(plan.airKey)) {
+                        AirGunStands(plan.airSite);
+                        GenericHelpers::LogUtil("[FRONT][" + KindName[plan.kind] + "] step 4 of 4: an AIR's air constructors built the gun at ("
+                            + int(plan.airSite.x) + "," + int(plan.airSite.z) + ") spot=" + plan.spot, 1);
+                        lastScan = -100000;
+                        ClearPrep();
+                        return null;
+                    }
+                    GenericHelpers::LogUtil("[FRONT][" + KindName[plan.kind] + "] step 4 of 4: air build failed; " + d.GetName()
+                        + " on the ground site (" + int(plan.pos[j].x) + "," + int(plan.pos[j].z) + ") spot=" + plan.spot, 1);
+                    plan.airKey = "";
+                }
                 // owner 2026-11-30: the gun (step 4) goes onto nearby higher ground once, if there is any: its planned
                 // reservation is released and the plan moves, so the normal path below reserves the new footprint
+                // owner 2026-12-02: higher ground none of our ground builders can stand within build distance of is
+                // asked of an AIR ally's air constructors (T1 guns by T1, T2 guns by T2 air constructors)
                 if (j == 3 && !plan.highChecked) {
                     plan.highChecked = true;
                     const AIFloat3 hp = FrontPorcClusterCounter::HighGroundAhead(d, plan.pos[j], u);
                     if (hp.x != plan.pos[j].x || hp.z != plan.pos[j].z) {
                         if (plan.slots[j] >= 0) aiTerrainMgr.ReleaseReservation(plan.slots[j]);
                         plan.slots[j] = -1; plan.pos[j] = hp;
+                    } else {
+                        const string ak = "ag:" + plan.spot;
+                        const AIFloat3 as = AirBuildRequest::AirSiteAhead(d, plan.pos[j], u);
+                        if (AirBuildRequest::Try(ak, GunKind(d) == SPECIAL ? 2 : 1, as)) {
+                            plan.airKey = ak; plan.airSite = as;
+                            if (plan.slots[j] >= 0) aiTerrainMgr.ReleaseReservation(plan.slots[j]);
+                            plan.slots[j] = -1;
+                            GenericHelpers::LogUtil("[FRONT][" + KindName[plan.kind] + "] step 4 of 4: " + d.GetName() + " high ground ("
+                                + int(as.x) + "," + int(as.z) + ") only air reaches; asked an AIR (spot=" + plan.spot + ")", 1);
+                            return null;
+                        }
                     }
                 }
                 // Consumed/destroyed reservations are recreated only at the
@@ -424,6 +464,12 @@ namespace FrontAgitator {
             Spot@ sp = Spot();
             sp.id = u.id; sp.defName = d.GetName(); sp.pos = p; sp.share = s; sp.mex = mex;
             spots.insertLast(sp);
+        }
+        // owner 2026-12-02: guns an AIR built for us cover their spot and count as our most forward artillery
+        for (int i = int(airGuns.length()) - 1; i >= 0; --i) {
+            if (ai.frame >= airGunUntil[i]) { airGuns.removeAt(i); airGunUntil.removeAt(i); continue; }
+            placed.insertLast(airGuns[i]);
+            kinds[AGITATOR].forwardMost = AiMax(kinds[AGITATOR].forwardMost, Along(airGuns[i]));
         }
         const int total = kinds[AGITATOR].standing + kinds[SPECIAL].standing;
         const float most = AiMax(kinds[AGITATOR].forwardMost, kinds[SPECIAL].forwardMost);

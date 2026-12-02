@@ -152,6 +152,13 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
     r=engine->RegisterObjectMethod("CBuilderManager","int GetCommanderOperation() const",asMETHOD(CBuilderManager,GetCommanderOperation),asCALL_THISCALL); ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","string DescribeCommanderFront(int) const",asMETHOD(CBuilderManager,DescribeCommanderFront),asCALL_THISCALL); ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","int FrontCommanderId() const",asMETHOD(CBuilderManager,FrontCommanderId),asCALL_THISCALL);ASSERT(r>=0);
+    // owner 2026-12-02: the commander group's air-only high-ground asks
+    r=engine->RegisterObjectMethod("CBuilderManager","int CommanderAirAskCount() const",asMETHOD(CBuilderManager,CommanderAirAskCount),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","int CommanderAirAskKey(int) const",asMETHOD(CBuilderManager,CommanderAirAskKey),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","int CommanderAirAskTier(int) const",asMETHOD(CBuilderManager,CommanderAirAskTier),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","AIFloat3 CommanderAirAskSite(int) const",asMETHOD(CBuilderManager,CommanderAirAskSite),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","void CommanderAirAsksClear()",asMETHOD(CBuilderManager,CommanderAirAsksClear),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","void CommanderAirResult(int, bool)",asMETHOD(CBuilderManager,CommanderAirResult),asCALL_THISCALL);ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","IUnitTask@+ CommanderFrontWork(CCircuitUnit@, int, CCircuitDef@, float)",asMETHOD(CBuilderManager,CommanderFrontWork),asCALL_THISCALL); ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","bool CommanderFrontAdopt(CCircuitUnit@, IUnitTask@, float)",asMETHOD(CBuilderManager,CommanderFrontAdopt),asCALL_THISCALL); ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","bool CommanderKeepOutWalk(CCircuitUnit@, const AIFloat3& in) const",asMETHOD(CBuilderManager,CommanderKeepOutWalk),asCALL_THISCALL); ASSERT(r>=0);

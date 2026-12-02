@@ -345,6 +345,13 @@ public:
     int GetCommanderOperation() const;
     std::string DescribeCommanderFront(int id) const;
     int FrontCommanderId() const;
+    // Owner 2026-12-02: the commander group's air-only high-ground asks (CCommanderController::airAsksNew)
+    int CommanderAirAskCount() const;
+    int CommanderAirAskKey(int i) const;
+    int CommanderAirAskTier(int i) const;
+    springai::AIFloat3 CommanderAirAskSite(int i) const;
+    void CommanderAirAsksClear();
+    void CommanderAirResult(int key,bool built);
     IUnitTask* CommanderFrontWork(CCircuitUnit* unit,int kind,CCircuitDef* def,float radius);
     bool CommanderFrontAdopt(CCircuitUnit* unit,IUnitTask* task,float reach);
     bool CommanderKeepOutWalk(CCircuitUnit* unit,const springai::AIFloat3& site) const;

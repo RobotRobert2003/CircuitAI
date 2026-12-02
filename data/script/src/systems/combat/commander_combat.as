@@ -237,6 +237,10 @@ namespace CommanderCombat {
             Option("commander_group_high_ground_radius",300.f);
             Option("commander_group_high_ground_gain",24.f);
             Option("commander_group_high_ground_forward",64.f);
+            Option("commander_group_high_ground_air",0.f);      // owner 2026-12-02: unreachable high ground by AIR air constructors
+            Option("commander_group_high_ground_air_pending_seconds",290.f);
+            Option("commander_group_high_ground_air_serve_seconds",1200.f);
+            Option("commander_group_high_ground_air_retry_seconds",600.f);
             Option("commander_group_launcher_heavy",0.f);
             Option("commander_group_launcher_heavy_ahead",260.f);
             Option("commander_group_launcher_heavy_radius",350.f);

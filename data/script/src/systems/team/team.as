@@ -24,6 +24,7 @@
 #include "../combat/mobile_antinuke.as"
 #include "../construction/silo_antinukes.as"
 #include "air_artillery.as"   // owner 2026-12-01: AIR air constructors build a FRONT's high-ground artillery
+#include "air_build_request.as"   // owner 2026-12-02: the FRONT side, shared by every FRONT artillery placement
 
 namespace Team {
     // Return true if the def represents a T2 constructor (land or air)

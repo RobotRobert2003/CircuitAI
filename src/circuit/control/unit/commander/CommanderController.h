@@ -28,6 +28,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace circuit {
@@ -423,6 +424,11 @@ struct CommanderGroupConfig {
     // ground at least highGroundGain above its site within highGroundRadius, no more than highGroundForward
     // further towards the enemy; else the site stands. highGround 0: off.
     float highGround=0,highGroundRadius=300,highGroundGain=24,highGroundForward=64;
+    // Owner 2026-12-02: higher ground no seat can stand within build distance of is asked of an AIR ally's air
+    // constructors (script AirBuildRequest, CommanderAirAsk*); that gun is not built on the ground site while the
+    // ask is pending (highGroundAirPendingSeconds) or after an AIR built it (highGroundAirServeSeconds); a failed
+    // ask builds on the ground site and asks nothing for that spot for highGroundAirRetrySeconds. 0: off.
+    float highGroundAir=0,highGroundAirPendingSeconds=290,highGroundAirServeSeconds=1200,highGroundAirRetrySeconds=600;
     // Owner 2026-11-30: a finished T2 special launcher (launcherDefs) of ours within
     // launcherHeavySearch of the anchor gets one T2 heavy porc (launcherHeavyDefs)
     // launcherHeavyAhead elmos ahead of it towards the enemy, by a T2 seat; a heavy of
@@ -704,7 +710,25 @@ private:
     bool T2Seat(const CCircuitUnit* unit) const;
     springai::AIFloat3 ForwardAt(const springai::AIFloat3& at) const;
     // Owner 2026-11-30: `site`, or nearby higher ground for a group artillery def (cfg highGround*).
-    springai::AIFloat3 ArtilleryHighGround(CCircuitDef* def,const springai::AIFloat3& site,CCircuitUnit* builder) const;
+    // Owner 2026-12-02: `air` (optional) is set when that gun is left to an AIR's air constructors (pending or
+    // built): the caller orders nothing; `site` is then returned unchanged.
+    springai::AIFloat3 ArtilleryHighGround(CCircuitDef* def,const springai::AIFloat3& site,CCircuitUnit* builder,bool* air=nullptr) const;
+    // Owner 2026-12-02: air-only high ground asked of an AIR by script. Keyed by the 64-elmo cell of the air site;
+    // state 1 = pending or served (no ground gun), 2 = failed (ground site); `until` its end frame. Asks made
+    // since script last drained them wait in airAsksNew. Bounded: one entry per distinct site, expired entries
+    // erased when met; nothing here is serialized (a reload asks again).
+    struct AirAsk { int key=0; int tier=1; springai::AIFloat3 site; };
+    struct AirAskState { int state=0; int until=0; };
+    mutable std::vector<AirAsk> airAsksNew;
+    mutable std::unordered_map<int,AirAskState> airAskStates;
+public:
+    int CommanderAirAskCount() const { return int(airAsksNew.size()); }
+    int CommanderAirAskKey(int i) const { return (i>=0 && i<int(airAsksNew.size()))?airAsksNew[i].key:-1; }
+    int CommanderAirAskTier(int i) const { return (i>=0 && i<int(airAsksNew.size()))?airAsksNew[i].tier:0; }
+    springai::AIFloat3 CommanderAirAskSite(int i) const;
+    void CommanderAirAsksClear() { airAsksNew.clear(); }
+    void CommanderAirResult(int key,bool built);
+private:
     int BlockArtilleryBuilt(const TacticalBlock& block,bool frames=false) const;
     // Owner 2026-11-19: no block gun unless this team has a finished EMP launcher
     // (armemp, cortron, legperdition) standing anywhere; answer cached per frame.

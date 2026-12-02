@@ -3363,3 +3363,10 @@ void CBuilderManager::Log()
 } // namespace circuit
 
 int circuit::CBuilderManager::FrontCommanderId() const { return circuit->GetCommanderController()->FrontCommanderId(); }
+// Owner 2026-12-02: commander group air-only high-ground asks, drained by script (AirBuildRequest)
+int circuit::CBuilderManager::CommanderAirAskCount() const { return circuit->GetCommanderController()->CommanderAirAskCount(); }
+int circuit::CBuilderManager::CommanderAirAskKey(int i) const { return circuit->GetCommanderController()->CommanderAirAskKey(i); }
+int circuit::CBuilderManager::CommanderAirAskTier(int i) const { return circuit->GetCommanderController()->CommanderAirAskTier(i); }
+springai::AIFloat3 circuit::CBuilderManager::CommanderAirAskSite(int i) const { return circuit->GetCommanderController()->CommanderAirAskSite(i); }
+void circuit::CBuilderManager::CommanderAirAsksClear() { circuit->GetCommanderController()->CommanderAirAsksClear(); }
+void circuit::CBuilderManager::CommanderAirResult(int key,bool built) { circuit->GetCommanderController()->CommanderAirResult(key,built); }

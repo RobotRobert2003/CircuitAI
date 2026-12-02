@@ -133,7 +133,6 @@ namespace FrontPorcClusterCounter {
         turrets.resize(0); clusters.resize(0); gunPos.resize(0); gunReach.resize(0); guns.resize(0);
         standing = 0; lastScan = -100000; defsDone = false;
         holds.deleteAll(); waits.deleteAll();
-        airReqs.resize(0); airServed.deleteAll(); airFailed.deleteAll();
         flagged.deleteAll(); served.deleteAll(); flagSites.resize(0); flagSiteUntil.resize(0);
         @rcTask = null; rcOld = -1; rcKey = "";
         stage = 0; jobUnit = -1; jobT2 = false; jobKind = 0; jobOld = -1; jobTarget = -1; @order = null; @prevTask = null; jobKey = "";
@@ -342,126 +341,54 @@ namespace FrontPorcClusterCounter {
         return HighGround(d, site, b, enemy);
     }
 
-    // ---- owner 2026-12-01: high ground the ground builders cannot reach: AIR's air constructors build the gun
-    // (systems/team/air_artillery.as), our T1 constructor puts a nano turret within its range of the site.
-    class AirReq {
-        int serial = -1;
-        string key;
-        int tier = 1;
-        AIFloat3 site;
-        int team = -1;             // the AIR asked now
-        array<int> tried;          // AIRs that refused
-        int sentFrame = 0;
-        int ackFrame = -1;
-        bool nanoDone = false;
-        int nanoTries = 0;
-    }
-    array<AirReq@> airReqs;
-    dictionary airServed;          // cluster key -> frame an AIR's gun stood there
-    dictionary airFailed;          // cluster key -> frame air building failed (the ground site is used then)
-    int airSerial = 0;
-
-    // The highest buildable spot no ground standing spot of b reaches (x < 0: none, or air building off)
+    // ---- owner 2026-12-01 / 12-02: high ground the ground builders cannot reach: AIR's air constructors build the gun
+    // (systems/team/air_build_request.as, shared with the forward agitators and the commander group's native artillery;
+    // air_artillery.as is the AIR side). Cluster keys are "pc:" + the cluster key.
+    string AirKey(const string &in key) { return "pc:" + key; }
+    bool AirServes(const string &in key) { return AirBuildRequest::Served(AirKey(key)); }
     AIFloat3 AirSite(CCircuitDef@ d, const AIFloat3 &in site, CCircuitUnit@ b, const AIFloat3 &in enemy) {
-        if (!Global::RoleSettings::Front::AirBuildEnabled || !Global::RoleSettings::Front::ArtilleryHighGround || d is null || b is null)
-            return AIFloat3(-1.0f, 0.0f, -1.0f);
-        const AIFloat3 fwd(enemy.x - site.x, 0.0f, enemy.z - site.z);
-        return aiBuilderMgr.HighGroundAirSite(d, site, b, fwd, Global::RoleSettings::Front::ArtilleryHighGroundRadius,
-            Global::RoleSettings::Front::ArtilleryHighGroundGain, Global::RoleSettings::Front::ArtilleryHighGroundForward);
-    }
-    bool Recent(dictionary@ d, const string &in key, int seconds) {
-        int64 f = -1;
-        return d.get(key, f) && int64(ai.frame) - f < int64(seconds) * SECOND;
-    }
-    bool AirServes(const string &in key) { return Recent(airServed, key, Global::RoleSettings::Front::AirBuildServeSeconds); }
-    AirReq@ FindReq(const string &in key, int serial) {
-        for (uint i = 0; i < airReqs.length(); ++i)
-            if (airReqs[i] !is null && (serial >= 0 ? airReqs[i].serial == serial : airReqs[i].key == key)) return airReqs[i];
-        return null;
-    }
-    bool SendReq(AirReq@ r) {
-        const int air = HeavyAirEscort::PickAir(r.site, r.tried);
-        if (air < 0) return false;
-        r.team = air; r.sentFrame = ai.frame;
-        AiSendMessage("barbairbuild|req|" + r.serial + "|" + r.tier + "|" + int(r.site.x) + "|" + int(r.site.z), air);
-        Log("cluster " + r.key + ": high ground " + At(r.site) + " out of our builders' reach; asked AIR team " + air
-            + " for T" + r.tier + " gun by air (request " + r.serial + ")");
-        return true;
+        return AirBuildRequest::AirSite(d, site, b, enemy);
     }
     // True when the cluster's gun is (or is now being) asked of an AIR; false: build on the ground site.
     bool AirTry(const string &in key, bool t2, const AIFloat3 &in airSite) {
-        if (airSite.x < 0.0f || Recent(airFailed, key, Global::RoleSettings::Front::AirBuildRetrySeconds)) return false;
-        if (FindReq(key, -1) !is null) return true;
-        AirReq@ r = AirReq(); r.serial = ++airSerial; r.key = key; r.tier = t2 ? 2 : 1; r.site = airSite;
-        if (!SendReq(r)) return false;
-        airReqs.insertLast(r);
+        if (!AirBuildRequest::Try(AirKey(key), t2 ? 2 : 1, airSite)) return false;
         holds.set(key, ai.frame + (Global::RoleSettings::Front::AirBuildAckSeconds + Global::RoleSettings::Front::AirBuildOrderSeconds) * SECOND);
         return true;
     }
-    void AirEnd(AirReq@ r, bool built, const string &in why) {
-        if (r is null) return;
-        if (built) airServed.set(r.key, int64(ai.frame));
-        else { airFailed.set(r.key, int64(ai.frame)); holds.delete(r.key); }
-        Log("cluster " + r.key + ": air request " + r.serial + (built ? " built" : " failed") + " (" + why + ")"
-            + (built ? "" : "; the gun goes on the ground site next"));
-        const int at = airReqs.findByRef(r);
-        if (at >= 0) airReqs.removeAt(at);
-    }
-    // From AirArtillery::HandleMessage (the AIR's replies)
-    void AirReply(const string &in kind, int serial, const string &in arg, int fromTeam) {
-        AirReq@ r = FindReq("", serial);
-        if (r is null || r.team != fromTeam) {   // a late answer to a request we gave up or moved on: release that AIR's crew
-            if (kind == "ack") AiSendMessage("barbairbuild|cancel|" + serial, fromTeam);
-            return;
-        }
-        if (kind == "ack") { r.ackFrame = ai.frame; Log("cluster " + r.key + ": AIR team " + fromTeam + " builds " + arg + " by air (request " + serial + ")"); }
-        else if (kind == "nack") { r.tried.insertLast(fromTeam); Log("cluster " + r.key + ": AIR team " + fromTeam + " refused (" + arg + ")"); if (!SendReq(r)) AirEnd(r, false, "no AIR took it"); }
-        else if (kind == "done") AirEnd(r, true, "AIR gun " + arg);
-        else if (kind == "fail") AirEnd(r, false, arg);
-    }
-    // Every Update: answers that never came, and the nano turret once an AIR took the job (one job at a time:
-    // the T1 constructor goes through Launch like the cluster guns, unpublished from native group work).
+    // Every Update: a failed air request frees its cluster for the ground site at once; then the nano turret once an
+    // AIR took a job, for any caller's request (one job at a time: the T1 constructor goes through Launch like the
+    // cluster guns, unpublished from native group work).
     void AirTick() {
-        for (int i = int(airReqs.length()) - 1; i >= 0; --i) {
-            AirReq@ r = airReqs[i];
-            if (r is null) { airReqs.removeAt(i); continue; }
-            if (r.ackFrame < 0 && ai.frame - r.sentFrame > Global::RoleSettings::Front::AirBuildAckSeconds * SECOND) {
-                r.tried.insertLast(r.team);
-                Log("cluster " + r.key + ": AIR team " + r.team + " did not answer request " + r.serial);
-                if (!SendReq(r)) AirEnd(r, false, "no AIR answered");
-                continue;
-            }
-            if (r.ackFrame >= 0 && ai.frame - r.ackFrame > (Global::RoleSettings::Front::AirBuildOrderSeconds + 30) * SECOND) {
-                AiSendMessage("barbairbuild|cancel|" + r.serial, r.team);
-                AirEnd(r, false, "no report");
-                continue;
-            }
-            if (r.ackFrame < 0 || r.nanoDone || stage != 0 || r.nanoTries >= 3) continue;
-            CCircuitUnit@ con = ai.GetTeamUnit(FrontConstructors::seats[FrontConstructors::COMMANDER]);
-            if (con is null || !CommanderGroup::Eligible(con) || !Free(con)) continue;
-            const string side = UnitHelpers::GetSideForUnitName(con.circuitDef.GetName());
-            CCircuitDef@ nano = ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(side));
-            if (nano is null || !con.circuitDef.CanBuild(nano) || !nano.IsAvailable(ai.frame)) { r.nanoDone = true; continue; }
-            ++r.nanoTries;
-            // within the nano's build range of the gun, where our constructor can stand and build it
-            const float d = nano.GetBuildDistance() * 0.7f;
-            AIFloat3 best(-1.0f, 0.0f, -1.0f);
-            for (int k = 0; k < 12 && best.x < 0.0f; ++k) {
-                const float a = 6.2831853f * float(k) / 12.0f;
-                AIFloat3 p(r.site.x + d * cos(a), 0.0f, r.site.z + d * sin(a));
-                if (!OnMap(p) || !aiTerrainMgr.CanReachAtSafe(con, p, con.circuitDef.GetBuildDistance())) continue;
-                best = p;
-            }
-            if (best.x < 0.0f) { Log("cluster " + r.key + ": no nano site our T1 constructor reaches near " + At(r.site)); r.nanoDone = true; continue; }
-            if (nano.maxThisUnit >= 0 && nano.maxThisUnit <= nano.count) nano.maxThisUnit = nano.count + 1;
-            IUnitTask@ o = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::NANO, Task::Priority::HIGH, nano, best, 48.0f, true, OrderTimeoutSeconds * SECOND));
-            if (o is null) continue;
-            r.nanoDone = true;
-            Log("T1 " + con.circuitDef.GetName() + " " + con.id + " orders " + nano.GetName() + " at " + At(best) + " for the air-built gun at "
-                + At(r.site) + " (request " + r.serial + ")");
-            Launch(con, o, false, 3, -1, r.key, best);
-            return;
+        string ended; bool built = false;
+        while (AirBuildRequest::PopEnded("pc:", ended, built)) {
+            if (!built) holds.delete(ended.substr(3));
+            lastScan = -100000;
         }
+        AirBuildRequest::Req@ r = AirBuildRequest::NanoDue();
+        if (r is null || stage != 0) return;
+        CCircuitUnit@ con = ai.GetTeamUnit(FrontConstructors::seats[FrontConstructors::COMMANDER]);
+        if (con is null || !CommanderGroup::Eligible(con) || !Free(con)) return;
+        const string side = UnitHelpers::GetSideForUnitName(con.circuitDef.GetName());
+        CCircuitDef@ nano = ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(side));
+        if (nano is null || !con.circuitDef.CanBuild(nano) || !nano.IsAvailable(ai.frame)) { r.nanoDone = true; return; }
+        ++r.nanoTries;
+        // within the nano's build range of the gun, where our constructor can stand and build it
+        const float d = nano.GetBuildDistance() * 0.7f;
+        AIFloat3 best(-1.0f, 0.0f, -1.0f);
+        for (int k = 0; k < 12 && best.x < 0.0f; ++k) {
+            const float a = 6.2831853f * float(k) / 12.0f;
+            AIFloat3 p(r.site.x + d * cos(a), 0.0f, r.site.z + d * sin(a));
+            if (!OnMap(p) || !aiTerrainMgr.CanReachAtSafe(con, p, con.circuitDef.GetBuildDistance())) continue;
+            best = p;
+        }
+        if (best.x < 0.0f) { Log(r.key + ": no nano site our T1 constructor reaches near " + At(r.site)); r.nanoDone = true; return; }
+        if (nano.maxThisUnit >= 0 && nano.maxThisUnit <= nano.count) nano.maxThisUnit = nano.count + 1;
+        IUnitTask@ o = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::NANO, Task::Priority::HIGH, nano, best, 48.0f, true, OrderTimeoutSeconds * SECOND));
+        if (o is null) return;
+        r.nanoDone = true;
+        Log("T1 " + con.circuitDef.GetName() + " " + con.id + " orders " + nano.GetName() + " at " + At(best) + " for the air-built gun at "
+            + At(r.site) + " (" + r.key + ", request " + r.serial + ")");
+        Launch(con, o, false, 3, -1, r.key, best);
     }
     bool Busy(CCircuitUnit@ u) {
         if (u is null || u.task is null) return false;
