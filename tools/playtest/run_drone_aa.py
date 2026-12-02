@@ -47,6 +47,9 @@ def main():
     p.add_argument('--follow-commander', type=float, default=0, help='owner 2026-12-02 commander-group drone AA: at this game second the Hive(s) and --mantis carriers are given 850 from the AI commander (toward the map centre) instead of SITE; no AI structures are given; porc skipped with --porc none')
     p.add_argument('--mantis', type=int, default=0, help='host Mantis (legvcarry) drone carriers given beside the Hive, held in place')
     p.add_argument('--group-drone-aa', type=int, choices=[0, 1], default=None, help='write commander_group_drone_aa into a copy of the data (A/B)')
+    p.add_argument('--speed', type=int, default=20)
+    p.add_argument('--bonus', type=int, default=0, help='--bonus-all for the AI (owner kits: 50)')
+    p.add_argument('--engine', default='', help='engine folder name, e.g. recoil_2026.09.03')
     p.add_argument('--minutes', type=float, default=7)
     p.add_argument('--wall-minutes', type=float, default=20)
     p.add_argument('--stage-only', action='store_true')
@@ -75,8 +78,12 @@ def main():
                    '--role', 'FRONT', '--roles', 'FRONT', '--side', a.side, '--isolated',
                    '--modoption', 'deathmode=neverend',
                    '--ai-option', 'profile=experimental_balanced',
-                   '--mode', 'fast', '--speed', '20', '--minutes', str(a.minutes), '--headless', '--lean-render',
+                   '--mode', 'fast', '--speed', str(a.speed), '--minutes', str(a.minutes), '--headless', '--lean-render',
                    '--extra-widget', str(HERE / 'widgets/drone_aa_fixture.lua')]
+    if a.bonus:
+        stage += ['--bonus-all', str(a.bonus)]
+    if a.engine:
+        stage += ['--engine', a.engine]
     subprocess.run(stage, cwd=ROOT, check=True)
     script = d / 'script.txt'
     s = script.read_text(encoding='utf-8')
