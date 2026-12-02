@@ -7,4 +7,6 @@ const int SQUARE_SIZE = 8;
 
 const AIFloat3 RgtVector(1.0f, 0.0f, 0.0f);
 
-const uint LOG_LEVEL = 0;  // temporarily 0 (was 1): fewer AI lines in the infolog and in LuaUI chat memory
+// 1 = normal. Repetitive level-1 traces are printed only at 2 (GenericHelpers::VERBOSE_PREFIXES);
+// the DLL's own lines have a matching gate ("log_level" in the config JSON, util/LogLevel.h).
+const uint LOG_LEVEL = 1;

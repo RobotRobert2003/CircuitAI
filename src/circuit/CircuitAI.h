@@ -13,6 +13,8 @@
 #include "unit/OwnedDefinitionIndex.h"
 #include "unit/ally/AllyTeam.h"
 #include "util/Defines.h"
+#include "util/LogLevel.h"
+#include "util/Utils.h"
 
 #include <memory>
 #include <unordered_map>
@@ -50,7 +52,8 @@ namespace circuit {
 #define ERROR_LOAD				(ERROR_UNKNOWN + EVENT_LOAD)
 #define ERROR_SAVE				(ERROR_UNKNOWN + EVENT_SAVE)
 #define ERROR_ENEMY_CREATED		(ERROR_UNKNOWN + EVENT_ENEMY_CREATED)
-#define LOG(fmt, ...)	GetLog()->DoLog(utils::string_format(std::string(fmt), ##__VA_ARGS__).c_str())
+// Level-gated (util/LogLevel.h): a gated line is dropped before it is formatted.
+#define LOG(fmt, ...)	LogLevelled(fmt, ##__VA_ARGS__)
 
 class CGameAttribute;
 class CSetupManager;
@@ -317,6 +320,13 @@ public:
 	CEngine*              GetEngine()     const { return engine.get(); }
 	springai::Cheats*     GetCheats()     const { return cheats.get(); }
 	springai::Log*        GetLog()        const { return log.get(); }
+	template<typename F, typename... Args>
+	void LogLevelled(const F& fmt, Args... args) const {
+		if (!loglevel::Pass(fmt)) {
+			return;
+		}
+		log->DoLog(utils::string_format(std::string(fmt), args...).c_str());
+	}
 	springai::Game*       GetGame()       const { return game.get(); }
 	CMap*                 GetMap()        const { return map.get(); }
 	springai::Lua*        GetLua()        const { return lua.get(); }

@@ -654,6 +654,8 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
 		return ERROR_INIT;
 	}
 	setupManager->ReadConfig();
+	// "log_level" at the config root: 1 default, 2 adds the verbose traces (util/LogLevel.h).
+	loglevel::Current() = setupManager->GetConfig().get("log_level", loglevel::DEFAULT_LEVEL).asInt();
 //	if (!setupManager->PickCommander()) {
 //		Release(RELEASE_COMMANDER);
 //		return ERROR_INIT;
