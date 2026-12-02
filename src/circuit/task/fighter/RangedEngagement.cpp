@@ -11,6 +11,7 @@
 #include "terrain/path/QueryLineMap.h"
 #include "unit/CircuitUnit.h"
 #include "unit/CircuitWDef.h"
+#include "unit/RouteLimit.h"
 #include "unit/enemy/EnemyUnit.h"
 #include "unit/enemy/EnemyManager.h"
 #include "spring/CustomCommand.h"
@@ -187,9 +188,6 @@ void CRangedEngagement::SelectTarget(CCircuitUnit* unit,int selected,int weapon,
             if(target<0) return;
         }
     }
-    // Owner 2026-10-25: unit-count throttle on target changes (10 s at 2,500
-    // AI units, 20 s at 3,000, 30 s at 3,500, util/LagLoad.h). A held-back change keeps the old intent.
-    if((target>=0 || selected>=0) && !unit->LagAllowTarget()) return;
     if(selected!=target || weapon!=weaponIndex) world.ReleaseShot(id);
     TRY_UNIT(ai,unit,
         // Through the unit, so a D-352 commander lock keeps BAR's list.
@@ -723,7 +721,8 @@ bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFlo
             }
             return;
         }
-        const int cap=p.maxWaypoints;
+        // Owner 2026-11-30: never more than MAX_MOVE_WAYPOINTS (2), whatever max_waypoints says.
+        const int cap=ranged::MoveWaypointCap(p.maxWaypoints,unit->IsMoveCapExempt());
         if(cap>=1 && legal.size()>size_t(cap)) legal.resize(cap);
         marchObjectiveHalts=0;
         path=legal; pathCursor=0; moving=true; issuing=true; destination=legal.back();
@@ -884,7 +883,7 @@ bool CRangedEngagement::Move(CCircuitUnit* unit,const AIFloat3& dest,bool escape
         // Owner 2026-10-24: max_waypoints sends only the validated route's
         // first legs. A unit that runs out of them re-paths on a later tick
         // (no unvalidated shortcut leg is ever queued).
-        const int cap=unit->GetCircuitDef()->GetRangedPolicy().maxWaypoints;
+        const int cap=ranged::MoveWaypointCap(unit->GetCircuitDef()->GetRangedPolicy().maxWaypoints,unit->IsMoveCapExempt());
         if(cap>=1 && points.size()>size_t(cap)) points.resize(cap);
         path=points; pathCursor=0; query.reset(); moving=true; issuing=true;
         TRY_UNIT(ai,unit,

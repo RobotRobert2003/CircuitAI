@@ -6,7 +6,7 @@ namespace Global { namespace AntiSpam {
     bool Enabled = false;                  // on in experimental_balanced
     // What counts as spam: these unit names, plus (CountCheapArmed) any armed
     // mobile ground unit costing at most MaxSpamCost metal.
-    array<string> SpamDefs = { "corak", "armpw", "leggob", "armflash", "corgator", "leghades", "armflea", "corfav", "armfav" };
+    array<string> SpamDefs = { "corak", "armpw", "leggob", "armflash", "corgator", "leghades", "armflea", "corfav", "armfav", "legscout" };
     bool CountCheapArmed = false;
     float MaxSpamCost = 60.0f;
     // Detection: this many different spam units seen within WindowSeconds,

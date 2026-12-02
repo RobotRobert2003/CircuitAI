@@ -223,6 +223,45 @@ namespace CommanderCombat {
                     if(gun !is null) aiBuilderMgr.SetCommanderCombatOption(key,float(gun.id));
                 }
             }
+            // Owner 2026-11-30 (CommanderPad.cpp): pad caps (0: off), the T2 heavy porc ahead of a
+            // standing T2 special launcher, and T2 seats rebuilding the front's T2 jammers.
+            Option("commander_group_pad_radius",500.f);
+            Option("commander_group_pad_artillery_max",0.f);
+            Option("commander_group_pad_hlt_max",0.f);
+            Option("commander_group_pad_nano_max",0.f);
+            // owner 2026-11-30: a finished defence's build chain (build_chain*.json "defence") adds no nano turret
+            // while defence_chain_nano_max of that nano of ours stand within defence_chain_nano_radius (0: off). Every role.
+            aiBuilderMgr.SetDefenceChainNanoCap(int(aiSetupMgr.ConfigFloat("commander/combat/defence_chain_nano_max",0.f)),
+                aiSetupMgr.ConfigFloat("commander/combat/defence_chain_nano_radius",500.f));
+            Option("commander_group_high_ground",0.f);          // owner 2026-11-30: group artillery onto nearby higher ground
+            Option("commander_group_high_ground_radius",300.f);
+            Option("commander_group_high_ground_gain",24.f);
+            Option("commander_group_high_ground_forward",64.f);
+            Option("commander_group_launcher_heavy",0.f);
+            Option("commander_group_launcher_heavy_ahead",260.f);
+            Option("commander_group_launcher_heavy_radius",350.f);
+            Option("commander_group_launcher_heavy_search",1400.f);
+            Option("commander_group_launcher_heavy_bank",.5f);
+            Option("commander_group_jammer_rebuild",0.f);
+            Option("commander_group_jammer_rebuild_target",.6f);
+            Option("commander_group_jammer_rebuild_behind",1000.f);
+            Option("commander_group_jammer_rebuild_ahead",300.f);
+            Option("commander_group_jammer_rebuild_seconds",5.f);
+            Option("commander_group_jammer_rebuild_energy",500.f);
+            {
+                const array<string> keys={"commander_group_pad_hlt_definition","commander_group_pad_nano_definition","commander_group_launcher_definition",
+                    "commander_group_launcher_heavy_definition"};
+                // Overwatch, Warden, Cacophony; T1/T2 construction turrets; Paralyzer, Catalyst, Perdition; Pulsar, Bulwark, Bastion
+                const array<string> defaults={"armhlt,corhlt,legmg","armnanotc,cornanotc,legnanotc,armnanotct2,cornanotct2,legnanotct2","armemp,cortron,legperdition","armanni,cordoom,legbastion"};
+                for(uint k=0;k<keys.length();++k) {
+                    aiBuilderMgr.SetCommanderCombatOption(keys[k],-1.f);
+                    array<string>@ names=aiSetupMgr.ConfigString("commander/combat/"+keys[k]+"s",defaults[k]).split(",");
+                    for(uint i=0;i<names.length();++i) {
+                        CCircuitDef@ def=ai.GetCircuitDef(names[i]);
+                        if(def !is null) aiBuilderMgr.SetCommanderCombatOption(keys[k],float(def.id));
+                    }
+                }
+            }
             aiBuilderMgr.SetCommanderCombatOption("commander_group_tactical_definition",-1.f);
             array<string>@ tacticalNames=aiSetupMgr.ConfigString("commander/combat/commander_group_tactical_definitions",
                 "armemp,cortron").split(",");   // owner 2026-11-13: Perditions only from FRONT tactical

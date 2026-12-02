@@ -18,6 +18,7 @@
 #include "CircuitAI.h"
 #include "spring/SpringUnit.h"
 #include "util/Utils.h"
+#include "unit/RouteLimit.h"
 
 #include "AISCommands.h"
 
@@ -162,6 +163,8 @@ bool CSupportTask::TryRangedEscort(CCircuitUnit* unit)
 			}
 			from=p;
 		}
+		// Owner 2026-11-30: 2 legs at a time; an empty queue re-paths (above).
+		if (!unit->IsMoveCapExempt() && path.size()>MAX_MOVE_WAYPOINTS) path.resize(MAX_MOVE_WAYPOINTS);
 		TRY_UNIT(circuit,unit,
 			for (size_t i=0;i<path.size();++i) unit->CmdMoveTo(path[i],i?UNIT_COMMAND_OPTION_SHIFT_KEY:0);
 		)

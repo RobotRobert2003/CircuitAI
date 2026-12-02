@@ -98,6 +98,10 @@ namespace FrontPorcClusterCounter {
     // owner 2026-11-18: a T1 gun this rule built is flagged; once the T2 gate passes and a T2 seat is at the
     // group, the faction's T2 gun goes behind that cluster, and once it stands the flagged gun is reclaimed
     dictionary flagged;        // T1 gun unit id -> reclaim attempts so far
+    // owner 2026-11-30 (Mescaline, AI 12): cluster key -> the gun this rule built for it. That gun covers the cluster
+    // wherever native placed it: 4 Agitators landed 480-680 from the forward turret (cover radius 450), so the same
+    // cluster was ordered a gun four times.
+    dictionary served;
     array<AIFloat3> flagSites; // T1 jobs built: the next scan flags our T1 gun nearest each
     array<int> flagSiteUntil;
 
@@ -129,7 +133,7 @@ namespace FrontPorcClusterCounter {
         turrets.resize(0); clusters.resize(0); gunPos.resize(0); gunReach.resize(0); guns.resize(0);
         standing = 0; lastScan = -100000; defsDone = false;
         holds.deleteAll(); waits.deleteAll();
-        flagged.deleteAll(); flagSites.resize(0); flagSiteUntil.resize(0);
+        flagged.deleteAll(); served.deleteAll(); flagSites.resize(0); flagSiteUntil.resize(0);
         @rcTask = null; rcOld = -1; rcKey = "";
         stage = 0; jobUnit = -1; jobT2 = false; jobKind = 0; jobOld = -1; jobTarget = -1; @order = null; @prevTask = null; jobKey = "";
         @guard = null; guardLog = -100000;
@@ -283,9 +287,12 @@ namespace FrontPorcClusterCounter {
                 }
             }
             c.key = Key(c.forward);
+            int64 servedId = -1;   // dictionary ints read through int64
+            if (!served.get(c.key, servedId)) servedId = -1;
             for (uint g = 0; g < guns.length(); ++g) {
                 Gun@ gun = guns[g];
-                if (gun is null || MapHelpers::SqDist(gun.pos, c.forward) > cover * cover) continue;
+                if (gun is null) continue;
+                if (MapHelpers::SqDist(gun.pos, c.forward) > cover * cover && int64(gun.id) != servedId) continue;
                 c.covered = true;
                 if (gun.t2) { c.coveredT2 = true; if (gun.done) c.t2Stands = true; }
                 else if (gun.done && c.oldGun < 0 && flagged.exists("" + gun.id)) c.oldGun = gun.id;
@@ -299,6 +306,38 @@ namespace FrontPorcClusterCounter {
         for (int i = 0; i < nc; ++i) AddGun(aiBattle.GetGroundContactPos(i), aiBattle.GetGroundContactDefId(i));
         const int ng = aiBattle.GetGhostCount();
         for (int i = 0; i < ng; ++i) AddGun(aiBattle.GetGhostPos(i), aiBattle.GetGhostDefId(i));
+    }
+
+    // owner 2026-11-30: our T1 (or T2) cluster guns, finished or framed, from any system, within r of p (this scan),
+    // plus the live order of that tier
+    int GunsNear(const AIFloat3 &in p, bool t2, float r) {
+        int n = 0;
+        const float r2 = r * r;
+        for (uint g = 0; g < guns.length(); ++g)
+            if (guns[g] !is null && guns[g].t2 == t2 && MapHelpers::SqDist(guns[g].pos, p) <= r2) ++n;
+        if (OrderLive() && jobTarget < 0 && jobT2 == t2 && jobKind != 2 && MapHelpers::SqDist(jobSite, p) <= r2) ++n;
+        return n;
+    }
+
+    // owner 2026-11-30: the gun onto the highest reachable buildable ground at least ArtilleryHighGroundGain above
+    // `site` within ArtilleryHighGroundRadius, no more than ArtilleryHighGroundForward closer to the enemy; else `site`
+    AIFloat3 HighGround(CCircuitDef@ d, const AIFloat3 &in site, CCircuitUnit@ b, const AIFloat3 &in enemy) {
+        if (!Global::RoleSettings::Front::ArtilleryHighGround || d is null || b is null) return site;
+        const AIFloat3 fwd(enemy.x - site.x, 0.0f, enemy.z - site.z);
+        const AIFloat3 p = aiBuilderMgr.HighGroundSite(d, site, b, fwd, Global::RoleSettings::Front::ArtilleryHighGroundRadius,
+            Global::RoleSettings::Front::ArtilleryHighGroundGain, Global::RoleSettings::Front::ArtilleryHighGroundForward);
+        if (p.x != site.x || p.z != site.z)
+            Log(d.GetName() + " moved to higher ground " + At(p) + " (height " + int(p.y) + ") from " + At(site) + ", " + int(Dist(p, site)) + " away");
+        return p;
+    }
+
+    // owner 2026-11-30: HighGround towards the enemy start nearest `site` (for callers with no cluster)
+    AIFloat3 HighGroundAhead(CCircuitDef@ d, const AIFloat3 &in site, CCircuitUnit@ b) {
+        array<AIFloat3> enemies = Lanes::EnemyStarts();
+        if (enemies.length() == 0) return site;
+        AIFloat3 enemy = enemies[0];
+        for (uint e = 1; e < enemies.length(); ++e) if (MapHelpers::SqDist(site, enemies[e]) < MapHelpers::SqDist(site, enemy)) enemy = enemies[e];
+        return HighGround(d, site, b, enemy);
     }
 
     bool Busy(CCircuitUnit@ u) {
@@ -465,6 +504,7 @@ namespace FrontPorcClusterCounter {
         }
         Log((jobKind == 1 ? "T2 upgrade gun" : "gun") + " built at " + At(jobSite) + " behind cluster " + jobKey + " in " + ((ai.frame - orderFrame) / SECOND) + " s"
             + (jobKind == 1 ? "; flagged T1 gun " + jobOld + " is reclaimed once it stands" : ""));
+        if (jobTarget >= 0 && jobKind == 0) served.set(jobKey, int64(jobTarget));   // owner 2026-11-30: covers jobKey
         // owner 2026-11-18: a T1 gun of this rule is flagged for a later T2 upgrade
         // owner 2026-11-23: by the frame's id (Live 11-23: guns placed 185-230 from the ordered site were never
         // found within 128 of it); the site search stays as the fallback when no id was seen
@@ -644,18 +684,21 @@ namespace FrontPorcClusterCounter {
                 continue;
             }
             if (c.coveredT2 || !t2Gate) continue;
+            // owner 2026-11-30: no upgrade past PorcClusterT2AreaMax T2 guns in the area (the old T1 gun stays)
+            if (GunsNear(c.forward, true, Global::RoleSettings::Front::PorcClusterAreaRadius) >= Global::RoleSettings::Front::PorcClusterT2AreaMax) continue;
             bool anyT2 = false;
             CCircuitUnit@ b = T2Seat(centre, anyT2);
             if (b is null || MapHelpers::SqDist(b.GetPos(ai.frame), c.forward) > reach * reach) continue;
             CCircuitDef@ d = Pick(t2Defs, b);
             if (d is null) continue;
             float clear = 0.0f;
-            const AIFloat3 site = Site(d, b, c, clear);
+            AIFloat3 site = Site(d, b, c, clear);
             if (site.x < 0.0f) {
                 holds.set(c.key, ai.frame + HoldSeconds * SECOND);
                 Log("cluster " + c.key + ": no " + d.GetName() + " upgrade site behind " + At(c.forward) + "; held " + HoldSeconds + " s");
                 continue;
             }
+            site = HighGround(d, site, b, c.enemy);   // owner 2026-11-30: nearby higher ground, else the site
             if (d.maxThisUnit >= 0 && d.maxThisUnit <= d.count) d.maxThisUnit = d.count + 1;
             if (!d.IsAvailable(ai.frame)) return;
             IUnitTask@ o = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::HIGH, d, site,
@@ -715,6 +758,28 @@ namespace FrontPorcClusterCounter {
                     if (int64(ai.frame) - since < int64(Global::RoleSettings::Front::PorcClusterT2WaitSeconds * SECOND)) continue;
                 }
             }
+            // owner 2026-11-30 (Mescaline, AI 12: 5 Agitators for 3 neighbouring clusters, each counted only its
+            // own forward turret): at most PorcClusterT1AreaMax T1 guns of ours within PorcClusterAreaRadius; past
+            // that the cluster takes a T2 gun (no income gate) or waits for a T2 seat, and a full T2 area holds it.
+            const float areaR = Global::RoleSettings::Front::PorcClusterAreaRadius;
+            const bool t1Full = !t2 && GunsNear(c.forward, false, areaR) >= Global::RoleSettings::Front::PorcClusterT1AreaMax;
+            if (t1Full) {
+                bool anyT2 = false;
+                @b = T2Seat(centre, anyT2);
+                if (b is null) {
+                    holds.set(c.key, ai.frame + HoldSeconds * SECOND);
+                    Log("cluster " + c.key + " [" + c.names + "]: " + Global::RoleSettings::Front::PorcClusterT1AreaMax
+                        + " T1 guns within " + int(areaR) + ": no more T1, waiting for a T2 seat (" + (anyT2 ? "on its way" : "none") + "); held " + HoldSeconds + " s");
+                    continue;
+                }
+                t2 = true;
+            }
+            if (t2 && GunsNear(c.forward, true, areaR) >= Global::RoleSettings::Front::PorcClusterT2AreaMax) {
+                holds.set(c.key, ai.frame + HoldSeconds * SECOND);
+                Log("cluster " + c.key + " [" + c.names + "]: " + Global::RoleSettings::Front::PorcClusterT2AreaMax
+                    + " T2 guns already within " + int(areaR) + "; held " + HoldSeconds + " s");
+                continue;
+            }
             if (b is null) {
                 CCircuitUnit@ con = ai.GetTeamUnit(FrontConstructors::seats[FrontConstructors::COMMANDER]);
                 if (con !is null && CommanderGroup::Eligible(con) && Free(con) && Pick(t1Defs, con) !is null) @b = con;
@@ -724,13 +789,14 @@ namespace FrontPorcClusterCounter {
             CCircuitDef@ d = Pick(t2 ? t2Defs : t1Defs, b);
             if (d is null) continue;
             float clear = 0.0f;
-            const AIFloat3 site = Site(d, b, c, clear);
+            AIFloat3 site = Site(d, b, c, clear);
             if (site.x < 0.0f) {
                 holds.set(c.key, ai.frame + HoldSeconds * SECOND);
                 Log("cluster " + c.key + " [" + c.names + "]: no " + d.GetName() + " site behind its forward turret "
                     + At(c.forward) + " for " + b.circuitDef.GetName() + "; held " + HoldSeconds + " s");
                 continue;
             }
+            site = HighGround(d, site, b, c.enemy);   // owner 2026-11-30: nearby higher ground, else the site
             if (d.maxThisUnit >= 0 && d.maxThisUnit <= d.count) d.maxThisUnit = d.count + 1;
             if (!d.IsAvailable(ai.frame)) return;
             IUnitTask@ o = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::HIGH, d, site,

@@ -567,9 +567,21 @@ public:
 		std::unordered_set<CCircuitDef::Id> threats;  // what it snipes
 		std::unordered_map<CCircuitDef::Id, int> threatRank;  // fallback tier ("fallback_tiers", else position in "threats"): lower goes first
 		float syncHoldBand = 150.f;  // synced volley: wait this far outside own range (owner 2026-11-24)
+		// 2026-11-30 (SD-129, two Pulsars): an outranged double heavy is hit in waves from a hold
+		// ring outside its reach. A wave fires with syncWaveMin (at most the group, at least 3) at
+		// the ring and none else within syncWaveBand of it, or 3+ after syncWaveWaitFrames / a hit;
+		// a launcher at the ring joins a fight with syncJoinEngaged released launchers in range.
+		int syncWaveMin = 6;
+		float syncWaveBand = 500.f;
+		int syncWaveWaitFrames = 20 * 30;
+		int syncJoinEngaged = 2;
 		// Owner 2026-11-24 23:38Z: "join me in attacking this target". A launcher on a snipe (stage 2+)
 		// calls every artillery within this radius of it onto its threat (see ArtySnipeStep / FindTarget).
-		float callRadius = 3500.f;
+		float callRadius = 400.f;       // owner 2026-11-30: a launcher that joined a snipe calls within this
+		float callFirstRadius = 750.f;  // owner 2026-11-30: the launcher that started the snipe calls within this
+		// A double heavy (or a threat an allied group is on) starts a snipe from this far (was recruit_radius,
+		// 2026-11-23 Smolders: 6 Ambassadors idle 1640-1730 from a Pulsar outside the 1500 trigger).
+		float startRadius = 2000.f;
 		// Owner 2026-11-03 01:36Z: Pulsar, Bulwark, Bastion. No prep porc: attacked
 		// from snipe_range_fraction (seen: until dead, at most visible_max_volleys;
 		// ghost: "volleys", then "volleys" more if seen alive).
@@ -1117,6 +1129,26 @@ private:
 	std::unordered_map<const IUnitTask*, int> droneAATasks;  // task -> tier (0 light, 1 T1.5)
 	std::unordered_map<int, std::pair<int, springai::AIFloat3>> droneAAHits;  // drone id -> last hit on us (frame, position)
 	std::unordered_map<int, float> carrierReach;  // def id -> drone reach, < 0 when not a carrier
+
+	/*
+	 * Air attacker ledger (owner 2026-11-30, T3 heavy fighter escort). Script
+	 * registers (victim def, attacker def) pairs with AirAttackWatch; every hit
+	 * by a visible attacker of a watched def on one of our units of a watched
+	 * def is kept as attacker id -> last frame. AirAttackers counts the distinct
+	 * attackers since a frame, AirAttackLast gives the newest hit (-1 = none).
+	 * Bounded: per victim at most 32 attackers, entries older than 60 s are
+	 * pruned on each hit; a victim's entry goes when it dies. O(1) per hit for
+	 * unwatched units (two set lookups).
+	 */
+public:
+	void AirAttackWatch(CCircuitDef* victim, CCircuitDef* attacker);
+	int AirAttackers(ICoreUnit::Id unitId, int sinceFrame) const;
+	int AirAttackLast(ICoreUnit::Id unitId) const;
+private:
+	void AirAttackHit(CCircuitUnit* unit, CEnemyInfo* attacker);
+	std::unordered_set<CCircuitDef::Id> airAtkVictimDefs;
+	std::unordered_set<CCircuitDef::Id> airAtkAttackerDefs;
+	std::unordered_map<ICoreUnit::Id, std::unordered_map<ICoreUnit::Id, int>> airAtkHits;  // victim -> attacker -> frame
 };
 
 } // namespace circuit

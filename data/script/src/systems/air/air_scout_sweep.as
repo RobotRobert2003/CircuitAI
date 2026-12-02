@@ -313,9 +313,28 @@ namespace AirScoutSweep {
         result.x /= float(points.length()); result.z /= float(points.length());
         return result;
     }
+    // The nuke wave's axis (owner 2026-11-30, Kings Assault): lobby games list no
+    // script starts, so the axis ran from this AIR's own start (a corner spot) to
+    // its point mirror, the opposite corner. The lanes then ran diagonally and
+    // their far edges bunched on one map edge round TECH's first nuke target
+    // instead of crossing the map. A wave runs from our team's starts (the allied
+    // spots) to the enemy's (lobby start boxes, Lanes::EnemyStarts), so each lane
+    // flies across to the map edge opposite our side.
+    void WaveAxis(AIFloat3 &out home, AIFloat3 &out enemy) {
+        home = Mean(Lanes::AllyStarts(), Global::Map::StartPos);
+        const AIFloat3 mirror(float(AiTerrainWidth())-home.x, 0, float(AiTerrainHeight())-home.z);
+        enemy = Mean(Lanes::EnemyStarts(), mirror);
+        if (MapHelpers::SqDist(home, enemy) < 512.0f*512.0f) enemy = mirror;
+    }
     bool Plan() {
-        const AIFloat3 home = Mean(Lanes::ScriptStarts(false), Global::Map::StartPos);
-        const AIFloat3 enemy = Mean(Lanes::ScriptStarts(true), AirScreen::Enemy(home));
+        // a nuke wave (TECH's silo call, every 3rd launch, an overnuke round): untargeted and urgent
+        const bool wave = wantUrgent && !Targeted();
+        AIFloat3 home, enemy;
+        if (wave) WaveAxis(home, enemy);
+        else {
+            home = Mean(Lanes::ScriptStarts(false), Global::Map::StartPos);
+            enemy = Mean(Lanes::ScriptStarts(true), AirScreen::Enemy(home));
+        }
         const float dx = enemy.x-home.x, dz = enemy.z-home.z;
         const float length = sqrt(dx*dx+dz*dz);
         if (length < 1.0f) return false;
@@ -342,15 +361,16 @@ namespace AirScoutSweep {
                 if (goal.x < 0 && AirLayout::Inside(b,128) && !AirHome::Friendly(b)
                     && (aiTerrainMgr.CanUpgradeTerrain(ground,b) || (water !is null && aiTerrainMgr.CanUpgradeTerrain(water,b)))) goal=b;
             }
-            if (start.x < 0 || (goal.x < 0 && !Targeted())) continue;
-            // The far buildable edge of this lane (owner 2026-11-06): the last
-            // buildable sample walking on past the enemy starts, at most 40 per lane.
+            if (start.x < 0 || (goal.x < 0 && !Targeted() && !wave)) continue;
+            // A wave's lane ends on the map edge across from our side (owner 2026-11-30;
+            // 2026-11-06: the last buildable sample past the enemy starts, which on a
+            // corner axis was the near map edge round the first nuke target): straight
+            // on from staging along the axis, 128 inside the edge, water or not.
             AIFloat3 rim = goal;
-            if (wantUrgent && !Targeted()) for (int step = 0; step < 40; ++step) {
-                const float along = float(step)*0.025f;
-                const AIFloat3 c(enemy.x+forward.x*length*along+across.x*offset,0,enemy.z+forward.z*length*along+across.z*offset);
-                if (!AirLayout::Inside(c,128)) break;
-                if (aiTerrainMgr.CanUpgradeTerrain(ground,c) || (water !is null && aiTerrainMgr.CanUpgradeTerrain(water,c))) rim = c;
+            if (wave) {
+                const float reach = LolCannonRecon::ToEdge(start,forward.x,forward.z,128.0f);
+                rim = AIFloat3(start.x+forward.x*reach,0,start.z+forward.z*reach);
+                if (goal.x < 0) goal = rim;
             }
             staging.insertLast(start); targets.insertLast(goal); rims.insertLast(rim);
         }
@@ -575,8 +595,12 @@ namespace AirScoutSweep {
             array<AIFloat3>@ route = null;
             if (Targeted()) @route = LolCannonRecon::Route(starts[slot],wantAt,slot,int(starts.length()),wantSpread);
             else if (wantUrgent && slot < int(edges.length())) {
-                // a nuke wave: one waypoint at the lane's far edge, then back to staging
-                @route = array<AIFloat3>(); route.insertLast(edges[slot]); route.insertLast(starts[slot]);
+                // a nuke wave: out to the lane's opposite map edge, then (owner 2026-11-30) a
+                // diagonal rebound home: back to the staging point half the package's width
+                // along, so the return leg crosses ground the outbound lanes did not
+                const int lanes = int(starts.length());
+                const int back = lanes > 1 ? (slot + lanes / 2) % lanes : slot;
+                @route = array<AIFloat3>(); route.insertLast(edges[slot]); route.insertLast(starts[back]);
                 turning.set(ids[i], edges[slot]);
             }
             else { @route = array<AIFloat3>(); route.insertLast(goals[slot]); }

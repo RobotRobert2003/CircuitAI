@@ -335,7 +335,7 @@ namespace TechRules {
     // antinukes, and while the defence crew lives it alone builds them (one T2 constructor each job)
     bool DefenceWorkBarred(CCircuitUnit@ u)
     {
-        if (TechGrowth::Dedicated(u) || TechBuild::IsDedicatedAirCon(u)) return true;
+        if ((TechGrowth::Dedicated(u) || TechBuild::IsDedicatedAirCon(u)) && !TechGrowth::AntiNukeOwed()) return true;
         if (!Global::RoleSettings::Tech::DefenceWorkCrewOnly || TechDefenceCrew::crewId < 0 || TechDefenceCrew::Owns(u.id)) return false;
         return ai.GetTeamUnit(TechDefenceCrew::crewId) !is null;
     }
@@ -729,9 +729,12 @@ namespace TechRules {
         }
         bool openingWorker = MetalEconomy::Active() && MetalEconomy::OpeningWorker(u);
         const bool nukeRush = TechChain::NukeRush();
+        // owner 2026-11-30: a dedicated eco builder takes only its own rows (and the nuke rush's chain)
+        const bool ecoExclusive = TechGrowth::Exclusive(u);
         for (uint i = 0; i < table.length(); ++i) {
             Rule@ r = table[i];
             if (dedicatedEconomy && r.key == "weapons.super") continue;
+            if (ecoExclusive && !TechGrowth::SeatRow(r.key, nukeRush)) continue;
             // D-229: a first-shot investment has a fixed upgrade/build-power
             // budget. Once its silo stands this gate disappears; the shared
             // economic policy and its placement sequence are unchanged.

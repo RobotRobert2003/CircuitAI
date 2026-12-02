@@ -121,6 +121,14 @@ public:
 	// last product while the AI's next order is delayed (RecruitTask::ExecuteLagRepeat)
 	bool IsLagRepeat() const { return lagRepeat; }
 	void SetLagRepeat(bool value) { lagRepeat = value; }
+	// Owner 2026-11-30 (mass mode, MAX_MOVE_WAYPOINTS): the rest of a script
+	// one-shot route (CmdOrderOnce) beyond the 2 points sent; the player task
+	// sends the next 2 when the unit idles. Cleared once sent out.
+	std::vector<springai::AIFloat3> orderRoute;
+	bool orderFight = false;
+	// Owner 2026-11-30: aircraft and all-terrain units (movedef maxSlope > 0.8,
+	// as MexOwnership's field classes) keep their full routes: no 2-waypoint cap.
+	bool IsMoveCapExempt() const;
 	void SetProducerId(int value, int frame) { producerId = value; productionFrame = frame; }
 
 	void SetAllowedToJump(bool value) { isAllowedToJump = value; }
@@ -193,12 +201,6 @@ public:
 	// commander target owns the unit's priority list; restored on its release.
 	void SendTaskTarget(int targetId);
 	void CancelTaskTarget(int targetId);
-	// Owner 2026-10-25 unit-count throttle (util/LagLoad.h). False drops the
-	// order; orders in the same frame as the last accepted one always pass.
-	bool LagAllowMove();
-	bool LagAllowTarget();
-	bool LagAllowTurret();
-	bool LagIdleBuilder();
 	// Commander snipe (D-352): a scouted enemy commander in range replaces the
 	// priority list; the unit keeps its move and other orders. -1 releases.
 	void SetCommanderTarget(int commId, int frame);
@@ -297,7 +299,6 @@ private:
     bool RepeatState(int& sent, int& sentFrame, int value);
     int commMoveFrame=-100000; // owner 2026-10-24: last new commander MOVE
     int microUntil=-1; bool microIssuing=false; // owner 2026-11-08: assault micro gate
-    int lagMoveFrame=-100000, lagTargetFrame=-100000, lagTurretFrame=-100000; // owner 2026-10-25
 	ITravelAction* travelAct;
 
 	int moveFails;

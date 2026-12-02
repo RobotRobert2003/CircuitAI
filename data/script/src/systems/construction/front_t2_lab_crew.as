@@ -10,6 +10,11 @@
 //  - while a gate blocks the order it assists the T1 factory, and after T2LabCrewMaxBlockedSeconds it is released;
 //  - when a T2 factory of ours stands it is released into the general builder pool (a FRONT seat if one is open).
 // One [FRONT][T2Lab] line, at most every T2LabCrewLogSeconds once a trigger has passed, names the gate that blocks.
+// Owner 2026-11-30 (Hades Ponds, team 11: "a lost t2 lab gets rebuilt as that same t2 lab"): the crew remembers the
+// T2 bot lab / vehicle plant we last had (framed or standing). When it is lost and no T2 factory of ours stands, the
+// crew re-arms (trigger "rebuild") and builds that same kind again. A frame nobody works on no longer counts as
+// staffed: legavp 10129 sat framed with 0 builders for 6+ minutes while the crew waited on it. Such a frame gets the
+// crew, or (no crew alive, unstaffed HelpAfterSeconds) one idle FRONT constructor that helps it up (HelpFrame).
 // Null guards: the crew is held by id only and resolved with ai.GetTeamUnit at every use; task handles are checked
 // with IsDead and dropped in TaskRemoved; after release crewId is -1, so Owns/Work return false/null for everyone.
 namespace FrontT2LabCrew {
@@ -28,6 +33,11 @@ namespace FrontT2LabCrew {
     bool wanted = false;
     string latched = "";          // the first trigger that passed: kept, so an income dip below the line does not undo it
     int lastFactoryAsk = -100000; // last T1 lab/plant ask that reached FactoryMakeTask (log only)
+    string lastLab = "";          // the T2 bot lab / vehicle plant we last had framed or standing ("" = none yet)
+    int helperId = -1;            // the idle FRONT constructor helping an unstaffed frame up (by id; -1 = none)
+    int frameIdleSince = -1;      // first frame our T2 factory frame was seen with no builder (-1 = staffed/none)
+    const int HelpAfterFrames = 10 * SECOND;
+    IUnitTask@ helpTask = null;   // the repair order on that frame (crew or helper), when it cannot join the order itself
 
     const int RecruitRetryFrames = 30 * SECOND;   // a finished recruit's unit is still being admitted
     const int ClaimFrames = 240 * SECOND;         // a recruit not delivered by then is not ours any more
@@ -41,12 +51,11 @@ namespace FrontT2LabCrew {
         return UnitHelpers::IsT2BotLab(n) || UnitHelpers::IsT2VehicleLab(n);
     }
     bool Live(IUnitTask@ t) { return t !is null && !t.IsDead(); }
-    // A live order someone is on: framed, or with a builder assigned. Moonshine Run headless (2026-11-23):
-    // queued T2 factory orders nobody took sat for minutes, so a bare live order must not block the crew.
+    // A live order with a builder assigned. Moonshine Run headless (2026-11-23): queued T2 factory orders nobody
+    // took sat for minutes, so a bare live order must not block the crew. Hades Ponds (2026-11-30): neither may a
+    // frame with no builder on it (the crew's Work helps such a frame up).
     bool Staffed(IUnitTask@ t) {
         if (!Live(t)) return false;
-        IBuilderTask@ b = cast<IBuilderTask>(t);
-        if (b !is null && b.target !is null) return true;
         array<CCircuitUnit@>@ us = t.GetUnits();
         return us !is null && us.length() > 0;
     }
@@ -70,9 +79,40 @@ namespace FrontT2LabCrew {
         for (uint i = 0; i < keys.length(); ++i) {
             CCircuitUnit@ f = null;
             if (!Factory::allFactories.get(keys[i], @f) || f is null || f.circuitDef is null) continue;
-            if (f.GetBuildProgress() >= 1.0f && IsT2Factory(f.circuitDef)) return true;
+            if (f.GetBuildProgress() >= 1.0f && IsT2Factory(f.circuitDef)) { lastLab = f.circuitDef.GetName(); return true; }
         }
         return false;
+    }
+    // The kind the crew builds: the T2 factory we lost if we had one, else the kind of our primary T1 factory
+    bool WantBot() {
+        if (lastLab.length() > 0) return UnitHelpers::IsT2BotLab(lastLab);
+        return KindBot();
+    }
+    // A T1 factory of that kind stands (its constructor can build the T2 one)
+    bool T1KindStands(bool bot) {
+        return UnitDefHelpers::SumUnitDefCounts(bot ? UnitHelpers::GetAllT1BotLabs() : UnitHelpers::GetAllT1VehicleLabs()) > 0;
+    }
+    // The live T2 factory order whose frame stands with no builder on it, else null. The task is checked live
+    // before its target is read: native aborts the frame's task when the frame dies, so a live task's target stands.
+    IBuilderTask@ IdleFrame() {
+        if (!Live(anyOrder)) return null;
+        IBuilderTask@ b = cast<IBuilderTask>(anyOrder);
+        if (b is null || b.target is null) return null;
+        array<CCircuitUnit@>@ us = anyOrder.GetUnits();
+        if (us !is null && us.length() > 0) return null;
+        if (Live(helpTask)) {
+            array<CCircuitUnit@>@ hs = helpTask.GetUnits();
+            if (hs !is null && hs.length() > 0) return null;
+        }
+        return b;
+    }
+    // A repair order on the frame, kept so the frame counts as worked on (null when the enqueue was refused)
+    IUnitTask@ RepairFrame(IBuilderTask@ b) {
+        if (b is null || b.target is null) return null;
+        if (Live(helpTask)) return helpTask;
+        IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, b.target, 30 * SECOND));
+        @helpTask = t;
+        return t;
     }
     string LabName(bool bot, const string &in side) {
         if (bot) return UnitHelpers::GetT2BotLabForSide(side);
@@ -131,8 +171,12 @@ namespace FrontT2LabCrew {
         if (crewId >= 0 || Live(recruit) || ai.frame - recruitFrame < RecruitRetryFrames) return null;
         if (factory.GetBuildProgress() < 1.0f) return null;
         const string fname = factory.circuitDef.GetName();
-        const bool bot = UnitHelpers::IsT1BotLab(fname);
-        if (!bot && !UnitHelpers::IsT1VehicleLab(fname)) return null;
+        const bool facBot = UnitHelpers::IsT1BotLab(fname);
+        if (!facBot && !UnitHelpers::IsT1VehicleLab(fname)) return null;
+        // a lost T2 lab comes back as the same kind: its T1 factory recruits the crew (any T1 factory when that kind is gone)
+        const bool want = WantBot();
+        if (want != facBot && T1KindStands(want)) return null;
+        const bool bot = (want == facBot) ? want : facBot;
         lastFactoryAsk = ai.frame;
         if (Staffed(anyOrder)) return null;   // a T2 factory order is framed or has a builder on it
         const string side = UnitHelpers::GetSideForUnitName(fname);
@@ -144,7 +188,11 @@ namespace FrontT2LabCrew {
         if (trig.length() == 0) trig = latched;
         // Moonshine Run headless (2026-11-23): the base seat re-ordered the lab every 180 s and each order died
         // unstaffed, so the cooldown never ran out; the crew joins such an order, or waits out the cooldown assisting
-        if (trig.length() == 0 || Gate(bot, side, false).length() > 0 || T2Standing()) return null;
+        // an unstaffed frame of ours waits: the crew is recruited to help it up (the cap gate counts that frame)
+        IBuilderTask@ waiting = Live(anyOrder) ? cast<IBuilderTask>(anyOrder) : null;
+        const bool frameWaits = waiting !is null && waiting.target !is null;
+        if (trig.length() == 0 || T2Standing()) return null;
+        if (frameWaits ? (FrontRecovery::Active() || !Team::Donation::FrontFactoryAllowed()) : Gate(bot, side, false).length() > 0) return null;
         for (uint i = 0; i < FrontConstructors::candidates.length(); ++i) {
             CCircuitDef@ def = ai.GetCircuitDef(FrontConstructors::candidates[i]);
             if (def is null || !factory.circuitDef.CanBuild(def) || !def.IsAvailable(ai.frame)) continue;
@@ -178,6 +226,7 @@ namespace FrontT2LabCrew {
         return true;
     }
     void OnRemoved(CCircuitUnit@ unit) {
+        if (unit !is null && unit.id == helperId) helperId = -1;
         if (unit is null || crewId < 0 || unit.id != crewId) return;
         GenericHelpers::LogUtil("[FRONT][T2Lab] crew " + crewId + " lost", 1);
         crewId = -1;
@@ -186,7 +235,7 @@ namespace FrontT2LabCrew {
 
     // Builder tasks (manager/builder.as AiTaskAdded / AiTaskRemoved)
     void TaskAdded(IUnitTask@ task) {
-        if (!Enabled() || released) return;
+        if (!Enabled()) return;
         IBuilderTask@ b = cast<IBuilderTask>(task);
         if (b is null || b.IsDead() || !IsT2Factory(b.buildDef)) return;
         @anyOrder = task;
@@ -198,6 +247,7 @@ namespace FrontT2LabCrew {
             @order = null;
         }
         if (task is anyOrder) @anyOrder = null;
+        if (task is helpTask) @helpTask = null;
     }
 
     // Builder ask (manager/builder.as, FRONT block, first): the crew's only job
@@ -215,7 +265,7 @@ namespace FrontT2LabCrew {
                 // a frame stands: help it up, whoever's order it is
                 if (cur is anyOrder) return cur;
                 if (b.buildDef !is null && u.circuitDef.CanBuild(b.buildDef)) return anyOrder;
-                return aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, b.target, 30 * SECOND));
+                return RepairFrame(b);
             }
             if (b !is null && b.buildDef !is null && u.circuitDef.CanBuild(b.buildDef)) return anyOrder;
             // an unframed order of a kind we cannot build: our own kind below (MaxT2BotLabs/MaxT2VehicleLabs still cap)
@@ -253,9 +303,60 @@ namespace FrontT2LabCrew {
         return FrontConstructors::AssistFactory(u);
     }
 
+    // Builder ask (manager/builder.as, FRONT block, after the crew and caretakers): an idle FRONT constructor helps
+    // an unstaffed T2 factory frame up when no crew is alive to do it (one helper at a time). Every handle is
+    // re-checked here: the helper by id, the order with IsDead, the frame only through the live order.
+    IUnitTask@ HelpFrame(CCircuitUnit@ u) {
+        if (!Enabled() || u is null || u.circuitDef is null || Owns(u)) return null;
+        if (helperId >= 0 && ai.GetTeamUnit(helperId) is null) helperId = -1;   // null guard: died unseen
+        IBuilderTask@ b = Live(anyOrder) ? cast<IBuilderTask>(anyOrder) : null;
+        if (b is null || b.target is null) {
+            if (helperId == u.id) helperId = -1;
+            return null;
+        }
+        if (helperId >= 0 && helperId != u.id) return null;
+        IUnitTask@ cur = u.task;
+        if (Live(cur) && (cur.IsExternalControlled() || cur.GetType() == int(Task::Type::PLAYER)
+            || cur.GetType() == int(Task::Type::RETREAT))) return null;
+        if (helperId < 0) {
+            if (!FrontConstructors::Eligible(u) || CommanderGroup::Owns(u.id) || FrontTactical::Owns(u)
+                || FrontAgitator::OnOrder(u)) return null;
+            if (Staffed(anyOrder) || Crew() !is null) return null;   // someone is on it, or the crew comes
+            if (frameIdleSince < 0 || ai.frame - frameIdleSince < HelpAfterFrames) return null;
+            helperId = u.id;
+            GenericHelpers::LogUtil("[FRONT][T2Lab] " + u.circuitDef.GetName() + " " + u.id + " helps the unstaffed "
+                + (b.buildDef !is null ? b.buildDef.GetName() : "?") + " frame up (idle "
+                + ((ai.frame - frameIdleSince) / SECOND) + " s)", 1);
+        }
+        if (cur is anyOrder) return cur;
+        if (b.buildDef !is null && u.circuitDef.CanBuild(b.buildDef)) return anyOrder;
+        return RepairFrame(b);
+    }
+
     // Once a second (front.as Front_MainUpdate): release once a T2 factory stands; the gate log line
     void Tick() {
-        if (!Enabled() || released) return;
+        if (!Enabled()) return;
+        if (released) {
+            // the T2 factory we had is gone (an unfinished frame of it may stand: the crew helps it up)
+            if (lastLab.length() == 0 || T2Standing()) return;
+            released = false;
+            latched = "rebuild";
+            recruitFrame = -100000;
+            GenericHelpers::LogUtil("[FRONT][T2Lab] lost " + lastLab + ": crew re-armed to rebuild it", 1);
+        }
+        // a T2 factory frame of ours stands: that kind is the one a loss brings back (an unframed order does not count:
+        // headless Hades 11-30, an early unframed legalab order latched "rebuild" and recruited the crew at 2 min)
+        if (Live(anyOrder)) {
+            IBuilderTask@ fb = cast<IBuilderTask>(anyOrder);
+            if (fb !is null && fb.target !is null && fb.buildDef !is null) lastLab = fb.buildDef.GetName();
+        }
+        // an unstaffed frame: since when (HelpFrame waits HelpAfterFrames); the helper ends with the order or its unit
+        if (IdleFrame() is null) frameIdleSince = -1;
+        else if (frameIdleSince < 0) frameIdleSince = ai.frame;
+        if (helperId >= 0 && (ai.GetTeamUnit(helperId) is null || !Live(anyOrder))) helperId = -1;
+        // the helper went to other work and the frame sits again: another (or the same) idle constructor may come
+        if (helperId >= 0 && frameIdleSince >= 0 && ai.frame - frameIdleSince >= HelpAfterFrames) helperId = -1;
+        if (helpTask !is null && !Live(helpTask)) @helpTask = null;
         if (T2Standing()) {
             wanted = false;
             if (crewId >= 0) Release("a T2 factory stands", true);
@@ -264,10 +365,12 @@ namespace FrontT2LabCrew {
         }
         if (crewId >= 0 && Crew() is null) { crewId = -1; blockedSince = -1; }   // null guard: died unseen
         const string side = Global::AISettings::Side;
-        const bool bot = crewId >= 0 ? crewBot : KindBot();
+        const bool bot = crewId >= 0 ? crewBot : WantBot();
         const float mi = Economy::GetMinMetalIncomeLast10s();
         string trig = Trigger(bot, side, mi);
         if (trig.length() > 0 && latched.length() == 0) latched = trig;
+        // a T2 factory was ordered once already (and is not standing): its trigger has passed
+        if (latched.length() == 0 && lastLab.length() > 0) latched = "rebuild";
         if (trig.length() == 0 && latched.length() > 0) trig = latched + " (held)";
         wanted = trig.length() > 0;
         if (!wanted && crewId < 0) return;

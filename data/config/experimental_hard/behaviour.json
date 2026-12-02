@@ -1553,7 +1553,7 @@
 				"retreat": 0
 			},
 			"armflea": {
-				"role": ["scout", "spam", "anti_spam"],
+				"role": ["scout", "spam"],
 				"attribute": ["rare"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "commander": 10.0, "vs": {"air": 0.0, "surf": 0.0, "water": 0.0, "commander": 10.0}},
 				"ignore": true,
@@ -1932,7 +1932,6 @@
 			"armliche": {
 				"retreat": 0.0,  // owner 2026-11-20: capital ships fight to the end (a plane retreat with no pad hovered in the enemy base)
 				"role": ["bomber", "air"],
-				"lag_exempt": true,  // owner 2026-11-12: never throttled (LagLoad), like commanders
 				"attribute": ["siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0,
 					"vs": { "spam": 0}	
@@ -2254,7 +2253,7 @@
 			// CORTEX T1 VEHICLE - corvp
 	
 			"corfav": {
-				"role": ["scout", "spam", "anti_spam"],
+				"role": ["scout", "spam"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},

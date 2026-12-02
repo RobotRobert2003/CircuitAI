@@ -62,6 +62,8 @@ namespace AirRules {
         }
         @t = AirBuild::Factory(u, false);
         if (t !is null) return AirBuild::Record(t, Team::Ferry::requestPending ? "transport.plant" : "opening.plant", u);
+        @t = AirDefence::OpeningAA(u);
+        if (t !is null) return AirBuild::Record(t, "opening.aa", u);
         if (!AirEconomy::recovery && AirEconomy::OpeningSupportNeeded()) {
             @t = AirBuild::Nano(u, true);
             if (t !is null) return AirBuild::Record(t, "opening.support", u);
@@ -87,6 +89,12 @@ namespace AirRules {
             @t=AirBuild::Utility(u,UnitHelpers::GetMetalStorageNameForSide(side),Task::BuildType::STORE,4);
             if (t !is null) return AirBuild::Record(t,"transition.storage",u);
         }
+        // Owner 2026-11-30 (half pad): the pad's reactor chain and its turrets come before
+        // reclaim, converters and the shared chooser.
+        @t = AirGrowth::PadReactor(u);
+        if (t !is null) return AirBuild::Record(t, "pad.reactor", u);
+        @t = AirEcoLayout::PadSupport(u);
+        if (t !is null) return AirBuild::Record(t, "pad.support", u);
         @t = AirReclaim::MakeTask(u);
         if (t !is null) return AirBuild::Record(t, "energy.reclaim", u);
         if (!commander) { // AirThinHome: the replacement goes ahead of support and shared growth

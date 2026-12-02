@@ -488,7 +488,18 @@
 			// Owner 2026-11-24 (Bismuth): with no clear firing spot, tier order, nearest first inside a tier (was "threats" order).
 			"fallback_tiers": [["armanni", "cordoom", "legbastion"], ["cortoast", "armamb", "legacluster"]],   // Pulsar = Bulwark = Bastion, then Persecutor = Rattlesnake = Eviscerator
 			"sync_hold_band": 150,        // synced volley: one attack command, waiting units stop this far outside own range until the release
-			"call_radius": 3500,          // owner 2026-11-24: "join me in attacking this target": a launcher on a snipe calls free Ambassadors/Negotiators/Boreas (and gathering ones on a worse or smaller group) within this radius, and every artillery with join_calls / artillery task takes the called threat when in range (after commanders)
+			// Owner 2026-11-30 (Project SD-129 ~28:00, two Pulsars): the first launcher fired a 1-unit "volley" and every later
+			// one walked in alone (14+ lost, no group volley). An outranged double heavy is now hit in waves: launchers wait
+			// with fire held at the hold ring (outside the threat's reach + threat_margin, and sync_hold_band outside their
+			// own range), backing out if inside its weapon range. A wave fires once sync_wave_min (at most the whole group,
+			// at least 3) are at the ring and none else is within sync_wave_band of it, or 3+ after sync_wave_wait_seconds
+			// or a hit; only launchers at the ring fire, the rest form the next wave. A launcher at the ring joins a fight
+			// with sync_join_engaged released launchers in range (0 off). Fewer than 3 on it for the wait: given up.
+			"sync_wave_min": 6,          // SD-129: uphill the wave walks ~450 inside a Pulsar's reach before it can fire (2 Pulsars: ~1 loss / 5 s)
+			"sync_wave_band": 500,
+			"sync_wave_wait_seconds": 20,
+			"sync_join_engaged": 2,
+			"call_radius": 400,           // owner 2026-11-30: a launcher that JOINED a snipe calls within 400; the one that started it within call_first_radius (was 3500). Owner 2026-11-24: "join me in attacking this target": a launcher on a snipe calls free Ambassadors/Negotiators/Boreas (and gathering ones on a worse or smaller group) within this radius, and every artillery with join_calls / artillery task takes the called threat when in range (after commanders)
 			"porc": ["armanni", "cordoom", "legbastion",          // Pulsar, Bulwark, Bastion
 				"armhlt", "corhlt", "corhllt", "armbeamer", "legmg",   // Overwatch, Warden, Twin Guard, Beamer, Cacophony
 				"armflak", "corflak", "legflak",                   // Arbalest, Birdshot, Pluto (T2 flak)
@@ -529,7 +540,9 @@
 			// It starts when 3 Boreas/Negotiators/Ambassadors are within recruit_radius of the triggering unit or of the
 			// threat; all of them go in at once with the synced volley, later ones join it (or fire on arrival after the
 			// release). hold_margin / group_* levers now apply only outside the double-heavy case.
-			"recruit_radius": 2000,       // 2026-11-19: was 1200 (larger search). Boreas/Negotiator/Ambassador this close to the triggering unit or the threat count for the 3 and join, FRONT squads included; 2026-11-23: also the start distance for a double heavy (was reach + trigger_distance only), and allied BARbs' launchers count for the 3 and join their synced volley
+			"call_first_radius": 750,     // owner 2026-11-30: the launcher that starts a snipe calls (and recruits) free Ambassadors/Negotiators/Boreas within 750 of itself
+			"start_radius": 2000,         // a double heavy starts a snipe from this far (was recruit_radius; 2026-11-23 Smolders idle 1640-1730)
+			"recruit_radius": 750,        // owner 2026-11-30: 750 around the starting launcher only (was 2000 around it or the threat). 2026-11-19: was 1200 (larger search). Boreas/Negotiator/Ambassador this close to the triggering unit or the threat count for the 3 and join, FRONT squads included; 2026-11-23: also the start distance for a double heavy (was reach + trigger_distance only), and allied BARbs' launchers count for the 3 and join their synced volley
 			"double_heavy_overlap": 0.5,   // owner 2026-11-03: weapon-range half-discs of the aimed heavy and another (facing the hold point) sharing more than this of the smaller: go in only with 3+ gathered, together
 			"close_in_min_range": 1290,   // owner option 2026-11-03: below this range (Thanatos 1200, Arbiter 1210) prep porc
 			                              // only, no close-in on a threat that outranges the snipe spot
@@ -1863,7 +1876,7 @@
 				"retreat": 0
 			},
 			"armflea": {
-				"role": ["scout", "spam", "anti_spam"],
+				"role": ["scout", "spam"],
 				"attribute": ["rare"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "commander": 10.0, "vs": {"air": 0.0, "surf": 0.0, "water": 0.0, "commander": 10.0}},
 				"ignore": true,
@@ -2256,7 +2269,6 @@
 			"armliche": {
 				"retreat": 0.0,  // owner 2026-11-20: capital ships fight to the end (a plane retreat with no pad hovered in the enemy base)
 				"role": ["bomber", "air"],
-				"lag_exempt": true,  // owner 2026-11-12: never throttled (LagLoad), like commanders
 				"attribute": ["siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0,
 					"vs": { "spam": 0}	
@@ -2590,7 +2602,7 @@
 			// CORTEX T1 VEHICLE - corvp
 	
 			"corfav": {
-				"role": ["scout", "spam", "anti_spam"],
+				"role": ["scout", "spam"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},

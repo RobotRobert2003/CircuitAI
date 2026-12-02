@@ -10,6 +10,7 @@
 #include "../systems/production/gantry_fallback.as"
 #include "../systems/production/rez_replenish.as"
 #include "../systems/production/heavy_wave.as"
+#include "../systems/production/t1_factory_lock.as"
 
 namespace Factory {
 
@@ -132,6 +133,9 @@ namespace Factory {
 		// constructor donations/recovery and spam. Checking only in the TECH
 		// delegate allowed these earlier providers to restart a retired lab.
 		if (Lifecycle::IsRetiring(u)) return null;
+		// owner, 2026-12-01: a T2 factory stood 2 min -> T1 bot/vehicle labs build only constructors,
+		// Air Emergency defence and rez bots (t1_factory_lock.as), ahead of every other provider
+		if (T1FactoryLock::Locked(u)) return T1FactoryLock::MakeTask(u);
         IUnitTask@ home = TechBaseResponse::Produce(u);
         if (home !is null) return home;
 		GantryFallback::Arm(u);   // owner, 2026-10-26: T3 gantries repeat and rally to their edge lane
@@ -352,6 +356,7 @@ namespace Factory {
 			// Register the factory handle
 			allFactories.set(key, @unit);
 			if (factoryList.findByRef(unit) < 0) factoryList.insertLast(unit);
+			T1FactoryLock::FactoryAdded(unit);   // the T2 timer
 			// Ensure a nano count entry exists (0 if new)
 			int tmp = 0;
 			if (!factoryNanoCounts.get(key, tmp)) {
@@ -456,6 +461,7 @@ namespace Factory {
 		IdleReclaim::UnitRemoved(unit); // a lost lab marks a wreck site
 		GantryFallback::Forget(unit);
 		HeavyWave::FactoryRemoved(unit);
+		T1FactoryLock::FactoryRemoved(unit);
 		// Clear lab references when a lab dies
 		if (Factory::primaryT1BotLab is unit){ @Factory::primaryT1BotLab = null; }
 		if (Factory::primaryT2BotLab is unit){ @Factory::primaryT2BotLab = null; }

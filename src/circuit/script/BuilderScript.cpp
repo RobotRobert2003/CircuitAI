@@ -8,6 +8,7 @@
 #include "script/BuilderScript.h"
 #include "script/ScriptManager.h"
 #include "module/BuilderManager.h"
+#include "terrain/HighGround.h"
 #include "util/ExtAS.h"
 #include "angelscript/include/angelscript.h"
 
@@ -18,6 +19,13 @@ using namespace springai;
 static void ConstructSResourceVal(SResource* mem, float m, float e)
 {
 	new(mem) SResource{m, e};
+}
+
+// Owner 2026-11-30: static artillery onto nearby higher ground (terrain/HighGround.h)
+static AIFloat3 CBuilderManager_HighGroundSite(CBuilderManager* mgr, CCircuitDef* def, const AIFloat3& pos, CCircuitUnit* builder,
+	const AIFloat3& forward, float radius, float minGain, float maxForward)
+{
+	return HighGroundSite(mgr->GetCircuit(), def, pos, builder, forward, radius, minGain, maxForward);
 }
 
 static IUnitTask* CBuilderManager_FindQueuedTask(CBuilderManager* mgr, CCircuitUnit* builder, int type)
@@ -77,6 +85,7 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterGlobalProperty("CBuilderManager aiBuilderMgr", manager); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "void ClearBuildRadii()", asMETHOD(CBuilderManager, ClearBuildRadii), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "void SetBuildRadius(const CCircuitDef@, const AIFloat3& in, float)", asMETHOD(CBuilderManager, SetBuildRadius), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "void SetDefenceChainNanoCap(int, float)", asMETHOD(CBuilderManager, SetDefenceChainNanoCap), asCALL_THISCALL); ASSERT(r >= 0);  // owner 2026-11-30
 	// D-290: script-owned reclaim protection (TECH: energy storage); empty by default
 	r = engine->RegisterObjectMethod("CBuilderManager", "void SetReclaimProtected(const CCircuitDef@, bool)", asMETHOD(CBuilderManager, SetReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "bool IsReclaimProtected(const CCircuitDef@) const", asMETHOD(CBuilderManager, IsReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
@@ -136,6 +145,7 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
     r=engine->RegisterObjectMethod("CBuilderManager","bool CommanderFrontAdopt(CCircuitUnit@, IUnitTask@, float)",asMETHOD(CBuilderManager,CommanderFrontAdopt),asCALL_THISCALL); ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","bool CommanderKeepOutWalk(CCircuitUnit@, const AIFloat3& in) const",asMETHOD(CBuilderManager,CommanderKeepOutWalk),asCALL_THISCALL); ASSERT(r>=0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindQueuedTask(CCircuitUnit@, int type)", asFUNCTION(CBuilderManager_FindQueuedTask), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float)", asFUNCTION(CBuilderManager_HighGroundSite), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-11-30
 
 }
 

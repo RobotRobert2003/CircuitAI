@@ -159,6 +159,13 @@ private:
     void ObserveProgress(CCircuitUnit* unit) const;
     // The route index the unit is heading to by movesLeft (0 when unknown)
     unsigned int ProgressIndex(CCircuitUnit* unit) const;
+    // Owner 2026-11-30 (MAX_MOVE_WAYPOINTS): a dispatch carries at most 2
+    // route points. windowEnd = route index one past the last point sent
+    // (patrol: the index of the last point sent). TopUp sends the next 2 as
+    // the unit starts its last queued leg (patrol: reaches the last point).
+    std::map<CCircuitUnit*, unsigned int> windowEnd;
+    bool WindowOpen(CCircuitUnit* unit) const;  // route points beyond the dispatch remain
+    bool TopUp(CCircuitUnit* unit);
     struct IssueTrace { int frame=-1, count=0, reported=-30; };
     std::map<CCircuitUnit*, IssueTrace> issueTrace;
     void TraceIssue(CCircuitUnit* unit, unsigned int fromIndex, bool direct);

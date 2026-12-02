@@ -1558,6 +1558,12 @@ void IBuilderTask::ExecuteChain(SBuildChain* chain)
 		CCircuitDef* bdef = units.empty() ? circuit->GetSetupManager()->GetCommChoice() : (*this->units.begin())->GetCircuitDef();
 		CBuilderManager* builderMgr = circuit->GetBuilderManager();
 		CEnemyManager* enemyMgr = circuit->GetEnemyManager();
+		// Owner 2026-11-30 (Mescaline: 4-9 nano turrets in one spot): a finished defence's chain adds a
+		// nano turret only while fewer than GetDefenceChainNanoMax() of that nano def of ours stand or are
+		// queued within GetDefenceChainNanoRadius() of it. Counted once per chain run (one friendly query
+		// and one pass over NANO tasks), then incremented per order.
+		const bool capNanos = (buildType == BuildType::DEFENCE) && (builderMgr->GetDefenceChainNanoMax() > 0);
+		int nanosNear = -1;
 
 		for (auto& queue : chain->hub) {
 			IBuilderTask* parent = nullptr;
@@ -1651,6 +1657,28 @@ void IBuilderTask::ExecuteChain(SBuildChain* chain)
 				AIFloat3 pos = buildPos + offset;
 				CTerrainManager::CorrectPosition(pos);
 				pos = terrainMgr->GetBuildPosition(bdef, pos);
+
+				if (capNanos && (bi.buildType == BuildType::NANO)) {
+					const float radius = builderMgr->GetDefenceChainNanoRadius();
+					if (nanosNear < 0) {
+						nanosNear = 0;
+						for (int id : circuit->GetCallback()->GetFriendlyUnitIdsIn(buildPos, radius, false)) {
+							CCircuitUnit* own = circuit->GetTeamUnit(id);
+							if ((own != nullptr) && (own->GetCircuitDef() == bi.cdef)) ++nanosNear;
+						}
+						for (IBuilderTask* queued : builderMgr->GetTasks(BuildType::NANO)) {
+							if (!queued->IsDead() && (queued->GetTarget() == nullptr) && (queued->GetBuildDef() == bi.cdef)
+								&& (queued->GetPosition().SqDistance2D(buildPos) <= SQUARE(radius))) ++nanosNear;
+						}
+					}
+					if (nanosNear >= builderMgr->GetDefenceChainNanoMax()) {
+						circuit->LOG("[BuildChain] nano_cap def=%s after=%s near=%i cap=%i at=%.0f,%.0f",
+							bi.cdef->GetDef()->GetName(), buildDef->GetDef()->GetName(), nanosNear,
+							builderMgr->GetDefenceChainNanoMax(), buildPos.x, buildPos.z);
+						continue;
+					}
+					++nanosNear;
+				}
 
 				IBuilderTask* task = builderMgr->Enqueue(TaskB::Common(bi.buildType, bi.priority, bi.cdef, pos, 0.f, parent == nullptr, 0));
 				if (parent == nullptr) {

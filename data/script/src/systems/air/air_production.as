@@ -208,7 +208,7 @@ namespace AirProduction {
         }
         @t = AirBaseResponse::Produce(u);
         if (t !is null) return t;
-        if (!fundedProduction && (!affordable || AirEconomy::recovery)) return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+        if (!fundedProduction && (!affordable || AirEconomy::recovery)) return Hold(advanced, "energy");
         @t = AirNavalSupport::Produce(u);
         if (t !is null) return t;
         if (openingReady) {
@@ -230,7 +230,7 @@ namespace AirProduction {
         // plant's cost banked, then the growth reserve), whatever the income does; the old
         // saving hold switched off whenever the income dipped under its minimum and the
         // plant spent the bank it was meant to fill (played: the first plant at 25 min).
-        if (!AirEconomy::ProductionFunded()) return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+        if (!AirEconomy::ProductionFunded()) return Hold(advanced, "growthReserve");
         // A lost scout gets another route. Utility never consumes a strike slot.
         if (basic && side != "legion" && ai.frame >= aiTerrainMgr.GetLayoutInt("air.scout.next", 0)) {
             @t = Recruit(u, UnitHelpers::GetT1AirScoutForSide(side), 1, "recon.replace", Task::Priority::NORMAL, true);
@@ -250,9 +250,13 @@ namespace AirProduction {
         // Produce() above already funds the ground-defense deficit first.
         // A lingering contact must not veto replacement bomber production
         // once that reserve is funded. An air superiority emergency still can.
-        const int strikeOrders = airEmergency ? 0 : AirMath::BomberOrders(homeValue, AirEconomy::EnemyAir(),
-            AirEconomy::MassBombers() ? Global::RoleSettings::Air::MassBomberOrdersClear : Global::RoleSettings::Air::BomberOrdersClear,
-            AirEconomy::MassBombers() ? Global::RoleSettings::Air::MassBomberOrdersParity : Global::RoleSettings::Air::BomberOrdersParity);
+        // owner 2026-11-30: late game (LateBomberMetal income) a T2 plant finishes its
+        // bomber batch (LateBomberBatch in a row) before any discretionary fighter.
+        if (advanced && !airEmergency) {
+            @t = LateBomberBatch(u, side);
+            if (t !is null) return t;
+        }
+        const int strikeOrders = airEmergency ? 0 : AirEconomy::StrikeOrders(homeValue);
         const bool strike = strikeOrders > 0 && AirMath::BomberTurn(aiTerrainMgr.GetLayoutInt("air.mix." + u.id, 0), strikeOrders);
         if (basic && strike && !AirRaids::OpeningPending() && AirEconomy::metal >= 12.0f) {
             const string bomber = side == "cortex" ? "corshad" : side == "legion" ? "legmos" : "armthund";
@@ -302,14 +306,14 @@ namespace AirProduction {
                 }
                 if (t is null && bombersWanted) {
                     @t = Recruit(u, bomber, Projected(bd) + 1, "wave.bomber", Task::Priority::NORMAL);
-                    if (t !is null) AirLiches::Ordered(false);
+                    if (t !is null) { AirLiches::Ordered(false); StartBomberBatch(u); }
                 }
             }
             if (t !is null) return t;
         }
         // A sustainable production share leaves resources for growth. Emergency floor above bypasses this.
         if (!fundedProduction && AirEconomy::bankM < 80.0f && aiEconomyMgr.metal.pull > AirEconomy::metal * 1.2f)
-            return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+            return Hold(advanced, "pull");
         // Keep the old lab available for economic crews and finite land support;
         // sustained advanced fighter production belongs to the advanced bays.
         if (basic && AirEconomy::t2 > 0 && AirEconomy::metal >= Global::RoleSettings::Air::TransitionMinMetal) {
@@ -317,12 +321,62 @@ namespace AirProduction {
         }
         if (advanced && !fundedProduction && AirEconomy::TechGrowth() && !AirEconomy::MassBombers()
             && homeValue + futureValue >= AirEconomy::HomeValueTarget())
-            return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+            return Hold(advanced, "techGrowth");
+        // owner 2026-11-30: a full home screen at late income takes bombers, not more
+        // fighters (played: 495 fallback fighters, 272 at home against a target of 60).
+        if (advanced && !airEmergency && AirEconomy::LateBombers() && homeValue + futureValue
+            >= AirEconomy::HomeValueTarget() * Global::RoleSettings::Air::LateFighterOverfill) {
+            const string lateBomber = UnitHelpers::GetT2WaveBomberForSide(side);
+            @t = Recruit(u, lateBomber, Projected(ai.GetCircuitDef(lateBomber)) + 1, "wave.late", Task::Priority::NORMAL);
+            if (t !is null) { StartBomberBatch(u); return t; }
+        }
         CCircuitDef@ fd = ai.GetCircuitDef(fighter);
         @t = Recruit(u, fighter, Projected(fd) + 1, "air.control", Task::Priority::NORMAL);
         if (fundedProduction && t is null && fd !is null && fd.IsAvailable(ai.frame) && u.circuitDef.CanBuild(fd))
             Invariants::Violation("INV-187", "" + u.id, "funded T2 AIR factory failed to queue its available fallback fighter");
-        return t is null ? aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND)) : t;
+        return t is null ? Hold(advanced, "fallbackFailed") : t;
+    }
+    // A late-game bomber order opens a batch: the plant's next LateBomberBatch-1 orders
+    // are bombers too, unless an air emergency or the held-wave cap intervenes.
+    void StartBomberBatch(CCircuitUnit@ plant)
+    {
+        if (plant is null || !AirEconomy::LateBombers()) return;
+        aiTerrainMgr.SetLayoutInt("air.bomber.batch." + plant.id, AiMax(0, Global::RoleSettings::Air::LateBomberBatch - 1));
+    }
+    IUnitTask@ LateBomberBatch(CCircuitUnit@ plant, const string &in side)
+    {
+        const string key = "air.bomber.batch." + plant.id;
+        const int left = aiTerrainMgr.GetLayoutInt(key, 0);
+        if (left <= 0) return null;
+        if (!AirEconomy::LateBombers()) { aiTerrainMgr.SetLayoutInt(key, 0); return null; }
+        const string bomber = UnitHelpers::GetT2WaveBomberForSide(side);
+        CCircuitDef@ bd = ai.GetCircuitDef(bomber);
+        if (bd is null || Projected(bd) - AirOperations::BomberCount(bomber) >= Global::RoleSettings::Air::StrikeWaveCap) {
+            aiTerrainMgr.SetLayoutInt(key, 0); return null;
+        }
+        IUnitTask@ t = Recruit(plant, bomber, Projected(bd) + 1, "wave.batch", Task::Priority::NORMAL);
+        aiTerrainMgr.SetLayoutInt(key, t is null ? 0 : left - 1);
+        return t;
+    }
+    // Diagnostics (owner 2026-11-30, replay: T2 air plants idle ~50% after 40 min): why the
+    // advanced plants wait, counted per reason and logged once a minute.
+    dictionary holds;
+    int holdLog = -100000;
+    IUnitTask@ Hold(bool advanced, const string &in reason)
+    {
+        if (advanced) {
+            int64 n = 0; holds.get(reason, n); holds.set(reason, n + 1);
+            if (ai.frame - holdLog >= 60 * SECOND) {
+                holdLog = ai.frame;
+                string line = "[AIR][PlantWait] last 60 s:";
+                array<string>@ keys = holds.getKeys();
+                for (uint i = 0; i < keys.length(); ++i) { int64 c = 0; holds.get(keys[i], c); line += " " + keys[i] + "=" + c; }
+                GenericHelpers::LogUtil(line + " M=" + int(AirEconomy::metal) + " bankM=" + int(AirEconomy::bankM)
+                    + " pull=" + int(aiEconomyMgr.metal.pull) + " funded=" + AirEconomy::ProductionFunded(), 1);
+                holds.deleteAll();
+            }
+        }
+        return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
     }
     void Reset() { home.deleteAll(); AirScreen::Reset(); countLog = -100000; }
     void Leave()
@@ -370,9 +424,19 @@ namespace AirProduction {
                 @openingScout = cast<CRouteTask>(aiMilitaryMgr.Enqueue(TaskF::Route()));
                 if (openingScout !is null) {
                     array<AIFloat3> route;
-                    array<AIFloat3> starts = Lanes::ScriptStarts(true);
+                    // owner 2026-11-30 (Kings Assault): lobby games list no script starts, so the
+                    // drone patrolled the map centre and never saw a base. It now patrols the enemy
+                    // start spots (lobby boxes, Lanes::EnemyStarts), nearest first then each next
+                    // nearest (<= 8 spots, once per drone).
+                    array<AIFloat3> starts = Lanes::EnemyStarts();
                     if (starts.length() == 0) starts.insertLast(LayoutHelpers::TerrainCentre());
-                    for (uint i = 0; i < starts.length(); ++i) route.insertLast(AirScreen::Clamp(starts[i]));
+                    AIFloat3 at = u.GetPos(ai.frame);
+                    while (!starts.isEmpty()) {
+                        uint best = 0;
+                        for (uint i = 1; i < starts.length(); ++i)
+                            if (MapHelpers::SqDist(at, starts[i]) < MapHelpers::SqDist(at, starts[best])) best = i;
+                        at = starts[best]; route.insertLast(AirScreen::Clamp(at)); starts.removeAt(best);
+                    }
                     if (route.length() == 1) route.insertLast(AirScreen::Clamp(AIFloat3(route[0].x+512.0f,0,route[0].z+512.0f)));
                     openingScout.SetAirControl(true); openingScout.SetPatrol(true);
                     u.SetIdleMode(0); u.SetFireState(0);

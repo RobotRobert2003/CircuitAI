@@ -18,7 +18,7 @@
 #include "spring/CustomCommand.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
-#include "util/LagLoad.h"
+#include "unit/RouteLimit.h"
 #include "task/UnitTask.h"
 #include "task/fighter/FighterTask.h"
 #include <cstdlib>
@@ -331,9 +331,29 @@ static AIFloat3 GroundGoal(CCircuitUnit* u, ITaskModule* manager, const AIFloat3
 	return goal;
 }
 
+// Owner 2026-11-30: never queue a 3rd movement order (MAX_MOVE_WAYPOINTS). A
+// non-queued order replaces the list; a SHIFT one is dropped when the unit
+// already holds 2 of its own MOVE/FIGHT/PATROL (engine-internal legs aside).
+bool CCircuitUnit::IsMoveCapExempt() const
+{
+	if (circuitDef == nullptr) return false;
+	if (circuitDef->IsAbleToFly()) return true;
+	if (manager == nullptr) return false;
+	const auto* mt = manager->GetCircuit()->GetTerrainManager()->GetMobileTypeById(circuitDef->GetMobileId());
+	return mt != nullptr && !mt->canHover && mt->maxElevation >= 0.f && mt->maxSlope > 0.8f;
+}
+
+static bool MoveQueueFull(CCircuitUnit* u, ITaskModule* manager, short options)
+{
+	if (!(options & UNIT_COMMAND_OPTION_SHIFT_KEY) || manager == nullptr) return false;
+	if (u->IsMoveCapExempt()) return false;
+	return manager->GetCircuit()->GetUnitAPI()->CountMoveOrders(u->GetId()) >= int(MAX_MOVE_WAYPOINTS);
+}
+
 void CCircuitUnit::CmdMoveTo(const AIFloat3& pos, short options, int timeout)
 {
 	if (IsMicroBlocked()) return;
+	if (MoveQueueFull(this, manager, options)) return;
 	assert(geom::is_in_map(pos));
     // Optional provenance for command storms outside RouteTask too. IDs only,
     // bounded by AI/unit IDs for this process; no allocation/query in normal
@@ -364,7 +384,6 @@ void CCircuitUnit::CmdMoveTo(const AIFloat3& pos, short options, int timeout)
 		if (now - commMoveFrame < FRAMES_PER_SEC + 6) return;
 		commMoveFrame = now;
 	}
-	if (!LagAllowMove()) return;
 	unit->MoveTo(GroundGoal(this, manager, pos), options, timeout);
 //	unit->ExecuteCustomCommand(CMD_RAW_MOVE, {pos.x, pos.y, pos.z}, options, timeout);
 }
@@ -378,16 +397,16 @@ void CCircuitUnit::CmdJumpTo(const AIFloat3& pos, short options, int timeout)
 void CCircuitUnit::CmdFightTo(const AIFloat3& pos, short options, int timeout)
 {
 	if (IsMicroBlocked()) return;
+	if (MoveQueueFull(this, manager, options)) return;
 	assert(geom::is_in_map(pos));
-	if (!LagAllowMove() || !LagAllowTurret()) return;
 	unit->Fight(GroundGoal(this, manager, pos), options, timeout);
 }
 
 void CCircuitUnit::CmdPatrolTo(const AIFloat3& pos, short options, int timeout)
 {
 	if (IsMicroBlocked()) return;
+	if (MoveQueueFull(this, manager, options)) return;
 	assert(geom::is_in_map(pos));
-	if (!LagAllowMove() || !LagAllowTurret()) return;
 	unit->PatrolTo(GroundGoal(this, manager, pos), options, timeout);
 }
 
@@ -417,7 +436,6 @@ void CCircuitUnit::CmdWantedSpeed(float speed)
 void CCircuitUnit::CmdStop(short options, int timeout)
 {
 	if (IsMicroBlocked()) return;
-	++lagload::Get().other;
 	unit->Stop(options, timeout);
 	priorityTarget = -1; // BAR STOP cancels the priority list; allow a new intent.
 	taskTarget = -1;
@@ -430,7 +448,6 @@ void CCircuitUnit::CmdStop(short options, int timeout)
 void CCircuitUnit::CmdPriorityTarget(int enemyId)
 {
     if (enemyId == priorityTarget || enemyId < 0) return;
-    if (!LagAllowTarget()) return;
     ClearPriorityTarget();
     SendTaskTarget(enemyId);
     priorityTarget = enemyId;
@@ -441,7 +458,6 @@ void CCircuitUnit::CmdSetTarget(CEnemyInfo* enemy)
     if (circuitDef->GetTargetMinCost() <= 0.f) return;
     const int next = enemy != nullptr && !enemy->IsHidden() && enemy->IsInRadarOrLOS() ? enemy->GetId() : -1;
     if (next == priorityTarget) return;
-    if (!LagAllowTarget()) return;  // keep the current target
     ClearPriorityTarget();
     if (next < 0) return;
     // Unlike queued ATTACK, BAR priority fire also applies during the preceding
@@ -449,55 +465,6 @@ void CCircuitUnit::CmdSetTarget(CEnemyInfo* enemy)
     // choosing their own targets. Never enable the old global stub for all units.
     SendTaskTarget(next);
     priorityTarget = next;
-}
-
-// Owner 2026-10-25: unit-count throttle. Commanders keep their own 1 s MOVE
-// gate above and are never throttled here; T3 and factories have no class.
-bool CCircuitUnit::LagAllowMove()
-{
-	if (manager == nullptr || circuitDef->GetLagClass() != CCircuitDef::LagClass::MOBILE || circuitDef->IsRoleComm()) return true;
-	lagload::State& load = lagload::Get();
-	const int now = manager->GetCircuit()->GetLastFrame();
-	// Waypoints and follow-up legs queued in the same frame belong to the
-	// order that passed. Checked when the order is sent, so a path that lands
-	// later than its decision cannot slip under the floor.
-	// An idle builder is never held: builder tasks wait for the next idle event,
-	// which an already idle unit never sends (playtest: air constructors stood
-	// 60 s). Busy builders and army units are re-asked by their tasks.
-	if (now != lagMoveFrame && now - lagMoveFrame < load.moveFloor && !LagIdleBuilder()) { ++load.movesDropped; return false; }
-	lagMoveFrame = now;
-	++load.moves;
-	return true;
-}
-
-bool CCircuitUnit::LagIdleBuilder()
-{
-	// One engine call, only for an order that would otherwise be held.
-	if (!circuitDef->IsBuilder() && !circuitDef->IsAbleToAssist() && !circuitDef->IsAbleToRepair() && !circuitDef->IsAbleToReclaim()) return false;
-	return manager->GetCircuit()->GetUnitAPI()->GetCMDQueueSize(id) == 0;
-}
-
-bool CCircuitUnit::LagAllowTarget()
-{
-	if (manager == nullptr || circuitDef->GetLagClass() != CCircuitDef::LagClass::MOBILE || circuitDef->IsRoleComm()) return true;
-	lagload::State& load = lagload::Get();
-	const int now = manager->GetCircuit()->GetLastFrame();
-	const int floor = circuitDef->IsLagMortar() ? load.mortarFloor : load.targetFloor;
-	if (now != lagTargetFrame && now - lagTargetFrame < floor) { ++load.targetsDropped; return false; }
-	lagTargetFrame = now;
-	++load.targets;
-	return true;
-}
-
-bool CCircuitUnit::LagAllowTurret()
-{
-	if (manager == nullptr || circuitDef->GetLagClass() != CCircuitDef::LagClass::TURRET) return true;
-	lagload::State& load = lagload::Get();
-	const int now = manager->GetCircuit()->GetLastFrame();
-	if (now != lagTurretFrame && now - lagTurretFrame < load.turretFloor && !LagIdleBuilder()) { ++load.turretDropped; return false; }
-	lagTurretFrame = now;
-	++load.turret;
-	return true;
 }
 
 void CCircuitUnit::ClearPriorityTarget()
@@ -704,8 +671,6 @@ void CCircuitUnit::CmdUnloadUnitsInArea(const AIFloat3& pos, float radius, short
 
 void CCircuitUnit::CmdRepair(CAllyUnit* target, short options, int timeout)
 {
-	if (!LagAllowTurret()) return;
-	++lagload::Get().other;
 	unit->Repair(target->GetUnit(), options, timeout);
 	taskState = ETaskState::EXECUTE;
 }
@@ -715,43 +680,33 @@ void CCircuitUnit::CmdBuild(CCircuitDef* buildDef, const AIFloat3& buildPos, int
 	// Role policy closes this gate before stopping a retired factory. A task
 	// selected before that transition must not restart it on a later idle event.
 	if (!productionEnabled) return;
-	++lagload::Get().other;
 	unit->Build(buildDef->GetDef(), buildPos, facing, options, timeout);
 	taskState = ETaskState::EXECUTE;
 }
 
 void CCircuitUnit::CmdReclaimEnemy(CEnemyInfo* enemy, short options, int timeout)
 {
-	if (!LagAllowTurret()) return;
-	++lagload::Get().other;
 	unit->ReclaimUnit(enemy->GetUnit(), options, timeout);
 }
 
 void CCircuitUnit::CmdReclaimUnit(CAllyUnit* toReclaim, short options, int timeout)
 {
-	if (!LagAllowTurret()) return;
-	++lagload::Get().other;
 	unit->ReclaimUnit(toReclaim->GetUnit(), options, timeout);
 	taskState = ETaskState::EXECUTE;
 }
 
 void CCircuitUnit::CmdReclaimInArea(const AIFloat3& pos, float radius, short options, int timeout)
 {
-	if (!LagAllowTurret()) return;
-	++lagload::Get().other;
 	unit->ReclaimInArea(pos, radius, options, timeout);
 }
 
 void CCircuitUnit::CmdResurrectInArea(const AIFloat3& pos, float radius, short options, int timeout)
 {
-	if (!LagAllowTurret()) return;
-	++lagload::Get().other;
 	unit->ResurrectInArea(pos, radius, options, timeout);
 }
 
 void CCircuitUnit::CmdRestoreArea(const AIFloat3& pos, float radius, short options, int timeout)
 {
-	++lagload::Get().other;
 	unit->RestoreArea(pos, radius, options, timeout);
 }
 
@@ -855,7 +810,6 @@ void CCircuitUnit::TrySetIdleMode(int mode)
 void CCircuitUnit::Attack(CEnemyInfo* enemy, bool isGround, int timeout, bool queueFight)
 {
 	if (IsMicroBlocked()) return;
-	if (!LagAllowTarget() || !LagAllowMove()) return;
 	if (KeepWeaponRange(enemy, timeout)) return;
 	target = enemy;
 	TRY_UNIT(manager->GetCircuit(), this,
@@ -898,7 +852,6 @@ void CCircuitUnit::Attack(CEnemyInfo* enemy, bool isGround, int timeout, bool qu
 void CCircuitUnit::Attack(const AIFloat3& pos, CEnemyInfo* enemy, bool isGround, bool isStatic, int timeout)
 {
 	if (IsMicroBlocked()) return;
-	if (!LagAllowTarget() || !LagAllowMove()) return;
 	if (KeepWeaponRange(enemy, timeout)) return;
 	TRY_UNIT(manager->GetCircuit(), this,
 		if (circuitDef->IsAttrMelee()) {
@@ -938,7 +891,6 @@ void CCircuitUnit::Attack(const AIFloat3& position, CEnemyInfo* enemy, int tile,
 void CCircuitUnit::Guard(CCircuitUnit* target, int timeout)
 {
 	if (IsMicroBlocked()) return;
-	if (!LagAllowMove() || !LagAllowTurret()) return;
 	TRY_UNIT(manager->GetCircuit(), this,
 //		unit->ExecuteCustomCommand(CMD_ORBIT, {(float)target->GetId(), 300.0f}, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
 		unit->Guard(target->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);

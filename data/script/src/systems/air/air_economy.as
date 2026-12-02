@@ -226,9 +226,7 @@ namespace AirEconomy {
         work = f.GetBuildTime(); costM = f.costM; costE = f.costE;
         if (b !is null && (!advanced || MassBombers())) {
             // Forecast the current order mix, not the old fixed seven/three.
-            const float strikes = float(AirMath::BomberOrders(AirProduction::AvailableFighterValue(), EnemyAir(),
-                MassBombers() ? Global::RoleSettings::Air::MassBomberOrdersClear : Global::RoleSettings::Air::BomberOrdersClear,
-                MassBombers() ? Global::RoleSettings::Air::MassBomberOrdersParity : Global::RoleSettings::Air::BomberOrdersParity));
+            const float strikes = float(StrikeOrders(AirProduction::AvailableFighterValue()));
             const float fighters = 10.0f - strikes;
             work = (work * fighters + b.GetBuildTime() * strikes) / 10.0f;
             costM = (costM * fighters + b.costM * strikes) / 10.0f;
@@ -271,6 +269,22 @@ namespace AirEconomy {
     {
         CCircuitDef@ d = ai.GetCircuitDef(Fighter(t2 > 0));
         return float(HomeTarget()) * (d is null ? 150.0f : AiMax(d.costM, 1.0f));
+    }
+    // Bomber orders per ten. A home screen at its (capped) target keeps a bomber share
+    // however large the enemy air force grows: chasing value parity with fighters
+    // starved bombers for whole late games (owner 2026-11-30).
+    bool HomeFull(float homeValue) { return homeValue >= HomeValueTarget(); }
+    bool LateBombers() { return MassBombers() && metal >= Global::RoleSettings::Air::LateBomberMetal; }
+    int StrikeOrders(float homeValue)
+    {
+        const bool mass = MassBombers();
+        int orders = AirMath::BomberOrders(homeValue, EnemyAir(),
+            mass ? Global::RoleSettings::Air::MassBomberOrdersClear : Global::RoleSettings::Air::BomberOrdersClear,
+            mass ? Global::RoleSettings::Air::MassBomberOrdersParity : Global::RoleSettings::Air::BomberOrdersParity);
+        if (mass && HomeFull(homeValue))
+            orders = AiMax(orders, metal >= Global::RoleSettings::Air::LateBomberMetal
+                ? Global::RoleSettings::Air::LateBomberOrders : Global::RoleSettings::Air::MassBomberOrdersParity);
+        return orders;
     }
     void RefreshSupport()
     {

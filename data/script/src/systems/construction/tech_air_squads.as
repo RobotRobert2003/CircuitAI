@@ -186,7 +186,7 @@ namespace TechAirSquads {
     bool OwnedElsewhere(CCircuitUnit@ u)
     {
         const int id = u.id;
-        if (TechBuild::IsDedicatedAirCon(u) || EarlyMexUpgraders::IsClaimed(id) || TechGantryCrew::crewId == id) return true;
+        if (TechBuild::IsDedicatedAirCon(u) || TechGrowth::EcoSeat(u) || EarlyMexUpgraders::IsClaimed(id) || TechGantryCrew::crewId == id) return true;
         if (LolCannon::IsCrew(id) || LrpcBlock::IsCrew(id) || TechAirFoundry::Owns(id) || TechFlank::Owns(u) || CommanderGroup::Owns(id)) return true;
         if (Team::Ferry::IsGift(id) || Team::Recovery::IsGift(id)) return true;
         if ((Builder::primaryT2AirConstructor !is null && Builder::primaryT2AirConstructor.id == id)

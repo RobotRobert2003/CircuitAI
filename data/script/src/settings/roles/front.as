@@ -703,6 +703,25 @@ namespace Front {
             float PorcClusterBack = 300.0f;               // the half disc behind the forward turret: this deep
             float PorcClusterSide = 300.0f;               // and this far to either side
             float PorcClusterCoverRadius = 450.0f;        // a gun of ours this near the forward turret covers the cluster
+            // owner 2026-11-30 (Mescaline, AI 12 built 5 Agitators for neighbouring clusters): at most this many T1 guns
+            // of ours within PorcClusterAreaRadius of a cluster's forward turret; past that the cluster gets a T2 gun
+            // (Rattlesnake / Persecutor / Eviscerator, no income gate) or waits for a T2 seat; at most
+            // PorcClusterT2AreaMax T2 guns there (the commander group's pad cap is 2 as well)
+            float PorcClusterAreaRadius = 700.0f;
+            int PorcClusterT1AreaMax = 2;
+            int PorcClusterT2AreaMax = 2;
+            // owner 2026-11-30: T1 (Agitator/Amputator/Gauntlet) and T2 (Persecutor/Rattlesnake/Eviscerator) static artillery from
+            // the porc cluster and agitator rules goes onto the highest buildable ground the builder can reach at least
+            // ArtilleryHighGroundGain above its site within ArtilleryHighGroundRadius (no more than ArtilleryHighGroundForward
+            // closer to the enemy); with none, the original site. Native group artillery: commander_group_high_ground*.
+            bool ArtilleryHighGround = true;
+            float ArtilleryHighGroundRadius = 300.0f;
+            float ArtilleryHighGroundGain = 24.0f;
+            float ArtilleryHighGroundForward = 64.0f;
+            // owner 2026-11-30: the agitator four-step's T1.5 light gun (step 3) is skipped while this many heavy laser towers
+            // (PorcClusterHeavyTurrets) of ours stand within PadHltRadius (the commander group's pad cap is 2 / 500 as well)
+            int PadHltMax = 2;
+            float PadHltRadius = 500.0f;
             float PorcClusterT2JoinRadius = 1200.0f;      // a T2 seat this near the group centre has reached it
             float PorcClusterT2MinMetalIncome = 65.0f;    // 10 s minimum, exclusive ("> 65")
             // owner 2026-11-18: a T1 gun this rule built is flagged; once the T2 gate passes and a T2 seat is at the group,

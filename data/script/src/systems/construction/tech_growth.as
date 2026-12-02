@@ -10,7 +10,8 @@ namespace TechGrowth {
     // later does not drop the seats.
     bool t2Seats=false;
     bool T2SeatsOn() {
-        if(t2Seats || !Global::RoleSettings::Tech::GrowthT2SeatsAfterMexUpgrade) return t2Seats;
+        if(t2Seats) return true;
+        if(!Global::RoleSettings::Tech::GrowthT2SeatsAfterMexUpgrade) return false;
         if(Economy::MexTracker::myMexes.length()==0 || EarlyMexUpgraders::UpgradedCount()==0
             || EarlyMexUpgraders::OpenCount()>0) return false;
         t2Seats=true;
@@ -19,6 +20,19 @@ namespace TechGrowth {
         return true;
     }
     bool SeatsOn() { return active || T2SeatsOn(); }
+    int Finished(const string &in name) {
+        CCircuitDef@ d=ai.GetCircuitDef(name);
+        return d is null?0:d.count-aiBuilderMgr.GetUnfinishedCount(d);
+    }
+    bool FoundationReady() {
+        const string side=Global::AISettings::Side;
+        if(UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2BotConstructors())
+            +UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2AirConstructors())==0) return false;
+        if(Finished(UnitHelpers::GetFusionNameForSide(side))+Finished(UnitHelpers::GetAdvFusionNameForSide(side))==0) return false;
+        const int owned=int(Economy::MexTracker::myMexes.length());
+        return EarlyMexUpgraders::OpenCount()==0
+            || EarlyMexUpgraders::UpgradedCount()>=AiMin(Global::RoleSettings::Tech::GrowthSeatMexUpgrades,AiMax(1,owned));
+    }
     bool reclaimMarked=false;
     int lastTick=-SECOND;
     int nanoId=-1, afusId=-1, converterId=-1;
@@ -49,6 +63,14 @@ namespace TechGrowth {
         if(!Global::RoleSettings::Tech::GrowthEnabled || Global::AISettings::Role!=AiRole::TECH) {
             active=false; nanoId=-1; afusId=-1; converterId=-1; return;
         }
+        // Owner 2026-11-30: the seats open with a T2 constructor, a standing fusion/AFUS and the mex
+        // foundation (GrowthSeatMexUpgrades own mexes upgraded, or none open). Once a second until
+        // latched: a few fixed-roster count reads, no unit scan.
+        if(!t2Seats && Global::RoleSettings::Tech::GrowthSeatsAtFusion && FoundationReady()) {
+            t2Seats=true;
+            GenericHelpers::LogUtil("[TECH][Growth] fusion and mex foundation stand (upgraded "+EarlyMexUpgraders::UpgradedCount()
+                +", open "+EarlyMexUpgraders::OpenCount()+"): AFUS and converter seats open (dedicated eco builders)",1);
+        }
         if(!active && (reclaimMarked || aiTerrainMgr.GetLayoutInt("tech.growth.reclaim",0)>0)) {
             active=true;
             GenericHelpers::LogUtil("[TECH][Growth] enabled: T1 energy reclaim started",1);
@@ -63,6 +85,49 @@ namespace TechGrowth {
         if(SeatsOn() && Alive(TechBuild::airConvId)) converterId=TechBuild::airConvId;
     }
     bool Dedicated(CCircuitUnit@ u) {return u !is null && ((active && u.id==nanoId) || (SeatsOn() && (u.id==afusId || u.id==converterId)));}
+    // Owner 2026-11-30: the AFUS/converter seat holders and the D-108 air roles are exclusive.
+    bool EcoSeat(CCircuitUnit@ u) {
+        return u !is null && ((SeatsOn() && (u.id==afusId || u.id==converterId)) || TechBuild::IsDedicatedAirCon(u));
+    }
+    bool Exclusive(CCircuitUnit@ u) {
+        return Global::AISettings::Role==AiRole::TECH && Global::RoleSettings::Tech::EcoSeatsExclusive
+            && Global::RoleSettings::Tech::ExperimentalBuild && EcoSeat(u);
+    }
+    // Rows a seat holder may take: its own construction, its seat, the support turret for its site,
+    // and the rush's chain while the nuke rush runs (eco.growth/air.dedicated are skipped then).
+    bool SeatRow(const string &in key, bool nukeRush) {
+        return key=="ferry.cargo" || key=="keep.current" || key=="eco.growth" || key=="air.dedicated"
+            || key=="eco.support" || (nukeRush && key=="chain.next")
+            || (key=="defence.antinuke" && AntiNukeOwed())
+            // The AFUS block's flak (EcoFlak: the minimum once an AFUS stands, more when enemy air
+            // comes near; one order per 30 s cooldown): headless 12-01, the seats held the T2
+            // constructors that used to build it and bomber raids set off the packed AFUS.
+            || key=="eco.flak";
+    }
+    // The first antinuke is owed (due by time, none standing, or its frame up) and no defence crew
+    // lives to build it: the seats may build or help it. Headless 11-30 Carrot nuke batch: the seats
+    // held the only free T2 constructors, no antinuke was ordered and both candidate bases fell.
+    bool AntiNukeOwed() {
+        if(ai.frame<Global::RoleSettings::Tech::AntiNukeAfterSeconds*SECOND) return false;
+        if(TechDefenceCrew::crewId>=0 && ai.GetTeamUnit(TechDefenceCrew::crewId) !is null) return false;
+        return Layout::AntiNukeFrame() !is null || EconomyHelpers::GetAntiNukeCount()==0;
+    }
+    // A newly finished T2 constructor fills a vacant AFUS/converter seat before donation can take it.
+    bool ClaimOnBuilt(CCircuitUnit@ u) {
+        if(!Global::RoleSettings::Tech::GrowthSeatsAtFusion || u is null) return false;
+        Tick();
+        if(!SeatsOn() || (afusId>=0 && converterId>=0)) return false;
+        const int seat=Claim(u);
+        if(seat>=2) GenericHelpers::LogUtil("[TECH][Growth] new "+u.circuitDef.GetName()+" "+u.id+" takes the "+(seat==2?"AFUS":"converter")+" seat",1);
+        return seat>=2;
+    }
+    // The seat has been open EcoSeatVacantSeconds: the T2 bot lab makes a constructor for it.
+    int vacantSince=-1;
+    bool SeatVacantLong() {
+        if(!Global::RoleSettings::Tech::GrowthSeatsAtFusion || !SeatsOn() || (afusId>=0 && converterId>=0)) { vacantSince=-1; return false; }
+        if(vacantSince<0) vacantSince=ai.frame;
+        return ai.frame-vacantSince>=Global::RoleSettings::Tech::EcoSeatVacantSeconds*SECOND;
+    }
     void Recruit() {
         // Once on mode entry, not per tick: reuse the revision-owned constructor
         // subset. Wake only the three seats; do not abandon paid construction.
@@ -136,6 +201,84 @@ namespace TechGrowth {
         Layout::PrepareEconomySupport(at,u);
         return Layout::EconomySupport(u);
     }
+    // Owner 2026-11-30 (dedicated eco builders): the AFUS seat (2) and the converter seat (3) trade
+    // places with the energy balance, so neither stands idle while the other's structure is wanted:
+    // a floating bank sends the AFUS seat to converters; no conversion headroom sends the converter
+    // seat to the AFUS frame. Each branch is one admission check and at most one bounded native
+    // lookup (FindUnfinishedNear) on this worker's own ask; no scan, no extra commands.
+    // Seat diagnostics: the branch each seat took, logged when it changes (at most one line per
+    // seat per 20 s). Two strings and two ints; no scan.
+    array<string> seatWhy={"","","",""};
+    array<int> seatWhyFrame={-100000,-100000,-100000,-100000};
+    IUnitTask@ Note(int seat,CCircuitUnit@ u,const string &in why,IUnitTask@ work) {
+        if(seat>=0 && seat<4 && (seatWhy[seat]!=why) && ai.frame-seatWhyFrame[seat]>=20*SECOND) {
+            seatWhy[seat]=why; seatWhyFrame[seat]=ai.frame;
+            GenericHelpers::LogUtil("[TECH][Growth] seat "+(seat==2?"AFUS":"converter")+" "+u.id+": "+why
+                +" | M +"+int(aiEconomyMgr.metal.income)+" bank "+int(aiEconomyMgr.metal.current)
+                +", E +"+int(aiEconomyMgr.energy.income)+" bank "+int(aiEconomyMgr.energy.current)+"/"+int(aiEconomyMgr.energy.storage),1);
+        }
+        return work;
+    }
+    int floatStallSince=-1;   // energy floats and no converter could be placed or helped since this frame
+    IUnitTask@ SeatWork(CCircuitUnit@ u,int seat,const EcoPlanner::State@ state) {
+        const string side=Global::AISettings::Side;
+        const string afusName=UnitHelpers::GetAdvFusionNameForSide(side);
+        const string convName=UnitHelpers::GetAdvEnergyConverterNameForSide(side);
+        CCircuitDef@ conv=ai.GetCircuitDef(convName);
+        CCircuitDef@ afus=ai.GetCircuitDef(afusName);
+        IUnitTask@ work;
+        const bool floats=TechChain::EnergyBankFloats();
+        const bool headroom=conv !is null && EcoPlanner::TechConversionHeadroom()>=aiEconomyMgr.GetEnergyUse(conv);
+        // Both banks full (headless 11-30 Bismuth 15 min: metal 3,854 with energy floating): the metal
+        // already funds the next AFUS, so the AFUS seat starts it instead of more converters.
+        const bool funded=afus !is null && TechEconomyMath::FundedGrowthReactor(
+            aiEconomyMgr.metal.current,Global::RoleSettings::Tech::GrowthMetalReserve,afus.costM,
+            aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,aiEconomyMgr.energy.income,afus.costE,
+            Global::RoleSettings::Tech::GrowthDrainSeconds,aiEconomyMgr.isEnergyStalling);
+        const string flags=(floats?" floats":"")+(headroom?" headroom":"")+(funded?" funded":"");
+        if(!floats) floatStallSince=-1;
+        if(seat==3 || (floats && !funded)) {
+            if(headroom || floats) {
+                TechBuild::LiftCapForRole(convName);
+                @work=TechBuild::BuildByLayout(u,convName,Task::BuildType::CONVERT);
+                if(work !is null) { floatStallSince=-1; return Note(seat,u,"builds a converter"+flags,work); }
+                @work=TechBuild::AssistNearestOf(u,convName);
+                if(work !is null) { floatStallSince=-1; return Note(seat,u,"helps a converter frame"+flags,work); }
+                if(floats && floatStallSince<0) floatStallSince=ai.frame;
+            }
+        }
+        if(seat==2 || !headroom) {
+            TechBuild::LiftCapForRole(afusName);
+            if(seat==2) {
+                // Turrets at the reactor first while its local build power is short of the
+                // income-scaled target: the AFUS goes up faster each time (the growth curve).
+                @work=SupportCurrentReactor(u,state);
+                if(work !is null) return Note(seat,u,"turret for the AFUS frame"+flags,work);
+            }
+            // A floating bank whose converters cannot be placed (their support turret pending,
+            // no room) for EcoSeatFloatStallSeconds: the AFUS goes up anyway (headless 11-30
+            // Glitters nuke rush: no AFUS from 11:20 to 14:47 while the converters waited).
+            const bool stalled=seat==2 && floats && floatStallSince>=0
+                && ai.frame-floatStallSince>=Global::RoleSettings::Tech::EcoSeatFloatStallSeconds*SECOND;
+            if(seat==2 && (!floats || funded || stalled)) {
+                @work=TechBuild::BuildByLayout(u,afusName,Task::BuildType::ENERGY,funded || stalled);
+                if(work !is null && stalled) return Note(seat,u,"builds/assists an AFUS (converters stalled)"+flags,work);
+                if(work !is null) return Note(seat,u,"builds/assists an AFUS"+flags,work);
+            }
+            @work=TechBuild::AssistAfus(u);
+            if(work is null) @work=TechBuild::AssistNearestOf(u,afusName);
+            if(work !is null) return Note(seat,u,"helps the AFUS frame"+flags,work);
+        }
+        // A reserved site waiting for its support turret: build that turret rather than wait.
+        @work=Layout::EconomySupport(u);
+        if(work !is null) return Note(seat,u,"support turret for a reserved site"+flags,work);
+        // No AFUS or converter to start: help any energy project of ours already going up.
+        if(Builder::EnergyBuildTask !is null && !Builder::EnergyBuildTask.IsDead())
+            return Note(seat,u,"helps the energy project"+flags,
+                Builder::EnqueueAssistEnergy(Task::Priority::HIGH,30*SECOND,Global::RoleSettings::Tech::EnergyFocusMaxAssists));
+        string afusWhy=afus is null?"no def":(!TechBuild::CanStartAfus(afus)?"AFUS commitment":(!TechBuild::EnergyAllowed(afusName)?"energy not allowed":"no AFUS site"));
+        return Note(seat,u,"waits ("+afusWhy+")"+flags,null);
+    }
     IUnitTask@ Work(CCircuitUnit@ u, const EcoPlanner::State@ state, CCircuitUnit@ project) {
         const int seat=Claim(u);
         if(seat==0) return null;
@@ -159,6 +302,13 @@ namespace TechGrowth {
                 // nano order at a time; no speculative queue of new projects.
                 @work=Layout::NanoTask(u,Task::Priority::HIGH,1);
             }
+        } else if(Global::RoleSettings::Tech::GrowthSeatsAtFusion) {
+            // The AFUS block's flak first when EcoFlak owes one (its minimum once an AFUS stands, or
+            // enemy air near a cluster; 30 s cooldown, one order at a time): headless 12-01, candidate
+            // bases fell to 5-7 bomber raids at 22-30 min while the seats held the T2 constructors.
+            @work=EcoFlak::Work(u);
+            if(work !is null) return Note(seat,u,"flak for the economy block",work);
+            @work=SeatWork(u,seat,state);
         } else {
             const string name=seat==2?UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side)
                 :UnitHelpers::GetAdvEnergyConverterNameForSide(Global::AISettings::Side);

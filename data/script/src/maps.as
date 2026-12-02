@@ -105,6 +105,10 @@ namespace Maps {
 		// Initialize per-map extras (objectives, etc.) before registration
 		SupremeIsthmus::registerObjectives();
 		SupremeIsthmus17::registerObjectives();
+		// 12v12 spot sets (owner 2026-11-30): set on the configs before they are registered (copied)
+		SpecialCreek::registerBigTeams();
+		SpecialReef::registerBigTeams();
+		AllThatGlittersExtended::registerBigTeams();
 
 		mapManager.RegisterMapConfig(SupremeIsthmus::config);
 		mapManager.RegisterMapConfig(SupremeIsthmus17::config);

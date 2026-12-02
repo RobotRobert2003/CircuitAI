@@ -2035,6 +2035,12 @@ namespace Builder {
 		{ IUnitTask@ ev = LolCannon::EvacWork(u); if (ev !is null) return ev; }
 		// owner, 2026-11-24: a builder that sees enemy air drops one AA turret, then resumes (air_sight_aa.as)
 		{ IUnitTask@ aa = AirSightAA::Work(u); if (aa !is null) return aa; }
+		// owner 2026-11-30: TECH's dedicated eco builders (AFUS and converter seats, D-108 air roles) go
+		// straight to TECH's rule table, which limits them to their own rows (and the rush's chain).
+		// No program below (mex upgraders, crews, squads, pools, clearing) sees them. After the AA drop
+		// above: headless 12-01, candidate bases fell to 5-7 bomber raids at 22-30 min (AFUS chain).
+		// Two ID comparisons per ask.
+		if (TechGrowth::Exclusive(u)) return TechBuild::MakeTask(u);
 		// owner, 2026-11-15: antinukes against scouted enemy silos come first (silo_antinukes.as). Played (v5):
 		// asked from Front_BuilderAiMakeTask they came after the seat work, mex upgraders and radars, so
 		// FRONT's T2 constructors never reached them and recruits were taken back.
@@ -2092,6 +2098,9 @@ namespace Builder {
             // seat or not (front_gantry_nanos.as); none left: null and it goes on below as usual
             IUnitTask@ caretaker=FrontGantryNanos::Work(u);
             if(caretaker !is null) return caretaker;
+            // owner, 2026-11-30: a T2 factory frame nobody works on gets one idle FRONT constructor (front_t2_lab_crew.as)
+            IUnitTask@ frameHelp=FrontT2LabCrew::HelpFrame(u);
+            if(frameHelp !is null) return frameHelp;
             // Delivery at the first mex is useful only if later providers do
             // not immediately send the economy constructor to a distant vent.
             // Keep combat-group seats and external/retreat ownership intact.

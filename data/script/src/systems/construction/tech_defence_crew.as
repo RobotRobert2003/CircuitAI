@@ -25,7 +25,7 @@ namespace TechDefenceCrew {
         const int id = u.id;
         return EarlyMexUpgraders::IsClaimed(id) || TechAirSquads::Owns(id) || LolCannon::IsCrew(id) || LrpcBlock::IsCrew(id)
             || TechAirFoundry::Owns(id) || TechFlank::Owns(u) || CommanderGroup::Owns(id) || TechGantryCrew::crewId == id
-            || TechBuild::IsDedicatedAirCon(u) || Team::Ferry::IsGift(id) || Team::Recovery::IsGift(id);
+            || TechBuild::IsDedicatedAirCon(u) || TechGrowth::EcoSeat(u) || Team::Ferry::IsGift(id) || Team::Recovery::IsGift(id);
     }
     void Claim(CCircuitUnit@ u, const string &in how) {
         crewId = u.id;

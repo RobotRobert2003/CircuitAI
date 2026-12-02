@@ -263,6 +263,24 @@ private:
 	bool factoryLost = false;
 	int factoryRecoveryLogNext = 0;
 	void UpdateEnemyReclaim();
+	// Owner 2026-12-01: one of our ground units standing still on a finished
+	// factory's yard (its footprint, or the lane in front of its door) blocks
+	// that factory's next unit. Every yardClearSeconds each factory's yard is
+	// checked; a unit seen there, not moving, for two periods (about 6 s, so a fresh unit gets its first order first) is walked
+	// off to the side of the door. Log "YARD:". 0 disables
+	// (economy.factory_yard_clear_seconds).
+	void ClearYards();
+	float yardClearSeconds = 3.f;
+	struct SYardSeen {
+		int factoryId;
+		int frame;
+		springai::AIFloat3 pos;
+		int kickFrame;
+		int kicks;
+	};
+	std::unordered_map<int, SYardSeen> yardSeen;  // unit id -> last sighting on a yard
+	int yardKicks = 0;
+	int yardLogFrame = 0;
 	bool enemyReclaimEnabled = true;
 	int enemyReclaimMisses = 0;
 	std::vector<int> enemyReclaimUnits; // reused ID snapshot; callbacks may change assists

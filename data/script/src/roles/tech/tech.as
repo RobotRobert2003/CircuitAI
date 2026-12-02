@@ -1204,6 +1204,21 @@ namespace RoleTech
 			}
 		}
 
+		// Owner 2026-11-30: an AFUS/converter seat open for EcoSeatVacantSeconds with no free T2
+		// constructor: the T2 bot lab makes one for it, whatever the bank and the cap
+		if (UnitHelpers::IsT2BotLab(facDef.GetName()) && TechGrowth::SeatVacantLong())
+		{
+			array<string> t2Bots = UnitHelpers::GetT2BotConstructors(side);
+			CCircuitDef @ack = t2Bots.length() > 0 ? ai.GetCircuitDef(t2Bots[0]) : null;
+			if (ack !is null)
+			{
+				if (ack.maxThisUnit <= ack.count) ack.maxThisUnit = ack.count + 1;
+				TechGrowth::vacantSince = ai.frame;   // one order per wait period
+				GenericHelpers::LogUtil("[TECH][Factory] " + facDef.GetName() + ": a T2 constructor for a vacant eco seat", 1);
+				return aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::BUILDPOWER, Task::Priority::HIGH, ack, pos, 64.f));
+			}
+		}
+
 		// D-108 (owner's rule): a dedicated air role with no builder to take it is
 		// filled first, whatever the bank and the cap
 		if (facDef.GetName() == UnitHelpers::GetT2AirPlantForSide(side) && TechBuild::AirRoleVacant())
