@@ -7728,6 +7728,10 @@ bool CTerrainManager::SnapIslandGoal(CCircuitUnit* unit, const AIFloat3& from, A
 {
 	why = "";
 	if ((unit == nullptr) || unit->GetCircuitDef()->IsAbleToFly()) return false;
+	// Ships and submarines keep the steep-only snap (caller fallback): their "islands" are
+	// water bodies, and the island snap is for land units at cliffs (owner 2026-12-02).
+	const SMobileType* mt = GetMobileTypeById(unit->GetCircuitDef()->GetMobileId());
+	if ((mt == nullptr) || (!mt->canHover && (mt->maxElevation < 0.f))) return false;
 	const SGroundIslands* gi = GetGroundIslands(unit->GetCircuitDef()->GetMobileId());
 	if (gi == nullptr) return false;
 	const std::vector<std::uint16_t>& lab = gi->label;
