@@ -574,6 +574,110 @@ namespace AirEcoLayout {
         }
         return result;
     }
+    // Owner 2026-12-02 (Glitters P10 live): the old origin list (behind the start, the start,
+    // the flanks, deeper) took the first plan the native accepted, a strip at 3436,9563 under
+    // high cliffs: few sites, turrets on a different level from the reactors and little ground
+    // for mobile builders, while open flat ground lay at 2908,9108. PadSiteScore rates one
+    // rectangle the size of a 12-row half pad: flat share x buildable share (free of
+    // structures and reservations) x relief (height range over a 5x5 grid) x distance and
+    // forward penalties. Cost: startup only; <= (2R/step)^2 origins (~300 at R=1400, step 160),
+    // each one FlatFraction (16-elmo grid), one BuildableFraction (32-elmo grid) and 25
+    // elevation reads; then at most EcoPadSiteTries native plans. Retried every 15 s until
+    // the pad exists (PlanPad), so the survey runs a handful of times at most.
+    float PadRelief(const AIFloat3 &in c, int f, float ha, float hl)
+    {
+        float lo = 1.0e9f, hi = -1.0e9f;
+        for (int i = 0; i < 25; ++i) {
+            const AIFloat3 p = AirLayout::Offset(c, f, (float(i % 5) - 2.0f) * ha * 0.5f, (float(i / 5) - 2.0f) * hl * 0.5f);
+            if (!AirLayout::Inside(p, 0.0f)) continue;
+            const float h = aiTerrainMgr.GetOriginalElevation(p);
+            lo = AiMin(lo, h); hi = AiMax(hi, h);
+        }
+        return hi >= lo ? hi - lo : 0.0f;
+    }
+    float PadSiteScore(CCircuitDef@ nano, const AIFloat3 &in c, int f, float &out flat, float &out build, float &out relief)
+    {
+        const float ha = Global::RoleSettings::Air::EcoPadSiteHalfAcross, hl = Global::RoleSettings::Air::EcoPadSiteHalfAlong;
+        flat = aiTerrainMgr.FlatFraction(c, f, ha, hl, Global::RoleSettings::Tech::LayoutBoxMaxSlope);
+        build = flat <= 0.0f ? 0.0f : aiTerrainMgr.BuildableFraction(nano, c, ha, hl, f);
+        relief = PadRelief(c, f, ha, hl);
+        const float span = AiMax(1.0f, Global::RoleSettings::Air::EcoPadSiteReliefSpan);
+        const float reliefFactor = AiMax(0.05f, AiMin(1.0f, 1.0f - AiMax(0.0f, relief - Global::RoleSettings::Air::EcoPadSiteReliefFree) / span));
+        const AIFloat3 start = Global::Map::StartPos;
+        const float radius = AiMax(1.0f, Global::RoleSettings::Air::EcoPadSiteRadius);
+        const float d = sqrt(MapHelpers::SqDist(c, start));
+        // forward = toward the enemy along the AIR layout facing (Offset's "along" axis)
+        const AIFloat3 ahead = AirLayout::Offset(start, f, 0.0f, 100.0f);
+        const float fx = (ahead.x - start.x) * 0.01f, fz = (ahead.z - start.z) * 0.01f;
+        const float forward = AiMax(0.0f, (c.x - start.x) * fx + (c.z - start.z) * fz);
+        const float place = AiMax(0.05f, 1.0f - Global::RoleSettings::Air::EcoPadSiteDistanceWeight * AiMin(1.0f, d / radius)
+            - Global::RoleSettings::Air::EcoPadSiteForwardWeight * AiMin(1.0f, forward / radius));
+        return flat * build * reliefFactor * place;
+    }
+    void ReleasePadPlan()
+    {
+        aiTerrainMgr.ReleaseGroup(aiTerrainMgr.GetLayoutInt(PAD + ".support", 0));
+        aiTerrainMgr.ReleaseGroup(aiTerrainMgr.GetLayoutInt(PAD + ".reactor", 0));
+        aiTerrainMgr.ReleaseGroup(aiTerrainMgr.GetLayoutInt(PAD + ".converter", 0));
+        const int zone = aiTerrainMgr.GetLayoutInt(PAD + ".zone", 0);
+        if (zone > 0) aiTerrainMgr.ReleaseZone(zone);
+        aiTerrainMgr.SetLayoutInt(PAD + ".zone", 0);
+    }
+    bool PlanPadSearch(CCircuitDef@ nano, CCircuitDef@ afus, CCircuitDef@ conv, const array<AIFloat3> &in prefs)
+    {
+        const int f = AirLayout::facing;
+        const AIFloat3 start = Global::Map::StartPos;
+        const float step = AiMax(64.0f, Global::RoleSettings::Air::EcoPadSiteStep);
+        const float radius = Global::RoleSettings::Air::EcoPadSiteRadius;
+        const float margin = AiMax(Global::RoleSettings::Air::EcoPadSiteHalfAcross, Global::RoleSettings::Air::EcoPadSiteHalfAlong);
+        const int n = int(radius / step);
+        array<AIFloat3> sites;
+        array<float> scores, flats, builds, reliefs;
+        for (int z = -n; z <= n; ++z) for (int x = -n; x <= n; ++x) {
+            if (x * x + z * z > n * n) continue;
+            const AIFloat3 c(start.x + float(x) * step, 0.0f, start.z + float(z) * step);
+            if (!AirLayout::Inside(c, margin * 0.5f) || !AirHome::EconomySite(c) || aiTerrainMgr.IsZoneAlly(c)) continue;
+            float fl, bu, re;
+            const float s = PadSiteScore(nano, c, f, fl, bu, re);
+            if (s <= 0.05f) continue;
+            sites.insertLast(c); scores.insertLast(s); flats.insertLast(fl); builds.insertLast(bu); reliefs.insertLast(re);
+        }
+        const int tries = AiMax(1, Global::RoleSettings::Air::EcoPadSiteTries);
+        for (int t = 0; t < tries; ++t) {
+            int best = -1;
+            for (uint i = 0; i < scores.length(); ++i) if (scores[i] > 0.0f && (best < 0 || scores[i] > scores[best])) best = int(i);
+            if (best < 0) break;
+            const AIFloat3 c = sites[best];
+            const float s = scores[best];
+            // Spread the tries: drop this origin and its close neighbours (the native search
+            // radius already covers them).
+            for (uint i = 0; i < sites.length(); ++i)
+                if (MapHelpers::SqDist(sites[i], c) < 1.5f * step * 1.5f * step) scores[i] = 0.0f;
+            const bool ok = aiTerrainMgr.PlanEconomySpine(PAD, nano, afus, conv, c, f,
+                Global::RoleSettings::Air::EcoPadSpineRows, Global::RoleSettings::Air::EcoPadSpineServiceDepth,
+                Global::RoleSettings::Air::EcoPadSpineCandidates, Global::RoleSettings::Air::EcoPadSiteSearchRadius,
+                Global::RoleSettings::Air::EcoPadSpineNeighbourClearance,
+                Global::RoleSettings::Air::EcoPadSpineReactors, prefs,
+                prefs.length() > 0 ? Global::RoleSettings::Air::EcoPadSpineTechRadius : 0.0f);
+            if (!ok) {
+                GenericHelpers::LogUtil("[AIR][PadSite] no plan at " + int(c.x) + "," + int(c.z) + " score " + int(s * 100.0f), 1);
+                continue;
+            }
+            const int turrets = aiTerrainMgr.GetGroupCount(aiTerrainMgr.GetLayoutInt(PAD + ".support", 0), false);
+            const int reactors = aiTerrainMgr.GetGroupCount(aiTerrainMgr.GetLayoutInt(PAD + ".reactor", 0), false);
+            const int convs = aiTerrainMgr.GetGroupCount(aiTerrainMgr.GetLayoutInt(PAD + ".converter", 0), false);
+            const AIFloat3 at(float(aiTerrainMgr.GetLayoutInt(PAD + ".x", int(c.x))), 0.0f, float(aiTerrainMgr.GetLayoutInt(PAD + ".z", int(c.z))));
+            const bool small = turrets < Global::RoleSettings::Air::EcoPadSiteMinTurrets || reactors < Global::RoleSettings::Air::EcoPadSiteMinReactors
+                || convs < Global::RoleSettings::Air::EcoPadSiteMinConverters;
+            GenericHelpers::LogUtil("[AIR][PadSite] " + (small && t + 1 < tries ? "released" : "kept") + " plan at " + int(at.x) + "," + int(at.z)
+                + " from origin " + int(c.x) + "," + int(c.z) + " score " + int(s * 100.0f) + " flat " + int(flats[best] * 100.0f)
+                + "% free " + int(builds[best] * 100.0f) + "% relief " + int(reliefs[best]) + " turrets=" + turrets + " reactorBays=" + reactors
+                + " converterBays=" + convs + " origins=" + sites.length() + " try " + (t + 1), 1);
+            if (!small || t + 1 >= tries) return true;
+            ReleasePadPlan();
+        }
+        return false;
+    }
     bool PlanPad()
     {
         if (ai.frame < padRetry || blocks.length() > 0) return false;
@@ -592,6 +696,7 @@ namespace AirEcoLayout {
             AirLayout::Offset(start, f, -640.0f, -200.0f), AirLayout::Offset(start, f, 640.0f, -200.0f),
             AirLayout::Offset(start, f, 0.0f, -900.0f)};
         bool planned = aiTerrainMgr.GetLayoutInt(PAD + ".zone", 0) > 0;
+        if (!planned && Global::RoleSettings::Air::EcoPadSiteSearch) planned = PlanPadSearch(nano, afus, conv, prefs);
         for (uint i = 0; i < origins.length() && !planned; ++i) {
             if (!AirLayout::Inside(origins[i], 64.0f)) continue;
             planned = aiTerrainMgr.PlanEconomySpine(PAD, nano, afus, conv, origins[i], f,

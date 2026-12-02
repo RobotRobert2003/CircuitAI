@@ -20,10 +20,44 @@ namespace AirGrowth {
     // it; while one rises, idle T2 constructors assist it. Converters are not ordered
     // here: they follow the reactors' energy (AirEcoLayout::PadConverterCap).
     int padLog = -100000;
+    int firstLog = -100000;
+    // Owner 2026-12-02 (Glitters live: no fusion by minute 22 while TECH had 6 AFUS): the
+    // pad's first fusion is ordered as soon as a T2 constructor exists, ahead of the mex
+    // upgrades (rule pad.fusion.first), without the old gates: every owned mex upgraded
+    // (new T1 mexes kept it false) and the 8-minute preparation window of the 20-minute
+    // target. Funding: bank + EcoPadFirstFusionFundSeconds of the income share covers it.
+    // Ordering only; assisting the frame stays with pad.reactor after the mex upgrades.
+    IUnitTask@ PadFirstFusion(CCircuitUnit@ u)
+    {
+        if (!Global::RoleSettings::Air::EcoPadFirstFusionEarly || u is null || u.circuitDef is null
+            || !AirEcoLayout::PadActive() || AirEconomy::HasReactor() || UnitHelpers::GetConstructorTier(u.circuitDef) < 2) return null;
+        CCircuitDef@ fusion = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(Global::AISettings::Side));
+        if (fusion is null || !AirBuild::Can(u, fusion) || AirBuild::Busy(fusion, Task::BuildType::ENERGY) || AirBuild::ReactorPending()) return null;
+        const float share = Global::RoleSettings::Air::EcoPadFirstFusionIncomeShare;
+        const float horizon = Global::RoleSettings::Air::EcoPadFirstFusionFundSeconds;
+        if (!ProductionMath::Funded(AirEconomy::bankM, AirEconomy::metal * share, 150.0f, AirBuild::Committed(false), fusion.costM, horizon)
+            || !ProductionMath::Funded(AirEconomy::bankE, AirEconomy::energy * share, 500.0f, AirBuild::Committed(true), fusion.costE, horizon)) {
+            if (ai.frame - firstLog >= 30 * SECOND) {
+                firstLog = ai.frame;
+                GenericHelpers::LogUtil("[AIR][Pad] first fusion waits for funding: bank " + int(AirEconomy::bankM) + " M " + int(AirEconomy::bankE)
+                    + " E, income " + int(AirEconomy::metal) + " M " + int(AirEconomy::energy) + " E", 1);
+            }
+            return null;
+        }
+        IUnitTask@ t = AirLayout::Place(u, fusion, Task::BuildType::ENERGY, Task::Priority::HIGH, true);
+        if (t !is null)
+            GenericHelpers::LogUtil("[AIR][Pad] first fusion ordered early: M=" + int(AirEconomy::metal) + " E=" + int(AirEconomy::energy)
+                + " bank " + int(AirEconomy::bankM) + " mexesReady=" + AirEconomy::MexesReady(), 1);
+        return t;
+    }
     IUnitTask@ PadReactor(CCircuitUnit@ u)
     {
         if (u is null || u.circuitDef is null || !AirEcoLayout::PadActive() || AirEconomy::recovery
-            || UnitHelpers::GetConstructorTier(u.circuitDef) < 2 || !AirEconomy::HasReactor()) return null;
+            || UnitHelpers::GetConstructorTier(u.circuitDef) < 2) return null;
+        // Without a completed reactor this rule only helps a frame under way (the order is
+        // pad.fusion.first's); the old flow (FirstFusion) keeps its gates when that is off.
+        if (!AirEconomy::HasReactor() && (!Global::RoleSettings::Air::EcoPadFirstFusionEarly
+            || !AirBuild::ReactorPending())) return null;
         const string side = Global::AISettings::Side;
         CCircuitDef@ fusion = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(side));
         CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(side));

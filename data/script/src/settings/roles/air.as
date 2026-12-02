@@ -75,6 +75,29 @@ float EcoPadReclaimEnergyShare = 0.5f;   // T1 energy output retired up to this 
 float EcoPadConverterEnergyShare = 0.8f; // advanced converters' draw up to this share of the reactors' energy
 float EcoPadReactorFundSeconds = 240.0f; // next pad reactor once bank + this many seconds of income covers it (Glitters v1: 120 s left 2.4 min gaps between AFUS)
 float EcoPadReactorIncomeShare = 0.85f;
+// Owner 2026-12-02 (Glitters P10): the pad took the first origin the native plan accepted,
+// a strip under high cliffs (3436,9563) while open ground lay at 2908,9108. The site search
+// now scores a grid of origins over the home disc (flat x buildable x relief x distance)
+// and plans the spine at the best ones first; a plan that keeps too few bays is released.
+bool EcoPadSiteSearch = true;
+float EcoPadSiteRadius = 1400.0f;        // origins out to this far from the start
+float EcoPadSiteStep = 160.0f;           // origin grid step
+float EcoPadSiteHalfAcross = 224.0f;     // the scored rectangle (a 12-row half pad, wings included)
+float EcoPadSiteHalfAlong = 288.0f;
+float EcoPadSiteReliefFree = 40.0f;      // height range (max - min) over the rectangle with no penalty
+float EcoPadSiteReliefSpan = 160.0f;     // ... falling to the floor this much higher
+float EcoPadSiteDistanceWeight = 0.25f;  // score lost at EcoPadSiteRadius from the start
+float EcoPadSiteForwardWeight = 0.15f;   // extra loss for ground toward the enemy
+float EcoPadSiteSearchRadius = 192.0f;   // the native plan's own search around a scored origin
+int EcoPadSiteTries = 6;                 // native plans per PlanPad call
+int EcoPadSiteMinTurrets = 16;           // a plan with fewer bays is released and the next origin tried
+int EcoPadSiteMinReactors = 4;
+int EcoPadSiteMinConverters = 8;
+// Owner 2026-12-02: the first pad fusion comes as soon as a T2 constructor exists, ahead of
+// the mex upgrades, without waiting for every mex to be upgraded or the 20-minute target.
+bool EcoPadFirstFusionEarly = true;
+float EcoPadFirstFusionFundSeconds = 150.0f;
+float EcoPadFirstFusionIncomeShare = 0.7f;
 // Owner 2026-11-24: two ordinary fusions stand before the first advanced fusion
 // (the energy-income gate below still opens it earlier when reached); 0 = income gate only.
 int FusionsBeforeAfus = 2;

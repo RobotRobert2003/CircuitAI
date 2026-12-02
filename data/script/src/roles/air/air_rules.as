@@ -76,6 +76,10 @@ namespace AirRules {
             @t = AirBuild::Factory(u, true);
             if (t !is null) return AirBuild::Record(t, "production.banked", u);
         }
+        // Owner 2026-12-02: the pad's first fusion as soon as a T2 constructor exists,
+        // ahead of the mex upgrades (ordering only; helpers come from pad.reactor below).
+        @t = AirGrowth::PadFirstFusion(u);
+        if (t !is null) return AirBuild::Record(t, "pad.fusion.first", u);
         @t = AirBuild::UpgradeMex(u);
         if (t !is null) return AirBuild::Record(t, "mex.upgrade", u);
         @t = AirBuild::AssistMex(u);
