@@ -234,8 +234,18 @@ namespace BattleSquads {
         }
         const int lane = Lanes::BestLane(Lanes::BOT);
         if (lane >= 0) { end = aiBattle.GetLanePoint(lane, 1.0f); return end.x >= 0.0f; }
-        end = goals[i];
-        return end.x >= 0.0f;
+        // no lane: AiGroundObjective heads for the nearest enemy start, so that start is the end
+        // (never goals[i]: at launch that is still the rally in our base)
+        const array<AIFloat3> starts = Lanes::EnemyStarts();
+        if (starts.length() == 0) return false;
+        CCircuitUnit@ m = ai.GetTeamUnit(aiMilitaryMgr.BattleSquadMember(ids[i]));
+        const AIFloat3 from = m is null ? goals[i] : m.GetPos(ai.frame);
+        float best = 1e30f;
+        for (uint k = 0; k < starts.length(); ++k) {
+            const float d = from.SqDistance2D(starts[k]);
+            if (d < best) { best = d; end = starts[k]; }
+        }
+        return true;
     }
     bool Taken(uint i, const AIFloat3 &in end) {
         const float same = Global::BattleSquads::ChainSameEnd * Global::BattleSquads::ChainSameEnd;
@@ -272,6 +282,8 @@ namespace BattleSquads {
         if (chainKind[i] == CHAIN_NONE && chainRetry[i] < 0) {
             AIFloat3 end;
             if (!CurrentEnd(i, end) || pos.SqDistance2D(end) > arrive) return;
+            // an end in our own base is no lane end (g1 12-03: false arrival at the rally on launch)
+            if (Global::Map::StartPos.SqDistance2D(end) < 4.0f * arrive) return;
             Reach(i, end, "its lane");
             Next(i, pos);
             return;
