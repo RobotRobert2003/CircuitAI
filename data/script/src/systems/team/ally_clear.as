@@ -313,6 +313,9 @@ namespace AllyClear {
                 const float rx = float(u.circuitDef.GetFootprintX()) * SQUARE_SIZE;   // half the footprint, elmos
                 const float rz = float(u.circuitDef.GetFootprintZ()) * SQUARE_SIZE;
                 if (abs(p.x - x) > hx + rx || abs(p.z - z) > hz + rz) continue;
+                // a gantry front takes only real overlaps: a footprint touching its edge stays (headless 11-27: 7 edge
+                // touchers given, none inside)
+                if (gf && (abs(p.x - x) >= hx + rx || abs(p.z - z) >= hz + rz)) continue;
                 if (fg) {
                     // never our front porc, a factory's porc cluster or a critical structure (same rules as the asker's)
                     string why;
