@@ -1284,12 +1284,16 @@ void CCommanderController::GroupDroneAA(CCircuitUnit* anchor,int frame) {
     const auto center=anchor->GetPos(frame);
     const int drones=military->DroneAAHitsNear(center,cfg->group.droneRadius,int(cfg->group.droneSeconds*FRAMES_PER_SEC));
     if(drones<int(cfg->group.droneMin)) return;
-    // The nearest free builder: the front commander or a group seat.
-    CCircuitUnit* worker=nullptr;
-    float best=SQUARE(cfg->group.droneReach);
+    // Free builders, nearest first: the front commander and the group seats.
+    // Played 12-02 (Cortex fixture): the nearest, the commander, was refused by the
+    // task (shelling keep-out under the drones) while a constructor could build,
+    // so each candidate is tried in turn (at most 8, only on a trigger).
+    std::vector<std::pair<float,CCircuitUnit*>> workers;
+    const float reachSq=SQUARE(cfg->group.droneReach);
     const auto consider=[&](int id) {
         auto* unit=id>=0?ai->GetTeamUnit(id):nullptr;
         if(!unit || unit->IsDead() || !unit->IsFinished() || !unit->GetCircuitDef()->IsBuilder()) return;
+        for(const auto& w:workers) if(w.second==unit) return;
         if(control::SuspensionOf(unit,frame)!=control::Suspension::NONE || HealthRetreat(unit) || EnergyRetreat(unit)) return;
         auto* task=unit->GetTask();
         if(task && (task->IsExternalControlled() || task->GetType()==IUnitTask::Type::PLAYER)) return;
@@ -1301,28 +1305,37 @@ void CCommanderController::GroupDroneAA(CCircuitUnit* anchor,int frame) {
             if(!state || !state->keep.active || std::strcmp(state->keep.reason,"drones")!=0) return;
         }
         const float d=unit->GetPos(frame).SqDistance2D(center);
-        if(d>best || !military->DroneAAGroupCanBuild(unit)) return;
-        best=d;worker=unit;
+        if(d>reachSq || !military->DroneAAGroupCanBuild(unit)) return;
+        workers.emplace_back(d,unit);
     };
     consider(FrontCommanderId());
     for(int id:{groupUnit,groupMembers[0],groupMembers[1],groupMembers[2],groupMembers[3],groupMembers[4],groupMembers[5]}) consider(id);
-    if(!worker) {
+    std::sort(workers.begin(),workers.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+    if(workers.empty()) {
         groupDroneNext=frame+5*FRAMES_PER_SEC;
         ai->LOG("[CommanderGroup] drone_aa team=%i drones=%i at=%.0f,%.0f: no free builder within %.0f",
             ai->GetTeamId(),drones,center.x,center.z,cfg->group.droneReach);
         return;
     }
-    int covered=0;
+    int covered=0,tried=0;
     const char* why="";
-    const int workerId=worker->GetId();
-    auto* task=military->DroneAAGroupOrder(worker,center,int(cfg->group.droneMax),&covered,&why);
+    IBuilderTask* task=nullptr;
+    CCircuitUnit* worker=nullptr;
+    for(const auto& w:workers) {
+        ++tried;
+        task=military->DroneAAGroupOrder(w.second,center,int(cfg->group.droneMax),&covered,&why);
+        if(task) {worker=w.second;break;}
+        // Only a refusal of this builder is worth another one; the cover and the sites are shared.
+        if(std::strcmp(why,"assign")!=0 && std::strcmp(why,"no_reach")!=0 && std::strcmp(why,"no_def")!=0) break;
+    }
     if(!task) {
         groupDroneNext=frame+5*FRAMES_PER_SEC;
         // At most one line per 5 s ("covered" is the steady state under a long drone attack).
-        ai->LOG("[CommanderGroup] drone_aa team=%i drones=%i at=%.0f,%.0f covered=%i max=%.0f skip=%s",
-            ai->GetTeamId(),drones,center.x,center.z,covered,cfg->group.droneMax,why);
+        ai->LOG("[CommanderGroup] drone_aa team=%i drones=%i at=%.0f,%.0f covered=%i max=%.0f skip=%s tried=%i",
+            ai->GetTeamId(),drones,center.x,center.z,covered,cfg->group.droneMax,why,tried);
         return;
     }
+    const int workerId=worker->GetId();
     groupDroneNext=frame+int(cfg->group.droneCooldown*FRAMES_PER_SEC);
     worker->GetManager()->AssignTask(worker,task);
     auto* again=ai->GetTeamUnit(workerId);
