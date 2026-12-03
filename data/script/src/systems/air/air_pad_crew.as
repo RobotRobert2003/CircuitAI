@@ -3,7 +3,8 @@
 // constructor; the first T2 air constructor that asks for work while none is held is
 // claimed (ahead of the early mex upgraders) and reserved for the pad: its fusions, its
 // advanced fusions, advanced converters while energy floats, and assisting the pad reactor
-// under way. It never upgrades mexes, assists other construction or reclaims. It goes back
+// under way, and the pad's advanced converters as the pad's converter cap and energy
+// overflow dictate (owner, same day). It never upgrades mexes, assists other construction or reclaims. It goes back
 // to normal duty only when the pad is full (no free reactor bay, no frame to help, no room
 // to pack another reactor), so a full pad never leaves it waiting for ever.
 // Null safety: the constructor is held by id and resolved with ai.GetTeamUnit on every ask;
@@ -34,7 +35,7 @@ namespace AirPadCrew {
         return u !is null && u.circuitDef !is null && u.circuitDef.IsMobile() && !UnitHelpers::IsCommander(u.circuitDef)
             && UnitHelpers::GetConstructorTier(u.circuitDef) >= 2 && UnitHelpers::IsAirConstructor(u.circuitDef);
     }
-    // The pad has work for a reactor crew: a free reactor bay or fusion slot, a reactor frame
+    // The pad has work for its crew: a free reactor, fusion or converter bay, a reactor frame
     // under way, or the pad can still pack one into its spare ground.
     bool PadOpen()
     {
@@ -45,6 +46,8 @@ namespace AirPadCrew {
         CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(side));
         if (af is null) return false;
         if (AirEcoLayout::PadFreeBays(b, b.reactorGroup, af) > 0) return true;
+        CCircuitDef@ conv = ai.GetCircuitDef(UnitHelpers::GetAdvEnergyConverterNameForSide(side));
+        if (conv !is null && AirEcoLayout::PadFreeBays(b, b.convGroup, conv) > 0) return true;
         for (uint i = 0; i < b.fusionSlots.length(); ++i)
             if (b.fusionSlots[i] >= 0 && aiTerrainMgr.GetReservationState(b.fusionSlots[i]) == 0) return true;
         return aiTerrainMgr.CanPackNearGroup(b.zone, af, b.group, b.facing, 0.0f, 0.0f);
@@ -97,13 +100,21 @@ namespace AirPadCrew {
             @t = aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, frame, 20 * SECOND));
             if (t !is null) return AirBuild::Record(t, "padcrew.fusion.assist", u);
         }
-        // Emergency converters: the bank floats energy (and not metal) and the pad has a converter bay.
-        if (AirEconomy::EnergyFloating() && !AirEconomy::MetalFloating() && AirEconomy::HasReactor()) {
+        // Owner 2026-12-03: the pad's advanced converters too, as the pad logic dictates (the
+        // reactors' energy: AirEcoLayout::PadConverterCap) and as energy overflow dictates
+        // (PadConverterCap lifts while energy floats and metal does not). Never while metal
+        // floats. AirLayout::Place -> PlaceBlocks applies the same caps and the income draw
+        // share again and returns null on a full pad (no bay, no spare ground), checked here.
+        if (AirEconomy::HasReactor() && !AirEconomy::MetalFloating()) {
             CCircuitDef@ conv = ai.GetCircuitDef(UnitHelpers::GetAdvEnergyConverterNameForSide(Global::AISettings::Side));
-            if (conv !is null && AirBuild::Can(u, conv) && aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::CONVERT), conv)
-                + aiBuilderMgr.GetUnfinishedCount(conv) < AirThinHome::ConverterParallel()) {
-                @t = AirLayout::Place(u, conv, Task::BuildType::CONVERT, Task::Priority::HIGH);
-                if (t !is null) return AirBuild::Record(t, "padcrew.converter", u);
+            if (conv !is null && AirBuild::Can(u, conv)) {
+                const int have = conv.count + aiBuilderMgr.GetUnfinishedCount(conv);
+                const int inFlight = aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::CONVERT), conv) + aiBuilderMgr.GetUnfinishedCount(conv);
+                const bool overflow = AirEconomy::EnergyFloating();
+                if ((overflow || have < AirEcoLayout::PadConverterCap(conv)) && inFlight < AirThinHome::ConverterParallel()) {
+                    @t = AirLayout::Place(u, conv, Task::BuildType::CONVERT, overflow ? Task::Priority::HIGH : Task::Priority::NORMAL);
+                    if (t !is null) return AirBuild::Record(t, overflow ? "padcrew.converter.overflow" : "padcrew.converter", u);
+                }
             }
         }
         return null;
