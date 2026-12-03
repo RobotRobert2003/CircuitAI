@@ -429,7 +429,15 @@ void CBattleSquads::MoveMembers(Squad& from, Squad& into, int frame)
         m.sent = NONE_POS;
         into.members.push_back(m);
         squadOf[m.id] = into.id;
-        Claim(into, unit);
+        // Owner 2026-12-02: a member still on the merged squad's own route moves to ours. Claim
+        // treats any other route as a deliberate owner, so these were dropped as "taken by
+        // another route" one update after every merge (headless g1: a whole Legion group lost).
+        if (from.route != nullptr && unit->GetTask() == from.route) {
+            military->AssignTask(unit, EnsureRoute(into));
+            unit->TrySetFireState(CCircuitDef::FireType::OPEN);
+        } else {
+            Claim(into, unit);
+        }
     }
     from.members.clear();
     // The ledgers add up: the merged squad keeps both records.
