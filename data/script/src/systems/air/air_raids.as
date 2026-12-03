@@ -20,6 +20,75 @@ namespace AirRaids {
         }
         return size;
     }
+    void _ChainDefs(CAirWaveTask@ wave, const array<string> &in names, float priority, int group = -1)
+    {
+        for (uint i = 0; i < names.length(); ++i) {
+            CCircuitDef@ d = ai.GetCircuitDef(names[i]);
+            if (d !is null) wave.AddChainDef(d, priority, group);
+        }
+    }
+    // Owner 2026-12-02: T1 bomber chain priorities, 11 (first) .. 1 (last). Groups form clusters:
+    // 0 winds + tidal generators, 1 T1 energy converters, 2 construction turrets, 3 solar collectors,
+    // 4 advanced solar collectors. Unit names checked against BAR language/en/units.json.
+    void ConfigureChain(CAirWaveTask@ wave)
+    {
+        if (wave is null) return;
+        wave.SetChainPolicy(Global::RoleSettings::Air::StrikeChainRadius, Global::RoleSettings::Air::StrikeChainPassLimit,
+            Global::RoleSettings::Air::StrikeChainLinkScale);
+        const array<string> sides = {"armada", "cortex", "legion"};
+        array<string> winds, converters, nanos, storages;
+        for (uint i = 0; i < sides.length(); ++i) {
+            winds.insertLast(UnitHelpers::GetWindNameForSide(sides[i]));          // Wind Turbine
+            winds.insertLast(UnitHelpers::GetTidalNameForSide(sides[i]));         // Tidal Generator
+            converters.insertLast(UnitHelpers::GetEnergyConverterNameForSide(sides[i]));       // Energy Converter
+            converters.insertLast(UnitHelpers::GetNavalEnergyConverterNameForSide(sides[i]));  // Naval Energy Converter
+            storages.insertLast(UnitHelpers::GetMetalStorageNameForSide(sides[i]));            // Metal Storage
+        }
+        nanos = UnitHelpers::GetT1NanoUnitNames();  // Construction Turret, Naval Construction Turret
+        nanos.insertLast("armnanotct2"); nanos.insertLast("cornanotct2"); nanos.insertLast("legnanotct2"); // Advanced Construction Turret
+        {
+            const array<string> energy = UnitHelpers::GetAllEnergyStorages();  // Energy / Naval / Hardened Energy Storage
+            for (uint i = 0; i < energy.length(); ++i) storages.insertLast(energy[i]);
+            storages.insertLast("armuwms"); storages.insertLast("coruwms"); storages.insertLast("leguwmstore"); // Naval Metal Storage
+            const array<string> hardened = UnitHelpers::GetAllAdvancedMetalStorages();  // Hardened Metal Storage
+            for (uint i = 0; i < hardened.length(); ++i) storages.insertLast(hardened[i]);
+        }
+        // 1 and 2: wind/tidal blocks 3x2 or larger, then pairs and rows of 2+; a lone one is 11 (priority 1).
+        _ChainDefs(wave, winds, 1.0f, 0);
+        wave.AddChainCluster(0, 11.0f, 6, 3, 2);
+        wave.AddChainCluster(0, 10.0f, 2, 2, 1);
+        // 3: geothermals, offshore and advanced ones (Prude included).
+        _ChainDefs(wave, array<string> = {"armgeo", "corgeo", "leggeo", "armuwgeo", "coruwgeo", "leguwgeo",
+            "armageo", "corageo", "legageo", "armgmm", "armuwageo", "coruwageo", "leganavaladvgeo"}, 9.0f);
+        // 4: at least 6 T1 energy converters together; a smaller group is 11.
+        _ChainDefs(wave, converters, 1.0f, 1);
+        wave.AddChainCluster(1, 8.0f, 6, 1, 1);
+        // 5: 2+ construction turrets in a line or box.
+        _ChainDefs(wave, nanos, 1.0f, 2);
+        wave.AddChainCluster(2, 7.0f, 2, 2, 1);
+        // 6: solar collectors 1x2 or larger.
+        _ChainDefs(wave, UnitHelpers::GetAllT1Solar(), 1.0f, 3);
+        wave.AddChainCluster(3, 6.0f, 2, 2, 1);
+        // 7: advanced solar collectors 2x2 or larger.
+        _ChainDefs(wave, UnitHelpers::GetAllT2Solar(), 1.0f, 4);
+        wave.AddChainCluster(4, 5.0f, 4, 2, 2);
+        // 8: energy and metal storages.
+        _ChainDefs(wave, storages, 4.0f);
+        // 9: T1/T2 bot labs, vehicle plants, aircraft plants; T1 shipyards, hovercraft platforms,
+        // naval hovercraft platforms, seaplane platforms.
+        _ChainDefs(wave, UnitHelpers::GetAllT1T2LandLabsAndAircraftPlants(), 3.0f);
+        _ChainDefs(wave, UnitHelpers::GetAllT1Shipyards(), 3.0f);
+        _ChainDefs(wave, UnitHelpers::GetAllT1HoverPlants(), 3.0f);
+        _ChainDefs(wave, UnitHelpers::GetAllFloatingHoverPlants(), 3.0f);
+        _ChainDefs(wave, UnitHelpers::GetAllSeaplanePlatforms(), 3.0f);
+        // 10: commanders.
+        for (int id = 1; id <= ai.GetDefCount(); ++id) {
+            CCircuitDef@ d = ai.GetCircuitDef(id);
+            if (d !is null && d.IsMobile() && UnitHelpers::IsCommander(d)) wave.AddChainDef(d, 2.0f, -1);
+        }
+        // 11: single winds, solars, mexes, T1/T1.5 static AA and defences, every other structure.
+        wave.SetChainDefaultStatic(1.0f);
+    }
     bool IsBomber(const CCircuitDef@ d)
     {
         return d !is null && (d.GetName() == "armthund" || d.GetName() == "corshad");
@@ -92,6 +161,13 @@ namespace AirRaids {
         // T1 raids only (owner 2026-11-02): T2 waves never treat wind grids as override targets.
         wave.SetWindGridPolicy(Global::RoleSettings::Air::WindGridMinimum, Global::RoleSettings::Air::WindGridDepth,
             Global::RoleSettings::Air::WindGridLink, Global::RoleSettings::Air::WindGridPriority);
+        // Owner 2026-12-02: 3 long x 2 deep blocks of winds or tidal generators are the override.
+        wave.SetWindGridLength(Global::RoleSettings::Air::WindGridLength);
+        {
+            const array<string> sides = {"armada", "cortex", "legion"};
+            for (uint i = 0; i < sides.length(); ++i) wave.AddWindGridDef(ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(sides[i])));
+        }
+        if (Global::RoleSettings::Air::T1StrikeChain) ConfigureChain(wave);
         if (!wave.PickOperationTarget(Global::Map::StartPos, 0.0f)) {
             wave.Abort(); @wave = null; return;
         }

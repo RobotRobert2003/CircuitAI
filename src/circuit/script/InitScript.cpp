@@ -2159,6 +2159,15 @@ void CInitScript::RegisterCAirWaveTask(asIScriptEngine* engine)
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetOperationPolicy(bool, int, const AIFloat3& in, float, float, float)", asMETHOD(CAirWaveTask, SetOperationPolicy), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetAttackHandoffPolicy(bool, float, float)", asMETHOD(CAirWaveTask, SetAttackHandoffPolicy), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetWindGridPolicy(int minimum, int depth, float link, float priority)", asMETHOD(CAirWaveTask, SetWindGridPolicy), asCALL_THISCALL); ASSERT(r >= 0);
+    // Owner 2026-12-02: wind grid shape (3 long x 2 deep) with tidal generators, and chained attacks.
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetWindGridLength(int)", asMETHOD(CAirWaveTask, SetWindGridLength), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AddWindGridDef(CCircuitDef@)", asMETHOD(CAirWaveTask, AddWindGridDef), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetChainPolicy(float radius, int passLimit, float linkScale)", asMETHOD(CAirWaveTask, SetChainPolicy), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AddChainDef(CCircuitDef@, float priority, int group)", asMETHOD(CAirWaveTask, AddChainDef), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AddChainCluster(int group, float priority, int minCount, int minLong, int minShort)", asMETHOD(CAirWaveTask, AddChainCluster), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetChainDefaultStatic(float)", asMETHOD(CAirWaveTask, SetChainDefaultStatic), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetChainFromStrikeDefs(bool)", asMETHOD(CAirWaveTask, SetChainFromStrikeDefs), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "int GetChainStrikes() const", asMETHOD(CAirWaveTask, GetChainStrikes), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void AddTargetFallback(int)", asMETHOD(CAirWaveTask, AddTargetFallback), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "bool PickOperationTarget(const AIFloat3& in, float, bool includePrimary = true)", asMETHOD(CAirWaveTask, PickOperationTarget), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void AllowStrikeDef(CCircuitDef@, float)", asMETHOD(CAirWaveTask, AllowStrikeDef), asCALL_THISCALL); ASSERT(r >= 0);
