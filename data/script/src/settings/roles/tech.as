@@ -1052,6 +1052,11 @@ namespace Tech {
             // Owner 2026-11-23 (Smolders: the only free T2 constructor became the growth AFUS seat, antinuke
             // ordered 19:27): the T2 constructor TECH keeps after its mex upgraders is the defence crew, for
             // the first antinuke, extra antinukes and Pinpointers (tech_defence_crew.as); never donated.
+            // Owner 2026-11-28 (All That Glitters 11-27: at the T2 release Frontline Engineering seated the defence
+            // crew, a mex upgrader and the growth AFUS bot, found no safe route and held them on 10 s waits in base
+            // from 35:00 to the end): off, so TECH's T2 bots stay on AFUS, advanced converters, the antinuke and
+            // Pinpointers. true restores frontline_engineering.as and the engineering.front rule.
+            bool FrontlineEngineeringEnabled = false;
             bool DefenceCrewEnabled = true;
             bool DefenceCrewConverters = true;          // owner 2026-11-23: between jobs, advanced converters while energy floats
             float DefenceCrewAssistRadius = 900.0f;     // idle: assist what goes up this near the antinuke pad

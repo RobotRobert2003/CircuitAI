@@ -489,7 +489,12 @@ namespace AirEconomy {
         // a wanted plant's bank share on top, so production yields to it (played: with
         // the reserve at 1,500 and the plant's 1,450, the bank sawed between the two
         // and the second plant came ten minutes after the income wanted it)
-        return Global::RoleSettings::Air::GrowthReserveMetal + (PlantWanted() ? PlantBankWanted() : 0.0f);
+        // owner 2026-12-02 (live Carrot replay: plants idle while the bank saved for a plant
+        // the 20-turret gate could not order yet): the next plant's share is held only once
+        // every standing plant has its turrets, and the base reserve drops above LateBomberMetal.
+        const float base = metal >= Global::RoleSettings::Air::LateBomberMetal
+            ? Global::RoleSettings::Air::LateGrowthReserveMetal : Global::RoleSettings::Air::GrowthReserveMetal;
+        return base + (PlantWanted() && ExistingT2SupportReady() ? PlantBankWanted() : 0.0f);
     }
     // D-368: the income wants more advanced plants than stand, are framed or ordered.
     bool PlantWanted() { return t2 > 0 && !MetalEconomy::Active() && PlantsHave() < PlantsWanted(); }

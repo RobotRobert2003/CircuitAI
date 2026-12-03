@@ -209,6 +209,8 @@ int FusionsBeforeAfus = 2;
             // TransitionProductionShare. Played before: the bank sat at 150 of 15,100 for
             // twenty minutes with one plant, fusions chosen and never affordable.
             float GrowthReserveMetal = 1500.0f;
+            float LateGrowthReserveMetal = 500.0f; // owner 2026-12-02: base reserve at LateBomberMetal income and above
+            int PlantHoldSeconds = 1;              // owner 2026-12-02: discretionary plant holds (was 3 s)
             float TransitionProductionShare = 0.2f;
             int ProductionReserveSeconds = 4 * 60;
             // D-368: advanced plants follow the income, as SUPPORT's T2 bot labs do (D-361):
@@ -284,10 +286,25 @@ int FusionsBeforeAfus = 2;
             // strike priority is >= WindGridPriority (AFUS 4, adv converter 3 keep
             // theirs; labs 2, fusions 1, mexes and lone winds give way); at every new
             // pick a grid wind ranks ahead of all other targets. 0 disables.
-            int WindGridMinimum = 12;
-            int WindGridDepth = 3;
+            // Owner 2026-12-02: "dense 3-wide or 3-long stacked columns" of winds or tidal generators
+            // are the override: at least WindGridMinimum, WindGridLength the long way and WindGridDepth
+            // the other (was 12 winds, 3 deep both ways).
+            int WindGridMinimum = 6;
+            int WindGridDepth = 2;
+            int WindGridLength = 3;
             float WindGridLink = 72.0f;
             float WindGridPriority = 2.5f;
+            // Chained attacks (owner 2026-12-02). After an offensive wave's first attack, each time its
+            // target dies or a pass is over it attacks the best target within StrikeChainRadius of the
+            // bombers (no minimum distance), one after another, and only when none is left does it
+            // regroup / route as before. A target is passed over after StrikeChainPassLimit passes.
+            // Members of one cluster are linked within StrikeChainLinkScale footprints. T1 raids rank
+            // by the owner's list (AirRaids::ConfigureChain); T2 waves by their strike weights.
+            bool T1StrikeChain = true;
+            bool T2StrikeChain = true;
+            float StrikeChainRadius = 1800.0f; // the in-flight handoff range, StrikeImmediateRadius
+            int StrikeChainPassLimit = 2;
+            float StrikeChainLinkScale = 1.5f;
             int RadarWaveSize = 20;
             // Lane radar pickets (owner 2026-11-24, systems/air/air_radar_pickets.as): one T2
             // radar plane per FRONT lane (at most RadarPicketCount), RadarPicketBehind elmos

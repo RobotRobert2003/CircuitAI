@@ -105,12 +105,14 @@ private:
     float maxSurfaceThreat = -1.f;
     float maxAirThreat = -1.f;
 	springai::AIFloat3 dropPos;
+	springai::AIFloat3 firstDrop{-1.f, -1.f, -1.f};  // 12-02: the run's original drop; retries search out from it
 	springai::AIFloat3 holdPos;
 	int stateFrame;    // frame the current state was entered
 	int loadRetries;
 	int unloadRetries;
 	int landedTicks = 0;  // consecutive updates the cargo was seen on the ground while unloading
 	int missingUnloadTicks = 0; // empty carrier queue while cargo still follows it
+	bool leaveProbe = false;    // 12-02: DUMPING flew off to see whether the cargo stays behind
 	bool OnFactoryYard(CCircuitUnit* cargo, int frame);
 	springai::AIFloat3 yardPos;
 	// 12-02 (constructor 21584 sat on its lab pad 13+ min: the yard wait reset the

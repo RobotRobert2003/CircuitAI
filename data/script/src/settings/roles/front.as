@@ -303,6 +303,46 @@ namespace Front {
             bool OverflowLog = true;
             // Owner 2026-11-13: native's T2 converter fill-in placed in the same gap-free blocks (any profile)
             bool TidyNativeConverters = true;
+            // Owner 2026-11-30 / 2026-12-02 (systems/construction/front_eco_pad.as): FRONT's mini TECH eco pad, reserved at
+            // EcoPadPlanSeconds: a 16-turret block (4 x 4 or 2 x 8, EcoPadShapes bit 1 / bit 2), a 2 x 2 AFUS block flush
+            // against it where the fusions also stand, and the requisite T2 converters flush against the turrets. Native
+            // and ladder fusion / AFUS / T2 converter orders go to its bays. Off here, on in experimental_balanced.
+            bool EcoPad = false;
+            int EcoPadPlanSeconds = 40;            // the pad's ground is reserved this early (headless 11-30: mid-game bases had no room); after TECH's gantry fronts (0:31)
+            int EcoPadShapes = 3;                  // 1 = 4 x 4 turrets, 2 = 2 x 8 turrets, 3 = either (the search keeps whichever holds more)
+            int EcoPadConverterLayers = 2;         // converter lattice layers searched round the turret block
+            float EcoPadConverterShare = 0.8f;     // the requisite converters: this share of four AFUS' energy, at a converter's draw
+            int EcoPadMaxConverters = 24;
+            int EcoPadMinAfusBays = 2;             // a blueprint needs this many buildable AFUS bays (4 preferred)
+            int EcoPadMinSupport = 8;              // every AFUS bay within reach of at least this many turrets
+            int EcoPadFusionBays = 2;              // fusions on the AFUS bays (farthest from the turrets)
+            int EcoPadRestoreSeconds = 10;         // after the first fusion: blueprint bays laid back on freed ground
+            int EcoPadPrintMinutes = 10;           // [FRONT][Pad][BP] blueprint printout
+            int EcoPadAfterFusions = 2;            // (no longer gates the pad: it takes fusions from the first one)
+            int EcoPadCandidates = 144;            // native candidates per planning call (one origin per call)
+            float EcoPadSearchRadius = 256.0f;
+            float EcoPadNeighbourClearance = 256.0f;   // never within this of an ally's start
+            float EcoPadAllyRadius = 768.0f;           // allied starts: the pad grows away from them
+            int EcoPadPlanTries = 12;              // planning calls (10 s apart, cycling 5 origins) before giving up
+            int EcoPadReplans = 3;                 // a pad overrun by allied AIR / TECH layouts before use is planned again (headless 12-02)
+            int EcoPadFirstNanos = 4;              // turrets once the pad has reactor or converter work
+            int EcoPadNanosPerAfus = 4;            // and this many more per AFUS standing on the pad (16 at most)
+            int EcoPadNanosInFlight = 2;
+            int EcoPadAfusInFlight = 2;            // pad reactor orders open at once; more native ones join them
+            // Owner 2026-12-02 ("all FRONTs end up with 4 afus built"): free T2 constructors order the pad's reactors
+            bool EcoPadDrive = true;
+            // Owner 2026-12-03: until a fusion stands, the pad's fusion order is asked ahead of the lab porc, agitator,
+            // tactical and long-range AA rungs (front_eco_pad.as FirstFusion)
+            bool EcoPadFusionFirst = true;
+            int EcoPadDriveFusionMinute = 12;      // a fusion on the pad while fewer than 2 fusions are built or started
+            int EcoPadDriveAfusMinute = 22;        // AFUS from here even with fewer than 2 fusions standing
+            int EcoPadDriveAfus = 4;
+            float EcoPadDriveBankShare = 0.3f;     // ... when the bank holds this share of the reactor's metal cost
+            float EcoPadDriveMetalIncome = 40.0f;  // ... or metal income reaches this
+            // Owner 2026-12-02: overflow AFUS sites once no bay is free (half the pad's turrets must reach), and extra pads
+            int EcoPadMaxPads = 1;                 // pads per FRONT, the first included
+            int EcoPadExtraFreeBays = 0;           // the next pad is reserved once the pads' free AFUS bays drop to this
+            int EcoPadOverflowCandidates = 160;    // overflow site probes per pad per search
             float OverflowNanoBonus = 300.0f;     // owner 2026-11-13: block site score per nano turret of ours reaching it...
             int OverflowNanoCount = 4;            // ...counting at most this many
             float OverflowBankPercent = 0.9f;     // the energy bank this full...
@@ -848,13 +888,19 @@ int TacticalTradeDonorKeep = 1;            // a donor gives an idle T2 construct
             // AirEmergencyDefenseTechRadius of the spot (0 = any distance) sends up to AirEmergencyDefenseTechHeavyLimit standing heavy T3s
             // (AirEmergencyDefenseTechHeavies: Thor, Titan, Juggernaut, Sol Invictus) to the spot once, when it
             // answers, and its gantries build the T3 units above. Everything sent stays on patrol after the
-            // emergency ends (and through later emergencies elsewhere). TECH never passes an emergency on
+            // emergency ends (and through later emergencies elsewhere) until AirEmergencyDefenseReleaseSeconds
+            // after it was assigned. TECH never passes an emergency on
             // ("airemg|pass" is the FRONT hand-off). Log [TECH][AirEmergency].
             bool AirEmergencyDefenseT3 = true;
             array<string> AirEmergencyDefenseT3Units = { "armraz", "cordemon", "legeshotgunmech" };
             array<string> AirEmergencyDefenseTechHeavies = { "armthor", "armbanth", "corkorg", "legeheatraymech" };
             float AirEmergencyDefenseTechRadius = 5000.0f;     // owner 2026-11-24: spot to TECH start (0 = any distance)
             int AirEmergencyDefenseTechHeavyLimit = 1;          // owner 2026-11-24: standing heavies per emergency, nearest first (-1 = all); gantry builds unlimited
+            // Release (owner 2026-12-02): every unit leaves its emergency squad AirEmergencyDefenseReleaseSeconds
+            // after it was assigned to it (FRONT fast-defense units, gantry T3 units, TECH's heavies) and goes back
+            // to normal army control (Military::AiMakeTask). A released unit never rejoins a squad by itself; a
+            // TECH heavy can be sent again by a later emergency. 0 = never released (the old behaviour).
+            int AirEmergencyDefenseReleaseSeconds = 600;
         }
 }
 }

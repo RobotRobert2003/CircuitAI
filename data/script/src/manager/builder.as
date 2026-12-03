@@ -2091,6 +2091,8 @@ namespace Builder {
             // first, so no other FRONT rung re-asks it away (losing its only unit kills the order)
             if (FrontAgitatorCounter::Owns(u)) return u.task;
             if (FrontPorcClusterCounter::Owns(u)) return u.task;   // owner 2026-11-14: T1.5 porc cluster counter job
+            // owner 2026-11-30: a constructor on a mini eco pad order (AFUS, T2 converter, turret) keeps it (front_eco_pad.as)
+            if (FrontEcoPad::Keep(u)) return u.task;
             // owner, 2026-11-23: the dedicated T1 constructor's only job is the first T2 factory (front_t2_lab_crew.as);
             // null once released, and it goes on below as any other constructor
             if (FrontT2LabCrew::Owns(u)) { IUnitTask@ t2lab = FrontT2LabCrew::Work(u); if (t2lab !is null) return t2lab; }
@@ -2139,6 +2141,9 @@ namespace Builder {
                 // D-486: floating metal fills the reserved factory turret slots first.
                 IUnitTask@ fill = FrontConstructors::FillWork(u);
                 if (fill !is null) return fill;
+                // owner 2026-11-30: the mini eco pad's turrets (front_eco_pad.as; not the commander / expansion seat)
+                IUnitTask@ padTurret = FrontEcoPad::SeatTurret(u);
+                if (padTurret !is null) return padTurret;
                 // D-488: a T2 constructor puts the fortified geo on forward vents.
                 IUnitTask@ geo = ForwardGeo::Work(u);
                 if (geo !is null) return geo;

@@ -376,7 +376,8 @@ namespace AirProduction {
                 holds.deleteAll();
             }
         }
-        return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+        // owner 2026-12-02: a 3 s hold cost ~8-9 s of idle plant time live; re-ask sooner
+        return aiFactoryMgr.Enqueue(TaskS::Wait(false, Global::RoleSettings::Air::PlantHoldSeconds * SECOND));
     }
     void Reset() { home.deleteAll(); AirScreen::Reset(); countLog = -100000; }
     void Leave()

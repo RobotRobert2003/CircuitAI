@@ -268,6 +268,14 @@ public:
         int maximumRows, int serviceDepth, int candidateLimit, float searchRadius, float neighbourClearance, int reactorLimit,
         const std::vector<springai::AIFloat3>& preferences, float preferenceRadius);
     int RestoreSpineSupport(const std::string& name, const CCircuitDef* nano, int budget, int retryFrames);
+    // FRONT mini eco pad (owner 2026-12-02): blueprint search, restore of blocked blueprint slots,
+    // and a scoped reservation inside a zone (a fusion in a reactor bay).
+    bool PlanEconomyPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor, CCircuitDef* converter,
+        const springai::AIFloat3& origin, int facing, int shapes, int converters, int convLayers, int minReactors,
+        int minSupport, int candidateLimit, float searchRadius, float neighbourClearance,
+        const std::vector<springai::AIFloat3>& preferences, float preferenceRadius);
+    int RestoreEconomyPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor, CCircuitDef* converter, int budget);
+    int ReserveInZone(CCircuitDef* def, const springai::AIFloat3& pos, int facing, int zone, int group);
     int NextRefilledSupportSlot(CCircuitUnit* builder, const CCircuitDef* def, int group, int budget);
 	// D-343 (SEA): as ReserveZone, but a rectangle touching a teammate's
 	// reservation is shrunk until it touches none instead of being refused.

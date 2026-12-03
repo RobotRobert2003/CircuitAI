@@ -14,7 +14,10 @@
 
 #include "task/fighter/FighterTask.h"
 
+#include <algorithm>
+#include <cmath>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -101,6 +104,31 @@ public:
      * A grid wind also outranks every non-grid target when a target is picked.
      */
     void SetWindGridPolicy(int minimum, int depth, float link, float priority);
+    // Owner 2026-12-02: a grid also needs this many winds the long way (>= depth; 0 = depth),
+    // and tidal generators (not IsWind) count as grid winds once listed here.
+    void SetWindGridLength(int length);
+    void AddWindGridDef(CCircuitDef* def);
+    /*
+     * Chained attacks (owner 2026-12-02). Once an offensive wave has made its first attack, each
+     * time its target dies or a pass on it is over the wave attacks the best target within
+     * radius elmos of the bombers (no minimum distance), one attack after another, and only falls
+     * back to the regroup/route pattern when nothing in range qualifies. A target is passed over
+     * after passLimit passes. Ranking: priority, then the current target, distance, id.
+     *  - AddChainDef: a def's own priority and its cluster group (-1 none).
+     *  - AddChainCluster: members of `group` linked within linkScale * footprint form a cluster;
+     *    one with >= minCount members spanning >= minLong x minShort footprints (distinct
+     *    columns/rows) holds `priority`, aimed at its member nearest the centroid.
+     *  - SetChainDefaultStatic: priority of any other finished enemy structure (0 = none).
+     *  - SetChainFromStrikeDefs: rank the AllowStrikeDef structures by weight * metal cost
+     *    (the wave's ordinary strike ranking) instead of chain defs.
+     * radius <= 0 turns it off.
+     */
+    void SetChainPolicy(float radius, int passLimit, float linkScale);
+    void AddChainDef(CCircuitDef* def, float priority, int group);
+    void AddChainCluster(int group, float priority, int minCount, int minLong, int minShort);
+    void SetChainDefaultStatic(float priority) { chainDefaultStatic = std::isfinite(priority) ? std::max(0.f, priority) : 0.f; }
+    void SetChainFromStrikeDefs(bool value) { chainFromStrikeDefs = value; }
+    int GetChainStrikes() const { return chainStrikes; }
     void AddTargetFallback(int preference);
     bool PickOperationTarget(const springai::AIFloat3& from, float minStaticCost, bool includePrimary = true);
     void AllowStrikeDef(CCircuitDef* def, float priority);
@@ -127,6 +155,10 @@ private:
     void FinishRegroup(int arrived, int total, bool timedOut);
     bool TryImmediateStrike();
     bool TryWindGridStrike(CEnemyInfo* current);
+    bool ChainEnabled() const { return chainRadius > 0.f && operationPolicy && committed && offensive; }
+    bool TryChainStrike(CEnemyInfo* current, const char* reason);
+    float ChainPriority(const CCircuitDef* def, int& group) const;
+    float ChainPitch(CCircuitDef* def);
     struct SWindGrid {
         int count = 0;
         int centreId = -1;               // the member nearest the centroid: the bombing aim
@@ -254,7 +286,25 @@ private:
     int windGridDepth = 3;
     float windGridLink = 72.f;
     float windGridPriority = 0.f;
+    int windGridLength = 0;
+    std::set<int> windGridDefs;                // extra grid members (tidal generators)
     int windGridFrame = -100000;
+    // Chained attacks (owner 2026-12-02); see SetChainPolicy.
+    struct SChainDef { float priority = 0.f; int group = -1; };
+    struct SChainCluster { int group = 0; float priority = 0.f; int minCount = 2; int minLong = 1; int minShort = 1; };
+    float chainRadius = 0.f;
+    int chainPassLimit = 2;
+    float chainLinkScale = 1.5f;
+    float chainDefaultStatic = 0.f;
+    bool chainFromStrikeDefs = false;
+    std::unordered_map<int, SChainDef> chainDefs;        // def id
+    std::vector<SChainCluster> chainClusters;
+    std::unordered_map<int, int> chainPasses;            // enemy id -> passes flown at it
+    std::unordered_map<int, float> chainPitch;           // def id -> footprint elmos (cached engine read)
+    int chainStrikes = 0;
+    bool chainStarted = false;     // a chain pick has been made: T1 handoffs give way to the list
+    int chainFrame = -1;
+    int chainCountedRelease = -2;  // attackFirstRelease of the pass already counted
     std::vector<SWindGrid> windGrids;          // rebuilt at most twice a second
     std::unordered_map<int, int> windGridIndex; // enemy id -> windGrids index
     springai::AIFloat3 assemblyPos;

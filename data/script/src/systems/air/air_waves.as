@@ -426,6 +426,13 @@ namespace AirWaves {
                 AirOperations::Configure(wt, true, 5);
                 // Tiered economy targets, picked the way the Liches pick theirs (AirBomberTargets).
                 AirBomberTargets::Apply(wt);
+                // Owner 2026-12-02: after the first attack, attack the next strike-weight target in range
+                // instead of the regroup box; the AFUS handoff (StrikeImmediatePriority) stays the override.
+                if (Global::RoleSettings::Air::T2StrikeChain) {
+                    wt.SetChainPolicy(Global::RoleSettings::Air::StrikeChainRadius, Global::RoleSettings::Air::StrikeChainPassLimit,
+                        Global::RoleSettings::Air::StrikeChainLinkScale);
+                    wt.SetChainFromStrikeDefs(true);
+                }
                 // The opening draw sizes an economy raid. A blocked backline
                 // must still allow a larger, payload-funded frontline assault.
                 if (!OpeningDone()) ConfigureStrike(wt,

@@ -493,6 +493,31 @@ static bool CTerrainManager_PlanEconomySpine(CTerrainManager* mgr, const std::st
         const_cast<CCircuitDef*>(converter), origin, facing, rows, serviceDepth, candidates, radius, clearance, reactorLimit, points, preferenceRadius);
 }
 
+static bool CTerrainManager_PlanEconomyPad(CTerrainManager* mgr, const std::string& name,
+    const CCircuitDef* nano, const CCircuitDef* reactor, const CCircuitDef* converter, const AIFloat3& origin, int facing,
+    int shapes, int converters, int layers, int minReactors, int minSupport, int candidates, float radius, float clearance,
+    const CScriptArray* preferences, float preferenceRadius)
+{
+    if (preferences == nullptr || preferences->GetSize() > 16) return false;
+    F3Vec points;
+    points.reserve(preferences->GetSize());
+    for (asUINT i = 0; i < preferences->GetSize(); ++i)
+        points.push_back(*static_cast<const AIFloat3*>(preferences->At(i)));
+    return mgr->PlanEconomyPad(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
+        const_cast<CCircuitDef*>(converter), origin, facing, shapes, converters, layers, minReactors, minSupport, candidates,
+        radius, clearance, points, preferenceRadius);
+}
+static int CTerrainManager_RestoreEconomyPad(CTerrainManager* mgr, const std::string& name,
+    const CCircuitDef* nano, const CCircuitDef* reactor, const CCircuitDef* converter, int budget)
+{
+    return mgr->RestoreEconomyPad(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
+        const_cast<CCircuitDef*>(converter), budget);
+}
+static int CTerrainManager_ReserveInZone(CTerrainManager* mgr, const CCircuitDef* def, const AIFloat3& pos, int facing, int zone, int group)
+{
+    return mgr->ReserveInZone(const_cast<CCircuitDef*>(def), pos, facing, zone, group);
+}
+
 static int CTerrainManager_PackNearGroup(CTerrainManager* terrainMgr, int zone, const CCircuitDef* cdef, int nanoGroup,
 		int facing, const AIFloat3& anchor, float maxReach, float minNanoDist, int group)
 {
@@ -1651,6 +1676,9 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CTerrainManager", "bool IsZoneAlly(const AIFloat3& in) const", asMETHOD(CTerrainManager, IsZoneAlly), asCALL_THISCALL); ASSERT(r >= 0);  // D-081
     r = engine->RegisterObjectMethod("CTerrainManager", "void SetLayoutPriority(int)", asMETHOD(CTerrainManager, SetLayoutPriority), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "bool PlanEconomySpine(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, const AIFloat3& in, int, int, int, int, float, float, int, const array<AIFloat3>& in, float)", asFUNCTION(CTerrainManager_PlanEconomySpine), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "bool PlanEconomyPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, const AIFloat3& in, int, int, int, int, int, int, int, float, float, const array<AIFloat3>& in, float)", asFUNCTION(CTerrainManager_PlanEconomyPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int RestoreEconomyPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, int)", asFUNCTION(CTerrainManager_RestoreEconomyPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveInZone(const CCircuitDef@, const AIFloat3& in, int, int, int)", asFUNCTION(CTerrainManager_ReserveInZone), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetLayoutInt(const string& in, int)", asMETHOD(CTerrainManager, SetLayoutInt), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int PackNearGroup(int zone, const CCircuitDef@, int nanoGroup, int facing, const AIFloat3& in anchor, float maxReach, float minNanoDist, int group)", asFUNCTION(CTerrainManager_PackNearGroup), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int PickMost(int zone, const CCircuitDef@, int nanoGroup, int facing, float reach, float flush, const AIFloat3& in seed, AIFloat3& out)", asFUNCTION(CTerrainManager_PickMost), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -2159,6 +2187,15 @@ void CInitScript::RegisterCAirWaveTask(asIScriptEngine* engine)
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetOperationPolicy(bool, int, const AIFloat3& in, float, float, float)", asMETHOD(CAirWaveTask, SetOperationPolicy), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetAttackHandoffPolicy(bool, float, float)", asMETHOD(CAirWaveTask, SetAttackHandoffPolicy), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetWindGridPolicy(int minimum, int depth, float link, float priority)", asMETHOD(CAirWaveTask, SetWindGridPolicy), asCALL_THISCALL); ASSERT(r >= 0);
+    // Owner 2026-12-02: wind grid shape (3 long x 2 deep) with tidal generators, and chained attacks.
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetWindGridLength(int)", asMETHOD(CAirWaveTask, SetWindGridLength), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AddWindGridDef(CCircuitDef@)", asMETHOD(CAirWaveTask, AddWindGridDef), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetChainPolicy(float radius, int passLimit, float linkScale)", asMETHOD(CAirWaveTask, SetChainPolicy), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AddChainDef(CCircuitDef@, float priority, int group)", asMETHOD(CAirWaveTask, AddChainDef), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AddChainCluster(int group, float priority, int minCount, int minLong, int minShort)", asMETHOD(CAirWaveTask, AddChainCluster), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetChainDefaultStatic(float)", asMETHOD(CAirWaveTask, SetChainDefaultStatic), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetChainFromStrikeDefs(bool)", asMETHOD(CAirWaveTask, SetChainFromStrikeDefs), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "int GetChainStrikes() const", asMETHOD(CAirWaveTask, GetChainStrikes), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void AddTargetFallback(int)", asMETHOD(CAirWaveTask, AddTargetFallback), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "bool PickOperationTarget(const AIFloat3& in, float, bool includePrimary = true)", asMETHOD(CAirWaveTask, PickOperationTarget), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void AllowStrikeDef(CCircuitDef@, float)", asMETHOD(CAirWaveTask, AllowStrikeDef), asCALL_THISCALL); ASSERT(r >= 0);

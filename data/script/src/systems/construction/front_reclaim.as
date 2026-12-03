@@ -141,7 +141,10 @@ namespace FrontReclaim {
     int fusionLog = -100000;
     bool FusionsAllowed()
     {
-        if (IsSupport() || !FrontEcoLadder::ReclaimFusions() || aiEconomyMgr.isEnergyStalling) return false;
+        // owner 2026-12-02 (mini eco pad): both fusions come down once the first advanced fusion stands and the
+        // second is started (FrontEcoPad::ReclaimFusions); the energy margin and refund-fit waits do not apply
+        const bool pad = FrontEcoPad::ReclaimFusions();
+        if (IsSupport() || !(FrontEcoLadder::ReclaimFusions() || pad) || aiEconomyMgr.isEnergyStalling) return false;
         const string fus = UnitHelpers::GetFusionNameForSide(Global::AISettings::Side);
         for (uint i = 0; i < targets.length(); ++i) {
             CCircuitUnit@ t = ai.GetTeamUnit(targets[i]);
@@ -150,6 +153,7 @@ namespace FrontReclaim {
         CCircuitDef@ d = ai.GetCircuitDef(fus);
         if (d is null) return false;
         const float fusOut = FrontEcoLadder::FusionOutput(fus);
+        if (pad) return true;
         if (!ProductionMath::LowTierEnergyReclaim(FrontEcoLadder::SecondAdvFusionStands(), aiEconomyMgr.energy.income, fusOut,
             aiEconomyMgr.energy.pull, Global::RoleSettings::Front::EcoLadderFusionReclaimMargin)) return false;
         const float bank = aiEconomyMgr.metal.current, storage = aiEconomyMgr.metal.storage;
@@ -208,13 +212,14 @@ namespace FrontReclaim {
             const float half = float(AiMax(u.circuitDef.GetFootprintX(), u.circuitDef.GetFootprintZ())) * SQUARE_SIZE;
             int rank = 2;
             float score = toWorker;
-            if (n != fusion && Team::AllyPaths::OnPath(p, half)) rank = 0;
+            if (fusions && n == fusion && FrontEcoPad::IsPadFusion(u.id)) rank = -1;   // owner 2026-12-02: the pad's fusions first
+            else if (n != fusion && Team::AllyPaths::OnPath(p, half)) rank = 0;
             else {
                 float toLab = 1e30f;
                 for (uint l = 0; l < labs.length(); ++l) toLab = AiMin(toLab, MapHelpers::SqDist(labs[l], p));
                 if (toLab <= nearLab * nearLab) { rank = 1; score = toLab; }
             }
-            if (t2Worker && rank != 0) continue;
+            if (t2Worker && rank > 0 && !(fusions && n == fusion)) continue;   // T2s also take the fusions
             // structures on a factory path first, then round the factories (they box units in), then the nearest
             if (rank < bestRank || (rank == bestRank && score < bestScore)) { @best = u; bestScore = score; bestRank = rank; }
         }
@@ -227,7 +232,7 @@ namespace FrontReclaim {
         Lifecycle::Retire(best, Tag() + (bestName == fusion ? " fusion replaced by advanced fusions"
             : bestName == converter ? " T1 converter retired past the first fusion" : " low-tier energy replaced by a fusion"));
         GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + bestName + " id=" + best.id
-            + (bestRank == 0 ? " on a factory path" : bestRank == 1 ? " beside a factory" : "")
+            + (bestRank == -1 ? " on the eco pad's AFUS bay" : bestRank == 0 ? " on a factory path" : bestRank == 1 ? " beside a factory" : "")
             + " by " + worker.circuitDef.GetName() + " " + worker.id + " | E +" + int(aiEconomyMgr.energy.income) + " pull " + int(aiEconomyMgr.energy.pull)
             + " bank " + int(aiEconomyMgr.energy.current) + "/" + int(aiEconomyMgr.energy.storage)
             + (level == 2 ? " (advanced solars too)" : ""), 1);

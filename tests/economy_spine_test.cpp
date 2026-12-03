@@ -108,6 +108,17 @@ int main() {
     for (const auto& slot : SupportGrid({274,1172},3,{3,3},4,24))
         deferred += Intersects(RectFromCentre(slot.centre,slot.footprint,slot.facing),openingExit);
     check(deferred==12);
+    // FRONT mini pad (owner 2026-11-30): a 4 x 4 turret square, one AFUS row of
+    // three and one converter row of four on each mirrored wing, all served.
+    for (int facing=0; facing<4; ++facing) {
+        const auto pad=Generate({500,500},facing,{3,3},{6,6},{4,4},4,4,3,true,6,400);
+        int support=0, reactors=0, converters=0;
+        for (const auto& site : pad.sites) {
+            support += site.family==SUPPORT; reactors += site.family==REACTOR; converters += site.family==CONVERTER;
+        }
+        check(support==16 && reactors==6 && converters==8);
+        check(SupportGrid({500,500},facing,{3,3},4,4).size()==16);
+    }
     std::cout<<checks<<" economy spine checks; "<<failures<<" failures\n";
     return failures!=0;
 }

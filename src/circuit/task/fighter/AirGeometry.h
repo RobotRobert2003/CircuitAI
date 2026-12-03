@@ -2,6 +2,7 @@
 #define CIRCUIT_AIR_GEOMETRY_H
 #include <algorithm>
 #include <cmath>
+#include <vector>
 namespace circuit::air_geometry {
 struct Slot { float lateral; float behind; };
 // Target classes are mechanism; script supplies their order. Unidentified,
@@ -64,10 +65,32 @@ inline bool ImmediateStrikeCandidate(float priority, float minimum, bool visible
 // at least `depth` winds deep both ways (owner 2026-11-01: 3+ rows; a double
 // row is an ordinary target, level with mexes). Winds touch at 48 elmos; the
 // 10% slack absorbs rounding of build positions.
-inline bool WindGridQualifies(int count, float spanX, float spanZ, int minimum, int depth)
+// Owner 2026-12-02: `length` (0 = depth) is the winds needed the long way, so
+// a 3-long by 2-deep block (length 3, depth 2) qualifies.
+inline bool WindGridQualifies(int count, float spanX, float spanZ, int minimum, int depth, int length = 0)
 {
     if (minimum <= 0 || depth <= 0 || count < minimum || !std::isfinite(spanX) || !std::isfinite(spanZ)) return false;
-    return std::min(spanX, spanZ) >= float(depth - 1) * 48.f * .9f;
+    const int along = std::max(depth, length);
+    return std::min(spanX, spanZ) >= float(depth - 1) * 48.f * .9f
+        && std::max(spanX, spanZ) >= float(along - 1) * 48.f * .9f;
+}
+// Owner 2026-12-02 (chained bomber attacks): a cluster qualifies with enough
+// members spanning at least minLong x minShort footprints either way round.
+inline bool ChainClusterQualifies(int count, int columns, int rows, int minCount, int minLong, int minShort)
+{
+    if (count < std::max(1, minCount) || columns <= 0 || rows <= 0) return false;
+    return std::max(columns, rows) >= minLong && std::min(columns, rows) >= minShort;
+}
+// Distinct footprint lines along one axis: sorted coordinates split where the
+// gap exceeds half a footprint. Sorts `values` in place.
+inline int DistinctLines(std::vector<float>& values, float pitch)
+{
+    if (values.empty()) return 0;
+    std::sort(values.begin(), values.end());
+    int lines = 1;
+    const float gap = std::max(1.f, pitch * .5f);
+    for (size_t i = 1; i < values.size(); ++i) if (values[i] - values[i - 1] > gap) ++lines;
+    return lines;
 }
 // Short cohort legs bound how far faster escorts can run ahead. A leg is
 // longer than the arrival disc, so successive arrivals require real progress.
