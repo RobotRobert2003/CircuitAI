@@ -24,6 +24,23 @@ namespace BattleSquads {
     // LaneSampleStep elmos.
     float LaneAhead = 700.0f;
     float LaneSampleStep = 400.0f;
+    // Owner 2026-12-03: lane chaining. A squad whose leading member comes within ChainArriveRadius
+    // of the end of the lane it attacks (its own lane, a lane it switched to, or a chained lane)
+    // then attacks, one after another, the other ground lanes near it: nearest first (distance from
+    // the squad to the lane's nearest point, at most ChainMaxDistance), walking each toward its
+    // enemy-side end. Lanes: this AI's D-127 LAND/BOT lanes and the field's LAND/BOT corridors.
+    // A lane is skipped when every live non-flying member cannot reach both its entry and its end
+    // by its own movetype (CanReachAt, ChainReachRange), or when its end lies within ChainSameEnd
+    // of an end the squad already reached. With no lane left the squad holds at its last end, looks
+    // again every ChainRetrySeconds, and after ChainRevisitSeconds there forgets the ends it took.
+    bool Chain = true;
+    float ChainArriveRadius = 500.0f;
+    float ChainMaxDistance = 3000.0f;
+    float ChainSameEnd = 600.0f;
+    float ChainReachRange = 200.0f;
+    float ChainCorridorMinWidth = 64.0f;
+    int ChainRetrySeconds = 15;
+    int ChainRevisitSeconds = 180;
     // Owner 2026-11-29: squad utility (systems/production/squad_utility.as). Every T3 squad gets
     // UtilityEach radar, UtilityEach jammer and UtilityEach flak from a T2 ground lab (bot lab: bot
     // ones, vehicle plant: vehicle ones; ours first, else an allied BARb's, asked by message and
