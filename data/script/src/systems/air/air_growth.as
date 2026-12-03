@@ -32,7 +32,14 @@ namespace AirGrowth {
         if (!Global::RoleSettings::Air::EcoPadFirstFusionEarly || u is null || u.circuitDef is null
             || !AirEcoLayout::PadActive() || AirEconomy::HasReactor() || UnitHelpers::GetConstructorTier(u.circuitDef) < 2) return null;
         CCircuitDef@ fusion = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(Global::AISettings::Side));
-        if (fusion is null || !AirBuild::Can(u, fusion) || AirBuild::Busy(fusion, Task::BuildType::ENERGY) || AirBuild::ReactorPending()) return null;
+        if (fusion is null || !AirBuild::Can(u, fusion) || AirBuild::Busy(fusion, Task::BuildType::ENERGY) || AirBuild::ReactorPending()) {
+            if (fusion !is null && ai.frame - firstLog >= 30 * SECOND && !AirBuild::Busy(fusion, Task::BuildType::ENERGY) && !AirBuild::ReactorPending()) {
+                firstLog = ai.frame;
+                GenericHelpers::LogUtil("[AIR][Pad] first fusion blocked: available=" + fusion.IsAvailable(ai.frame) + " canBuild="
+                    + u.circuitDef.CanBuild(fusion) + " by=" + u.circuitDef.GetName(), 1);
+            }
+            return null;
+        }
         const float share = Global::RoleSettings::Air::EcoPadFirstFusionIncomeShare;
         const float horizon = Global::RoleSettings::Air::EcoPadFirstFusionFundSeconds;
         if (!ProductionMath::Funded(AirEconomy::bankM, AirEconomy::metal * share, 150.0f, AirBuild::Committed(false), fusion.costM, horizon)

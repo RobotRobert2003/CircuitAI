@@ -29,6 +29,12 @@ namespace AirRules {
             @t = AirBuild::Assist(u, true);
             if (t !is null) return AirBuild::Record(t, "recovery.assist", u);
         }
+        // Owner 2026-12-02: the pad's first fusion as soon as a T2 constructor exists, ahead of
+        // support, resumes, a banked second plant and the mex upgrades (ordering only; helpers
+        // come from pad.reactor). Played (Hera v1): a 4,200 bank bought the second plant at
+        // 19.9 and the fusion came at 22.5; (Hera v6b) T2 cons from 11.9, fusion ordered 16.5.
+        @t = AirGrowth::PadFirstFusion(u);
+        if (t !is null) return AirBuild::Record(t, "pad.fusion.first", u);
         @t = AirBuild::FloatingSupport(u);
         if (t !is null) return AirBuild::Record(t, "overflow.production.support", u);
         @t = AirBuild::Resume(u);
@@ -70,12 +76,6 @@ namespace AirRules {
             @t = AirBuild::Assist(u, false, ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(side)));
             if (t !is null) return AirBuild::Record(t, "opening.support.assist", u);
         }
-        // Owner 2026-12-02: the pad's first fusion as soon as a T2 constructor exists, ahead
-        // of a banked second plant and the mex upgrades (ordering only; helpers come from
-        // pad.reactor below). Played (Hera v1): a 4,200 bank bought the second plant at 19.9
-        // and the fusion came at 22.5.
-        @t = AirGrowth::PadFirstFusion(u);
-        if (t !is null) return AirBuild::Record(t, "pad.fusion.first", u);
         // T2 builders, including gifts, upgrade mexes without requiring a T2 plant.
         if ((!AirEconomy::TechGrowth() || AirEconomy::MassBombers() || AirEconomy::t2 == 0)
             && AirEconomy::BankedLab(ai.GetCircuitDef(UnitHelpers::GetT2AirPlantForSide(Global::AISettings::Side)))) {

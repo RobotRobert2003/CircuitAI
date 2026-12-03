@@ -375,9 +375,16 @@ namespace AirBuild {
     {
         return d !is null && (aiBuilderMgr.GetUnfinishedCount(d) > 0 || aiBuilderMgr.GetQueuedBuildCount(int(type), d) > 0);
     }
+    int padWaitLog = -100000;
     IUnitTask@ Record(IUnitTask@ t, const string &in rule, CCircuitUnit@ u)
     {
         if (t is null) return null;
+        // Diagnostic (owner 2026-12-02): what a T2 constructor does while the pad waits for its first fusion.
+        if (AirEconomy::SavingForFirstFusion() && UnitHelpers::GetConstructorTier(u.circuitDef) >= 2
+            && rule.findFirst("pad.") != 0 && ai.frame - padWaitLog >= 20 * SECOND) {
+            padWaitLog = ai.frame;
+            GenericHelpers::LogUtil("[AIR][PadWait] T2 " + u.circuitDef.GetName() + " " + u.id + " took " + rule, 1);
+        }
         AirWorkforce::Assign(u, t);
         IBuilderTask@ previous = cast<IBuilderTask>(u.task);
         if (EconomyAircraft(u) && previous !is null && previous.GetBuildType() == int(Task::BuildType::GUARD))
