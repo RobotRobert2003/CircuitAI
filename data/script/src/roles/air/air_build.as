@@ -375,9 +375,16 @@ namespace AirBuild {
     {
         return d !is null && (aiBuilderMgr.GetUnfinishedCount(d) > 0 || aiBuilderMgr.GetQueuedBuildCount(int(type), d) > 0);
     }
+    int padWaitLog = -100000;
     IUnitTask@ Record(IUnitTask@ t, const string &in rule, CCircuitUnit@ u)
     {
         if (t is null) return null;
+        // Diagnostic (owner 2026-12-02): what a T2 constructor does while the pad waits for its first fusion.
+        if (AirEconomy::SavingForFirstFusion() && UnitHelpers::GetConstructorTier(u.circuitDef) >= 2
+            && rule.findFirst("pad.") != 0 && ai.frame - padWaitLog >= 20 * SECOND) {
+            padWaitLog = ai.frame;
+            GenericHelpers::LogUtil("[AIR][PadWait] T2 " + u.circuitDef.GetName() + " " + u.id + " took " + rule, 1);
+        }
         AirWorkforce::Assign(u, t);
         IBuilderTask@ previous = cast<IBuilderTask>(u.task);
         if (EconomyAircraft(u) && previous !is null && previous.GetBuildType() == int(Task::BuildType::GUARD))
@@ -843,6 +850,9 @@ namespace AirBuild {
     }
     bool RequiresMexes(CCircuitDef@ d)
     {
+        // Owner 2026-12-02 (Glitters v4): the pad's reactors do not wait for every mex to be
+        // upgraded; this cancel rule killed the early first fusion 34 times in 3 minutes.
+        if (Global::RoleSettings::Air::EcoPadFirstFusionEarly && AirEcoLayout::PadActive()) return false;
         return !MetalEconomy::Active() && IsReactor(d) && !AirEconomy::BankRich();
     }
     // D-365: the first plant's own bay turrets. `framed` counts frames as well as
@@ -1043,6 +1053,29 @@ namespace AirBuild {
             + Global::RoleSettings::Air::FirstFusionTargetSeconds + "s", 1);
         return t;
     }
+    // Owner 2026-12-02: while the first fusion rises (no completed reactor yet), no more
+    // advanced solars; the builders that would have built them help the fusion instead.
+    // Null-safe: the frame is re-read by id each ask (it can finish, die or be reclaimed
+    // between asks), and a dead or non-building worker gets no order.
+    CCircuitUnit@ FirstFusionFrame()
+    {
+        if (AirEconomy::HasReactor()) return null;
+        CCircuitDef@ fusion = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(Global::AISettings::Side));
+        if (fusion is null) return null;
+        CCircuitUnit@ frame = aiBuilderMgr.FindUnfinishedNear(Global::Map::StartPos, Global::RoleSettings::Air::HomeEconomyRadius, fusion);
+        if (frame is null || ai.GetTeamUnit(frame.id) is null || frame.circuitDef is null
+            || frame.GetBuildProgress() >= 1.0f || Lifecycle::IsRetiring(frame)) return null;
+        return frame;
+    }
+    bool FirstFusionUnderway() { return !AirEconomy::HasReactor() && (ReactorPending() || FirstFusionFrame() !is null); }
+    IUnitTask@ AssistFirstFusion(CCircuitUnit@ u)
+    {
+        if (!Global::RoleSettings::Air::FirstFusionHoldsAdvSolar || u is null || u.circuitDef is null
+            || ai.GetTeamUnit(u.id) is null || !u.circuitDef.IsMobile() || AirEconomy::recovery) return null;
+        CCircuitUnit@ frame = FirstFusionFrame();
+        if (frame is null || !aiTerrainMgr.CanReachAt(u, frame.GetPos(ai.frame), u.circuitDef.GetBuildDistance())) return null;
+        return aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, frame, 20 * SECOND));
+    }
     IUnitTask@ Energy(CCircuitUnit@ u, bool emergency, float walkRadius = 0.0f)
     {
         int pending = aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::ENERGY), null);
@@ -1068,6 +1101,8 @@ namespace AirBuild {
             }
         }
         const bool mexesReady = AirEconomy::MexesReady();
+        // Owner 2026-12-02: no advanced solar while the first fusion is under way.
+        const bool holdAdvSolar = Global::RoleSettings::Air::FirstFusionHoldsAdvSolar && FirstFusionUnderway();
         // BankFunding: a rich bank pays for the first fusion (also during recovery) even
         // while own mex income is low or the mex upgrades are still pending.
         const bool bank = AirEconomy::BankRich();
@@ -1075,10 +1110,10 @@ namespace AirBuild {
         if ((!emergency || bank) && t2 && (mexesReady || bank) && (AirEconomy::metal >= 30.0f || bank) && AirEconomy::bankM > 500.0f) names.insertLast(fusion);
         const float wind = (ai.GetWindMin() + ai.GetWindMax()) * 0.5f;
         const string advSolar = UnitHelpers::GetAdvSolarNameForSide(side);
-        if ((!emergency || bank) && (AirEconomy::metal >= 15.0f || bank) && AirEconomy::bankE >= Global::RoleSettings::Air::AdvancedSolarMinimumBankEnergy && AirEconomy::Count(advSolar) < 6)
+        if ((!emergency || bank) && (AirEconomy::metal >= 15.0f || bank) && AirEconomy::bankE >= Global::RoleSettings::Air::AdvancedSolarMinimumBankEnergy && AirEconomy::Count(advSolar) < 6 && !holdAdvSolar)
             names.insertLast(advSolar);
         if (wind > Global::RoleSettings::Air::GoodWindMinimumEnergy && (!emergency || ai.GetWindMin() > 4.0f)) names.insertLast(UnitHelpers::GetWindNameForSide(side));
-        if (!emergency && AirEconomy::metal > 15.0f && AirEconomy::bankE >= Global::RoleSettings::Air::AdvancedSolarMinimumBankEnergy) names.insertLast(advSolar);
+        if (!emergency && !holdAdvSolar && AirEconomy::metal > 15.0f && AirEconomy::bankE >= Global::RoleSettings::Air::AdvancedSolarMinimumBankEnergy) names.insertLast(advSolar);
         names.insertLast(UnitHelpers::GetSolarNameForSide(side));
         names.insertLast(UnitHelpers::GetTidalNameForSide(side));
         for (uint i = 0; i < names.length(); ++i) {

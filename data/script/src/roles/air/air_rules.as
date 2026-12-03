@@ -2,6 +2,7 @@
 #include "../../systems/air/air_defence.as"
 #include "../../systems/construction/silo_antinukes.as"
 #include "../../systems/air/air_growth.as"
+#include "../../systems/air/air_pad_crew.as"
 
 // Ordered, total dispatcher. Each action rechecks mutable claims before enqueue.
 namespace AirRules {
@@ -29,6 +30,12 @@ namespace AirRules {
             @t = AirBuild::Assist(u, true);
             if (t !is null) return AirBuild::Record(t, "recovery.assist", u);
         }
+        // Owner 2026-12-02: the pad's first fusion as soon as a T2 constructor exists, ahead of
+        // support, resumes, a banked second plant and the mex upgrades (ordering only; helpers
+        // come from pad.reactor). Played (Hera v1): a 4,200 bank bought the second plant at
+        // 19.9 and the fusion came at 22.5; (Hera v6b) T2 cons from 11.9, fusion ordered 16.5.
+        @t = AirGrowth::PadFirstFusion(u);
+        if (t !is null) return AirBuild::Record(t, "pad.fusion.first", u);
         @t = AirBuild::FloatingSupport(u);
         if (t !is null) return AirBuild::Record(t, "overflow.production.support", u);
         @t = AirBuild::Resume(u);
@@ -204,6 +211,10 @@ namespace AirRules {
             @t = AirBuild::Utility(u, UnitHelpers::GetEnergyStorageNameForSide(side), Task::BuildType::STORE, 1);
             if (t !is null) return AirBuild::Record(t, "storage.buffer", u);
         }
+        // Owner 2026-12-02: while the first fusion rises, the builders that would grow T1
+        // energy (advanced solars) help the fusion instead.
+        @t = AirBuild::AssistFirstFusion(u);
+        if (t !is null) return AirBuild::Record(t, "fusion.first.assist", u);
         // Production demand is a floor, plus energy for the next stage of T1 growth.
         const float targetE = AiMax(160.0f, AiMax(AirEconomy::metal * 45.0f, AirEconomy::demandE * 1.3f));
         if (!AirEconomy::TechGrowth() && (AirEconomy::energy < targetE || AirEconomy::recovery)) {

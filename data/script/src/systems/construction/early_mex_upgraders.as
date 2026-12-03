@@ -40,7 +40,8 @@ namespace EarlyMexUpgraders {
     bool OwnedElsewhere(CCircuitUnit@ u) {
         const int id = u.id;
         if (LolCannon::IsCrew(id) || LrpcBlock::IsCrew(id) || CommanderGroup::Owns(id) || TechAirFoundry::Owns(id)) return true;
-        if (TechDefenceCrew::Owns(id)) return true;   // owner 2026-11-23: TECH's antinuke/Pinpointer constructor
+        if (TechDefenceCrew::Owns(id)) return true;
+        if (AirPadCrew::Owns(id)) return true;   // owner 2026-12-03: AIR's eco pad constructor   // owner 2026-11-23: TECH's antinuke/Pinpointer constructor
         if (FrontAgitatorCounter::Owns(u) || FrontPorcClusterCounter::Owns(u) || FrontTactical::Owns(u) || TechFlank::Owns(u)) return true;
         if (Team::CatalystTrade::IsGift(id) || Team::CatalystTrade::IsTraded(id)) return true;
         if (Team::Ferry::IsGift(id) || Team::Recovery::IsGift(id)) return true;
@@ -226,6 +227,9 @@ namespace EarlyMexUpgraders {
         // counts against it and restarts its stall clock), so the air plants after it were never ordered and the
         // gantry crew never got a constructor. A TECH constructor helps allies only when a TECH program orders it.
         if (Global::AISettings::Role == AiRole::TECH && !Global::RoleSettings::Tech::MexUpgradersHelpAllies) return best;
+        // Owner 2026-12-02 (Hera v1): AIR's one upgrader spent 15.5-21.5 min on allied mexes while the
+        // pad's first fusion waited for a T2 constructor until 22.5. Released, it builds AIR's economy.
+        if (Global::AISettings::Role == AiRole::AIR && !Global::RoleSettings::Air::MexUpgradersHelpAllies) return best;
         ScanAllied();
         const AIFloat3 from = u.GetPos(ai.frame);
         float bestSq = 3.4e+38f;

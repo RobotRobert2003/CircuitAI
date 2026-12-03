@@ -460,6 +460,9 @@ namespace AirLayout {
             || d.GetName() == UnitHelpers::GetSolarNameForSide(side)
             || d.GetName() == UnitHelpers::GetAdvSolarNameForSide(side))) return null;
         if (AirBuild::IsReactor(d) && AirBuild::ReactorPending()) return null;
+        // Owner 2026-12-02: no advanced solar while the first fusion rises (every caller).
+        if (Global::RoleSettings::Air::FirstFusionHoldsAdvSolar && d.GetName() == UnitHelpers::GetAdvSolarNameForSide(side)
+            && AirBuild::FirstFusionUnderway()) return null;
         if (AirThinHome::T1ConvertersRetired() && AirThinHome::IsT1Converter(d)) return null;
         // AirThinHome: advanced converters take the land near the start that reclaimed
         // T1 converters and solars free (field ring search), the eco module slots after.

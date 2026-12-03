@@ -506,11 +506,21 @@ namespace AirEconomy {
     }
     // A wanted plant whose bank is not there yet: reactors wait for it (AirGrowth).
     bool PlantUnbanked() { return PlantWanted() && bankM < PlantBankWanted(); }
+    bool SavingForFirstFusion()
+    {
+        if (!Global::RoleSettings::Air::EcoPadFirstFusionEarly || t2 == 0 || !AirEcoLayout::PadActive()) return false;
+        // EcoPadSaveUntilAfus: the reduced aircraft share lasts until the first advanced fusion stands.
+        return Global::RoleSettings::Air::EcoPadSaveUntilAfus ? CompletedAfus() == 0 : !HasReactor();
+    }
     bool ProductionFunded()
     {
         if (MetalEconomy::Active()) return true;
-        const float share = t2 == 0 ? Global::RoleSettings::Air::TransitionProductionShare
+        float share = t2 == 0 ? Global::RoleSettings::Air::TransitionProductionShare
             : AirThinHome::ProductionShare(Global::RoleSettings::Air::ProductionIncomeShare);
+        // Owner 2026-12-02 (Glitters v1: 16 M/s, bank 0-500 from 11 to 16 min, the fusion
+        // waited for funding while aircraft took the income): from the first T2 plant until
+        // the pad's first fusion stands, aircraft get EcoPadFirstFusionProductionShare.
+        if (SavingForFirstFusion()) share = AiMin(share, Global::RoleSettings::Air::EcoPadFirstFusionProductionShare);
         // the live bank, as D-276 reads it: several fast births can pass between samples
         return AirMath::ProductionFunded(aiEconomyMgr.metal.current, ProductionReserve(), aiEconomyMgr.metal.pull, metal, share);
     }
