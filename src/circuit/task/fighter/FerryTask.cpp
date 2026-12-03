@@ -198,6 +198,7 @@ void CFerryTask::Enter(EState next)
 	stateFrame = manager->GetCircuit()->GetLastFrame();
 	missingUnloadTicks = 0;
     landedTicks = 0;
+	leaveProbe = false;
 }
 
 bool CFerryTask::IsExpired(int frame) const
@@ -898,7 +899,17 @@ void CFerryTask::Update()
 				const bool aboard = IsAboard(cargo, transport, frame);
 				const bool onGround = (cPos.y - circuit->GetMap()->GetElevationAt(cPos.x, cPos.z)) < FERRY_GROUND_TOLERANCE;
 				const bool leftBehind = cPos.SqDistance2D(transport->GetPos(frame)) > SQUARE(FERRY_LOADED_DIST * 2);
-				landedTicks = (unloadOver && !aboard && (onGround || leftBehind || !IsLifted(cargo, frame))) ? (landedTicks + 1) : 0;
+				// 12-02 (Pyroclast retest: the cargo stood on the ground under the hovering
+				// transport, but the AI's height map read it as lifted, so it was neither
+				// aboard nor released and every dump order was dropped for 15 min): the
+				// engine is done and it is not aboard but still right under us - fly off;
+				// a set-down cargo stays behind, a carried one would follow
+				if (unloadOver && !aboard && !onGround && !leftBehind && IsLifted(cargo, frame) && !leaveProbe) {
+					leaveProbe = true;
+					circuit->LOG("FERRY: cargo %i not aboard but under the transport; moving off to see if it stays", cargoId);
+					GoTo(transport, geom::is_valid(holdPos) ? holdPos : firstDrop);
+				}
+				landedTicks = ((unloadOver || leaveProbe) && !aboard && (onGround || leftBehind || !IsLifted(cargo, frame))) ? (landedTicks + 1) : 0;
 				if (landedTicks >= FERRY_LANDED_TICKS) {
 					circuit->LOG("FERRY: cargo %i set down after a failed run (unload complete) at (%.0f, %.0f)", cargoId, cPos.x, cPos.z);
 					cargoId = -1;

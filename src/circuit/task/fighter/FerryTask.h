@@ -112,6 +112,7 @@ private:
 	int unloadRetries;
 	int landedTicks = 0;  // consecutive updates the cargo was seen on the ground while unloading
 	int missingUnloadTicks = 0; // empty carrier queue while cargo still follows it
+	bool leaveProbe = false;    // 12-02: DUMPING flew off to see whether the cargo stays behind
 	bool OnFactoryYard(CCircuitUnit* cargo, int frame);
 	springai::AIFloat3 yardPos;
 	// 12-02 (constructor 21584 sat on its lab pad 13+ min: the yard wait reset the
