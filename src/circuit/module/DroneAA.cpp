@@ -22,6 +22,7 @@
  */
 
 #include "module/MilitaryManager.h"
+#include "control/unit/commander/CommanderController.h"
 #include "module/BuilderManager.h"
 #include "module/EconomyManager.h"
 #include "setup/SetupManager.h"
@@ -775,18 +776,25 @@ IBuilderTask* CMilitaryManager::DroneAAGroupOrder(CCircuitUnit* worker, const AI
 	std::vector<SDroneAASite> chosen;
 	DroneAAPickSites(aaDef, at, cover, 0, 4, carriers, chosen);  // up to 4 spaced sites; the first the worker reaches wins
 	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	// Played 12-02 (Cortex fixture): the commander under drone fire has a shelling
+	// keep-out disc round it, and a site inside it is refused by the task
+	// (IBuilderTask::CanAssignTo); skip those sites for a commander or group seat.
+	CCommanderController* commanders = circuit->GetCommanderController();
 	const SDroneAASite* site = nullptr;
+	int kept = 0;
 	for (const SDroneAASite& st : chosen) {
+		if ((commanders != nullptr) && commanders->KeepOutBlocks(worker, st.pos)) { ++kept; continue; }
 		if (terrainMgr->CanReachAt(worker, st.pos, worker->GetCircuitDef()->GetBuildDistance())) { site = &st; break; }
 	}
-	if (site == nullptr) return fail(chosen.empty() ? "no_site" : "no_reach");
+	if (site == nullptr) return fail(chosen.empty() ? "no_site" : (kept == (int)chosen.size()) ? "keep_out" : "no_reach");
 	CBuilderManager* builderMgr = circuit->GetBuilderManager();
 	IBuilderTask* task = builderMgr->Enqueue(TaskB::Common(IBuilderTask::BuildType::DEFENCE,
 			IBuilderTask::Priority::HIGH, aaDef, site->pos, SQUARE_SIZE * 2, true, droneAA.timeout));
 	if (task == nullptr) return fail("enqueue");
 	if (!task->CanAssignTo(worker) || task->IsPorcBlocked(worker)) {
+		const bool stall = circuit->GetEconomyManager()->IsEnergyStalling();
 		if (task->GetAssignees().empty()) builderMgr->AbortTask(task);
-		return fail("assign");
+		return fail(stall ? "assign_energy_stall" : "assign");
 	}
 	droneAATasks[task] = 0;
 	circuit->LOG("[DroneAA] group %s at (%.0f,%.0f) for (%.0f,%.0f) gun_clear=%.0f carrier=%s builder=%s %i (want %i, covered %i)",

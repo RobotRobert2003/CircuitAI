@@ -1326,7 +1326,8 @@ void CCommanderController::GroupDroneAA(CCircuitUnit* anchor,int frame) {
         task=military->DroneAAGroupOrder(w.second,center,int(cfg->group.droneMax),&covered,&why);
         if(task) {worker=w.second;break;}
         // Only a refusal of this builder is worth another one; the cover and the sites are shared.
-        if(std::strcmp(why,"assign")!=0 && std::strcmp(why,"no_reach")!=0 && std::strcmp(why,"no_def")!=0) break;
+        if(std::strncmp(why,"assign",6)!=0 && std::strcmp(why,"no_reach")!=0 && std::strcmp(why,"keep_out")!=0
+            && std::strcmp(why,"no_def")!=0) break;
     }
     if(!task) {
         groupDroneNext=frame+5*FRAMES_PER_SEC;
