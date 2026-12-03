@@ -63,7 +63,7 @@ namespace AirDefence {
     }
     // Owner 2026-11-30: enemy air rushes AIR early. Once the T1 air plant stands and the
     // opening energy is up (OpeningAAWinds winds or OpeningAASolars solars finished), AIR
-    // builds OpeningAATurrets light T1 AA turrets at home, once per game.
+    // builds OpeningAATurrets light T1 AA turrets at home, once per game (done when finished).
     int Finished(const string &in name)
     {
         int count = 0;
@@ -81,12 +81,18 @@ namespace AirDefence {
         const string side = Global::AISettings::Side;
         CCircuitDef@ d = ai.GetCircuitDef(UnitHelpers::GetStaticAALightNameForSide(side));
         if (d is null || !AirBuild::Can(u, d)) return null;
-        const int planned = AirEconomy::Planned(d, Task::BuildType::DEFENCE);
-        if (planned >= wanted) {
+        // Owner 2026-12-02 (Kings Assault, Legion AIR built no Bramble): the opening
+        // ends only once `wanted` turrets are finished. Queued orders can expire
+        // unbuilt (180 s pin timeout, e.g. during an energy stall), so while fewer
+        // than `wanted` are finished or queued, the missing ones are ordered again.
+        const int finished = Finished(d.GetName());
+        if (finished >= wanted) {
             aiTerrainMgr.SetLayoutInt("air.opening.aa.done", 1);
-            GenericHelpers::LogUtil("[AIR][OpeningAA] " + planned + " " + d.GetName() + " ordered or standing", 1);
+            GenericHelpers::LogUtil("[AIR][OpeningAA] " + finished + " " + d.GetName() + " finished", 1);
             return null;
         }
+        const int planned = AirEconomy::Planned(d, Task::BuildType::DEFENCE);
+        if (planned >= wanted) return null;
         if (Finished(UnitHelpers::GetWindNameForSide(side)) < Global::RoleSettings::Air::OpeningAAWinds
             && Finished(UnitHelpers::GetSolarNameForSide(side)) < Global::RoleSettings::Air::OpeningAASolars) return null;
         IUnitTask@ t = Place(u, d, false);
