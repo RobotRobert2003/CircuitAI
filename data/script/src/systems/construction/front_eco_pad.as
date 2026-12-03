@@ -891,6 +891,10 @@ namespace FrontEcoPad {
         PlanExtra();
         // the T1 eco comes down once the first fusion stands (front_reclaim.as): its ground near the turrets is
         // laid back into the blueprint; fusion bays with no fusion return to AFUS bays
+        // Headless 12-03 round 3: after both pad fusions were reclaimed, native fusion orders took the freed fusion
+        // reservations (native placement matches a reserved slot of its def) before the 10 s return below, and the
+        // bays held fusions again. In the fusions' reclaim era an emptied fusion bay goes back to AFUS at once.
+        if (ReclaimFusions() && Total(3, 0) > 0) restoreAfter = 0;
         if (ai.frame >= restoreAfter && FinishedFusions() >= 1) {
             restoreAfter = ai.frame + Global::RoleSettings::Front::EcoPadRestoreSeconds * SECOND;
             const int returned = ReturnFusionBays();
