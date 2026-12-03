@@ -919,7 +919,11 @@ bool CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, c
 	// Never taken from: a player order, Lua or external control, an enemy
 	// reclaim, a unit still being built (NIL), a morph.
 	if ((task == nullptr) || (task->GetType() == IUnitTask::Type::PLAYER) || (task->GetType() == IUnitTask::Type::NIL)
-		|| task->IsExternalControlled() || task->IsEnemyReclaim() || unit->IsMorphing())
+		|| task->IsExternalControlled() || task->IsEnemyReclaim() || unit->IsMorphing()
+		// Owner 2026-12-02: a drone AA tower is already the answer to the drones;
+		// ground threats on it are UpdateDroneAA's retreat. Round 6 fixture: a brace
+		// took the commander 3 frames after its tower order and the tower died unbuilt.
+		|| circuit->GetMilitaryManager()->IsDroneAATask(task))
 	{
 		return false;
 	}
@@ -974,6 +978,7 @@ bool CBuilderManager::TakeCommanderBrace(CCircuitUnit* unit)
 	const bool fresh = (frame - state.pendingFrame <= brace.commanderWindow);
 	state.pendingFrame = -1;
 	if (!fresh || (task == nullptr) || task->IsEnemyReclaim() || unit->IsMorphing()
+		|| circuit->GetMilitaryManager()->IsDroneAATask(task)  // owner 2026-12-02, as BraceTrigger
 		|| (unit->GetHealthPercent() <= BraceHold(unit->GetCircuitDef())))
 	{
 		return false;  // stale, or the retreat threshold was crossed meanwhile
