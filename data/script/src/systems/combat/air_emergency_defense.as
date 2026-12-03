@@ -35,6 +35,15 @@
 // hand-off: it never sends "airemg|pass". Heavies are tracked by id from
 // Military::AiUnitAdded (bounded by the heavies alive), so sending is O(heavies)
 // once per answered emergency.
+//
+// Release (owner, 2026-12-02; AirEmergencyDefenseReleaseSeconds): every unit is
+// released AirEmergencyDefenseReleaseSeconds after it was assigned to a squad
+// (joinedAt, set when it joins; a reused squad keeps its members' times). It
+// leaves the squad and gets its task from Military::AiMakeTask, the normal army
+// chain (the native default when that gives none). `released` keeps it from
+// rejoining through its lab's owed count; SendHeavies clears it for a TECH heavy
+// a later emergency sends again. Cost: ReleaseDue runs in Tick (every
+// ReportSampleSeconds), O(assigned units), only while any unit is assigned.
 namespace AirEmergencyDefense {
     const string MSG = "airemg";
     const int RefreshSeconds = 3;
@@ -148,7 +157,74 @@ namespace AirEmergencyDefense {
     dictionary owedCount;          // factory id string -> recruits still to come
     dictionary turn;               // factory id string -> next index into AirEmergencyDefenseUnits
     dictionary memberOf;           // unit id string -> squad serial
+    dictionary joinedAt;           // unit id string -> frame it was assigned (release clock, owner 2026-12-02)
+    dictionary released;           // unit id string -> true: released to normal control, never rejoins by itself
+    dictionary forgottenTask;      // unit id string -> CRouteTask@ of a squad forgotten over MaxSquads (still patrolling)
     int nextSerial = 1;
+
+    int ReleaseFrames() { return AiMax(0, Global::RoleSettings::Front::AirEmergencyDefenseReleaseSeconds) * SECOND; }
+
+    // Hand one squad member back to normal army control.
+    // A member away on another task (retreat, player order) is only marked: its next
+    // task ask goes through the normal chain, nothing pulls it out of the retreat.
+    bool Release(CCircuitUnit@ u, const string &in ukey, bool onPatrol)
+    {
+        int serial = -1;
+        memberOf.get(ukey, serial);
+        memberOf.delete(ukey);
+        joinedAt.delete(ukey);
+        released.set(ukey, true);
+        Squad@ s = serial >= 0 ? SquadBySerial(serial) : null;
+        if (s !is null) {
+            onPatrol = (s.task !is null && u.task is s.task) || (s.rally !is null && u.task is s.rally);
+            const int k = s.members.find(u.id);
+            if (k >= 0) s.members.removeAt(k);
+            const int w = s.waiting.find(u.id);
+            if (w >= 0) s.waiting.removeAt(w);
+        }
+        if (!onPatrol) return true;
+        IUnitTask@ normal = Military::AiMakeTask(u);
+        if (normal is null) @normal = aiMilitaryMgr.DefaultMakeTask(u);
+        return normal !is null && aiMilitaryMgr.TransferUnit(u, normal);
+    }
+
+    // Tick: release every member assigned ReleaseSeconds ago or more. O(assigned units).
+    void ReleaseDue()
+    {
+        const int after = ReleaseFrames();
+        if (after <= 0 || joinedAt.getSize() == 0) return;
+        int n = 0, kept = 0;
+        string ids = "";
+        array<string>@ keys = joinedAt.getKeys();
+        for (uint i = 0; i < keys.length(); ++i) {
+            int at = 0;
+            if (!joinedAt.get(keys[i], at)) continue;
+            CCircuitUnit@ u = ai.GetTeamUnit(parseInt(keys[i]));
+            if (u is null || u.circuitDef is null) { joinedAt.delete(keys[i]); forgottenTask.delete(keys[i]); continue; }
+            const bool member = memberOf.exists(keys[i]);
+            if (!member) {
+                // a forgotten squad's unit: ours only while it is still on that squad's patrol
+                CRouteTask@ ft = null;
+                if (!forgottenTask.get(keys[i], @ft) || ft is null || u.task !is ft) {
+                    joinedAt.delete(keys[i]); forgottenTask.delete(keys[i]); continue;
+                }
+            }
+            if (ai.frame - at < after) continue;
+            forgottenTask.delete(keys[i]);
+            if (Release(u, keys[i], !member)) { ++n; if (n <= 6) ids += (ids == "" ? "" : ", ") + u.circuitDef.GetName() + " " + u.id; }
+            else ++kept;
+        }
+        if (n > 0 || kept > 0)
+            GenericHelpers::LogUtil(Tag() + " released " + n + " unit(s) to normal army control after "
+                + after / SECOND + " s in an emergency squad" + (ids == "" ? "" : ": " + ids + (n > 6 ? ", ..." : ""))
+                + (kept > 0 ? "; " + kept + " got no normal task and keep patrolling" : ""), 1);
+        // forget released ids of dead units (bounded by the units released)
+        if (released.getSize() > 64) {
+            array<string>@ r = released.getKeys();
+            for (uint i = 0; i < r.length(); ++i)
+                if (ai.GetTeamUnit(parseInt(r[i])) is null) released.delete(r[i]);
+        }
+    }
 
     bool Enabled() { return Global::RoleSettings::Front::AirEmergencyDefense; }
     int EndFrames() { return AiMax(1, Global::RoleSettings::Front::AirEmergencyDefenseEndSeconds) * SECOND; }
@@ -360,6 +436,8 @@ namespace AirEmergencyDefense {
             HeavyWave::UnitRemoved(u);
             s.members.insertLast(u.id);
             memberOf.set("" + u.id, s.serial);
+            joinedAt.set("" + u.id, ai.frame);
+            released.delete("" + u.id);   // a heavy released earlier, sent again by this emergency
             if (!s.finalDone) ++s.joined;
             u.SetFireState(2);
             ++sent;
@@ -617,8 +695,9 @@ namespace AirEmergencyDefense {
     // Team::CheckOrphaned (every 30 frames)
     void Tick()
     {
-        if (squads.length() == 0 || ai.frame - reportSampled < ReportSampleSeconds * SECOND) return;
+        if ((squads.length() == 0 && joinedAt.getSize() == 0) || ai.frame - reportSampled < ReportSampleSeconds * SECOND) return;
         reportSampled = ai.frame;
+        ReleaseDue();   // owner 2026-12-02: members go back to normal control after ReleaseSeconds
         // emergencies end lazily; read them so endFrame is set on time
         if (emergencies.getSize() > 0) {
             array<string>@ keys = emergencies.getKeys();
@@ -661,7 +740,8 @@ namespace AirEmergencyDefense {
             for (int k = int(s.members.length()) - 1; k >= 0; --k) {
                 CCircuitUnit@ u = ai.GetTeamUnit(s.members[k]);
                 if (u is null || (u.task !is s.task && (s.rally is null || u.task !is s.rally))) {
-                    memberOf.delete("" + s.members[k]); s.members.removeAt(k);
+                    // another owner took it (or it died): no release clock, it is not ours any more
+                    memberOf.delete("" + s.members[k]); joinedAt.delete("" + s.members[k]); s.members.removeAt(k);
                 }
             }
         }
@@ -676,7 +756,12 @@ namespace AirEmergencyDefense {
         }
         for (uint i = 0; i < squads.length() && int(squads.length()) > Global::RoleSettings::Front::AirEmergencyDefenseMaxSquads; ) {
             if (squads[i].patrolOnly && squads[i].finalDone) {
-                for (uint k = 0; k < squads[i].members.length(); ++k) memberOf.delete("" + squads[i].members[k]);
+                for (uint k = 0; k < squads[i].members.length(); ++k) {
+                    const string mk = "" + squads[i].members[k];
+                    memberOf.delete(mk);
+                    // still on its patrol: its release clock runs on (ReleaseDue checks the task is still this one)
+                    if (joinedAt.exists(mk) && squads[i].task !is null) forgottenTask.set(mk, @squads[i].task);
+                }
                 squads.removeAt(i);
             } else ++i;
         }
@@ -800,6 +885,7 @@ namespace AirEmergencyDefense {
         if (u is null || u.circuitDef is null) return null;
         if (owed.getSize() == 0 && memberOf.getSize() == 0) return null;
         const string ukey = "" + u.id;
+        if (released.getSize() > 0 && released.exists(ukey)) return null;   // owner 2026-12-02: back to normal control for good
         int serial = -1;
         if (!memberOf.get(ukey, serial)) {
             const string fkey = "" + u.GetProducerId();
@@ -821,6 +907,7 @@ namespace AirEmergencyDefense {
             s.members.insertLast(u.id);
             if (!s.finalDone) ++s.joined;
             memberOf.set(ukey, s.serial);
+            if (!joinedAt.exists(ukey)) joinedAt.set(ukey, ai.frame);   // the release clock starts on assignment
             u.SetFireState(2);
             // a big attack: wait for the group at the rally point
             const bool big = !s.patrolOnly && s.enemyPeak >= Global::RoleSettings::Front::AirEmergencyDefenseGroupMetal;
@@ -904,6 +991,8 @@ namespace AirEmergencyDefense {
     void UnitRemoved(CCircuitUnit@ u)
     {
         if (u !is null && heavyIds.getSize() > 0) heavyIds.delete("" + u.id);
+        if (u !is null && joinedAt.getSize() > 0) { joinedAt.delete("" + u.id); forgottenTask.delete("" + u.id); }
+        if (u !is null && released.getSize() > 0) released.delete("" + u.id);
         if (u is null || memberOf.getSize() == 0) return;
         const string ukey = "" + u.id;
         int serial = -1;

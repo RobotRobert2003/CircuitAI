@@ -879,13 +879,19 @@ int TacticalTradeDonorKeep = 1;            // a donor gives an idle T2 construct
             // AirEmergencyDefenseTechRadius of the spot (0 = any distance) sends up to AirEmergencyDefenseTechHeavyLimit standing heavy T3s
             // (AirEmergencyDefenseTechHeavies: Thor, Titan, Juggernaut, Sol Invictus) to the spot once, when it
             // answers, and its gantries build the T3 units above. Everything sent stays on patrol after the
-            // emergency ends (and through later emergencies elsewhere). TECH never passes an emergency on
+            // emergency ends (and through later emergencies elsewhere) until AirEmergencyDefenseReleaseSeconds
+            // after it was assigned. TECH never passes an emergency on
             // ("airemg|pass" is the FRONT hand-off). Log [TECH][AirEmergency].
             bool AirEmergencyDefenseT3 = true;
             array<string> AirEmergencyDefenseT3Units = { "armraz", "cordemon", "legeshotgunmech" };
             array<string> AirEmergencyDefenseTechHeavies = { "armthor", "armbanth", "corkorg", "legeheatraymech" };
             float AirEmergencyDefenseTechRadius = 5000.0f;     // owner 2026-11-24: spot to TECH start (0 = any distance)
             int AirEmergencyDefenseTechHeavyLimit = 1;          // owner 2026-11-24: standing heavies per emergency, nearest first (-1 = all); gantry builds unlimited
+            // Release (owner 2026-12-02): every unit leaves its emergency squad AirEmergencyDefenseReleaseSeconds
+            // after it was assigned to it (FRONT fast-defense units, gantry T3 units, TECH's heavies) and goes back
+            // to normal army control (Military::AiMakeTask). A released unit never rejoins a squad by itself; a
+            // TECH heavy can be sent again by a later emergency. 0 = never released (the old behaviour).
+            int AirEmergencyDefenseReleaseSeconds = 600;
         }
 }
 }
