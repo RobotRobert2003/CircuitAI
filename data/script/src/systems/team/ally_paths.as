@@ -175,6 +175,31 @@ namespace AllyPaths {
         return qx * qx + qz * qz;
     }
 
+    // Owner 2026-12-03: a TECH gantry's reserved front (TechGantryFront) is shared as a path too: its centre line
+    // along the gantry's facing, half width = half the front across. Ids below FrontIdBase never clash with unit ids.
+    const int FrontIdBase = -1000000;
+    void PublishFront(int slot, const AIFloat3 &in centre, int facing, float hx, float hz)
+    {
+        if (!Enabled() || slot < 0) return;
+        const int id = FrontIdBase - slot;
+        if (Find(ai.teamId, id) >= 0) return;
+        const bool alongZ = (facing & 1) == 0;
+        const float halfAlong = alongZ ? hz : hx, halfAcross = alongZ ? hx : hz;
+        const AIFloat3 fwd = Forward(facing);
+        array<AIFloat3> pts = { centre - fwd * halfAlong, centre + fwd * halfAlong };
+        Add(ai.teamId, id, halfAcross, pts);
+        AiSendMessage(Prefix + "add|" + id + "|" + int(halfAcross) + "|" + int(pts[0].x) + ":" + int(pts[0].z) + ";" + int(pts[1].x) + ":" + int(pts[1].z));
+        GenericHelpers::LogUtil("[AllyPaths] gantry front of slot " + slot + " at (" + int(centre.x) + "," + int(centre.z) + ") "
+            + int(halfAcross * 2) + " wide, " + int(halfAlong * 2) + " deep sent to the allies", 1);
+    }
+    void WithdrawFront(int slot)
+    {
+        const int id = FrontIdBase - slot;
+        if (Find(ai.teamId, id) < 0) return;
+        Remove(ai.teamId, id);
+        AiSendMessage(Prefix + "del|" + id);
+    }
+
     // True when p, padded by `pad` elmos, touches a factory path (ours or an ally's)
     bool OnPath(const AIFloat3 &in p, float pad, bool alliesOnly = false)
     {

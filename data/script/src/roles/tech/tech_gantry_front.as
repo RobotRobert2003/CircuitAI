@@ -202,6 +202,31 @@ namespace TechGantryFront {
         if (!Rect(c, centre, hx, hz, f, pos)) return;
         Log(c.defName + " slot " + c.labRes + " at " + At(pos) + " facing " + f + " planned: reserved front " + At(centre)
             + " " + int(hx * 2) + "x" + int(hz * 2) + " exit zone " + c.exitZone);
+        Publish(c);
+    }
+    // Owner 2026-12-03 ("make FRONT eco placement check TECH's reserved gantry fronts"): every planned or active
+    // gantry front goes to the allies as an ally path (Team::AllyPaths, the front's centre line and half width),
+    // which FRONT's eco blocks, its eco pad and its T1-eco reclaim already honour; withdrawn when the cluster goes.
+    // O(clusters) per second.
+    array<int> publishedFronts;
+    void Publish(TechFactories::Cluster@ c)
+    {
+        if (c is null || c.labRes < 0 || publishedFronts.find(c.labRes) >= 0) return;
+        AIFloat3 centre, pos; float hx, hz; int f;
+        if (!Rect(c, centre, hx, hz, f, pos)) return;
+        publishedFronts.insertLast(c.labRes);
+        Team::AllyPaths::PublishFront(c.labRes, centre, f, hx, hz);
+    }
+    void Withdraw()
+    {
+        for (int i = int(publishedFronts.length()) - 1; i >= 0; --i) {
+            bool live = false;
+            for (uint k = 0; k < TechFactories::clusters.length() && !live; ++k)
+                live = TechFactories::clusters[k] !is null && TechFactories::clusters[k].labRes == publishedFronts[i];
+            if (live) continue;
+            Team::AllyPaths::WithdrawFront(publishedFronts[i]);
+            publishedFronts.removeAt(uint(i));
+        }
     }
 
     // Tech_MainUpdate
@@ -218,12 +243,13 @@ namespace TechGantryFront {
                 fronts.removeAt(uint(i));
             }
         }
+        Withdraw();
         for (uint i = 0; i < TechFactories::clusters.length(); ++i) {
             TechFactories::Cluster@ c = TechFactories::clusters[i];
             bool standing;
             if (!Active(c, standing)) { Planned(c); continue; }
             Front@ fr = FrontOf(c);
-            if (fr is null) { @fr = Front(); @fr.cluster = c; fronts.insertLast(fr); }
+            if (fr is null) { @fr = Front(); @fr.cluster = c; fronts.insertLast(fr); Publish(c); }
             if (ai.frame >= fr.nextRound) Round(fr, standing);
             Pull(fr);
         }
