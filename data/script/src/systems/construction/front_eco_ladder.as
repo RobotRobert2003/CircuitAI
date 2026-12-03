@@ -668,8 +668,8 @@ namespace FrontEcoLadder {
                 // ordered at 15:02 never framed and none was ordered again to 22:05)
                 const int first = (!fusionStep && Global::RoleSettings::Front::EcoLadderLaterAdvFusionAtStart && AdvFusionsTotal() >= 1) ? 1 : 0;
                 const AIFloat3 at = ReactorAnchor(first);
-                // owner 2026-11-30: an AFUS goes on the mini eco pad's bays when it has one free (front_eco_pad.as)
-                IUnitTask@ t = fusionStep ? null : FrontEcoPad::Reactor(u, "eco ladder");
+                // owner 2026-11-30 / 12-02: fusions and AFUS go on the mini eco pad's bays when it has one free (front_eco_pad.as)
+                IUnitTask@ t = FrontEcoPad::Reactor(u, reactor, "eco ladder");
                 if (t is null) @t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::ENERGY, Task::Priority::HIGH, reactor, at, SQUARE_SIZE * 32, true, 0));
                 if (t !is null) {
                     if (fusionStep) @Builder::FusionBuildTask = t; else @Builder::AdvancedFusionBuildTask = t;

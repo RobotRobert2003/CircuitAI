@@ -303,29 +303,35 @@ namespace Front {
             bool OverflowLog = true;
             // Owner 2026-11-13: native's T2 converter fill-in placed in the same gap-free blocks (any profile)
             bool TidyNativeConverters = true;
-            // Owner 2026-11-30 (systems/construction/front_eco_pad.as): once the second fusion stands, a mini
-            // TECH eco pad: TECH's native economy spine at 4 x 4 turrets, one AFUS row and one T2 converter row
-            // on each wing. Native and ladder AFUS / T2 converter orders go to its bays. Off here, on in
-            // experimental_balanced.
+            // Owner 2026-11-30 / 2026-12-02 (systems/construction/front_eco_pad.as): FRONT's mini TECH eco pad, reserved at
+            // EcoPadPlanSeconds: a 16-turret block (4 x 4 or 2 x 8, EcoPadShapes bit 1 / bit 2), a 2 x 2 AFUS block flush
+            // against it where the fusions also stand, and the requisite T2 converters flush against the turrets. Native
+            // and ladder fusion / AFUS / T2 converter orders go to its bays. Off here, on in experimental_balanced.
             bool EcoPad = false;
             int EcoPadPlanSeconds = 20;            // the pad's ground is reserved this early (headless 11-30: mid-game bases had no room)
-            int EcoPadAfterFusions = 2;            // finished fusions (any faction, not geos) before the pad is used
-            int EcoPadRows = 4;                    // turret rows; below 6 the native spine keeps 4 columns (4 x 4)
-            int EcoPadReactors = 6;                // AFUS bays kept (3 per wing)
-            int EcoPadServiceDepth = 6;            // native minimum: free service bays at both ends
-            int EcoPadCandidates = 72;             // native candidates per planning call (one origin per call)
+            int EcoPadShapes = 3;                  // 1 = 4 x 4 turrets, 2 = 2 x 8 turrets, 3 = either (the search keeps whichever holds more)
+            int EcoPadConverterLayers = 2;         // converter lattice layers searched round the turret block
+            float EcoPadConverterShare = 0.8f;     // the requisite converters: this share of four AFUS' energy, at a converter's draw
+            int EcoPadMaxConverters = 24;
+            int EcoPadMinAfusBays = 2;             // a blueprint needs this many buildable AFUS bays (4 preferred)
+            int EcoPadMinSupport = 8;              // every AFUS bay within reach of at least this many turrets
+            int EcoPadFusionBays = 2;              // fusions on the AFUS bays (farthest from the turrets)
+            int EcoPadRestoreSeconds = 10;         // after the first fusion: blueprint bays laid back on freed ground
+            int EcoPadPrintMinutes = 10;           // [FRONT][Pad][BP] blueprint printout
+            int EcoPadAfterFusions = 2;            // (no longer gates the pad: it takes fusions from the first one)
+            int EcoPadCandidates = 144;            // native candidates per planning call (one origin per call)
             float EcoPadSearchRadius = 256.0f;
             float EcoPadNeighbourClearance = 256.0f;   // never within this of an ally's start
-            float EcoPadAllyRadius = 768.0f;           // allied TECH / AIR starts: the pad grows away from them
+            float EcoPadAllyRadius = 768.0f;           // allied starts: the pad grows away from them
             int EcoPadPlanTries = 12;              // planning calls (10 s apart, cycling 5 origins) before giving up
             int EcoPadFirstNanos = 4;              // turrets once the pad has reactor or converter work
             int EcoPadNanosPerAfus = 4;            // and this many more per AFUS standing on the pad (16 at most)
             int EcoPadNanosInFlight = 2;
-            int EcoPadAfusInFlight = 2;            // pad AFUS orders open at once; more native ones join them
-            // Owner 2026-12-02: extra pads of the same layout reserved ahead, and overflow AFUS sites once no bay is free
-            int EcoPadMaxPads = 3;                 // pads per FRONT, the first included
-            int EcoPadExtraFreeBays = 2;           // the next pad is reserved once the pads' free AFUS bays drop to this
-            int EcoPadOverflowCandidates = 160;    // overflow site probes per pad per search (half the turrets must reach)
+            int EcoPadAfusInFlight = 2;            // pad reactor orders open at once; more native ones join them
+            // Owner 2026-12-02: overflow AFUS sites once no bay is free (half the pad's turrets must reach), and extra pads
+            int EcoPadMaxPads = 1;                 // pads per FRONT, the first included
+            int EcoPadExtraFreeBays = 0;           // the next pad is reserved once the pads' free AFUS bays drop to this
+            int EcoPadOverflowCandidates = 160;    // overflow site probes per pad per search
             float OverflowNanoBonus = 300.0f;     // owner 2026-11-13: block site score per nano turret of ours reaching it...
             int OverflowNanoCount = 4;            // ...counting at most this many
             float OverflowBankPercent = 0.9f;     // the energy bank this full...

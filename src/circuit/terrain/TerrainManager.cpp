@@ -11,6 +11,7 @@
 #include "terrain/ReachDestination.h"
 #include "terrain/LayoutRanking.h"
 #include "terrain/EconomySpine.h"
+#include "terrain/EconomyPad.h"
 #include "terrain/ReservationClaim.h"
 #include "terrain/CoastalSupport.h"
 #include "terrain/NavalGeometry.h"
@@ -3931,6 +3932,219 @@ bool CTerrainManager::PlanEconomySpine(const std::string& name, CCircuitDef* nan
     circuit->LOG("[Layout][Spine] columns=%i rows=%i facing=%i sites=%i candidates=%i at=(%.0f,%.0f)",
         best.columns,best.rows,best.facing,int(best.sites.size()),std::min(tested,candidateLimit),bestOrigin.x,bestOrigin.z);
     return true;
+}
+
+// FRONT mini eco pad (owner 2026-12-02): economy_pad::Generate blueprints (a 4 x 4 or 2 x 8 turret block, a
+// 2 x 2 reactor block flush against it, converter layers flush against the turret block's other edges) are
+// searched like the economy spine: offsets round the origin, both shapes, four facings, both mirror sides.
+// Every turret site must be buildable; the best plan keeps the most reactor bays, then the most buildable
+// converter sites among the first `converters` in priority order, then the 4 x 4 shape, then the least
+// allied expansion overlap and the shortest travel. Blocked blueprint sites (the opening's T1 eco) are
+// re-reserved later by RestoreEconomyPad once their ground is free.
+// Cost: synchronous; at most candidateLimit (<= 160) templates of <= 16 + 4 + 64 sites, one memoised engine
+// probe per distinct site, no persistent cache. Test: tests/economy_pad_test.cpp.
+namespace {
+economy_pad::Plan PadPlanFromLayout(const CTerrainManager& mgr, const std::string& name, CCircuitDef* nano,
+    CCircuitDef* reactor, CCircuitDef* converter)
+{
+    const auto fp = [](CCircuitDef* d) { return base_layout::Footprint{d->GetDef()->GetXSize() / 2, d->GetDef()->GetZSize() / 2}; };
+    const int columns = mgr.GetLayoutInt(name + ".columns", 0), rows = mgr.GetLayoutInt(name + ".rows", 0);
+    const base_layout::Point origin{mgr.GetLayoutInt(name + ".x2", 0), mgr.GetLayoutInt(name + ".z2", 0)};
+    return economy_pad::Generate(origin, mgr.GetLayoutInt(name + ".facing", 0), mgr.GetLayoutInt(name + ".mirror", 0) != 0,
+        fp(nano), fp(reactor), fp(converter), columns, rows, 2, 2, mgr.GetLayoutInt(name + ".layers", 2),
+        nano->GetBuildDistance(), mgr.GetLayoutInt(name + ".minSupport", 8));
+}
+// The blueprint's sites that belong to the plan: every turret and reactor site, the first `converters`
+// converter sites in priority order.
+std::vector<const economy_pad::Site*> PadBlueprint(const economy_pad::Plan& plan, int converters)
+{
+    std::vector<const economy_pad::Site*> out;
+    int c = 0;
+    for (const auto& s : plan.sites) {
+        if (s.family == economy_pad::CONVERTER && c++ >= converters) continue;
+        out.push_back(&s);
+    }
+    return out;
+}
+} // namespace
+
+bool CTerrainManager::PlanEconomyPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor,
+    CCircuitDef* converter, const AIFloat3& origin, int initialFacing, int shapes, int converters, int convLayers,
+    int minReactors, int minSupport, int candidateLimit, float searchRadius, float neighbourClearance,
+    const std::vector<AIFloat3>& preferences, float preferenceRadius)
+{
+    SSlowCall slow("PlanEconomyPad", circuit);
+    if (!layoutEnabled || nano == nullptr || reactor == nullptr || converter == nullptr
+        || !base_layout::IsFacingValid(initialFacing) || (shapes & 3) == 0) return false;
+    if (GetLayoutInt(name + ".zone", 0) > 0) return true;
+    converters = std::clamp(converters, 0, 64);
+    convLayers = std::clamp(convLayers, 1, 3);
+    minReactors = std::clamp(minReactors, 1, 4);
+    minSupport = std::clamp(minSupport, 1, 16);
+    candidateLimit = std::clamp(candidateLimit, 1, 160);
+    searchRadius = std::clamp(searchRadius, 0.f, 768.f);
+    neighbourClearance = std::clamp(neighbourClearance, 0.f, 512.f);
+    preferenceRadius = std::clamp(preferenceRadius, 0.f, 1024.f);
+    const std::array<CCircuitDef*, 3> defs{nano, reactor, converter};
+    const auto fp = [](CCircuitDef* d) { return base_layout::Footprint{d->GetDef()->GetXSize() / 2, d->GetDef()->GetZSize() / 2}; };
+    const float reach = nano->GetBuildDistance();
+    std::vector<base_layout::Point> neighbours, samples;
+    for (const auto& p : preferences) {
+        if (neighbours.size() >= 16) break;
+        if (!std::isfinite(p.x) || !std::isfinite(p.z) || preferenceRadius <= 0) continue;
+        neighbours.push_back({int(std::lround(p.x / 8.f)), int(std::lround(p.z / 8.f))});
+        for (int z = -4; z <= 4; ++z) for (int x = -4; x <= 4; ++x) {
+            if (x * x + z * z > 16) continue;
+            const AIFloat3 q(p.x + x * preferenceRadius / 4.f, 0.f, p.z + z * preferenceRadius / 4.f);
+            if (CanReserveBuilding(nano, q, initialFacing))
+                samples.push_back({int(std::lround(q.x / 8.f)), int(std::lround(q.z / 8.f))});
+        }
+    }
+    const base_layout::Point home{int(std::lround(origin.x / 8.f)), int(std::lround(origin.z / 8.f))};
+    std::vector<base_layout::Point> offsets;
+    for (const int2& p : {int2(0,0),int2(1,0),int2(-1,0),int2(0,1),int2(0,-1),int2(1,1),int2(-1,1),int2(1,-1),int2(-1,-1)})
+        offsets.push_back({p.x, p.y});
+    const auto& starts = circuit->GetSetupManager()->GetScriptTeams();
+    std::map<std::tuple<int,int,int,int>, bool> buildable;   // this transaction only
+    economy_pad::Plan best;
+    base_layout::Point bestAnchor;
+    int bestReactors = -1, bestConverters = -1, bestShape = 9, bestOverlap = 0, tested = 0;
+    float bestTravel = 0;
+    const int perOffset = 16;   // 2 shapes x 4 facings x 2 sides
+    for (int index = 0; index < int(offsets.size()) * perOffset && tested < candidateLimit; ++index) {
+        const int oi = index / perOffset, rest = index % perOffset;
+        const int shape = rest / 8, turn = (rest / 2) % 4;
+        const bool mirror = (rest & 1) != 0;
+        if ((shapes & (1 << shape)) == 0) continue;
+        ++tested;
+        const int face = (initialFacing + turn) % 4;
+        const base_layout::Point anchor{
+            int(std::lround((origin.x + offsets[oi].x2 * searchRadius) / 16.f)) * 2,
+            int(std::lround((origin.z + offsets[oi].z2 * searchRadius) / 16.f)) * 2};
+        const int columns = shape == 0 ? 4 : 2, rows = shape == 0 ? 4 : 8;
+        auto plan = economy_pad::Generate(anchor, face, mirror, fp(nano), fp(reactor), fp(converter),
+            columns, rows, 2, 2, convLayers, reach, minSupport);
+        if (plan.sites.empty()) continue;
+        const auto blueprint = PadBlueprint(plan, converters);
+        base_layout::Rect bounds;
+        bool first = true;
+        for (const auto* s : blueprint) {
+            const auto r = base_layout::RectFromCentre(s->slot.centre, s->slot.footprint, face);
+            if (first) { bounds = r; first = false; continue; }
+            bounds.minX = std::min(bounds.minX, r.minX); bounds.minZ = std::min(bounds.minZ, r.minZ);
+            bounds.maxX = std::max(bounds.maxX, r.maxX); bounds.maxZ = std::max(bounds.maxZ, r.maxZ);
+        }
+        if (!base_layout::InBounds(bounds, blockingMap.columns, blockingMap.rows)
+            || IsAllyLayoutRectBlocked(int2(bounds.minX, bounds.minZ), int2(bounds.maxX, bounds.maxZ))) continue;
+        bool neighbour = false;
+        for (const auto& start : starts) {
+            if (!start.known || start.team == circuit->GetTeamId() || start.allyTeam != circuit->GetAllyTeamId()) continue;
+            if (economy_spine::TouchesStart(bounds, start.pos.x, start.pos.z, neighbourClearance)) { neighbour = true; break; }
+        }
+        if (neighbour) continue;
+        int support = 0, reactors = 0, convs = 0;
+        for (const auto* s : blueprint) {
+            const auto key = std::make_tuple(int(s->family), s->slot.centre.x2, s->slot.centre.z2, face);
+            auto [it, inserted] = buildable.try_emplace(key, false);
+            if (inserted) it->second = CanReserveBuilding(defs[s->family],
+                AIFloat3(s->slot.centre.x2 * 8.f, 0.f, s->slot.centre.z2 * 8.f), face);
+            if (!it->second) continue;
+            support += s->family == economy_pad::SUPPORT;
+            reactors += s->family == economy_pad::REACTOR;
+            convs += s->family == economy_pad::CONVERTER;
+        }
+        if (support < columns * rows || reactors < minReactors) continue;
+        const int overlap = economy_spine::ExpansionOverlap(bounds, samples);
+        const float travel = economy_spine::DistanceSquared(anchor, home);
+        const bool better = best.sites.empty() || reactors > bestReactors
+            || (reactors == bestReactors && (convs > bestConverters
+            || (convs == bestConverters && (shape < bestShape
+            || (shape == bestShape && (overlap < bestOverlap || (overlap == bestOverlap && travel < bestTravel)))))));
+        if (!better) continue;
+        best = std::move(plan); bestAnchor = anchor;
+        bestReactors = reactors; bestConverters = convs; bestShape = shape; bestOverlap = overlap; bestTravel = travel;
+    }
+    if (best.sites.empty()) {
+        circuit->LOG("[Layout][Pad] %s: no plan in %i candidates", name.c_str(), tested);
+        return false;
+    }
+    const auto blueprint = PadBlueprint(best, converters);
+    base_layout::Rect bounds;
+    bool first = true;
+    for (const auto* s : blueprint) {
+        const auto r = base_layout::RectFromCentre(s->slot.centre, s->slot.footprint, best.facing);
+        if (first) { bounds = r; first = false; continue; }
+        bounds.minX = std::min(bounds.minX, r.minX); bounds.minZ = std::min(bounds.minZ, r.minZ);
+        bounds.maxX = std::max(bounds.maxX, r.maxX); bounds.maxZ = std::max(bounds.maxZ, r.maxZ);
+    }
+    const auto centre = base_layout::CentreOf(bounds);
+    const int zone = ReserveZone(AIFloat3(centre.x2 * 8.f, 0.f, centre.z2 * 8.f), 0, bounds.Width() * 8.f, bounds.Depth() * 8.f, false);
+    if (zone == 0) return false;
+    std::array<int,3> groups{nextGroupId++, nextGroupId++, nextGroupId++};
+    int held[3] = {0, 0, 0};
+    for (const auto* s : blueprint) {
+        const AIFloat3 pos(s->slot.centre.x2 * 8.f, 0.f, s->slot.centre.z2 * 8.f);
+        const int id = ReserveBuildingEx(defs[s->family], pos, s->slot.facing, 0, groups[s->family], false, true, false, zone, true);
+        if (id >= 0) ++held[s->family];
+        else if (s->family == economy_pad::SUPPORT) { ReleaseZone(zone); return false; }
+    }
+    SetLayoutInt(name + ".zone", zone);
+    SetLayoutInt(name + ".support", groups[0]);
+    SetLayoutInt(name + ".reactor", groups[1]);
+    SetLayoutInt(name + ".converter", groups[2]);
+    SetLayoutInt(name + ".facing", best.facing);
+    SetLayoutInt(name + ".mirror", best.mirrored ? 1 : 0);
+    SetLayoutInt(name + ".columns", best.columns);
+    SetLayoutInt(name + ".rows", best.rows);
+    SetLayoutInt(name + ".layers", convLayers);
+    SetLayoutInt(name + ".minSupport", minSupport);
+    SetLayoutInt(name + ".converters", converters);
+    SetLayoutInt(name + ".x2", bestAnchor.x2); SetLayoutInt(name + ".z2", bestAnchor.z2);
+    SetLayoutInt(name + ".x", bestAnchor.x2 * 8); SetLayoutInt(name + ".z", bestAnchor.z2 * 8);
+    SetLayoutInt(name + ".minX", bounds.minX); SetLayoutInt(name + ".minZ", bounds.minZ);
+    SetLayoutInt(name + ".maxX", bounds.maxX); SetLayoutInt(name + ".maxZ", bounds.maxZ);
+    circuit->LOG("[Layout][Pad] %s columns=%i rows=%i facing=%i mirror=%i turrets=%i reactors=%i converters=%i/%i candidates=%i at=(%i,%i)",
+        name.c_str(), best.columns, best.rows, best.facing, best.mirrored ? 1 : 0, held[0], held[1], held[2], converters,
+        tested, bestAnchor.x2 * 8, bestAnchor.z2 * 8);
+    return true;
+}
+
+int CTerrainManager::RestoreEconomyPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor,
+    CCircuitDef* converter, int budget)
+{
+    if (!layoutEnabled || nano == nullptr || reactor == nullptr || converter == nullptr || budget <= 0) return 0;
+    const int zone = GetLayoutInt(name + ".zone", 0);
+    const auto zit = zones.find(zone);
+    if (zit == zones.end()) return 0;
+    const auto plan = PadPlanFromLayout(*this, name, nano, reactor, converter);
+    if (plan.sites.empty()) return 0;
+    const std::array<CCircuitDef*, 3> defs{nano, reactor, converter};
+    const std::array<int,3> groups{GetLayoutInt(name + ".support", 0), GetLayoutInt(name + ".reactor", 0), GetLayoutInt(name + ".converter", 0)};
+    // O(S + B): S <= 84 blueprint sites, at most `budget` (<= 32) engine probes per call
+    const auto& bounds = zit->second;
+    int restored = 0, probes = 0;
+    for (const auto* s : PadBlueprint(plan, GetLayoutInt(name + ".converters", 0))) {
+        if (probes >= std::min(budget, 32)) break;
+        CCircuitDef* def = defs[s->family];
+        AIFloat3 pos(s->slot.centre.x2 * 8.f, 0.f, s->slot.centre.z2 * 8.f);
+        pos = Pos2BuildPos(def, pos, s->slot.facing);
+        if (FindSlotAt(def, pos) >= 0) continue;   // already held
+        int2 a, b;
+        if (!ReservationCells(def, pos, s->slot.facing, a, b) || a.x < bounds.c1.x || a.y < bounds.c1.y
+            || b.x > bounds.c2.x || b.y > bounds.c2.y || !IsSlotFree(a, b, zone, -1)) continue;
+        ++probes;
+        if (!IsEngineBuildable(def, pos, s->slot.facing)) continue;
+        const int id = ReserveBuildingEx(def, pos, s->slot.facing, 0, groups[s->family], false, true, false, zone, true, true);
+        if (id >= 0) ++restored;
+    }
+    if (restored) circuit->LOG("[Layout][Pad] %s restored=%i blueprint slots", name.c_str(), restored);
+    return restored;
+}
+
+int CTerrainManager::ReserveInZone(CCircuitDef* def, const AIFloat3& pos, int facing, int zone, int group)
+{
+    if (!layoutEnabled || def == nullptr || zones.find(zone) == zones.end()) return -1;
+    return ReserveBuildingEx(def, pos, facing, 0, group, false, true, false, zone, true);
 }
 
 int CTerrainManager::ReserveZone(const AIFloat3& centre, int facing, float halfAcross, float halfAlong, bool corridor)

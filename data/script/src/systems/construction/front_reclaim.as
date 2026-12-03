@@ -141,7 +141,10 @@ namespace FrontReclaim {
     int fusionLog = -100000;
     bool FusionsAllowed()
     {
-        if (IsSupport() || !FrontEcoLadder::ReclaimFusions() || aiEconomyMgr.isEnergyStalling) return false;
+        // owner 2026-12-02 (mini eco pad): both fusions come down once the first advanced fusion stands and the
+        // second is started (FrontEcoPad::ReclaimFusions); the energy margin and refund-fit waits do not apply
+        const bool pad = FrontEcoPad::ReclaimFusions();
+        if (IsSupport() || !(FrontEcoLadder::ReclaimFusions() || pad) || aiEconomyMgr.isEnergyStalling) return false;
         const string fus = UnitHelpers::GetFusionNameForSide(Global::AISettings::Side);
         for (uint i = 0; i < targets.length(); ++i) {
             CCircuitUnit@ t = ai.GetTeamUnit(targets[i]);
@@ -150,6 +153,7 @@ namespace FrontReclaim {
         CCircuitDef@ d = ai.GetCircuitDef(fus);
         if (d is null) return false;
         const float fusOut = FrontEcoLadder::FusionOutput(fus);
+        if (pad) return true;
         if (!ProductionMath::LowTierEnergyReclaim(FrontEcoLadder::SecondAdvFusionStands(), aiEconomyMgr.energy.income, fusOut,
             aiEconomyMgr.energy.pull, Global::RoleSettings::Front::EcoLadderFusionReclaimMargin)) return false;
         const float bank = aiEconomyMgr.metal.current, storage = aiEconomyMgr.metal.storage;
@@ -214,7 +218,7 @@ namespace FrontReclaim {
                 for (uint l = 0; l < labs.length(); ++l) toLab = AiMin(toLab, MapHelpers::SqDist(labs[l], p));
                 if (toLab <= nearLab * nearLab) { rank = 1; score = toLab; }
             }
-            if (t2Worker && rank != 0) continue;
+            if (t2Worker && rank != 0 && !(fusions && n == fusion)) continue;   // T2s also take the pad's fusions
             // structures on a factory path first, then round the factories (they box units in), then the nearest
             if (rank < bestRank || (rank == bestRank && score < bestScore)) { @best = u; bestScore = score; bestRank = rank; }
         }
