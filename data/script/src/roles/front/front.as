@@ -801,6 +801,9 @@ namespace RoleFront {
         // Owner (2026-11-30): the mini eco pad's turrets beside its AFUS / converters (front_eco_pad.as)
         IUnitTask@ padTurret=FrontEcoPad::Turret(builder);
         if (padTurret !is null) return padTurret;
+        // Owner (2026-12-02): the pad orders its own fusions and four AFUS (front_eco_pad.as Drive)
+        IUnitTask@ padDrive=FrontEcoPad::Drive(builder);
+        if (padDrive !is null) return padDrive;
         // Owner (2026-10-16): fusion, second fusion, advanced fusion, second advanced fusion, gantry
         // Owner (2026-10-31): an overflowing energy bank goes into T2 converter blocks (mexes first)
         IUnitTask@ overflow=FrontOverflow::Work(builder);

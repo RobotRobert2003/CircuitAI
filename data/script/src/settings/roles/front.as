@@ -308,7 +308,7 @@ namespace Front {
             // against it where the fusions also stand, and the requisite T2 converters flush against the turrets. Native
             // and ladder fusion / AFUS / T2 converter orders go to its bays. Off here, on in experimental_balanced.
             bool EcoPad = false;
-            int EcoPadPlanSeconds = 20;            // the pad's ground is reserved this early (headless 11-30: mid-game bases had no room)
+            int EcoPadPlanSeconds = 40;            // the pad's ground is reserved this early (headless 11-30: mid-game bases had no room); after TECH's gantry fronts (0:31)
             int EcoPadShapes = 3;                  // 1 = 4 x 4 turrets, 2 = 2 x 8 turrets, 3 = either (the search keeps whichever holds more)
             int EcoPadConverterLayers = 2;         // converter lattice layers searched round the turret block
             float EcoPadConverterShare = 0.8f;     // the requisite converters: this share of four AFUS' energy, at a converter's draw
@@ -328,6 +328,13 @@ namespace Front {
             int EcoPadNanosPerAfus = 4;            // and this many more per AFUS standing on the pad (16 at most)
             int EcoPadNanosInFlight = 2;
             int EcoPadAfusInFlight = 2;            // pad reactor orders open at once; more native ones join them
+            // Owner 2026-12-02 ("all FRONTs end up with 4 afus built"): free T2 constructors order the pad's reactors
+            bool EcoPadDrive = true;
+            int EcoPadDriveFusionMinute = 12;      // a fusion on the pad while fewer than 2 fusions are built or started
+            int EcoPadDriveAfusMinute = 22;        // AFUS from here even with fewer than 2 fusions standing
+            int EcoPadDriveAfus = 4;
+            float EcoPadDriveBankShare = 0.3f;     // ... when the bank holds this share of the reactor's metal cost
+            float EcoPadDriveMetalIncome = 40.0f;  // ... or metal income reaches this
             // Owner 2026-12-02: overflow AFUS sites once no bay is free (half the pad's turrets must reach), and extra pads
             int EcoPadMaxPads = 1;                 // pads per FRONT, the first included
             int EcoPadExtraFreeBays = 0;           // the next pad is reserved once the pads' free AFUS bays drop to this

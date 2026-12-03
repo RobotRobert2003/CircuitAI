@@ -2377,6 +2377,11 @@ void CTerrainManager::ReleaseReservation(int id)
 		return;
 	}
 	SReservation& r = it->second;
+	// FRONT mini eco pad (headless 12-02): its blueprint slots disappeared mid-game; name every release
+	if (r.group > 0 && layoutInts.count("pad.group." + std::to_string(r.group)) > 0) {
+		circuit->LOG("[Layout][Pad] slot %i %s released (group %i consumed=%i claimed=%i unit=%i serveFails=%i)", id,
+			r.def->GetDef()->GetName(), r.group, r.consumed ? 1 : 0, r.claimed ? 1 : 0, r.unitId, r.serveFails);
+	}
 	if (!r.consumed) {
 		int2 c1, c2;
 		if (ReservationCells(r.def, r.pos, r.facing, c1, c2)) {
@@ -2716,6 +2721,13 @@ bool CTerrainManager::FindReservedSite(CCircuitDef* cdef, const AIFloat3& pos, T
 		}
 		if (!held) {
 			dead.push_back(r.id);
+			if (r.group > 0 && layoutInts.count("pad.group." + std::to_string(r.group)) > 0) {
+				int2 a, b;
+				const bool cells = ReservationCells(cdef, r.pos, r.facing, a, b);
+				circuit->LOG("[Layout][Pad] dead slot %i %s at (%.0f,%.0f): corridor=%i ally=%i free=%i",
+					r.id, cdef->GetDef()->GetName(), r.pos.x, r.pos.z, cells && FactoryCorridorBlocked(a, b) ? 1 : 0,
+					cells && IsAllyLayoutRectBlocked(a, b) ? 1 : 0, cells && IsSlotFreeIndexed(a, b, r.zone, r.id) ? 1 : 0);
+			}
 		}
 	}
 	for (int id : dead) {
@@ -4081,6 +4093,7 @@ bool CTerrainManager::PlanEconomyPad(const std::string& name, CCircuitDef* nano,
     const int zone = ReserveZone(AIFloat3(centre.x2 * 8.f, 0.f, centre.z2 * 8.f), 0, bounds.Width() * 8.f, bounds.Depth() * 8.f, false);
     if (zone == 0) return false;
     std::array<int,3> groups{nextGroupId++, nextGroupId++, nextGroupId++};
+    for (int g : groups) SetLayoutInt("pad.group." + std::to_string(g), 1);
     int held[3] = {0, 0, 0};
     for (const auto* s : blueprint) {
         const AIFloat3 pos(s->slot.centre.x2 * 8.f, 0.f, s->slot.centre.z2 * 8.f);

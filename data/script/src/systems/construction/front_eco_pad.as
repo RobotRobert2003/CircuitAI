@@ -535,7 +535,19 @@ namespace FrontEcoPad {
         string why = free == 0 ? "no free AFUS bay" + (d is AfusDef() ? " and no overflow site" : "") : (u is null ? "no builder" : "no free bay in reach of " + u.circuitDef.GetName() + " " + u.id);
         if (d is FusionDef() && Total(3, -1) >= Global::RoleSettings::Front::EcoPadFusionBays) why = "the pad already holds its fusions";
         if (d is FusionDef() && ReclaimFusions()) why = "the fusions' era is over (AFUS 1 stands, AFUS 2 started)";
-        GenericHelpers::LogUtil("[FRONT][Pad] native " + (d is null ? "?" : d.GetName()) + " order (" + from + ") kept: " + why
+        // per AFUS bay of the first pad: state, the native buildable test, the builder's reach
+        string bays = "";
+        CCircuitDef@ afusDef = AfusDef();
+        if (pads.length() > 0 && afusDef !is null) {
+            array<int> ids;
+            aiTerrainMgr.GetScopedReservationIds(pads[0].zone, pads[0].reactor, afusDef, ids);
+            for (uint i = 0; i < ids.length(); ++i) {
+                const AIFloat3 bp = aiTerrainMgr.GetReservationPos(ids[i]);
+                bays += " [" + ids[i] + " s" + aiTerrainMgr.GetReservationState(ids[i]) + (aiTerrainMgr.IsReservationBuildable(ids[i]) ? " B" : " -")
+                    + (u is null ? "" : (aiTerrainMgr.CanReachAt(u, bp, u.circuitDef.GetBuildDistance()) ? " R" : " -")) + "]";
+            }
+        }
+        GenericHelpers::LogUtil("[FRONT][Pad] native " + (d is null ? "?" : d.GetName()) + " order (" + from + ") kept: " + why + " | bays" + bays
             + " | AFUS bays free " + free + "/" + Total(1, -1) + ", fusions on pads " + Total(3, -1) + ", overflow sites " + overflowSlots.length()
             + ", open pad reactor orders " + afusTasks.length(), 1);
     }
@@ -578,6 +590,54 @@ namespace FrontEcoPad {
             }
         }
         return n;
+    }
+
+    // ---- driving the reactors ------------------------------------------------------------------------
+    // Owner 2026-12-02 ("all FRONTs end up with 4 afus built"): headless 12-02 (two 70-minute games), FRONTs on
+    // the native economy alone had no AFUS by minute 38 and some no fusion. A free T2 constructor asking for work
+    // orders the pad's next reactor itself: a fusion while fewer than two fusions are built or started (from
+    // EcoPadDriveFusionMinute), then AFUS up to EcoPadDriveAfus (once two reactors stand, or from
+    // EcoPadDriveAfusMinute), one open order at a time, when the bank holds EcoPadDriveBankShare of its cost or
+    // metal income reaches EcoPadDriveMetalIncome. An open pad reactor order nobody is on is joined first.
+    int driveLog = -100000;
+    bool Afford(CCircuitDef@ d)
+    {
+        return d !is null && !aiEconomyMgr.isEnergyStalling
+            && (aiEconomyMgr.metal.current >= d.costM * Global::RoleSettings::Front::EcoPadDriveBankShare
+                || Economy::GetMinMetalIncomeLast10s() >= Global::RoleSettings::Front::EcoPadDriveMetalIncome);
+    }
+    IUnitTask@ Drive(CCircuitUnit@ u)
+    {
+        if (!Global::RoleSettings::Front::EcoPadDrive || !Active() || u is null || u.circuitDef is null
+            || !Team::IsT2Constructor(u.circuitDef) || !FrontFactoryNanos::Free(u)) return null;
+        Prune(afusTasks, afusSlots);
+        if (afusTasks.length() > 0) {
+            for (uint i = 0; i < afusTasks.length(); ++i)
+                if (afusTasks[i].GetUnits().length() == 0) return afusTasks[i];   // nobody on it: take it
+            return null;
+        }
+        const int minute = ai.frame / (60 * SECOND);
+        CCircuitDef@ fusion = FusionDef();
+        CCircuitDef@ afus = AfusDef();
+        const int reactorsStarted = FrontEcoLadder::FusionsTotal() + FrontEcoLadder::AdvFusionsTotal();
+        IUnitTask@ t = null;
+        string what = "";
+        if (reactorsStarted < 2 && minute >= Global::RoleSettings::Front::EcoPadDriveFusionMinute && !ReclaimFusions() && Afford(fusion)) {
+            @t = Reactor(u, fusion, "pad drive: fusion " + (reactorsStarted + 1) + "/2");
+            what = "fusion";
+        }
+        const bool afusOpen = FinishedFusions() >= 2 || minute >= Global::RoleSettings::Front::EcoPadDriveAfusMinute;
+        if (t is null && afusOpen && FrontEcoLadder::AdvFusionsTotal() < Global::RoleSettings::Front::EcoPadDriveAfus && Afford(afus)) {
+            @t = Reactor(u, afus, "pad drive: AFUS " + (FrontEcoLadder::AdvFusionsTotal() + 1) + "/" + Global::RoleSettings::Front::EcoPadDriveAfus);
+            what = "AFUS";
+        }
+        if (t is null && ai.frame - driveLog >= 60 * SECOND && afusOpen && FrontEcoLadder::AdvFusionsTotal() < Global::RoleSettings::Front::EcoPadDriveAfus) {
+            driveLog = ai.frame;
+            GenericHelpers::LogUtil("[FRONT][Pad] drive waits: AFUS " + FrontEcoLadder::AdvFusionsTotal() + "/" + Global::RoleSettings::Front::EcoPadDriveAfus
+                + (Afford(afus) ? " (no bay in reach of " + u.circuitDef.GetName() + " " + u.id + ")" : " (metal +" + int(Economy::GetMinMetalIncomeLast10s())
+                + " bank " + int(aiEconomyMgr.metal.current) + ", AFUS " + (afus is null ? 0 : int(afus.costM)) + ")"), 1);
+        }
+        return t;
     }
 
     // ---- T2 converters --------------------------------------------------------------------------------
