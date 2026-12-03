@@ -181,14 +181,7 @@ local function gameFrame(f)
     end
     if #queue>0 then Spring.SendCommands(table.remove(queue,1)) end
     if f%15==0 and f>(cfg.aiAt or 240) then scan(f) end
-    -- Mantis stay where they were given (hold position, fire at will) so their drones keep the commander's area busy.
-    if cfg.follow and f==(cfg.hiveAt or 450)+60 then
-        for _,u in ipairs(Spring.GetTeamUnits(myTeam) or {}) do
-            if hostUnits[u]=="legvcarry" then
-                Spring.GiveOrderToUnit(u,CMD.MOVE_STATE,{0},0); Spring.GiveOrderToUnit(u,CMD.FIRE_STATE,{2},0)
-            end
-        end
-    end
+    -- Mantis keep their default states: unit orders from a user widget are disallowed in these games.
     if cfg.follow and cmdr and f%300==0 and f>(cfg.hiveAt or 450) then
         local x,_,z=Spring.GetUnitPosition(cmdr.id)
         if x then echo(string.format("commander frame=%d at (%.0f,%.0f) to_hive=%.0f",f,x,z,dist(x,z,cfg.hx,cfg.hz))) end
