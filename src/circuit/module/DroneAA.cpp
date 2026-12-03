@@ -187,6 +187,7 @@ void CMilitaryManager::DroneAAPickSites(CCircuitDef* aaDef, const AIFloat3& at, 
 		for (const SDroneAACarrier& c : carriers) best = std::min(best, std::sqrt(c.pos.SqDistance2D(p)) - c.reach);
 		return best;
 	};
+	const float edge = SQUARE_SIZE * 8.f;  // 64 elmos: room for the footprint and a builder beside it
 	// Candidate sites: 4 rings x 16 bearings inside AA cover of `at`.
 	std::vector<SDroneAASite> sites;
 	sites.reserve(64);
@@ -196,6 +197,10 @@ void CMilitaryManager::DroneAAPickSites(CCircuitDef* aaDef, const AIFloat3& at, 
 		for (int i = 0; i < 16; ++i) {
 			const float a = (i + ((ri % 2) ? 0.5f : 0.f)) * 0.39269908f;
 			AIFloat3 p(at.x + std::cos(a) * r, at.y, at.z + std::sin(a) * r);
+			// Played 12-02 (Cortex fixture): a ring point past the map edge was clamped
+			// onto it, (1778,1), and the commander's tower there never started.
+			if ((p.x < edge) || (p.z < edge) || (p.x > CTerrainManager::GetTerrainWidth() - edge)
+				|| (p.z > CTerrainManager::GetTerrainHeight() - edge)) continue;
 			CTerrainManager::CorrectPosition(p);
 			if (p.SqDistance2D(at) > SQUARE(cover)) continue;
 			const float gunClear = economyMgr->EnemyPorcClearance(p, skipCarrier);
