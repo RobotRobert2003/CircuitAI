@@ -209,6 +209,8 @@ int FusionsBeforeAfus = 2;
             // TransitionProductionShare. Played before: the bank sat at 150 of 15,100 for
             // twenty minutes with one plant, fusions chosen and never affordable.
             float GrowthReserveMetal = 1500.0f;
+            float LateGrowthReserveMetal = 500.0f; // owner 2026-12-02: base reserve at LateBomberMetal income and above
+            int PlantHoldSeconds = 1;              // owner 2026-12-02: discretionary plant holds (was 3 s)
             float TransitionProductionShare = 0.2f;
             int ProductionReserveSeconds = 4 * 60;
             // D-368: advanced plants follow the income, as SUPPORT's T2 bot labs do (D-361):
