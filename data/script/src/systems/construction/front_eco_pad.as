@@ -123,6 +123,21 @@ namespace FrontEcoPad {
         return Active() && FrontEcoLadder::AdvFusions() >= 1 && FrontEcoLadder::AdvFusionsTotal() >= 2;
     }
     int reclaimLog = -100000;
+    // FrontReclaim: a fusion standing on a pad's AFUS bay (those come down first)
+    bool IsPadFusion(int unitId)
+    {
+        CCircuitDef@ fusion = FusionDef();
+        if (fusion is null || !Active()) return false;
+        for (uint pi = 0; pi < pads.length(); ++pi) {
+            array<int> ids;
+            aiTerrainMgr.GetScopedReservationIds(pads[pi].zone, pads[pi].reactor, fusion, ids);
+            for (uint i = 0; i < ids.length(); ++i) {
+                CCircuitUnit@ u = aiTerrainMgr.GetReservationUnit(ids[i]);
+                if (u !is null && u.id == unitId) return true;
+            }
+        }
+        return false;
+    }
 
     // ---- counting -------------------------------------------------------------------------------------
     // Slots of group (def d) on pad p in state; -1 state = any

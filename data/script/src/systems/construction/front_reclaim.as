@@ -212,13 +212,14 @@ namespace FrontReclaim {
             const float half = float(AiMax(u.circuitDef.GetFootprintX(), u.circuitDef.GetFootprintZ())) * SQUARE_SIZE;
             int rank = 2;
             float score = toWorker;
-            if (n != fusion && Team::AllyPaths::OnPath(p, half)) rank = 0;
+            if (fusions && n == fusion && FrontEcoPad::IsPadFusion(u.id)) rank = -1;   // owner 2026-12-02: the pad's fusions first
+            else if (n != fusion && Team::AllyPaths::OnPath(p, half)) rank = 0;
             else {
                 float toLab = 1e30f;
                 for (uint l = 0; l < labs.length(); ++l) toLab = AiMin(toLab, MapHelpers::SqDist(labs[l], p));
                 if (toLab <= nearLab * nearLab) { rank = 1; score = toLab; }
             }
-            if (t2Worker && rank != 0 && !(fusions && n == fusion)) continue;   // T2s also take the pad's fusions
+            if (t2Worker && rank > 0 && !(fusions && n == fusion)) continue;   // T2s also take the fusions
             // structures on a factory path first, then round the factories (they box units in), then the nearest
             if (rank < bestRank || (rank == bestRank && score < bestScore)) { @best = u; bestScore = score; bestRank = rank; }
         }
@@ -231,7 +232,7 @@ namespace FrontReclaim {
         Lifecycle::Retire(best, Tag() + (bestName == fusion ? " fusion replaced by advanced fusions"
             : bestName == converter ? " T1 converter retired past the first fusion" : " low-tier energy replaced by a fusion"));
         GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + bestName + " id=" + best.id
-            + (bestRank == 0 ? " on a factory path" : bestRank == 1 ? " beside a factory" : "")
+            + (bestRank == -1 ? " on the eco pad's AFUS bay" : bestRank == 0 ? " on a factory path" : bestRank == 1 ? " beside a factory" : "")
             + " by " + worker.circuitDef.GetName() + " " + worker.id + " | E +" + int(aiEconomyMgr.energy.income) + " pull " + int(aiEconomyMgr.energy.pull)
             + " bank " + int(aiEconomyMgr.energy.current) + "/" + int(aiEconomyMgr.energy.storage)
             + (level == 2 ? " (advanced solars too)" : ""), 1);
