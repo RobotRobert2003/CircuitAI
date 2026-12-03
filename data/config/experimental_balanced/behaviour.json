@@ -1,6 +1,6 @@
     // Mono-space font required
 	{
-"nuclear": {"structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
+"nuclear": {"antinuke_factor": 0.65, "antinuke_factor_overnuke": 0.8, "structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
 // D-296: non-spam land scouts raid the enemy backline (systems/combat/scout_raid.as).
 // Read once per AI by ScoutRaid::Active(); absent or false keeps native scouting.
 "scout_raid": {"enabled": true},
