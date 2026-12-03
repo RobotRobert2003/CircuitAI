@@ -42,6 +42,18 @@ namespace OwnedEconomy {
         const int owner = aiEconomyMgr.MexSpotOwner(p);
         return owner >= 0 && owner != ai.teamId;
     }
+    // Owner 2026-12-01 (live AI 8): TECH's rush chain put T1 mexes on ally team 9's HOME spots at 1-2 min
+    // (native admission let them through). A spot whose resolved owner is another team under a claiming
+    // rule (home, lane, walk, race, sea, forward) is that ally's; NONE and the post-window openings
+    // (OPEN_LAND 9, OPEN_CLASS 10) stay free to anyone, and a capture (built for its owner) is allowed.
+    // Two cached native lookups; TECH only.
+    bool AllyClaimedSpot(const AIFloat3& in p) {
+        if (Global::AISettings::Role != AiRole::TECH || !Global::RoleSettings::Tech::MexUpgradeSkipAllySpots) return false;
+        const int owner = aiEconomyMgr.MexSpotOwner(p);
+        if (owner < 0 || owner == ai.teamId || aiEconomyMgr.MexCaptureOwner(p) >= 0) return false;
+        const int rule = aiEconomyMgr.MexSpotRule(p);
+        return rule != 0 && rule != 9 && rule != 10;
+    }
     CCircuitUnit@ NearestUpgradeTarget(CCircuitUnit@ worker, const CCircuitDef@ upgrade,
             const AIFloat3& in center, float radius, bool reachable = false) {
         if (worker is null || upgrade is null || radius < 0.0f || (radius == 0.f && !reachable)) return null;

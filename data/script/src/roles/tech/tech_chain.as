@@ -978,6 +978,19 @@ namespace TechChain
             const float radius = (s.radius > 0.0f) ? s.radius : Global::RoleSettings::Tech::OpeningMexRadius;
             // ally-aware (D-072): the allies' ground and the spots nearer their starts are theirs
             IUnitTask@ t = aiEconomyMgr.EnqueueMexWithin(u, Global::Map::StartPos, radius, 0, true);
+            // Owner 2026-12-01: never an ally's claimed spot (live AI 8 built on team 9's home spots).
+            // At most 4 re-asks, each excluding the refused spots; native picks the next nearest.
+            array<AIFloat3> allySpots;
+            for (int attempt = 0; attempt < 4 && t !is null; ++attempt) {
+                IBuilderTask@ order = cast<IBuilderTask>(t);
+                if (order is null || !OwnedEconomy::AllyClaimedSpot(order.GetBuildPos())) break;
+                const AIFloat3 at = order.GetBuildPos();
+                GenericHelpers::LogUtil("[TECH][Chain] mex at (" + int(at.x) + ", " + int(at.z) + ") is ally team "
+                    + aiEconomyMgr.MexSpotOwner(at) + "'s: skipped", 1);
+                allySpots.insertLast(at);
+                if (order.target is null && order.GetUnits().length() == 0) aiBuilderMgr.AbortTask(t);
+                @t = aiEconomyMgr.EnqueueMexAvoiding(u, Global::Map::StartPos, radius, true, allySpots);
+            }
             if (t is null && aiEconomyMgr.GetMexTaskCountWithin(Global::Map::StartPos, radius) == 0) {
                 s.exhausted = true;
                 GenericHelpers::LogUtil("[TECH][Chain] no open mex spot within " + int(radius) + ": mex step " + (i + 1) + " ends at " + Standing(s, d), 1);

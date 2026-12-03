@@ -986,7 +986,17 @@ namespace TechBuild {
         for (int attempt = 0; attempt < 4; ++attempt) {
             @t = aiEconomyMgr.EnqueueMexAvoiding(u, u.GetPos(ai.frame),
                 Global::RoleSettings::Tech::EcoMexExpandRadius, true, excluded);
-            if (t is null || aiEconomyMgr.IsMexTaskUsable(t)) break;
+            if (t is null) break;
+            {   // owner 2026-12-01: never an ally's claimed spot
+                IBuilderTask@ order = cast<IBuilderTask>(t);
+                if (order !is null && OwnedEconomy::AllyClaimedSpot(order.GetBuildPos())) {
+                    excluded.insertLast(order.GetBuildPos());
+                    if (order.target is null && order.GetUnits().length() == 0) aiBuilderMgr.AbortTask(t);
+                    @t = null;
+                    continue;
+                }
+            }
+            if (aiEconomyMgr.IsMexTaskUsable(t)) break;
             IBuilderTask@ stale = cast<IBuilderTask>(t);
             if (stale is null) break;
             const AIFloat3 at = stale.GetBuildPos();
