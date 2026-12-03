@@ -558,6 +558,16 @@ static bool IsStaticArtyDef(const CCircuitDef* d)
 		|| (n == "cortoast") || (n == "legacluster") || (n == "armamb");
 }
 
+// Owner 2026-12-03: "in range" is actual weapon reach from where the launcher stands to the
+// target's ground (engine reach: uphill shorter, downhill longer); flat range when unknown.
+static float ArtyReachTo(CCircuitAI* circuit, const CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& to, float range)
+{
+	const float standY = circuit->GetMap()->GetElevationAt(from.x, from.z);
+	const float tgY = circuit->GetMap()->GetElevationAt(to.x, to.z);
+	const float real = circuit->GetBattle()->ReachAt(cdef, standY, tgY);
+	return (real > 0.f) ? real : range;
+}
+
 static CEnemyInfo* ArtyStaticInRange(CCircuitAI* circuit, const CCircuitDef* cdef, const CMilitaryManager::SArtySnipeState& st,
 		const AIFloat3& pos, float range, int exclude, bool& ghost)
 {
@@ -566,7 +576,7 @@ static CEnemyInfo* ArtyStaticInRange(CCircuitAI* circuit, const CCircuitDef* cde
 	const int canTargetCat = cdef->GetTargetCategory();
 	CEnemyInfo* known = nullptr;
 	CEnemyInfo* dark = nullptr;
-	float knownSq = SQUARE(range), darkSq = SQUARE(range);
+	float knownSq = 1e30f, darkSq = 1e30f;
 	for (const auto& kv : circuit->GetEnemyInfos()) {
 		CEnemyInfo* e = kv.second;
 		const CCircuitDef* d = (e != nullptr) ? e->GetCircuitDef() : nullptr;
@@ -575,6 +585,7 @@ static CEnemyInfo* ArtyStaticInRange(CCircuitAI* circuit, const CCircuitDef* cde
 		const AIFloat3& ep = e->GetPos();
 		if (!cdef->HasSurfToWater() && (ep.y < -SQUARE_SIZE * 5)) continue;
 		const float sq = pos.SqDistance2D(ep);
+		if (sq > SQUARE(ArtyReachTo(circuit, cdef, pos, ep, range))) continue;  // not in actual weapon reach
 		if (e->IsInRadarOrLOS()) {
 			if ((sq < knownSq) && (e->GetUnit() != nullptr) && MissileTargetAllowed(cdef, e)) { known = e; knownSq = sq; }
 		} else if ((sq < darkSq) && !GhostDoneHas(st, e->GetData()) && !GhostGone(circuit, e->GetId())) {
@@ -2051,6 +2062,14 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 	bool staticGhost = false;
 	CEnemyInfo* staticHere = ArtyStaticInRange(circuit, cdef, st, pos, range, (st.stage != 0) ? st.threat : -1, staticGhost);
 	if ((staticHere != nullptr) && (st.stage != 0)) {
+		// Owner 2026-12-03: only one that comes into reach BEFORE the snipe target does; with the
+		// snipe target itself already in reach the launcher stays on the snipe.
+		const CEnemyInfo* th = circuit->GetEnemyInfo(st.threat);
+		if ((th != nullptr) && (pos.SqDistance2D(th->GetPos()) <= SQUARE(ArtyReachTo(circuit, cdef, pos, th->GetPos(), range)))) {
+			staticHere = nullptr;
+		}
+	}
+	if ((staticHere != nullptr) && (st.stage != 0)) {
 		circuit->LOG("SNIPE: %s %i leaves its snipe on %i (stage %i%s): %s %s %i in range %.0f, fires at it first",
 				cdef->GetDef()->GetName(), unit->GetId(), st.threat, st.stage, st.go ? ", going in" : "",
 				staticGhost ? "ghost" : (staticHere->IsInLOS() ? "LOS" : "radar"), staticHere->GetCircuitDef()->GetDef()->GetName(),
@@ -2108,7 +2127,9 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
             if (!cdef->HasSurfToWater() && ep.y < -SQUARE_SIZE * 5) continue;
             if (!edef && ep.y > std::max(0.f, circuit->GetMap()->GetElevationAt(ep.x, ep.z)) + 100.f) continue;
             const float sq = pos.SqDistance2D(ep);
-            if (sq >= SQUARE(range)) continue;
+            // owner 2026-12-03: static artillery by actual weapon reach (height), the rest by flat range
+            const float pickReach = IsStaticArtyDef(edef) ? ArtyReachTo(circuit, cdef, pos, ep, range) : range;
+            if (sq >= SQUARE(pickReach)) continue;
             int tier = 5;  // unidentified dot
             if (e->IsInLOS() || (edef != nullptr)) {
                 tier = 4;
