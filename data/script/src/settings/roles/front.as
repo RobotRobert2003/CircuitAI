@@ -322,6 +322,10 @@ namespace Front {
             int EcoPadNanosPerAfus = 4;            // and this many more per AFUS standing on the pad (16 at most)
             int EcoPadNanosInFlight = 2;
             int EcoPadAfusInFlight = 2;            // pad AFUS orders open at once; more native ones join them
+            // Owner 2026-12-02: extra pads of the same layout reserved ahead, and overflow AFUS sites once no bay is free
+            int EcoPadMaxPads = 3;                 // pads per FRONT, the first included
+            int EcoPadExtraFreeBays = 2;           // the next pad is reserved once the pads' free AFUS bays drop to this
+            int EcoPadOverflowCandidates = 160;    // overflow site probes per pad per search (half the turrets must reach)
             float OverflowNanoBonus = 300.0f;     // owner 2026-11-13: block site score per nano turret of ours reaching it...
             int OverflowNanoCount = 4;            // ...counting at most this many
             float OverflowBankPercent = 0.9f;     // the energy bank this full...
