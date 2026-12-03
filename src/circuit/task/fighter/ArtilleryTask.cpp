@@ -541,13 +541,23 @@ static bool GhostGone(CCircuitAI* circuit, int enemyId)
  * Owner 2026-11-30 (Mescaline, AI 11 Ambassadors 27838/29986, 25:21-26:12): an
  * Amputator on identified radar stood 1050-1300 away (in range) while the
  * double-heavy group took both launchers past it to a Persecutor 1315-1550 away,
- * holding fire on the way. Rule: a slow launcher (Ambassador, Negotiator,
+ * holding fire on the way. Rule (owner 2026-12-03: the six static artillery only, IsStaticArtyDef): a slow launcher (Ambassador, Negotiator,
  * Boreas) does not move forward while an enemy static is in range in LOS or on
  * identified radar: it fires until that static is dead; a static that went dark
  * in range first gets its ghost volleys (ghost rules, GhostNeedFor). Returns the
  * nearest such static (known before ghost), `ghost` says which; `exclude` is the
  * group's own threat. O(known enemies).
  */
+// Owner 2026-12-03: the six static artillery this rule covers: Amputator, Gauntlet,
+// Agitator (static arti) and Persecutor, Eviscerator, Rattlesnake (heavy static arti).
+static bool IsStaticArtyDef(const CCircuitDef* d)
+{
+	if (d == nullptr) return false;
+	const std::string n = d->GetDef()->GetName();
+	return (n == "legcluster") || (n == "armguard") || (n == "corpun")
+		|| (n == "cortoast") || (n == "legacluster") || (n == "armamb");
+}
+
 static CEnemyInfo* ArtyStaticInRange(CCircuitAI* circuit, const CCircuitDef* cdef, const CMilitaryManager::SArtySnipeState& st,
 		const AIFloat3& pos, float range, int exclude, bool& ghost)
 {
@@ -560,7 +570,7 @@ static CEnemyInfo* ArtyStaticInRange(CCircuitAI* circuit, const CCircuitDef* cde
 	for (const auto& kv : circuit->GetEnemyInfos()) {
 		CEnemyInfo* e = kv.second;
 		const CCircuitDef* d = (e != nullptr) ? e->GetCircuitDef() : nullptr;
-		if ((d == nullptr) || d->IsMobile() || d->IsIgnore() || (e->GetId() == exclude) || e->IsHidden()
+		if ((d == nullptr) || !IsStaticArtyDef(d) || d->IsIgnore() || (e->GetId() == exclude) || e->IsHidden()
 			|| e->GetData()->IsDead() || e->GetData()->IsDying() || ((d->GetCategory() & canTargetCat) == 0)) continue;
 		const AIFloat3& ep = e->GetPos();
 		if (!cdef->HasSurfToWater() && (ep.y < -SQUARE_SIZE * 5)) continue;
@@ -2034,7 +2044,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 		}
 	}
 	// Owner 2026-11-30 (Mescaline AI 11): no group step past a static in range. A launcher
-	// on a snipe (any stage) with an enemy static in range other than its threat, in LOS or
+	// on a snipe (any stage) with one of the six enemy static artillery in range other than its threat, in LOS or
 	// on identified radar (or dark there and owed ghost volleys), leaves the snipe: the live
 	// pick below fires at it until it is dead, a ghost gets its volleys from the default pick
 	// (Execute / ArtyHoldBeforeMove); recruitment and calls skip it until the area is clear.
@@ -2085,7 +2095,9 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
         // (Pulsar, Bulwark, Bastion), then heavy units, then the rest; nearest
         // inside a tier.
         const CMilitaryManager::SArtyCommInfo& pickInfo = military->GetArtyCommInfo();
-        int bestTier = 5;
+        // Owner 2026-12-03: one of the six static artillery in range comes after porc_first and
+        // is shot until dead (Amputator, Gauntlet, Agitator, Persecutor, Eviscerator, Rattlesnake).
+        int bestTier = 6;
         for (const auto& kv : circuit->GetEnemyInfos()) {
             CEnemyInfo* e = kv.second;
             if (e->IsHidden() || !e->IsInRadarOrLOS() || e->GetData()->IsDead() || e->GetData()->IsDying()
@@ -2097,20 +2109,21 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
             if (!edef && ep.y > std::max(0.f, circuit->GetMap()->GetElevationAt(ep.x, ep.z)) + 100.f) continue;
             const float sq = pos.SqDistance2D(ep);
             if (sq >= SQUARE(range)) continue;
-            int tier = 4;  // unidentified dot
+            int tier = 5;  // unidentified dot
             if (e->IsInLOS() || (edef != nullptr)) {
-                tier = 3;
+                tier = 4;
                 if (edef != nullptr) {
                     if (edef->IsRoleComm()) tier = 0;
                     else if ((pickInfo.porcFirstDefs.count(edef->GetId()) > 0) && !e->IsBeingBuilt()) tier = 1;
-                    else if (pickInfo.heavyMaxSqSpeed.count(edef->GetId()) > 0) tier = 2;
+                    else if (IsStaticArtyDef(edef)) tier = 2;
+                    else if (pickInfo.heavyMaxSqSpeed.count(edef->GetId()) > 0) tier = 3;
                 }
             }
             if ((tier < bestTier) || ((tier == bestTier) && (sq < bestSq))) { best = e; bestSq = sq; bestTier = tier; }
         }
         if (best && (st.missileTarget != best->GetId())) {
             circuit->LOG("ARTYPICK: %s %i tier %s target %i (%s)", cdef->GetDef()->GetName(), unit->GetId(),
-                    (bestTier == 0) ? "commander" : ((bestTier == 1) ? "porc" : ((bestTier == 2) ? "heavy" : ((bestTier == 3) ? "known" : "dot"))),
+                    (bestTier == 0) ? "commander" : ((bestTier == 1) ? "porc" : ((bestTier == 2) ? "static arti" : ((bestTier == 3) ? "heavy" : ((bestTier == 4) ? "known" : "dot")))),
                     best->GetId(), best->IsInLOS() ? "LOS" : "radar");
         }
         if (best) {
