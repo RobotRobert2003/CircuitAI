@@ -100,6 +100,9 @@ namespace Spam {
         // lane's last point, lane offset included); until then it keeps its move queue.
         // Also the route task's arrival radius, so an idle unit further out re-issues.
         float LaneEndRadius = 150.0f;
+        // Owner 2026-12-02: spam and edge lane units get the whole lane in one queued
+        // order (exempt from the 2-waypoint cap). false = 2 points at a time, topped up.
+        bool FullLaneOrders = true;
         // owner, 2026-10-24: every spam lane (edge lanes, FRONT and TECH pumps) gets one
         // more last point, the enemy team's back corner across the map from where the
         // lane ended, so the run is an L. A lane ending within CornerMiddleShare of the

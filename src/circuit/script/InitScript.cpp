@@ -2103,6 +2103,7 @@ void CInitScript::RegisterCRouteTask(asIScriptEngine* engine)
 	r = engine->RegisterObjectMethod("CRouteTask", "void SetTraversal(bool, float, bool)", asMETHOD(CRouteTask, SetTraversal), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CRouteTask", "void SetPatrol(bool)", asMETHOD(CRouteTask, SetPatrol), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CRouteTask", "void SetResumeAhead(bool)", asMETHOD(CRouteTask, SetResumeAhead), asCALL_THISCALL); ASSERT(r >= 0);  // spam lanes
+	r = engine->RegisterObjectMethod("CRouteTask", "void SetMoveCapExempt(bool)", asMETHOD(CRouteTask, SetMoveCapExempt), asCALL_THISCALL); ASSERT(r >= 0);  // owner 2026-12-02: spam lanes keep full routes
 	r = engine->RegisterObjectMethod("CRouteTask", "void SetSpam(bool)", asMETHOD(CRouteTask, SetSpam), asCALL_THISCALL); ASSERT(r >= 0);  // spam lanes: the debug goal never takes these units
     r = engine->RegisterObjectMethod("CRouteTask", "void SetAirControl(bool)", asMETHOD(CRouteTask, SetAirControl), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CRouteTask", "void SetSeaControl(bool)", asMETHOD(CRouteTask, SetSeaControl), asCALL_THISCALL); ASSERT(r >= 0);

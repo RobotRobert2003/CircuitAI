@@ -909,6 +909,9 @@ namespace Spam {
         // on from the next waypoint ahead, never from the first one; and the task
         // counts it arrived only within LaneEndRadius of its final move order.
         task.SetResumeAhead(true);
+        // Owner 2026-12-02: spam and edge lanes are exempt from the 2-waypoint cap;
+        // each unit gets its whole lane (end, corner, back, home) in one order.
+        task.SetMoveCapExempt(Global::Spam::FullLaneOrders);
         task.SetTraversal(false, Global::Spam::LaneEndRadius, false);
         // Spread WITHIN the factory's line: each unit is dealt its own lane
         // across a band, so the stream crosses the map as a broad front that

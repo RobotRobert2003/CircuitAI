@@ -112,6 +112,7 @@ void CRouteTask::RemoveAssignee(CCircuitUnit* unit)
     dispatches.erase(unit);
     movesLeft.erase(unit);
     windowEnd.erase(unit);
+    echoPending.erase(unit);
     issueTrace.erase(unit);
     if (holdPosition) unit->TrySetMoveState(unit->GetCircuitDef()->GetMoveState());
     if (ManagedControl() && hadAssignee && units.empty()) manager->AbortTask(this);
@@ -569,9 +570,14 @@ bool CRouteTask::TopUp(CCircuitUnit* unit)
         const auto it=unitArrival.find(unit);
         const float radius=it==unitArrival.end() ? arriveRadius : it->second;
         if (unit->GetPos(frame).SqDistance2D(LanePoint(unit,we))>=SQUARE(radius)) return false;
+        // still at the point after a move-on: wait for that window's echo
+        if (AwaitingEcho(unit, circuit->GetUnitAPI()->GetCMDQueueSize(unit->GetId()), frame)) return false;
         from=we;
     } else {
         const int queued=circuit->GetUnitAPI()->GetCMDQueueSize(unit->GetId());
+        // Owner 2026-12-02: the live queue still shows the previous window until
+        // our last order comes back; reading it as "1 left" skipped 2 points.
+        if (AwaitingEcho(unit, queued, frame)) return false;
         if (queued>1) return false;
         // On the window's last leg: re-send it with the next point behind it.
         from=(queued==1 && we>0) ? we-1
@@ -580,6 +586,27 @@ bool CRouteTask::TopUp(CCircuitUnit* unit)
     IssueRoute(unit, from);
     retryUnits.erase(unit);
     return true;
+}
+
+bool CRouteTask::AwaitingEcho(CCircuitUnit* unit, int queued, int frame)
+{
+    // O(queue) callbacks only while an order is in flight (usually < 1 s).
+    const auto it=echoPending.find(unit);
+    if (it==echoPending.end()) return false;
+    if (queued>0 && manager->GetCircuit()->GetUnitAPI()->QueueHasMoveAt(unit->GetId(),
+            it->second.x, it->second.z, ROUTE_ECHO_TOLERANCE)) {
+        echoPending.erase(it);
+        return false;
+    }
+    const auto last=lastIssue.find(unit);
+    if (last!=lastIssue.end() && frame-last->second<ROUTE_ECHO_WAIT_FRAMES) return true;
+    echoPending.erase(it);  // never came back (dropped or replaced): trust the live queue
+    return false;
+}
+
+bool CRouteTask::CapExempt(CCircuitUnit* unit) const
+{
+    return moveCapExempt || unit->IsMoveCapExempt();
 }
 
 unsigned int CRouteTask::NearestAheadIndex(CCircuitUnit* unit) const
@@ -663,6 +690,7 @@ void CRouteTask::IssueDirect(CCircuitUnit* unit)
         dispatch.version = version;
         movesLeft[unit] = 1;
         windowEnd[unit] = unsigned(route.size());
+        echoPending[unit] = goal;
 	)
     issuing.erase(unit);
 }
@@ -703,7 +731,7 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
         // TopUp sends the next ones. windowEnd maps the last point sent back
         // to its route index (compaction keeps original points, so nearest).
         unsigned int end = unsigned(route.size());
-        if (!unit->IsMoveCapExempt() && projected.size() > MAX_MOVE_WAYPOINTS) {  // air + all-terrain: full route
+        if (!CapExempt(unit) && projected.size() > MAX_MOVE_WAYPOINTS) {  // air, all-terrain, spam lanes: full route
             projected.resize(MAX_MOVE_WAYPOINTS);
             if (original.empty()) {
                 end = fromIdx + MAX_MOVE_WAYPOINTS;
@@ -762,7 +790,11 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
                 // Clear first: a partial/rejected dispatch cannot be claimed
                 // as an authoritative queue on the next recovery attempt.
                 old.commands.clear(); old.version = -1;
-                for (const auto& c:commands) unit->CmdMoveTo({c.x,c.y,c.z},c.options,c.timeout);
+                {
+                    CCircuitUnit::MoveCapBypass bypass(unit, moveCapExempt);  // spam lane: whole lane queued
+                    for (const auto& c:commands) unit->CmdMoveTo({c.x,c.y,c.z},c.options,c.timeout);
+                }
+                if (!commands.empty()) echoPending[unit] = AIFloat3(commands.back().x, commands.back().y, commands.back().z);
                 movesLeft[unit] = unsigned(commands.size());
                 old.commands=std::move(commands); old.version=version; old.target=seaTarget; old.naval=navalTarget; old.hold=holdPosition;
                 sent = true;
@@ -775,7 +807,8 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
 	dispatches.erase(unit);
 	movesLeft.erase(unit);
 	const unsigned int n = unsigned(route.size());
-	const bool exempt = unit->IsMoveCapExempt();  // air + all-terrain: full route
+	const bool exempt = CapExempt(unit);  // air, all-terrain, spam lanes: full route
+	CCircuitUnit::MoveCapBypass bypass(unit, moveCapExempt);
 	if (patrol && !exempt && n > MAX_MOVE_WAYPOINTS) {
 		// Owner 2026-11-30: windowed patrol, 2 points at a time (move to one,
 		// patrol to the next); TopUp moves the window on at its second point.
@@ -786,6 +819,7 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
 			unit->CmdMoveTo(LanePoint(unit, a), 0, timeout);
 			unit->CmdPatrolTo(LanePoint(unit, b), UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);
 		)
+		echoPending[unit] = LanePoint(unit, b);
 		issuing.erase(unit);
 		if (ManagedControl()) issuedVersion[unit] = version;
 		return;
@@ -802,6 +836,7 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
 			else unit->CmdMoveTo(LanePoint(unit, i), options, timeout);
 		}
 	)
+	if (end > fromIdx) echoPending[unit] = LanePoint(unit, end - 1);
 	issuing.erase(unit);
     if (ManagedControl()) issuedVersion[unit] = version;
 }
