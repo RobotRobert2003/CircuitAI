@@ -1310,7 +1310,12 @@ void CCommanderController::GroupDroneAA(CCircuitUnit* anchor,int frame) {
     };
     consider(FrontCommanderId());
     for(int id:{groupUnit,groupMembers[0],groupMembers[1],groupMembers[2],groupMembers[3],groupMembers[4],groupMembers[5]}) consider(id);
-    std::sort(workers.begin(),workers.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+    // Owner 2026-12-03: constructors first, the commander only when no seat can (its own
+    // retreats took it off most towers in the round 7 fixture).
+    std::sort(workers.begin(),workers.end(),[this](const auto& a,const auto& b){
+        const bool ca=Handles(a.second),cb=Handles(b.second);
+        return ca!=cb?!ca:a.first<b.first;
+    });
     if(workers.empty()) {
         groupDroneNext=frame+5*FRAMES_PER_SEC;
         ai->LOG("[CommanderGroup] drone_aa team=%i drones=%i at=%.0f,%.0f: no free builder within %.0f",

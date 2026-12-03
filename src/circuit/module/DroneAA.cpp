@@ -292,7 +292,13 @@ void CMilitaryManager::DroneAAStrike(CCircuitUnit* unit, CEnemyInfo* attacker)
 		const float d = w->GetPos(frame).SqDistance2D(strike);
 		if (d <= pullSq) nearby.emplace_back(d, w);
 	}
-	std::sort(nearby.begin(), nearby.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+	// Owner 2026-12-03: constructors first, a commander only when no constructor can.
+	// Round 7 fixture: the commander's own retreats (cloak energy, air fire) took it
+	// off most towers it was given; constructors finished theirs.
+	std::sort(nearby.begin(), nearby.end(), [](const auto& a, const auto& b) {
+		const bool ca = a.second->GetCircuitDef()->IsRoleComm(), cb = b.second->GetCircuitDef()->IsRoleComm();
+		return (ca != cb) ? !ca : (a.first < b.first);
+	});
 	std::vector<bool> taken(nearby.size(), false);
 
 	// Carriers in sight or remembered (ghosts): their drone reach is a soft limit.
@@ -626,16 +632,19 @@ void CMilitaryManager::UpdateDroneAA()
 		if ((def == nullptr) || !def->IsAvailable(frame)) continue;
 		// The nearest free builder within pull_radius of `at` that is not under a ground threat.
 		auto findWorker = [&](const AIFloat3& at) {
+			// Owner 2026-12-03: constructors first, a commander only when none is free.
 			CCircuitUnit* best = nullptr;
-			float bestSq = SQUARE(droneAA.pullRadius);
-			for (CCircuitUnit* w : builderMgr->GetWorkers()) {
-				if (!DroneAAFreeBuilder(w, def)) continue;
-				const AIFloat3 wp = w->GetPos(frame);
-				const float d = wp.SqDistance2D(at);
-				if ((d > bestSq) || DroneAAGroundThreat(wp, nullptr)
-					|| !terrainMgr->CanReachAt(w, at, w->GetCircuitDef()->GetBuildDistance())) continue;
-				bestSq = d;
-				best = w;
+			for (int pass = 0; (pass < 2) && (best == nullptr); ++pass) {
+				float bestSq = SQUARE(droneAA.pullRadius);
+				for (CCircuitUnit* w : builderMgr->GetWorkers()) {
+					if ((w->GetCircuitDef()->IsRoleComm() != (pass == 1)) || !DroneAAFreeBuilder(w, def)) continue;
+					const AIFloat3 wp = w->GetPos(frame);
+					const float d = wp.SqDistance2D(at);
+					if ((d > bestSq) || DroneAAGroundThreat(wp, nullptr)
+						|| !terrainMgr->CanReachAt(w, at, w->GetCircuitDef()->GetBuildDistance())) continue;
+					bestSq = d;
+					best = w;
+				}
 			}
 			return best;
 		};
