@@ -508,7 +508,9 @@ namespace AirEconomy {
     bool PlantUnbanked() { return PlantWanted() && bankM < PlantBankWanted(); }
     bool SavingForFirstFusion()
     {
-        return Global::RoleSettings::Air::EcoPadFirstFusionEarly && t2 > 0 && AirEcoLayout::PadActive() && !HasReactor();
+        if (!Global::RoleSettings::Air::EcoPadFirstFusionEarly || t2 == 0 || !AirEcoLayout::PadActive()) return false;
+        // EcoPadSaveUntilAfus: the reduced aircraft share lasts until the first advanced fusion stands.
+        return Global::RoleSettings::Air::EcoPadSaveUntilAfus ? CompletedAfus() == 0 : !HasReactor();
     }
     bool ProductionFunded()
     {

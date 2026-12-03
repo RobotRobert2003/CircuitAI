@@ -100,6 +100,7 @@ bool EcoPadFirstFusionEarly = true;
 // Owner 2026-12-02: no advanced solars while the first fusion is under construction; those
 // builders assist the fusion instead (rule fusion.first.assist).
 bool FirstFusionHoldsAdvSolar = true;
+bool EcoPadSaveUntilAfus = false;            // keep that share until the first advanced fusion stands
 float EcoPadFirstFusionProductionShare = 0.3f; // aircraft income share from the first T2 plant until the first pad fusion stands
 bool MexUpgradersHelpAllies = false;           // AIR's early T2 mex upgraders leave allied mexes to their owners
 float EcoPadFirstFusionFundSeconds = 150.0f;
