@@ -726,7 +726,9 @@ int CBuilderManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	std::vector<CCircuitUnit*> braceBuilders;
 	const bool braceKnown = (attacker != nullptr);
 	const AIFloat3 braceAt = braceKnown ? attacker->GetPos() : AIFloat3();
-	if (brace.enabled && (braceKnown || !IsReclaimUnit(unit))) {
+	// Carrot 12-02: a frame handed to an ally (GantryFront, team donation) is
+	// not lost; its five builders each built a Beamer on the spot.
+	if (brace.enabled && !circuit->IsGivingUnit() && (braceKnown || !IsReclaimUnit(unit))) {
 		auto lost = unfinishedUnits.find(unit);
 		if (lost != unfinishedUnits.end()) {
 			braceBuilders.assign(lost->second->GetAssignees().begin(), lost->second->GetAssignees().end());
@@ -754,10 +756,15 @@ int CBuilderManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	if (search != destroyedHandler.end()) {
 		search->second(unit, attacker);
 	}
+	// One defence per lost frame (Carrot 12-02: 5 assisting builders, 5 Beamers):
+	// the first builder that braces with a defence builds it, the rest step back.
+	bool braceDefended = false;
 	for (CCircuitUnit* builder : braceBuilders) {
 		// Still ours and alive: the frame's death cannot free its builders.
 		if ((builder != nullptr) && !builder->IsDead()) {
-			BraceTrigger(builder, braceKnown ? &braceAt : nullptr, "frame_lost");
+			if (BraceTrigger(builder, braceKnown ? &braceAt : nullptr, "frame_lost", !braceDefended)) {
+				braceDefended = true;
+			}
 		}
 	}
 
@@ -803,6 +810,8 @@ constexpr float BRACE_REACH_RANGE = 32.f;
 // porc_margin) a builder hit inside it walks, and how close it must get.
 constexpr float BRACE_PORC_EXTRA = 150.f;
 constexpr float BRACE_PORC_REACH = 96.f;
+// How long an ordered brace site counts for the area cap before its frame exists.
+constexpr int BRACE_SITE_MEMORY = 30 * FRAMES_PER_SEC;
 }
 
 // Mobile, ground: not an aircraft, a ship or a submarine. Hovercraft and
@@ -838,6 +847,8 @@ void CBuilderManager::ReadBraceConfig(const Json::Value& root)
 	};
 	readDefs(cfg["t2"], brace.t2);
 	readDefs(cfg["t1"], brace.t1);
+	brace.areaCap = std::max(0, cfg.get("area_cap", 0).asInt());
+	brace.areaRadius = std::max(0.f, cfg.get("area_radius", brace.areaRadius).asFloat());
 	if (brace.enabled && (brace.timeout <= 0)) {
 		circuit->LOG("CONFIG brace: enabled without a timeout; disabled");
 		brace.enabled = false;
@@ -869,10 +880,40 @@ CCircuitDef* CBuilderManager::BraceDefence(CCircuitUnit* unit) const
 	return nullptr;
 }
 
-void CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, const char* reason)
+int CBuilderManager::CountBraceGuns(const AIFloat3& site, int frame)
+{
+	const float sqR = brace.areaRadius * brace.areaRadius;
+	int count = 0;
+	for (auto& kv : circuit->GetTeamUnits()) {
+		CCircuitUnit* u = kv.second;
+		if ((u == nullptr) || u->IsDead()) {
+			continue;
+		}
+		CCircuitDef* d = u->GetCircuitDef();
+		if ((std::find(brace.t1.begin(), brace.t1.end(), d) == brace.t1.end())
+			&& (std::find(brace.t2.begin(), brace.t2.end(), d) == brace.t2.end()))
+		{
+			continue;
+		}
+		if (site.SqDistance2D(u->GetPos(frame)) <= sqR) {
+			++count;
+		}
+	}
+	braceSites.erase(std::remove_if(braceSites.begin(), braceSites.end(),
+			[frame](const std::pair<AIFloat3, int>& s) { return frame - s.second > BRACE_SITE_MEMORY; }),
+			braceSites.end());
+	for (const auto& s : braceSites) {
+		if (site.SqDistance2D(s.first) <= sqR) {
+			++count;
+		}
+	}
+	return count;
+}
+
+bool CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, const char* reason, bool allowDefence)
 {
 	if (!brace.enabled || (unit == nullptr) || unit->IsDead() || !IsBraceBuilder(unit->GetCircuitDef())) {
-		return;
+		return false;
 	}
 	IUnitTask* task = unit->GetTask();
 	// Never taken from: a player order, Lua or external control, an enemy
@@ -880,7 +921,7 @@ void CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, c
 	if ((task == nullptr) || (task->GetType() == IUnitTask::Type::PLAYER) || (task->GetType() == IUnitTask::Type::NIL)
 		|| task->IsExternalControlled() || task->IsEnemyReclaim() || unit->IsMorphing())
 	{
-		return;
+		return false;
 	}
 	const int frame = circuit->GetLastFrame();
 	SBraceUnit& state = braceUnits[unit->GetId()];
@@ -895,7 +936,7 @@ void CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, c
 	gate.lastStart = state.lastStart;
 	gate.cooldown = brace.cooldown;
 	if (!brace::Starts(gate)) {
-		return;
+		return false;
 	}
 	CCommanderController* commander = circuit->GetCommanderController();
 	if ((commander != nullptr) && commander->Handles(unit)) {
@@ -905,12 +946,14 @@ void CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, c
 		state.pendingFrame = frame;
 		state.hasThreat = (threat != nullptr);
 		state.threat = (threat != nullptr) ? *threat : AIFloat3();
-		return;
+		return false;
 	}
 	if (dynamic_cast<CControlledTask*>(task) != nullptr) {
-		return;  // another unit controller owns it (D-388)
+		return false;  // another unit controller owns it (D-388)
 	}
-	StartBrace(unit, threat != nullptr, (threat != nullptr) ? *threat : AIFloat3(), reason);
+	bool defended = false;
+	StartBrace(unit, threat != nullptr, (threat != nullptr) ? *threat : AIFloat3(), reason, allowDefence, &defended);
+	return defended;
 }
 
 bool CBuilderManager::TakeCommanderBrace(CCircuitUnit* unit)
@@ -938,7 +981,8 @@ bool CBuilderManager::TakeCommanderBrace(CCircuitUnit* unit)
 	return StartBrace(unit, state.hasThreat, state.threat, "commander") != nullptr;
 }
 
-IBuilderTask* CBuilderManager::StartBrace(CCircuitUnit* unit, bool hasThreat, const AIFloat3& threat, const char* reason)
+IBuilderTask* CBuilderManager::StartBrace(CCircuitUnit* unit, bool hasThreat, const AIFloat3& threat, const char* reason,
+		bool allowDefence, bool* defended)
 {
 	const int frame = circuit->GetLastFrame();
 	const AIFloat3 pos = unit->GetPos(frame);
@@ -978,7 +1022,8 @@ IBuilderTask* CBuilderManager::StartBrace(CCircuitUnit* unit, bool hasThreat, co
 		}
 	}
 
-	CCircuitDef* def = porcEscape ? nullptr : BraceDefence(unit);
+	CCircuitDef* def = (porcEscape || !allowDefence) ? nullptr : BraceDefence(unit);
+	const char* skip = !allowDefence ? " shared_frame=1" : "";
 	AIFloat3 site = retreat;
 	if (def != nullptr) {
 		CCircuitDef* cdef = unit->GetCircuitDef();
@@ -995,6 +1040,15 @@ IBuilderTask* CBuilderManager::StartBrace(CCircuitUnit* unit, bool hasThreat, co
 			site = retreat;
 		}
 	}
+	int areaGuns = -1;
+	if ((def != nullptr) && (brace.areaCap > 0)) {
+		areaGuns = CountBraceGuns(site, frame);
+		if (areaGuns >= brace.areaCap) {
+			def = nullptr;
+			site = retreat;
+			skip = " area_full=1";
+		}
+	}
 
 	CBBraceTask* task = new CBBraceTask(this, def, retreat, site, BraceHold(unit->GetCircuitDef()), brace.timeout);
 	updateTasks.push_back(task);
@@ -1005,10 +1059,16 @@ IBuilderTask* CBuilderManager::StartBrace(CCircuitUnit* unit, bool hasThreat, co
 		return nullptr;
 	}
 	braceUnits[unit->GetId()].lastStart = frame;
-	circuit->LOG("[Brace] unit=%i %s reason=%s threat=%i at=%.0f,%.0f back=%.0f,%.0f site=%.0f,%.0f defence=%s%s",
-			unit->GetId(), unit->GetCircuitDef()->GetDef()->GetName(), reason, hasThreat ? 1 : 0,
+	if (def != nullptr) {
+		braceSites.emplace_back(site, frame);
+	}
+	if (defended != nullptr) {
+		*defended = (def != nullptr);
+	}
+	circuit->LOG("[Brace] team=%i unit=%i %s reason=%s threat=%i at=%.0f,%.0f back=%.0f,%.0f site=%.0f,%.0f defence=%s%s%s area=%i",
+			circuit->GetTeamId(), unit->GetId(), unit->GetCircuitDef()->GetDef()->GetName(), reason, hasThreat ? 1 : 0,
 			pos.x, pos.z, retreat.x, retreat.z, site.x, site.z, (def != nullptr) ? def->GetDef()->GetName() : "none",
-			porcEscape ? " porc_escape=1" : "");
+			porcEscape ? " porc_escape=1" : "", skip, areaGuns);
 	return task;
 }
 

@@ -212,7 +212,9 @@ void CCircuitAI::MobileSlave(int newTeamId)
 	economy->SendUnits(migrants, newTeamId);
 	// NOTE: How to check actually sent units? see note above why it matters.
 	for (CCircuitUnit* unit : clean) {
+		givingUnit = true;
 		UnitDestroyed(unit, nullptr);
+		givingUnit = false;
 		UnregisterTeamUnit(unit);
 	}
 	allyTeam->ForceUpdateFriendlyUnits();
@@ -1230,7 +1232,9 @@ int CCircuitAI::UnitFinished(CCircuitUnit* unit)
 	{
 		economy->SendUnits({unit->GetUnit()}, allyTeam->GetLeaderId());
 		if (unit->GetTask() != nullptr) {  // NOTE: Won't send nanoframes but UnregisterTeamUnit may be already called.
+			givingUnit = true;
 			UnitDestroyed(unit, nullptr);
+			givingUnit = false;
 		}
 		// BAR on SendUnits invokes EVENT_UNIT_CAPTURED, no need for:
 		UnregisterTeamUnit(unit);
@@ -1740,7 +1744,10 @@ void CCircuitAI::GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId)
 	for (CCircuitUnit* unit : units) {
 		if (!IsOwnedUnit(unit)) continue;
 		Unit* migrant = unit->GetUnit();
+		const bool wasGiving = givingUnit;  // hooks can donate recursively
+		givingUnit = true;
 		UnitDestroyed(unit, nullptr);
+		givingUnit = wasGiving;
 		// Hooks can recursively donate another offered unit. Registration alone
 		// is checked here: this unit is intentionally marked destroying already.
 		if (ownedUnits.find(unit) == ownedUnits.end()) continue;
@@ -1764,7 +1771,10 @@ bool CCircuitAI::GiveUnitIfAccepted(CCircuitUnit* unit, int newTeamId)
 	// capture event arrives later, after unregistration, as for GiveUnits.
 	if (unit == nullptr || unit->IsDead() || newTeamId == teamId) return false;
 	if (economy->SendUnits({unit->GetUnit()}, newTeamId) <= 0) return false;
+	const bool wasGiving = givingUnit;
+	givingUnit = true;
 	UnitDestroyed(unit, nullptr);
+	givingUnit = wasGiving;
 	UnregisterTeamUnit(unit);
 	return true;
 }

@@ -17,6 +17,11 @@
 		"timeout": 120,
 		"commander_window": 3,
 		"hold_above": 0.5,
+		// Carrot 12-02 (AI 13, ~15 Beamers): no brace defence while this many of our
+		// brace-list guns (below, built, being built or just ordered) stand within
+		// area_radius of the site; the builder only steps back. 0: no cap.
+		"area_cap": 2,
+		"area_radius": 700,
 		// Scorpion and its equivalents (Pit Bull, Chimera)
 		"t2": ["corvipe", "armpb", "legapopupdef"],
 		// Beamer and its equivalents (Twin Guard, Hive: the porcupine column 3),

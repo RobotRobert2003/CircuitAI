@@ -110,19 +110,19 @@ bool CBBraceTask::Execute(CCircuitUnit* unit)
 		FindFacing(position);
 		SetBuildPos(terrainMgr->FindBuildSite(buildDef, position, SITE_SEARCH, facing, predicate));
 		if (!geom::is_valid(buildPos)) {
-			circuit->LOG("[Brace] unit=%i no_site def=%s at=%.0f,%.0f", unit->GetId(),
+			circuit->LOG("[Brace] team=%i unit=%i no_site def=%s at=%.0f,%.0f", circuit->GetTeamId(), unit->GetId(),
 					buildDef->GetDef()->GetName(), position.x, position.z);
 			buildOrders = MAX_BUILD_ORDERS;  // retreat only
 			return false;
 		}
 	}
 	++buildOrders;
-	circuit->LOG("[Brace] unit=%i build_order=%i def=%s site=%.0f,%.0f", unit->GetId(), buildOrders,
+	circuit->LOG("[Brace] team=%i unit=%i build_order=%i def=%s site=%.0f,%.0f", circuit->GetTeamId(), unit->GetId(), buildOrders,
 			buildDef->GetDef()->GetName(), buildPos.x, buildPos.z);
 	TRY_UNIT(circuit, unit,
 		// Queued behind the MOVE: the builder steps back first, then builds.
 		if (!BuildAtSite(unit, UNIT_COMMAND_OPTION_SHIFT_KEY, INT_MAX)) {
-			circuit->LOG("[Brace] unit=%i site_refused def=%s", unit->GetId(), buildDef->GetDef()->GetName());
+			circuit->LOG("[Brace] team=%i unit=%i site_refused def=%s", circuit->GetTeamId(), unit->GetId(), buildDef->GetDef()->GetName());
 			buildOrders = MAX_BUILD_ORDERS;
 			return false;
 		}
@@ -169,7 +169,7 @@ void CBBraceTask::OnUnitIdle(CCircuitUnit* unit)
 	if (!restarted && (circuit->GetLastFrame() - startFrame <= STALE_IDLE_FRAMES)) {
 		// The previous order's idle: give the MOVE and the BUILD again, uncounted.
 		restarted = true;
-		circuit->LOG("[Brace] unit=%i stale_idle reissue", unit->GetId());
+		circuit->LOG("[Brace] team=%i unit=%i stale_idle reissue", circuit->GetTeamId(), unit->GetId());
 		TRY_UNIT(circuit, unit,
 			unit->CmdMoveTo(retreatPos, UNIT_CMD_OPTION, INT_MAX);
 			if ((buildDef != nullptr) && (target == nullptr) && geom::is_valid(buildPos)) {
@@ -180,7 +180,7 @@ void CBBraceTask::OnUnitIdle(CCircuitUnit* unit)
 	}
 	{
 		const AIFloat3& pos = unit->GetPos(manager->GetCircuit()->GetLastFrame());
-		manager->GetCircuit()->LOG("[Brace] unit=%i idle orders=%i frame=%i at=%.0f,%.0f", unit->GetId(), buildOrders,
+		manager->GetCircuit()->LOG("[Brace] team=%i unit=%i idle orders=%i frame=%i at=%.0f,%.0f", manager->GetCircuit()->GetTeamId(), unit->GetId(), buildOrders,
 				(target != nullptr) ? target->GetId() : -1, pos.x, pos.z);
 	}
 	// The MOVE ended and the BUILD was dropped (blocked site, no resources to
