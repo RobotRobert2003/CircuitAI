@@ -331,6 +331,9 @@ namespace Front {
             int EcoPadAfusInFlight = 2;            // pad reactor orders open at once; more native ones join them
             // Owner 2026-12-02 ("all FRONTs end up with 4 afus built"): free T2 constructors order the pad's reactors
             bool EcoPadDrive = true;
+            // Owner 2026-12-03: until a fusion stands, the pad's fusion order is asked ahead of the lab porc, agitator,
+            // tactical and long-range AA rungs (front_eco_pad.as FirstFusion)
+            bool EcoPadFusionFirst = true;
             int EcoPadDriveFusionMinute = 12;      // a fusion on the pad while fewer than 2 fusions are built or started
             int EcoPadDriveAfusMinute = 22;        // AFUS from here even with fewer than 2 fusions standing
             int EcoPadDriveAfus = 4;

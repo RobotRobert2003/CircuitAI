@@ -782,6 +782,10 @@ namespace RoleFront {
         // Owner (2026-10-25): a T2 lab's turrets from the moment it is framed (front_factory_nanos.as)
         IUnitTask@ labNano=FrontFactoryNanos::Work(builder);
         if (labNano !is null) return labNano;
+        // Owner (2026-12-03): until a fusion stands, the pad's fusion order comes before the porc, agitator,
+        // tactical and long-range AA rungs below (front_eco_pad.as FirstFusion)
+        IUnitTask@ padFusion=FrontEcoPad::FirstFusion(builder);
+        if (padFusion !is null) return padFusion;
         // Owner (2026-10-30): T2 lab corridors to the enemy base; forward labs' own porc (front_lab_porc.as)
         IUnitTask@ labPorc=FrontLabPorc::Work(builder);
         if (labPorc !is null) return labPorc;

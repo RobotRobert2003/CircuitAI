@@ -621,14 +621,30 @@ namespace FrontEcoPad {
             && (aiEconomyMgr.metal.current >= d.costM * Global::RoleSettings::Front::EcoPadDriveBankShare
                 || Economy::GetMinMetalIncomeLast10s() >= Global::RoleSettings::Front::EcoPadDriveMetalIncome);
     }
-    IUnitTask@ Drive(CCircuitUnit@ u)
+    // Owner 2026-12-03 (All That Glitters 11-30: AI 11's T2 constructors spent 19:18-30:50 on lab porc, edge porc,
+    // forward radar and the commander group, first fusion 33:54): while no fusion stands, the pad's fusion order is
+    // asked ahead of the lab porc, agitator, tactical and long-range AA rungs (front.as Front_BuilderAiMakeTask).
+    // Fusions only: AFUS keep their place after those rungs. Same gates as Drive (pad planned, free T2 constructor,
+    // EcoPadDriveFusionMinute, Afford, one open pad reactor order at a time); cost one FinishedFusions() count.
+    IUnitTask@ FirstFusion(CCircuitUnit@ u)
+    {
+        if (!Global::RoleSettings::Front::EcoPadFusionFirst || FinishedFusions() > 0) return null;
+        return Drive(u, true);
+    }
+    IUnitTask@ Drive(CCircuitUnit@ u, bool fusionOnly = false)
     {
         if (!Global::RoleSettings::Front::EcoPadDrive || !Active() || u is null || u.circuitDef is null
             || !Team::IsT2Constructor(u.circuitDef) || !FrontFactoryNanos::Free(u)) return null;
         Prune(afusTasks, afusSlots);
         if (afusTasks.length() > 0) {
-            for (uint i = 0; i < afusTasks.length(); ++i)
-                if (afusTasks[i].GetUnits().length() == 0) return afusTasks[i];   // nobody on it: take it
+            for (uint i = 0; i < afusTasks.length(); ++i) {
+                if (afusTasks[i].GetUnits().length() != 0) continue;
+                if (fusionOnly) {
+                    IBuilderTask@ b = cast<IBuilderTask>(afusTasks[i]);
+                    if (b is null || !(b.buildDef is FusionDef())) continue;
+                }
+                return afusTasks[i];   // nobody on it: take it
+            }
             return null;
         }
         const int minute = ai.frame / (60 * SECOND);
@@ -638,9 +654,10 @@ namespace FrontEcoPad {
         IUnitTask@ t = null;
         string what = "";
         if (reactorsStarted < 2 && minute >= Global::RoleSettings::Front::EcoPadDriveFusionMinute && !ReclaimFusions() && Afford(fusion)) {
-            @t = Reactor(u, fusion, "pad drive: fusion " + (reactorsStarted + 1) + "/2");
+            @t = Reactor(u, fusion, "pad drive: fusion " + (reactorsStarted + 1) + "/2" + (fusionOnly ? " (ahead of porc jobs)" : ""));
             what = "fusion";
         }
+        if (fusionOnly) return t;
         const bool afusOpen = FinishedFusions() >= 2 || minute >= Global::RoleSettings::Front::EcoPadDriveAfusMinute;
         if (t is null && afusOpen && FrontEcoLadder::AdvFusionsTotal() < Global::RoleSettings::Front::EcoPadDriveAfus && Afford(afus)) {
             @t = Reactor(u, afus, "pad drive: AFUS " + (FrontEcoLadder::AdvFusionsTotal() + 1) + "/" + Global::RoleSettings::Front::EcoPadDriveAfus);
