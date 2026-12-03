@@ -37,6 +37,9 @@ const Lever LEVERS[] = {
     {"screen_range_fraction", &BattleSquadTemplate::screenRangeFraction, 0.3f, 1.f},
     {"min_screen_distance", &BattleSquadTemplate::minScreenDistance, 0.f, 1000.f},
     {"porc_hold_margin", &BattleSquadTemplate::porcHoldMargin, -1.f, 500.f},
+    {"collapse_rate", &BattleSquadTemplate::collapseRate, 0.f, 1.f},
+    {"collapse_seconds", &BattleSquadTemplate::collapseSeconds, 0.f, 120.f},
+    {"collapse_ahead", &BattleSquadTemplate::collapseAhead, 0.f, 400.f},
     {"threat_radius", &BattleSquadTemplate::threatRadius, 200.f, 5000.f},
     {"engage_radius", &BattleSquadTemplate::engageRadius, 200.f, 6000.f},
     {"static_weight", &BattleSquadTemplate::staticWeight, 0.f, 10.f},
@@ -349,6 +352,7 @@ void CBattleSquads::UnitDestroyed(CCircuitUnit* unit, int frame)
     trade::Loss(q.trades, unit->GetCircuitDef()->GetCostM(), frame, int(t.momentumHalfLife * FRAMES_PER_SEC));
     const auto gone = std::find_if(q.members.begin(), q.members.end(), [&](const Member& m) { return m.id == unit->GetId(); });
     if (gone == q.members.end()) return;
+    if (gone->rank != Rank::ARTILLERY) q.frontDeaths += unit->GetCircuitDef()->GetHealth();  // the collapse rate counts deaths
     // The field life per rank is the A/B measure: does the screen soak for the guns?
     if (t.log > 0.f) ai->LOG("SQUAD: lost squad=%i unit=%s %i rank=%s life=%i launched=%i left=%u frame=%i", q.id,
         unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), squad_formation::Name(gone->rank),
@@ -499,7 +503,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
     const BattleSquadTemplate& t = templates[s.tmpl];
     // Prune members that are gone or no longer ours; claim strays back.
     AIFloat3 centre; int counted = 0, armed = 0;
-    float own = 0.f;
+    float own = 0.f, frontHp = 0.f, frontMax = 0.f;
     bool hasUtility = false, hasArtillery = false;
     for (auto it = s.members.begin(); it != s.members.end();) {
         CCircuitUnit* unit = ai->GetTeamUnit(it->id);
@@ -510,6 +514,10 @@ void CBattleSquads::Decide(Squad& s, int frame)
         }
         if (frame - it->fireFrame >= 15 * FRAMES_PER_SEC) { unit->TrySetFireState(CCircuitDef::FireType::OPEN); it->fireFrame = frame; }
         centre += unit->GetPos(frame); ++counted;
+        if (it->rank != Rank::ARTILLERY) {
+            const float maxHp = unit->GetCircuitDef()->GetHealth();
+            frontMax += maxHp; frontHp += maxHp * std::clamp(unit->GetHealthPercent(), 0.f, 1.f);
+        }
         if (it->rank == Rank::UTILITY) hasUtility = true;
         else {
             ++armed;
@@ -525,6 +533,19 @@ void CBattleSquads::Decide(Squad& s, int frame)
     }
     centre *= 1.f / float(counted);
     s.rows = squad_formation::Stack(hasUtility, hasArtillery, t.utilityAhead, t.screenAhead);
+    // Owner 2026-12-03: heavy attack on the front -> it collapses onto the guns (Place). O(1).
+    if (s.frontFrame >= 0 && frame > s.frontFrame && frontMax > 0.f) {
+        const float seconds = float(frame - s.frontFrame) / FRAMES_PER_SEC;
+        const float lost = std::max(0.f, s.frontHp - frontHp) + s.frontDeaths;
+        s.lossRate = .6f * s.lossRate + .4f * (lost / frontMax / seconds);
+        if (s.launched && hasArtillery && t.collapseRate > 0.f && s.lossRate >= t.collapseRate) {
+            if (frame >= s.collapseUntil && t.log > 0.f)
+                ai->LOG("SQUAD: collapse squad=%i label=%s loss=%.3f/s front=%.0f/%.0f frame=%i",
+                    s.id, s.label.c_str(), s.lossRate, frontHp, frontMax, frame);
+            s.collapseUntil = frame + int(t.collapseSeconds * FRAMES_PER_SEC);
+        }
+    }
+    s.frontHp = frontHp; s.frontDeaths = 0.f; s.frontFrame = frame;
 
     // Held at the rally until script launches it (the gather deadline).
     if (!s.launched) {
@@ -724,6 +745,12 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         }
         CTerrainManager::CorrectPosition(s.anchor);
     }
+    // Owner 2026-12-03: under heavy attack the screen and utility fall back onto the artillery row.
+    const bool collapsed = s.launched && frame < s.collapseUntil;
+    if (collapsed) {
+        s.rows.screen = std::min(s.rows.screen, t.collapseAhead);
+        s.rows.utility = std::min(s.rows.utility, t.collapseAhead * .5f);
+    }
     if (!Valid(s.anchor)) s.anchor = s.rally;
 
     const int perRow = squad_formation::PerRow(t.rowWidth, t.spacing);
@@ -747,7 +774,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
     for (int r = 0; r < int(Rank::COUNT); ++r) {
         const Rank rank = Rank(r);
         const Stance stance = rank == Rank::SCREEN ? screenStance : rearStance;
-        const bool moves = !(stance == Stance::HOLD || stance == Stance::COVER) || s.order == Order::HOLD || !s.launched;
+        const bool moves = collapsed || !(stance == Stance::HOLD || stance == Stance::COVER) || s.order == Order::HOLD || !s.launched;
         // Members of this rank, across the axis (left to right), ties by id.
         struct Item { Member* m; float lateral; CCircuitUnit* unit; };
         std::vector<Item> items;
@@ -763,7 +790,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             return a.lateral != b.lateral ? a.lateral < b.lateral : a.m->id < b.m->id;
         });
         float ahead = rank == Rank::SCREEN ? s.rows.screen : (rank == Rank::UTILITY ? s.rows.utility : s.rows.artillery);
-        if (screenCount > 0 && rank != Rank::SCREEN)
+        if (screenCount > 0 && rank != Rank::SCREEN && !collapsed)   // a collapse: the guns hold, the front comes to them
             ahead = squad_formation::Trail(ahead, screenAlong, rank == Rank::UTILITY ? t.utilityTrail : t.artilleryTrail);
         const ranged::Point rowCentre{s.anchor.x + fwd.x * ahead, s.anchor.z + fwd.z * ahead};
         for (int i = 0; i < int(items.size()); ++i) {

@@ -60,6 +60,11 @@ struct BattleSquadTemplate {
     // Owner 2026-12-03: the screen holds this far outside an armed structure's reach while the
     // artillery outranges it (-1: off, the screen walks to its row).
     float porcHoldMargin = 64.f;
+    // Owner 2026-12-03 ("pull back to the artillery when under heavy attack"): when the screen and
+    // utility lose collapse_rate of their total HP per second (smoothed, deaths included), they
+    // fall back onto the artillery row for collapse_seconds: the screen collapse_ahead in front of
+    // the guns, the utility half that; the guns hold. Squads without artillery do not collapse.
+    float collapseRate = 0.02f, collapseSeconds = 12.f, collapseAhead = 64.f;
     // Engagement
     float threatRadius = 1600.f, engageRadius = 2200.f, staticWeight = 1.5f;
     float advantageEnter = 1.2f, advantageExit = 0.7f;
@@ -161,6 +166,9 @@ private:
         float momentum = 0.f, own = 0.f, hostile = 0.f;
         int created = 0;
         int withdrawStreak = 0;  // consecutive withdraw wishes (Settle)
+        // Owner 2026-12-03: the front's (screen + utility) HP at the last decision, HP of front members
+        // lost since, the smoothed loss rate (share of front HP per second) and the collapse end frame.
+        float frontHp = -1.f, frontDeaths = 0.f, lossRate = 0.f; int frontFrame = -1, collapseUntil = -1;
     };
 
     int TemplateIndex(const std::string& name) const;
