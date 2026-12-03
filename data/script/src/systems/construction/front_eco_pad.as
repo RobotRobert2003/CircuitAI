@@ -814,6 +814,47 @@ namespace FrontEcoPad {
         }
     }
 
+    // ---- replanning a pad taken over early ------------------------------------------------------------
+    // Headless 12-02 round 2: allied AIR / TECH layouts (higher placement tiers, allied_layout priority) were laid
+    // over freshly reserved FRONT pads at 1-4 min and killed their turret slots ("[Layout][Pad] dead slot ... ally=1").
+    // While nothing on the first pad is ordered or built, a pad that has lost turret slots or is below
+    // EcoPadMinAfusBays AFUS bays is released and planned again at the next origin (at most EcoPadReplans times).
+    int replans = 0;
+    int replanCheck = 0;
+    bool Replan()
+    {
+        if (pads.length() != 1 || replans >= Global::RoleSettings::Front::EcoPadReplans || ai.frame < replanCheck) return false;
+        replanCheck = ai.frame + 5 * SECOND;
+        Pad@ p = pads[0];
+        CCircuitDef@ nano = NanoDef();
+        CCircuitDef@ afus = AfusDef();
+        CCircuitDef@ fusion = FusionDef();
+        CCircuitDef@ conv = ConvDef();
+        if (afusTasks.length() > 0 || convTasks.length() > 0 || nanoTasks.length() > 0) return false;
+        const int turrets = Count(p, p.support, nano, -1), turretsFree = Count(p, p.support, nano, 0);
+        const int afusBays = Count(p, p.reactor, afus, -1) + Count(p, p.reactor, fusion, -1);
+        // anything ordered or built on the pad keeps it
+        if (turretsFree < turrets || Count(p, p.reactor, fusion, -1) > 0 || Count(p, p.reactor, afus, 0) < Count(p, p.reactor, afus, -1)
+            || Count(p, p.converter, conv, 0) < Count(p, p.converter, conv, -1)) return false;
+        if (turrets >= 16 && afusBays >= Global::RoleSettings::Front::EcoPadMinAfusBays) return false;
+        replans++;
+        GenericHelpers::LogUtil("[FRONT][Pad] pad 0 at " + int(p.centre.x) + "," + int(p.centre.z) + " lost its ground (turrets " + turrets
+            + "/16, AFUS bays " + afusBays + ") at " + FrontEcoLadder::Clock(ai.frame) + ": released, planning again (" + replans + " of "
+            + Global::RoleSettings::Front::EcoPadReplans + ")", 1);
+        bool wasOn;
+        if (LayoutOpen(wasOn)) {
+            aiTerrainMgr.ReleaseZone(p.zone);
+            if (!wasOn) aiTerrainMgr.SetLayoutEnabled(false);
+        }
+        aiTerrainMgr.SetLayoutInt(p.key + ".zone", 0);
+        aiTerrainMgr.SetLayoutInt(PAD + ".count", 0);
+        pads.resize(0);
+        retryAfter = 0;
+        if (givenUp) { givenUp = false; aiTerrainMgr.SetLayoutInt(PAD + ".given_up", 0); }
+        if (tries >= Global::RoleSettings::Front::EcoPadPlanTries) tries = Global::RoleSettings::Front::EcoPadPlanTries - 5;
+        return true;
+    }
+
     // ---- tick (Front_MainUpdate, every second) --------------------------------------------------------
     int statusLog = -100000;
     int restoreAfter = 0;
@@ -828,6 +869,7 @@ namespace FrontEcoPad {
             Plan();
             return;
         }
+        if (Replan()) return;
         SwapNatives();
         PlanExtra();
         // the T1 eco comes down once the first fusion stands (front_reclaim.as): its ground near the turrets is

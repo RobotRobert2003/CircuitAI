@@ -324,6 +324,7 @@ namespace Front {
             float EcoPadNeighbourClearance = 256.0f;   // never within this of an ally's start
             float EcoPadAllyRadius = 768.0f;           // allied starts: the pad grows away from them
             int EcoPadPlanTries = 12;              // planning calls (10 s apart, cycling 5 origins) before giving up
+            int EcoPadReplans = 3;                 // a pad overrun by allied AIR / TECH layouts before use is planned again (headless 12-02)
             int EcoPadFirstNanos = 4;              // turrets once the pad has reactor or converter work
             int EcoPadNanosPerAfus = 4;            // and this many more per AFUS standing on the pad (16 at most)
             int EcoPadNanosInFlight = 2;
