@@ -1243,6 +1243,7 @@ bool CAirWaveTask::TryChainStrike(CEnemyInfo* current, const char* reason)
         }
     }
     if (best == nullptr) return false;
+    chainStarted = true;
     if (best == current) {
         // The victim still ranks first: the attack order stands, the next pass counts afresh.
         releasedAt.clear(); attackBomberReleases = 0; attackFirstRelease = -1; attackLastRelease = -1;
@@ -1405,6 +1406,10 @@ bool CAirWaveTask::TryImmediateStrike()
             || attackBomberReleases > 0)) return false;
     }
     if (immediateStrikePriority <= 0.f) return TryWindGridStrike(current);
+    // Owner 2026-12-02: once a T1 wave is chaining, its priority list decides; only the wind grid
+    // stays an override (Hera 12-02: the converter handoff and the chain swapped targets each pass).
+    // T2 chains keep the handoff, which there is the AFUS override.
+    if (ChainEnabled() && !chainFromStrikeDefs && chainStarted) return TryWindGridStrike(current);
     bool finishedOnly = false;
     float finishedFloor = 0.f;
     if (operationPhase == 2 && current != nullptr && current->IsInLOS() && !current->IsHidden()) {

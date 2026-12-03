@@ -302,6 +302,7 @@ private:
     std::unordered_map<int, int> chainPasses;            // enemy id -> passes flown at it
     std::unordered_map<int, float> chainPitch;           // def id -> footprint elmos (cached engine read)
     int chainStrikes = 0;
+    bool chainStarted = false;     // a chain pick has been made: T1 handoffs give way to the list
     int chainFrame = -1;
     int chainCountedRelease = -2;  // attackFirstRelease of the pass already counted
     std::vector<SWindGrid> windGrids;          // rebuilt at most twice a second
