@@ -4356,6 +4356,12 @@ AIFloat3 CTerrainManager::FindDropSpot(CCircuitUnit* cargo, const AIFloat3& arou
 			if (!cargo->GetCircuitDef()->IsAbleToSwim() && !cargo->GetCircuitDef()->IsAmphibious() && (p.y < 0.f)) {
 				continue;  // a land unit is not set down in water
 			}
+			// 12-02 (Nuclear Winter test: every area unload near the drop was refused
+			// at once): the engine's own test for where this unit can stand - slope
+			// for its move type, cliffs, buildings - the one a transport unload uses
+			if (!map->IsPossibleToBuildAt(cargo->GetCircuitDef()->GetDef(), p, UNIT_NO_FACING)) {
+				continue;
+			}
 			return p;
 		}
 	}

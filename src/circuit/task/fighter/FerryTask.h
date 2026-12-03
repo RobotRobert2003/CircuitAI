@@ -105,6 +105,7 @@ private:
     float maxSurfaceThreat = -1.f;
     float maxAirThreat = -1.f;
 	springai::AIFloat3 dropPos;
+	springai::AIFloat3 firstDrop{-1.f, -1.f, -1.f};  // 12-02: the run's original drop; retries search out from it
 	springai::AIFloat3 holdPos;
 	int stateFrame;    // frame the current state was entered
 	int loadRetries;
