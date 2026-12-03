@@ -387,7 +387,7 @@ namespace Front {
             int VehicleT2TankMassIntervalSeconds = 180;
             int VehicleT2TankMassMin = 5;
             int VehicleT2TankMassMax = 8;
-            int VehicleT2TankMassGatherSeconds = 600;
+            int VehicleT2TankMassGatherSeconds = 240;   // owner 2026-12-03: was 600 (T2 units sat at rallies)
             // Owner (2026-11-12): and VehicleT2TankMassBigChance for VehicleT2TankMassBigMin..Max. Off here.
             float VehicleT2TankMassBigChance = 0.0f;
             int VehicleT2TankMassBigMin = 9;
@@ -441,7 +441,7 @@ namespace Front {
             int T2BotSquadIntervalSeconds = 180;
             float T2BotSquadArtyShare = 0.5f;
             float T2BotSquadLightShare = 0.5f;    // Armada artillery rolls that make the light squad (owner, 2026-11-01)
-            int T2BotSquadGatherSeconds = 600;
+            int T2BotSquadGatherSeconds = 300;   // owner 2026-12-03: was 600
             // Owner (2026-11-12): T2BotSquadSuperShare of Armada and Legion heavy rolls make the superheavy squad instead:
             // Armada T2BotSquadSuperFatboyMin..Max Fatboys, Legion T2BotSquadSuperIncinerators Incinerators (with the same
             // support). Cortex keeps its heavy squad. Off here, on in experimental_balanced.

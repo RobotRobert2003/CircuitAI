@@ -166,7 +166,8 @@ namespace FrontWaveEscort {
     // deadline); the tank batch's FrontOpener hold closes with it, and the record goes once the squad is gone.
     void NativeStep(uint index, Wave@ w) {
         if (!w.launched) {
-            const bool full = int(w.tanks.length()) >= w.expected && w.escortDefs.length() == 0;
+            // owner 2026-12-03: the tanks leave once they are out; late escorts still join the launched squad
+            const bool full = int(w.tanks.length()) >= w.expected;
             if (!full && ai.frame < w.deadline) return;
             if (aiMilitaryMgr.BattleSquadSize(w.native) <= 0) { Release(index, "had no unit by its deadline"); return; }
             w.launched = true;

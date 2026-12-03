@@ -57,6 +57,9 @@ struct BattleSquadTemplate {
     // Layout (elmos)
     float utilityAhead = 120.f, screenAhead = 140.f, spacing = 80.f, rowWidth = 480.f, rowDepth = 72.f;
     float rangeFraction = 0.95f, screenRangeFraction = 0.9f, minScreenDistance = 96.f;
+    // Owner 2026-12-03: the screen holds this far outside an armed structure's reach while the
+    // artillery outranges it (-1: off, the screen walks to its row).
+    float porcHoldMargin = 64.f;
     // Engagement
     float threatRadius = 1600.f, engageRadius = 2200.f, staticWeight = 1.5f;
     float advantageEnter = 1.2f, advantageExit = 0.7f;
@@ -164,7 +167,7 @@ private:
     Rank RankOf(const BattleSquadTemplate& t, const CCircuitDef* def) const;
     CRouteTask* EnsureRoute(Squad& s);
     void Decide(Squad& s, int frame);
-    void Place(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3* target, int frame);
+    void Place(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3* target, float targetReach, int frame);
     float GhostDepth(const springai::AIFloat3& p, float margin, float maxRange) const;
     float StandoffFor(CCircuitUnit* unit, const springai::AIFloat3& target, ranged::Point dir, float fraction);
     bool TryMerge(Squad& s, int frame);

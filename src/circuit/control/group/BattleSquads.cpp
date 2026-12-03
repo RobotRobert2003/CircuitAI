@@ -36,6 +36,7 @@ const Lever LEVERS[] = {
     {"range_fraction", &BattleSquadTemplate::rangeFraction, 0.3f, 1.f},
     {"screen_range_fraction", &BattleSquadTemplate::screenRangeFraction, 0.3f, 1.f},
     {"min_screen_distance", &BattleSquadTemplate::minScreenDistance, 0.f, 1000.f},
+    {"porc_hold_margin", &BattleSquadTemplate::porcHoldMargin, -1.f, 500.f},
     {"threat_radius", &BattleSquadTemplate::threatRadius, 200.f, 5000.f},
     {"engage_radius", &BattleSquadTemplate::engageRadius, 200.f, 6000.f},
     {"static_weight", &BattleSquadTemplate::staticWeight, 0.f, 10.f},
@@ -519,7 +520,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
     if (!s.launched) {
         s.order = Order::HOLD;
         s.anchor = s.rally;
-        Place(s, t, nullptr, frame);
+        Place(s, t, nullptr, 0.f, frame);
         return;
     }
     if (TryMerge(s, frame)) return;
@@ -585,6 +586,9 @@ void CBattleSquads::Decide(Squad& s, int frame)
         }
     }
     const AIFloat3* target = (s.order == Order::ATTACK && targetIndex >= 0) ? &contacts[targetIndex].pos : nullptr;
+    // Owner 2026-12-03: an armed structure's reach, so the screen holds outside it while the guns outrange it.
+    const float targetReach = (target != nullptr && !contacts[targetIndex].mobile && contacts[targetIndex].armed)
+        ? contacts[targetIndex].groundRange : 0.f;
 
     // The anchor: the artillery row (or the row of the rank behind the screen).
     const ranged::Point c2 = P(centre);
@@ -628,7 +632,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
         // (headless 11-29: the anchor reached the far start 4,800 elmos ahead of its Myrmidons in 20 s).
         if (step > 0.f && waitOver) s.waitSince = frame;
     }
-    Place(s, t, target, frame);
+    Place(s, t, target, targetReach, frame);
 
     if (t.log > 0.f && frame >= s.nextLog) {
         s.nextLog = frame + 20 * FRAMES_PER_SEC;
@@ -653,7 +657,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
 // nobody crosses the squad), the artillery each at its own reach when it
 // attacks. A rank whose stance holds keeps its last slot (a withdrawal moves
 // the rear first, the screen covers). O(M log M + M x W).
-void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3* target, int frame)
+void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3* target, float targetReach, int frame)
 {
     CRouteTask* route = EnsureRoute(s);
     const ranged::Point fwd = s.forward;
@@ -692,9 +696,15 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         // The rows in front of the guns, never closer than min_screen_distance.
         if (nearest >= 0.f) {
             const float utility = std::max(t.minScreenDistance, artilleryNearest - s.rows.utility);
-            const float front = std::max(t.minScreenDistance * .5f, artilleryNearest - s.rows.screen);
+            float front = std::max(t.minScreenDistance * .5f, artilleryNearest - s.rows.screen);
+            // Owner 2026-12-03 (A/B: screens lived 320 s against 395 s for the old squads' heavies):
+            // against a tower the guns outrange, the screen holds just outside the tower's reach
+            // instead of walking into it; the utility never stands in front of the screen.
+            const float hold = targetReach + t.porcHoldMargin;
+            if (targetReach > 0.f && t.porcHoldMargin >= 0.f && artilleryNearest > hold) front = std::max(front, std::min(hold, artilleryNearest));
+            const float utilityAt = std::max(utility, front);
             s.anchor = AIFloat3(target->x + dir.x * artilleryNearest, 0.f, target->z + dir.z * artilleryNearest);
-            s.rows.utility = artilleryNearest - utility;
+            s.rows.utility = artilleryNearest - utilityAt;
             s.rows.screen = artilleryNearest - front;
         } else {
             // No artillery: the screen fights at its own reach, the utility behind it.
