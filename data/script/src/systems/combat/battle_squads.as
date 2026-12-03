@@ -305,6 +305,8 @@ namespace BattleSquads {
             + " + friends " + int(friends) + " vs enemy " + int(enemy) + " (ratio " + here + "); there friends " + int(bestFriends)
             + " vs enemy " + int(bestEnemy) + " (ratio " + bestRatio + ")", 1);
         laneTeams[i] = best; switchedAt[i] = ai.frame;
+    }
+
     // ==================== Lane chaining (owner 2026-12-03) ====================
 
     // A chain lane's point at progress t (0 our side .. 1 its enemy-side end).
