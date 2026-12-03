@@ -843,6 +843,9 @@ namespace AirBuild {
     }
     bool RequiresMexes(CCircuitDef@ d)
     {
+        // Owner 2026-12-02 (Glitters v4): the pad's reactors do not wait for every mex to be
+        // upgraded; this cancel rule killed the early first fusion 34 times in 3 minutes.
+        if (Global::RoleSettings::Air::EcoPadFirstFusionEarly && AirEcoLayout::PadActive()) return false;
         return !MetalEconomy::Active() && IsReactor(d) && !AirEconomy::BankRich();
     }
     // D-365: the first plant's own bay turrets. `framed` counts frames as well as

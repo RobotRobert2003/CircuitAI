@@ -643,7 +643,9 @@ namespace AirEcoLayout {
             const AIFloat3 c(start.x + float(x) * step, 0.0f, start.z + float(z) * step);
             if (!AirLayout::Inside(c, margin * 0.5f)) { ++off; continue; }
             if (!AirHome::EconomySite(c)) { ++foreign; continue; }
-            if (aiTerrainMgr.IsZoneAlly(c)) { ++ally; continue; }
+            // Played (Glitters/Hera v4): IsZoneAlly held 135 of 197 origins (the home sits in the
+            // allied zone partition); the native plan already refuses allied reservations.
+            if (aiTerrainMgr.IsAllyLayoutBlocked(nano, c, f)) { ++ally; continue; }
             float fl, bu, re;
             const float s = PadSiteScore(nano, c, f, fl, bu, re);
             top = AiMax(top, s);
