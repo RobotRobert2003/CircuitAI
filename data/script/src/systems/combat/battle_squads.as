@@ -73,14 +73,15 @@ namespace BattleSquads {
             CCircuitUnit@ m = ai.GetTeamUnit(aiMilitaryMgr.BattleSquadMember(squad));
             if (m is null) continue;
             const bool dive = aiMilitaryMgr.BattleSquadDive(squad) == 1;
-            if (!dive && Global::BattleSquads::Chain) Chain(uint(i), m.GetPos(ai.frame));
+            // owner 2026-12-03: every squad chains, a diving one too once it reaches its backline start
+            if (Global::BattleSquads::Chain) Chain(uint(i), m.GetPos(ai.frame), dive);
             const bool chained = chainKind[i] != CHAIN_NONE || chainRetry[i] >= 0;
             if (!dive && !chained && Global::BattleSquads::LaneSwitch && ai.frame >= nextCheck[i]) {
                 nextCheck[i] = ai.frame + AiMax(1, Global::BattleSquads::LaneCheckSeconds) * SECOND;
                 CheckLane(uint(i), m);
             }
             AIFloat3 goal;
-            if (dive) {
+            if (dive && !chained) {
                 // Owner 2026-11-25: a diving heavy squad heads through the front for the enemy's backline.
                 goal = Backline(m.GetPos(ai.frame), goals[i]);
             } else if (chainKind[i] != CHAIN_NONE) {
@@ -226,7 +227,14 @@ namespace BattleSquads {
     // The end of the lane the squad attacks while not chained, false when it follows no lane:
     // a switched lane, else the lane Military::AiGroundObjective walks (FRONT's front lane, else
     // the best bot lane), else the enemy start it heads for. O(1) (BestLane: O(lanes)).
-    bool CurrentEnd(uint i, AIFloat3 &out end) {
+    bool CurrentEnd(uint i, bool dive, AIFloat3 &out end) {
+        if (dive) {
+            // its backline start (Backline), from where the squad is now: on its first update goals[i] is
+            // still the rally, which would read as an arrival
+            CCircuitUnit@ lead = ai.GetTeamUnit(aiMilitaryMgr.BattleSquadMember(ids[i]));
+            end = Backline(lead is null ? goals[i] : lead.GetPos(ai.frame), goals[i]);
+            return end.x >= 0.0f;
+        }
         if (lanes[i] >= 0) { end = aiBattle.GetLanePoint(lanes[i], 1.0f); return end.x >= 0.0f; }
         if (Global::AISettings::Role == AiRole::FRONT && aiBattle.ArmyFrontLanesEnabled() && aiBattle.GetFrontLaneLength() > 0.0f) {
             end = aiBattle.GetFrontLanePoint(aiBattle.GetFrontLaneLength());
@@ -277,11 +285,11 @@ namespace BattleSquads {
 
     // Lane-chain state per squad, every update (30 frames). O(1) until it reaches an end; then
     // Next: O(owned units + (lanes + corridors) x (SAMPLES + reached + movers)).
-    void Chain(uint i, const AIFloat3 &in pos) {
+    void Chain(uint i, const AIFloat3 &in pos, bool dive) {
         const float arrive = Global::BattleSquads::ChainArriveRadius * Global::BattleSquads::ChainArriveRadius;
         if (chainKind[i] == CHAIN_NONE && chainRetry[i] < 0) {
             AIFloat3 end;
-            if (!CurrentEnd(i, end) || pos.SqDistance2D(end) > arrive) return;
+            if (!CurrentEnd(i, dive, end) || pos.SqDistance2D(end) > arrive) return;
             // an end in our own base is no lane end (g1 12-03: false arrival at the rally on launch)
             if (Global::Map::StartPos.SqDistance2D(end) < 4.0f * arrive) return;
             Reach(i, end, "its lane");
