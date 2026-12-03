@@ -4101,6 +4101,13 @@ bool CTerrainManager::PlanEconomyPad(const std::string& name, CCircuitDef* nano,
         if (id >= 0) ++held[s->family];
         else if (s->family == economy_pad::SUPPORT) { ReleaseZone(zone); return false; }
     }
+    // Headless 12-02 round 2: before any work starts a zone is only a ZONE claim, which allied layouts on higher
+    // tiers (AIR, TECH) may overlay; their overlap then killed the pad's turret slots and made every other bay
+    // unbuildable (CanActivateZone). The pad is committed at once, as a zone is when its first slot is claimed.
+    if (activeLayoutZones.insert(zone).second) {
+        layoutInts["native.activeZone." + std::to_string(zone)] = 1;
+        ShareZone(zone);
+    }
     SetLayoutInt(name + ".zone", zone);
     SetLayoutInt(name + ".support", groups[0]);
     SetLayoutInt(name + ".reactor", groups[1]);
