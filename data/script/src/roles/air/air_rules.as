@@ -2,6 +2,7 @@
 #include "../../systems/air/air_defence.as"
 #include "../../systems/construction/silo_antinukes.as"
 #include "../../systems/air/air_growth.as"
+#include "../../systems/air/air_pad_crew.as"
 
 // Ordered, total dispatcher. Each action rechecks mutable claims before enqueue.
 namespace AirRules {

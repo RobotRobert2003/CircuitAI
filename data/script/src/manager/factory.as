@@ -181,6 +181,9 @@ namespace Factory {
 		if (SeaFactories::Hold(u)) return aiFactoryMgr.Enqueue(TaskS::Wait(true, SECOND));
 		// owner, 2026-11-13: the first T2 factory builds the dedicated mex upgraders first (FRONT: above)
 		if (Global::AISettings::Role != AiRole::FRONT) {
+			// owner, 2026-12-03: AIR's eco pad constructor first (air_pad_crew.as)
+			IUnitTask@ padCrew = AirPadCrew::FactoryMakeTask(u);
+			if (padCrew !is null) return padCrew;
 			IUnitTask@ mexUp = EarlyMexUpgraders::FactoryMakeTask(u);
 			if (mexUp !is null) return mexUp;
 		}

@@ -2048,6 +2048,13 @@ namespace Builder {
 		if (Global::AISettings::Role == AiRole::FRONT) { IUnitTask@ an = SiloAntiNukes::FrontWork(u); if (an !is null) return an; }
 		// owner, 2026-11-13: the dedicated T2 mex upgraders work only on our T1 mexes (early_mex_upgraders.as)
 		EarlyMexUpgraders::Tick();
+		// owner, 2026-12-03: AIR's eco pad keeps one T2 constructor of its own (air_pad_crew.as)
+		{
+			bool keepPad = false;
+			IUnitTask@ pad = AirPadCrew::Work(u, keepPad);
+			if (pad !is null) return pad;
+			if (keepPad) return null;
+		}
 		{
 			bool keepUp = false;
 			IUnitTask@ up = EarlyMexUpgraders::Work(u, keepUp);
@@ -2982,6 +2989,7 @@ namespace Builder {
 		LolCannon::UnitRemoved(unit);
 		LrpcBlock::UnitRemoved(unit);
 		EarlyMexUpgraders::UnitRemoved(unit);
+		AirPadCrew::UnitRemoved(unit);
 		TechAirSquads::UnitRemoved(unit);
         FrontConstructors::OnRemoved(unit);
         FrontT2LabCrew::OnRemoved(unit);

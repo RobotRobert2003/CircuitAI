@@ -65,13 +65,13 @@ float EcoPadSpineNeighbourClearance = 256.0f; // the pad never touches an ally's
 float EcoPadSpineTechRadius = 1024.0f;  // TECH starts as expansion preferences (TECH does the same for AIR)
 int EcoPadSpineFirstSeconds = 8;     // after TECH's own spine (planned at setup)
 int EcoPadSpineGiveUpSeconds = 150;  // then the ordinary first block
-int EcoPadFusions = 2;               // ordinary fusions on the pad before the advanced fusions
+int EcoPadFusions = 4;               // ordinary fusions on the pad before the advanced fusions (12-03 A/B v8: 4 > 2)
 int EcoPadEarlyNanos = 8;            // pad turrets raised with the first reactors
 int EcoPadNanosPerAfus = 2;          // and this many more per completed advanced fusion
 int EcoPadNanosInFlight = 3;
 float EcoPadReclaimAtFusionProgress = 0.5f; // T1 energy reclaim starts while the first fusion is this far built
 int EcoPadReclaimConcurrent = 16;
-float EcoPadReclaimEnergyShare = 0.5f;   // T1 energy output retired up to this share of the reactors' energy    // reclaim jobs at once (every T1 constructor; the energy margin still holds)
+float EcoPadReclaimEnergyShare = 0.25f;   // T1 energy output retired up to this share of the reactors' energy    // reclaim jobs at once (every T1 constructor; the energy margin still holds)
 float EcoPadConverterEnergyShare = 0.8f; // advanced converters' draw up to this share of the reactors' energy
 float EcoPadReactorFundSeconds = 240.0f; // next pad reactor once bank + this many seconds of income covers it (Glitters v1: 120 s left 2.4 min gaps between AFUS)
 float EcoPadReactorIncomeShare = 0.85f;
@@ -102,7 +102,11 @@ bool EcoPadFirstFusionEarly = true;
 bool FirstFusionHoldsAdvSolar = true;
 bool EcoPadSaveUntilAfus = false;            // keep that share until the first advanced fusion stands
 float EcoPadFirstFusionProductionShare = 0.3f; // aircraft income share from the first T2 plant until the first pad fusion stands
-bool MexUpgradersHelpAllies = false;           // AIR's early T2 mex upgraders leave allied mexes to their owners
+bool MexUpgradersHelpAllies = false;
+// Owner 2026-12-03: one extra T2 air constructor reserved for the eco pad (fusions, AFUS,
+// emergency converters), built once the pad and an advanced air plant stand.
+bool EcoPadCrew = true;
+int EcoPadCrewRecruits = 3;  // factory orders for it per game (a lost one is replaced)           // AIR's early T2 mex upgraders leave allied mexes to their owners
 float EcoPadFirstFusionFundSeconds = 150.0f;
 float EcoPadFirstFusionIncomeShare = 0.7f;
 // Owner 2026-11-24: two ordinary fusions stand before the first advanced fusion
