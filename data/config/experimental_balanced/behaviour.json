@@ -1,6 +1,6 @@
     // Mono-space font required
 	{
-"nuclear": {"structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
+"nuclear": {"antinuke_factor": 0.65, "antinuke_factor_overnuke": 0.8, "structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
 // D-296: non-spam land scouts raid the enemy backline (systems/combat/scout_raid.as).
 // Read once per AI by ScoutRaid::Active(); absent or false keeps native scouting.
 "scout_raid": {"enabled": true},
@@ -53,11 +53,30 @@
 		// owner 2026-11-25: half the heavy squads dive through the front for the enemy backline, eco first
 		"dive_chance": 0.5
 	},
+	// Owner 2026-12-02: T1 vehicle artillery group (systems/production/t1_veh_arty_group.as). Once 5 of our
+	// Shellshocker/Wolverine/Barrage/Lance stand, the T1 vehicle plant adds 5 Blitz/Incisor/Helios as the screen and
+	// 1 Whistler/Lasher (AA, middle) or, for Legion, 1 Lance (AA and long range, with the artillery).
+	"t1_vehicle_artillery": {
+		"screen": ["armflash", "corgator", "leghades", "leghelios"],
+		"utility": ["armsam", "cormist"],
+		"artillery": ["armart", "corwolv", "legbar", "legrail"],
+		"utility_ahead": 90, "screen_ahead": 110, "spacing": 64, "row_width": 400, "row_depth": 64,
+		"utility_trail": 90, "artillery_trail": 140,
+		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 80,
+		"threat_radius": 1400, "engage_radius": 1900, "static_weight": 1.5,
+		"advantage_enter": 1.2, "advantage_exit": 0.7,
+		"pace_step": 300, "pace_tolerance": 200, "wait_seconds": 20, "repath": 64, "withdraw_step": 450,
+		"withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
+		"momentum_prior": 300, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0.4,
+		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
+		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
+	},
 	"t3_rush": {
-		"screen": ["armraz", "corshiva", "legeallterrainmech"],
+		// owner 2026-12-02: Legion Daedalus (16,500 hp, 1,000 range) in front, Myrmidon (9,200 hp, 1,100-1,380 range) at the back as the guns
+		"screen": ["armraz", "corshiva", "legerailtank"],
 		"utility": ["armmark", "armaser", "armaak", "armseer", "armjam", "armyork", "corvoyr", "corspec", "coraak", "corvrad", "coreter", "corsent",
 			"legaradk", "legajamk", "legadvaabot", "legavrad", "legavjam", "legvflak"],
-		"artillery": ["armvang", "corcat", "legerailtank"],
+		"artillery": ["armvang", "corcat", "legeallterrainmech"],
 		"utility_ahead": 140, "screen_ahead": 160, "spacing": 120, "row_width": 600, "row_depth": 120,
 		"utility_trail": 120, "artillery_trail": 220,   // owner 2026-11-29: utility and guns trail the frontliners where they stand
 		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
@@ -186,13 +205,19 @@
 		// D-493: static artillery fire control (control/unit/artillery/). Every gun aims,
 		// once per aim_period, at an enemy construction turret or resurrection bot in range,
 		// then a heavy unit (heavy role or heavy_cost metal) within heavy_share of its range,
+		// (enemy artillery and commanders before heavies, owner 2026-11-23)
 		// then the known enemy structure with the longest range until it is dead; else the
 		// engine targets. Pop-up guns are armoured only while closed: under fire they cannot
 		// answer they drop a structure aim and close for close_seconds.
 		"artillery_battery": {
 			"type": "artillery",
 			"aim_period": 1, "reissue_seconds": 15, "order_seconds": 60,
-			"heavy_cost": 600, "heavy_share": 0.5, "close_under_fire": 0, "log": 1,
+			"heavy_cost": 600, "heavy_share": 1.0, "close_under_fire": 0, "log": 1,
+			// Owner 2026-11-30 (All That Glitters, AI 10 Eviscerator shelled spam while Banishers at 800 and
+			// Sharpshooters at 900 were in range): heavies count across the whole range (was 0.5); with
+			// nothing above in reach, the priciest mobile of mid_cost metal before the engine's own pick;
+			// heavies within out_share of the range but out of reach are logged every out_log_seconds.
+			"mid_cost": 300, "out_log_seconds": 30, "out_share": 1.5,
 			// Owner 2026-11-19 (Ascendancy, AI 11 Agitator): never aim at a ghost image (structure out
 			// of LOS and radar); an aim with no shot fired for no_shot_seconds is released to the
 			// engine and that target skipped for skip_seconds. Visible targets are attacked as units.
@@ -449,6 +474,16 @@
 			"tertiary_t3": true,
 			"t3_max_speed": 3,
 			"sync_units": ["cortron", "legperdition"],
+			// Owner 2026-11-24: anti-porc Perditions burn the construction turrets in range that can reach a primary
+			// structure (heavy porc, shields: within the turret's build distance + nano_porc_margin) before the structure.
+			// Order for a Perdition (owner 2026-11-30): construction turrets, shields, commanders, other primary (Pulsar/Bulwark/Bastion...), tertiary, the rest.
+			// Not the Paralyzer or Catalyst. A turret pick never opens a synced volley.
+			"nano_first_units": ["legperdition"],
+			// Owner 2026-11-24: Perditions rank shields above Pulsar/Bulwark/Bastion (below the construction turrets, 11-25).
+			"shield_first_units": ["legperdition"],
+			// Owner 2026-11-30: Perditions rank slow commanders right after the shields, above Pulsar/Bulwark/Bastion.
+			"commander_first_units": ["legperdition"],
+			"nano_porc_margin": 64,
 			"sync_max_wait_seconds": 150,
 			"sync_recheck_seconds": 1,
 			// Owner 2026-11-03: same impact. A mixed volley is timed so every shot lands on the same frame: the one that
@@ -1902,9 +1937,10 @@
 				"retreat": 0
 			},
 			"armfboy": {
+				"fire_state": 2,   // owner 2026-12-01: Fatboys fire at will always (always_fire_at_will keeps the ranged controller open)
 				"role": ["assault", "heavy"],
 				"attribute": ["ranged"],
-				"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "stage_when_blocked": true, "avoid_categories": "GROUNDSCOUT", "evasion_limit": 1.5, "press_static": 1, "commander_priority": 8},
+				"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "stage_when_blocked": true, "avoid_categories": "GROUNDSCOUT", "evasion_limit": 1.5, "press_static": 1, "commander_priority": 8},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},

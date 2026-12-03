@@ -298,6 +298,23 @@ private:
     int sentFireFrame=-100000, sentMoveFrame=-100000, sentCloakFrame=-100000;
     bool RepeatState(int& sent, int& sentFrame, int value);
     int commMoveFrame=-100000; // owner 2026-10-24: last new commander MOVE
+    // Owner 2026-12-02: the 2-waypoint catch-all counts the orders this unit was
+    // sent since its last queue replace in the SAME frame: the engine queue is
+    // stale until the server echoes them (MoveQueueFull, NoteMoveOrder).
+    int moveReplaceFrame=-1, movesSinceReplace=0;
+    bool moveCapBypass=false;  // a cap-exempt owner (spam lane) is issuing
+public:
+    bool MoveQueueFull(short options) const;
+    void NoteMoveOrder(short options);
+    // RAII: while alive, the unit's queued moves skip the 2-waypoint catch-all.
+    struct MoveCapBypass {
+        CCircuitUnit* u; bool prev;
+        MoveCapBypass(CCircuitUnit* unit, bool on) : u(unit), prev(unit->moveCapBypass) { if (on) u->moveCapBypass = true; }
+        ~MoveCapBypass() { u->moveCapBypass = prev; }
+        MoveCapBypass(const MoveCapBypass&) = delete;
+        MoveCapBypass& operator=(const MoveCapBypass&) = delete;
+    };
+private:
     int microUntil=-1; bool microIssuing=false; // owner 2026-11-08: assault micro gate
 	ITravelAction* travelAct;
 

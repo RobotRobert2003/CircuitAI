@@ -111,14 +111,49 @@ AIFloat3 CCommanderController::ForwardAt(const AIFloat3& at) const {
     return AIFloat3(dx/length,0.f,dz/length);
 }
 
-AIFloat3 CCommanderController::ArtilleryHighGround(CCircuitDef* def,const AIFloat3& site,CCircuitUnit* builder) const {
+AIFloat3 CCommanderController::ArtilleryHighGround(CCircuitDef* def,const AIFloat3& site,CCircuitUnit* builder,bool* air) const {
+    if(air) *air=false;
     if(cfg->group.highGround<=0 || !def || !builder || !IsArtilleryDef(def)) return site;
+    AIFloat3 airOnly(-1.f,0.f,-1.f);
+    const bool wantAir=air && cfg->group.highGroundAir>0;
     const AIFloat3 at=HighGroundSite(ai,def,site,builder,ForwardAt(site),cfg->group.highGroundRadius,
-        cfg->group.highGroundGain,cfg->group.highGroundForward);
-    if(at.x!=site.x || at.z!=site.z)
+        cfg->group.highGroundGain,cfg->group.highGroundForward,wantAir?&airOnly:nullptr);
+    if(at.x!=site.x || at.z!=site.z) {
         ai->LOG("[CommanderGroup] high_ground def=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f team=%i",def->GetDef()->GetName(),
             site.x,site.z,ai->GetTerrainManager()->GetAreaData()->GetElevationAt(site.x,site.z),at.x,at.z,at.y,ai->GetTeamId());
-    return at;
+        return at;
+    }
+    if(!wantAir || airOnly.x<0.f) return site;
+    // Owner 2026-12-02: only air can reach the higher ground. One ask per 64-elmo cell of that site; while it is
+    // pending or an AIR's gun stands (state 1) this gun is not ordered; once it failed (state 2) the ground site.
+    const int frame=ai->GetLastFrame();
+    const int key=(int(airOnly.x)/64)*4096+int(airOnly.z)/64;
+    auto it=airAskStates.find(key);
+    if(it!=airAskStates.end() && frame>=it->second.until) { airAskStates.erase(it); it=airAskStates.end(); }
+    if(it!=airAskStates.end()) {
+        if(it->second.state==1) *air=true;
+        return site;
+    }
+    AirAsk ask; ask.key=key; ask.tier=IsArtilleryT1Def(def)?1:2; ask.site=airOnly;
+    airAsksNew.push_back(ask);
+    airAskStates[key]={1,frame+int(cfg->group.highGroundAirPendingSeconds*FRAMES_PER_SEC)};
+    *air=true;
+    ai->LOG("[CommanderGroup] high_ground_air def=%s from=%.0f,%.0f to=%.0f,%.0f,%.0f key=%i tier=%i team=%i",def->GetDef()->GetName(),
+        site.x,site.z,airOnly.x,airOnly.z,airOnly.y,key,ask.tier,ai->GetTeamId());
+    return site;
+}
+
+AIFloat3 CCommanderController::CommanderAirAskSite(int i) const {
+    return (i>=0 && i<int(airAsksNew.size()))?airAsksNew[i].site:AIFloat3(-1.f,0.f,-1.f);
+}
+
+// Owner 2026-12-02: script's answer for an air ask: built -> no ground gun there for serve seconds; else the
+// ground site, no new ask there for retry seconds.
+void CCommanderController::CommanderAirResult(int key,bool built) {
+    const int frame=ai->GetLastFrame();
+    const float seconds=built?cfg->group.highGroundAirServeSeconds:cfg->group.highGroundAirRetrySeconds;
+    airAskStates[key]={built?1:2,frame+int(seconds*FRAMES_PER_SEC)};
+    ai->LOG("[CommanderGroup] high_ground_air_result key=%i built=%i team=%i",key,int(built),ai->GetTeamId());
 }
 
 // A seat may take a new dedicated job only when it is not on a started frame or another queue's job.

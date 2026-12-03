@@ -63,6 +63,8 @@ using namespace springai;
 #define DEBUG_ORDER_RENEW	(FRAMES_PER_SEC * 30)
 // Launcher priority: ranks 0..2 (LauncherPriorityRank); the ordinary pick is shifted above them.
 #define LAUNCHER_PRIO_RANKS	3
+// The aim height over a launcher target's ground for the shot-reach test (CanHitFrom).
+#define LAUNCHER_TARGET_AIM	16.f
 
 CSuperTask::CSuperTask(ITaskModule* mgr)
 		: IFighterTask(mgr, IFighterTask::FightType::SUPER, 1.f)
@@ -818,15 +820,70 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 	const CMilitaryManager::SLauncherPrioInfo& lp = militaryMgr->GetLauncherPrioInfo();
 	const bool prio = lp.isEnabled && (lp.defs.count(cdef->GetId()) > 0);
 	const int canTargetCat = cdef->GetTargetCategory();
+	// Owner 2026-11-24, Perdition only (shield_first_units, nano_first_units):
+	// construction turrets in range that can reach a primary structure (heavy
+	// porc, shields) first (owner 2026-11-25); then shields; then the other primary targets
+	// (Pulsar, Bulwark, Bastion, ...). Each extra class pushes the stock ranks
+	// down one; after the scan areaRank is mapped back to the stock ranks, so a
+	// shield or primary pick still opens a synced volley and a turret pick never does.
+	const bool nanoFirst = prio && (lp.nanoFirstDefs.count(cdef->GetId()) > 0);
+	std::vector<AIFloat3> heavyPorc;
+	if (nanoFirst) {
+		const auto* enemies = manager->GetCircuit()->GetEnemyManager();
+		for (const auto* pool : {&enemies->GetHostileDatas(), &enemies->GetPeaceDatas()}) for (const SEnemyData& e : *pool) {
+			if (e.IsFake() || e.IsDead() || e.IsDying() || e.IsIgnore() || (e.cdef == nullptr) || e.cdef->IsMobile()) continue;
+			if (LauncherPriorityRank(e, e.cdef, cdef) == 0) heavyPorc.push_back(e.pos);
+		}
+	}
+	CBattleAnalysis* battle = manager->GetCircuit()->GetBattle();
+	const float sqRange = SQUARE(cdef->GetMaxRange());
+	int arcRejects = 0;
+	const int sFirst = (prio && (lp.shieldFirstDefs.count(cdef->GetId()) > 0)) ? 1 : 0;
+	const bool nanoOn = nanoFirst && !heavyPorc.empty();
+	const int nanoRank = 0;
+	const int shieldRank = nanoOn ? 1 : 0;
+	const int shift = sFirst + (nanoOn ? 1 : 0);
+	// Owner 2026-11-30, Perdition only (commander_first_units): slow commanders
+	// right after the shields, ahead of Pulsar/Bulwark/Bastion and the other
+	// primary targets. Ladder: [turrets] [shields] [commanders] primary tertiary.
+	const int cFirst = (prio && (lp.commFirstDefs.count(cdef->GetId()) > 0)) ? 1 : 0;
+	const int commRank = shift;                   // with cFirst
+	const int primaryRank = shift + cFirst;       // stock rank 0 (not a shield, with sFirst)
+	auto ladder = [&](int pr) {                   // stock rank 0..2 -> this launcher's rank
+		if (pr == 0) return primaryRank;
+		if (pr == 1) return (cFirst > 0) ? commRank : primaryRank + 1;
+		return primaryRank + ((cFirst > 0) ? 1 : 2);  // ranks stay 0 .. LAUNCHER_PRIO_RANKS + shift - 1
+	};
 	// Launcher priority (owner 2026-11-03): shields, Pulsar, Bulwark, Bastion;
 	// then slow commanders; then Persecutor, Rattlesnake, Eviscerator and
 	// stationary T3. Shields are unarmed, so the peace pool is scanned too, but
 	// only for priority targets: the ordinary pick is unchanged.
-	return SelectAreaTarget(unit, cdef, "LAUNCHER", SQUARE(cdef->GetAoe()),
+	const bool found = SelectAreaTarget(unit, cdef, "LAUNCHER", SQUARE(cdef->GetAoe()),
 			st.launcherMinTargets, st.launcherMobileMaxAge,
-			[this, &st, canTargetCat, prio, cdef, unit](const SEnemyData& e, CCircuitDef* edef, int& rank, float& value) {
+			[this, &st, &lp, &heavyPorc, battle, sqRange, &arcRejects, &ladder, shift, sFirst, nanoRank, shieldRank, nanoOn, canTargetCat, prio, cdef, unit](const SEnemyData& e, CCircuitDef* edef, int& rank, float& value) {
 		if ((canTargetCat & edef->GetCategory()) == 0) {
 			return false;  // outside the weapon's target category (aircraft for napalm)
+		}
+		// Owner 2026-11-25 (Swirly Rock, AI 12 Perdition held 7 shells all game: the
+		// Persecutors it aimed at stood 582 elmos up a cliff and the engine's line of
+		// fire failed every time): only targets the shot can reach and clear, by the
+		// shared shot model (CanHitFrom: height-aware reach, then the arc, the high root
+		// for the Perdition). Only for candidates in range: the test reads ~280 heights.
+		if ((battle != nullptr) && (position.SqDistance2D(e.pos) < sqRange)
+			&& !battle->CanHitFrom(cdef, position, e.pos, LAUNCHER_TARGET_AIM))
+		{
+			++arcRejects;
+			return false;
+		}
+		if (nanoOn && !edef->IsMobile() && edef->IsAbleToAssist() && !edef->IsBuilder() && (edef->GetBuildDistance() > 0.f)) {
+			const float sqReach = SQUARE(edef->GetBuildDistance() + lp.nanoPorcMargin);
+			for (const AIFloat3& p : heavyPorc) {
+				if (p.SqDistance2D(e.pos) < sqReach) {
+					rank = nanoRank;  // a construction turret that can repair heavy porc
+					value = e.cost;
+					return true;
+				}
+			}
 		}
 		// Owner 2026-11-24 (Hera Planum, Perdition fired at empty ground): a
 		// mobile is a target only if it will still be inside the blast when the
@@ -842,16 +899,33 @@ bool CSuperTask::SelectLauncherTarget(CCircuitUnit* unit, CCircuitDef* cdef, flo
 		value = e.cost;
 		const int pr = prio ? LauncherPriorityRank(e, edef, cdef) : -1;
 		if (pr >= 0) {
-			rank = pr;
+			rank = ((sFirst > 0) && (pr == 0) && !edef->IsMobile() && (edef->GetMaxShield() > 0.f)) ? shieldRank : ladder(pr);
 			return true;
 		}
 		if (areaPeacePool) {
 			return false;
 		}
-		rank = ((st.launcherStructuresFirst && !edef->IsMobile()) ? 0 : 1) + (prio ? LAUNCHER_PRIO_RANKS : 0);
+		rank = ((st.launcherStructuresFirst && !edef->IsMobile()) ? 0 : 1) + (prio ? LAUNCHER_PRIO_RANKS + shift : 0);
 		return true;
 	}, minValue, /*avoidFriendly*/ true, /*allEnemies*/ prio, false, false, nullptr, nullptr, nullptr,
-			prio ? LAUNCHER_PRIO_RANKS : 0);
+			prio ? LAUNCHER_PRIO_RANKS + shift : 0);
+	// back to the stock ranks for SyncLaunch: a construction-turret pick is no
+	// primary target (no synced volley), a shield pick is primary
+	areaNano = found && nanoOn && (areaRank == nanoRank);
+	if (!found && (arcRejects > 0) && ((manager->GetCircuit()->GetLastFrame() / TARGET_DELAY) % 6 == 0)) {
+		manager->GetCircuit()->LOG("LAUNCHER %s(%i): %i target(s) in range the shot cannot reach or clear (terrain)",
+				cdef->GetDef()->GetName(), unit->GetId(), arcRejects);
+	}
+	if (found && ((shift > 0) || (cFirst > 0))) {
+		if (areaNano) areaRank = -1;
+		else if ((sFirst > 0) && (areaRank == shieldRank)) areaRank = 0;
+		else if ((cFirst > 0) && (areaRank == commRank)) areaRank = 1;
+		else if (areaRank == primaryRank) areaRank = 0;
+		else if (areaRank == ladder(1)) areaRank = 1;
+		else if (areaRank == ladder(2)) areaRank = 2;
+		else areaRank = std::max(0, areaRank - shift);       // the ordinary ranks
+	}
+	return found;
 }
 
 /*
@@ -1711,6 +1785,18 @@ void CSuperTask::SetTargetTier(const CCircuitDef* edef, int tier)
 	else tierByDef.erase(edef->GetId());
 }
 
+void CSuperTask::SetTierCluster(const CCircuitDef* edef, float radius, int minCount)
+{
+	if (edef == nullptr) return;
+	if ((radius > 0.f) && (minCount > 1)) {
+		tierClusterDefs.insert(edef->GetId());
+		tierClusterRadius = radius;
+		tierClusterMin = minCount;
+	} else {
+		tierClusterDefs.erase(edef->GetId());
+	}
+}
+
 /*
  * Tiered fire (lolcannons, owner 2026-10-26). One pass over the enemy datas
  * (hostile and peaceful: an advanced fusion is unarmed) every
@@ -1793,6 +1879,22 @@ void CSuperTask::UpdateTiered(CCircuitUnit* unit)
 	tier::Candidate best{-1, 0, 0.f, 0.f};
 	const SEnemyData* bestData = nullptr;
 	const auto* enemies = circuit->GetEnemyManager();
+	// Clusters (owner 2026-11-30): every known enemy of a marked def, in range or not
+	// (a shell landing at the edge of the reach still kills the ones beyond it)
+	const bool clusterOn = !tierClusterDefs.empty() && (tierClusterMin > 1) && (tierClusterRadius > 0.f);
+	std::vector<std::pair<float, float>> clusterPos;
+	if (clusterOn) {
+		for (const auto* pool : {&enemies->GetHostileDatas(), &enemies->GetPeaceDatas()}) {
+			for (const SEnemyData& e : *pool) {
+				if (e.IsFake() || e.IsDead() || e.IsDying() || (e.cdef == nullptr)
+					|| (tierClusterDefs.find(e.cdef->GetId()) == tierClusterDefs.end())) {
+					continue;
+				}
+				clusterPos.emplace_back(e.pos.x, e.pos.z);
+			}
+		}
+	}
+	const float clusterSqRadius = SQUARE(tierClusterRadius);
 	for (const auto* pool : {&enemies->GetHostileDatas(), &enemies->GetPeaceDatas()}) {
 		for (const SEnemyData& e : *pool) {
 			if (e.IsFake() || e.IsDead() || e.IsDying() || e.IsIgnore() || (e.cdef == nullptr)) {
@@ -1843,6 +1945,16 @@ void CSuperTask::UpdateTiered(CCircuitUnit* unit)
 				}
 			}
 			tier::Candidate c{e.id, it->second, e.cost, sqDist, e.pos.x, e.pos.z};
+			if (clusterOn && (tierClusterDefs.find(e.cdef->GetId()) != tierClusterDefs.end())) {
+				int nearCount = 0;
+				for (const auto& q : clusterPos) {
+					if (SQUARE(q.first - e.pos.x) + SQUARE(q.second - e.pos.z) <= clusterSqRadius) ++nearCount;
+				}
+				if (nearCount < tierClusterMin) {
+					continue;  // a thin spot: the splash would not kill enough of them
+				}
+				c.cost = e.cost * float(nearCount);
+			}
 			if (likelyKilled) {
 				c = tier::Downranked(c, tierBlastPenalty);
 				tierDeadNow.insert(e.id);
@@ -2746,7 +2858,7 @@ bool CSuperTask::SyncLaunch(CCircuitUnit* unit, CCircuitDef* cdef, int frame)
 	CCircuitAI* circuit = manager->GetCircuit();
 	CMilitaryManager* militaryMgr = circuit->GetMilitaryManager();
 	const CMilitaryManager::SLauncherPrioInfo& lp = militaryMgr->GetLauncherPrioInfo();
-	if (!lp.isEnabled || (areaRank != 0) || (lp.syncDefs.count(cdef->GetId()) == 0)) {
+	if (!lp.isEnabled || (areaRank != 0) || areaNano || (lp.syncDefs.count(cdef->GetId()) == 0)) {
 		syncHoldSince = -1;
 		return false;
 	}

@@ -428,7 +428,7 @@ namespace Tech {
             int GantryFillSeconds = 300;              // the deadline the +2/+5 min log lines measure
             int GantryFillCons = 10;                  // T1 constructors requisitioned at once (over all gantries)
             int GantryFillParallel = 10;              // turret orders open at once per gantry
-            float GantryFillReach = 4000.0f;          // land constructors this near the gantry are requisitioned (air: any distance)
+            float GantryFillReach = 4000.0f;          // land constructors this near the gantry are requisitioned (air: any distance; both only while safe at the gantry)
             float GantryFillRadius = 550.0f;          // a turret this near the gantry (and nearer it than any other factory) is its
             int GantryFillScanSeconds = 2;            // count and requisition refresh while a gantry is short
             int FrontT3TurretsFirst = 10;                  // D-119: the gantry is ordered once this many of its turrets stand; the rest keep filling
@@ -544,6 +544,7 @@ namespace Tech {
             // the lab follows at once, and the constructors claim the rest within ChainMexFarRadius
             float ChainMexFarRadius = 2500.0f;
             float ChainMohoRadius = 2500.0f;                // D-100: the moho step upgrades every mex of ours within this of the start (0: the recipe's count only)
+            float ChainFusionFirstEnergyPercent = 0.10f;   // owner 2026-12-02: energy bank under this share of storage with the metal bank rising (ReactorMetalSurplus): the moho step yields to the fusion
             int ChainMaxMexes = 6;                          // D-070: mexes the chain claims in all
             // D-070: energy by the map's wind, deterministically. Expected turbine output is the average of the
             // map's min and max wind (capped at a turbine's 25). Turbines are chosen when their metal per E/s is

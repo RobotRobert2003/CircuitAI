@@ -297,6 +297,7 @@ namespace FrontPorcClusterCounter {
                 if (gun.t2) { c.coveredT2 = true; if (gun.done) c.t2Stands = true; }
                 else if (gun.done && c.oldGun < 0 && flagged.exists("" + gun.id)) c.oldGun = gun.id;
             }
+            if (AirServes(c.key)) c.covered = true;   // owner 2026-12-01: an AIR's air-built gun stands there
             if (c.covered) ++standing;
             clusters.insertLast(c);
         }
@@ -340,6 +341,55 @@ namespace FrontPorcClusterCounter {
         return HighGround(d, site, b, enemy);
     }
 
+    // ---- owner 2026-12-01 / 12-02: high ground the ground builders cannot reach: AIR's air constructors build the gun
+    // (systems/team/air_build_request.as, shared with the forward agitators and the commander group's native artillery;
+    // air_artillery.as is the AIR side). Cluster keys are "pc:" + the cluster key.
+    string AirKey(const string &in key) { return "pc:" + key; }
+    bool AirServes(const string &in key) { return AirBuildRequest::Served(AirKey(key)); }
+    AIFloat3 AirSite(CCircuitDef@ d, const AIFloat3 &in site, CCircuitUnit@ b, const AIFloat3 &in enemy) {
+        return AirBuildRequest::AirSite(d, site, b, enemy);
+    }
+    // True when the cluster's gun is (or is now being) asked of an AIR; false: build on the ground site.
+    bool AirTry(const string &in key, bool t2, const AIFloat3 &in airSite) {
+        if (!AirBuildRequest::Try(AirKey(key), t2 ? 2 : 1, airSite)) return false;
+        holds.set(key, ai.frame + (Global::RoleSettings::Front::AirBuildAckSeconds + Global::RoleSettings::Front::AirBuildOrderSeconds) * SECOND);
+        return true;
+    }
+    // Every Update: a failed air request frees its cluster for the ground site at once; then the nano turret once an
+    // AIR took a job, for any caller's request (one job at a time: the T1 constructor goes through Launch like the
+    // cluster guns, unpublished from native group work).
+    void AirTick() {
+        string ended; bool built = false;
+        while (AirBuildRequest::PopEnded("pc:", ended, built)) {
+            if (!built) holds.delete(ended.substr(3));
+            lastScan = -100000;
+        }
+        AirBuildRequest::Req@ r = AirBuildRequest::NanoDue();
+        if (r is null || stage != 0) return;
+        CCircuitUnit@ con = ai.GetTeamUnit(FrontConstructors::seats[FrontConstructors::COMMANDER]);
+        if (con is null || !CommanderGroup::Eligible(con) || !Free(con)) return;
+        const string side = UnitHelpers::GetSideForUnitName(con.circuitDef.GetName());
+        CCircuitDef@ nano = ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(side));
+        if (nano is null || !con.circuitDef.CanBuild(nano) || !nano.IsAvailable(ai.frame)) { r.nanoDone = true; return; }
+        ++r.nanoTries;
+        // within the nano's build range of the gun, where our constructor can stand and build it
+        const float d = nano.GetBuildDistance() * 0.7f;
+        AIFloat3 best(-1.0f, 0.0f, -1.0f);
+        for (int k = 0; k < 12 && best.x < 0.0f; ++k) {
+            const float a = 6.2831853f * float(k) / 12.0f;
+            AIFloat3 p(r.site.x + d * cos(a), 0.0f, r.site.z + d * sin(a));
+            if (!OnMap(p) || !aiTerrainMgr.CanReachAtSafe(con, p, con.circuitDef.GetBuildDistance())) continue;
+            best = p;
+        }
+        if (best.x < 0.0f) { Log(r.key + ": no nano site our T1 constructor reaches near " + At(r.site)); r.nanoDone = true; return; }
+        if (nano.maxThisUnit >= 0 && nano.maxThisUnit <= nano.count) nano.maxThisUnit = nano.count + 1;
+        IUnitTask@ o = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::NANO, Task::Priority::HIGH, nano, best, 48.0f, true, OrderTimeoutSeconds * SECOND));
+        if (o is null) return;
+        r.nanoDone = true;
+        Log("T1 " + con.circuitDef.GetName() + " " + con.id + " orders " + nano.GetName() + " at " + At(best) + " for the air-built gun at "
+            + At(r.site) + " (" + r.key + ", request " + r.serial + ")");
+        Launch(con, o, false, 3, -1, r.key, best);
+    }
     bool Busy(CCircuitUnit@ u) {
         if (u is null || u.task is null) return false;
         return u.task.IsExternalControlled() || u.task.GetType() == int(Task::Type::PLAYER) || u.task.GetType() == int(Task::Type::RETREAT);
@@ -502,7 +552,7 @@ namespace FrontPorcClusterCounter {
             Finish("order died without a gun; cluster held " + HoldSeconds + " s");
             return;
         }
-        Log((jobKind == 1 ? "T2 upgrade gun" : "gun") + " built at " + At(jobSite) + " behind cluster " + jobKey + " in " + ((ai.frame - orderFrame) / SECOND) + " s"
+        Log((jobKind == 1 ? "T2 upgrade gun" : jobKind == 3 ? "air-build nano" : "gun") + " built at " + At(jobSite) + " behind cluster " + jobKey + " in " + ((ai.frame - orderFrame) / SECOND) + " s"
             + (jobKind == 1 ? "; flagged T1 gun " + jobOld + " is reclaimed once it stands" : ""));
         if (jobTarget >= 0 && jobKind == 0) served.set(jobKey, int64(jobTarget));   // owner 2026-11-30: covers jobKey
         // owner 2026-11-18: a T1 gun of this rule is flagged for a later T2 upgrade
@@ -538,6 +588,7 @@ namespace FrontPorcClusterCounter {
         Defs();
         if (rcTask !is null && rcTask.IsDead()) ReclaimEnded("ended");
         else if (rcTask is null && rcOld >= 0) ReclaimEnded("lost");
+        if (Global::RoleSettings::Front::AirBuildEnabled) AirTick();   // owner 2026-12-01
         if (stage == 4) { Return(true); return; }
         if (stage != 0) {
             CCircuitUnit@ u = ai.GetTeamUnit(jobUnit);
@@ -698,7 +749,11 @@ namespace FrontPorcClusterCounter {
                 Log("cluster " + c.key + ": no " + d.GetName() + " upgrade site behind " + At(c.forward) + "; held " + HoldSeconds + " s");
                 continue;
             }
-            site = HighGround(d, site, b, c.enemy);   // owner 2026-11-30: nearby higher ground, else the site
+            {   // owner 2026-11-30/12-01: nearby higher ground, by air when our builders cannot reach it, else the site
+                const AIFloat3 ground = HighGround(d, site, b, c.enemy);
+                if (ground.x == site.x && ground.z == site.z && AirTry(c.key, In(t2Defs, d), AirSite(d, site, b, c.enemy))) continue;
+                site = ground;
+            }
             if (d.maxThisUnit >= 0 && d.maxThisUnit <= d.count) d.maxThisUnit = d.count + 1;
             if (!d.IsAvailable(ai.frame)) return;
             IUnitTask@ o = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::HIGH, d, site,
@@ -796,7 +851,11 @@ namespace FrontPorcClusterCounter {
                     + At(c.forward) + " for " + b.circuitDef.GetName() + "; held " + HoldSeconds + " s");
                 continue;
             }
-            site = HighGround(d, site, b, c.enemy);   // owner 2026-11-30: nearby higher ground, else the site
+            {   // owner 2026-11-30/12-01: nearby higher ground, by air when our builders cannot reach it, else the site
+                const AIFloat3 ground = HighGround(d, site, b, c.enemy);
+                if (ground.x == site.x && ground.z == site.z && AirTry(c.key, In(t2Defs, d), AirSite(d, site, b, c.enemy))) continue;
+                site = ground;
+            }
             if (d.maxThisUnit >= 0 && d.maxThisUnit <= d.count) d.maxThisUnit = d.count + 1;
             if (!d.IsAvailable(ai.frame)) return;
             IUnitTask@ o = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::HIGH, d, site,

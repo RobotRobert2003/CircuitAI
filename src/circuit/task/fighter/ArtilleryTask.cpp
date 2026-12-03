@@ -538,6 +538,67 @@ static bool GhostGone(CCircuitAI* circuit, int enemyId)
 }
 
 /*
+ * Owner 2026-11-30 (Mescaline, AI 11 Ambassadors 27838/29986, 25:21-26:12): an
+ * Amputator on identified radar stood 1050-1300 away (in range) while the
+ * double-heavy group took both launchers past it to a Persecutor 1315-1550 away,
+ * holding fire on the way. Rule (owner 2026-12-03: the six static artillery only, IsStaticArtyDef): a slow launcher (Ambassador, Negotiator,
+ * Boreas) does not move forward while an enemy static is in range in LOS or on
+ * identified radar: it fires until that static is dead; a static that went dark
+ * in range first gets its ghost volleys (ghost rules, GhostNeedFor). Returns the
+ * nearest such static (known before ghost), `ghost` says which; `exclude` is the
+ * group's own threat. O(known enemies).
+ */
+// Owner 2026-12-03: the six static artillery this rule covers: Amputator, Gauntlet,
+// Agitator (static arti) and Persecutor, Eviscerator, Rattlesnake (heavy static arti).
+static bool IsStaticArtyDef(const CCircuitDef* d)
+{
+	if (d == nullptr) return false;
+	const std::string n = d->GetDef()->GetName();
+	return (n == "legcluster") || (n == "armguard") || (n == "corpun")
+		|| (n == "cortoast") || (n == "legacluster") || (n == "armamb");
+}
+
+// Owner 2026-12-03: "in range" is actual weapon reach from where the launcher stands to the
+// target's ground (engine reach: uphill shorter, downhill longer); flat range when unknown.
+static float ArtyReachTo(CCircuitAI* circuit, const CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& to, float range)
+{
+	const float standY = circuit->GetMap()->GetElevationAt(from.x, from.z);
+	const float tgY = circuit->GetMap()->GetElevationAt(to.x, to.z);
+	const float real = circuit->GetBattle()->ReachAt(cdef, standY, tgY);
+	return (real > 0.f) ? real : range;
+}
+
+static CEnemyInfo* ArtyStaticInRange(CCircuitAI* circuit, const CCircuitDef* cdef, const CMilitaryManager::SArtySnipeState& st,
+		const AIFloat3& pos, float range, int exclude, bool& ghost)
+{
+	ghost = false;
+	if ((cdef == nullptr) || !IsSlowMissileLauncher(cdef->GetDef()->GetName())) return nullptr;
+	const int canTargetCat = cdef->GetTargetCategory();
+	CEnemyInfo* known = nullptr;
+	CEnemyInfo* dark = nullptr;
+	float knownSq = 1e30f, darkSq = 1e30f;
+	for (const auto& kv : circuit->GetEnemyInfos()) {
+		CEnemyInfo* e = kv.second;
+		const CCircuitDef* d = (e != nullptr) ? e->GetCircuitDef() : nullptr;
+		if ((d == nullptr) || !IsStaticArtyDef(d) || d->IsIgnore() || (e->GetId() == exclude) || e->IsHidden()
+			|| e->GetData()->IsDead() || e->GetData()->IsDying() || ((d->GetCategory() & canTargetCat) == 0)) continue;
+		const AIFloat3& ep = e->GetPos();
+		if (!cdef->HasSurfToWater() && (ep.y < -SQUARE_SIZE * 5)) continue;
+		const float sq = pos.SqDistance2D(ep);
+		if (sq > SQUARE(ArtyReachTo(circuit, cdef, pos, ep, range))) continue;  // not in actual weapon reach
+		if (e->IsInRadarOrLOS()) {
+			if ((sq < knownSq) && (e->GetUnit() != nullptr) && MissileTargetAllowed(cdef, e)) { known = e; knownSq = sq; }
+		} else if ((sq < darkSq) && !GhostDoneHas(st, e->GetData()) && !GhostGone(circuit, e->GetId())) {
+			dark = e;
+			darkSq = sq;
+		}
+	}
+	if (known != nullptr) return known;
+	ghost = (dark != nullptr);
+	return dark;
+}
+
+/*
  * Owner 2026-11-04 15:23Z: recruitment for the overlap sequence. Every
  * Boreas/Negotiator/Ambassador of this AI (artillery_snipe units of at least
  * close_in_min_range) within recruit_radius of an anchor (the gather/hold
@@ -586,6 +647,14 @@ static int RecruitArtillery(CCircuitAI* circuit, const std::vector<AIFloat3>& an
 				why = "on a snipe already";
 				whyThreat = sit->second.threat;
 				whyStage = sit->second.stage;
+			}
+		}
+		if (why == nullptr) {  // owner 2026-11-30: a static in range is shot (or given its ghost volleys) first
+			bool sg = false;
+			if (ArtyStaticInRange(circuit, rdef, military->GetArtySnipeState(r->GetId(), frame), rp,
+					rdef->GetMaxRange(CCircuitDef::RangeType::LAND), threatId, sg) != nullptr)
+			{
+				why = sg ? "ghost static in range" : "static in range";
 			}
 		}
 		if (why != nullptr) {
@@ -1938,6 +2007,11 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			}
 		}
 		if (join >= 0) {
+			// owner 2026-11-30: a static in range (known, or a ghost owed volleys) keeps it too
+			bool sg = false;
+			if (ArtyStaticInRange(circuit, cdef, st, pos, range, join, sg) != nullptr) join = -1;
+		}
+		if (join >= 0) {
 			if (st.stage == 2) {
 				circuit->LOG("CALL: %s %i leaves its group on %i (rank %i, %i launchers) for the call on %i (rank %i, %i launchers)",
 						cdef->GetDef()->GetName(), unit->GetId(), st.threat, (myRank == INT_MAX) ? -1 : myRank, myGroup,
@@ -1980,6 +2054,47 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			AllySnipePublish(circuit, unit, st, pos, frame);
 		}
 	}
+	// Owner 2026-11-30 (Mescaline AI 11): no group step past a static in range. A launcher
+	// on a snipe (any stage) with one of the six enemy static artillery in range other than its threat, in LOS or
+	// on identified radar (or dark there and owed ghost volleys), leaves the snipe: the live
+	// pick below fires at it until it is dead, a ghost gets its volleys from the default pick
+	// (Execute / ArtyHoldBeforeMove); recruitment and calls skip it until the area is clear.
+	bool staticGhost = false;
+	CEnemyInfo* staticHere = ArtyStaticInRange(circuit, cdef, st, pos, range, (st.stage != 0) ? st.threat : -1, staticGhost);
+	if ((staticHere != nullptr) && (st.stage != 0)) {
+		// Owner 2026-12-03: only one that comes into reach BEFORE the snipe target does; with the
+		// snipe target itself already in reach the launcher stays on the snipe.
+		const CEnemyInfo* th = circuit->GetEnemyInfo(st.threat);
+		if ((th != nullptr) && (pos.SqDistance2D(th->GetPos()) <= SQUARE(ArtyReachTo(circuit, cdef, pos, th->GetPos(), range)))) {
+			staticHere = nullptr;
+		}
+	}
+	if ((staticHere != nullptr) && (st.stage != 0)) {
+		circuit->LOG("SNIPE: %s %i leaves its snipe on %i (stage %i%s): %s %s %i in range %.0f, fires at it first",
+				cdef->GetDef()->GetName(), unit->GetId(), st.threat, st.stage, st.go ? ", going in" : "",
+				staticGhost ? "ghost" : (staticHere->IsInLOS() ? "LOS" : "radar"), staticHere->GetCircuitDef()->GetDef()->GetName(),
+				staticHere->GetId(), std::sqrt(pos.SqDistance2D(staticHere->GetPos())));
+		if (st.fireHeld) {
+			st.fireHeld = false;
+			unit->TrySetFireState(cdef->GetFireState());
+		}
+		st.stage = 0;
+		st.go = false;
+		st.goFrame = -1;
+		st.syncWait = false;
+		st.atHold = false;
+		st.holding = false;
+		st.holdSince = -1;
+		st.gatherStart = -1;
+		st.hasSnipeSpot = false;
+		st.spotFor = -1;
+		st.recruited = false;
+		st.orderKey = -1;
+		if (allyListed) AllySnipePublish(circuit, unit, st, pos, frame);
+		TRY_UNIT(circuit, unit,
+			unit->CmdStop();
+		)
+	}
 	const bool groupOwns = isSnipe && (st.stage >= 2);
     if (IsSlowMissileLauncher(cdef->GetDef()->GetName()) && !groupOwns) {
         unit->TrySetFireState(CCircuitDef::FireType::HOLD);
@@ -1999,7 +2114,9 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
         // (Pulsar, Bulwark, Bastion), then heavy units, then the rest; nearest
         // inside a tier.
         const CMilitaryManager::SArtyCommInfo& pickInfo = military->GetArtyCommInfo();
-        int bestTier = 5;
+        // Owner 2026-12-03: one of the six static artillery in range comes after porc_first and
+        // is shot until dead (Amputator, Gauntlet, Agitator, Persecutor, Eviscerator, Rattlesnake).
+        int bestTier = 6;
         for (const auto& kv : circuit->GetEnemyInfos()) {
             CEnemyInfo* e = kv.second;
             if (e->IsHidden() || !e->IsInRadarOrLOS() || e->GetData()->IsDead() || e->GetData()->IsDying()
@@ -2010,21 +2127,24 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
             if (!cdef->HasSurfToWater() && ep.y < -SQUARE_SIZE * 5) continue;
             if (!edef && ep.y > std::max(0.f, circuit->GetMap()->GetElevationAt(ep.x, ep.z)) + 100.f) continue;
             const float sq = pos.SqDistance2D(ep);
-            if (sq >= SQUARE(range)) continue;
-            int tier = 4;  // unidentified dot
+            // owner 2026-12-03: static artillery by actual weapon reach (height), the rest by flat range
+            const float pickReach = IsStaticArtyDef(edef) ? ArtyReachTo(circuit, cdef, pos, ep, range) : range;
+            if (sq >= SQUARE(pickReach)) continue;
+            int tier = 5;  // unidentified dot
             if (e->IsInLOS() || (edef != nullptr)) {
-                tier = 3;
+                tier = 4;
                 if (edef != nullptr) {
                     if (edef->IsRoleComm()) tier = 0;
                     else if ((pickInfo.porcFirstDefs.count(edef->GetId()) > 0) && !e->IsBeingBuilt()) tier = 1;
-                    else if (pickInfo.heavyMaxSqSpeed.count(edef->GetId()) > 0) tier = 2;
+                    else if (IsStaticArtyDef(edef)) tier = 2;
+                    else if (pickInfo.heavyMaxSqSpeed.count(edef->GetId()) > 0) tier = 3;
                 }
             }
             if ((tier < bestTier) || ((tier == bestTier) && (sq < bestSq))) { best = e; bestSq = sq; bestTier = tier; }
         }
         if (best && (st.missileTarget != best->GetId())) {
             circuit->LOG("ARTYPICK: %s %i tier %s target %i (%s)", cdef->GetDef()->GetName(), unit->GetId(),
-                    (bestTier == 0) ? "commander" : ((bestTier == 1) ? "porc" : ((bestTier == 2) ? "heavy" : ((bestTier == 3) ? "known" : "dot"))),
+                    (bestTier == 0) ? "commander" : ((bestTier == 1) ? "porc" : ((bestTier == 2) ? "static arti" : ((bestTier == 3) ? "heavy" : ((bestTier == 4) ? "known" : "dot")))),
                     best->GetId(), best->IsInLOS() ? "LOS" : "radar");
         }
         if (best) {
@@ -2052,6 +2172,9 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
     }
 	if (isPriority && !groupOwns && ArtyPriorityStep(circuit, unit, frame, st, pos, range)) {
 		return true;
+	}
+	if ((staticHere != nullptr) && staticGhost && (st.stage == 0)) {
+		return false;  // owner 2026-11-30: a dark static in range gets its ghost volleys (default pick) before any snipe starts
 	}
 	if (!isSnipe || (range < info.closeMinRange)) {
 		return false;  // owner 21:36Z: Thanatos/Arbiter: default target choice + GhostFireStep only

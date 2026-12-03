@@ -107,6 +107,9 @@ namespace CommanderGroup {
         FrontAgitatorCounter::Update();
         // owner 2026-11-14: a seat (T2 or the T1 constructor) drops artillery behind our forward T1.5 static
         // against an enemy T1.5 porc cluster (front_porc_cluster_counter.as); unpublished while on that job
+        // owner 2026-12-02: air-built high-ground artillery requests (all FRONT artillery callers), before the
+        // cluster update so its AirTick sees this second's answers
+        AirBuildRequest::Tick();
         FrontPorcClusterCounter::Update();
         for(uint i=0;i<members.length();++i)
             aiBuilderMgr.SetCommanderCombatOption("commander_group_member"+i,

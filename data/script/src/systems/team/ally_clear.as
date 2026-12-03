@@ -187,6 +187,24 @@ namespace AllyClear {
         return false;
     }
 
+    // The buildings the allies gave us for request `key` that still stand (ours), for the requester's own
+    // crew (lolcannon_clear.as, owner 2026-11-24: the whole crew reclaims them, not two builders each). O(given).
+    void ReceivedUnits(const string &in key, array<CCircuitUnit@> &inout res)
+    {
+        res.resize(0);
+        Req@ r = null;
+        if (!reqs.get(key, @r) || r is null) return;
+        for (uint i = 0; i < r.units.length(); ++i) {
+            CCircuitUnit@ g = Received(r, r.units[i]);
+            if (g !is null) res.insertLast(g);
+        }
+    }
+    // A reclaim the requester's crew started on a given building: BuilderTask joins it instead of starting its own
+    void NoteReclaim(CCircuitUnit@ g, IUnitTask@ t)
+    {
+        if (g !is null && t !is null) reclaimTask.set("" + g.id, @t);
+    }
+
     // Builder::AiMakeTask asks here: reclaim the nearest unit an ally gave us
     IUnitTask@ BuilderTask(CCircuitUnit@ u)
     {
@@ -295,6 +313,9 @@ namespace AllyClear {
                 const float rx = float(u.circuitDef.GetFootprintX()) * SQUARE_SIZE;   // half the footprint, elmos
                 const float rz = float(u.circuitDef.GetFootprintZ()) * SQUARE_SIZE;
                 if (abs(p.x - x) > hx + rx || abs(p.z - z) > hz + rz) continue;
+                // a gantry front takes only real overlaps: a footprint touching its edge stays (headless 11-27: 7 edge
+                // touchers given, none inside)
+                if (gf && (abs(p.x - x) >= hx + rx || abs(p.z - z) >= hz + rz)) continue;
                 if (fg) {
                     // never our front porc, a factory's porc cluster or a critical structure (same rules as the asker's)
                     string why;

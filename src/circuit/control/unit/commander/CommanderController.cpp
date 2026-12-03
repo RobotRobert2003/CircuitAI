@@ -82,6 +82,9 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Combat<&CC::priorityDGun>("priority_dgun",0,1),
         Combat<&CC::sensorMemory>("sensor_memory",0,120),
         Safety<&SC::jamSafe>("jam_safe",0,1),Safety<&SC::jamHeavyCost>("jam_heavy_cost",0,100000),
+        Safety<&SC::jamLeash>("jam_leash",0,1),Safety<&SC::jamLeashMargin>("jam_leash_margin",0,500),
+        Safety<&SC::jamLeashSearch>("jam_leash_search",0,10000),Safety<&SC::jamLeashMobileLead>("jam_leash_mobile_lead",0,500),
+        Safety<&SC::jamLeashHold>("jam_leash_hold",0,1),Safety<&SC::jamLeashHoldBehind>("jam_leash_hold_behind",0,3000),
         Safety<&SC::cloakEnergyRetreat>("cloak_energy_retreat",0,1),
         Safety<&SC::cloakRetreatDistance>("cloak_retreat_distance",128,2000),
         Safety<&SC::cloakEnergyRelease>("cloak_energy_release",0,600),
@@ -155,6 +158,10 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Group<&GC::highGroundRadius>("commander_group_high_ground_radius",0,1000),
         Group<&GC::highGroundGain>("commander_group_high_ground_gain",0,500),
         Group<&GC::highGroundForward>("commander_group_high_ground_forward",-1000,1000),
+        Group<&GC::highGroundAir>("commander_group_high_ground_air",0,1),          // owner 2026-12-02 air-built high ground
+        Group<&GC::highGroundAirPendingSeconds>("commander_group_high_ground_air_pending_seconds",30,1800),
+        Group<&GC::highGroundAirServeSeconds>("commander_group_high_ground_air_serve_seconds",0,7200),
+        Group<&GC::highGroundAirRetrySeconds>("commander_group_high_ground_air_retry_seconds",0,7200),
         Group<&GC::launcherHeavy>("commander_group_launcher_heavy",0,1),        // owner 2026-11-30 heavy ahead of launcher
         Group<&GC::launcherHeavyAhead>("commander_group_launcher_heavy_ahead",0,2000),
         Group<&GC::launcherHeavyRadius>("commander_group_launcher_heavy_radius",0,2000),
@@ -892,6 +899,10 @@ void CCommanderController::Update() {
         const int id=entry.id; auto& s=*entry.value;
         auto* unit=ai->GetTeamUnit(id); if(!unit || unit->IsDead()) continue;
         Bind bound(this,s.preset);
+        if(Handles(unit)) {
+            const auto leash=jamLeashCache.find(id);
+            if(leash==jamLeashCache.end() || frame>=leash->second.frame+FRAMES_PER_SEC) RefreshJamLeash(unit,frame);
+        }
         if(!Handles(unit)) {
             ai->GetAllyTeam()->GetCommanderShots().Release(ai->GetTeamId(),id);
             if(auto* task=dynamic_cast<CControlledTask*>(unit->GetTask())) task->Resume(unit);
@@ -1401,7 +1412,8 @@ bool CCommanderController::Deploy(CCircuitUnit* unit,State& s,int frame) {
         if(frame<s.work.lineUntil && !s.work.lineDone) return false;
         const auto pos=unit->GetPos(frame);
         // Owner 2026-11-01: the front goal never stands inside a keep-out zone.
-        const auto goal=KeepOutGoal(unit,FrontPosition(unit,s,frame));
+        // Owner 2026-11-25: and stays inside live friendly jammer cover (jam_leash).
+        const auto goal=KeepOutGoal(unit,JamLeashGoal(unit,FrontPosition(unit,s,frame)));
         if(commanderTrace && frame%300<3) ai->LOG("[CommanderTrace] front unit=%i own=%.0f bound=%.0f goal_progress=%.0f goal=%.0f,%.0f",
             unit->GetId(),ai->GetBattle()->GetFrontLaneProgress(pos),s.front.pushBound,s.front.pushGoalProgress,goal.x,goal.z);
         if(goal.x<0 || Exposure(P(pos),P(pos),1.f,pos.y)>unit->GetUnit()->GetHealth()*.12f) return false;
@@ -1487,6 +1499,8 @@ bool CCommanderController::Deploy(CCircuitUnit* unit,State& s,int frame) {
             if(!mex) mex=GroupAssist(unit);
             if(!mex && !GroupActive(unit)) mex=FrontWork(unit,WORK_MEX_DEFENCE,laser,0);
             if(!mex && !GroupActive(unit)) mex=FrontWork(unit,WORK_TERRITORY_LINE,laser,0);
+            // Owner 2026-11-25: no en-route work outside jammer cover (jam_leash).
+            if(auto* site=dynamic_cast<IBuilderTask*>(mex); site && JamLeashBlocks(unit,site->GetPosition())) mex=nullptr;
             if(mex) {
                 ai->GetBuilderManager()->AssignTask(unit,mex);
                 if(unit->GetTask()==mex) {

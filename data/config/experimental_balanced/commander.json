@@ -117,6 +117,14 @@
         "commander_group_high_ground_radius": 300,
         "commander_group_high_ground_gain": 24,
         "commander_group_high_ground_forward": 64,
+        // Owner 2026-12-02: higher ground no group seat can stand within build distance of is built by an AIR ally's
+        // air constructors (Construction Aircraft for T1 guns, Advanced Construction Aircraft for T2); the gun waits
+        // while that is asked (pending_seconds) and after an AIR built it (serve_seconds); a failed ask builds on the
+        // ground site and asks nothing more for that spot for retry_seconds.
+        "commander_group_high_ground_air": 1,
+        "commander_group_high_ground_air_pending_seconds": 290,
+        "commander_group_high_ground_air_serve_seconds": 1200,
+        "commander_group_high_ground_air_retry_seconds": 600,
         // Owner 2026-11-30: a finished Paralyzer/Catalyst/Perdition near the group gets a T2 heavy porc
         // (Pulsar, Bulwark, Bastion) launcher_heavy_ahead elmos towards the enemy, by a T2 seat.
         "commander_group_launcher_heavy": 1,
@@ -265,6 +273,14 @@
         "cloak_energy_release": 5,
         "front_mex_aa_enabled": 1,
 		"jam_heavy_cost": 900,
+		// Owner 2026-11-25 (Swirly Rock, AI 14 commander 573 walked ~4000 forward out of
+		// jammer cover): FRONT front goal and work sites stay inside a live friendly jammer
+		// disc (jam radius - margin, + mobile_lead for a mobile jammer). Off while no
+		// active jammer stands within jam_leash_search. Home base exempt.
+		"jam_leash": 1, "jam_leash_margin": 64, "jam_leash_search": 3000, "jam_leash_mobile_lead": 128,
+		// Owner 2026-11-25: when the last jammer near the commander dies, it holds
+		// jam_leash_hold_behind behind our furthest forward porc on its lane until a jammer is live again.
+		"jam_leash_hold": 1, "jam_leash_hold_behind": 300,
 		"front_push_ahead": 600, "front_push_screen": 0, "front_push_until_seconds": 0, "front_push_home_riot": 0,
 		"front_lane_margin": 150, "front_hold_seconds": 10, "front_standoff": 650, "front_radius": 500, "front_threat": 3,
 		"advance_roles": "FRONT,TACTICAL",

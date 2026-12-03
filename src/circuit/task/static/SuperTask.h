@@ -91,6 +91,12 @@ public:
 	// at through a lesser-protected roster target whose death blasts reach it
 	// (the nuke ChainKill rule): that target takes the protected one's tier.
 	void SetTierChain(bool on) { tierChain = on; }
+	// Clusters (owner 2026-11-30: "dense nano fields, where the splash will kill more than 8
+	// nanos"): a roster def marked here counts as a target only where at least `minCount`
+	// known enemy units of the marked defs (itself included) stand within `radius` of it;
+	// such a target ranks by its own metal times that count, so the densest spot of a
+	// field is struck first. O(marked x marked) per retarget, only while some are marked.
+	void SetTierCluster(const CCircuitDef* edef, float radius, int minCount);
 	// Terrain on the fire arc (owner 2026-11-23, Baryon: a Calamity opened on an AFUS behind a ridge):
 	// each candidate's low arc is tested with CBattleAnalysis::CannonArcBlock, the same test the
 	// script's site search (LolCannon::ArcOk) uses; a blocked one falls `penalty` tiers and adds no
@@ -160,6 +166,7 @@ private:
 	bool IsAreaLauncher(CCircuitDef* cdef) const;
 	float LauncherImpactFrames(CCircuitUnit* unit, CCircuitDef* cdef, const springai::AIFloat3& pos) const;
 	int launcherCheckFrame = -1;
+	bool areaNano = false;        // the last launcher pick is a construction turret beside heavy porc (no sync volley)
 	bool areaPeacePool = false;   // SelectAreaTarget is scanning the peace (unarmed) pool
 	int syncHoldSince = -1;       // first frame of the current sync hold, -1 none
 	springai::AIFloat3 syncLogPos = springai::AIFloat3(-1.f, 0.f, -1.f);  // the hold logged last
@@ -290,6 +297,10 @@ private:
 	float tierShieldMuzzle = 120.f;
 	bool tierShieldHigh = false;
 	bool tierChain = false;
+	// Clusters: see SetTierCluster.
+	std::unordered_set<int> tierClusterDefs;
+	float tierClusterRadius = 0.f;
+	int tierClusterMin = 0;
 	// Terrain on the fire arc: see SetTierArc.
 	int tierArcPenalty = 0;            // off until the script sets it
 	float tierArcMuzzle = 120.f;

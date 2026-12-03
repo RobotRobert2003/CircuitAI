@@ -166,6 +166,9 @@ public:
 	void GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId);
 	// D-387: one unit; forgotten locally only when the engine accepts it.
 	bool GiveUnitIfAccepted(CCircuitUnit* unit, int newTeamId);
+	// True while a unit handed to another team runs through UnitDestroyed: the
+	// modules forget it, but it was not lost (the brace must not react, Carrot 12-02).
+	bool IsGivingUnit() const { return givingUnit; }
 	void Garbage(CCircuitUnit* unit, const char* reason);
 	CCircuitUnit* GetTeamUnit(ICoreUnit::Id unitId) const;
 	bool IsOwnedUnit(const CCircuitUnit* unit) const;
@@ -206,6 +209,7 @@ private:
 	void UpdateActions();
 
 	Units teamUnits;  // owner
+	bool givingUnit = false;  // see IsGivingUnit
 	// Simulation-thread pointer index: validate before dereferencing borrowed
 	// handles. Updated with teamUnits; O(U) memory and average O(1) checks.
 	std::unordered_set<const CCircuitUnit*> ownedUnits;

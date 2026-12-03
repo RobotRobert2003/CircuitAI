@@ -173,6 +173,9 @@ namespace Factory {
             if(t2crew !is null) return t2crew;
             if(FrontConstructors::OpeningPending(u)) return aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND));
         }
+		// owner, 2026-12-02: 5 free T1 vehicle artillery -> this T1 vehicle plant builds their screen and AA (t1_veh_arty_group.as)
+		IUnitTask@ artyGroup = T1VehArtyGroup::FactoryMakeTask(u);
+		if (artyGroup !is null) return artyGroup;
 		IUnitTask@ recovery = Team::Recovery::FactoryMakeTask(u);
 		if (recovery !is null) return recovery;
 		if (SeaFactories::Hold(u)) return aiFactoryMgr.Enqueue(TaskS::Wait(true, SECOND));

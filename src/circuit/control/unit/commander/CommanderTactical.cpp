@@ -391,9 +391,17 @@ IUnitTask* CCommanderController::GroupTacticalWork(CCircuitUnit* unit,CCircuitUn
         unit->GetCircuitDef()->GetPower())) return nullptr;
     const bool t1=IsArtilleryT1Def(def);
     // Owner 2026-11-30: a T2 gun goes onto higher ground near its slot when there is some (extra range); the
-    // slot is then left unpinned. The T1 gun keeps its planned site (D-495: chosen for reach to its target).
+    // slot is then left unpinned. Owner 2026-12-02: the T1 gun too, but only to ground from which its planned
+    // target (D-495) is still within 95% of the gun's range in 2D; unreachable high ground goes to an AIR's air
+    // constructors (no order here while that is pending or the AIR's gun stands).
     const AIFloat3 slotPos=terrain->GetReservationPos(slot);
-    AIFloat3 site=t1?slotPos:ArtilleryHighGround(def,slotPos,unit);
+    bool air=false;
+    AIFloat3 site=ArtilleryHighGround(def,slotPos,unit,&air);
+    if(air) return nullptr;
+    if(t1 && (site.x!=slotPos.x || site.z!=slotPos.z)) {
+        const float dx=site.x-t1Plan.target.pos.x, dz=site.z-t1Plan.target.pos.z, r=def->GetMaxRange()*.95f;
+        if(t1Plan.target.id<0 || dx*dx+dz*dz>r*r) site=slotPos;
+    }
     // kept only within the block's group reach of the anchor (TacticalJobAllowed / GroupMayBuild would drop it)
     if(site.SqDistance2D(anchor->GetPos(frame))>SQUARE(cfg->group.radius+block.radius)) site=slotPos;
     const bool moved=site.x!=slotPos.x || site.z!=slotPos.z;

@@ -260,7 +260,25 @@ namespace TechGrowth {
             // Glitters nuke rush: no AFUS from 11:20 to 14:47 while the converters waited).
             const bool stalled=seat==2 && floats && floatStallSince>=0
                 && ai.frame-floatStallSince>=Global::RoleSettings::Tech::EcoSeatFloatStallSeconds*SECOND;
-            if(seat==2 && (!floats || funded || stalled)) {
+            // Owner 2026-12-02 (Scylla, TECH team 8): the seat opened at 8:52 with no fusion standing,
+            // started an AFUS at 9:49 on an empty energy bank, and the chain's fusion (no free T2
+            // constructor: two seats, the mex upgrader, the defence crew) came at 10:38, both at once.
+            // While the chain's first fusion is owed the AFUS seat builds or helps that fusion and
+            // starts no AFUS. One queued-count read and the existing bounded frame lookup.
+            const bool fusionOwed=seat==2 && TechChain::FusionOwed();
+            if(fusionOwed) {
+                const string fusName=UnitHelpers::GetFusionNameForSide(side);
+                @work=TechBuild::AssistNearestOf(u,fusName);
+                if(work is null) {
+                    CCircuitDef@ fus=ai.GetCircuitDef(fusName);
+                    if(fus !is null && aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::ENERGY),fus)==0) {
+                        TechBuild::LiftCapForRole(fusName);
+                        @work=TechBuild::BuildByLayout(u,fusName,Task::BuildType::ENERGY);
+                    }
+                }
+                if(work !is null) return Note(seat,u,"builds/assists the first fusion (before any AFUS)"+flags,work);
+            }
+            if(seat==2 && !fusionOwed && (!floats || funded || stalled)) {
                 @work=TechBuild::BuildByLayout(u,afusName,Task::BuildType::ENERGY,funded || stalled);
                 if(work !is null && stalled) return Note(seat,u,"builds/assists an AFUS (converters stalled)"+flags,work);
                 if(work !is null) return Note(seat,u,"builds/assists an AFUS"+flags,work);

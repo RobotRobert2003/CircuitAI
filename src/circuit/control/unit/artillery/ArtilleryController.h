@@ -45,6 +45,9 @@ struct ArtilleryConfig {
 	float noShotSeconds = 10.f;   // an aim with no shot fired this long is released to the engine (0: off)
 	float skipSeconds = 60.f;     // ... and that target is not aimed at again for this long
 	float counterSnipe = 1.f;     // owner 2026-11-23: enemy counter-artillery guns in reach first (0: off)
+	float midCost = 0.f;          // owner 2026-11-30: else the priciest mobile of this metal cost before the engine (0: off)
+	float outLogSeconds = 30.f;   // log heavies just out of reach while none is aimed, at most this often (0: off)
+	float outShare = 1.5f;        // ... "just out of reach": within this multiple of the gun's range
 	float log = 1.f;              // aim, release and close lines
 };
 
@@ -56,6 +59,7 @@ struct ArtilleryState : ControlledState {
 	int issued = 0;         // frame of the last order
 	int closedUntil = 0;    // pop-up: no structure aim before this frame
 	int aimed = 0;          // frame the current target was first aimed at
+	int outLogged = -1;     // frame of the last "heavies out of reach" line
 	std::vector<std::pair<int, int>> skip;  // (enemy id, until frame): aims released for no shot
 };
 }

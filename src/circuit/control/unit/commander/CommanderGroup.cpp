@@ -569,7 +569,9 @@ IUnitTask* CCommanderController::GroupBuild(CCircuitUnit* unit,CCircuitDef* def,
     }
     // Owner 2026-11-30: planner artillery onto nearby higher ground, when that ground passes the same site gates.
     if(!nano && IsArtilleryDef(def)) {
-        const AIFloat3 high=ArtilleryHighGround(def,at,unit);
+        bool air=false;   // owner 2026-12-02: an AIR's air constructors build it on unreachable high ground
+        const AIFloat3 high=ArtilleryHighGround(def,at,unit,&air);
+        if(air) return traceReject("air_build");
         if((high.x!=at.x || high.z!=at.z) && admit(high)) at=high;
     }
     if(defenseSlot>=0) {

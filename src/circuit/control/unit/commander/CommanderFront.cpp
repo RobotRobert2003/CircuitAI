@@ -218,6 +218,10 @@ bool CCommanderController::AdoptFrontWork(CCircuitUnit* unit,IUnitTask* task,flo
                 z->heavy?"heavy_unit":z->porc?(z->ghost?"porc_ghost":"porc"):z->tower?"tower":"shell_zone",z->id);
             return false;
         }
+        if(JamLeashBlocks(unit,static_cast<IBuilderTask*>(task)->GetPosition())) {
+            ai->LOG("[CommanderWork] unit=%i adopt refused: site outside jammer cover",unit->GetId());
+            return false;
+        }
     }
     s.work.task=task; s.work.kind=WORK_ADOPTED; s.work.reach=std::max(0.f,reach); s.work.held=false; s.work.boundary=s.fallback.boundary;
     ai->LOG("[CommanderWork] unit=%i adopt task=%i reach=%.0f",unit->GetId(),

@@ -88,6 +88,11 @@ public:
 	// (CDebugGoalTask, debug-widget-test) never takes a unit on one
 	void SetSpam(bool enabled) { spam = enabled; }
 	bool IsSpam() const { return spam; }
+	// Owner 2026-12-02: spam and edge lanes are exempt from the 2-waypoint cap
+	// (MAX_MOVE_WAYPOINTS): each unit gets its whole lane in one queued order,
+	// as before 11-30. Script lever (Spam:: sets it on its factory routes).
+	void SetMoveCapExempt(bool enabled) { moveCapExempt = enabled; }
+	bool IsMoveCapExempt() const { return moveCapExempt; }
 	int GetRouteVersion() const { return version; }
 	unsigned int GetRouteSize() const { return route.size(); }
 	const std::vector<springai::AIFloat3>& GetRoute() const { return route; }  // 2026-11-24: spotters keep off spam lanes
@@ -166,6 +171,15 @@ private:
     std::map<CCircuitUnit*, unsigned int> windowEnd;
     bool WindowOpen(CCircuitUnit* unit) const;  // route points beyond the dispatch remain
     bool TopUp(CCircuitUnit* unit);
+    // Owner 2026-12-02 (Carrot Mountains, AI 14): AI orders reach the unit as
+    // network packets, so its live queue shows the OLD orders until the echo.
+    // A dispatch waits here (unit -> last point sent) until the live queue ends
+    // at that point; TopUp does nothing meanwhile (ECHO_WAIT_FRAMES fallback).
+    // Without it a stale "1 order left" re-fired TopUp and skipped 2 points.
+    std::map<CCircuitUnit*, springai::AIFloat3> echoPending;
+    bool AwaitingEcho(CCircuitUnit* unit, int queued, int frame);
+    bool moveCapExempt = false;
+    bool CapExempt(CCircuitUnit* unit) const;  // unit (air, all-terrain) or task (spam lanes)
     struct IssueTrace { int frame=-1, count=0, reported=-30; };
     std::map<CCircuitUnit*, IssueTrace> issueTrace;
     void TraceIssue(CCircuitUnit* unit, unsigned int fromIndex, bool direct);

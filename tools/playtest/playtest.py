@@ -220,6 +220,27 @@ def stage_opponent(d, dll, data):
     log("staged opponent %s/%s from %s" % (OPPONENT_SHORT, OPPONENT_VERSION, dll))
 
 
+def disable_chat_widget(d):
+    """Headless only: switch BAR's Chat widget off in this write dir's LuaUI/Config/BYAR.lua.
+    Chat stores every console line and trims them only while drawing; spring-headless never
+    draws, so with the AI's log lines LuaUI grew ~4 KB per line until it ran out of memory
+    (2026-12-01 A/B: 282 MB vs 41 MB after 20 game minutes, luamem-ab/RESULTS.md)."""
+    cfg = d / "LuaUI" / "Config" / "BYAR.lua"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    if not cfg.exists():
+        cfg.write_text("return {\n\tallowUserWidgets = true,\n\tdata = {},\n\torder = {\n\t\tChat = 0,\n\t},\n}\n",
+                       encoding="utf-8")
+        return
+    text = cfg.read_text(encoding="utf-8", errors="replace")
+    new, n = re.subn(r"(?m)^(\s*)Chat = -?\d+,", r"\g<1>Chat = 0,", text)
+    if n == 0:
+        new, n = re.subn(r"(?m)^(\s*)order = \{", lambda m: m.group(1) + "order = {\n" + m.group(1) + "\tChat = 0,", text, count=1)
+    if n == 0:
+        new = re.sub(r"^(\s*return \{)", lambda m: m.group(1) + "\n\torder = {\n\t\tChat = 0,\n\t},", text, count=1)
+    if new != text:
+        cfg.write_text(new, encoding="utf-8")
+
+
 def stage(args):
     stage_started = time.monotonic()
     if not str(args.dir).strip():
@@ -367,6 +388,9 @@ def stage(args):
         (wdir / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         log("staged widget %s" % src.name)
 
+    if getattr(args, "headless", False):
+        disable_chat_widget(d)
+        log("Chat widget off (headless: it never trims its stored lines)")
     (d / "screenshots").mkdir(exist_ok=True)
     manifest = {
         "staged": dt.datetime.now().isoformat(timespec="seconds"),

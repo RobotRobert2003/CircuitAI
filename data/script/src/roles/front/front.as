@@ -65,6 +65,7 @@ namespace RoleFront {
         FrontTactical::Reset();
         FrontAgitatorCounter::Reset();
         FrontPorcClusterCounter::Reset();
+        AirBuildRequest::Reset();   // owner 2026-12-02: air-built high-ground artillery requests
         FrontLongAA::Reset();
         // owner 2026-11-27: no wind / solar / advanced solar / T1 converter while a fusion stands, whoever orders it
         if (Global::RoleSettings::Front::NoT1EcoAfterFusion) @Global::energyAllowed = @FrontReclaim::EnergyAllowed;

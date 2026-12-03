@@ -38,6 +38,7 @@
 #include "json/json.h"
 
 #include "spring/SpringMap.h"
+#include "spring/SpringCallback.h"
 
 #include "OOAICallback.h"
 #include "WeaponDef.h"
@@ -1532,6 +1533,113 @@ bool CTerrainManager::CanReserveBuilding(CCircuitDef* cdef, const AIFloat3& posi
 	return layoutEnabled && ReservationCells(cdef, pos, facing, c1, c2) && CanBeBuiltAt(cdef, pos) && IsSlotFree(c1, c2, 0, -1)
 			&& !layout_rank::OverlapsAny(layout_rank::CellRect{c1.x, c1.y, c2.x, c2.y}, FactoryExitLanes())  // D-099
 			&& IsEngineBuildable(cdef, pos, facing);  // D-116: last, the one engine call
+}
+
+// Lolcannon site clearing (owner 2026-11-24, lolcannon_clear.as): 17 live rounds reclaimed their
+// blockers and none reserved its site, because the footprint was held by ground reclaim cannot free.
+// This answers, before a round, what would still refuse the footprint once the round's own
+// structures (ownIds) and the allied structures on it are gone. Their blocker marks are lifted for
+// the test and put back (counted marks, exact); nothing else changes. Reasons, in CanReserveBuilding's
+// order: factory corridor / exit lane, an allied plan (zone, slot, exit, task; a structure only when
+// !allyStructuresGo), one of our layout zones, a metal/geo spot, one of our reservations (named, and
+// whether it is the slot of a structure the round reclaims: MarkSlotRecycled frees that one), a
+// structure we keep. The engine's ground test is not run: the structures still stand.
+// O(footprint cells + allied entries + ownIds marks); planning time only, never per frame.
+std::string CTerrainManager::ClearedReserveBlock(CCircuitDef* cdef, const AIFloat3& position, int facing,
+	const std::vector<int>& ownIds, bool allyStructuresGo, std::string& allyDefs)
+{
+	allyDefs.clear();
+	if ((cdef == nullptr) || (cdef->GetDef() == nullptr)) return "no def";
+	if ((facing < 0) || (facing > 3)) facing = UNIT_FACING_SOUTH;
+	AIFloat3 pos = position;
+	CorrectPosition(pos);
+	pos = Pos2BuildPos(cdef, pos, facing);
+	int2 c1, c2;
+	if (!ReservationCells(cdef, pos, facing, c1, c2)) return "off map";
+	if (FactoryCorridorBlocked(c1, c2)) return "a factory corridor";
+	if (layout_rank::OverlapsAny(layout_rank::CellRect{c1.x, c1.y, c2.x, c2.y}, FactoryExitLanes())) return "a factory exit lane";
+	const int frame = circuit->GetLastFrame();
+	std::string why;
+	if (circuit->GetAllyTeam() != nullptr) {
+		const allied_layout::Rect rect{c1.x, c1.y, c2.x, c2.y};
+		circuit->GetAllyTeam()->GetLayoutReservations().ForEachBlockingOther(circuit->GetTeamId(), rect,
+			[&](int owner, int kind, int id, const allied_layout::Rect&) {
+				if (kind == allied_layout::Reservations::STRUCTURE) {
+					CAllyUnit* u = circuit->GetFriendlyUnit(id);
+					const bool standing = (u != nullptr) && (u->GetCircuitDef() != nullptr) && (u->GetUnit()->GetTeam() == owner);
+					if (standing) {
+						if (!allyDefs.empty()) allyDefs += ",";
+						allyDefs += u->GetCircuitDef()->GetDef()->GetName() + std::string(":") + std::to_string(id);
+						if (allyStructuresGo) return;
+						if (why.empty()) why = "team " + std::to_string(owner) + "'s " + u->GetCircuitDef()->GetDef()->GetName();
+						return;
+					}
+					// a record whose structure left that team (given away) or is gone: stale ground
+					if (why.empty()) why = "team " + std::to_string(owner) + "'s record of structure " + std::to_string(id)
+						+ ((u == nullptr) ? " (gone)" : " (now team " + std::to_string(u->GetUnit()->GetTeam()) + "'s)");
+					return;
+				}
+				if (why.empty()) {
+					static const char* names[] = {"slot", "zone", "exit corridor", "build task", "structure", "slot", "zone"};
+					why = "team " + std::to_string(owner) + "'s planned " + names[std::clamp(kind, 0, 6)] + " " + std::to_string(id);
+				}
+			});
+	}
+	if (!why.empty()) return why;
+	if (localReservations.OverlapsZone({c1.x, c1.y, c2.x, c2.y})) {
+		int zone = 0;
+		for (int z = c1.y; z < c2.y && zone == 0; ++z) for (int x = c1.x; x < c2.x && zone == 0; ++x) zone = ZoneAt(x, z);
+		std::string name;
+		for (const auto& kv : layoutZones) if (kv.second == zone) { name = " (" + kv.first + ")"; break; }
+		return "our layout zone " + std::to_string(zone) + name;
+	}
+	// lift the round's own structures (and, allyStructuresGo, the allied ones we mark) for the test
+	std::vector<SStructure> lifted;
+	if (allyStructuresGo) {
+		if (circuit->IsAllyAware()) MarkAllyBuildings();
+		for (const SStructure& s : markedAllies) {
+			int2 a, b;
+			if (!ReservationCells(s.cdef, s.pos, s.facing, a, b) || a.x >= c2.x + 8 || c1.x >= b.x + 8 || a.y >= c2.y + 8 || c1.y >= b.y + 8) continue;
+			MarkBlocker(s, false);
+			lifted.push_back(s);
+		}
+	}
+	for (int id : ownIds) {
+		CCircuitUnit* u = circuit->GetTeamUnit(id);
+		if ((u == nullptr) || (u->GetCircuitDef() == nullptr) || u->GetCircuitDef()->IsMobile()) continue;
+		const int f = u->GetUnit()->GetBuildingFacing();
+		SStructure s = {-1, u->GetCircuitDef(), u->GetPos(frame) + u->GetCircuitDef()->GetMidPosOffset(f), f};
+		MarkBlocker(s, false);
+		lifted.push_back(s);
+	}
+	const SBlockingMap::SM all = static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
+	for (int z = c1.y; z < c2.y && why.empty(); ++z) {
+		for (int x = c1.x; x < c2.x && why.empty(); ++x) {
+			if (!blockingMap.IsInBounds(x, z)) { why = "the map edge"; break; }
+			if (blockingMap.IsResourceSite(x, z)) { why = "a metal/geo spot"; break; }
+			if (!blockingMap.IsBlocked(x, z, all)) continue;
+			if (!blockingMap.IsReserved(x, z)) {
+				why = "a structure we keep (cell " + std::to_string(x * SQUARE_SIZE * 2) + ", " + std::to_string(z * SQUARE_SIZE * 2) + ")";
+				break;
+			}
+			// one of our reservations: which, and is it a round blocker's own slot
+			why = "our reservation";
+			for (const auto& kv : reservations) {
+				const SReservation& r = kv.second;
+				int2 r1, r2;
+				if (!ReservationCells(r.def, r.pos, r.facing, r1, r2) || x < r1.x || x >= r2.x || z < r1.y || z >= r2.y) continue;
+				// a round blocker's own slot: the round's reclaim marks it recycled (MarkSlotRecycled), so
+				// it is erased, not restored, when its structure goes
+				if ((r.unitId != 0) && (std::find(ownIds.begin(), ownIds.end(), r.unitId) != ownIds.end())) { why.clear(); break; }
+				why = std::string("our reservation ") + r.def->GetDef()->GetName() + " " + std::to_string(r.id)
+					+ (r.unitId != 0 ? " (a standing structure's slot)" : (layoutInts.count("native.lost." + std::to_string(r.id)) > 0
+						? " (a lost structure's slot, kept to be rebuilt)" : ""));
+				break;
+			}
+		}
+	}
+	for (const SStructure& s : lifted) MarkBlocker(s, true);
+	return why;
 }
 
 bool CTerrainManager::IsEngineBuildable(CCircuitDef* cdef, const AIFloat3& buildPos, int facing) const
@@ -4195,12 +4303,16 @@ AIFloat3 CTerrainManager::PackNearPoint(CCircuitDef* cdef, const AIFloat3& pos, 
 }
 
 AIFloat3 CTerrainManager::FindDropSpot(CCircuitUnit* cargo, const AIFloat3& around, float maxRadius,
-		const std::vector<AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat, float maxAirThreat)
+		const std::vector<AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat, float maxAirThreat, bool walkOnly)
 {
 	if (cargo == nullptr) {
 		return -RgtVector;
 	}
-	const SBlockingMap::SM solid = static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
+	// walkOnly: a unit walking out of the way may stand on planned ground
+	const SBlockingMap::SM solid = walkOnly
+			? static_cast<SBlockingMap::SM>(static_cast<unsigned short>(SBlockingMap::StructMask::ALL)
+				& ~static_cast<unsigned short>(SBlockingMap::StructMask::RESERVED))
+			: static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
 	CMap* map = circuit->GetMap();
 	SMobileType* cargoMove = GetMobileTypeById(cargo->GetCircuitDef()->GetMobileId());
 	std::vector<layout_rank::Pt> refused;  // D-091 via D-094
@@ -4247,6 +4359,85 @@ AIFloat3 CTerrainManager::FindDropSpot(CCircuitUnit* cargo, const AIFloat3& arou
 			return p;
 		}
 	}
+	return -RgtVector;
+}
+
+namespace {
+// A factory's yard: footprint plus the lane in front of its door. dx/dz the door
+// direction, hx/hz half sizes after facing (CFactoryManager::ClearYards' box).
+struct SYardBox {
+	float x1, x2, z1, z2, hx, hz, dx, dz;
+};
+SYardBox YardBoxOf(CCircuitUnit* factory, const AIFloat3& fp)
+{
+	UnitDef* def = factory->GetCircuitDef()->GetDef();
+	const int facing = factory->GetUnit()->GetBuildingFacing();
+	float hx = def->GetXSize() * SQUARE_SIZE * 0.5f;
+	float hz = def->GetZSize() * SQUARE_SIZE * 0.5f;
+	if ((facing == UNIT_FACING_EAST) || (facing == UNIT_FACING_WEST)) std::swap(hx, hz);
+	float dx = 0.f, dz = 1.f;  // south +z, east +x, north -z, west -x
+	switch (facing) {
+		case UNIT_FACING_EAST:  dx = 1.f;  dz = 0.f;  break;
+		case UNIT_FACING_NORTH: dx = 0.f;  dz = -1.f; break;
+		case UNIT_FACING_WEST:  dx = -1.f; dz = 0.f;  break;
+		default: break;
+	}
+	const float lane = SQUARE_SIZE * 6;
+	SYardBox b{fp.x - hx, fp.x + hx, fp.z - hz, fp.z + hz, hx, hz, dx, dz};
+	if (dx > 0.f) b.x2 += lane; else if (dx < 0.f) b.x1 -= lane;
+	if (dz > 0.f) b.z2 += lane; else if (dz < 0.f) b.z1 -= lane;
+	return b;
+}
+}  // namespace
+
+CCircuitUnit* CTerrainManager::FactoryYardOf(CCircuitUnit* unit, int frame)
+{
+	if (unit == nullptr) return nullptr;
+	CFactoryManager* factoryMgr = circuit->GetFactoryManager();
+	const AIFloat3& p = unit->GetPos(frame);
+	// the biggest factory (a gantry) reaches ~120 elmos from its centre to its lane end
+	const std::vector<int> ids = circuit->GetCallback()->GetFriendlyUnitIdsIn(p, SQUARE_SIZE * 24, false);
+	for (int id : ids) {
+		CCircuitUnit* f = circuit->GetTeamUnit(id);
+		if ((f == nullptr) || (f == unit) || f->IsDead() || f->GetCircuitDef()->IsMobile()
+			|| (factoryMgr->GetFactoryDef(f->GetCircuitDef()) == nullptr) || f->GetUnit()->IsBeingBuilt()) continue;
+		const SYardBox b = YardBoxOf(f, f->GetPos(frame));
+		if ((p.x >= b.x1) && (p.x <= b.x2) && (p.z >= b.z1) && (p.z <= b.z2)) return f;
+	}
+	return nullptr;
+}
+
+AIFloat3 CTerrainManager::FindYardExit(CCircuitUnit* unit, CCircuitUnit* factory, int frame)
+{
+	if ((unit == nullptr) || (factory == nullptr)) return -RgtVector;
+	const AIFloat3& fp = factory->GetPos(frame);
+	const AIFloat3& p = unit->GetPos(frame);
+	const SYardBox b = YardBoxOf(factory, fp);
+	// to the side of the door nearer the unit, clear of the exit lane
+	const float sx = -b.dz, sz = b.dx;
+	const float side = ((p.x - fp.x) * sx + (p.z - fp.z) * sz) >= 0.f ? 1.f : -1.f;
+	const float halfLen = (b.dx != 0.f) ? b.hx : b.hz;
+	const float halfWid = (b.dx != 0.f) ? b.hz : b.hx;
+	const float r = unit->GetCircuitDef()->GetRadius();
+	const AIFloat3 wants[2] = {
+		AIFloat3(fp.x + b.dx * (halfLen + SQUARE_SIZE * 4 + r) + sx * side * (halfWid + SQUARE_SIZE * 4 + r), p.y,
+				 fp.z + b.dz * (halfLen + SQUARE_SIZE * 4 + r) + sz * side * (halfWid + SQUARE_SIZE * 4 + r)),
+		AIFloat3(fp.x + sx * side * (halfWid + SQUARE_SIZE * 6 + r), p.y,
+				 fp.z + sz * side * (halfWid + SQUARE_SIZE * 6 + r)),
+	};
+	SArea* area = unit->GetArea();
+	// strict, then planned ground allowed
+	for (int pass = 0; pass < 2; ++pass) {
+		for (const AIFloat3& want : wants) {
+			const AIFloat3 out = FindDropSpot(unit, want, SQUARE_SIZE * 24, {}, 0.f, -1.f, -1.f, pass == 1);
+			if (geom::is_valid(out) && CanMoveToPos(area, out)) return out;
+		}
+	}
+	// last: the lane-side point itself, the engine's pathing finds the way
+	AIFloat3 last = wants[0];
+	CorrectPosition(last);
+	last.y = circuit->GetMap()->GetElevationAt(last.x, last.z);
+	if (CanMoveToPos(area, last)) return last;
 	return -RgtVector;
 }
 
@@ -7471,6 +7662,131 @@ bool CTerrainManager::SnapSteepGoal(CCircuitUnit* unit, const AIFloat3& from, AI
 		}
 		if (bestScore < std::numeric_limits<float>::max()) {
 			to = best;
+			return true;
+		}
+	}
+	return false;
+}
+
+const CTerrainManager::SGroundIslands* CTerrainManager::GetGroundIslands(int mobileId)
+{
+	const SMobileType* mt = GetMobileTypeById(mobileId);
+	const FloatVec& slope = terrainData->GetSlopeMap();
+	const int w = terrainData->GetSlopeMapXSize();
+	if ((mt == nullptr) || slope.empty() || (w <= 0)) return nullptr;
+	const int h = int(slope.size()) / w;
+	const int frame = circuit->GetLastFrame();
+	SGroundIslands& gi = groundIslands[mobileId];
+	if ((gi.builtFrame >= 0) && (frame - gi.builtFrame < FRAMES_PER_SEC * 180)
+			&& (gi.label.size() == size_t(w) * size_t(h))) {
+		return &gi;
+	}
+	gi.builtFrame = frame;
+	gi.label.assign(size_t(w) * size_t(h), 0);
+	gi.size.assign(1, 0);
+	std::vector<std::uint8_t> ok(size_t(w) * size_t(h));
+	for (int z = 0; z < h; ++z) {
+		for (int x = 0; x < w; ++x) ok[z * w + x] = GroundCellOk(mt, x, z) ? 1 : 0;
+	}
+	int next = 1;
+	for (int i0 = 0; i0 < w * h; ++i0) {
+		if (!ok[i0] || (gi.label[i0] != 0)) continue;
+		const std::uint16_t id = (next < 65535) ? std::uint16_t(next++) : std::uint16_t(65535);
+		if (gi.size.size() <= id) gi.size.resize(size_t(id) + 1, 0);
+		groundIslandQueue.clear();
+		groundIslandQueue.push_back(i0);
+		gi.label[i0] = id;
+		for (size_t q = 0; q < groundIslandQueue.size(); ++q) {
+			const int i = groundIslandQueue[q];
+			const int x = i % w, z = i / w;
+			auto push = [&](int j) {
+				if (ok[j] && (gi.label[j] == 0)) { gi.label[j] = id; groundIslandQueue.push_back(j); }
+			};
+			if (x > 0) push(i - 1);
+			if (x < w - 1) push(i + 1);
+			if (z > 0) push(i - w);
+			if (z < h - 1) push(i + w);
+		}
+		gi.size[id] += int(groundIslandQueue.size());
+	}
+	return &gi;
+}
+
+std::uint16_t CTerrainManager::GroundIslandAt(const CCircuitDef* cdef, const AIFloat3& pos)
+{
+	if ((cdef == nullptr) || cdef->IsAbleToFly()) return 65535;
+	const SGroundIslands* gi = GetGroundIslands(cdef->GetMobileId());
+	if (gi == nullptr) return 65535;
+	const std::vector<std::uint16_t>* lab = &gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab->size()) / std::max(1, w);
+	const int x = int(pos.x) / GR_CELL, z = int(pos.z) / GR_CELL;
+	if ((x < 0) || (z < 0) || (x >= w) || (z >= h)) return 0;
+	return (*lab)[z * w + x];
+}
+
+bool CTerrainManager::SnapIslandGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius, const char*& why)
+{
+	why = "";
+	if ((unit == nullptr) || unit->GetCircuitDef()->IsAbleToFly()) return false;
+	// Ships and submarines keep the steep-only snap (caller fallback): their "islands" are
+	// water bodies, and the island snap is for land units at cliffs (owner 2026-12-02).
+	const SMobileType* mt = GetMobileTypeById(unit->GetCircuitDef()->GetMobileId());
+	if ((mt == nullptr) || (!mt->canHover && (mt->maxElevation < 0.f))) return false;
+	const SGroundIslands* gi = GetGroundIslands(unit->GetCircuitDef()->GetMobileId());
+	if (gi == nullptr) return false;
+	const std::vector<std::uint16_t>& lab = gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab.size()) / std::max(1, w);
+	auto at = [&](int x, int z) -> std::uint16_t {
+		return ((x < 0) || (z < 0) || (x >= w) || (z >= h)) ? std::uint16_t(0) : lab[z * w + x];
+	};
+	// the unit's island: its own cell, or a standable neighbour when it stands on a slope edge
+	const int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	std::uint16_t home = at(fx, fz);
+	for (int r = 1; (r <= 2) && (home == 0); ++r) {
+		for (int dz = -r; (dz <= r) && (home == 0); ++dz) {
+			for (int dx = -r; (dx <= r) && (home == 0); ++dx) home = at(fx + dx, fz + dz);
+		}
+	}
+	if ((home == 0) || (home == 65535)) return false;  // unknown: keep the order
+	const int gx = int(to.x) / GR_CELL, gz = int(to.z) / GR_CELL;
+	const std::uint16_t goal = at(gx, gz);
+	if (goal == home) return false;
+	// The unit stands on a small island (wedged on a ledge, or the slope model is stricter
+	// than the engine here), or the goal's island is the bigger one: do not trap it; the
+	// steep-only snap (caller fallback) handles it as before.
+	const int homeSize = (home < gi->size.size()) ? gi->size[home] : 0;
+	const int goalSize = (goal < gi->size.size()) ? gi->size[goal] : 0;
+	if ((homeSize < 256) || ((goal != 0) && (goalSize >= homeSize))) return false;
+	why = (goal == 0) ? "steep" : "island";
+	// nearest cell of the unit's island around the goal, ring by ring
+	const int rmax = std::max(1, int(radius) / GR_CELL);
+	for (int r = 1; r <= rmax; ++r) {
+		float bestScore = std::numeric_limits<float>::max();
+		AIFloat3 best;
+		for (int dz = -r; dz <= r; ++dz) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if ((std::abs(dx) != r) && (std::abs(dz) != r)) continue;
+				if (at(gx + dx, gz + dz) != home) continue;
+				AIFloat3 p((gx + dx) * GR_CELL + GR_CELL / 2, to.y, (gz + dz) * GR_CELL + GR_CELL / 2);
+				if (!geom::is_in_map(p)) continue;
+				const float score = p.SqDistance2D(to) + 0.0625f * p.SqDistance2D(from);
+				if (score < bestScore) { bestScore = score; best = p; }
+			}
+		}
+		if (bestScore < std::numeric_limits<float>::max()) {
+			to = best;
+			return true;
+		}
+	}
+	// none near: walk the straight line from the goal back toward the unit
+	const float dist = std::sqrt(from.SqDistance2D(to));
+	const int steps = std::min(1024, int(dist / (GR_CELL / 2)) + 1);
+	for (int k = 1; k <= steps; ++k) {
+		const float t = float(k) / steps;
+		const AIFloat3 p(to.x + (from.x - to.x) * t, to.y, to.z + (from.z - to.z) * t);
+		const int px = int(p.x) / GR_CELL, pz = int(p.z) / GR_CELL;
+		if (at(px, pz) == home) {
+			to = AIFloat3(px * GR_CELL + GR_CELL / 2, to.y, pz * GR_CELL + GR_CELL / 2);
 			return true;
 		}
 	}

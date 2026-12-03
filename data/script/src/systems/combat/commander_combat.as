@@ -237,6 +237,10 @@ namespace CommanderCombat {
             Option("commander_group_high_ground_radius",300.f);
             Option("commander_group_high_ground_gain",24.f);
             Option("commander_group_high_ground_forward",64.f);
+            Option("commander_group_high_ground_air",0.f);      // owner 2026-12-02: unreachable high ground by AIR air constructors
+            Option("commander_group_high_ground_air_pending_seconds",290.f);
+            Option("commander_group_high_ground_air_serve_seconds",1200.f);
+            Option("commander_group_high_ground_air_retry_seconds",600.f);
             Option("commander_group_launcher_heavy",0.f);
             Option("commander_group_launcher_heavy_ahead",260.f);
             Option("commander_group_launcher_heavy_radius",350.f);
@@ -274,6 +278,13 @@ namespace CommanderCombat {
             Option("front_work_behind",400.f);
             Option("jam_safe",0.f);
             Option("jam_heavy_cost",900.f);
+            // Owner 2026-11-25: FRONT commanders stay inside live friendly jammer cover.
+            Option("jam_leash",0.f);
+            Option("jam_leash_margin",64.f);
+            Option("jam_leash_search",3000.f);
+            Option("jam_leash_mobile_lead",128.f);
+            Option("jam_leash_hold",0.f);          // owner 2026-11-25: jammer died -> hold behind our furthest lane porc
+            Option("jam_leash_hold_behind",300.f);
             Option("front_push_screen",0.f);
             Option("front_push_until_seconds",0.f);
             Option("front_push_home_riot",0.f);

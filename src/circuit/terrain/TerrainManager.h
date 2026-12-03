@@ -175,6 +175,13 @@ public:
 	int ReserveNanoBlock(CCircuitUnit* factory, CCircuitDef* nanoDef, int cols, int rows, int gap);
 	// Dry run of ReserveBuilding: would it be accepted? No marks, no log.
 	bool CanReserveBuilding(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing);
+	// Lolcannon site clearing (owner 2026-11-24): what keeps cdef's footprint at pos from being
+	// reserved once our structures ownIds are reclaimed and (allyStructuresGo) every allied structure
+	// on it is gone; "" = nothing (the engine's own ground test is left to the real reserve, since the
+	// structures still stand). allyDefs gets "name:id" of each allied structure over it (comma list).
+	// Reclaim never frees reserved ground: layout zones, reservations and lanes are reported.
+	std::string ClearedReserveBlock(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing,
+		const std::vector<int>& ownIds, bool allyStructuresGo, std::string& allyDefs);
     springai::AIFloat3 CanonicalBuildPosition(const CCircuitDef* cdef, const springai::AIFloat3& pos, int facing) const;
     bool IsAlliedSpaceFree(const CCircuitDef* cdef, const springai::AIFloat3& pos, int facing) const;
     bool StrictReservationAllowed(int id) const;
@@ -446,7 +453,18 @@ public:
 	// footprint covers it, and it is at least `avoidRadius` from every point in
 	// `avoid` (spots the engine already refused). -RgtVector when none.
 	springai::AIFloat3 FindDropSpot(CCircuitUnit* cargo, const springai::AIFloat3& around, float maxRadius,
-			const std::vector<springai::AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat = -1.f, float maxAirThreat = -1.f);
+			const std::vector<springai::AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat = -1.f, float maxAirThreat = -1.f,
+			bool walkOnly = false);
+	// 12-02 (constructor 21584 never left its lab pad: every spot near a TECH lab
+	// was planned ground, so the strict search found none and nothing moved it):
+	// where a ground unit on factory `factory`'s yard walks to, out the door and
+	// to the side of the exit lane. Strict first (no structure or planned ground),
+	// then walkOnly (planned ground is walkable), then the bare lane-side point
+	// when the unit's move area reaches it. -RgtVector when none.
+	springai::AIFloat3 FindYardExit(CCircuitUnit* unit, CCircuitUnit* factory, int frame);
+	// The factory whose yard (footprint plus the 6-square lane in front of the
+	// door) holds `unit`, or nullptr. Our own finished factories only.
+	CCircuitUnit* FactoryYardOf(CCircuitUnit* unit, int frame);
 	// Nearest unconsumed, unclaimed slot of a group, armed or held (a pinned
 	// task may take a held slot; NextSlot serves the armed ones only).
 	int NextSlotAny(int group, const springai::AIFloat3& anchor) const;
@@ -764,6 +782,19 @@ public:
 	// stand on within radius (toward `from` on ties). No flood fill. True if moved.
 	bool SnapSteepGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to, float radius);
 	void MarkGroundGoalBad(CCircuitUnit* unit, const springai::AIFloat3& to);
+	// Owner 2026-11-27 (All That Glitters: Fatboys and Thugs sent onto cliff islands and
+	// plateau tops, then idle at the foot): every 16-elmo cell labelled with its connected
+	// "ground island" for the unit's own move type (slope / depth / height, 4-neighbour),
+	// built once per move type and refreshed every 180 s. A ground goal on another island
+	// than the unit's (cliff-locked plateau, mountain top, standable ledge in a cliff face,
+	// steep cell) moves to the nearest cell of the unit's island within radius, else to the
+	// last cell of the unit's island on the straight line toward the goal. Air / no move
+	// type / unknown: unchanged. why = "steep" or "island" when the goal is off the unit's
+	// island ("" when it is fine). O(1) when the goal is fine.
+	bool SnapIslandGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to,
+			float radius, const char*& why);
+	// 0 = not standable, 65535 = unknown (air, too many islands), else the island id.
+	std::uint16_t GroundIslandAt(const CCircuitDef* cdef, const springai::AIFloat3& pos);
 	// Owner 2026-11-24: one 16-elmo slope-map cell test with the def's own move type (steep,
 	// too deep, too high). Air / no move type / no slope map: true. O(1).
 	bool CanStandAt(const CCircuitDef* cdef, const springai::AIFloat3& pos) const;
@@ -782,6 +813,10 @@ private:
 	int GroundBfs(const terrain::SMobileType* mt, int sx, int sz, int x0, int z0, int x1, int z1,
 			int gx, int gz, bool& touchedBorder);
 	bool GroundReachBudget();
+	struct SGroundIslands { std::vector<std::uint16_t> label; std::vector<int> size; int builtFrame = -1; };
+	const SGroundIslands* GetGroundIslands(int mobileId);
+	std::unordered_map<int, SGroundIslands> groundIslands;
+	std::vector<int> groundIslandQueue;
 	std::unordered_map<std::uint64_t, std::pair<int, std::int8_t>> groundPocketCache;  // key -> (expire, enclosed)
 	std::unordered_map<std::uint64_t, std::pair<int, std::int8_t>> groundPairCache;    // key -> (expire, verdict)
 	std::unordered_map<std::uint64_t, int> groundBadGoals;  // key -> expire frame

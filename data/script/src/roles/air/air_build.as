@@ -165,6 +165,9 @@ namespace AirBuild {
                 if (pending[i] is null || pending[i].IsDead()) continue;
                 if (projects.findByRef(pending[i]) >= 0) continue;
                 if (AirSightAA::Ours(pending[i])) continue;   // owner 2026-11-24: a builder's AA interrupt order (air_sight_aa.as)
+                // owner 2026-12-02: a FRONT ally's high-ground gun (air_artillery.as); cancelling it here killed every
+                // air-built gun 1-3 s after the ack (mescaline 12-01, "never placed")
+                if (AirArtillery::Ours(pending[i])) continue;
                 IBuilderTask@ t = cast<IBuilderTask>(pending[i]);
                 if (t !is null && t.target is null) {
                     GenericHelpers::LogUtil("[AIR][Claim] cancel unowned native order " + (t.buildDef is null ? "?" : t.buildDef.GetName()), 1);

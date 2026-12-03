@@ -16,6 +16,7 @@
 #include "../systems/combat/battle_squads.as"
 #include "../systems/production/tech_rush_squad.as"
 #include "../systems/production/squad_utility.as"
+#include "../systems/production/t1_veh_arty_group.as"
 
 namespace Military {
 
@@ -204,6 +205,7 @@ namespace Military {
 		GremlinEcoFire::UnitAdded(unit);  // Gremlins fire only at enemy economy
 		ThugFireAtWill::UnitAdded(unit);  // Thugs and Maces always fire at will (owner 2026-10-19)
 		HeavyWave::UnitAdded(unit);       // owner 2026-11-16: counts our gantry heavies, admits held wave members
+		T1VehArtyGroup::UnitAdded(unit);  // owner 2026-12-02: T1 vehicle artillery index + group recruits
 		TechRushSquad::UnitAdded(unit);   // owner 2026-11-24: the t3rush opening's battle squad
 		SquadUtility::UnitAdded(unit);    // owner 2026-11-29: T3 squad radar / jammer / flak (and the ones we build for an ally)
 		AirEmergencyDefense::UnitAdded(unit);   // owner 2026-11-24: TECH heavy T3s an air emergency can send
@@ -223,6 +225,7 @@ namespace Military {
         CommanderGroup::OnRemoved(unit);
         TechHeavyDelivery::Removed(unit);
         HeavyWave::UnitRemoved(unit);
+        T1VehArtyGroup::UnitRemoved(unit);
         TechRushSquad::UnitRemoved(unit);
         TechCapitalRush::Removed(unit);
 		Team::Ferry::OnUnitRemoved(unit);
@@ -249,6 +252,7 @@ namespace Military {
         FrontOpener::Load(); // retire ephemeral opener task ownership after reload
         HeavyWave::Load(); // held heavies back to ordinary military policy
         BattleSquads::Load(); // owner 2026-11-24: native squads keep their last lane goal
+        T1VehArtyGroup::Load();
         TechRushSquad::Load();
         SquadUtility::Load();
         FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy

@@ -28,6 +28,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace circuit {
@@ -253,6 +254,16 @@ struct CommanderSafetyConfig {
     float decoyHealthRetreat=.9f,decoyHealthRecover=.95f;
     float decoyBait=1; // reuse safety/lane work, never plan a real-commander D-gun attack
     float jamSafe=0,jamHeavyCost=900;
+    // Owner 2026-11-25 (Swirly Rock, AI 14 armcom 573): a FRONT commander's front
+    // goal and work sites stay inside live friendly jammer cover (jammer radius
+    // minus jamLeashMargin; a mobile jammer adds jamLeashMobileLead, it follows).
+    // Off while no active jammer stands within jamLeashSearch (early game).
+    float jamLeash=0,jamLeashMargin=64,jamLeashSearch=3000,jamLeashMobileLead=128;
+    // Owner 2026-11-25: once the leash was on and the last jammer is gone, the
+    // commander holds jamLeashHoldBehind behind the furthest forward friendly
+    // porc on its lane (no goal or work site ahead of that) until a new jammer
+    // is live (jamLeashHold 1).
+    float jamLeashHold=0,jamLeashHoldBehind=300;
     float cloakEnergyRetreat=0,cloakRetreatDistance=600;
     // D-472: seconds without threat after which an energy retreat whose
     // reserve the team cannot store ends anyway. 0 keeps the D-373 latch.
@@ -423,6 +434,11 @@ struct CommanderGroupConfig {
     // ground at least highGroundGain above its site within highGroundRadius, no more than highGroundForward
     // further towards the enemy; else the site stands. highGround 0: off.
     float highGround=0,highGroundRadius=300,highGroundGain=24,highGroundForward=64;
+    // Owner 2026-12-02: higher ground no seat can stand within build distance of is asked of an AIR ally's air
+    // constructors (script AirBuildRequest, CommanderAirAsk*); that gun is not built on the ground site while the
+    // ask is pending (highGroundAirPendingSeconds) or after an AIR built it (highGroundAirServeSeconds); a failed
+    // ask builds on the ground site and asks nothing for that spot for highGroundAirRetrySeconds. 0: off.
+    float highGroundAir=0,highGroundAirPendingSeconds=290,highGroundAirServeSeconds=1200,highGroundAirRetrySeconds=600;
     // Owner 2026-11-30: a finished T2 special launcher (launcherDefs) of ours within
     // launcherHeavySearch of the anchor gets one T2 heavy porc (launcherHeavyDefs)
     // launcherHeavyAhead elmos ahead of it towards the enemy, by a T2 seat; a heavy of
@@ -604,6 +620,9 @@ public:
     // keep-out zone (scouted laser tower range, recent shelling).
     bool KeepOutBlocks(CCircuitUnit* unit,const springai::AIFloat3& site) const;
     bool KeepOutWalkBlocks(CCircuitUnit* unit,const springai::AIFloat3& site) const;
+    // Owner 2026-11-25 jammer leash: true when the leash is active for this
+    // commander and the site lies outside every allowed jammer disc.
+    bool JamLeashBlocks(CCircuitUnit* unit,const springai::AIFloat3& site) const;
     bool CanResumeFrontTask(CCircuitUnit* unit, IUnitTask* task) const;
     // D-490: true when IBuilderTask::Reevaluate must not re-ask the policy for
     // this FRONT commander, because the task is its own construction.
@@ -704,7 +723,25 @@ private:
     bool T2Seat(const CCircuitUnit* unit) const;
     springai::AIFloat3 ForwardAt(const springai::AIFloat3& at) const;
     // Owner 2026-11-30: `site`, or nearby higher ground for a group artillery def (cfg highGround*).
-    springai::AIFloat3 ArtilleryHighGround(CCircuitDef* def,const springai::AIFloat3& site,CCircuitUnit* builder) const;
+    // Owner 2026-12-02: `air` (optional) is set when that gun is left to an AIR's air constructors (pending or
+    // built): the caller orders nothing; `site` is then returned unchanged.
+    springai::AIFloat3 ArtilleryHighGround(CCircuitDef* def,const springai::AIFloat3& site,CCircuitUnit* builder,bool* air=nullptr) const;
+    // Owner 2026-12-02: air-only high ground asked of an AIR by script. Keyed by the 64-elmo cell of the air site;
+    // state 1 = pending or served (no ground gun), 2 = failed (ground site); `until` its end frame. Asks made
+    // since script last drained them wait in airAsksNew. Bounded: one entry per distinct site, expired entries
+    // erased when met; nothing here is serialized (a reload asks again).
+    struct AirAsk { int key=0; int tier=1; springai::AIFloat3 site; };
+    struct AirAskState { int state=0; int until=0; };
+    mutable std::vector<AirAsk> airAsksNew;
+    mutable std::unordered_map<int,AirAskState> airAskStates;
+public:
+    int CommanderAirAskCount() const { return int(airAsksNew.size()); }
+    int CommanderAirAskKey(int i) const { return (i>=0 && i<int(airAsksNew.size()))?airAsksNew[i].key:-1; }
+    int CommanderAirAskTier(int i) const { return (i>=0 && i<int(airAsksNew.size()))?airAsksNew[i].tier:0; }
+    springai::AIFloat3 CommanderAirAskSite(int i) const;
+    void CommanderAirAsksClear() { airAsksNew.clear(); }
+    void CommanderAirResult(int key,bool built);
+private:
     int BlockArtilleryBuilt(const TacticalBlock& block,bool frames=false) const;
     // Owner 2026-11-19: no block gun unless this team has a finished EMP launcher
     // (armemp, cortron, legperdition) standing anywhere; answer cached per frame.
@@ -953,6 +990,17 @@ private:
     std::vector<int> jammerIds;
     std::vector<float> jammerRadii;
     void InitJammerRadii();
+    // Jammer leash cache, refreshed once a second per handled commander
+    // (one bounded friendly query of jam_leash_search, jammer defs only kept).
+    struct JamLeashDisc { commander::Point center; float allow=0; int id=-1; bool mobile=false; };
+    struct JamLeashState {
+        std::vector<JamLeashDisc> discs; int frame=-10000,logFrame=-10000; bool active=false;
+        // Hold: latched when cover was active and every jammer vanished.
+        bool hold=false; float holdProgress=-1; int holdPorc=-1;
+    };
+    std::map<int,JamLeashState> jamLeashCache;
+    void RefreshJamLeash(CCircuitUnit* unit,int frame);
+    springai::AIFloat3 JamLeashGoal(CCircuitUnit* unit,const springai::AIFloat3& goal);
     commander::JammerDemandMemory jammerDemand;
     std::map<int,commander::JammerOutage> jammerOutages;
     bool HealthControl(CCircuitUnit* unit,State& s,int frame);

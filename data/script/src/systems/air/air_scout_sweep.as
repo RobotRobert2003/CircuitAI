@@ -50,8 +50,54 @@ namespace AirScoutSweep {
     // call releases it; each plane to the far buildable edge of its lane and
     // back to its staging point (edges, turning).
     bool pendFull = false, untilFull = false;
+    // The mini wave (owner 2026-11-30): ScoutMiniT1Count T1 scouts at ScoutMiniSeconds, across
+    // to the opposite map edge and back on a 45-degree diagonal (Diagonal). Once a game.
+    bool miniDone = false, pendMini = false, wantMini = false;
+    void Mini() {
+        miniDone = true;
+        const int count = Global::RoleSettings::Air::ScoutMiniT1Count;
+        if (count <= 0 || forming || requested) {
+            GenericHelpers::LogUtil("[AIR][ScoutSweep] mini wave skipped: "+(count <= 0 ? "off" : "a package is already due"),1);
+            return;
+        }
+        pendT1 = count; pendRadar = 0; pendAt = AIFloat3(-1,0,-1); pendSpread = 0.0f;
+        pendUrgent = true; pendFull = true; pendMini = true; requested = true;
+        GenericHelpers::LogUtil("[AIR][ScoutSweep] mini wave: T1="+count+" across to the opposite edge, 45-degree diagonal home",1);
+    }
+    // From the edge point back toward home at 45 degrees: as far sideways (to the roomier
+    // side, inside the map) as it comes back along the axis, then on to its staging point.
+    AIFloat3 Diagonal(const AIFloat3 &in edge, const AIFloat3 &in home) {
+        AIFloat3 h, e;
+        WaveAxis(h, e);
+        const float dx = e.x-h.x, dz = e.z-h.z, length = sqrt(dx*dx+dz*dz);
+        if (length < 1.0f) return home;
+        const float fx = dx/length, fz = dz/length;
+        const float back = AiMax(0.0f, (edge.x-home.x)*fx+(edge.z-home.z)*fz);
+        const float left = LolCannonRecon::ToEdge(edge,-fz,fx,128.0f), right = LolCannonRecon::ToEdge(edge,fz,-fx,128.0f);
+        const float side = left >= right ? 1.0f : -1.0f;
+        const float run = AiMin(back, AiMax(left, right));
+        return AIFloat3(edge.x-fx*run+(-fz)*side*run, 0, edge.z-fz*run+fx*side*run);
+    }
     array<AIFloat3> edges;
     dictionary turning;  // flying wave planes not yet at their edge point
+    // Spawn tour (owner 2026-11-30, Hades Ponds: 4 Whispers of a lane sweep sat idle over a
+    // mostly dead base after arriving): a plain sweep plane, on reaching its lane goal, tours
+    // every enemy spawn spot (map file, enemy box: Lanes::EnemyStarts) nearest first, then
+    // flies home. tours: planes still due their tour. <= 8 spots, once per arrival.
+    dictionary tours, touring;  // touring: on the tour now (its end is logged with the reason)
+    array<AIFloat3>@ Tour(const AIFloat3 &in from) {
+        array<AIFloat3> left = Lanes::EnemyStarts();
+        array<AIFloat3> route;
+        AIFloat3 at = from;
+        while (!left.isEmpty()) {
+            uint best = 0;
+            for (uint i = 1; i < left.length(); ++i)
+                if (MapHelpers::SqDist(at, left[i]) < MapHelpers::SqDist(at, left[best])) best = i;
+            at = left[best]; route.insertLast(AirScreen::Clamp(at)); left.removeAt(best);
+        }
+        route.insertLast(AirScreen::Clamp(Global::Map::StartPos));
+        return route;
+    }
     bool Held() { return heldUntil >= 0 && ai.frame < heldUntil; }
     bool Flying(int id) { return flying.exists(""+id); }
     int Wanted(int kind) {
@@ -187,6 +233,9 @@ namespace AirScoutSweep {
     void EmergencyStarted() {
         if (!Enabled() || !AirEconomy::Active() || !Global::RoleSettings::Air::ScoutSweepEmergencyDraft) return;
         if (dispatching || (!forming && !requested)) return;   // nothing due, or the package is already flying out
+        // owner 2026-11-30: the 5:00 mini wave keeps its own route (opposite edge, 45-degree home);
+        // headless Kings Assault 12-02 drafted it to single enemy spawns at the first base contact
+        if ((forming && wantMini) || (!forming && pendMini)) return;
         if (emergencyDraftFrame >= 0 && ai.frame - emergencyDraftFrame < Global::RoleSettings::Air::ScoutSweepEmergencyRearmSeconds * SECOND) return;
         // the due package's counts and target: the forming one's, else the pending request's
         const int dueT1 = forming ? Wanted(0) : (pendT1 >= 0 ? pendT1 : Global::RoleSettings::Air::ScoutSweepT1Count);
@@ -283,6 +332,7 @@ namespace AirScoutSweep {
         if (probeSince < 0) probeSince = ai.frame;
         probeCall = ai.frame; probeCallBest = -1000.0f;
         owedNuke = false;  // the wave flies across, never to the latest nuke
+        pendMini = false; wantMini = false;  // a nuke wave takes over a mini wave
         if (forming && !dispatching) {
             wantUrgent = true; untilFull = !released;
             if (wantT1 >= 0) wantT1 = AiMax(wantT1, Global::RoleSettings::Air::ScoutSweepT1Count);
@@ -385,12 +435,12 @@ namespace AirScoutSweep {
     }
     void Begin() {
         if (ai.frame<planAfter) return;
-        wantT1=pendT1; wantRadar=pendRadar; wantAt=pendAt; wantSpread=pendSpread; wantUrgent=pendUrgent; untilFull=pendFull;
+        wantT1=pendT1; wantRadar=pendRadar; wantAt=pendAt; wantSpread=pendSpread; wantUrgent=pendUrgent; untilFull=pendFull; wantMini=pendMini;
         if (wantUrgent && firstPlantFrame<0) wantRadar=0;  // radar planes need the T2 plant
         if (Wanted(0)+Wanted(1)<=0) { pendT1=-1; pendRadar=-1; pendAt=AIFloat3(-1,0,-1); pendUrgent=false; requested=false; owedNuke=false;
             wantT1=-1; wantRadar=-1; wantAt=AIFloat3(-1,0,-1); wantUrgent=false; return; }
         if (!Plan()) { wantT1=-1; wantRadar=-1; wantAt=AIFloat3(-1,0,-1); wantUrgent=false; planAfter=ai.frame+10*SECOND; return; }
-        pendT1=-1; pendRadar=-1; pendAt=AIFloat3(-1,0,-1); pendUrgent=false; pendFull=false; released=false;
+        pendT1=-1; pendRadar=-1; pendAt=AIFloat3(-1,0,-1); pendUrgent=false; pendFull=false; pendMini=false; released=false;
         excluded.deleteAll(); members.deleteAll(); arrived.deleteAll();
         array<Id>@ ids = ai.GetOwnedUnitIds();
         for (uint i=0;i<ids.length();++i) {
@@ -499,6 +549,7 @@ namespace AirScoutSweep {
         if (probeSince >= 0) { int count = 0; ProbeNow(count); }
         // Lifecycle factory list: O(F) only until the first completed T2 plant.
         if (firstPlantFrame<0) for (uint i=0;i<Factory::factoryList.length();++i) PlantFinished(Factory::factoryList[i]);
+        if (!miniDone && Global::RoleSettings::Air::ScoutMiniSeconds > 0 && ai.frame >= Global::RoleSettings::Air::ScoutMiniSeconds*SECOND) Mini();
         if (nextPeriodic>=0 && ai.frame>=nextPeriodic) {
             GenericHelpers::LogUtil("[AIR][ScoutSweep] periodic due="+nextPeriodic,1);
             requested=true;
@@ -520,10 +571,29 @@ namespace AirScoutSweep {
             if (u !is null && u.task is task && task !is null && !task.IsDead()
                 && ai.frame<deadline && MapHelpers::SqDist(u.GetPos(ai.frame),end)>256.0f*256.0f) continue;
             if (u !is null && u.task is task && task !is null && !task.IsDead()
-                && MapHelpers::SqDist(u.GetPos(ai.frame),end)<=256.0f*256.0f)
+                && MapHelpers::SqDist(u.GetPos(ai.frame),end)<=256.0f*256.0f) {
                 GenericHelpers::LogUtil("[AIR][ScoutSweep] arrived unit="+u.id,1);
+                if (tours.exists(away[i])) {
+                    tours.delete(away[i]);
+                    array<AIFloat3>@ tour = Tour(u.GetPos(ai.frame));
+                    if (tour.length() > 1 && task.SetUnitRoute(u, tour, 256.0f)) {
+                        endpoints.set(away[i], tour[tour.length()-1]);
+                        expires.set(away[i], ai.frame+Global::RoleSettings::Air::ScoutSweepTimeoutSeconds*SECOND);
+                        GenericHelpers::LogUtil("[AIR][ScoutSweep] spawn tour unit="+u.id+" spawns="+(tour.length()-1)+" then home",1);
+                        touring.set(away[i], ai.frame);
+                        continue;
+                    }
+                }
+            }
+            int64 toured = -1;  // int64: dictionary::get into an int can read garbage
+            if (touring.get(away[i], toured)) {
+                const string why = u is null ? "lost" : (u.task !is task || task is null || task.IsDead()) ? "taken"
+                    : MapHelpers::SqDist(u.GetPos(ai.frame),end)<=256.0f*256.0f ? "home" : "timeout";
+                GenericHelpers::LogUtil("[AIR][ScoutSweep] spawn tour ended unit="+away[i]+" "+why+" after "+(ai.frame-int(toured))/SECOND+" s",1);
+                touring.delete(away[i]);
+            }
             if (u !is null && u.task is task) { u.SetIdleMode(1); u.SetFireState(u.circuitDef.GetFireState()); }
-            flying.delete(away[i]); endpoints.delete(away[i]); expires.delete(away[i]); turning.delete(away[i]);
+            flying.delete(away[i]); endpoints.delete(away[i]); expires.delete(away[i]); turning.delete(away[i]); tours.delete(away[i]);
             if (task !is null && !task.IsDead()) task.Abort();
         }
         if (!forming && requested && ((firstPlantFrame>=0 && Gate()) || pendUrgent)) Begin();
@@ -600,10 +670,12 @@ namespace AirScoutSweep {
                 // along, so the return leg crosses ground the outbound lanes did not
                 const int lanes = int(starts.length());
                 const int back = lanes > 1 ? (slot + lanes / 2) % lanes : slot;
-                @route = array<AIFloat3>(); route.insertLast(edges[slot]); route.insertLast(starts[back]);
+                @route = array<AIFloat3>(); route.insertLast(edges[slot]);
+                if (wantMini) { route.insertLast(Diagonal(edges[slot],starts[slot])); route.insertLast(starts[slot]); }  // 45-degree home
+                else route.insertLast(starts[back]);
                 turning.set(ids[i], edges[slot]);
             }
-            else { @route = array<AIFloat3>(); route.insertLast(goals[slot]); }
+            else { @route = array<AIFloat3>(); route.insertLast(goals[slot]); tours.set(ids[i], true); }  // then the spawn tour
             const AIFloat3 end=route[route.length()-1];
             task.SetAirControl(true); task.SetTraversal(true,256,false); task.SetRoute(route);
             if (!aiMilitaryMgr.TransferUnit(u,task)) { task.Abort(); continue; }
@@ -621,7 +693,7 @@ namespace AirScoutSweep {
                 members.delete(left[i]); arrived.delete(left[i]);
             }
         }
-        if (members.isEmpty()) { assembly.Abort(); @assembly=null; forming=false; excluded.deleteAll(); wantT1=-1; wantRadar=-1; wantAt=AIFloat3(-1,0,-1); wantUrgent=false; released=false; untilFull=false; }
+        if (members.isEmpty()) { assembly.Abort(); @assembly=null; forming=false; excluded.deleteAll(); wantT1=-1; wantRadar=-1; wantAt=AIFloat3(-1,0,-1); wantUrgent=false; released=false; untilFull=false; wantMini=false; }
     }
     void Reset() {
         array<string>@ controlled=members.getKeys();
@@ -639,8 +711,8 @@ namespace AirScoutSweep {
         for(uint i=0;i<ids.length();++i) { CCircuitDef@ def=ai.GetCircuitDef(ids[i]); int cap=0; if(def !is null && caps.get(ids[i],cap)) def.maxThisUnit=cap; }
         pendT1=-1; pendRadar=-1; wantT1=-1; wantRadar=-1; pendAt=AIFloat3(-1,0,-1); wantAt=AIFloat3(-1,0,-1); pendUrgent=false; wantUrgent=false;
         draftT1=-1; draftRadar=0; formedAt=-1; probeSince=-1; probe80=-1; probeBestId=-1; probeBest=-1000.0f; probeCall=-1; probeCallBest=-1000.0f; nukedAt=AIFloat3(-1,0,-1); nukedSpread=0.0f; owedNuke=false; heldUntil=-1; released=false; pendFull=false; untilFull=false;
-        emergencyDraftFrame=-1; owedEmergency=false;
+        emergencyDraftFrame=-1; owedEmergency=false; miniDone=false; pendMini=false; wantMini=false;
         @assembly=null; forming=false; dispatching=false; requested=false; firstPlantFrame=-1; nextPeriodic=-1; checked=-SECOND; planAfter=0;
-        excluded.deleteAll(); members.deleteAll(); arrived.deleteAll(); flying.deleteAll(); endpoints.deleteAll(); expires.deleteAll(); caps.deleteAll(); starts.resize(0); goals.resize(0); edges.resize(0); turning.deleteAll();
+        excluded.deleteAll(); members.deleteAll(); arrived.deleteAll(); flying.deleteAll(); endpoints.deleteAll(); expires.deleteAll(); caps.deleteAll(); starts.resize(0); goals.resize(0); edges.resize(0); turning.deleteAll(); tours.deleteAll(); touring.deleteAll();
     }
 }

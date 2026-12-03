@@ -277,6 +277,7 @@ private:
 		springai::AIFloat3 pos;
 		int kickFrame;
 		int kicks;
+		bool noExitLogged = false;  // 12-02: "no exit spot" said once per unit
 	};
 	std::unordered_map<int, SYardSeen> yardSeen;  // unit id -> last sighting on a yard
 	int yardKicks = 0;

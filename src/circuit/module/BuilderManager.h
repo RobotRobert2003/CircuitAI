@@ -319,7 +319,10 @@ public:
 	// health retreat supersedes it. A commander that the commander controller
 	// owns only records the trigger; the controller starts it with
 	// TakeCommanderBrace once none of its own rules holds the commander.
-	void BraceTrigger(CCircuitUnit* unit, const springai::AIFloat3* threat, const char* reason);
+	// Returns true when a brace with a defence started. allowDefence false: the
+	// builder only steps back (another builder of the same lost frame builds it).
+	bool BraceTrigger(CCircuitUnit* unit, const springai::AIFloat3* threat, const char* reason,
+			bool allowDefence = true);
 	bool TakeCommanderBrace(CCircuitUnit* unit);
 	bool IsBraceEnabled() const { return brace.enabled; }
 
@@ -345,6 +348,13 @@ public:
     int GetCommanderOperation() const;
     std::string DescribeCommanderFront(int id) const;
     int FrontCommanderId() const;
+    // Owner 2026-12-02: the commander group's air-only high-ground asks (CCommanderController::airAsksNew)
+    int CommanderAirAskCount() const;
+    int CommanderAirAskKey(int i) const;
+    int CommanderAirAskTier(int i) const;
+    springai::AIFloat3 CommanderAirAskSite(int i) const;
+    void CommanderAirAsksClear();
+    void CommanderAirResult(int key,bool built);
     IUnitTask* CommanderFrontWork(CCircuitUnit* unit,int kind,CCircuitDef* def,float radius);
     bool CommanderFrontAdopt(CCircuitUnit* unit,IUnitTask* task,float reach);
     bool CommanderKeepOutWalk(CCircuitUnit* unit,const springai::AIFloat3& site) const;
@@ -594,7 +604,16 @@ private:
 		float holdAbove = 0.f;           // brace threshold (fraction); 0: the unit's retreat fraction
 		std::vector<CCircuitDef*> t2;    // first one the builder can build wins; T2 first
 		std::vector<CCircuitDef*> t1;
+		// Carrot 12-02 (AI 13, ~15 Beamers): no brace defence when this many of our
+		// brace-list guns (built, under construction or just ordered by a brace)
+		// stand within areaRadius of the site. 0: no cap.
+		int areaCap = 0;
+		float areaRadius = 700.f;
 	} brace;
+	// Sites of brace defences ordered recently (frame), counted by the area cap
+	// until their frames exist. Pruned after BRACE_SITE_MEMORY.
+	std::vector<std::pair<springai::AIFloat3, int>> braceSites;
+	int CountBraceGuns(const springai::AIFloat3& site, int frame);
 	// Per builder, by id (a stable key; erased when the builder dies or leaves).
 	struct SBraceUnit {
 		int lastStart = -1;
@@ -604,7 +623,8 @@ private:
 	};
 	std::map<ICoreUnit::Id, SBraceUnit> braceUnits;
 	void ReadBraceConfig(const Json::Value& root);
-	IBuilderTask* StartBrace(CCircuitUnit* unit, bool hasThreat, const springai::AIFloat3& threat, const char* reason);
+	IBuilderTask* StartBrace(CCircuitUnit* unit, bool hasThreat, const springai::AIFloat3& threat, const char* reason,
+			bool allowDefence = true, bool* defended = nullptr);
 	// The health fraction at or below which a brace gives way to the retreat:
 	// brace.holdAbove when set (and lower than the unit's retreat), else the
 	// unit's retreat fraction.

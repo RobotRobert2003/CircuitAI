@@ -403,8 +403,18 @@ float CBattleSquads::StandoffFor(CCircuitUnit* unit, const AIFloat3& target, ran
 {
     auto world = military->GetRangedWorld();
     const auto& caps = world->CapabilitiesFor(unit->GetCircuitDef());
+    // Owner 2026-12-02: only weapons that can hit a ground target count. Lance (legrail) and the
+    // missile trucks carry a longer air-only weapon; standing at its reach left Lance's 650 ground
+    // laser out of range. A unit with no ground-capable weapon keeps the longest one.
+    const int land = ai->GetLandCategory();
     const CRangedWorld::Weapon* best = nullptr;
-    for (const auto& w : caps.weapons) if (w.range > 0.f && !w.fake && (best == nullptr || w.range > best->range)) best = &w;
+    const CRangedWorld::Weapon* any = nullptr;
+    for (const auto& w : caps.weapons) {
+        if (w.range <= 0.f || w.fake) continue;
+        if (any == nullptr || w.range > any->range) any = &w;
+        if ((w.category & land) != 0 && (best == nullptr || w.range > best->range)) best = &w;
+    }
+    if (best == nullptr) best = any;
     if (best == nullptr) return unit->GetCircuitDef()->GetMaxRange() * fraction;
     const float r = world->StandoffRange(*best, target, AIFloat3(dir.x, 0.f, dir.z), fraction);
     return r > 0.f ? r : best->range * fraction * .5f;

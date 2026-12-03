@@ -87,7 +87,7 @@ namespace LolCannon {
     // same arc test rates every fire target too (CSuperTask::SetTierArc); a target whose
     // arc is blocked falls ArcFireTierPenalty tiers (below every live tier, above likely
     // killed) and adds no metal to its area. 0 = off. Needs ArcCheck.
-    int ArcFireTierPenalty = 7;
+    int ArcFireTierPenalty = 8;     // owner 2026-11-30: 8 tiers now (was 7)
     // owner 2026-11-15 (TECH Calamity sited under scouted Bastions): the whole layout - the
     // cannon footprint's corners, every turret slot and every storage slot - is checked, every
     // second, and a hit moves the site in the same tick. A cannon frame already down is
@@ -210,6 +210,18 @@ namespace LolCannon {
     int GunAreaSeconds = 30;        // owner 2026-10-28: 30 (was 20); the Starfall keeps StarfallShotsPerArea
     int StarfallAreas = 3;
     int StarfallShotsPerArea = 2;
+    // dense nano fields (owner 2026-11-30, tier 7: "where the splash will kill more than 8
+    // nanos"): an enemy nano turret is a target only where NanoFieldMin or more of them
+    // (itself included) stand within the gun's radius below (CSuperTask::SetTierCluster).
+    // The radius is the ground one shot or volley kills a T1 nano (560 hp) on: Ragnarok
+    // 1625 dmg, AoE 135, edge 0.15 -> 47; Calamity 2000, AoE 157, edge 0.15 -> 59; the
+    // Starfall's 63-shell salvo (600 dmg, AoE 256, edge 0.95, spray 500) covers far more.
+    // A field packed on the 48-elmo grid puts 5 nanos within 59 and 9 only within 68, so
+    // Ragnarok and Calamity strike fields only where nanos stand closer than that.
+    int NanoFieldMin = 9;
+    float NanoFieldRadiusRagnarok = 47.0f;
+    float NanoFieldRadiusCalamity = 59.0f;
+    float NanoFieldRadiusStarfall = 200.0f;
     // shields (owner 2026-11-20; CSuperTask::SetTierShields, TierTargeting.h ArcSpheres):
     // every enemy block shield known (seen, radar or a remembered image) is a sphere
     // of its radius (Keeper/Overseer/Soteria 550) at its position; a roster target
@@ -221,7 +233,7 @@ namespace LolCannon {
     // target's death blasts would kill makes that one worth its tier (blasts are not
     // stopped by shields). ShieldMax 0: off.
     int ShieldMax = 7;
-    int ShieldTierPenalty = 7;
+    int ShieldTierPenalty = 8;      // owner 2026-11-30: 8 tiers now (was 7)
     int ShieldDwellAreas = 3;
     bool ShieldChain = true;
     // muzzle heights over the gun's ground (s3o: armvulc flare 133, corbuzz spindle 118)
@@ -292,7 +304,7 @@ namespace LolCannon {
     float BlastDepthScale = 2.8f;
     float BlastDropShare = 0.35f;
     int BlastMinPoints = 4;
-    int BlastTierPenalty = 10;
+    int BlastTierPenalty = 16;      // owner 2026-11-30: below tier 8 + a shield/arc penalty of 8 (was 10)
     // the cover (owner 2026-10-31): once the turrets, the storages and the cannon
     // stand, the same crews (none released) build ExtraShields of the side's shield
     // (Keeper armgate, Overseer corgate, Soteria legdeflector) just ahead of the
