@@ -82,6 +82,7 @@ struct CommanderDoctrineState {
     int unseenHit=-10000;   // damaged by a shooter out of LOS (or no attacker id)
     int rangedHit=-10000;   // damaged by a visible shooter beyond our laser reach
     int airHit=-10000;      // damaged by an aircraft
+    bool airDrone=false;    // owner 2026-12-02: that aircraft was a drone
     springai::AIFloat3 hitFrom{-1,0,-1}; // last known position of such a shooter
     bool active=false;      // the doctrine owns the commander (retreat or hold)
     const char* reason="";

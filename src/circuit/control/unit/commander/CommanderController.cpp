@@ -445,7 +445,7 @@ void CCommanderController::DamagedBy(CCircuitUnit* unit,CEnemyInfo* attacker) {
     }
     const AIFloat3 at=attacker->GetPos();
     if(OnMap(at)) d.hitFrom=at;
-    if(ad && ad->IsAbleToFly()) { d.airHit=frame; return; }
+    if(ad && ad->IsAbleToFly()) { d.airHit=frame; d.airDrone=ad->IsDrone(); return; }
     if(!attacker->IsInLOS()) { d.unseenHit=frame; return; }
     Bind bound(this,found->preset);
     const float reach=LaserRange(unit->GetCircuitDef())+cfg->doctrine.rangedMargin;
