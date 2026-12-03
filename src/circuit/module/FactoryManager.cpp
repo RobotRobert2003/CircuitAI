@@ -2453,6 +2453,7 @@ void CFactoryManager::ClearYards()
 			if (it != yardSeen.end()) {
 				cur.kickFrame = it->second.kickFrame;
 				cur.kicks = it->second.kicks;
+				cur.noExitLogged = it->second.noExitLogged;
 				if (it->second.factoryId == factory->GetId()) cur.frame = it->second.frame;
 			}
 			const bool still = (it != yardSeen.end()) && (it->second.factoryId == factory->GetId())
@@ -2461,21 +2462,17 @@ void CFactoryManager::ClearYards()
 			if (still && (frame - cur.frame >= 2 * period) && (cur.kicks < 5)
 				&& ((cur.kickFrame < 0) || (frame - cur.kickFrame >= FRAMES_PER_SEC * 10)))
 			{
-				// to the side of the door nearer the unit, clear of the exit lane
-				const float sx = -dz, sz = dx;  // sideways
-				const float side = ((p.x - fp.x) * sx + (p.z - fp.z) * sz) >= 0.f ? 1.f : -1.f;
-				const float halfLen = (dx != 0.f) ? hx : hz;
-				const float halfWid = (dx != 0.f) ? hz : hx;
-				const float r = cdef->GetRadius();
-				AIFloat3 want(fp.x + dx * (halfLen + SQUARE_SIZE * 4 + r) + sx * side * (halfWid + SQUARE_SIZE * 4 + r), p.y,
-							  fp.z + dz * (halfLen + SQUARE_SIZE * 4 + r) + sz * side * (halfWid + SQUARE_SIZE * 4 + r));
-				AIFloat3 out = terrainMgr->FindDropSpot(u, want, SQUARE_SIZE * 24, {}, 0.f);
-				if (!geom::is_valid(out)) {
-					want = AIFloat3(fp.x + sx * side * (halfWid + SQUARE_SIZE * 6 + r), p.y,
-									fp.z + sz * side * (halfWid + SQUARE_SIZE * 6 + r));
-					out = terrainMgr->FindDropSpot(u, want, SQUARE_SIZE * 24, {}, 0.f);
+				// 12-02: the shared exit search (strict, then planned ground walkable,
+				// then the bare lane-side point); the strict-only search found nothing
+				// around a crowded TECH lab and the unit stayed on the pad unlogged
+				const AIFloat3 out = terrainMgr->FindYardExit(u, factory, frame);
+				if (!geom::is_valid(out) && !cur.noExitLogged) {
+					cur.noExitLogged = true;
+					circuit->LOG("YARD: %s %i stood %i s on %s %i's yard; no exit spot found",
+							cdef->GetDef()->GetName(), id, (frame - cur.frame) / FRAMES_PER_SEC,
+							fdef->GetDef()->GetName(), factory->GetId());
 				}
-				if (geom::is_valid(out) && terrainMgr->CanMoveToPos(u->GetArea(), out)) {
+				if (geom::is_valid(out)) {
 					TRY_UNIT(circuit, u,
 						u->CmdMoveTo(out, 0, frame + FRAMES_PER_SEC * 10);
 					)

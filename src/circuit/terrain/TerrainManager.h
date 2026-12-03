@@ -446,7 +446,18 @@ public:
 	// footprint covers it, and it is at least `avoidRadius` from every point in
 	// `avoid` (spots the engine already refused). -RgtVector when none.
 	springai::AIFloat3 FindDropSpot(CCircuitUnit* cargo, const springai::AIFloat3& around, float maxRadius,
-			const std::vector<springai::AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat = -1.f, float maxAirThreat = -1.f);
+			const std::vector<springai::AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat = -1.f, float maxAirThreat = -1.f,
+			bool walkOnly = false);
+	// 12-02 (constructor 21584 never left its lab pad: every spot near a TECH lab
+	// was planned ground, so the strict search found none and nothing moved it):
+	// where a ground unit on factory `factory`'s yard walks to, out the door and
+	// to the side of the exit lane. Strict first (no structure or planned ground),
+	// then walkOnly (planned ground is walkable), then the bare lane-side point
+	// when the unit's move area reaches it. -RgtVector when none.
+	springai::AIFloat3 FindYardExit(CCircuitUnit* unit, CCircuitUnit* factory, int frame);
+	// The factory whose yard (footprint plus the 6-square lane in front of the
+	// door) holds `unit`, or nullptr. Our own finished factories only.
+	CCircuitUnit* FactoryYardOf(CCircuitUnit* unit, int frame);
 	// Nearest unconsumed, unclaimed slot of a group, armed or held (a pinned
 	// task may take a held slot; NextSlot serves the armed ones only).
 	int NextSlotAny(int group, const springai::AIFloat3& anchor) const;

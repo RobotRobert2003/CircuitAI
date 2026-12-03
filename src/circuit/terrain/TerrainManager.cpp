@@ -38,6 +38,7 @@
 #include "json/json.h"
 
 #include "spring/SpringMap.h"
+#include "spring/SpringCallback.h"
 
 #include "OOAICallback.h"
 #include "WeaponDef.h"
@@ -4195,12 +4196,16 @@ AIFloat3 CTerrainManager::PackNearPoint(CCircuitDef* cdef, const AIFloat3& pos, 
 }
 
 AIFloat3 CTerrainManager::FindDropSpot(CCircuitUnit* cargo, const AIFloat3& around, float maxRadius,
-		const std::vector<AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat, float maxAirThreat)
+		const std::vector<AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat, float maxAirThreat, bool walkOnly)
 {
 	if (cargo == nullptr) {
 		return -RgtVector;
 	}
-	const SBlockingMap::SM solid = static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
+	// walkOnly: a unit walking out of the way may stand on planned ground
+	const SBlockingMap::SM solid = walkOnly
+			? static_cast<SBlockingMap::SM>(static_cast<unsigned short>(SBlockingMap::StructMask::ALL)
+				& ~static_cast<unsigned short>(SBlockingMap::StructMask::RESERVED))
+			: static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
 	CMap* map = circuit->GetMap();
 	SMobileType* cargoMove = GetMobileTypeById(cargo->GetCircuitDef()->GetMobileId());
 	std::vector<layout_rank::Pt> refused;  // D-091 via D-094
@@ -4247,6 +4252,85 @@ AIFloat3 CTerrainManager::FindDropSpot(CCircuitUnit* cargo, const AIFloat3& arou
 			return p;
 		}
 	}
+	return -RgtVector;
+}
+
+namespace {
+// A factory's yard: footprint plus the lane in front of its door. dx/dz the door
+// direction, hx/hz half sizes after facing (CFactoryManager::ClearYards' box).
+struct SYardBox {
+	float x1, x2, z1, z2, hx, hz, dx, dz;
+};
+SYardBox YardBoxOf(CCircuitUnit* factory, const AIFloat3& fp)
+{
+	UnitDef* def = factory->GetCircuitDef()->GetDef();
+	const int facing = factory->GetUnit()->GetBuildingFacing();
+	float hx = def->GetXSize() * SQUARE_SIZE * 0.5f;
+	float hz = def->GetZSize() * SQUARE_SIZE * 0.5f;
+	if ((facing == UNIT_FACING_EAST) || (facing == UNIT_FACING_WEST)) std::swap(hx, hz);
+	float dx = 0.f, dz = 1.f;  // south +z, east +x, north -z, west -x
+	switch (facing) {
+		case UNIT_FACING_EAST:  dx = 1.f;  dz = 0.f;  break;
+		case UNIT_FACING_NORTH: dx = 0.f;  dz = -1.f; break;
+		case UNIT_FACING_WEST:  dx = -1.f; dz = 0.f;  break;
+		default: break;
+	}
+	const float lane = SQUARE_SIZE * 6;
+	SYardBox b{fp.x - hx, fp.x + hx, fp.z - hz, fp.z + hz, hx, hz, dx, dz};
+	if (dx > 0.f) b.x2 += lane; else if (dx < 0.f) b.x1 -= lane;
+	if (dz > 0.f) b.z2 += lane; else if (dz < 0.f) b.z1 -= lane;
+	return b;
+}
+}  // namespace
+
+CCircuitUnit* CTerrainManager::FactoryYardOf(CCircuitUnit* unit, int frame)
+{
+	if (unit == nullptr) return nullptr;
+	CFactoryManager* factoryMgr = circuit->GetFactoryManager();
+	const AIFloat3& p = unit->GetPos(frame);
+	// the biggest factory (a gantry) reaches ~120 elmos from its centre to its lane end
+	const std::vector<int> ids = circuit->GetCallback()->GetFriendlyUnitIdsIn(p, SQUARE_SIZE * 24, false);
+	for (int id : ids) {
+		CCircuitUnit* f = circuit->GetTeamUnit(id);
+		if ((f == nullptr) || (f == unit) || f->IsDead() || f->GetCircuitDef()->IsMobile()
+			|| (factoryMgr->GetFactoryDef(f->GetCircuitDef()) == nullptr) || f->GetUnit()->IsBeingBuilt()) continue;
+		const SYardBox b = YardBoxOf(f, f->GetPos(frame));
+		if ((p.x >= b.x1) && (p.x <= b.x2) && (p.z >= b.z1) && (p.z <= b.z2)) return f;
+	}
+	return nullptr;
+}
+
+AIFloat3 CTerrainManager::FindYardExit(CCircuitUnit* unit, CCircuitUnit* factory, int frame)
+{
+	if ((unit == nullptr) || (factory == nullptr)) return -RgtVector;
+	const AIFloat3& fp = factory->GetPos(frame);
+	const AIFloat3& p = unit->GetPos(frame);
+	const SYardBox b = YardBoxOf(factory, fp);
+	// to the side of the door nearer the unit, clear of the exit lane
+	const float sx = -b.dz, sz = b.dx;
+	const float side = ((p.x - fp.x) * sx + (p.z - fp.z) * sz) >= 0.f ? 1.f : -1.f;
+	const float halfLen = (b.dx != 0.f) ? b.hx : b.hz;
+	const float halfWid = (b.dx != 0.f) ? b.hz : b.hx;
+	const float r = unit->GetCircuitDef()->GetRadius();
+	const AIFloat3 wants[2] = {
+		AIFloat3(fp.x + b.dx * (halfLen + SQUARE_SIZE * 4 + r) + sx * side * (halfWid + SQUARE_SIZE * 4 + r), p.y,
+				 fp.z + b.dz * (halfLen + SQUARE_SIZE * 4 + r) + sz * side * (halfWid + SQUARE_SIZE * 4 + r)),
+		AIFloat3(fp.x + sx * side * (halfWid + SQUARE_SIZE * 6 + r), p.y,
+				 fp.z + sz * side * (halfWid + SQUARE_SIZE * 6 + r)),
+	};
+	SArea* area = unit->GetArea();
+	// strict, then planned ground allowed
+	for (int pass = 0; pass < 2; ++pass) {
+		for (const AIFloat3& want : wants) {
+			const AIFloat3 out = FindDropSpot(unit, want, SQUARE_SIZE * 24, {}, 0.f, -1.f, -1.f, pass == 1);
+			if (geom::is_valid(out) && CanMoveToPos(area, out)) return out;
+		}
+	}
+	// last: the lane-side point itself, the engine's pathing finds the way
+	AIFloat3 last = wants[0];
+	CorrectPosition(last);
+	last.y = circuit->GetMap()->GetElevationAt(last.x, last.z);
+	if (CanMoveToPos(area, last)) return last;
 	return -RgtVector;
 }
 

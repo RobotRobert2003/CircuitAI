@@ -7,6 +7,7 @@ namespace Ferry {
         float DropSurfaceThreat = 1.0f;
         float DropAirThreat = 1.0f;
         int AwaitTransportSeconds = 120;
+        int PickupTimeoutSeconds = 300;   // 12-02: a run still before its pickup this long is ended and the queue moves on
         float ParkDistance = 450.0f;      // D-112: gifts wait this far behind our start (away from the map centre)
         float ParkSpacing = 80.0f;        // D-112: gifts park this far apart
         int ParkWaitSeconds = 900;        // D-112: a gift's park (renewed at every ask)

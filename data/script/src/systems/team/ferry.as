@@ -74,6 +74,7 @@ namespace Ferry {
 
     // CFerryTask::EState. Mirrored rather than registered as an enum: only the
     // two terminal values matter to policy.
+    const int StateToCargo = 1;
     const int StateUnloading = 4;
     const int StateDone = 5;
     int unloadingSince = -1;      // INV-052 (D-122)
@@ -776,6 +777,18 @@ namespace Ferry {
                 return;
             }
             const int st = task.GetState();
+            // 12-02 (constructor 21584 never left its lab pad; the run sat 13+ min
+            // before its pickup and every later gift walked): a run that has not
+            // picked its cargo up within PickupTimeoutSeconds is ended. Only before
+            // the pickup (StateToCargo): nothing is aboard, so the cargo can be
+            // queued again or given without the transport carrying it off.
+            if (st == StateToCargo && runStart >= 0
+                && ai.frame - runStart > Global::Ferry::PickupTimeoutSeconds * SECOND) {
+                GenericHelpers::LogUtil("[Ferry] TECH: run for cargo " + cargoId + " still before its pickup after "
+                    + int((ai.frame - runStart) / SECOND) + " s; ended", 1);
+                _Finish(false);
+                return;
+            }
             // INV-052 (D-122): a run unloads within FerryUnloadSeconds (played: the
             // cargo out at 7 s, the run done at 90+ s, the transport idle)
             if (st == StateUnloading) {

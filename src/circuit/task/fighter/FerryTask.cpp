@@ -80,6 +80,10 @@ constexpr float FERRY_WAYPOINT_DIST = FERRY_DROP_DIST;
 // + travel 90 + 3 x unload 20 + dump 40 = 340 s) and renewed on each retry,
 // so the cargo never takes build orders while the ferry still owns it (CR-024).
 #define FERRY_HOLD_FRAMES		(FRAMES_PER_SEC * 600)
+// 12-02: the cargo has this long to walk off its factory yard before the run
+// fails ("stuck on factory yard") and script queues it again or lets it walk
+#define FERRY_YARD_TIMEOUT		(FRAMES_PER_SEC * 30)
+#define FERRY_YARD_REORDER		(FRAMES_PER_SEC * 3)
 
 CFerryTask::CFerryTask(ITaskModule* mgr)
 		: IFighterTask(mgr, FightType::FERRY, 1.f)
@@ -246,6 +250,60 @@ bool CFerryTask::OnFactoryYard(CCircuitUnit* cargo, int frame)
 	return false;
 }
 
+bool CFerryTask::LeaveYard(CCircuitUnit* cargo, int frame)
+{
+	CCircuitAI* circuit = manager->GetCircuit();
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	CCircuitUnit* factory = terrainMgr->FactoryYardOf(cargo, frame);
+	const bool onPad = (factory != nullptr) || OnFactoryYard(cargo, frame);
+	if (!onPad) {
+		if (yardSince >= 0) {
+			circuit->LOG("FERRY: cargo %i clear of the factory yard after %i s", cargoId, (frame - yardSince) / FRAMES_PER_SEC);
+		}
+		yardSince = -1;
+		yardExit = -RgtVector;
+		return true;
+	}
+	if (yardSince < 0) yardSince = frame;
+	if ((yardMoveFrame >= 0) && (frame - yardMoveFrame < FERRY_YARD_REORDER) && geom::is_valid(yardExit)) {
+		return false;  // walking out; give the order time to take
+	}
+	AIFloat3 out = -RgtVector;
+	if (factory != nullptr) {
+		out = terrainMgr->FindYardExit(cargo, factory, frame);
+	} else {
+		// a non-factory builder's footprint (a nano, a construction turret): straight away from it
+		const AIFloat3& cPos = cargo->GetPos(frame);
+		float dx = cPos.x - yardPos.x, dz = cPos.z - yardPos.z;
+		const float len = std::sqrt(dx * dx + dz * dz);
+		if (len < 1.f) { dx = 0.f; dz = 1.f; } else { dx /= len; dz /= len; }
+		const AIFloat3 away(cPos.x + dx * 160.f, cPos.y, cPos.z + dz * 160.f);
+		for (int pass = 0; pass < 2 && !geom::is_valid(out); ++pass) {
+			out = terrainMgr->FindDropSpot(cargo, away, 240.f, {}, 0.f, -1.f, -1.f, pass == 1);
+			if (geom::is_valid(out) && !terrainMgr->CanMoveToPos(cargo->GetArea(), out)) out = -RgtVector;
+		}
+	}
+	yardMoveFrame = frame;
+	yardExit = out;
+	if (geom::is_valid(out)) {
+		TRY_UNIT(circuit, cargo,
+			cargo->CmdMoveTo(out, 0, frame + FRAMES_PER_SEC * 20);
+		)
+	}
+	if (!yardLogged) {
+		yardLogged = true;
+		if (factory != nullptr) {
+			circuit->LOG("FERRY: cargo %i on %s %i's yard; %s (%.0f, %.0f) before pickup", cargoId,
+					factory->GetCircuitDef()->GetDef()->GetName(), factory->GetId(),
+					geom::is_valid(out) ? "walking it off to" : "NO exit spot near", out.x, out.z);
+		} else {
+			circuit->LOG("FERRY: cargo %i on a builder's footprint at (%.0f, %.0f); %s before pickup", cargoId,
+					yardPos.x, yardPos.z, geom::is_valid(out) ? "walking it off" : "NO exit spot");
+		}
+	}
+	return false;
+}
+
 void CFerryTask::HoldCargo(CCircuitUnit* cargo)
 {
 	CCircuitAI* circuit = manager->GetCircuit();
@@ -255,7 +313,8 @@ void CFerryTask::HoldCargo(CCircuitUnit* cargo)
         if (transport == nullptr) return;
         auto* military = circuit->GetMilitaryManager();
         military->AssignTask(cargo, military->EnqueueCargoHold(transport->GetId()));
-        TRY_UNIT(circuit, cargo, cargo->CmdStop();)
+        // 12-02: a stop on the pad cancels the factory's roll-out; walk it off instead
+        if (LeaveYard(cargo, circuit->GetLastFrame())) { TRY_UNIT(circuit, cargo, cargo->CmdStop();) }
         return;
     }
 	if ((cargo == nullptr) || (cargo->GetManager() != builderMgr)) {
@@ -269,9 +328,13 @@ void CFerryTask::HoldCargo(CCircuitUnit* cargo)
 		}
 		builderMgr->AssignTask(cargo, wait);
 	}
-	TRY_UNIT(circuit, cargo,
-		cargo->CmdStop();
-	)
+	// 12-02 (constructor 21584: stopped the frame it finished, it never rolled
+	// out of the lab): a cargo on a factory yard walks off it instead of stopping
+	if (LeaveYard(cargo, circuit->GetLastFrame())) {
+		TRY_UNIT(circuit, cargo,
+			cargo->CmdStop();
+		)
+	}
 }
 
 void CFerryTask::Fail(const char* why)
@@ -496,6 +559,10 @@ bool CFerryTask::BeginCargo(int id, const AIFloat3& pos, float surfaceThreat, fl
 	landedTicks = 0;
 	groundTicks = 0;
 	refusedDrops.clear();
+	yardSince = -1;
+	yardMoveFrame = -1;
+	yardLogged = false;
+	yardExit = -RgtVector;
 	Enter(EState::TO_CARGO);
 	HoldCargo(cargo);
 	CCircuitUnit* transport = GetTransport();
@@ -579,19 +646,17 @@ void CFerryTask::Update()
 				GoTo(transport, cPos);
 				return;
 			}
-			if (OnFactoryYard(cargo, frame)) {
-				stateFrame = frame;
-				float dx = cPos.x - yardPos.x, dz = cPos.z - yardPos.z;
-				const float len = std::sqrt(dx * dx + dz * dz);
-				if (len < 1.f) { dx = 0.f; dz = 1.f; } else { dx /= len; dz /= len; }
-				const AIFloat3 away(cPos.x + dx * 160.f, cPos.y, cPos.z + dz * 160.f);
-				const AIFloat3 out = circuit->GetTerrainManager()->FindDropSpot(cargo, away, 240.f, {}, 0.f);
-				if (geom::is_valid(out) && circuit->GetTerrainManager()->CanMoveToPos(cargo->GetArea(), out)) {
-					TRY_UNIT(circuit, cargo,
-						cargo->CmdMoveTo(out, 0, frame + FRAMES_PER_SEC * 20);
-					)
+			// 12-02: pickup only once the cargo is clear of every factory yard. The
+			// wait no longer resets the deadline (it hid a 13 min stall): it has
+			// FERRY_YARD_TIMEOUT, then the run fails and script queues it again
+			if (!LeaveYard(cargo, frame)) {
+				stateFrame = frame;  // the transport is not late; the yard has its own limit
+				if (frame - yardSince > FERRY_YARD_TIMEOUT) {
+					Fail("cargo stuck on factory yard");
+					return;
 				}
-				GoTo(transport, cPos);
+				// wait beside the exit, not over the pad
+				GoTo(transport, geom::is_valid(yardExit) ? yardExit : cPos);
 				return;
 			}
 			if (transport->GetPos(frame).SqDistance2D(cPos) < SQUARE(FERRY_DROP_DIST)) {
