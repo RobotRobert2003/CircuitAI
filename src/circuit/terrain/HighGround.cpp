@@ -29,6 +29,7 @@ constexpr int STAND_DIRS=12;            // standing spots tried round a candidat
 constexpr float STAND_SHARE=.6f;         // ... at this share of the builder's reach
 constexpr float STAND_REACH=.9f;         // 3D distance to the site within this share of the reach
 constexpr float STAND_WALK=24.f;         // the builder walks to within this of the spot
+constexpr float EDGE_MARGIN=40.f;        // candidates at least this far from the map edges
 
 template<class OnMap>
 bool StandingSpot(CTerrainManager* terrain, const terrain::SAreaData* area, CCircuitUnit* builder,
@@ -75,6 +76,8 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 			const float a = TAU * float(i) / float(count);
 			AIFloat3 p(site.x + r * std::cos(a), 0.f, site.z + r * std::sin(a));
 			if (!onMap(p)) continue;
+			// Owner 2026-12-04: Glitters test asks at x=2 and x=32 were "never placed": keep the footprint on the map
+			if (p.x < EDGE_MARGIN || p.z < EDGE_MARGIN || p.x > width - EDGE_MARGIN || p.z > height - EDGE_MARGIN) continue;
 			const float along = (forwardLength > .1f)
 				? ((p.x - site.x) * forward.x + (p.z - site.z) * forward.z) / forwardLength : 0.f;
 			if (along > airLimit) continue;

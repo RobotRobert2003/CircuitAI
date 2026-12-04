@@ -62,8 +62,17 @@ namespace AirArtillery {
         return false;
     }
     bool OnJob(CCircuitUnit@ u) {
-        if (u is null || u.task is null) return false;
+        if (u is null) return false;
+        if (InCrew(u.id, null)) return true;   // owner 2026-12-04: listed on a crew counts even before its task switches
+        if (u.task is null) return false;
         for (uint j = 0; j < jobs.length(); ++j) if (jobs[j] !is null && jobs[j].task !is null && u.task is jobs[j].task) return true;
+        return false;
+    }
+    // Owner 2026-12-04 (Glitters test: one Advanced Construction Aircraft joined requests 6 and 7 in the same Tick,
+    // so both were "never placed"): an id on the crew of a job other than `self`.
+    bool InCrew(int id, Job@ self) {
+        for (uint j = 0; j < jobs.length(); ++j)
+            if (jobs[j] !is null && !(jobs[j] is self) && jobs[j].crew.find(id) >= 0) return true;
         return false;
     }
     // An air constructor of ours not on a started frame, not on a job of another system that owns it.
@@ -162,8 +171,9 @@ namespace AirArtillery {
                 CCircuitUnit@ u = ai.GetTeamUnit(j.crew[k]);
                 if (u is null || u.circuitDef is null) { j.crew.removeAt(k); continue; }
                 if (u.task is j.task) continue;
-                if (FreeAirCon(u)) aiBuilderMgr.AssignTask(u, j.task);
-                else j.crew.removeAt(k);
+                if (InCrew(u.id, j)) { j.crew.removeAt(k); continue; }   // another job holds it
+                j.crew.removeAt(k);                                        // FreeAirCon must not see it as ours
+                if (FreeAirCon(u)) { aiBuilderMgr.AssignTask(u, j.task); j.crew.insertAt(k, u.id); }
             }
             const uint want = uint(Global::RoleSettings::Front::AirBuildCons);
             if (j.crew.length() < want) {
