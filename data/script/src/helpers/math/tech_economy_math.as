@@ -9,10 +9,17 @@ namespace TechEconomyMath {
     int EnergyEquivalentCount(int completed,float geothermal,float output) {
         return completed + (output>0.f && geothermal>0.f ? int(geothermal/output) : 0);
     }
-    bool FundedGrowthReactor(float metalBank,float metalReserve,float metalCost,
+    // Owner 2026-12-04 (Bismuth Valley, TECH team 8 Legion): an Advanced Fusion Reactor costs more
+    // metal (10,500) than TECH's whole metal storage (6,500 at 20 min), so "reserve + cost in the bank"
+    // was never true and a floating energy bank sent the AFUS seat to converters with metal at 95%
+    // for 2.5 min. A metal bank at 90% of storage can grow no further: it funds the next reactor.
+    bool MetalBankFull(float metalBank,float metalStorage) {
+        return metalStorage>0.f && metalBank>=metalStorage*.9f;
+    }
+    bool FundedGrowthReactor(float metalBank,float metalStorage,float metalReserve,float metalCost,
             float energyBank,float energyStorage,float energyIncome,float energyCost,
             float seconds,bool stalled) {
-        return !stalled && metalCost>0.f && metalBank>=metalReserve+metalCost
+        return !stalled && metalCost>0.f && (metalBank>=metalReserve+metalCost || MetalBankFull(metalBank,metalStorage))
             && energyStorage>0.f && energyBank>=energyStorage*.5f
             && energyIncome>0.f && seconds>0.f && energyBank+energyIncome*seconds>=energyCost;
     }

@@ -232,12 +232,15 @@ namespace TechGrowth {
         // Both banks full (headless 11-30 Bismuth 15 min: metal 3,854 with energy floating): the metal
         // already funds the next AFUS, so the AFUS seat starts it instead of more converters.
         const bool funded=afus !is null && TechEconomyMath::FundedGrowthReactor(
-            aiEconomyMgr.metal.current,Global::RoleSettings::Tech::GrowthMetalReserve,afus.costM,
+            aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage,Global::RoleSettings::Tech::GrowthMetalReserve,afus.costM,
             aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,aiEconomyMgr.energy.income,afus.costE,
             Global::RoleSettings::Tech::GrowthDrainSeconds,aiEconomyMgr.isEnergyStalling);
-        const string flags=(floats?" floats":"")+(headroom?" headroom":"")+(funded?" funded":"");
+        // Owner 2026-12-04: a full metal bank makes no converter worth building (Bismuth 19:00-21:30:
+        // both seats on converters at 95% metal); the converter seat helps the AFUS instead.
+        const bool metalFull=TechEconomyMath::MetalBankFull(aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage);
+        const string flags=(floats?" floats":"")+(headroom?" headroom":"")+(funded?" funded":"")+(metalFull?" metalfull":"");
         if(!floats) floatStallSince=-1;
-        if(seat==3 || (floats && !funded)) {
+        if((seat==3 && !metalFull) || (floats && !funded)) {
             if(headroom || floats) {
                 TechBuild::LiftCapForRole(convName);
                 @work=TechBuild::BuildByLayout(u,convName,Task::BuildType::CONVERT);
@@ -247,7 +250,7 @@ namespace TechGrowth {
                 if(floats && floatStallSince<0) floatStallSince=ai.frame;
             }
         }
-        if(seat==2 || !headroom) {
+        if(seat==2 || !headroom || metalFull) {
             TechBuild::LiftCapForRole(afusName);
             if(seat==2) {
                 // Turrets at the reactor first while its local build power is short of the

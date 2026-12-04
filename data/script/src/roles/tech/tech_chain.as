@@ -697,7 +697,13 @@ namespace TechChain
         // TECH's defaults so a later role switch cannot inherit its opening.
         if (requestedObjective.length() == 0) {
             Global::RoleSettings::Tech::MinimumT1ConstructorBots = wantCk;
-            Global::RoleSettings::Tech::MinimumT2ConstructorBots = wantAck;
+            // Owner 2026-11-23: TECH keeps 4 T2 constructors (2 mex upgraders, the antinuke/Pinpointer
+            // crew, the general T2 work). The recipe's 2 used to replace that minimum for the whole game:
+            // Bismuth Valley 12-04 (team 8 Legion, metal bank never half full so D-103 never added one)
+            // the advanced lab made 2, no defence crew existed, Pinpointers waited from 18:10 to 22:38.
+            // The nuke opening keeps its own count (it restores the saved minimum when it ends).
+            Global::RoleSettings::Tech::MinimumT2ConstructorBots = (objective == "nuke") ? wantAck
+                : AiMax(wantAck, Global::RoleSettings::Tech::MinimumT2ConstructorBots);
         }
         // The chain owns the mexes: the opening's rows stay quiet.
         RoleTech::Opening::Finish("the rush chain owns the opening");

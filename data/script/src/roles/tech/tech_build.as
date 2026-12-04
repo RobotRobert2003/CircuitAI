@@ -736,7 +736,9 @@ namespace TechBuild {
         // productive construction; an idle reactor worker can restore/assist
         // conversion while surplus energy can support it. Failed placement
         // releases the shared gate, avoiding a permanent converter/AFUS wait.
-        if (role == 2 && Global::AISettings::Role == AiRole::TECH && TechChain::EnergyBankFloats()) {
+        // Owner 2026-12-04: not with a full metal bank (it already funds the next AFUS)
+        if (role == 2 && Global::AISettings::Role == AiRole::TECH && TechChain::EnergyBankFloats()
+            && !TechEconomyMath::MetalBankFull(aiEconomyMgr.metal.current, aiEconomyMgr.metal.storage)) {
             const string converterName = UnitHelpers::GetAdvEnergyConverterNameForSide(side);
             LiftCapForRole(converterName);
             IUnitTask@ conversion = BuildByLayout(u, converterName, Task::BuildType::CONVERT);
@@ -857,9 +859,10 @@ namespace TechBuild {
                 heavyKeptLoggedFor = t2.id;
                 GenericHelpers::LogUtil("[TECH][Build] nuke opening keeps the advanced lab " + t2.id + ": the heavy-rush batch is pending (D-290)", 1);
             }
-            const bool due = (t2 !is null) && !EcoOnline() && !protectedLab && !TechBaseResponse::Emergency()
+            const bool dueNow = (t2 !is null) && !EcoOnline() && !protectedLab && !TechBaseResponse::Emergency()
                 && ((AfusUnderWay() && !funded) || rushRelease)
                 && TechReclaim::Fits(t2, fitsWhy);
+            const bool due = dueNow && (rushRelease || Lifecycle::IsRetiring(t2) || !LabOwesConstructors(t2));
             if (due && !Lifecycle::IsRetiring(t2)) {
                 if (!rushRelease) fusionRetirementFunded.set("" + t2.id, funded);
                 if (t2.task !is null && (t2.task.GetType() == int(Task::Type::FACTORY)
@@ -899,6 +902,50 @@ namespace TechBuild {
             aiTerrainMgr.ReleaseZone(t2LabExitZone);
             t2LabExitZone = 0;
         }
+    }
+
+    // Owner 2026-12-04 (Bismuth Valley, team 8 Legion): D-078 retired the advanced lab at 14:08, six
+    // seconds after it began TECH's third T2 constructor (the antinuke/Pinpointer crew); no lab came
+    // back, TECH stayed on two (both mex upgraders, then growth seats) and the Pinpointers waited from
+    // 18:10 to 22:38. The lab now retires once TECH has its kept T2 constructors finished
+    // (MinimumT2ConstructorBots), or LabKeptConstructorHoldSeconds after it first fell due.
+    // One owned-unit pass per tick, only while the lab is otherwise due (bounded by the hold).
+    int labHoldFor = -1;
+    int labHoldSince = -1;
+    bool labHoldLogged = false;
+    int FinishedT2BotConstructors()
+    {
+        array<string> names = UnitHelpers::GetAllT2BotConstructors();
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        int n = 0;
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ x = ai.GetTeamUnit(ids[i]);
+            if (x is null || x.circuitDef is null || x.GetBuildProgress() < 1.0f) continue;
+            if (names.find(x.circuitDef.GetName()) >= 0) ++n;
+        }
+        return n;
+    }
+    bool LabOwesConstructors(CCircuitUnit@ lab)
+    {
+        if (lab is null || Global::AISettings::Role != AiRole::TECH || !TechDefenceCrew::On()) return false;
+        if (labHoldFor != lab.id) { labHoldFor = lab.id; labHoldSince = ai.frame; labHoldLogged = false; }
+        const int want = Global::RoleSettings::Tech::MinimumT2ConstructorBots;
+        const int have = FinishedT2BotConstructors();
+        if (have >= want) return false;
+        if (ai.frame - labHoldSince >= int(Global::RoleSettings::Tech::LabKeptConstructorHoldSeconds * SECOND)) {
+            if (labHoldLogged) {
+                labHoldLogged = false;
+                GenericHelpers::LogUtil("[TECH][Build] advanced lab " + lab.id + ": the kept-constructor hold is over at "
+                    + have + " of " + want + " T2 constructors (D-078)", 1);
+            }
+            return false;
+        }
+        if (!labHoldLogged) {
+            labHoldLogged = true;
+            GenericHelpers::LogUtil("[TECH][Build] advanced lab " + lab.id + " stays until TECH has its T2 constructors: "
+                + have + " of " + want + " (D-078)", 1);
+        }
+        return true;
     }
 
     // The T1 bot lab is reclaimed the moment the advanced lab's frame exists

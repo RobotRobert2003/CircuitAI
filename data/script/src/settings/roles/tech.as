@@ -588,6 +588,8 @@ namespace Tech {
             float InvariantReclaimSeconds = 240.0f;         // D-077: INV-006 - T1 or advanced-solar energy standing this long after an advanced fusion is a violation
             float ReclaimTurretMargin = 48.0f;              // D-078: a turret within its build distance plus this of a reclaim target joins the reclaim at once
             float InvariantReclaimJoinSeconds = 10.0f;      // D-078: INV-008 - a turret in range of a reclaim of ours off it this long is a violation
+            // owner 2026-12-04: D-078 keeps the advanced lab until TECH's kept T2 constructors are finished, at most this long
+            float LabKeptConstructorHoldSeconds = 180.0f;
             float InvariantT2ReclaimSeconds = 15.0f;        // D-078: INV-007 - an advanced lab not retiring this long into an advanced fusion with bank room is a violation
             // D-290 (owner): one reclaim gate, TechReclaim::Allowed. A reclaim of our own structure is
             // ordered (and kept running) only while current + inflow + refund <= (storage - the target's

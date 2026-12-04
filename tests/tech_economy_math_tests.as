@@ -178,13 +178,13 @@ void test_growth_power_includes_income_and_backlog_drain() {
 }
 
 void test_growth_reactor_breaks_full_bank_deadlock_only_when_funded() {
-    Check(TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,20000,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(10000,500,9700,18000,20000,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,5000,20000,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,20000,1000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,20000,6000,250000,90,true));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,0,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,20000,6000,250000,0,false));
+    Check(TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(10000,20000,500,9700,18000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,5000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,1000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,6000,250000,90,true));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,0,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,6000,250000,0,false));
 }
 
 void test_air_lab_income_or_full_bank_and_committed_work() {
@@ -211,4 +211,15 @@ void test_reactor_surplus_requires_complete_window_and_bank_growth() {
     Check(!TechEconomyMath::SustainedMetalSurplus(false,16,16,100,100,30));
     Check(TechEconomyMath::SustainedMetalSurplus(true,16,16,100,100,30));
     Check(!TechEconomyMath::SustainedMetalSurplus(false,16,16,100,100,0));
+}
+void test_full_metal_bank_funds_a_reactor_dearer_than_storage() {
+    // Bismuth 12-04: Legion AFUS 10,500 metal, storage 6,500, bank 6,200, energy floating
+    Check(TechEconomyMath::MetalBankFull(6200.f,6500.f));
+    Check(!TechEconomyMath::MetalBankFull(5000.f,6500.f));
+    Check(!TechEconomyMath::MetalBankFull(100.f,0.f));
+    Check(TechEconomyMath::FundedGrowthReactor(6200.f,6500.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(5000.f,6500.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
+    Check(TechEconomyMath::FundedGrowthReactor(12000.f,20000.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(6200.f,6500.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,true));
+    Check(!TechEconomyMath::FundedGrowthReactor(6200.f,6500.f,500.f,10500.f,5000.f,19300.f,6600.f,69000.f,90.f,false));
 }
