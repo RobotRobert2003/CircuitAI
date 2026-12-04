@@ -43,6 +43,7 @@ tests+=(task_lifetime_test escort_strike_test debug_strike_test)
 tests+=(job_queue_test double_buffer_test)
 tests+=(owned_definition_index_test)
 tests+=(clearing_corridor_test)
+tests+=(air_pad_test)
 extra_sources() {
 	case "$1" in
 		lane_solver_test|terrain_route_test) echo "src/circuit/terrain/LaneSolver.cpp" ;;
