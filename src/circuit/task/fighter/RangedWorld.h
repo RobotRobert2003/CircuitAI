@@ -125,6 +125,12 @@ public:
     int PorcExempt() const { return porcExempt; }
     // Heavy porc assault registry: units waiting on a porc id; true once the group goes in (kept while any member calls).
     bool AssaultJoin(int porc,int unit,int frame,int minGroup,int maxWaitFrames,int& waiting);
+    // Owner 2026-12-04: outrange assault. Enemy metal guarding a structure: armed ground contacts
+    // (mobiles and other porc, live, health-scaled) and armed ghost porc within radius of it, the
+    // structure itself excluded. O(contacts in radius + ghosts).
+    float GuardMetal(int porc, const springai::AIFloat3& at, float radius) const;
+    // Metal of this AI's ranged hulls with outrange_assault within radius of at (slots). O(slots).
+    float AssaultMetal(const springai::AIFloat3& at, float radius) const;
     bool KiteIgnored(const Contact& c) const;
     // Owner 2026-11-23 (Centurion): commander_reach_margin, set like exactStatic by the engagement of a hull
     // with that key. An identified mobile enemy commander's Hz is its ground range + adjust (adjust = the
@@ -137,6 +143,7 @@ public:
         if((kiteMinTech>0.f || kiteDotSpeed>0.f) && KiteIgnored(c)) return 0.f;
         if(spamFilter!=nullptr && SpamHazardIgnored(c)) return 0.f;
         if(porcFilter!=nullptr && PorcHazardIgnored(c)) return 0.f;
+        if(porcFilter==nullptr && porcExempt>=0 && c.id==porcExempt) return 0.f;   // owner 2026-12-04: outrange assault target
         if(commanderReach && CommanderContact(c)) return c.armed ? std::max(1.f,c.groundRange+commanderAdjust) : 0.f;
         const float h=HazardFor(c,press);
         if(!exactStatic || !c.def || (c.mobile && !c.ghost) || Pressed(c,press)) return h;

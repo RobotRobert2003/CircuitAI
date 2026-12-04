@@ -1995,7 +1995,7 @@
 			"armsnipe": {
 				"role": ["anti_heavy"],
 				"attribute": ["ranged", "ret_hold"],
-				"ranged": {"ghost_porc_range": 3000, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.94, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": true, "cloak_on_reload": true, "max_waypoints": 2, "move_floor_seconds": 0.5},
+				"ranged": {"outrange_assault": false, "ghost_porc_range": 3000, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.94, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": true, "cloak_on_reload": true, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"retreat": 0.95,
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
@@ -2135,7 +2135,7 @@
 			"armmanni": {
 				"role": ["anti_heavy", "assault"],
 				"attribute": ["artillery", "siege", "ranged"],
-				"ranged": {"ghost_porc_range": 3000, "always_fire_at_will": true, "commander_priority": 100, "hold_fireline": true, "target_mode": "precision", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 256, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": true, "assist_radius": 3500, "assist_margin": 150, "assist_screen": true, "move_floor_seconds": 1},
+				"ranged": {"outrange_assault": false, "ghost_porc_range": 3000, "always_fire_at_will": true, "commander_priority": 100, "hold_fireline": true, "target_mode": "precision", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 256, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": true, "assist_radius": 3500, "assist_margin": 150, "assist_screen": true, "move_floor_seconds": 1},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0,
 					"vs": { "spam": 0}
 				},

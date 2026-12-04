@@ -533,9 +533,11 @@ void CRangedEngagement::UpdateAssault(CCircuitUnit* unit,const AIFloat3& pos,int
     for(const auto& c:world.Contacts()) consider(c,false);
     for(const auto& c:world.Ghosts()) consider(c,true);
     if(bestId<0) {
+        if(outrangeAssault) return;   // owner 2026-12-04: an outrange assault owns the fields
         if(assaultPorc>=0) ai->LOG("RANGED: assault end unit=%d porc=%d (gone or out of reach)",id,assaultPorc);
         assaultPorc=-1; assaultGo=false; return;
     }
+    if(outrangeAssault) { outrangeAssault=false; assaultPorc=-1; assaultGo=false; }   // the heavy group assault takes over
     if(bestId!=assaultPorc) { assaultPorc=bestId; assaultGo=false; assaultLogged=false; }
     assaultPos=bestPos; assaultGhostTarget=bestGhost;
     int waiting=0;
@@ -546,6 +548,55 @@ void CRangedEngagement::UpdateAssault(CCircuitUnit* unit,const AIFloat3& pos,int
     }
     if(go && !assaultGo) ai->LOG("RANGED: assault in unit=%d porc=%d waiting=%d",id,bestId,waiting);
     assaultGo=go;
+}
+// Owner 2026-12-04 (Bismuth, AI 13 Sharpshooters / AI 14 Sheldons: 2 min idle 1,400-1,500 from a finished
+// Persecutor, nothing else in reach): the nearest live, identified porc_hazards structure that outranges our
+// firing ring, and whose reach (+ margin + 600) we stand at, is assaulted when the enemy metal guarding it
+// (GuardMetal within outrange_assault_radius, the structure excluded) is below outrange_assault_ratio x our
+// outrange_assault hulls' metal within 1500 of us; called off above 1.25 x. Every such hull decides alike, so
+// the nearby group goes in together. The target is then no hazard (PorcExemptScope) and our objective.
+// O(contacts near + ghosts + slots), only while such a structure blocks us.
+void CRangedEngagement::UpdateOutrangeAssault(CCircuitUnit* unit,const AIFloat3& pos,int frame)
+{
+    static constexpr float CALL_OFF=1.25f, GROUP_RADIUS=1500.f;
+    const auto& p=unit->GetCircuitDef()->GetRangedPolicy();
+    float maxRange=0.f;
+    for(const auto& w:caps.weapons) maxRange=std::max(maxRange,w.range);
+    const float ring=maxRange*p.rangeFraction;
+    int bestId=-1; float best=std::numeric_limits<float>::max(); AIFloat3 bestPos;
+    {
+        // Hz without the current exemption: the target must still outrange us to stay the target.
+        PorcExemptScope none(world,-1,AIFloat3(-1.f,0.f,-1.f));
+        for(const auto& c:world.Contacts()) {
+            if(c.def==nullptr || c.mobile || c.ghost || !c.armed || c.def->IsAbleToFly()) continue;
+            if(p.porcHazardList && p.porcHazardDefs.count(c.def->GetId())==0) continue;
+            const float hz=world.Hz(c,p.pressStatic)+StaticMargin(p);
+            if(hz<ring) continue;   // we outrange it: the normal firing ring works
+            const float d2=pos.SqDistance2D(c.pos);
+            const float reach=hz+600.f;
+            if(d2>reach*reach || d2>=best) continue;
+            if(CannotEverHit(unit,pos,c)) continue;
+            best=d2; bestId=c.id; bestPos=c.pos;
+        }
+    }
+    const auto end=[&](const char* why) {
+        if(outrangeAssault && assaultPorc>=0) ai->LOG("RANGED: outrange assault end unit=%d porc=%d (%s)",id,assaultPorc,why);
+        if(outrangeAssault) { assaultPorc=-1; assaultGo=false; }
+        outrangeAssault=false;
+    };
+    if(bestId<0) { end("gone or out of reach"); return; }
+    const float guard=world.GuardMetal(bestId,bestPos,p.outrangeAssaultRadius);
+    const float own=world.AssaultMetal(pos,GROUP_RADIUS);
+    const bool same=outrangeAssault && assaultPorc==bestId && assaultGo;
+    const bool go=same ? guard<own*p.outrangeAssaultRatio*CALL_OFF : guard<own*p.outrangeAssaultRatio;
+    if(!go) { end("guarded"); return; }
+    if(!same) {
+        const CEnemyInfo* e=ai->GetEnemyInfo(bestId);
+        ai->LOG("RANGED: outrange assault in unit=%d def=%s porc=%d (%s) at=%.0f,%.0f dist=%.0f guard=%.0f own=%.0f",
+            id,unit->GetCircuitDef()->GetDef()->GetName(),bestId,(e!=nullptr && e->GetCircuitDef()!=nullptr)?e->GetCircuitDef()->GetDef()->GetName():"-",
+            bestPos.x,bestPos.z,std::sqrt(best),guard,own);
+    }
+    outrangeAssault=true; assaultPorc=bestId; assaultPos=bestPos; assaultGhostTarget=false; assaultGo=true;
 }
 // Owner 2026-11-24 (T1 artillery: Barrage, Shellshocker, Lance, Wolverine): screen_poke. The nearest live
 // (LOS or radar), identified porc_hazards structure that outranges our firing ring, within our range + 600,
@@ -1414,6 +1465,8 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
     const auto pos=unit->GetPos(frame);
     if(caps.weapons.empty()) return;
     if(policy.porcHazardList && !policy.heavyPorcDefs.empty()) UpdateAssault(unit,pos,frame);
+    // Owner 2026-12-04: outrange assault, unless the heavy porc group assault already owns one.
+    if(policy.outrangeAssault && !policy.coordinated && (assaultPorc<0 || outrangeAssault)) UpdateOutrangeAssault(unit,pos,frame);
     if(policy.screenPoke && !policy.coordinated) UpdateScreenPoke(unit,pos,frame);
     PorcExemptScope exempt(world,ExemptPorc(),ExemptPos());
     // Discard already traversed waypoints. Validating a route back to its old

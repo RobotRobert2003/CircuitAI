@@ -167,6 +167,15 @@ struct RangedPolicy {
     std::unordered_set<int> topTargetDefs;
     int assaultMinGroup = 3;
     float assaultMaxWait = 45.f;
+    // Owner 2026-12-04 (Bismuth: Sheldons and Sharpshooters sat 2 min outside a finished Persecutor):
+    // outrange_assault. A live porc_hazards structure that outranges our firing ring and blocks us is
+    // assaulted (no hazard for us, we close to our range and fire on it) while the enemy metal guarding it
+    // (armed mobiles and other porc within outrange_assault_radius of it, health-scaled) is below
+    // outrange_assault_ratio x the metal of our own outrange_assault hulls near us; the assault is called
+    // off above 1.25 x that. Off for Sharpshooter and Starlight (config). Individual controller only.
+    bool outrangeAssault = true;
+    float outrangeAssaultRadius = 1000.f;
+    float outrangeAssaultRatio = 1.f;
     // Owner 2026-11-24: ghost_heavy. Ghost images of these defs also take ghost_volleys_heavy
     // (Lance: 3 per Sentinel/Warden/Cacophony ghost), besides the profile-wide heavy list.
     std::unordered_set<int> ghostHeavyDefs;

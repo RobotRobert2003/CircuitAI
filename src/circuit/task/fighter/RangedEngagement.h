@@ -116,6 +116,9 @@ private:
     int ExemptPorc() const { return assaultGo?assaultPorc:pokePorc; }
     const springai::AIFloat3& ExemptPos() const { return assaultGo?assaultPos:pokePos; }
     void UpdateScreenPoke(CCircuitUnit* unit,const springai::AIFloat3& pos,int frame);
+    // Owner 2026-12-04: outrange_assault (see RangedPolicy). Sets assaultPorc/assaultGo like the heavy assault.
+    void UpdateOutrangeAssault(CCircuitUnit* unit,const springai::AIFloat3& pos,int frame);
+    bool outrangeAssault=false;   // the current assault is an outrange assault
     std::vector<springai::AIFloat3> unknownStill; int unknownStillFrame=-1;   // owner 2026-11-21: unknown_static_reach
     springai::AIFloat3 marchGoal;
     // Owner 2026-11-23 (Salt Reef): shun_seconds. Contacts left alone until a

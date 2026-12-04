@@ -43,6 +43,8 @@ const Lever LEVERS[] = {
     {"threat_radius", &BattleSquadTemplate::threatRadius, 200.f, 5000.f},
     {"engage_radius", &BattleSquadTemplate::engageRadius, 200.f, 6000.f},
     {"static_weight", &BattleSquadTemplate::staticWeight, 0.f, 10.f},
+    {"outrange_assault_ratio", &BattleSquadTemplate::outrangeAssaultRatio, 0.f, 10.f},
+    {"outrange_assault_radius", &BattleSquadTemplate::outrangeAssaultRadius, 200.f, 3000.f},
     {"advantage_enter", &BattleSquadTemplate::advantageEnter, 0.1f, 10.f},
     {"advantage_exit", &BattleSquadTemplate::advantageExit, 0.f, 10.f},
     {"pace_step", &BattleSquadTemplate::paceStep, 32.f, 3000.f},
@@ -587,7 +589,45 @@ void CBattleSquads::Decide(Squad& s, int frame)
         else if (!c.mobile) { if (otherTarget < 0 || d < nearestOther) { otherTarget = i; nearestOther = d; } }
     }
     // A diving squad goes for the economy first and fights armed units only on its way.
-    const int targetIndex = s.dive ? otherTarget : (armedTarget >= 0 ? armedTarget : otherTarget);
+    int targetIndex = s.dive ? otherTarget : (armedTarget >= 0 ? armedTarget : otherTarget);
+    // Owner 2026-12-04 (Bismuth): an unguarded structure that outranges our guns is attacked.
+    // Guns = the artillery rank's longest ground range, Sharpshooter/Starlight excepted (they keep
+    // their own rules); nearest such structure within engage_radius. O(M + nearby + ghosts).
+    int assaultIndex = -1;
+    if (t.outrangeAssaultRatio > 0.f && !s.homeward && !s.dive) {
+        float guns = 0.f;
+        for (const Member& m : s.members) {
+            if (m.rank != Rank::ARTILLERY) continue;
+            CCircuitUnit* unit = ai->GetTeamUnit(m.id);
+            if (unit == nullptr || !unit->GetCircuitDef()->GetRangedPolicy().outrangeAssault) continue;
+            guns = std::max(guns, unit->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND));
+        }
+        float nearestPorc = 0.f;
+        if (guns > 0.f) for (int i : nearby) {
+            const auto& c = contacts[i];
+            if (c.def == nullptr || c.mobile || c.ghost || !c.armed || c.def->IsAbleToFly() || c.groundRange < guns * t.rangeFraction) continue;
+            const float d = c.pos.SqDistance2D(centre);
+            if (d > t.engageRadius * t.engageRadius || (assaultIndex >= 0 && d >= nearestPorc)) continue;
+            assaultIndex = i; nearestPorc = d;
+        }
+        if (assaultIndex >= 0) {
+            const auto& c = contacts[assaultIndex];
+            const float guard = world->GuardMetal(c.id, c.pos, t.outrangeAssaultRadius);
+            const float limit = own * t.outrangeAssaultRatio * (s.assaultPorc == c.id ? 1.25f : 1.f);
+            if (guard < limit) {
+                if (s.assaultPorc != c.id && t.log > 0.f)
+                    ai->LOG("SQUAD: outrange assault squad=%i label=%s porc=%i (%s) reach=%.0f guns=%.0f guard=%.0f own=%.0f frame=%i",
+                        s.id, s.label.c_str(), c.id, c.def->GetDef()->GetName(), c.groundRange, guns, guard, own, frame);
+                s.assaultPorc = c.id;
+                targetIndex = assaultIndex;
+                hostile = guard;
+            } else assaultIndex = -1;
+        }
+    }
+    if (assaultIndex < 0 && s.assaultPorc >= 0) {
+        if (t.log > 0.f) ai->LOG("SQUAD: outrange assault end squad=%i porc=%i frame=%i", s.id, s.assaultPorc, frame);
+        s.assaultPorc = -1;
+    }
     s.target = targetIndex >= 0 ? contacts[targetIndex].id : -1;
     s.own = own; s.hostile = hostile;
 
@@ -608,6 +648,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
         wanted = squad_formation::Settle(s.order, wanted, frame - s.orderFrame, ratio, t.advantageEnter, entryScale, h, s.withdrawStreak);
     }
     if (s.homeward) wanted = Order::WITHDRAW;
+    if (assaultIndex >= 0) wanted = Order::ATTACK;   // owner 2026-12-04: outrange assault, whatever the balance
     if (s.order == Order::NONE || battle_group::Replace(s.order, wanted, frame - s.orderFrame, int(t.orderMinSeconds * FRAMES_PER_SEC))) {
         if (wanted != s.order) {
             if (t.log > 0.f) ai->LOG("SQUAD: order squad=%i label=%s %s->%s own=%.0f hostile=%.0f momentum=%.2f armed=%i members=%u target=%i frame=%i",
@@ -618,7 +659,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
     }
     const AIFloat3* target = (s.order == Order::ATTACK && targetIndex >= 0) ? &contacts[targetIndex].pos : nullptr;
     // Owner 2026-12-03: an armed structure's reach, so the screen holds outside it while the guns outrange it.
-    const float targetReach = (target != nullptr && !contacts[targetIndex].mobile && contacts[targetIndex].armed)
+    // Owner 2026-12-04: not while assaulting it (the screen and utility keep their places ahead of the guns).
+    const float targetReach = (target != nullptr && targetIndex != assaultIndex && !contacts[targetIndex].mobile && contacts[targetIndex].armed)
         ? contacts[targetIndex].groundRange : 0.f;
 
     // The anchor: the artillery row (or the row of the rank behind the screen).

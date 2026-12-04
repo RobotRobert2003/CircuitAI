@@ -67,6 +67,12 @@ struct BattleSquadTemplate {
     float collapseRate = 0.02f, collapseSeconds = 12.f, collapseAhead = 64.f;
     // Engagement
     float threatRadius = 1600.f, engageRadius = 2200.f, staticWeight = 1.5f;
+    // Owner 2026-12-04 (Bismuth): an armed structure that outranges the squad's guns (not counting
+    // Sharpshooter/Starlight) within engage_radius is attacked, whatever the balance, while the enemy
+    // metal guarding it (armed units and other porc within outrange_assault_radius) is below
+    // outrange_assault_ratio x the squad's armed metal (called off above 1.25 x). The screen and
+    // utility keep their places ahead of the guns (no hold outside its reach). 0: off.
+    float outrangeAssaultRatio = 1.f, outrangeAssaultRadius = 1000.f;
     float advantageEnter = 1.2f, advantageExit = 0.7f;
     // Movement
     float paceStep = 300.f, paceTolerance = 220.f, waitSeconds = 20.f, repath = 64.f, withdrawStep = 500.f;
@@ -166,6 +172,7 @@ private:
         float momentum = 0.f, own = 0.f, hostile = 0.f;
         int created = 0;
         int withdrawStreak = 0;  // consecutive withdraw wishes (Settle)
+        int assaultPorc = -1;    // owner 2026-12-04: the outranging structure this squad is assaulting
         // Owner 2026-12-03: the front's (screen + utility) HP at the last decision, HP of front members
         // lost since, the smoothed loss rate (share of front HP per second) and the collapse end frame.
         float frontHp = -1.f, frontDeaths = 0.f, lossRate = 0.f; int frontFrame = -1, collapseUntil = -1;

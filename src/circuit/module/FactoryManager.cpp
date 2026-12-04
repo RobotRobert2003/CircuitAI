@@ -624,6 +624,9 @@ void CFactoryManager::ReadConfig()
 			boolean("allow_mobile", policy.allowMobile);
 			boolean("allow_static", policy.allowStatic);
 			boolean("screen_poke", policy.screenPoke);   // owner 2026-11-24
+			boolean("outrange_assault", policy.outrangeAssault);   // owner 2026-12-04
+			number("outrange_assault_radius", policy.outrangeAssaultRadius, 200.f, 3000.f);
+			number("outrange_assault_ratio", policy.outrangeAssaultRatio, 0.f, 10.f);
 			boolean("prefer_heavy", policy.preferHeavy);
 			boolean("prefer_screen", policy.preferScreen);
 			boolean("allow_radar", policy.allowRadar);
