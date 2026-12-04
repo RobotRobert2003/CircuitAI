@@ -919,7 +919,11 @@ bool CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, c
 	// Never taken from: a player order, Lua or external control, an enemy
 	// reclaim, a unit still being built (NIL), a morph.
 	if ((task == nullptr) || (task->GetType() == IUnitTask::Type::PLAYER) || (task->GetType() == IUnitTask::Type::NIL)
-		|| task->IsExternalControlled() || task->IsEnemyReclaim() || unit->IsMorphing())
+		|| task->IsExternalControlled() || task->IsEnemyReclaim() || unit->IsMorphing()
+		// Owner 2026-12-02: a drone AA tower is already the answer to the drones;
+		// ground threats on it are UpdateDroneAA's retreat. Round 6 fixture: a brace
+		// took the commander 3 frames after its tower order and the tower died unbuilt.
+		|| circuit->GetMilitaryManager()->IsDroneAATask(task))
 	{
 		return false;
 	}
@@ -974,6 +978,7 @@ bool CBuilderManager::TakeCommanderBrace(CCircuitUnit* unit)
 	const bool fresh = (frame - state.pendingFrame <= brace.commanderWindow);
 	state.pendingFrame = -1;
 	if (!fresh || (task == nullptr) || task->IsEnemyReclaim() || unit->IsMorphing()
+		|| circuit->GetMilitaryManager()->IsDroneAATask(task)  // owner 2026-12-02, as BraceTrigger
 		|| (unit->GetHealthPercent() <= BraceHold(unit->GetCircuitDef())))
 	{
 		return false;  // stale, or the retreat threshold was crossed meanwhile
@@ -1782,15 +1787,17 @@ CRetreatTask* CBuilderManager::EnqueueRetreat()
 void CBuilderManager::AssignTask(CCircuitUnit* unit, IUnitTask* task)
 {
 	// INV-262 (D-490): a FRONT commander's own construction is never replaced by
-	// another construction, assist or guard (a brace is a safety reaction).
-	// Cost: commanders only; two casts and the controller's O(1) test.
+	// another construction, assist or guard (a brace is a safety reaction; so is a
+	// drone AA tower, owner 2026-12-02: the commander drops light AA under drones).
+	// Cost: commanders only; two casts, the controller's and the drone AA O(1) tests.
 	if ((unit != nullptr) && (task != nullptr) && unit->GetCircuitDef()->IsRoleComm()) {
 		IUnitTask* old = unit->GetTask();
 		auto* next = dynamic_cast<IBuilderTask*>(task);
 		auto* controller = circuit->GetCommanderController();
 		if ((old != nullptr) && (old != task) && (next != nullptr) && (dynamic_cast<CBBraceTask*>(task) == nullptr)
 			&& ((next->GetBuildType() <= IBuilderTask::BuildType::REPAIR) || (next->GetBuildType() == IBuilderTask::BuildType::GUARD))
-			&& (controller != nullptr) && controller->KeepsOwnConstruction(unit, old))
+			&& (controller != nullptr) && controller->KeepsOwnConstruction(unit, old)
+			&& !circuit->GetMilitaryManager()->IsDroneAATask(task))
 		{
 			auto* oldBuild = static_cast<IBuilderTask*>(old);
 			circuit->LOG("[INVARIANT] INV-262 commander %i own construction %s swapped for build type %i",

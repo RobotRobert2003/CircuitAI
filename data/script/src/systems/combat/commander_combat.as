@@ -118,6 +118,14 @@ namespace CommanderCombat {
             Option("commander_group_juno_behind",250.f);
             Option("commander_group_juno_hold_seconds",180.f);
             Option("commander_group_juno_max",2.f);
+            // owner 2026-12-02: group light AA against several attacking drones (commander.json commander_group_drone_*).
+            Option("commander_group_drone_aa",1.f);
+            Option("commander_group_drone_min",3.f);
+            Option("commander_group_drone_radius",900.f);
+            Option("commander_group_drone_seconds",8.f);
+            Option("commander_group_drone_max",2.f);
+            Option("commander_group_drone_cooldown",20.f);
+            Option("commander_group_drone_reach",1200.f);
             Option("commander_group_defence_metal",50.f);
             Option("commander_group_defence_energy",1000.f);
             Option("commander_group_budget_seconds",30.f);

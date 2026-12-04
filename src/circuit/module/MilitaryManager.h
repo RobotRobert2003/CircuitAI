@@ -31,6 +31,7 @@ namespace circuit {
 
 class IMainJob;
 class CBDefenceTask;
+class IBuilderTask;
 class CFGuardTask;
 class CRangedWorld;
 class CAssaultMicro;
@@ -1083,6 +1084,17 @@ private:
 public:
 	bool IsDroneAATask(const IUnitTask* task) const { return (task != nullptr) && (droneAATasks.count(task) > 0); }
 	void DroneAATaskGone(const IUnitTask* task) { droneAATasks.erase(task); }  // also covers T1.5 tasks
+	// Owner 2026-12-02: commander-group drone AA (CommanderGroup.cpp GroupDroneAA).
+	// Distinct drones that hit our units within `window` frames and `radius` of `at`:
+	// O(remembered drone hits), bounded (droneAAHits).
+	int DroneAAHitsNear(const springai::AIFloat3& at, float radius, int window) const;
+	// One light AA (behaviour "drone_aa" units, the worker's faction) near `at` for
+	// `worker`, by the drone AA site rules (outside gun porc, outside carrier reach
+	// first), registered as a drone AA task (kept builder, ground-threat retreat).
+	// nullptr when `want` light AA already cover `at` (`why` says what stopped it).
+	IBuilderTask* DroneAAGroupOrder(CCircuitUnit* worker, const springai::AIFloat3& at, int want, int* covered, const char** why);
+	bool DroneAAFreeBuilder(CCircuitUnit* w, CCircuitDef* def) const;
+	bool DroneAAGroupCanBuild(CCircuitUnit* w) const;  // free for some available light drone AA def
 private:
 	void ReadDroneAAConfig();
 	void DroneAAStrike(CCircuitUnit* unit, CEnemyInfo* attacker);
@@ -1094,10 +1106,15 @@ private:
 	bool DroneAADirection(const springai::AIFloat3& from, springai::AIFloat3& dir);
 	bool DroneAAInZone(const springai::AIFloat3& p) const;
 	bool DroneAAGroundThreat(const springai::AIFloat3& pos, springai::AIFloat3* enemyPos);
-	bool DroneAAFreeBuilder(CCircuitUnit* w, CCircuitDef* def) const;
 	bool DroneAASiteOk(CCircuitDef* def, const springai::AIFloat3& p);
 	bool IsDroneAAHeavyDef(const CCircuitDef* def) const;
 	void DroneAARetreat(CCircuitUnit* unit, const springai::AIFloat3& enemyPos, int frame);
+	struct SDroneAACarrier { springai::AIFloat3 pos; float reach; };
+	struct SDroneAASite { springai::AIFloat3 pos; float score; bool inCarrier; float gunClear; };
+	void DroneAACarriers(std::vector<SDroneAACarrier>& out);
+	int DroneAACovered(const springai::AIFloat3& at, float cover, int tier);
+	void DroneAAPickSites(CCircuitDef* aaDef, const springai::AIFloat3& at, float cover, int tier, int need,
+		const std::vector<SDroneAACarrier>& carriers, std::vector<SDroneAASite>& chosen);
 	struct SDroneAA {
 		bool enabled = true;
 		int count = 2;

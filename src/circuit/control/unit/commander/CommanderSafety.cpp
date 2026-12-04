@@ -430,7 +430,11 @@ bool CCommanderController::Doctrine(CCircuitUnit* unit,State& s,int frame) {
     const int hold=int(cfg->doctrine.hitHold*FRAMES_PER_SEC);
     const bool unseen=frame-d.unseenHit<hold;
     const bool ranged=frame-d.rangedHit<hold;
-    const bool air=frame-d.airHit<hold;
+    // Owner 2026-12-02: drone fire does not pull a commander off a drone AA tower
+    // (round 5 fixture: the doctrine's air_fire retreat took it away the frame the
+    // tower was ordered, and the tower never started). Other aircraft still do.
+    const bool air=frame-d.airHit<hold
+        && !(d.airDrone && ai->GetMilitaryManager()->IsDroneAATask(unit->GetTask()));
     const bool spamOn=frame>=int(cfg->doctrine.spamMinutes*60.f*FRAMES_PER_SEC);
     // Hysteresis: an active retreat ends this much farther out than it starts.
     const float exitSlack=d.active?300.f:0.f;

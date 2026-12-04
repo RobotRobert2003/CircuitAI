@@ -213,6 +213,13 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Group<&GC::jammerIncome>("commander_group_jammer_income",0,100000),
         Group<&GC::sensorDefenseBand>("commander_group_sensor_defense_band",0,100),
         Group<&GC::lightFloor>("commander_group_light_floor",0,10),
+        Group<&GC::droneAA>("commander_group_drone_aa",0,1),                    // owner 2026-12-02 group drone AA
+        Group<&GC::droneMin>("commander_group_drone_min",1,50),
+        Group<&GC::droneRadius>("commander_group_drone_radius",100,4000),
+        Group<&GC::droneSeconds>("commander_group_drone_seconds",1,60),
+        Group<&GC::droneMax>("commander_group_drone_max",0,10),
+        Group<&GC::droneCooldown>("commander_group_drone_cooldown",1,600),
+        Group<&GC::droneReach>("commander_group_drone_reach",100,4000),
         Group<&GC::junoProbe>("commander_group_juno_probe",0,1),
         Group<&GC::junoMetal>("commander_group_juno_metal",0,100000),
         Group<&GC::junoEnergy>("commander_group_juno_energy",0,1000000),
@@ -438,7 +445,7 @@ void CCommanderController::DamagedBy(CCircuitUnit* unit,CEnemyInfo* attacker) {
     }
     const AIFloat3 at=attacker->GetPos();
     if(OnMap(at)) d.hitFrom=at;
-    if(ad && ad->IsAbleToFly()) { d.airHit=frame; return; }
+    if(ad && ad->IsAbleToFly()) { d.airHit=frame; d.airDrone=ad->IsDrone(); return; }
     if(!attacker->IsInLOS()) { d.unseenHit=frame; return; }
     Bind bound(this,found->preset);
     const float reach=LaserRange(unit->GetCircuitDef())+cfg->doctrine.rangedMargin;

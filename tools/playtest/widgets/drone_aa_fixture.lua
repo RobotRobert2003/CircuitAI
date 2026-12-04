@@ -24,6 +24,7 @@ local inReach={}     -- builder unitID -> true while inside the porc's reach
 local firstHit
 local drones={born=0,dead=0}
 local tanked={}
+local cmdr          -- owner 2026-12-02 follow mode: the AI commander's id and position when the carriers came
 
 local function echo(s) Spring.Echo("[DroneAAFix] "..s) end
 local function cmd(s) queue[#queue+1]=s end
@@ -82,8 +83,10 @@ local function scan(f)
                     local x,_,z=Spring.GetUnitPosition(u)
                     t={def=d.name,x=x,z=z,created=f}
                     aa[u]=t
-                    echo(string.format("AA created frame=%d id=%d def=%s pos=(%.0f,%.0f) to_porc=%.0f to_site=%.0f to_hive=%.0f",f,u,d.name,x,z,
-                        dist(x,z,cfg.px,cfg.pz),dist(x,z,cfg.sx,cfg.sz),dist(x,z,cfg.hx,cfg.hz)))
+                    local cx,cz=-1,-1
+                    if cmdr then local px,_,pz=Spring.GetUnitPosition(cmdr.id); cx,cz=px or -1,pz or -1 end
+                    echo(string.format("AA created frame=%d id=%d def=%s pos=(%.0f,%.0f) to_porc=%.0f to_site=%.0f to_hive=%.0f to_cmdr=%.0f",f,u,d.name,x,z,
+                        dist(x,z,cfg.px,cfg.pz),dist(x,z,cfg.sx,cfg.sz),dist(x,z,cfg.hx,cfg.hz),cx>=0 and dist(x,z,cx,cz) or -1))
                 end
                 if not t.done and bp and bp>=1 then
                     t.done=f
@@ -146,14 +149,43 @@ local function gameFrame(f)
             if hostUnits[u]==cfg.tank.def and not tanked[u] then tanked[u]=true; Spring.GiveOrderToUnit(u,CMD.FIGHT,{cfg.sx,Spring.GetGroundHeight(cfg.sx,cfg.sz),cfg.sz},0) end
         end
     end
+    if f==(cfg.hiveAt or 450) and cfg.follow then
+        -- Carriers 850 from the AI commander toward the map centre, Mantis 250 to either side of the Hive.
+        for _,u in ipairs(Spring.GetTeamUnits(A) or {}) do
+            local d=UnitDefs[Spring.GetUnitDefID(u) or -1]
+            if d and d.customParams and d.customParams.iscommander then
+                local x,_,z=Spring.GetUnitPosition(u); cmdr={id=u,x=x,z=z}; break
+            end
+        end
+        if cmdr then
+            local mx,mz=Game.mapSizeX/2,Game.mapSizeZ/2
+            local dx,dz=mx-cmdr.x,mz-cmdr.z
+            local l=math.max(1,math.sqrt(dx*dx+dz*dz)); dx,dz=dx/l,dz/l
+            cfg.hx,cfg.hz=cmdr.x+dx*850,cmdr.z+dz*850
+            cfg.hives={{cfg.hx,cfg.hz}}
+            cfg.px,cfg.pz=cfg.hx-dx*150,cfg.hz-dz*150
+            for i=1,(cfg.mantis or 0) do
+                local side=(i%2==1) and 1 or -1
+                give("legvcarry",myTeam,cfg.hx-dz*250*side*math.ceil(i/2),cfg.hz+dx*250*side*math.ceil(i/2))
+            end
+            echo(string.format("follow: commander %d at (%.0f,%.0f), hive at (%.0f,%.0f), mantis %d",cmdr.id,cmdr.x,cmdr.z,cfg.hx,cfg.hz,cfg.mantis or 0))
+        else
+            echo("follow: no AI commander found")
+        end
+    end
     if f==(cfg.hiveAt or 450) then
         for _,h in ipairs(cfg.hives or {{cfg.hx,cfg.hz}}) do give("leghive",myTeam,h[1],h[2]) end
-        give(cfg.porc,myTeam,cfg.px,cfg.pz)
+        if cfg.porc~="none" then give(cfg.porc,myTeam,cfg.px,cfg.pz) end
         for _,e in ipairs(cfg.power or {}) do give(e[1],myTeam,e[2],e[3]) end
         echo(string.format("hives %d, first at (%d,%d), %s at (%d,%d)",#(cfg.hives or {1}),cfg.hx,cfg.hz,cfg.porc,cfg.px,cfg.pz))
     end
     if #queue>0 then Spring.SendCommands(table.remove(queue,1)) end
     if f%15==0 and f>(cfg.aiAt or 240) then scan(f) end
+    -- Mantis keep their default states: unit orders from a user widget are disallowed in these games.
+    if cfg.follow and cmdr and f%300==0 and f>(cfg.hiveAt or 450) then
+        local x,_,z=Spring.GetUnitPosition(cmdr.id)
+        if x then echo(string.format("commander frame=%d at (%.0f,%.0f) to_hive=%.0f",f,x,z,dist(x,z,cfg.hx,cfg.hz))) end
+    end
     if f%1800==0 then echo(string.format("minute=%d drones born=%d dead=%d aa=%d",f/1800,drones.born,drones.dead,(function() local c=0 for _ in pairs(aa) do c=c+1 end return c end)())) end
     if not finished and f>=cfg.timeoutMin*1800 then finished=true; result(); echo("DONE timeout") end
 end

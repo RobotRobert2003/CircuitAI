@@ -31,6 +31,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 
 namespace circuit {
@@ -1161,6 +1162,9 @@ IUnitTask* CCommanderController::GroupWork(CCircuitUnit* unit) {
     // D-474: a live brace (step back, defence toward the threat) is kept; the
     // once-a-second group push would otherwise replace it within a second.
     if(current && !current->IsDead() && dynamic_cast<CBBraceTask*>(current)) return current;
+    // Owner 2026-12-02: a drone AA tower (GroupDroneAA or the military drone AA) keeps its builder;
+    // the task's own timeout and ground-threat retreat end it.
+    if(current && !current->IsDead() && ai->GetMilitaryManager()->IsDroneAATask(current)) return current;
     if(auto* started=StartedCommanderConstruction(unit)) return started;
     // D-490: the commander's own construction is never swapped for another
     // build task, started or still walking to its site.
@@ -1263,6 +1267,88 @@ IUnitTask* CCommanderController::GroupWork(CCircuitUnit* unit) {
     if(builder) if(auto* task=GroupTacticalWork(unit,anchor,nearby)) return task;
     return IsGroupMember(unit->GetId())?GroupFollow(unit,anchor):nullptr;
 }
+// Owner 2026-12-02: "when several enemy drones are attacking our static or units
+// near the group, they build light T1 AA for their faction". Reuses the military
+// manager's drone hit memory (one entry per drone id, every drone hit on any of
+// our units) and its drone AA site rules and task registry, so the tower keeps
+// its builder (IBuilderTask::KeepsAssignee), the commander stays under drone fire
+// to finish it, and a ground threat still pulls the builder back.
+// Cap: no order while droneMax static AA (ours or allied, built or framed) or
+// open light drone AA orders cover the anchor; one order per droneCooldown.
+// Pads cap only artillery, HLTs and nanos, so light AA never meets a pad cap.
+// Cost: once a second per group, O(remembered drone hits) for the trigger; on a
+// trigger 7 seats + the commander, one friendly query and <= 64 candidate sites.
+void CCommanderController::GroupDroneAA(CCircuitUnit* anchor,int frame) {
+    if(cfg->group.droneAA<=0 || !anchor || frame<groupDroneNext) return;
+    auto* military=ai->GetMilitaryManager();
+    const auto center=anchor->GetPos(frame);
+    const int drones=military->DroneAAHitsNear(center,cfg->group.droneRadius,int(cfg->group.droneSeconds*FRAMES_PER_SEC));
+    if(drones<int(cfg->group.droneMin)) return;
+    // Free builders, nearest first: the front commander and the group seats.
+    // Played 12-02 (Cortex fixture): the nearest, the commander, was refused by the
+    // task (shelling keep-out under the drones) while a constructor could build,
+    // so each candidate is tried in turn (at most 8, only on a trigger).
+    std::vector<std::pair<float,CCircuitUnit*>> workers;
+    const float reachSq=SQUARE(cfg->group.droneReach);
+    const auto consider=[&](int id) {
+        auto* unit=id>=0?ai->GetTeamUnit(id):nullptr;
+        if(!unit || unit->IsDead() || !unit->IsFinished() || !unit->GetCircuitDef()->IsBuilder()) return;
+        for(const auto& w:workers) if(w.second==unit) return;
+        if(control::SuspensionOf(unit,frame)!=control::Suspension::NONE || HealthRetreat(unit) || EnergyRetreat(unit)) return;
+        auto* task=unit->GetTask();
+        if(task && (task->IsExternalControlled() || task->GetType()==IUnitTask::Type::PLAYER)) return;
+        // A controller-owned commander (engagement, T3, doctrine, a tower/porc/shelling
+        // keep-out) is left alone; only a withdrawal from the drones themselves yields,
+        // as the military drone AA already lets a commander do (CommanderKeepOut.cpp aaJob).
+        if(dynamic_cast<CControlledTask*>(task)) {
+            const auto* state=Handles(unit)?states.Find(unit->GetId()):nullptr;
+            if(!state || !state->keep.active || std::strcmp(state->keep.reason,"drones")!=0) return;
+        }
+        const float d=unit->GetPos(frame).SqDistance2D(center);
+        if(d>reachSq || !military->DroneAAGroupCanBuild(unit)) return;
+        workers.emplace_back(d,unit);
+    };
+    consider(FrontCommanderId());
+    for(int id:{groupUnit,groupMembers[0],groupMembers[1],groupMembers[2],groupMembers[3],groupMembers[4],groupMembers[5]}) consider(id);
+    // Owner 2026-12-03: constructors first, the commander only when no seat can (its own
+    // retreats took it off most towers in the round 7 fixture).
+    std::sort(workers.begin(),workers.end(),[this](const auto& a,const auto& b){
+        const bool ca=Handles(a.second),cb=Handles(b.second);
+        return ca!=cb?!ca:a.first<b.first;
+    });
+    if(workers.empty()) {
+        groupDroneNext=frame+5*FRAMES_PER_SEC;
+        ai->LOG("[CommanderGroup] drone_aa team=%i drones=%i at=%.0f,%.0f: no free builder within %.0f",
+            ai->GetTeamId(),drones,center.x,center.z,cfg->group.droneReach);
+        return;
+    }
+    int covered=0,tried=0;
+    const char* why="";
+    IBuilderTask* task=nullptr;
+    CCircuitUnit* worker=nullptr;
+    for(const auto& w:workers) {
+        ++tried;
+        task=military->DroneAAGroupOrder(w.second,center,int(cfg->group.droneMax),&covered,&why);
+        if(task) {worker=w.second;break;}
+        // Only a refusal of this builder is worth another one; the cover and the sites are shared.
+        if(std::strncmp(why,"assign",6)!=0 && std::strcmp(why,"no_reach")!=0 && std::strcmp(why,"keep_out")!=0
+            && std::strcmp(why,"no_def")!=0) break;
+    }
+    if(!task) {
+        groupDroneNext=frame+5*FRAMES_PER_SEC;
+        // At most one line per 5 s ("covered" is the steady state under a long drone attack).
+        ai->LOG("[CommanderGroup] drone_aa team=%i drones=%i at=%.0f,%.0f covered=%i max=%.0f skip=%s tried=%i",
+            ai->GetTeamId(),drones,center.x,center.z,covered,cfg->group.droneMax,why,tried);
+        return;
+    }
+    const int workerId=worker->GetId();
+    groupDroneNext=frame+int(cfg->group.droneCooldown*FRAMES_PER_SEC);
+    worker->GetManager()->AssignTask(worker,task);
+    auto* again=ai->GetTeamUnit(workerId);
+    ai->LOG("[CommanderGroup] drone_aa team=%i drones=%i at=%.0f,%.0f covered=%i builder=%s %i commander=%i assigned=%i",
+        ai->GetTeamId(),drones,center.x,center.z,covered,again?again->GetCircuitDef()->GetDef()->GetName():"dead",workerId,
+        int(again && Handles(again)),int(again && again->GetTask()==task));
+}
 void CCommanderController::UpdateCommanderGroup() {
     const int frame=ai->GetLastFrame();
     if(frame<groupNext || !role.frontDuty) return;
@@ -1278,6 +1364,7 @@ void CCommanderController::UpdateCommanderGroup() {
     const int anchorId=anchor?anchor->GetId():-1;
     if(anchor) GroupRebaseNeeded(anchor,frame);
     else {groupRebase={};groupRebaseNext=0;groupRebaseAnchor=-1;}
+    GroupDroneAA(anchor,frame); // owner 2026-12-02: before the seat loop, which then keeps the tower
     // Only shields can use the remote-plasma lane exception. Refresh its
     // safety evidence while constructing, not only when proposing idle work.
     if(anchor && defenseSettings.enabled>0) for(const auto& job:expansionJobs) {

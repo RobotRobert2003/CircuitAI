@@ -82,6 +82,7 @@ struct CommanderDoctrineState {
     int unseenHit=-10000;   // damaged by a shooter out of LOS (or no attacker id)
     int rangedHit=-10000;   // damaged by a visible shooter beyond our laser reach
     int airHit=-10000;      // damaged by an aircraft
+    bool airDrone=false;    // owner 2026-12-02: that aircraft was a drone
     springai::AIFloat3 hitFrom{-1,0,-1}; // last known position of such a shooter
     bool active=false;      // the doctrine owns the commander (retreat or hold)
     const char* reason="";
@@ -362,6 +363,11 @@ struct CommanderGroupConfig {
     float mexPriority=3,radarPriority=2,linePriority=1;
     float sensorDefenseBand=3; // weapons at/above this band precede sensor work
     float lightFloor=2; // owner 2026-11-02: light towers kept within radius, ahead of sensors and nanos (0 off)
+    // Owner 2026-12-02: droneMin+ distinct enemy drones hitting our units within droneRadius of the
+    // group anchor in the last droneSeconds: the nearest free seat or the commander (within
+    // droneReach) builds one light T1 AA (drone_aa units: Nettle/Thistle/Bramble) by the drone AA
+    // site rules, until droneMax static AA cover the anchor; one order per droneCooldown. 0: off.
+    float droneAA=0,droneMin=3,droneRadius=900,droneSeconds=8,droneMax=2,droneCooldown=20,droneReach=1200;
     float combatDistance=1000,combatMemory=30,radius=600;
     float maintenance=1,lineReviewSeconds=5,projectHoldSeconds=30;
     // Owner 2026-11-03: probe Juno. 3+ jammed ghost images (in our radar, no
@@ -852,6 +858,8 @@ private:
     // the planner radius is committed; later threat/contact/anchor drift must
     // not release its workers or retire it as an orphan (GroupProjectAllowed).
     int groupLightNext=0,groupLightCount=0; // light-floor census, once per group/second
+    int groupDroneNext=0; // owner 2026-12-02: next group drone AA check (cooldown after an order)
+    void GroupDroneAA(CCircuitUnit* anchor,int frame);
     IUnitTask* GroupLightFloor(CCircuitUnit* unit,CCircuitUnit* anchor,int frame);
     // Probe Juno (owner 2026-11-03): one order at a time, outside the shared group job slot.
     IUnitTask* GroupJunoProbe(CCircuitUnit* unit,int frame);

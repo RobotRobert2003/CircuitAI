@@ -229,6 +229,17 @@
 		"commander_group_sensor_defense_band": 3,
 		// owner 2026-11-02: at least this many LLT/Beamer/Twin Guard/LHT/HLT within the group radius, before sensors and nanos
 		"commander_group_light_floor": 2,
+		// owner 2026-12-02: drone_min+ distinct enemy drones hitting our units within drone_radius of the group
+		// in the last drone_seconds: the nearest free seat or the commander (within drone_reach) builds one light
+		// T1 AA of its faction (behaviour drone_aa units: armrl Nettle, corrl Thistle, legrl Bramble) by the drone
+		// AA site rules, until drone_max static AA cover the group; at most one order per drone_cooldown seconds.
+		"commander_group_drone_aa": 1,
+		"commander_group_drone_min": 3,
+		"commander_group_drone_radius": 900,
+		"commander_group_drone_seconds": 8,
+		"commander_group_drone_max": 2,
+		"commander_group_drone_cooldown": 20,
+		"commander_group_drone_reach": 1200,
 		// owner 2026-11-03: probe Juno. 3+ jammed ghost images (pulse probe_*) within juno_porc_range of our
 		// forward-most porc and the juno_seconds minimum income above juno_metal / juno_energy: the group's
 		// T1 constructor builds a Juno juno_behind behind the porc nearest them; its first pulse goes to their centre.

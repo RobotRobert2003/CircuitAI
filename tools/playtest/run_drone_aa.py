@@ -39,16 +39,35 @@ def main():
     p.add_argument('--dll', required=True)
     p.add_argument('--data', type=Path, default=ROOT / 'data')
     p.add_argument('--side', choices=sorted(SIDE_UNITS), default='cortex')
-    p.add_argument('--porc', choices=sorted(PORC), default='leglht')
+    p.add_argument('--porc', choices=sorted(PORC) + ['none'], default='leglht')
     p.add_argument('--porc-from-hive', type=int, default=150, help='porc distance from the Hive toward SITE')
     p.add_argument('--hives', type=int, choices=[1, 2], default=1, help='2: a second Hive 850 from SITE at a right angle to the first (more than 6 drones at once; one Hive holds at most 6)')
     p.add_argument('--tank', default='', help='"def:seconds[:count]": host tanks given 900 from SITE (Hive side) at that game second, ordered to fight to SITE (ground threat on the AA builders and frames), e.g. armstump:150:2')
     p.add_argument('--los', action='store_true', help='global LOS for the AI from frame 60: the Hive is a seen (identified) carrier before its drones arrive')
+    p.add_argument('--follow-commander', type=float, default=0, help='owner 2026-12-02 commander-group drone AA: at this game second the Hive(s) and --mantis carriers are given 850 from the AI commander (toward the map centre) instead of SITE; no AI structures are given; porc skipped with --porc none')
+    p.add_argument('--mantis', type=int, default=0, help='host Mantis (legvcarry) drone carriers given beside the Hive, held in place')
+    p.add_argument('--group-drone-aa', type=int, choices=[0, 1], default=None, help='write commander_group_drone_aa into a copy of the data (A/B)')
+    p.add_argument('--speed', type=int, default=20)
+    p.add_argument('--bonus', type=int, default=0, help='--bonus-all for the AI (owner kits: 50)')
+    p.add_argument('--engine', default='', help='engine folder name, e.g. recoil_2026.09.03')
     p.add_argument('--minutes', type=float, default=7)
     p.add_argument('--wall-minutes', type=float, default=20)
     p.add_argument('--stage-only', action='store_true')
     a = p.parse_args()
     d = Path(a.dir).resolve(); d.mkdir(parents=True, exist_ok=True)
+    if a.group_drone_aa is not None:
+        import shutil
+        data = d / 'data-copy'
+        if data.exists():
+            shutil.rmtree(data)
+        shutil.copytree(a.data, data)
+        cj = data / 'config/experimental_balanced/commander.json'
+        txt = cj.read_text(encoding='utf-8')
+        txt, n = re.subn(r'"commander_group_drone_aa": \d', '"commander_group_drone_aa": %d' % a.group_drone_aa, txt)
+        if n != 1:
+            raise ValueError('commander_group_drone_aa not found in commander.json')
+        cj.write_text(txt, encoding='utf-8')
+        a.data = data
     check = d / 'checks.json'
     check.write_text(json.dumps({'stop_minute': a.minutes, 'expect': [
         {'key': 'done', 'pattern': r'\[DroneAAFix\] DONE', 'by_minute': a.minutes, 'scope': 'any'}],
@@ -59,8 +78,12 @@ def main():
                    '--role', 'FRONT', '--roles', 'FRONT', '--side', a.side, '--isolated',
                    '--modoption', 'deathmode=neverend',
                    '--ai-option', 'profile=experimental_balanced',
-                   '--mode', 'fast', '--speed', '20', '--minutes', str(a.minutes), '--headless', '--lean-render',
+                   '--mode', 'fast', '--speed', str(a.speed), '--minutes', str(a.minutes), '--headless', '--lean-render',
                    '--extra-widget', str(HERE / 'widgets/drone_aa_fixture.lua')]
+    if a.bonus:
+        stage += ['--bonus-all', str(a.bonus)]
+    if a.engine:
+        stage += ['--engine', a.engine]
     subprocess.run(stage, cwd=ROOT, check=True)
     script = d / 'script.txt'
     s = script.read_text(encoding='utf-8')
@@ -79,7 +102,7 @@ def main():
     porc = (hive[0] - a.porc_from_hive * u, hive[1] - a.porc_from_hive * u)
     hives = [hive] + ([(SITE[0] - HIVE_DIST * u, SITE[1] + HIVE_DIST * u)] if a.hives == 2 else [])
     lab, solar, mex, con = SIDE_UNITS[a.side]
-    ai = [(lab, 0, 0), (solar, -200, 60), (mex, 60, -200), (con, -260, -260)]
+    ai = [] if a.follow_commander else [(lab, 0, 0), (solar, -200, 60), (mex, 60, -200), (con, -260, -260)]
     (d / 'LuaUI/Config').mkdir(parents=True, exist_ok=True)
     tank = 'nil'
     if a.tank:
@@ -87,13 +110,16 @@ def main():
         tx, tz = SITE[0] + 900 * u, SITE[1] + 900 * u * 0.2
         tank = '{def="%s", at=%d, n=%d, x=%d, z=%d}' % (bits[0], int(bits[1]) * 30, int(bits[2]) if len(bits) > 2 else 1, tx, tz)
     lua = lambda rows: '{' + ','.join('{"%s",%d,%d}' % r for r in rows) + '}'
+    porc_range = PORC.get(a.porc, 0)
     conf = ('return {side="%s", sx=%d, sz=%d, hx=%d, hz=%d, porc="%s", px=%d, pz=%d, porcRange=%d, ai=%s, '
-            'hives={%s}, power={{"armafus",%d,%d}}, aiLos=%s, tank=%s, aiAt=240, hiveAt=450, timeoutMin=%s}\n') % (
-        a.side, SITE[0], SITE[1], hive[0], hive[1], a.porc, porc[0], porc[1], PORC[a.porc], lua(ai),
-        ','.join('{%d,%d}' % h for h in hives), HOST_START[0] - 300, HOST_START[1] - 300, 'true' if a.los else 'false', tank, a.minutes - 0.2)
+            'hives={%s}, power={{"armafus",%d,%d}}, aiLos=%s, tank=%s, aiAt=240, hiveAt=%d, follow=%s, mantis=%d, timeoutMin=%s}\n') % (
+        a.side, SITE[0], SITE[1], hive[0], hive[1], a.porc, porc[0], porc[1], porc_range, lua(ai),
+        ','.join('{%d,%d}' % h for h in hives), HOST_START[0] - 300, HOST_START[1] - 300, 'true' if a.los else 'false', tank,
+        int(a.follow_commander * 30) if a.follow_commander else 450, 'true' if a.follow_commander else 'false', a.mantis, a.minutes - 0.2)
     (d / 'LuaUI/Config/drone_aa.lua').write_text(conf)
     (d / 'scenario.json').write_text(json.dumps({'dll': a.dll, 'map': MAP, 'side': a.side, 'site': SITE, 'hive': hive,
-        'hives': hives, 'los': a.los, 'porc': a.porc, 'porc_at': porc, 'porc_range': PORC[a.porc], 'ai': ai}, indent=2))
+        'hives': hives, 'los': a.los, 'porc': a.porc, 'porc_at': porc, 'porc_range': porc_range, 'ai': ai,
+        'follow_commander': a.follow_commander, 'mantis': a.mantis, 'group_drone_aa': a.group_drone_aa}, indent=2))
     if a.stage_only:
         return 0
     from playtest import running_pids
