@@ -4,6 +4,51 @@ from test_lane_ui_memory import ROOT, LuaRuntime
 
 
 class ArenaObserverTests(unittest.TestCase):
+    def test_given_unit_is_observed_under_its_new_team(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.transfer_observation=true
+            UnitDefs[3]={name="armpw",metalCost=48}
+            widget:UnitGiven(3,3,0,1)
+        ''')
+        self.assertTrue(any('given id=3 from=1 to=0 unit=armpw' in s for s in lua.globals().lines.values()))
+
+    def test_consumed_preference_is_observed_only_on_changes(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.defensive_priority_observation=true
+            UnitDefs[1].weapons={{weaponDef=7}}
+            UnitDefs[2].customParams={iscommander=true}
+            target=2; reachable=true
+            Spring.GetUnitRulesParam=function() return target end
+            Spring.GetUnitWeaponTestRange=function() return reachable end
+            widget:GameFrame(1)
+            reachable=false; widget:GameFrame(2)
+            target=-1; widget:GameFrame(3)
+            target=2; widget:GameFrame(4)
+        ''')
+        observations=[s for s in lua.globals().lines.values() if 'defensive_priority ' in s]
+        self.assertEqual(len(observations),2)
+        self.assertIn('inrange=1',observations[0])
+        self.assertIn('inrange=0',observations[1])
+
+    def test_commander_range_is_measured_at_preferred_command_issue(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.defensive_motion_observation=true
+            UnitDefs[1].weapons={{weaponDef=7}}
+            UnitDefs[2].customParams={iscommander=true}
+            reachable=true
+            Spring.GetUnitWeaponTestRange=function(id,weapon,target) return reachable end
+            widget:UnitCommand(1,1,0,34923,{2},{},0,0,false,false)
+            reachable=false
+            widget:UnitCommand(1,1,0,34923,{2},{},0,0,false,false)
+        ''')
+        observations=[s for s in lua.globals().lines.values() if 'defensive_priority ' in s]
+        self.assertEqual(len(observations),2)
+        self.assertIn('inrange=1',observations[0])
+        self.assertIn('inrange=0',observations[1])
+
     def test_mobile_builder_completion_is_observed_with_factories_frozen(self):
         lua=self.observer()
         lua.execute('''

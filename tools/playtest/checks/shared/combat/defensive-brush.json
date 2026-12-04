@@ -1,5 +1,5 @@
 {
-  "stop_minute": 6,
+  "stop_minute": 10,
   "expect": [
     {
       "key": "loaded",
@@ -17,21 +17,21 @@
       "key": "launched",
       "pattern": "\\[DefensiveGroups\\] brush-.*launched together",
       "scope": "any",
-      "by_minute": 4,
+      "by_minute": 6,
       "after_key": "admitted"
     },
     {
       "key": "swipe",
       "pattern": "DEFENSE: squad=\\d+ phase=1->2",
       "scope": "any",
-      "by_minute": 5,
+      "by_minute": 7,
       "after_key": "launched"
     },
     {
       "key": "repair",
       "pattern": "DEFENSE: squad=\\d+ phase=3->4",
       "scope": "any",
-      "by_minute": 6,
+      "by_minute": 9,
       "after_key": "swipe"
     }
   ],

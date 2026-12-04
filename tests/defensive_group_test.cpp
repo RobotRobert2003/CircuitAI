@@ -1,6 +1,7 @@
 #include "control/kernel/DefensiveGroup.h"
 #include <cassert>
 #include <iostream>
+#include <functional>
 using namespace circuit::defensive;
 int main() {
     assert(std::fabs(Progress({400,1200},{0,1000},{1000,1000})-.4f)<1e-6f);
@@ -58,6 +59,38 @@ int main() {
     assert(!CutPass(0,0,1.f,.2f,.65f));
     assert(Support(4,20)==0 && Support(5,20)==1 && Support(10,20)==2);
     assert(Support(1,50)==0 && Support(2,50)==1);
+    assert(!Breakthrough(1799.f,1000.f,1.8f,true));
+    assert(Breakthrough(1800.f,1000.f,1.8f,true));
+    assert(!Breakthrough(1800.f,1000.f,1.8f,false));
+    assert(!Breakthrough(1800.f,0.f,1.8f,true));
+    // A world-fixed square translated around either side of a target still
+    // gives a strict majority feasible firing positions at the median radius.
+    for(int a=-65;a<=65;++a) {
+        const float angle=float(a)/100.f;
+        Point outward{std::cos(angle),std::sin(angle)};
+        std::vector<float> feasible;
+        for(int x=-2;x<=2;++x) for(int z=-2;z<=2;++z)
+            feasible.push_back(AnchorRadius(400.f,{float(x*56),float(z*56)},outward));
+        std::sort(feasible.begin(),feasible.end(),std::greater<float>());
+        const float anchor=feasible[feasible.size()/2];
+        int inRange=0;
+        for(int x=-2;x<=2;++x) for(int z=-2;z<=2;++z)
+            if(std::hypot(outward.x*anchor+x*56,outward.z*anchor+z*56)<=400.001f) ++inRange;
+        assert(inRange*2>25);
+    }
+    // Exit starts tangent to the swipe, opens away, and never reverses across
+    // the target. Waiting at distance zero preserves this same entrance.
+    const auto start=ExitArc({0,0},{1,0},400,0,500);
+    const auto first=ExitArc({0,0},{1,0},400,.01f,500);
+    assert(std::fabs(start.x-400.f)<.001f && start.z==0.f);
+    assert(std::fabs(first.x-start.x)<.001f && first.z>start.z);
+    float previous=400.f;
+    for(int distance=1;distance<=1000;++distance) {
+        const auto exit=ExitArc({0,0},{1,0},400,float(distance),500);
+        const float radius=std::hypot(exit.x,exit.z);
+        assert(radius>=previous-.001f && exit.x>0.f && exit.z>0.f);
+        previous=radius;
+    }
     // The swipe stays on a constant range circle on both map orientations;
     // neither entry nor exit is a chord through the enemy's center.
     for(int i=-65;i<=65;++i) {

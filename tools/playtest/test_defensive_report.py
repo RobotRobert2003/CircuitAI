@@ -3,6 +3,14 @@ from defensive_report import analyze, production, opening_order, guard
 
 
 class DefensiveReportTest(unittest.TestCase):
+    def test_exit_fire_is_part_of_the_pass_but_entry_majority_is_separate(self):
+        rows = [row for row in self.fixture() if ' shot ' not in row]
+        rows += [f'[RangedArena] frame=80 shot id={i}' for i in range(6)]
+        result=analyze('\n'.join(rows))
+        self.assertTrue(result['passed'])
+        self.assertTrue(result['passes'][0]['majority_fired'])
+        self.assertFalse(result['passes'][0]['majority_before_peel'])
+
     def test_guard_needs_continuous_safe_engine_observations(self):
         rows = ['[DefensiveGroups] brush-0 guarding artillery=2']
         rows += [f'[RangedArena] frame={f} heavy_guard units=12 in_range=0' for f in range(6600, 9030, 30)]

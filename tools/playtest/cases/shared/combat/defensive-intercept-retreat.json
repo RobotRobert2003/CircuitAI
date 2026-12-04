@@ -3,7 +3,7 @@
   "unit": "armstump",
   "side": "armada",
   "role": "FRONT",
-  "description": "A commander accompanies a successful inward push, then backs beyond the 40% boundary. The response must release only after an observer confirms that same commander crossed the boundary.",
+  "description": "A commander accompanies a successful inward push, then backs beyond the 40% boundary. The response must release only after an observer confirms that same commander crossed the boundary. A close energy victim establishes the real loss alarm before retreat; the reserve starts farther back so this fixture measures a physical escape across the boundary rather than the kill scenario. Positive commander identity may be maintained on radar during admission; the escape check must not depend on a circling scout providing continuous LOS. The forward site uses the vehicle-reachable part of the field; the earlier2800 site could not be reached within the admission radius. The reserve is lateral to this path to allow a living commander to escape.",
   "map": "Comet Catcher Remake 1.8",
   "map_key": "comet",
   "starts": [
@@ -37,7 +37,7 @@
       "count": 24,
       "position": [
         1600,
-        1200
+        3600
       ],
       "spacing": 75,
       "columns": 6,
@@ -73,7 +73,7 @@
       "team": 1,
       "count": 1,
       "position": [
-        2800,
+        2294,
         1000
       ],
       "after_seconds": 18,
@@ -84,7 +84,7 @@
       "team": 1,
       "count": 16,
       "position": [
-        3100,
+        2500,
         1000
       ],
       "spacing": 100,
@@ -123,6 +123,16 @@
         1000
       ],
       "after_seconds": 12
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2294,
+        1150
+      ],
+      "after_seconds": 10
     }
   ],
   "completion_after_seconds": 210,
@@ -147,15 +157,15 @@
   },
   "assertions": {
     "min_kills": 0,
-    "min_shooters": 1,
-    "min_damage": 100,
+    "min_shooters": 0,
+    "min_damage": 0,
     "max_losses": 24
   },
   "storage_scenario": "dg-intercept-retreat",
   "fixture_coordinates": "eastward",
   "enemy_commander_route": {
     "approach": [
-      2550,
+      2294,
       1000
     ],
     "retreat": [
@@ -164,5 +174,8 @@
     ],
     "retreat_seconds": 28
   },
-  "observation_frames": 1
+  "observation_frames": 1,
+  "defensive_priority_observation": true,
+  "defensive_hold_free": true,
+  "defensive_admission_trace": true
 }

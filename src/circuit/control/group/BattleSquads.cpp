@@ -90,6 +90,11 @@ const Lever LEVERS[] = {
     {"repair_behind", &BattleSquadTemplate::repairBehind, 200.f, 2000.f},
     {"heavy_margin", &BattleSquadTemplate::heavyMargin, 0.f, 1000.f},
     {"guard_radius", &BattleSquadTemplate::guardRadius, 100.f, 1000.f},
+    {"breakthrough_ratio", &BattleSquadTemplate::breakthroughRatio, 1.f, 100.f},
+    {"commander_priority", &BattleSquadTemplate::commanderPriority, .01f, 1.f},
+    {"intercept_patrol_seconds", &BattleSquadTemplate::interceptPatrolSeconds, 1.f, 3600.f},
+    {"intercept_patrol_radius", &BattleSquadTemplate::interceptPatrolRadius, 16.f, 500.f},
+    {"intercept_fan", &BattleSquadTemplate::interceptFan, .1f, 1.570796f},
     {"period", &BattleSquadTemplate::period, 0.5f, 30.f},
     {"log", &BattleSquadTemplate::log, 0.f, 1.f},
 };

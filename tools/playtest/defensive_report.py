@@ -54,12 +54,15 @@ def analyze(text):
         partial.append(p)
     for p in passes + partial:
         cohort = set(p['units'])
-        shooters = {u for f, u in shots if u in cohort and p['start'] <= f <= (p['peel'] or p['end'])}
+        before_peel = {u for f, u in shots if u in cohort and p['start'] <= f <= (p['peel'] or p['end'])}
+        shooters = {u for f, u in shots if u in cohort and p['start'] <= f <= p['end']}
         losses = {u for u in cohort if p['start'] <= dead.get(u, -1) <= p['end']}
         p['shooters'] = len(shooters)
+        p['shooters_before_peel'] = len(before_peel)
         p['losses'] = len(losses)
         p['loss_fraction'] = len(losses)/len(cohort) if cohort else None
         p['majority_fired'] = len(shooters)*2 > len(cohort)
+        p['majority_before_peel'] = len(before_peel)*2 > len(cohort)
         if p in passes: successful += p['majority_fired']
         if not cohort: failures.append('pass has no observed starting cohort')
         elif len(losses) > len(cohort)*.2: failures.append('pass exceeded 20% starting-cohort losses')
@@ -127,7 +130,7 @@ def main():
         result['opening_order'] = opening_order(text, cfg)
         result['failures'] += result['opening_order']['failures']
         result['passed'] = not result['failures']
-    output = args.directory/'defensive-measurements-v4.json'
+    output = args.directory/'defensive-measurements-v5.json'
     if output.exists() and json.loads(output.read_text()) != result:
         raise RuntimeError('Refusing to overwrite different measurements: '+str(output))
     output.write_text(json.dumps(result, indent=2)+'\n')

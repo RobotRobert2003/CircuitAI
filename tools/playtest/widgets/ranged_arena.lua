@@ -8,6 +8,7 @@ local batchPending,batchCount,batchFrame={},0,0
 local priorDamage,damageHook
 local camera,photos=nil,{}
 local commandTypes,unitCommands={},{}
+local priorPreferred={}
 local factorySamples,factoryIds={},{}
 local openingFactory,openingProducts=nil,0
 local completed=false
@@ -178,6 +179,17 @@ local function command(id,def,team,cmd,params,options,tag,player,fromSynced,from
     if team==0 and cmd==34923 and cfg.trace_orders~=false then
         local x,_,z=Spring.GetUnitPosition(id)
         log("priority id="..id.." unit="..UnitDefs[def].name.." target="..tostring(params[1]).." x="..math.floor(x).." z="..math.floor(z))
+        if cfg.defensive_motion_observation and #params==1 then
+            local target=params[1]
+            local td=UnitDefs[Spring.GetUnitDefID(target) or -1]
+            if td and td.customParams and td.customParams.iscommander then
+                local inRange=false
+                for weapon in ipairs(UnitDefs[def].weapons or {}) do
+                    if Spring.GetUnitWeaponTestRange(id,weapon,target) then inRange=true end
+                end
+                log(string.format("defensive_priority id=%d target=%d inrange=%d",id,target,inRange and 1 or 0))
+            end
+        end
     end
 end
 function widget:Initialize()
@@ -200,6 +212,12 @@ function widget:Initialize()
 end
 function widget:UnitDamaged(...) if not damageHook then damage(...) end end
 function widget:UnitCommand(...) command(...) end
+function widget:UnitGiven(id,def,newTeam,oldTeam)
+    if not cfg.transfer_observation then return end
+    local u=tracked[id] or {def=def}
+    tracked[id]=u;u.team=newTeam;u.child=false
+    log("given id="..id.." from="..oldTeam.." to="..newTeam.." unit="..UnitDefs[def].name)
+end
 function widget:UnitCreated(id,def,team,builder)
     -- Explicit fixture transition, deferred to GameFrame rather than mutating
     -- units inside the creation callback. Natural cases leave this unset.
@@ -296,6 +314,7 @@ function widget:UnitDestroyed(id,def,team,attacker,attackerDef,attackerTeam)
         end
     end
     if tracked[id] then log("death id="..id.." team="..team.." unit="..UnitDefs[def].name.." cost="..UnitDefs[def].metalCost);tracked[id]=nil end
+    priorPreferred[id]=nil
 end
 function widget:UnitFinished(id,def,team)
     if (cfg.production or cfg.builders or cfg.natural or cfg.commander_front_work or cfg.expansion_mex_observation) and tracked[id] then
@@ -309,6 +328,25 @@ function widget:UnitFinished(id,def,team)
     end
 end
 function widget:GameFrame(f)
+    -- SET_TARGET can be consumed by a synced gadget before UnitCommand is
+    -- emitted. Correctness fixtures observe preference changes every frame;
+    -- ordinary one-second velocity samples cannot identify selection time.
+    if cfg.defensive_priority_observation then
+        for id,u in pairs(tracked) do if u.team==0 and caseUnits[UnitDefs[u.def].name] then
+            local target=Spring.GetUnitRulesParam(id,"unitTargetID") or -1
+            if target>=0 and priorPreferred[id]~=target then
+                local td=UnitDefs[Spring.GetUnitDefID(target) or -1]
+                if td and td.customParams and td.customParams.iscommander then
+                    local inRange=false
+                    for weapon in ipairs(UnitDefs[u.def].weapons or {}) do
+                        if Spring.GetUnitWeaponTestRange(id,weapon,target) then inRange=true end
+                    end
+                    log(string.format("defensive_priority id=%d target=%d inrange=%d source=first-observation",id,target,inRange and 1 or 0))
+                end
+            end
+            priorPreferred[id]=target
+        end end
+    end
     -- Correctness-only guard observation. Ask the engine's weapon geometry,
     -- independently of the AI's hazard predicate. Never enabled in cost runs.
     if cfg.heavy_guard_observation and f%30==0 and f>=300*30 and f<=380*30 then
@@ -753,6 +791,22 @@ function widget:GameFrame(f)
                     local x,_,z=Spring.GetUnitPosition(id)
                     local health=Spring.GetUnitHealth(id)
                     local host=Spring.GetUnitRulesParam(id,"carrier_host_unit_id") or -1
+                    if cfg.defensive_motion_observation and caseUnits[d.name] then
+                        local vx,_,vz=Spring.GetUnitVelocity(id)
+                        local speed=math.sqrt((vx or 0)^2+(vz or 0)^2)*30
+                        local preferred=Spring.GetUnitRulesParam(id,"unitTargetID") or -1
+                        local pd=preferred>=0 and UnitDefs[Spring.GetUnitDefID(preferred)] or nil
+                        local commander=pd and pd.customParams and pd.customParams.iscommander
+                        local inRange=false
+                        if commander then
+                            for weapon in ipairs(d.weapons or {}) do
+                                if Spring.GetUnitWeaponTestRange(id,weapon,preferred) then inRange=true end
+                            end
+                        end
+                        local states=Spring.GetUnitStates(id) or {}
+                        log(string.format("defensive_motion id=%d speed=%.2f max=%.2f command=%d fire=%d preferred=%d commander=%d inrange=%d",
+                            id,speed,d.speed or 0,Spring.GetUnitCurrentCommand(id) or -1,states.firestate or -1,preferred,commander and 1 or 0,inRange and 1 or 0))
+                    end
                     log("unit id="..id.." unit="..d.name.." x="..math.floor(x).." z="..math.floor(z).." hp="..math.floor(health).." cloak="..tostring(Spring.GetUnitIsCloaked(id) or false).." target="..tostring(Spring.GetUnitRulesParam(id,"unitTargetID") or -1).." command="..tostring(Spring.GetUnitCurrentCommand(id) or -1).." host="..host)
                     if cfg.trace_spam and u.parent then
                         local commands=Spring.GetUnitCommands(id,-1) or {}

@@ -16,6 +16,10 @@ namespace Global { namespace DefensiveGroups {
     float CrewBehind = 250.0f;
     int LaneSearchSteps = 2;
     int ArtilleryRetrySeconds = 60;
+    int InterceptBotLanes = 3;
+    int InterceptBotBatch = 8; // grouped donation, within the requested 6-10
+    int InterceptBotLeaseSeconds = 30;
+    array<string> InterceptBots = {"armpw", "corak", "legcen"};
     string InterceptTemplate = "commander_intercept";
     string BrushTemplate = "brush_guard";
     array<string> Medium = {"armstump", "corraid", "leggat"};

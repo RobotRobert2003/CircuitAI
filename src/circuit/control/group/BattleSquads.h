@@ -128,6 +128,9 @@ struct BattleSquadTemplate {
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
+    float breakthroughRatio = 1.8f, commanderPriority = .25f;
+    float interceptPatrolSeconds = 600.f, interceptPatrolRadius = 120.f;
+    float interceptFan = 1.55f;
 };
 
 class CBattleSquads {
@@ -237,12 +240,16 @@ private:
         // lost since, the smoothed loss rate (share of front HP per second) and the collapse end frame.
         float frontHp = -1.f, frontDeaths = 0.f, lossRate = 0.f; int frontFrame = -1, collapseUntil = -1;
         int defense=0, focus=-1, guarding=-1, phaseFrame=-1, passSize=0, passLost=0;
-        int defenseState=0; // 1 heavy porc blocks, 2 repairing, 3 guarding
+        int defenseState=0; // 1 heavy porc blocks, 2 repairing, 3 guarding, 4 assault fighting, 5 assault seeking
+        int unreachableSince=-1; // Intercept: 6 patrols inaccessible target, 7 timed out
         defensive::Phase phase=defensive::Phase::GATHER;
         ranged::Point arcBack{1.f,0.f};
         float arcAngle=0.f;
         springai::AIFloat3 peelTarget;
         float peelRadius=0.f;
+        float peelDistance=0.f;
+        ranged::Point travelDirection{};
+        float slowestSpeed=0.f;
         int firedCount = 0;
         int passFrame = -1;
     };

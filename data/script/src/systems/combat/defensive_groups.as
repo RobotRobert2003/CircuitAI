@@ -25,6 +25,7 @@ namespace DefensiveGroups {
         bool relocating = false, relocationSent = false, needsArtillery = false;
         AIFloat3 laneSite(-1.0f,0.0f,-1.0f);
         bool launched = false, front = false;
+        bool assault = false;
         AIFloat3 site, home, enemy;
         float enemyMetal = 0.0f;
         array<int> fronts, members;
@@ -116,6 +117,7 @@ namespace DefensiveGroups {
             || u.circuitDef.GetBuildSpeed()>0.0f || u.GetBuildProgress()<1.0f) return false;
         if (aiMilitaryMgr.BattleSquadOf(u.id)>=0 || CommanderGroup::Owns(u.id)
             || FrontArtySquad::SquadOf(u.id) !is null || FrontWaveEscort::EscortWave(u.id) !is null) return false;
+        if (!allowAir && AirEmergencyDefense::memberOf.exists(""+u.id)) return false;
         IUnitTask@ task=u.task;
         if (task is null) return true;
         const int type=task.GetType();
@@ -141,7 +143,7 @@ namespace DefensiveGroups {
     bool Add(Operation@ op,CCircuitUnit@ u,bool factoryRecruit=false) {
         if (!Eligible(u,op.kind==1)) return false;
         const AIFloat3 at=u.GetPos(ai.frame);
-        if (!aiTerrainMgr.CanReachAt(u,op.site,250.0f)) return false;
+        if (op.kind!=1 && !aiTerrainMgr.CanReachAt(u,op.site,250.0f)) return false;
         if (!aiMilitaryMgr.BattleSquadAdd(op.squad,u)) return false;
         if (op.kind==1) DetachAir(u);
         op.members.insertLast(u.id);
@@ -204,6 +206,7 @@ namespace DefensiveGroups {
         if (msg.findFirst(MSG+"|")!=0) return false;
         const array<string>@ p=msg.split("|");
         if (p.length()<3) return true;
+        if (BotMessage(p,from)) return true;
         if (p[1]=="call" && p.length()==9) {
             const int kind=parseInt(p[3]);
             const AIFloat3 at(parseFloat(p[5]),0.0f,parseFloat(p[6]));
@@ -258,7 +261,7 @@ namespace DefensiveGroups {
     }
     IUnitTask@ Recruit(Operation@ op,CCircuitUnit@ f,const string &in n) {
         CCircuitDef@ d=ai.GetCircuitDef(n);
-        if (d is null || !f.circuitDef.CanBuild(d) || !Reachable(d,f.GetPos(ai.frame),op.site)) return null;
+        if (d is null || !f.circuitDef.CanBuild(d) || (op.kind!=1 && !Reachable(d,f.GetPos(ai.frame),op.site))) return null;
         SquadUtility::Hold(d,1);
         if (!d.IsAvailable(ai.frame)) { SquadUtility::Unhold(n); return null; }
         IUnitTask@ task=aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER,Task::Priority::HIGH,d,f.GetPos(ai.frame),64.0f),true);
@@ -285,9 +288,10 @@ namespace DefensiveGroups {
         const string n=f.circuitDef.GetName();
         const bool ground=Vehicle(n) || UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n);
         if (!ground) return false;
+        if (BotControls(f)) return true;
         for (uint i=0; i<operations.length(); ++i) {
             Operation@ op=operations[i];
-            if (ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND) continue;
+            if (op.kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND) continue;
             if ((op.kind==1 && op.front) || (op.kind==2 && Vehicle(n))) return true;
         }
         return false;
@@ -312,12 +316,21 @@ namespace DefensiveGroups {
         return aiFactoryMgr.MakeConstructorTask(f);
     }
     IUnitTask@ FactoryTask(CCircuitUnit@ f) {
-        if (!Enabled() || operations.length()==0 || f is null || f.circuitDef is null || Lifecycle::IsRetiring(f)) return null;
+        if (!Enabled() || f is null || f.circuitDef is null || Lifecycle::IsRetiring(f)) return null;
+        IUnitTask@ donation=BotFactoryTask(f); if (donation !is null) return donation;
+        if (operations.length()==0) return null;
         const string n=f.circuitDef.GetName();
         // Commander protection outranks Brush Guard. All roles can answer with T3.
         for (int kind=1; kind<=2; ++kind) for (uint i=0; i<operations.length(); ++i) {
             Operation@ op=operations[i];
-            if (op.kind!=kind || ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND) continue;
+            if (op.kind!=kind || kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND) continue;
+            if (kind==2 && Vehicle(n)) {
+                // ConstructorTask has already served constructor providers.
+                // The commander's bounded support seats keep their priority
+                // over Brush Guard's opener, combat and utility recruitment.
+                IUnitTask@ commandNeeds=CommanderGroup::RecruitSupport(f);
+                if (commandNeeds !is null) return commandNeeds;
+            }
             if (kind==1) {
                 const bool gantry=UnitHelpers::IsGantryLab(n);
                 const bool ground=UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n) || Vehicle(n);
@@ -391,6 +404,7 @@ namespace DefensiveGroups {
     void UnitAdded(CCircuitUnit@ u) {
         if (u is null || u.circuitDef is null || u.GetBuildProgress()<1.0f) return;
         if (army.find(u.id)<0) army.insertLast(u.id);
+        if (BotCompleted(u)) return;
         for (uint i=0; i<tickets.length(); ++i) {
             Ticket@ ticket=tickets[i];
             if (ticket.factory!=u.GetProducerId() || ticket.name!=u.circuitDef.GetName() || u.GetProductionFrame()<ticket.frame) continue;
@@ -413,6 +427,7 @@ namespace DefensiveGroups {
     }
     IUnitTask@ RecruitTask(CCircuitUnit@ u) {
         if (!Enabled() || u is null || u.circuitDef is null || u.GetBuildProgress()<1.0f) return null;
+        IUnitTask@ bot=BotHold(u); if (bot !is null) return bot;
         // Native completion can ask MakeTask before UnitAdded: consume the
         // matching production ticket here as well, exactly once.
         for (uint k=0; k<tickets.length(); ++k) if (tickets[k].factory==u.GetProducerId()
@@ -432,6 +447,8 @@ namespace DefensiveGroups {
             IUnitTask@ air=AirEmergencyDefense::MilitaryMakeTask(u);
             if (air !is null && Add(operations[i],u)) return aiMilitaryMgr.BattleSquadTask(u);
         }
+        for (uint i=0; i<operations.length(); ++i) if (operations[i].kind==2
+            && BrushUnit(u.circuitDef.GetName()) && Add(operations[i],u)) return aiMilitaryMgr.BattleSquadTask(u);
         return null;
     }
     void UnitRemoved(CCircuitUnit@ u) {
@@ -553,7 +570,7 @@ namespace DefensiveGroups {
                 const float distance=point.SqDistance2D(op.site);
                 if (distance<nearest) { nearest=distance; site=point; }
             }
-            if (aiMilitaryMgr.BattleSquadHeavyPorc(site,300.0f)) continue;
+            if (aiMilitaryMgr.BattleSquadHeavyPorc(site,300.0f)) { Log(op.key+" blocked nearby lane="+candidates[k]); continue; }
             CCircuitUnit@ m=ai.GetTeamUnit(aiMilitaryMgr.BattleSquadMember(op.squad));
             if (m is null || !aiTerrainMgr.CanReachAt(m,site,200.0f)) continue;
             op.lane=candidates[k]; op.laneSite=site;
@@ -561,12 +578,39 @@ namespace DefensiveGroups {
             Log(op.key+" moving to nearby lane="+op.lane);
             return true;
         }
+        // Maps without explicit FRONT lanes still have field corridors. Only
+        // the two nearest alternatives to the impacted corridor are eligible.
+        if (candidates.length()==0 && aiBattle.CorridorRevision()>0) {
+            array<int>@ corridors=aiBattle.CorridorsForClass(Lanes::LAND,Global::Map::StartPos,op.enemy,Global::BattleSquads::ChainCorridorMinWidth);
+            array<int> ordered; array<float> costs; array<AIFloat3> sites;
+            if (corridors !is null) for (uint k=0; k<corridors.length(); ++k) {
+                float nearest=1e30f; AIFloat3 site;
+                for (int sample=0; sample<=20; ++sample) {
+                    const AIFloat3 point=aiBattle.CorridorPoint(corridors[k],float(sample)/20.0f);
+                    const float distance=point.SqDistance2D(op.site);
+                    if (point.x>=0.0f && distance<nearest) { nearest=distance; site=point; }
+                }
+                uint at=0; while (at<costs.length() && costs[at]<=nearest) ++at;
+                ordered.insertAt(at,corridors[k]); costs.insertAt(at,nearest); sites.insertAt(at,site);
+            }
+            for (uint k=1; k<ordered.length() && int(k)<=Global::DefensiveGroups::LaneSearchSteps; ++k) {
+                const int key=-2-ordered[k];
+                if (op.triedLanes.find(key)>=0) continue;
+                op.triedLanes.insertLast(key);
+                if (aiMilitaryMgr.BattleSquadHeavyPorc(sites[k],300.0f)) { Log(op.key+" blocked nearby corridor="+ordered[k]); continue; }
+                CCircuitUnit@ m=ai.GetTeamUnit(aiMilitaryMgr.BattleSquadMember(op.squad));
+                if (m is null || !aiTerrainMgr.CanReachAt(m,sites[k],200.0f)) continue;
+                op.lane=-1; op.laneSite=sites[k]; op.relocating=true; op.relocationSent=false;
+                Log(op.key+" moving to nearby corridor="+ordered[k]); return true;
+            }
+        }
         return false;
     }
     void Close(uint index) {
         Operation@ op=operations[index];
         // Remove policy ownership before Abort can synchronously ask for a task.
         operations.removeAt(index);
+        if (op.kind==1) AiSendMessage(MSG+"|botend|"+op.key);
         for (int k=int(tickets.length())-1; k>=0; --k) if (tickets[k].key==op.key) {
             Ticket@ ticket=tickets[k]; tickets.removeAt(uint(k));
             if (ticket.task !is null && !ticket.task.IsDead()) ticket.task.Abort();
@@ -579,6 +623,7 @@ namespace DefensiveGroups {
     void Tick() {
         if (ai.frame<nextTick) return;
         nextTick=ai.frame+SECOND;
+        BotTick();
         if (!Enabled()) { while (operations.length()>0) Close(operations.length()-1); return; }
         for (int k=int(tickets.length())-1; k>=0; --k) if (tickets[k].task is null || tickets[k].task.IsDead()) {
             if (tickets[k].stale<0) tickets[k].stale=ai.frame;
@@ -615,13 +660,19 @@ namespace DefensiveGroups {
         }
         for (int i=int(operations.length())-1; i>=0; --i) {
             Operation@ op=operations[i];
+            const int nativeState=aiMilitaryMgr.BattleSquadDefenseState(op.squad);
+            if (op.kind==2 && nativeState>=4 && !op.assault) {
+                op.assault=true; op.guard=-1; op.needsArtillery=false; op.artyFactory=-1; op.relocating=false;
+                BattleSquads::TrackAssault(op.squad,op.enemy,op.lane>=0 ? op.lane : BattleSquads::LaneAt(op.site));
+                Log(op.key+" converted to Frontline Assault");
+            }
             if (op.guard>=0 && aiMilitaryMgr.BattleSquadSize(op.guard)<0) op.guard=-1;
             if (op.guard<=-2 && ai.GetTeamUnit(-2-op.guard) is null) op.guard=-1;
             const bool ended=op.kind==1 && aiMilitaryMgr.CommanderInterceptState(op.target,op.home,op.enemy,
                 Global::DefensiveGroups::Boundary,Global::DefensiveGroups::ContactRadius)<0;
             // A commander lost from sight is not dead: retain the response,
             // while ordinary pressure uses a bounded quiet expiry.
-            if (ended || op.kind==2 && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND || op.seen<0
+            if (ended || op.kind==1 && nativeState==7 || op.kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND || op.seen<0
                 || aiMilitaryMgr.BattleSquadSize(op.squad)<0) {
                 if (op.leader==ai.teamId) AiSendMessage(MSG+"|end|"+op.key);
                 Close(uint(i)); continue;
@@ -632,6 +683,11 @@ namespace DefensiveGroups {
                 // A gantry may have completed since the initial muster. Late
                 // responders get the original common launch clock as well.
                 if (op.launchAt>=0) AiSendMessage(MSG+"|go|"+op.key+"|"+op.launchAt);
+            }
+            if (op.kind==1) RequestBots(op);
+            if (op.assault) {
+                RepairCrew(op);
+                continue;
             }
             aiMilitaryMgr.BattleSquadDefense(op.squad,op.guard!=-1 ? 3 : op.kind,op.guard!=-1 ? op.guard : op.target,
                 op.laneSite.x>=0.0f ? op.laneSite : op.site);
@@ -648,7 +704,7 @@ namespace DefensiveGroups {
                     else if (op.relocationSent && aiMilitaryMgr.BattleSquadPosition(op.squad).SqDistance2D(op.laneSite)<200.0f*200.0f)
                         op.relocating=false;
                 }
-                if (state==1 && !op.relocating && op.guard==-1 && !AlternateLane(op)) op.needsArtillery=true;
+                if (state==1 && !op.relocating && op.guard==-1 && !op.needsArtillery && !AlternateLane(op)) op.needsArtillery=true;
                 if (op.needsArtillery && op.guard==-1) {
                     int arty=aiMilitaryMgr.BattleSquadArtilleryNear(op.site);
                     if (arty<0) for (uint k=0; k<FrontArtySquad::squads.length(); ++k) {
@@ -682,9 +738,11 @@ namespace DefensiveGroups {
         }
     }
     void Load() {
+        BotClear();
         while (operations.length()>0) Close(operations.length()-1);
         army.resize(0); nextTick=0; nextDetect=0;
         const array<Id>@ ids=ai.GetOwnedUnitIds();
         for (uint i=0; i<ids.length(); ++i) { CCircuitUnit@ u=ai.GetTeamUnit(ids[i]); if (u !is null) UnitAdded(u); }
     }
 }
+#include "commander_bot_support.as"

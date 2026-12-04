@@ -3,7 +3,7 @@
   "unit": "armstump",
   "side": "armada",
   "role": "FRONT",
-  "description": "A growing T1 push admits Brush Guard. Overlapping heavy static covers the nearby frontage; the group must request a FRONT artillery formation and guard it.",
+  "description": "A growing T1 push admits Brush Guard. Overlapping heavy static covers the nearby frontage; the group must request a FRONT artillery formation and guard it. Three waves establish real observed growth despite first-wave casualties, matching the focused brush fixture.",
   "map": "Comet Catcher Remake 1.8",
   "map_key": "comet",
   "starts": [
@@ -23,7 +23,7 @@
   ],
   "photos": [],
   "enemy_destination": [
-    2200,
+    3150,
     1000
   ],
   "hold_friendly": false,
@@ -90,7 +90,7 @@
       "team": 1,
       "count": 8,
       "position": [
-        4400,
+        3500,
         1000
       ],
       "spacing": 80,
@@ -103,7 +103,7 @@
       "team": 1,
       "count": 8,
       "position": [
-        4300,
+        3450,
         700
       ],
       "spacing": 80,
@@ -212,6 +212,30 @@
       "spacing": 1500,
       "columns": 1,
       "after_seconds": 172
+    },
+    {
+      "unit": "corraid",
+      "team": 1,
+      "count": 8,
+      "position": [
+        3300,
+        1000
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 100
+    },
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 8,
+      "position": [
+        1100,
+        1000
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 120
     }
   ],
   "completion_after_seconds": 660,
@@ -233,5 +257,6 @@
   ],
   "fixture_coordinates": "eastward",
   "storage_scenario": "dg-brush-heavy",
-  "heavy_guard_observation": true
+  "heavy_guard_observation": true,
+  "defensive_breakthrough_ratio": 100
 }

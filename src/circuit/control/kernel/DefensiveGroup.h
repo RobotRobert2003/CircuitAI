@@ -84,7 +84,26 @@ struct ForceMemory {
         }
     }
 };
-enum class Phase { GATHER, APPROACH, SWEEP, PEEL, REPAIR, GUARD };
+enum class Phase { GATHER, APPROACH, SWEEP, PEEL, REPAIR, GUARD, ASSAULT };
+inline bool Breakthrough(float own,float defenders,float ratio,bool ready) {
+    return ready && defenders>0.f && own>=defenders*ratio;
+}
+inline float AnchorRadius(float reach,Point offset,Point outward) {
+    const float radial=offset.x*outward.x+offset.z*outward.z;
+    const float tangent=offset.z*outward.x-offset.x*outward.z;
+    return std::sqrt(std::max(0.f,reach*reach-tangent*tangent))-radial;
+}
+inline Point Arc(Point target,Point back,float radius,float angle);
+// Expand smoothly from the swipe's tangent: zero initial radial derivative,
+// then progressively turn outward. Arc distance, rather than a wall-clock
+// timeout, controls this curve; waiting for cohesion cannot skip its entrance.
+inline Point ExitArc(Point target,Point back,float radius,float distance,float outward) {
+    const float r=std::max(64.f,radius);
+    const float angle=std::atan(distance/r);
+    const float opening=std::max(1.f,outward);
+    const float growth=opening*(1.f-std::exp(-distance*distance/(2.f*opening*opening)));
+    return Arc(target,back,r+growth,angle);
+}
 inline bool CutPass(int entered,int alive,float minimumHealth,float lossLimit,float hurt) {
     // Retreat at the limit, before the next casualty can exceed the budget.
     return entered>0 && (alive<=std::ceil(float(entered)*(1.f-lossLimit)) || minimumHealth<hurt);

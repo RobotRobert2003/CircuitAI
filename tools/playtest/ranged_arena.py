@@ -112,6 +112,14 @@ def prepare(args):
     if not defensive_teams or any(type(t) is not int or t<0 for t in defensive_teams):
         raise ValueError('defensive_hold_teams must contain nonnegative team IDs')
     defensive_condition='('+' || '.join('ai.teamId=='+str(t) for t in defensive_teams)+')'
+    if case.get('defensive_breakthrough_ratio') is not None:
+        ratio=float(case['defensive_breakthrough_ratio'])
+        if not 1<=ratio<=100: raise ValueError('Invalid supplied breakthrough ratio')
+        path=staged/'config'/args.profile/'behaviour.json'
+        source=path.read_text()
+        marker='"breakthrough_ratio": 1.8'
+        if source.count(marker)!=1: raise ValueError('Brush breakthrough lever changed')
+        path.write_text(source.replace(marker,'"breakthrough_ratio": '+str(ratio)))
     if case.get('defensive_vehicle_seat'):
         # Supplied factories bypass first-factory selection. Declare the same
         # opening seat a real vehicle FRONT would publish, without injecting
@@ -123,6 +131,10 @@ def prepare(args):
         seat=case.get('defensive_vehicle_factory','armvp')
         if seat not in ('armvp','corvp','legvp'): raise ValueError('Unsupported supplied vehicle seat')
         source=source.replace(marker,marker+'        if (ai.teamId==0) Global::AISettings::StartFactory="'+seat+'"; // supplied vehicle seat\n',1)
+        if case.get('defensive_bot_factory'):
+            bot=case['defensive_bot_factory']
+            if bot not in ('armlab','corlab','leglab'):raise ValueError('Unsupported supplied bot FRONT seat')
+            source=source.replace(marker,marker+'        if (ai.teamId==1) Global::AISettings::StartFactory="'+bot+'"; // supplied allied bot seat\n',1)
         if case.get('defensive_production_probe'):
             # Isolate constructor admission and the opening production order.
             # A high muster requirement holds the reserve safely while the real
@@ -138,15 +150,19 @@ def prepare(args):
         if name=='builder' and case.get('defensive_vehicle_seat'):
             repair+='\n if(ai.teamId==0) { IUnitTask@ crew=DefensiveGroups::BuilderTask(u); if(crew !is null) return crew; } // real mobile repair crew; economy stays frozen\n'
         if name=='factory' and case.get('defensive_hold_free'):
-            repair+='\n if('+defensive_condition+' && DefensiveGroups::operations.length()==0) return aiFactoryMgr.Enqueue(TaskS::Wait(false,SECOND)); // hold ordinary production until the real pressure detector admits a response\n'
-        condition = 'ai.teamId==1' if name=='factory' and case.get('production') else 'ai.frame>=0'
+            repair+='\n if('+defensive_condition+' && DefensiveGroups::operations.length()==0 && !DefensiveGroups::BotControls(u)) return aiFactoryMgr.Enqueue(TaskS::Wait(false,SECOND)); // hold ordinary production until a real pressure response or allied donation request\n'
+        production_teams=case.get('production_teams',[0])
+        if not production_teams or any(type(t) is not int or t<0 for t in production_teams):
+            raise ValueError('production_teams must contain nonnegative team IDs')
+        condition = '('+' && '.join('ai.teamId!='+str(t) for t in production_teams)+')' if name=='factory' and case.get('production') else 'ai.frame>=0'
         if name=='builder' and case.get('builders'): condition = 'ai.teamId==1'
         if name=='builder' and case.get('commander_front_work'):
             condition = 'ai.teamId!=0 || !u.circuitDef.IsRoleAny(Unit::Role::COMM.mask)'
             if case.get('coverage_probe'):
                 condition = '!u.circuitDef.IsRoleAny(Unit::Role::COMM.mask)'
         if name=='builder' and case.get('production'):
-            repair += '\n if (ai.teamId==0 && !u.circuitDef.IsMobile()) return aiBuilderMgr.DefaultMakeTask(u);'
+            producing='('+' || '.join('ai.teamId=='+str(t) for t in production_teams)+')'
+            repair += '\n if ('+producing+' && !u.circuitDef.IsMobile()) return aiBuilderMgr.DefaultMakeTask(u);'
         if name=='builder' and case.get('commander_repair_only'):
             repair+='\n if (ai.teamId==0 && u.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) { aiBuilderMgr.SetCommanderCombatOption("front_ready",1.f); IUnitTask@ repair=aiBuilderMgr.CommanderFrontWork(u,21,null,0.f); if(repair !is null) return repair; return aiBuilderMgr.CommanderFrontWork(u,15,null,1.f); } // stationary repair isolation fixture\n'
         if name=='builder' and case.get('stationary_assist_fixture'):
@@ -292,6 +308,33 @@ def prepare(args):
             source=source[:start]+'\n if ('+scope+') CommanderCombat::Override("'+key+'",'+repr(float(value))+'f); // per-AI override fixture\n'+source[start:]
         declarations=''
         events=''
+        if case.get('defensive_commander_needs_probe'):
+            declarations+='int _CommanderNeedsNext=0;\n'
+            events+='''
+ if(ai.teamId==0 && ai.frame>=_CommanderNeedsNext) {
+   _CommanderNeedsNext=ai.frame+30*SECOND;
+   CCircuitUnit@ r=ai.GetTeamUnit(CommanderGroup::members[3]);
+   CCircuitUnit@ j=ai.GetTeamUnit(CommanderGroup::members[4]);
+   if(r !is null && j !is null)
+     AiLog("[CommanderNeeds] radar="+r.id+" jammer="+j.id+" radar_owned="+CommanderGroup::Owns(r.id)
+       +" jammer_owned="+CommanderGroup::Owns(j.id)+" radar_squad="+aiMilitaryMgr.BattleSquadOf(r.id)
+       +" jammer_squad="+aiMilitaryMgr.BattleSquadOf(j.id));
+ }
+'''
+        if case.get('defensive_admission_trace'):
+            declarations+='bool _DefensiveAdmissionTraced=false;\n'
+            events+='''
+ if(ai.teamId==0 && !_DefensiveAdmissionTraced && DefensiveGroups::operations.length()>0) {
+   _DefensiveAdmissionTraced=true;
+   DefensiveGroups::Operation@ op=DefensiveGroups::operations[0];
+   AiLog("[DefenseAdmission] army="+DefensiveGroups::army.length()+" members="+op.members.length()+" site="+op.site.x+","+op.site.z);
+   for(uint i=0;i<DefensiveGroups::army.length() && i<3;++i) {
+     CCircuitUnit@ u=ai.GetTeamUnit(DefensiveGroups::army[i]); if(u is null) continue;
+     AiLog("[DefenseAdmission] id="+u.id+" eligible="+DefensiveGroups::Eligible(u,true)
+       +" reachable="+aiTerrainMgr.CanReachAt(u,op.site,250.f)+" task="+(u.task is null ? -1 : u.task.GetType()));
+   }
+ }
+'''
         if case.get('enemy_commander_route'):
             route=case['enemy_commander_route']
             approach=route['approach']; retreat=route['retreat']

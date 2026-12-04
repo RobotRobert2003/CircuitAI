@@ -34,6 +34,24 @@ hunt**. A confirmed death or observed retreat beyond the boundary releases the
 response; loss of sight retains it and moves toward its last legal observation.
 Retreat behind known armed static cover pauses pursuit, except T1 LLTs.
 
+Vehicle responders also request one gathered batch of eight Pawns, Grunts or
+Phobos from a bot FRONT within three intervening lane steps. Lane order uses
+cross-map ground-lane positions, with FRONT-seat order when explicit lanes are
+absent. The donor preserves constructor priorities, counts pending recruits,
+gathers the batch before giving it, and cancels unfinished work when its
+requester's renewable lease ends. Transfer notices retain IDs only; the receiver
+reacquires ownership and admits each unit to the original Intercept route.
+The native firing fan spans nearly a semicircle, at each hull's true 98% range.
+
+If no member can reach firing distance, the group patrols the nearest connected
+terrain for ten game minutes (`intercept_patrol_seconds`). Inaccessible hulls
+move between short tangent patrol points projected into their own movement area.
+Bots with access can continue pursuit while vehicles remain nearby. Restored
+firing access resets the timer; confirmed death or boundary retreat still ends
+the operation immediately. An uninterrupted inaccessible interval expires the
+group rather than leaving its units reserved indefinitely. This also uses the
+last legal sighting when the commander disappears from radar and LOS.
+
 ## Brush Guard
 
 Admission requires an advancing, growing, sustained pure T1 ground force causing
@@ -62,6 +80,10 @@ the existing specialized constructor providers, FRONT constructor minima and
 native build-power replenishment all run before defensive combat selection.
 This includes T1 constructor orders after a T2 vehicle factory stands. Constructor
 tasks never acquire defensive recruit tickets or combat-group membership.
+The commander's finite radar, jammer and funded decoy support requests also run
+before Brush Guard's next combat or utility recruit, including its opening batch.
+Their completed units retain commander-group ownership and its native follow
+task; Brush Guard's eligibility check excludes them.
 
 Three to six resurrection bots follow behind and repair during safe intervals.
 The compact formation paces its anchor to its slowest member and waits for lagging
@@ -69,6 +91,45 @@ slots. It approaches along a range arc, swipes across the enemy, peels outward,
 and repairs to full health before another pass. Damage and casualty thresholds
 can abort a pass before the desired firing majority. A 20% retreat trigger cannot
 guarantee against several simultaneous deaths; measure actual cohort losses.
+Its orientation stays fixed within a pass, so translating around the target
+changes which hulls are nearest instead of keeping one front row exposed.
+Preferred fire continues through the exit while each shooter remains in range.
+The independent report records both firing majority before the peel and firing
+majority over the complete pass, including the exit. Damage-triggered departures
+may precede a firing majority.
+
+Preferred targets use SET_TARGET alongside MOVE and fire-at-will. Each hull
+waits until the preferred contact is within its own elevation-adjusted ground
+weapon range; otherwise it clears that preference and can fire freely. Firing
+positions still use 98% of the true range.
+Commanders receive elevated priority (JSON `commander_priority`), including
+during brushes. They no longer cause Brush Guard to abandon its approach.
+The peel starts tangent to the swipe and opens outward with distance travelled;
+cohesion waits cannot skip ahead along a timed curve. Anchor speed is the slowest
+member's speed. Terrain, collisions, braking and cohesion can reduce real speed:
+`defensive_motion_observation` records engine velocities to measure this.
+
+An admitted force stays active when identified T2 units join it; the initial
+alarm still requires the advancing, growing pure-T1 force. New eligible free
+vehicle recruits may join alongside reserved factory recruits.
+Positive identified force members can be tracked beyond the initial 40% line;
+unrelated outside forces cannot start this response. Once launched, Brush Guard
+continues massing when the original army clears, including its artillery guard.
+The quiet timeout applies to groups that have not yet launched.
+
+At full repairs, a launched group whose fighting value reaches 180% of the
+observed combined ground army and armed static metal facing it converts
+permanently to Frontline Assault. The JSON `breakthrough_ratio` controls this.
+The facing area is the engagement-radius circle around the current pressure
+front (or guarded artillery); remembered static defenses count at full cost.
+Unknown contacts cannot establish an advantage, and absence of defenders alone
+does not trigger conversion. Membership, production and utility replenishment
+continue. The native route clears armed defenders before economy. The existing
+battle squad tracker advances along its impacted lane, then the nearest reachable
+adjacent backlines, including field corridors on maps without explicit lanes.
+This committed assault supersedes the brush's heavy-porc avoidance and quiet
+expiry. The repair crew continues following behind, without scheduling repair
+stops during the assault.
 
 Heavy static weapon envelopes include elevation and remembered structures. The
 group tries up to two nearby ground lanes, then requests its FRONT artillery
@@ -106,3 +167,8 @@ test preconditions; they never inject emergency admission. Record failed runs,
 actual VM load, physical movement and numerical outcomes. Neither component
 tests nor a watcher PASS establish multiplayer performance or the complete
 three-faction/T2/heavy-static behavior matrix.
+
+`defensive-intercept-bots` observes actual donor completions, eight engine
+ownership transfers, receiver admission and fire. `defensive-intercept-patrol`
+checks retention beside inaccessible terrain and the ten-minute expiry.
+The independent transfer report is `tools/playtest/defensive_bot_report.py`.

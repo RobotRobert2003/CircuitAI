@@ -3,7 +3,7 @@
   "unit": "armstump",
   "side": "armada",
   "role": "FRONT",
-  "description": "An inward pure T1 vehicle force grows across two supplied waves while destroying energy structures. Brush Guard must muster a repair crew, swipe, peel, repair and produce its bounded T1 support mix. Fixture declares a vehicle opening seat; group admission is never injected. Supplied unarmed air scouts provide legal identification; they do not join the ground group. A supplied twenty-tank reserve provides the advantage required for a casualty-bounded brush pass against sixteen enemy tanks. The generic aggregate casualty cap is the initial reserve size; the 20% per-pass requirement is checked separately against each starting cohort by defensive_report.py, including its peel.",
+  "description": "An inward pure T1 vehicle force grows across two supplied waves while destroying energy structures. Brush Guard must muster a repair crew, swipe, peel, repair and produce its bounded T1 support mix. Fixture declares a vehicle opening seat; group admission is never injected. Supplied unarmed air scouts provide legal identification; they do not join the ground group. A supplied twenty-tank reserve provides the advantage required for a casualty-bounded brush pass against sixteen enemy tanks. The generic aggregate casualty cap is the initial reserve size; the 20% per-pass requirement is checked separately against each starting cohort by defensive_report.py, including its peel. Initial attackers start close enough to the sacrificial frontline economy to record the first-wave losses before the growth wave joins; admission remains real. A third eight-tank wave at 100 seconds makes actual observed growth robust against losses before the second wave joins; eight defender reinforcements arrive at 120 seconds. Sustained fixture pressure continues to1800 with further frontline energy victims at150/220/290s; a force parked at2200 could legitimately lose its emergency before muster. The initial reserve waits off the advance path at900,2400, so it cannot erase the growing force before the pressure detector sees it. This arc/repair fixture raises only the breakthrough threshold to isolate brushing; defensive-brush-breakthrough tests the production180% transition separately.",
   "map": "Comet Catcher Remake 1.8",
   "map_key": "comet",
   "starts": [
@@ -17,18 +17,23 @@
     ]
   ],
   "camera": [
-    2500,
-    1000,
-    2400
+    2000,
+    1200,
+    2800
   ],
   "photos": [
-    215,
-    225,
-    240,
-    260
+    300,
+    330,
+    360,
+    390,
+    420,
+    450,
+    480,
+    540,
+    600
   ],
   "enemy_destination": [
-    2200,
+    1800,
     1000
   ],
   "hold_friendly": false,
@@ -56,8 +61,8 @@
       "team": 0,
       "count": 20,
       "position": [
-        1400,
-        1200
+        900,
+        2400
       ],
       "spacing": 80,
       "columns": 4,
@@ -95,7 +100,7 @@
       "team": 1,
       "count": 8,
       "position": [
-        4400,
+        3500,
         1000
       ],
       "spacing": 80,
@@ -108,7 +113,7 @@
       "team": 1,
       "count": 8,
       "position": [
-        4300,
+        3450,
         700
       ],
       "spacing": 80,
@@ -183,9 +188,72 @@
       ],
       "after_seconds": 12,
       "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corraid",
+      "team": 1,
+      "count": 8,
+      "position": [
+        3300,
+        1000
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 100
+    },
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 8,
+      "position": [
+        1100,
+        1000
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 120
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 4,
+      "position": [
+        1900,
+        1100
+      ],
+      "spacing": 90,
+      "columns": 2,
+      "after_seconds": 150,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 4,
+      "position": [
+        1900,
+        1100
+      ],
+      "spacing": 90,
+      "columns": 2,
+      "after_seconds": 220,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 4,
+      "position": [
+        1900,
+        1100
+      ],
+      "spacing": 90,
+      "columns": 2,
+      "after_seconds": 290,
+      "rotate_grid_clockwise": true
     }
   ],
-  "completion_after_seconds": 300,
+  "completion_after_seconds": 660,
   "checks": "defensive-brush",
   "defensive_hold_free": true,
   "assertions": {
@@ -203,5 +271,9 @@
     "armmart"
   ],
   "fixture_coordinates": "eastward",
+  "defensive_breakthrough_ratio": 100,
+  "defensive_motion_observation": true,
+  "formation_observation": true,
+  "observe_children": true,
   "storage_scenario": "dg-brush-visual"
 }

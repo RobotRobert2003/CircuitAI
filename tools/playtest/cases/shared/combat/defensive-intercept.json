@@ -152,5 +152,12 @@
       1000
     ],
     "retreat_seconds": 999
-  }
+  },
+  "defensive_motion_observation": true,
+  "formation_observation": true,
+  "observe_children": true,
+  "defensive_priority_observation": true,
+  "expect_commander_selection": true,
+  "defensive_hold_free": true,
+  "defensive_admission_trace": true
 }

@@ -56,6 +56,7 @@
     "commander_intercept": {
         "range_fraction": 0.98, "spacing": 64, "row_depth": 64,
         "pace_tolerance": 200, "repath": 24, "period": 0.5,
+        "intercept_patrol_seconds": 600, "intercept_patrol_radius": 120, "intercept_fan": 1.55,
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "ignored_cover": ["armllt", "corllt", "leglht"]
     },
@@ -64,6 +65,7 @@
         "pace_tolerance": 140, "repath": 24, "period": 0.5,
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "engage_radius": 2200, "brush_angle": 0.65, "brush_seconds": 14,
+        "breakthrough_ratio": 1.8, "commander_priority": 0.25,
           "advantage_enter": 1.1,
         "brush_loss": 0.2, "brush_hurt": 0.65, "repair_done": 1.0,
         "repair_behind": 500, "heavy_margin": 100, "guard_radius": 500,
