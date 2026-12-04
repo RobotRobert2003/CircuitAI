@@ -35,6 +35,11 @@
 #include <set>
 #include "Log.h"
 #include "Weapon.h"
+#include "WeaponDef.h"
+#include "WeaponMount.h"
+#include "Damage.h"
+#include "util/WeaponReach.h"
+#include <vector>
 #include "Feature.h"
 #include "FeatureDef.h"
 
@@ -1504,9 +1509,95 @@ bool ArtySnipeOwns(CCircuitAI* circuit, const CCircuitUnit* unit)
 		&& (circuit->GetLastFrame() - it->second.lastCall <= FRAMES_PER_SEC * 10);
 }
 
-bool GhostFireStep(CCircuitAI* circuit, CCircuitUnit* unit, const AIFloat3& pos, int frame,
-		SGhostFire& track, std::unordered_map<int, bool>& ghostSupport, int volleyLimit, bool allowFire, int heavyVolleyLimit)
+float GhostReach2D(CCircuitAI* circuit, const CCircuitDef* cdef, const CCircuitDef* edef, float fromY, float toY)
 {
+	// Owner 2026-12-03 (Ascendancy, AI 11 Myrmidons stuck re-aiming at a ghost Guard): the
+	// flat GetMaxRange(LAND) counts zero-damage helper weapons (Myrmidon: smart_trajectory_dummy
+	// 1380, drone_controller 1300; its plasma reaches 1100) and ignores height. Only weapons that
+	// deal damage count here, each at its engine reach for this height difference.
+	// Cache: per unit def id, built once from engine defs on the main thread (every caller runs
+	// there); def ids are fixed for the process, so it is never invalidated. O(weapons) per call.
+	struct SReachWeapon { int category; weapon_reach::Ballistics b; };
+	static std::unordered_map<int, std::vector<SReachWeapon>> cache;
+	if ((circuit == nullptr) || (cdef == nullptr) || (cdef->GetDef() == nullptr)) return 0.f;
+	auto it = cache.find(cdef->GetId());
+	if (it == cache.end()) {
+		std::vector<SReachWeapon> list;
+		for (WeaponMount* mount : cdef->GetDef()->GetWeaponMounts()) {
+			WeaponDef* wd = mount->GetWeaponDef();
+			const auto& params = wd->GetCustomParams();
+			bool real = !wd->IsShield() && !wd->IsManualFire() && !wd->IsParalyzer()
+				&& (params.find("fake_weapon") == params.end());
+			if (real) {
+				Damage* damage = wd->GetDamage();
+				const std::vector<float> types = (damage != nullptr) ? damage->GetTypes() : std::vector<float>();
+				delete damage;
+				real = std::any_of(types.begin(), types.end(), [](float d) { return d > 1.f; });
+			}
+			if (real) {
+				SReachWeapon w;
+				w.category = mount->GetOnlyTargetCategory();
+				w.b.range = wd->GetRange();
+				w.b.heightMod = wd->GetHeightMod();
+				w.b.cylinder = wd->GetCylinderTargetting();
+				const std::string type = wd->GetType();
+				if (type == "Cannon") {
+					w.b.kind = weapon_reach::Kind::CANNON;
+					w.b.speed = wd->GetProjectileSpeed();
+					const float g = wd->GetMyGravity();
+					w.b.gravity = (g > 0.f) ? g : -circuit->GetMap()->GetGravity();
+					w.b.heightBoost = wd->GetHeightBoostFactor();
+				} else if (type == "StarburstLauncher") {
+					w.b.kind = weapon_reach::Kind::STARBURST;
+				}
+				list.push_back(w);
+			}
+			delete wd;
+			delete mount;
+		}
+		it = cache.emplace(cdef->GetId(), std::move(list)).first;
+	}
+	const int ecat = (edef != nullptr) ? edef->GetCategory() : ~0;
+	float reach = 0.f;
+	for (const SReachWeapon& w : it->second) {
+		if ((w.category & ecat) == 0) continue;
+		reach = std::max(reach, weapon_reach::Reach2D(w.b, fromY, toY));
+	}
+	return reach;
+}
+
+bool GhostApproachExpired(CCircuitAI* circuit, CCircuitUnit* unit, SGhostFire& track, int enemyId, int frame)
+{
+	// Owner 2026-12-03: closing on one ghost is allowed GHOST_APPROACH_SECONDS, then the unit
+	// leaves it until seen (a ghost behind a cliff, or one the path never reaches). O(1).
+	static constexpr int GHOST_APPROACH_SECONDS = 30;
+	if (track.approachTarget != enemyId) {
+		track.approachTarget = enemyId;
+		track.approachSince = frame;
+		return false;
+	}
+	if (frame - track.approachSince < FRAMES_PER_SEC * GHOST_APPROACH_SECONDS) return false;
+	track.approachTarget = -1;
+	GhostFireGiveUp(circuit, unit, enemyId, "not in reach after 30 s closing");
+	return true;
+}
+
+void GhostFireGiveUp(CCircuitAI* circuit, CCircuitUnit* unit, int enemyId, const char* why)
+{
+	if ((circuit == nullptr) || (unit == nullptr)) return;
+	const CEnemyUnit* e = circuit->GetEnemyManager()->GetEnemyUnit(enemyId);
+	if (e == nullptr) return;
+	CMilitaryManager::SArtySnipeState& st = circuit->GetMilitaryManager()->GetArtySnipeState(unit->GetId(), circuit->GetLastFrame());
+	GhostDoneSet(st, e);
+	circuit->LOG("ARTY: %s %i leaves ghost %s %i until seen: %s", unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(),
+			(e->GetCircuitDef() != nullptr) ? e->GetCircuitDef()->GetDef()->GetName() : "?", enemyId, why);
+}
+
+bool GhostFireStep(CCircuitAI* circuit, CCircuitUnit* unit, const AIFloat3& pos, int frame,
+		SGhostFire& track, std::unordered_map<int, bool>& ghostSupport, int volleyLimit, bool allowFire, int heavyVolleyLimit,
+		SGhostApproach* approach)
+{
+	if (approach != nullptr) approach->id = -1;
 	// Owner 2026-11-02: listed rocket artillery (Arbiter, Negotiator, Thanatos,
 	// Ambassador, Boreas) with nothing seen to shoot fires on a ghost image of
 	// enemy porc already in weapon range, once it has not fired for
@@ -1602,8 +1693,17 @@ bool GhostFireStep(CCircuitAI* circuit, CCircuitUnit* unit, const AIFloat3& pos,
 	}
 	const bool notAW = !cdef->HasSurfToWater();
 	const int canTargetCat = cdef->GetTargetCategory();
-	float bestSqDist = SQUARE(cdef->GetMaxRange(CCircuitDef::RangeType::LAND));
+	// Owner 2026-12-03: pick by the real, height-adjusted reach (GhostReach2D), not the flat max
+	// range. outSq: the old flat band, kept for ghosts the unit must close on (the engine's attack
+	// ground walks in; a ranged hull's stationary aim does not, so its caller approaches).
+	// scanSq: 1.25x for a cannon's downhill boost. GhostReach2D runs only inside scanSq.
+	const float flatMax = cdef->GetMaxRange(CCircuitDef::RangeType::LAND);
+	const float outSq = SQUARE(flatMax);
+	const float scanSq = SQUARE(flatMax * 1.25f);
+	float bestSqDist = scanSq;
+	float bestOutSqDist = outSq;
 	const CEnemyUnit* best = nullptr;
+	const CEnemyUnit* bestOut = nullptr;
 	// O(known enemies), only while idle past the gate.
 	for (const auto& kv : circuit->GetEnemyManager()->GetEnemyUnits()) {
 		const CEnemyUnit* e = kv.second;
@@ -1630,14 +1730,53 @@ bool GhostFireStep(CCircuitAI* circuit, CCircuitUnit* unit, const AIFloat3& pos,
 			}
 		}
 		const float sqDist = pos.SqDistance2D(e->GetPos());
-		if ((sqDist < bestSqDist) && !GhostGone(circuit, e->GetId())) {  // owner 16:57Z: no salvo at a seen wreck
+		if ((sqDist >= bestSqDist) && (sqDist >= bestOutSqDist)) continue;
+		const float reach = GhostReach2D(circuit, cdef, edef, pos.y, e->GetPos().y);
+		if (reach <= 0.f) continue;  // no damaging weapon can hit it at this height difference
+		const bool inReach = sqDist <= SQUARE(reach);
+		if (inReach ? (sqDist >= bestSqDist) : (sqDist >= bestOutSqDist)) continue;
+		if (GhostGone(circuit, e->GetId())) continue;  // owner 16:57Z: no salvo at a seen wreck
+		if (inReach) {
 			bestSqDist = sqDist;
 			best = e;
+		} else {
+			bestOutSqDist = sqDist;
+			bestOut = e;
 		}
 	}
 	if (best == nullptr) {
-		return false;
+		if (bestOut == nullptr) return false;
+		if (volleyLimit > 0) {
+			// A stationary aim never closes in: hand the ghost to the caller to walk to its true
+			// reach (CRangedEngagement), or leave it.
+			if (approach != nullptr) { approach->id = bestOut->GetId(); approach->pos = bestOut->GetPos(); }
+			return false;
+		}
+		// Attack ground: the engine closes to the weapon's own height-aware range. Bounded by
+		// GhostApproachExpired so a ghost it cannot walk to is not chased for ever.
+		if (GhostApproachExpired(circuit, unit, track, bestOut->GetId(), frame)) return false;
+		best = bestOut;
+	} else {
+		track.approachTarget = -1;
 	}
+	const bool inReachOrder = (best != bestOut);
+	// Owner 2026-12-03: a ghost that took 2 in-reach orders without a shot is left until seen
+	// again; before, the same unreachable ghost was re-aimed every 5 s for minutes and froze the hull.
+	if (inReachOrder && track.lastInReach && (track.lastTarget == best->GetId()) && (track.orderFrame >= 0)
+		&& (track.shot < track.orderFrame))
+	{
+		if (++track.misses >= 2) {
+			track.misses = 0;
+			track.lastTarget = -1;
+			track.target = -1;
+			GhostFireGiveUp(circuit, unit, best->GetId(), "2 orders, no shot");
+			return false;
+		}
+	} else {
+		track.misses = 0;
+	}
+	track.lastTarget = best->GetId();
+	track.lastInReach = inReachOrder;
 	if (unit->GetTravelAct() != nullptr) unit->GetTravelAct()->StateWait();  // route-task units (FRONT squads, spam lanes) have none
 	const int timeout = frame + FRAMES_PER_SEC * 5;
 	track.orderUntil = timeout;

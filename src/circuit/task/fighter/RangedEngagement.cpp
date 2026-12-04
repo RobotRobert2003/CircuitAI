@@ -736,6 +736,48 @@ bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFlo
     });
     return true;
 }
+bool CRangedEngagement::GhostApproach(CCircuitUnit* unit,const AIFloat3& pos,int frame,const SGhostApproach& ghost)
+{
+    // Owner 2026-12-03 (Ascendancy, AI 11 Myrmidons 8546/13857): a move to attack closes to the
+    // weapon's true maximum range for the height difference to the target; stopping short is a
+    // bug. GhostFireStep's stationary aim never moves the hull, so a ghost beyond the real reach
+    // is walked to here: the stand point on the line back toward us at StandoffRange (reach from
+    // the stand point's own ground, util/WeaponReach.h). Unsafe, unreachable or blocked stands,
+    // and 30 s of closing, leave the ghost until it is seen again. Cost: O(weapons) StandoffRange
+    // (<= 8 elevation reads each) plus one Safe/DangerSign, only for an idle hull with a ghost.
+    static constexpr float GHOST_APPROACH_FRACTION=.98f;
+    const auto& policy=unit->GetCircuitDef()->GetRangedPolicy();
+    ExactStaticScope exact(world,policy);
+    if(GhostApproachExpired(ai,unit,ghostFire,ghost.id,frame)) return false;
+    const CEnemyUnit* e=ai->GetEnemyManager()->GetEnemyUnit(ghost.id);
+    const int ecat=(e!=nullptr && e->GetCircuitDef()!=nullptr) ? e->GetCircuitDef()->GetCategory() : ~0;
+    AIFloat3 dir=pos-ghost.pos; dir.y=0.f;
+    if(dir.SqLength2D()<1.f) dir=AIFloat3(1.f,0.f,0.f);
+    dir.Normalize2D();
+    float reach=0.f; const CRangedWorld::Weapon* weapon=nullptr;
+    for(const auto& w:caps.weapons) {
+        if(w.fake || w.damage.empty() || w.damage[0]<=0.f || !(w.category&ecat)) continue;
+        const float r=world.StandoffRange(w,ghost.pos,dir,GHOST_APPROACH_FRACTION);
+        if(r>reach) { reach=r; weapon=&w; }
+    }
+    const auto giveUp=[&](const char* why) { ghostFire.approachTarget=-1; GhostFireGiveUp(ai,unit,ghost.id,why); return false; };
+    if(weapon==nullptr || reach<=0.f) return giveUp("no stand point within reach");
+    AIFloat3 point(ghost.pos.x+dir.x*reach,0.f,ghost.pos.z+dir.z*reach);
+    CTerrainManager::CorrectPosition(point);
+    point.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(point.x,point.z);
+    if(!ai->GetTerrainManager()->CanMoveToPos(unit->GetArea(),point)) return giveUp("stand point unreachable");
+    if(!world.Safe(pos,point,StaticMargin(policy),false,policy.pressStatic,GhostRange(policy))
+        || world.DangerSign(point,policy.safetyMargin,policy.pressStatic,GhostRange(policy),StaticDanger(policy))>0.f)
+        return giveUp("stand point inside known porc reach");
+    if(!world.Trajectory(*weapon,point,ghost.pos)) return giveUp("no clear shot from stand point");
+    if(ghostFire.approachSince==frame) {
+        ai->LOG("ARTY: %s %d closes on ghost %d at (%.0f, %.0f): stand (%.0f, %.0f) at %.0f, now %.0f away",
+            unit->GetCircuitDef()->GetDef()->GetName(),id,ghost.id,ghost.pos.x,ghost.pos.z,point.x,point.z,reach,
+            std::sqrt(pos.SqDistance2D(ghost.pos)));
+    }
+    return Move(unit,point,false);
+}
+
 bool CRangedEngagement::Move(CCircuitUnit* unit,const AIFloat3& dest,bool escape,bool urgent)
 {
     const auto& policy=unit->GetCircuitDef()->GetRangedPolicy();
@@ -1610,9 +1652,13 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             if (ghostFire.target >= 0) {
                 GhostFireStep(ai,unit,pos,frame,ghostFire,ghostSupport,policy.ghostVolleys,false,policy.ghostVolleysHeavy);
             }
-        } else if (GhostFireStep(ai,unit,pos,frame,ghostFire,ghostSupport,policy.ghostVolleys,true,policy.ghostVolleysHeavy)) {
-            query.reset(); ++generation; moving=false; path.clear(); pathCursor=0;
-            return;
+        } else {
+            SGhostApproach approach;
+            if (GhostFireStep(ai,unit,pos,frame,ghostFire,ghostSupport,policy.ghostVolleys,true,policy.ghostVolleysHeavy,&approach)) {
+                query.reset(); ++generation; moving=false; path.clear(); pathCursor=0;
+                return;
+            }
+            if (approach.id>=0 && GhostApproach(unit,pos,frame,approach)) return;
         }
     }
     // Owner 2026-11-15 (Kolmogorov replay: AI 15's Myrmidons sat on HOLD in all 136

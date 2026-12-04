@@ -22,9 +22,23 @@ class CEnemyInfo;
 // the native artillery task and specialist routes (FRONT squads). Last shot is
 // read off the main weapon's reload frame, sampled on every call. True while
 // a ghost volley order is issued or in flight (the caller leaves the unit be).
-struct SGhostFire { int reload = -1, shot = -1, orderUntil = -1, target = -1, orderFrame = -1; bool counted = false; };  // target: the ghost being fired on
+// target: the ghost being fired on. Owner 2026-12-03 (Ascendancy, AI 11 Myrmidons): lastTarget/misses
+// count orders on one ghost that produced no shot; approachTarget/approachSince bound a ranged
+// hull's walk to its true firing range.
+struct SGhostFire { int reload = -1, shot = -1, orderUntil = -1, target = -1, orderFrame = -1; bool counted = false;
+	int lastTarget = -1, misses = 0, approachTarget = -1, approachSince = -1; bool lastInReach = false; };
+// A ghost the unit could only hit after closing in (beyond its height-adjusted reach from here).
+struct SGhostApproach { int id = -1; springai::AIFloat3 pos; };
 bool GhostFireStep(CCircuitAI* circuit, CCircuitUnit* unit, const springai::AIFloat3& pos, int frame,
-		SGhostFire& track, std::unordered_map<int, bool>& ghostSupport, int volleyLimit = 0, bool allowFire = true, int heavyVolleyLimit = 0);
+		SGhostFire& track, std::unordered_map<int, bool>& ghostSupport, int volleyLimit = 0, bool allowFire = true, int heavyVolleyLimit = 0,
+		SGhostApproach* approach = nullptr);
+// The unit leaves this ghost until it is seen again (GhostDone for its dark period).
+void GhostFireGiveUp(CCircuitAI* circuit, CCircuitUnit* unit, int enemyId, const char* why);
+// True (and the ghost given up) once the unit has been closing on enemyId for 30 s.
+bool GhostApproachExpired(CCircuitAI* circuit, CCircuitUnit* unit, SGhostFire& track, int enemyId, int frame);
+// Owner 2026-12-03: the real 2-D reach of the unit's damaging weapons that can hit edef, from fromY at
+// a target at toY (engine TestRange / Cannon GetStaticRange2D, util/WeaponReach.h). 0 = cannot reach.
+float GhostReach2D(CCircuitAI* circuit, const CCircuitDef* cdef, const CCircuitDef* edef, float fromY, float toY);
 
 // Owner 2026-11-03: sequenced snipe of outranging artillery structures
 // (SArtySnipeInfo). True while it owns the unit; state lives in the military
