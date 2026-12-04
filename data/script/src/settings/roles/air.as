@@ -851,6 +851,10 @@ int FusionsBeforeAfus = 2;
             float BomberWeightConverter = 400.0f;    // 3) T2 energy converters, naval T2 converters
             float BomberWeightAdvGeo = 20.0f;        // 4) advanced geothermals, Prude
             float BomberWeightFactory = 1.0f;        // 5) factories, all tiers
+            // Owner 2026-12-04: 6) enemy commanders, after factories and before the porc / other-building
+            // fallbacks (target class 9 first in the fallback list; chain value weight * 1000).
+            bool BomberCommanderTier = true;
+            float BomberWeightCommander = 0.5f;
 
             /******************** COMMANDER FACTORY ASSIST ********************/
             // Maximum time spent assisting the opening aircraft plant. Assistance

@@ -8,12 +8,12 @@ struct Slot { float lateral; float behind; };
 // Target classes are mechanism; script supplies their order. Unidentified,
 // hidden and submerged contacts are rejected by the caller before this filter.
 inline bool OperationTargetClass(int preference, bool mobile, bool flying,
-        bool attacker, bool earlyEconomy, bool allowed, int primaryPreference = -1)
+        bool attacker, bool earlyEconomy, bool allowed, int primaryPreference = -1, bool commander = false)
 {
     if (flying) return false;
     // Falling back must not retry a primary target with weaker admission gates.
     if (primaryPreference >= 0 && preference != primaryPreference
-        && OperationTargetClass(primaryPreference, mobile, flying, attacker, earlyEconomy, allowed)) return false;
+        && OperationTargetClass(primaryPreference, mobile, flying, attacker, earlyEconomy, allowed, -1, commander)) return false;
     switch (preference) {
         case 0: return !mobile;
         case 2: return !mobile && earlyEconomy;
@@ -22,6 +22,7 @@ inline bool OperationTargetClass(int preference, bool mobile, bool flying,
         case 5: return !mobile && allowed;
         case 6: case 7: return mobile && allowed;
         case 8: return mobile;
+        case 9: return mobile && commander;  // owner 2026-12-04: enemy commanders (T2 waves)
         default: return false;
     }
 }

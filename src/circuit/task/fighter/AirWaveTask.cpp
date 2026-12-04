@@ -517,7 +517,7 @@ bool CAirWaveTask::PickStrikeTarget(const AIFloat3& from, int preference, float 
         if (operationPolicy) {
             if (!air_geometry::OperationTargetClass(preference, !isStatic, e.cdef->IsAbleToFly(),
                 e.cdef->IsAttacker(), e.cdef->GetExtractsM() > 0.f || e.cdef->IsWind(),
-                allowedStrikeDefs.count(e.cdef->GetId()) != 0, operationPreference) || e.pos.y < -SQUARE_SIZE * 5) continue;
+                allowedStrikeDefs.count(e.cdef->GetId()) != 0, operationPreference, e.cdef->IsRoleComm()) || e.pos.y < -SQUARE_SIZE * 5) continue;
             // Remembered contacts can guide reconnaissance, but cannot hold a
             // committed wave in an attack/search cycle against a hidden unit.
             CEnemyInfo* known = circuit->GetEnemyInfo(e.id);
@@ -1004,7 +1004,7 @@ void CAirWaveTask::AddTargetFallback(int preference)
 {
     if (!operationPolicy || !offensive || preference == operationPreference
         || (preference != 0 && preference != 2 && preference != 3 && preference != 4
-            && preference != 5 && preference != 7 && preference != 8)) return;
+            && preference != 5 && preference != 7 && preference != 8 && preference != 9)) return;
     if (std::find(targetFallbacks.begin(), targetFallbacks.end(), preference) == targetFallbacks.end())
         targetFallbacks.push_back(preference);
 }
@@ -1096,6 +1096,9 @@ float CAirWaveTask::ChainPriority(const CCircuitDef* def, int& group) const
     if (def == nullptr || def->IsAbleToFly()) return 0.f;
     const bool stationary = !def->IsMobile();
     if (chainFromStrikeDefs) {
+        // Owner 2026-12-04: an explicit chain def (T2: enemy commanders) ranks too, mobile or not.
+        const auto own = chainDefs.find(def->GetId());
+        if (own != chainDefs.end()) return own->second.priority;
         if (!stationary) return 0.f;
         const auto found = allowedStrikeDefs.find(def->GetId());
         return found == allowedStrikeDefs.end() ? 0.f : found->second * std::max(1.f, def->GetCostM());
