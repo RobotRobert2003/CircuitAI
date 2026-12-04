@@ -230,6 +230,9 @@ namespace EarlyMexUpgraders {
         // Owner 2026-12-02 (Hera v1): AIR's one upgrader spent 15.5-21.5 min on allied mexes while the
         // pad's first fusion waited for a T2 constructor until 22.5. Released, it builds AIR's economy.
         if (Global::AISettings::Role == AiRole::AIR && !Global::RoleSettings::Air::MexUpgradersHelpAllies) return best;
+        // Owner 2026-12-04 (live Bismuth, AI 10 FRONT): both upgraders did allied mexes 18:50-26 with no fusion on the
+        // pad; a FRONT helps allies only once its pad's two fusions are built or started (FrontEcoPad::NeedsFusions).
+        if (Global::AISettings::Role == AiRole::FRONT && FrontEcoPad::NeedsFusions()) return best;
         ScanAllied();
         const AIFloat3 from = u.GetPos(ai.frame);
         float bestSq = 3.4e+38f;

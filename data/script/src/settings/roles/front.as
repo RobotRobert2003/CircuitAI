@@ -337,6 +337,7 @@ namespace Front {
             int EcoPadDriveFusionMinute = 12;      // a fusion on the pad while fewer than 2 fusions are built or started
             int EcoPadDriveAfusMinute = 22;        // AFUS from here even with fewer than 2 fusions standing
             int EcoPadDriveAfus = 4;
+            bool EcoPadAlliedMexesAfterFusions = true;   // dedicated T2 mex upgraders help allies only once 2 fusions are started
             float EcoPadDriveBankShare = 0.3f;     // ... when the bank holds this share of the reactor's metal cost
             float EcoPadDriveMetalIncome = 40.0f;  // ... or metal income reaches this
             // Owner 2026-12-02: overflow AFUS sites once no bay is free (half the pad's turrets must reach), and extra pads
