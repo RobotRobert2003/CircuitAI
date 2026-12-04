@@ -325,8 +325,11 @@ namespace FrontPorcClusterCounter {
     AIFloat3 HighGround(CCircuitDef@ d, const AIFloat3 &in site, CCircuitUnit@ b, const AIFloat3 &in enemy) {
         if (!Global::RoleSettings::Front::ArtilleryHighGround || d is null || b is null) return site;
         const AIFloat3 fwd(enemy.x - site.x, 0.0f, enemy.z - site.z);
+        // owner 2026-12-04: much higher ground only AIR reaches returns `site` here, so the caller asks AIR (AirSite)
+        const float prefer = AirBuildRequest::On() ? Global::RoleSettings::Front::ArtilleryHighGroundAirPrefer : -1.0f;
         const AIFloat3 p = aiBuilderMgr.HighGroundSite(d, site, b, fwd, Global::RoleSettings::Front::ArtilleryHighGroundRadius,
-            Global::RoleSettings::Front::ArtilleryHighGroundGain, Global::RoleSettings::Front::ArtilleryHighGroundForward);
+            Global::RoleSettings::Front::ArtilleryHighGroundGain, Global::RoleSettings::Front::ArtilleryHighGroundForward,
+            Global::RoleSettings::Front::ArtilleryHighGroundAirForward, prefer);
         if (p.x != site.x || p.z != site.z)
             Log(d.GetName() + " moved to higher ground " + At(p) + " (height " + int(p.y) + ") from " + At(site) + ", " + int(Dist(p, site)) + " away");
         return p;

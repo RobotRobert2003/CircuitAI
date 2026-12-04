@@ -249,6 +249,8 @@ namespace CommanderCombat {
             Option("commander_group_high_ground_air_pending_seconds",290.f);
             Option("commander_group_high_ground_air_serve_seconds",1200.f);
             Option("commander_group_high_ground_air_retry_seconds",600.f);
+            Option("commander_group_high_ground_air_forward",300.f);   // owner 2026-12-04: air-only plateau ahead
+            Option("commander_group_high_ground_air_prefer",96.f);     // ... beats a ground spot this much lower
             Option("commander_group_launcher_heavy",0.f);
             Option("commander_group_launcher_heavy_ahead",260.f);
             Option("commander_group_launcher_heavy_radius",350.f);

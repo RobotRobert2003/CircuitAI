@@ -116,8 +116,12 @@ AIFloat3 CCommanderController::ArtilleryHighGround(CCircuitDef* def,const AIFloa
     if(cfg->group.highGround<=0 || !def || !builder || !IsArtilleryDef(def)) return site;
     AIFloat3 airOnly(-1.f,0.f,-1.f);
     const bool wantAir=air && cfg->group.highGroundAir>0;
-    const AIFloat3 at=HighGroundSite(ai,def,site,builder,ForwardAt(site),cfg->group.highGroundRadius,
-        cfg->group.highGroundGain,cfg->group.highGroundForward,wantAir?&airOnly:nullptr);
+    // Owner 2026-12-04: with air on, high ground only air reaches (up to highGroundAirForward ahead) that stands
+    // highGroundAirPrefer above the best ground spot is asked of AIR instead of building lower on foot.
+    const float prefer=wantAir?cfg->group.highGroundAirPrefer:-1.f;
+    const AIFloat3 forward=ForwardAt(site);
+    const AIFloat3 at=HighGroundSite(ai,def,site,builder,forward,cfg->group.highGroundRadius,
+        cfg->group.highGroundGain,cfg->group.highGroundForward,wantAir?&airOnly:nullptr,cfg->group.highGroundAirForward,prefer);
     if(at.x!=site.x || at.z!=site.z) {
         ai->LOG("[CommanderGroup] high_ground def=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f team=%i",def->GetDef()->GetName(),
             site.x,site.z,ai->GetTerrainManager()->GetAreaData()->GetElevationAt(site.x,site.z),at.x,at.z,at.y,ai->GetTeamId());
@@ -131,8 +135,10 @@ AIFloat3 CCommanderController::ArtilleryHighGround(CCircuitDef* def,const AIFloa
     auto it=airAskStates.find(key);
     if(it!=airAskStates.end() && frame>=it->second.until) { airAskStates.erase(it); it=airAskStates.end(); }
     if(it!=airAskStates.end()) {
-        if(it->second.state==1) *air=true;
-        return site;
+        if(it->second.state==1) { *air=true; return site; }
+        // Owner 2026-12-04: the air ask failed: the best ground high spot, as without air
+        return HighGroundSite(ai,def,site,builder,forward,cfg->group.highGroundRadius,cfg->group.highGroundGain,
+            cfg->group.highGroundForward);
     }
     AirAsk ask; ask.key=key; ask.tier=IsArtilleryT1Def(def)?1:2; ask.site=airOnly;
     airAsksNew.push_back(ask);

@@ -162,6 +162,8 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Group<&GC::highGroundAirPendingSeconds>("commander_group_high_ground_air_pending_seconds",30,1800),
         Group<&GC::highGroundAirServeSeconds>("commander_group_high_ground_air_serve_seconds",0,7200),
         Group<&GC::highGroundAirRetrySeconds>("commander_group_high_ground_air_retry_seconds",0,7200),
+        Group<&GC::highGroundAirForward>("commander_group_high_ground_air_forward",-1000,2000),  // owner 2026-12-04
+        Group<&GC::highGroundAirPrefer>("commander_group_high_ground_air_prefer",-1,1000),
         Group<&GC::launcherHeavy>("commander_group_launcher_heavy",0,1),        // owner 2026-11-30 heavy ahead of launcher
         Group<&GC::launcherHeavyAhead>("commander_group_launcher_heavy_ahead",0,2000),
         Group<&GC::launcherHeavyRadius>("commander_group_launcher_heavy_radius",0,2000),

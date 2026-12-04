@@ -445,6 +445,10 @@ struct CommanderGroupConfig {
     // ask is pending (highGroundAirPendingSeconds) or after an AIR built it (highGroundAirServeSeconds); a failed
     // ask builds on the ground site and asks nothing for that spot for highGroundAirRetrySeconds. 0: off.
     float highGroundAir=0,highGroundAirPendingSeconds=290,highGroundAirServeSeconds=1200,highGroundAirRetrySeconds=600;
+    // Owner 2026-12-04 (Glitters AI 10 Rattlesnake on a slope below a plateau 280 elmos ahead): air-only high ground
+    // may lie up to highGroundAirForward ahead of the site, and beats a reachable ground spot when it stands at least
+    // highGroundAirPrefer higher. highGroundAirPrefer < 0: a reachable ground spot always wins (old behaviour).
+    float highGroundAirForward=300,highGroundAirPrefer=96;
     // Owner 2026-11-30: a finished T2 special launcher (launcherDefs) of ours within
     // launcherHeavySearch of the anchor gets one T2 heavy porc (launcherHeavyDefs)
     // launcherHeavyAhead elmos ahead of it towards the enemy, by a T2 seat; a heavy of

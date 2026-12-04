@@ -50,12 +50,14 @@ namespace AirBuildRequest {
     }
 
     // The highest buildable spot near `site` that no ground standing spot of b reaches, when b reaches no higher
-    // ground at all (x < 0: none, or air building off)
+    // ground at all, or (owner 2026-12-04) only ground ArtilleryHighGroundAirPrefer or more below it; air-only
+    // spots may lie up to ArtilleryHighGroundAirForward ahead (x < 0: none, or air building off)
     AIFloat3 AirSite(CCircuitDef@ d, const AIFloat3 &in site, CCircuitUnit@ b, const AIFloat3 &in enemy) {
         if (!On() || d is null || b is null) return AIFloat3(-1.0f, 0.0f, -1.0f);
         const AIFloat3 fwd(enemy.x - site.x, 0.0f, enemy.z - site.z);
         return aiBuilderMgr.HighGroundAirSite(d, site, b, fwd, Global::RoleSettings::Front::ArtilleryHighGroundRadius,
-            Global::RoleSettings::Front::ArtilleryHighGroundGain, Global::RoleSettings::Front::ArtilleryHighGroundForward);
+            Global::RoleSettings::Front::ArtilleryHighGroundGain, Global::RoleSettings::Front::ArtilleryHighGroundForward,
+            Global::RoleSettings::Front::ArtilleryHighGroundAirForward, Global::RoleSettings::Front::ArtilleryHighGroundAirPrefer);
     }
     // AirSite towards the enemy start nearest `site`
     AIFloat3 AirSiteAhead(CCircuitDef@ d, const AIFloat3 &in site, CCircuitUnit@ b) {

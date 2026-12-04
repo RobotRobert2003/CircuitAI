@@ -49,9 +49,15 @@ bool StandingSpot(CTerrainManager* terrain, const terrain::SAreaData* area, CCir
 }
 
 AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
-	CCircuitUnit* builder, const AIFloat3& forward, float radius, float minGain, float maxForward, AIFloat3* airOnly)
+	CCircuitUnit* builder, const AIFloat3& forward, float radius, float minGain, float maxForward, AIFloat3* airOnly,
+	float airForward, float airPrefer)
 {
 	if (airOnly != nullptr) *airOnly = AIFloat3(-1.f, 0.f, -1.f);
+	// Owner 2026-12-04: weigh air-only high ground against the ground pick (see HighGround.h)
+	const bool prefer = airPrefer >= 0.f;
+	AIFloat3 airLocal(-1.f, 0.f, -1.f);
+	AIFloat3* air = (airOnly != nullptr) ? airOnly : (prefer ? &airLocal : nullptr);
+	const float airLimit = (prefer && airForward > maxForward) ? airForward : maxForward;
 	if (ai == nullptr || def == nullptr || builder == nullptr || radius < RING_STEP) return site;
 	CTerrainManager* terrain = ai->GetTerrainManager();
 	const auto* area = terrain->GetAreaData();
@@ -61,7 +67,7 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 	if (!onMap(site)) return site;
 	const float base = area->GetElevationAt(site.x, site.z);
 	const float forwardLength = std::sqrt(forward.x * forward.x + forward.z * forward.z);
-	struct Sample { AIFloat3 pos; float height; float distance; };
+	struct Sample { AIFloat3 pos; float height; float distance; bool ahead; };
 	std::vector<Sample> samples;
 	for (float r = RING_STEP; r <= radius + 1.f; r += RING_STEP) {
 		const int count = std::max(6, int(std::ceil(TAU * r / RING_STEP)));
@@ -69,11 +75,12 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 			const float a = TAU * float(i) / float(count);
 			AIFloat3 p(site.x + r * std::cos(a), 0.f, site.z + r * std::sin(a));
 			if (!onMap(p)) continue;
-			if (forwardLength > .1f
-				&& ((p.x - site.x) * forward.x + (p.z - site.z) * forward.z) / forwardLength > maxForward) continue;
+			const float along = (forwardLength > .1f)
+				? ((p.x - site.x) * forward.x + (p.z - site.z) * forward.z) / forwardLength : 0.f;
+			if (along > airLimit) continue;
 			p.y = area->GetElevationAt(p.x, p.z);
 			if (p.y < base + minGain) continue;
-			samples.push_back({p, p.y, r});
+			samples.push_back({p, p.y, r, along > maxForward});  // ahead: an air-only sample
 		}
 	}
 	if (samples.empty()) return site;
@@ -82,9 +89,10 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 	CEconomyManager* economy = ai->GetEconomyManager();
 	const bool siteClear = economy->EnemyPorcClearance(site) >= 0.f;
 	const float reach = builder->GetCircuitDef()->GetBuildDistance();
-	int checked = 0;
+	int checked = 0, checkedAhead = 0;  // separate budgets: air-only samples ahead never crowd out ground picks
 	for (const auto& s : samples) {
-		if (++checked > CHECKED_MAX) break;
+		if (s.ahead) { if (++checkedAhead > CHECKED_MAX) continue; }
+		else if (++checked > CHECKED_MAX) break;
 		if (!terrain->CanBeBuiltAtSafe(def, s.pos)) continue;
 		if (siteClear && economy->EnemyPorcClearance(s.pos) < 0.f) continue;
 		if (economy->EnemyPorcClearance(builder, s.pos) < 0.f) continue;  // a porc-guarded vehicle drops it (DropIfPorc)
@@ -92,9 +100,12 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 		// distance in 3D (a plateau's foot is often far below its top). STAND_DIRS points at STAND_SHARE of the
 		// reach round the site; the first walkable one wins.
 		if (!StandingSpot(terrain, area, builder, s.pos, reach, onMap)) {
-			if ((airOnly != nullptr) && (airOnly->x < 0.f)) *airOnly = s.pos;  // the highest a builder cannot reach on foot
+			if ((air != nullptr) && (air->x < 0.f)) *air = s.pos;  // the highest a builder cannot reach on foot
 			continue;
 		}
+		if (s.ahead) continue;  // reachable on foot but past maxForward: neither a ground nor an air site
+		// Owner 2026-12-04: much higher ground only air reaches beats a lower ground spot: the caller asks AIR.
+		if (prefer && (air != nullptr) && (air->x >= 0.f) && (air->y >= s.pos.y + airPrefer)) return site;
 		return s.pos;
 	}
 	return site;

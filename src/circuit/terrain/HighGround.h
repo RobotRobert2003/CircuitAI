@@ -27,10 +27,16 @@ class CCircuitUnit;
  * highest samples get the engine checks. Returns `site` when none qualifies. A builder reaches a site
  * only from a walkable standing spot within its build distance in 3D. airOnly (optional) receives the
  * highest buildable candidate no ground standing spot reaches (x < 0: none), for an air-constructor fallback.
+ *
+ * Owner 2026-12-04 (All That Glitters, AI 10: Rattlesnake on a slope at ~314 with a ~525 plateau 280 elmos
+ * ahead): with airPrefer >= 0 the air search also takes samples up to airForward elmos ahead (air-only: one a
+ * ground spot reaches there still is not a ground candidate), and when the best air-only spot stands at least
+ * airPrefer above the best ground candidate, `site` is returned so the caller asks AIR for the higher ground.
+ * airPrefer < 0: the old behaviour (a reachable ground spot always wins, air only within maxForward).
  */
 springai::AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const springai::AIFloat3& site,
 	CCircuitUnit* builder, const springai::AIFloat3& forward, float radius, float minGain, float maxForward,
-	springai::AIFloat3* airOnly = nullptr);
+	springai::AIFloat3* airOnly = nullptr, float airForward = -1.f, float airPrefer = -1.f);
 
 } // namespace circuit
 
