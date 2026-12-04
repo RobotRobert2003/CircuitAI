@@ -1863,6 +1863,19 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "float AirThreat(const AIFloat3& in) const", asMETHOD(CBattleAnalysis, AirThreat), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "void AddAirSpotterDef(CCircuitDef@)", asMETHOD(CBattleAnalysis, AddAirSpotterDef), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "void ClearAirSpotterDefs()", asMETHOD(CBattleAnalysis, ClearAirSpotterDefs), asCALL_THISCALL); ASSERT(r >= 0);
+    // Owner 2026-12-04: suspicious radar dots (commander transport drops).
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "void ClearSuspectAirDefs()", asMETHOD(CBattleAnalysis, ClearSuspectAirDefs), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "void AddSuspectAirDef(CCircuitDef@)", asMETHOD(CBattleAnalysis, AddSuspectAirDef), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "void SetSuspectAirParams(bool, float, float, float, int)", asMETHOD(CBattleAnalysis, SetSuspectAirParams), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetSuspectAirCount() const", asMETHOD(CBattleAnalysis, GetSuspectAirCount), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetSuspectAirId(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirId), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "AIFloat3 GetSuspectAirPos(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirPos), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "AIFloat3 GetSuspectAirVel(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirVel), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetSuspectAirDefId(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirDefId), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "float GetSuspectAirHealth(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirHealth), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "float GetSuspectAirCost(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirCost), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "bool IsSuspectAirIdentified(int) const", asMETHOD(CBattleAnalysis, IsSuspectAirIdentified), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetRadarDotState(int) const", asMETHOD(CBattleAnalysis, GetRadarDotState), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "bool InAirSpotterSight(const AIFloat3& in) const", asMETHOD(CBattleAnalysis, InAirSpotterSight), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "bool InLos(const AIFloat3& in) const", asMETHOD(CBattleAnalysis, InLos), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "float AirThreatAlong(const AIFloat3& in, const AIFloat3& in, float) const", asMETHOD(CBattleAnalysis, AirThreatAlong), asCALL_THISCALL); ASSERT(r >= 0);

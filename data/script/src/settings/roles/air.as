@@ -181,6 +181,29 @@ int FusionsBeforeAfus = 2;
             bool StrikeCleanupMobile = false; // preserve T1 exclusion unless explicitly enabled
             int InterceptUpdateSeconds = 2;
             float InterceptCostRatio = 1.5f;
+            // Owner 2026-12-04 (commander drops by heavy transport): suspicious radar
+            // dots. A dot that flies (altitude, or over water/cliffs) at a constant
+            // speed matching one of these transports is intercepted like an armed air
+            // contact while it is in friendly territory or within SuspectGuardRadius of
+            // an allied start and not flying away from it. Fighters sent: metal
+            // budget = the transport's health x SuspectBudgetPerHealth.
+            bool SuspectAirEnabled = true;
+            array<string> SuspectAirDefs = {"armhvytrans", "corhvytrans", "legatrans", "armdfly", "corseah", "legstronghold"};
+            float SuspectMinAltitude = 45.0f;      // engine radar error is at most +-19 in height
+            float SuspectSpeedTolerance = 0.05f;   // radar dots carry the exact velocity
+            float SuspectSteadyTolerance = 0.08f;  // max-min speed over the last 6 s
+            int SuspectMinSamples = 4;             // seconds of track before a verdict
+            float SuspectGuardRadius = 3500.0f;
+            float SuspectBudgetPerHealth = 0.5f;   // 800 HP Hephaestus -> 400 metal of fighters
+            // Owner 2026-12-04: two T1 scout planes patrol the side edges enemy transports use
+            // (AirEdgeWatch), each from EdgeWatchFrom to EdgeWatchTo of the way from the enemy
+            // starts to ours, EdgeWatchInset in from the border; ordered right after the opening scout.
+            bool EdgeWatchEnabled = true;
+            float EdgeWatchInset = 500.0f;
+            float EdgeWatchFrom = 0.5f;
+            float EdgeWatchTo = 0.9f;
+            int EdgeWatchRestockSeconds = 60;
+            int EdgeWatchRestocks = 3;
             float WorkforceHorizonSeconds = 60.0f;
             float WorkforceReserveMetal = 100.0f;
             float WorkforceReserveEnergy = 200.0f;
