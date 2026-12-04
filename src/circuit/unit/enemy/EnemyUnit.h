@@ -149,7 +149,18 @@ public:
 	bool IsFake() const { return data.IsFake(); }
 
 	void UpdateInRadarData(const springai::AIFloat3& p);
-	void UpdateInLosData();
+	void UpdateInLosData(int frame);
+
+	// Owner 2026-12-04 (Bismuth: a Persecutor seen under construction): a structure first
+	// spotted being built stays unfinished for every routine for 20 s from that sighting.
+	// In LOS the engine's build state is the truth; out of LOS the stale "being built" flag
+	// is kept only for the grace, after which it is assumed finished (AssumeBuilt).
+	static constexpr int BUILD_GRACE_FRAMES = 30 * 20;
+	int GetBuildSeenFrame() const { return buildSeenFrame; }
+	bool BuildGraceOver(int frame) const {
+		return data.isBeingBuilt && !data.IsInLOS() && (buildSeenFrame >= 0) && (frame - buildSeenFrame >= BUILD_GRACE_FRAMES);
+	}
+	void AssumeBuilt();
 
 private:
 	void Init();
@@ -157,6 +168,7 @@ private:
 	int knownFrame;
 	int lastSeen;
 	int darkSince = -1;
+	int buildSeenFrame = -1;  // first LOS frame it was seen being built; -1 when finished or never seen building
 
 	springai::Weapon* shield;
 

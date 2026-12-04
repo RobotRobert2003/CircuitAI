@@ -188,7 +188,16 @@ void CEnemyUnit::UpdateInRadarData(const AIFloat3& p)
 	data.vel = unit->GetVel();
 }
 
-void CEnemyUnit::UpdateInLosData()
+void CEnemyUnit::AssumeBuilt()
+{
+	data.isBeingBuilt = false;
+	if (data.cdef != nullptr) {
+		data.health = std::max(data.health, data.cdef->GetHealth());
+	}
+	buildSeenFrame = -1;
+}
+
+void CEnemyUnit::UpdateInLosData(int frame)
 {
 	if (data.team < 0) {
 		data.team = unit->GetTeam();  // one engine call per unit: a capture keeps the first team
@@ -203,6 +212,11 @@ void CEnemyUnit::UpdateInLosData()
 	data.health = unit->GetHealth();
 	data.isParalyzed = unit->IsParalyzed();
 	data.isBeingBuilt = unit->IsBeingBuilt();
+	if (!data.isBeingBuilt) {
+		buildSeenFrame = -1;
+	} else if (buildSeenFrame < 0) {
+		buildSeenFrame = frame;  // owner 2026-12-04: the 20 s build grace starts at the first sighting
+	}
 	data.isDisarmed = unit->GetRulesParamFloat("disarmed", 0) > .0f;
 }
 

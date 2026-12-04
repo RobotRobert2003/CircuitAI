@@ -150,7 +150,7 @@ bool CMapManager::EnemyEnterLOS(CEnemyUnit* enemy)
 		}
 
 		enemy->UpdateInRadarData(enemy->GetUnit()->GetPos());
-		enemy->UpdateInLosData();
+		enemy->UpdateInLosData(circuit->GetLastFrame());
 		enemy->SetKnown(circuit->GetLastFrame());
 
 		return !wasKnown;
@@ -163,7 +163,7 @@ bool CMapManager::EnemyEnterLOS(CEnemyUnit* enemy)
 	}
 
 	enemy->UpdateInRadarData(enemy->GetUnit()->GetPos());
-	enemy->UpdateInLosData();
+	enemy->UpdateInLosData(circuit->GetLastFrame());
 	threatMap->SetEnemyUnitRange(enemy);
 	threatMap->SetEnemyUnitThreat(enemy);
 	enemy->SetKnown(circuit->GetLastFrame());

@@ -1070,7 +1070,7 @@ bool ArtyRealUnsafeAt(CCircuitAI* circuit, const AIFloat3& at, float margin)
 		if ((d == nullptr) || e->IsHidden() || e->GetData()->IsDead() || e->GetData()->IsDying() || !d->HasSurfToLand()) continue;
 		const bool live = e->IsInRadarOrLOS();
 		if (d->IsMobile() ? !live : (!live && GhostGone(circuit, e->GetId()))) continue;
-		if (live && e->IsBeingBuilt()) continue;
+		if (e->IsBeingBuilt()) continue;   // owner 2026-12-04: unfinished (20 s build grace, CEnemyUnit::BuildGraceOver)
 		if (!d->IsMobile() && !IsListedPorc(circuit, d)) continue;   // owner 2026-11-23: LRPC/launchers are no porc
 		const float r = d->GetMaxRange(CCircuitDef::RangeType::LAND);
 		if ((r > 0.f) && (at.SqDistance2D(e->GetPos()) < SQUARE(r + margin))) return true;
@@ -1260,7 +1260,8 @@ bool ArtyApproach99(CCircuitAI* circuit, CCircuitUnit* unit, int frame, const AI
 		const bool ghost = !e->IsInRadarOrLOS();
 		if (ghost && (GhostDoneHas(st, e->GetData()) || GhostGone(circuit, e->GetId()))) continue;
 		// outranges: snipe routine; owner 2026-11-23: only listed porc, an LRPC or tactical launcher is approached
-		if (d->HasSurfToLand() && IsListedPorc(circuit, d) && (d->GetMaxRange(CCircuitDef::RangeType::LAND) + 16.f > want)) continue;
+		// owner 2026-12-04: unfinished porc does not outrange us yet: approach and kill it
+		if (d->HasSurfToLand() && !e->IsBeingBuilt() && IsListedPorc(circuit, d) && (d->GetMaxRange(CCircuitDef::RangeType::LAND) + 16.f > want)) continue;
 		const float sq = pos.SqDistance2D(e->GetPos());
 		if (sq <= SQUARE(range)) continue;  // in range: the pick's job
 		if (skipped(e->GetId())) continue;
@@ -2429,7 +2430,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 		std::vector<int> allIds;
 		for (const auto& kv : enemyMgr->GetEnemyUnits()) {
 			const CEnemyUnit* e = kv.second;
-			if (!SnipeAlive(e) || (e->IsInRadarOrLOS() && e->IsBeingBuilt())) continue;
+			if (!SnipeAlive(e) || e->IsBeingBuilt()) continue;   // owner 2026-12-04: 20 s build grace
 			if (info.threats.count(e->GetCircuitDef()->GetId()) == 0) continue;
 			allThreats.push_back({e->GetPos(), SQUARE(reachOf(e->GetCircuitDef()))});
 			allIds.push_back(e->GetId());
@@ -2478,7 +2479,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 		};
 		for (const auto& kv : enemyMgr->GetEnemyUnits()) {
 			const CEnemyUnit* e = kv.second;
-			if (!SnipeAlive(e) || (e->IsInRadarOrLOS() && e->IsBeingBuilt())) continue;
+			if (!SnipeAlive(e) || e->IsBeingBuilt()) continue;   // owner 2026-12-04: 20 s build grace
 			const CCircuitDef::Id eid = e->GetCircuitDef()->GetId();
 			const bool direct = info.threats.count(eid) == 0;
 			if (direct && (info.directThreats.count(eid) == 0)) continue;
@@ -2647,7 +2648,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 	std::vector<SSnipeHazard> hazards;
 	for (const auto& kv : enemyMgr->GetEnemyUnits()) {
 		const CEnemyUnit* e = kv.second;
-		if (!SnipeAlive(e) || (e->IsInRadarOrLOS() && e->IsBeingBuilt())) continue;
+		if (!SnipeAlive(e) || e->IsBeingBuilt()) continue;   // owner 2026-12-04: 20 s build grace
 		const CCircuitDef* edef = e->GetCircuitDef();
 		if (edef->IsMobile()) continue;
 		const bool isThreat = info.threats.count(edef->GetId()) > 0;
