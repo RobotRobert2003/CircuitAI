@@ -1361,6 +1361,8 @@ bool CAirWaveTask::TryWindGridStrike(CEnemyInfo* current)
         const auto priority = def == nullptr ? allowedStrikeDefs.end() : allowedStrikeDefs.find(def->GetId());
         if (priority != allowedStrikeDefs.end() && priority->second >= windGridPriority
             && !def->IsMobile() && !def->IsAbleToFly()) return false;
+        // An override victim from the explicit list (owner 2026-12-04) is kept as well.
+        if (def != nullptr && immediateDefs.count(def->GetId()) && !def->IsMobile() && !def->IsAbleToFly()) return false;
     }
     auto* circuit = manager->GetCircuit();
     const AIFloat3 centre = OperationCentre();
@@ -1412,15 +1414,26 @@ bool CAirWaveTask::TryImmediateStrike()
     // Owner 2026-12-02: once a T1 wave is chaining, its priority list decides; only the wind grid
     // stays an override (Hera 12-02: the converter handoff and the chain swapped targets each pass).
     // T2 chains keep the handoff, which there is the AFUS override.
-    if (ChainEnabled() && !chainFromStrikeDefs && chainStarted) return TryWindGridStrike(current);
+    if (immediateDefs.empty() && ChainEnabled() && !chainFromStrikeDefs && chainStarted) return TryWindGridStrike(current);
+    // Owner 2026-12-04: with an explicit override list (T1: geothermals, fusions) the wind block comes
+    // first, and an override victim (block wind or listed def) is kept until it dies; the chain ranks
+    // the same targets on top, so the two never swap targets pass after pass.
+    const auto& handoff = immediateDefs.empty() ? allowedStrikeDefs : immediateDefs;
+    if (!immediateDefs.empty()) {
+        if (operationPhase == 2 && current != nullptr && !current->IsHidden()) {
+            RefreshWindGrids();
+            if (WindGridOf(current->GetId()) != nullptr) return false;
+        }
+        if (TryWindGridStrike(current)) return true;
+    }
     bool finishedOnly = false;
     float finishedFloor = 0.f;
     if (operationPhase == 2 && current != nullptr && current->IsInLOS() && !current->IsHidden()) {
         auto* def = current->GetCircuitDef();
-        const auto priority = def == nullptr ? allowedStrikeDefs.end() : allowedStrikeDefs.find(def->GetId());
+        const auto priority = def == nullptr ? handoff.end() : handoff.find(def->GetId());
         // Keep the current priority victim: nearby AFUS must not reset each
         // other's bombing passes. No scan or repeated order while it survives.
-        if (priority != allowedStrikeDefs.end() && priority->second >= immediateStrikePriority
+        if (priority != handoff.end() && priority->second >= immediateStrikePriority
             && !def->IsMobile() && !def->IsAbleToFly()) {
             // An unfinished victim is kept only until a finished priority
             // structure is in reach (owner 2026-11-23): the scan below then
@@ -1445,8 +1458,8 @@ bool CAirWaveTask::TryImmediateStrike()
         auto* def = enemy->GetCircuitDef();
         if (def == nullptr || enemy->GetUnit() == nullptr || data->IsFake() || data->IsDead() || data->IsDying()
             || enemy->IsHidden() || completedTargets.count(enemy->GetId())) continue;
-        const auto found = allowedStrikeDefs.find(def->GetId());
-        if (found == allowedStrikeDefs.end()) continue;
+        const auto found = handoff.find(def->GetId());
+        if (found == handoff.end()) continue;
         const bool stationary = !def->IsMobile() && !def->IsAbleToFly();
         if (finishedOnly && enemy->IsBeingBuilt()) continue;
         // Finished before unfinished (UnfinishedStrikeScale): same order as the launch pick.
@@ -1600,6 +1613,12 @@ bool CAirWaveTask::PickOperationTarget(const AIFloat3& from, float minStaticCost
     }
     requiredBombers = minimum;
     return false;
+}
+
+void CAirWaveTask::AllowImmediateDef(CCircuitDef* def, float priority)
+{
+    if (def != nullptr && std::isfinite(priority) && priority > 0.f)
+        immediateDefs[def->GetId()] = priority;
 }
 
 void CAirWaveTask::AllowStrikeDef(CCircuitDef* def, float priority)
