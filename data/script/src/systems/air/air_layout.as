@@ -265,6 +265,9 @@ namespace AirLayout {
         searchAfter = ai.frame + 10 * SECOND;
         return null;
     }
+    dictionary relocateAfter;   // "c<cluster>" or bay key -> frame its blocked unused campus may search again
+    const int RelocateRetrySeconds = 30;
+    const int RelocateSettleSeconds = 5;
     bool held = false;   // the last Activate held its campus for Team::AllyClear (owner, 2026-10-17)
     Bay@ Activate(Bay@ bay)
     {
@@ -292,6 +295,14 @@ namespace AirLayout {
             return bay;
         }
         if (claimed) return bay;
+        // A failed forced relocate ran the whole ring search (~12 ms each,
+        // PlanAirFactoryCluster per candidate) and left the campus without slots,
+        // so every builder ask re-ran it once per member bay. All That Glitters
+        // 2026-12-04: ~17 relocates per firing frame from minute 28, game 0.55x.
+        // One dictionary lookup per call; keys are bounded by the cluster count.
+        const string relocateKey = bay.cluster >= 0 ? "c" + bay.cluster : bay.key;
+        int64 relocateUntil = 0;
+        if (relocateAfter.get(relocateKey, relocateUntil) && ai.frame < relocateUntil) return null;
         for (uint i = 0; i < members.length(); ++i) {
             if (members[i].started) { members[i].started = false; Save(members[i]); }
         }
@@ -326,6 +337,10 @@ namespace AirLayout {
         aiTerrainMgr.ReleaseZone(bay.envelope);
         for (uint i = 0; i < members.length(); ++i) { members[i].slot = -1; members[i].envelope = 0; members[i].nanos.resize(0); Save(members[i]); }
         Bay@ replacement = Reserve(ai.GetCircuitDef(members[0].defName), Global::Map::StartPos, true, members[0]);
+        // Failure waits RelocateRetrySeconds before the next full search; success
+        // waits RelocateSettleSeconds so a campus blocked again at once cannot
+        // relocate on every call either.
+        relocateAfter.set(relocateKey, int64(ai.frame + (replacement is null ? RelocateRetrySeconds : RelocateSettleSeconds) * SECOND));
         return replacement is null ? null : bay;
     }
     int aheadFrame = -100000;
@@ -663,5 +678,6 @@ namespace AirLayout {
         enabled = false; bays.resize(0); windClusters.resize(0); searchAfter = 0;
         AirEcoLayout::Leave();
         placeRetry.deleteAll();
+        relocateAfter.deleteAll();
     }
 }
