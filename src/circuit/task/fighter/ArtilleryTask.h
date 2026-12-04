@@ -26,7 +26,7 @@ class CEnemyInfo;
 // count orders on one ghost that produced no shot; approachTarget/approachSince bound a ranged
 // hull's walk to its true firing range.
 struct SGhostFire { int reload = -1, shot = -1, orderUntil = -1, target = -1, orderFrame = -1; bool counted = false;
-	int lastTarget = -1, misses = 0, approachTarget = -1, approachSince = -1; bool lastInReach = false; };
+	int lastTarget = -1, misses = 0, approachTarget = -1, approachSince = -1, porcLogged = -1; bool lastInReach = false; };
 // A ghost the unit could only hit after closing in (beyond its height-adjusted reach from here).
 struct SGhostApproach { int id = -1; springai::AIFloat3 pos; };
 bool GhostFireStep(CCircuitAI* circuit, CCircuitUnit* unit, const springai::AIFloat3& pos, int frame,
@@ -34,6 +34,8 @@ bool GhostFireStep(CCircuitAI* circuit, CCircuitUnit* unit, const springai::AIFl
 		SGhostApproach* approach = nullptr);
 // The unit leaves this ghost until it is seen again (GhostDone for its dark period).
 void GhostFireGiveUp(CCircuitAI* circuit, CCircuitUnit* unit, int enemyId, const char* why);
+// Owner 2026-12-04: call allies (ally-team snipe registry) on the porc blocking a firing stand.
+void GhostRallyCall(CCircuitAI* circuit, const CCircuitUnit* unit, int threat, const springai::AIFloat3& pos, int frame);
 // True (and the ghost given up) once the unit has been closing on enemyId for 30 s.
 bool GhostApproachExpired(CCircuitAI* circuit, CCircuitUnit* unit, SGhostFire& track, int enemyId, int frame);
 // Owner 2026-12-03: the real 2-D reach of the unit's damaging weapons that can hit edef, from fromY at

@@ -751,31 +751,67 @@ bool CRangedEngagement::GhostApproach(CCircuitUnit* unit,const AIFloat3& pos,int
     if(GhostApproachExpired(ai,unit,ghostFire,ghost.id,frame)) return false;
     const CEnemyUnit* e=ai->GetEnemyManager()->GetEnemyUnit(ghost.id);
     const int ecat=(e!=nullptr && e->GetCircuitDef()!=nullptr) ? e->GetCircuitDef()->GetCategory() : ~0;
-    AIFloat3 dir=pos-ghost.pos; dir.y=0.f;
-    if(dir.SqLength2D()<1.f) dir=AIFloat3(1.f,0.f,0.f);
-    dir.Normalize2D();
-    float reach=0.f; const CRangedWorld::Weapon* weapon=nullptr;
-    for(const auto& w:caps.weapons) {
-        if(w.fake || w.damage.empty() || w.damage[0]<=0.f || !(w.category&ecat)) continue;
-        const float r=world.StandoffRange(w,ghost.pos,dir,GHOST_APPROACH_FRACTION);
-        if(r>reach) { reach=r; weapon=&w; }
-    }
+    // The stand point at the true reach of `to` (category cat), on the line back toward us.
+    const auto standFor=[&](const AIFloat3& to,int cat,AIFloat3& point,const CRangedWorld::Weapon*& weapon) {
+        AIFloat3 dir=pos-to; dir.y=0.f;
+        if(dir.SqLength2D()<1.f) dir=AIFloat3(1.f,0.f,0.f);
+        dir.Normalize2D();
+        float reach=0.f; weapon=nullptr;
+        for(const auto& w:caps.weapons) {
+            if(w.fake || w.damage.empty() || w.damage[0]<=0.f || !(w.category&cat)) continue;
+            const float r=world.StandoffRange(w,to,dir,GHOST_APPROACH_FRACTION);
+            if(r>reach) { reach=r; weapon=&w; }
+        }
+        if(weapon==nullptr || reach<=0.f) return 0.f;
+        point=AIFloat3(to.x+dir.x*reach,0.f,to.z+dir.z*reach);
+        CTerrainManager::CorrectPosition(point);
+        point.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(point.x,point.z);
+        return reach;
+    };
+    const auto safeStand=[&](const AIFloat3& point) {
+        return world.Safe(pos,point,StaticMargin(policy),false,policy.pressStatic,GhostRange(policy))
+            && world.DangerSign(point,policy.safetyMargin,policy.pressStatic,GhostRange(policy),StaticDanger(policy))<=0.f;
+    };
     const auto giveUp=[&](const char* why) { ghostFire.approachTarget=-1; GhostFireGiveUp(ai,unit,ghost.id,why); return false; };
-    if(weapon==nullptr || reach<=0.f) return giveUp("no stand point within reach");
-    AIFloat3 point(ghost.pos.x+dir.x*reach,0.f,ghost.pos.z+dir.z*reach);
-    CTerrainManager::CorrectPosition(point);
-    point.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(point.x,point.z);
+    AIFloat3 point; const CRangedWorld::Weapon* weapon=nullptr;
+    const float reach=standFor(ghost.pos,ecat,point,weapon);
+    if(reach<=0.f) return giveUp("no stand point within reach");
     if(!ai->GetTerrainManager()->CanMoveToPos(unit->GetArea(),point)) return giveUp("stand point unreachable");
-    if(!world.Safe(pos,point,StaticMargin(policy),false,policy.pressStatic,GhostRange(policy))
-        || world.DangerSign(point,policy.safetyMargin,policy.pressStatic,GhostRange(policy),StaticDanger(policy))>0.f)
-        return giveUp("stand point inside known porc reach");
-    if(!world.Trajectory(*weapon,point,ghost.pos)) return giveUp("no clear shot from stand point");
-    if(ghostFire.approachSince==frame) {
-        ai->LOG("ARTY: %s %d closes on ghost %d at (%.0f, %.0f): stand (%.0f, %.0f) at %.0f, now %.0f away",
-            unit->GetCircuitDef()->GetDef()->GetName(),id,ghost.id,ghost.pos.x,ghost.pos.z,point.x,point.z,reach,
-            std::sqrt(pos.SqDistance2D(ghost.pos)));
+    if(safeStand(point)) {
+        if(!world.Trajectory(*weapon,point,ghost.pos)) return giveUp("no clear shot from stand point");
+        if(ghostFire.approachSince==frame) {
+            ai->LOG("ARTY: %s %d closes on ghost %d at (%.0f, %.0f): stand (%.0f, %.0f) at %.0f, now %.0f away",
+                unit->GetCircuitDef()->GetDef()->GetName(),id,ghost.id,ghost.pos.x,ghost.pos.z,point.x,point.z,reach,
+                std::sqrt(pos.SqDistance2D(ghost.pos)));
+        }
+        return Move(unit,point,false);
     }
-    return Move(unit,point,false);
+    // Owner 2026-12-04: the stand is inside known porc reach. Find that porc (nearest to us of the
+    // identified structures / ghost porc whose reach covers the stand), call allies on it
+    // (GhostRallyCall) and fire on it first from its own true-range stand when that one is safe.
+    // Otherwise hold for the rally; GhostApproachExpired ends the wait after 30 s. O(contacts + ghosts).
+    const CRangedWorld::Contact* blocker=nullptr; float blockerSq=std::numeric_limits<float>::max();
+    const auto consider=[&](const CRangedWorld::Contact& c,bool ghostList) {
+        if(c.def==nullptr || (c.mobile && !c.ghost)) return;
+        if(ghostList && (GhostRange(policy)<=0.f || c.groundRange>GhostRange(policy))) return;
+        const float hz=world.Hz(c,policy.pressStatic);
+        if(hz<=0.f || point.SqDistance2D(c.pos)>SQUARE(hz+StaticMargin(policy))) return;
+        const float d2=pos.SqDistance2D(c.pos);
+        if(d2<blockerSq) { blockerSq=d2; blocker=&c; }
+    };
+    for(const auto& c:world.Contacts()) consider(c,false);
+    for(const auto& c:world.Ghosts()) consider(c,true);
+    if(blocker==nullptr) return false;   // mobiles cover the stand: wait (bounded by the 30 s expiry)
+    GhostRallyCall(ai,unit,blocker->id,pos,frame);
+    if(blocker->id==ghost.id) return false;   // the ghost itself outranges us: allies are called on it
+    AIFloat3 porcPoint; const CRangedWorld::Weapon* porcWeapon=nullptr;
+    const float porcReach=standFor(blocker->pos,blocker->def->GetCategory(),porcPoint,porcWeapon);
+    if(porcReach<=0.f || !ai->GetTerrainManager()->CanMoveToPos(unit->GetArea(),porcPoint) || !safeStand(porcPoint)
+        || !world.Trajectory(*porcWeapon,porcPoint,blocker->pos)) return false;
+    if(ghostFire.porcLogged!=blocker->id) ghostFire.porcLogged=blocker->id, ai->LOG("ARTY: %s %d fires on porc %d (%s) first: it covers the stand for ghost %d; stand (%.0f, %.0f) at %.0f",
+        unit->GetCircuitDef()->GetDef()->GetName(),id,blocker->id,blocker->def->GetDef()->GetName(),ghost.id,
+        porcPoint.x,porcPoint.z,porcReach);
+    return Move(unit,porcPoint,false);
 }
 
 bool CRangedEngagement::Move(CCircuitUnit* unit,const AIFloat3& dest,bool escape,bool urgent)

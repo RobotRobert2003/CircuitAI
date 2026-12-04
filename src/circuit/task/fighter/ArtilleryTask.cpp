@@ -1566,6 +1566,30 @@ float GhostReach2D(CCircuitAI* circuit, const CCircuitDef* cdef, const CCircuitD
 	return reach;
 }
 
+void GhostRallyCall(CCircuitAI* circuit, const CCircuitUnit* unit, int threat, const AIFloat3& pos, int frame)
+{
+	// Owner 2026-12-04 ("rally others to help it get into range and fire at nearest known porc"):
+	// the hull publishes a call on the porc that keeps it out of range into the ally-team snipe
+	// registry (the "join me" call of 11-24): Ambassador/Negotiator/Boreas within call_first_radius
+	// join that snipe, and join_calls hulls and artillery in range put it first. stage 2, first,
+	// never `go` (the joiners' own sync and timeouts decide). Refreshed each decision while held;
+	// stale after 10 s, pruned by AllySnipePublish. O(log registry).
+	if ((circuit == nullptr) || (unit == nullptr) || (threat < 0)) return;
+	CAllyTeam::SAllySnipe& a = circuit->GetAllyTeam()->GetAllySnipes()[unit->GetId()];
+	if ((a.threat != threat) || (frame - a.lastCall > FRAMES_PER_SEC * 10)) {
+		circuit->LOG("ARTY: %s %i calls allies on porc %i (blocks its firing stand)", unit->GetCircuitDef()->GetDef()->GetName(),
+				unit->GetId(), threat);
+	}
+	a = CAllyTeam::SAllySnipe();
+	a.team = circuit->GetTeamId();
+	a.threat = threat;
+	a.stage = 2;
+	a.first = true;
+	a.lastCall = frame;
+	a.x = pos.x;
+	a.z = pos.z;
+}
+
 bool GhostApproachExpired(CCircuitAI* circuit, CCircuitUnit* unit, SGhostFire& track, int enemyId, int frame)
 {
 	// Owner 2026-12-03: closing on one ghost is allowed GHOST_APPROACH_SECONDS, then the unit
