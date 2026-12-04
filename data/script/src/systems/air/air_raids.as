@@ -145,15 +145,9 @@ namespace AirRaids {
             Global::RoleSettings::Air::StrikeRiskScale, Global::RoleSettings::Air::StrikeArmyReserve,
             Global::RoleSettings::Air::StrikeLocalAaReserve, false);
         AirOperations::Configure(wave, true, 2);
-        // Owner 2026-11-24: in flight, a visible fusion, T1 energy converter or lab (or higher priority)
-        // within StrikeImmediateRadius takes over the mex/wind run, but only when this pack kills it in one pass.
-        {
-            const array<string> sides = {"armada", "cortex", "legion"};
-            for (uint i = 0; i < sides.length(); ++i) {
-                wave.AllowStrikeDef(ai.GetCircuitDef(UnitHelpers::GetEnergyConverterNameForSide(sides[i])), Global::RoleSettings::Air::T1ConverterPriority);
-                wave.AllowStrikeDef(ai.GetCircuitDef(UnitHelpers::GetNavalEnergyConverterNameForSide(sides[i])), Global::RoleSettings::Air::T1ConverterPriority);
-            }
-        }
+        // Owner 2026-12-04: the only in-flight override of a T1 raid is a 3x2 (or 2x3) wind/tidal block
+        // (SetWindGridPolicy below). T1ImmediatePriority 0 turns the fusion/converter/lab handoff off;
+        // T1 converters stay in the chain priority list (ConfigureChain), below the winds.
         wave.SetAttackHandoffPolicy(Global::RoleSettings::Air::StrikeEarlyAttack, Global::RoleSettings::Air::T1ImmediatePriority,
             Global::RoleSettings::Air::StrikeImmediateRadius);
         wave.SetImmediateKillGate(true);

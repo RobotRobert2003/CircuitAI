@@ -492,10 +492,10 @@ int FusionsBeforeAfus = 2;
             float StrikeEdgeInset = 480.0f;
             bool StrikeSynchronize = true;
             int T1RaidMinimum = 3;
-            // Owner 2026-11-24: T1 raids leave a mex/wind run for a visible fusion, T1 energy converter,
-            // lab (or anything of higher strike priority) within StrikeImmediateRadius they can kill in one pass.
-            float T1ImmediatePriority = 1.0f; // fusion 1, lab 2, adv converter 3, AFUS 4
-            float T1ConverterPriority = 1.0f; // T1 energy converters join the in-flight handoff at this priority
+            // In-flight handoff of a T1 raid to a visible strike def of at least this priority (fusion 1, lab 2,
+            // adv converter 3, AFUS 4) it kills in one pass. Owner 2026-12-04: 0 = off; the 3x2 wind/tidal
+            // block (WindGrid*) is the only T1 override. Was 1.0 with T1 converters at 1.0 (owner 2026-11-24).
+            float T1ImmediatePriority = 0.0f;
             // Owner 2026-11-24: a frontline T2 wave (no affordable economy target) needs at least this many
             // bombers, and before the economy opening has flown at least the opening draw.
             int FrontlineMinBombers = 8;
