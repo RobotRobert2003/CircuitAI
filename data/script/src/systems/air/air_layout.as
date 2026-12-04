@@ -486,6 +486,11 @@ namespace AirLayout {
             IUnitTask@ field = PlaceField(u, d, type, priority, false, walkRadius);
             if (field !is null) return field;
         }
+        // Owner 2026-12-04 (pad v13): transitory T1 energy goes onto the pad's open bays first.
+        if (AirEcoLayout::IsT1Energy(d)) {
+            IUnitTask@ pad = AirEcoLayout::PlaceTransit(u, d, type, priority);
+            if (pad !is null) return pad;
+        }
         if (AirEcoLayout::Managed(d)) {
             // D-292: fusion, AFUS and advanced converters are module kinds. A
             // fusion reaches the ring search below only through the logged,

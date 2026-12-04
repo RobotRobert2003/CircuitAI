@@ -79,6 +79,27 @@ float EcoPadReactorIncomeShare = 0.85f;
 // a strip under high cliffs (3436,9563) while open ground lay at 2908,9108. The site search
 // now scores a grid of origins over the home disc (flat x buildable x relief x distance)
 // and plans the spine at the best ones first; a plan that keeps too few bays is released.
+// Owner 2026-12-04 (pad v13, CTerrainManager::PlanAirEcoPad): a tight 4 x 6..12 turret block with twelve AFUS
+// bays flush against it and advanced converters on the edges left; a pad stands when 80% of its turret sites fit
+// (blocked sites are dropped one by one, never the whole pad). Sites under our own or allied transitory
+// structures (no mex, fusion or AFUS; at most EcoPadV13ClearCost metal) count as clearable. The pad is committed
+// at once (FRONT, TECH and the spam labs keep off it); AFUS and converter bays are held EcoPadV13*Lead ahead
+// of construction, the rest of the pad takes AIR's transitory wind, solar and T1 converters, which reclaim
+// clears first and the pad re-takes bay by bay.
+bool EcoPadV13 = false;
+int EcoPadV13MinRows = 6;
+int EcoPadV13MaxRows = 12;
+int EcoPadV13Reactors = 12;
+int EcoPadV13Converters = 32;
+int EcoPadV13Candidates = 240;          // blueprints per native search (anchors x rows x 4 orientations)
+float EcoPadV13SearchRadius = 512.0f;   // the native anchor grid round each scored origin
+float EcoPadV13ClearCost = 400.0f;      // metal: structures up to this cost on a site may be reclaimed
+int EcoPadV13ReactorLead = 2;           // free AFUS bays held ahead of construction
+int EcoPadV13ConverterLead = 4;
+int EcoPadV13RestoreBudget = 8;         // engine probes per restore (every 5 s)
+float EcoPadV13TransitRadius = 900.0f;  // a builder places transitory eco on pad sites this close
+int EcoPadV13TransitSlots = 48;         // transitory structures on the pad at most
+int EcoPadV13Tries = 3;                 // scored origins tried per PlanPad call
 bool EcoPadSiteSearch = true;
 float EcoPadSiteRadius = 1400.0f;        // origins out to this far from the start
 float EcoPadSiteStep = 160.0f;           // origin grid step

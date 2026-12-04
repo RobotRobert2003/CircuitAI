@@ -456,7 +456,7 @@ namespace AirEcoLayout {
     int blockPlanFrame = -100000;
     string BlockPrefix() { return aiEconomyMgr.IsMetalMap() ? "air.fieldBlock." : "air.block."; }
     CCircuitDef@ BlockNano() { return ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(Global::AISettings::Side)); }
-    void LeaveBlocks() { blocks.resize(0); blockPositions.deleteAll(); blockNoRoom.deleteAll(); blockRetry = 0; blockPlanFrame = -100000; padRetry = 0; padGivenUp = false; }
+    void LeaveBlocks() { blocks.resize(0); blockPositions.deleteAll(); blockNoRoom.deleteAll(); blockRetry = 0; blockPlanFrame = -100000; padRetry = 0; padGivenUp = false; LeaveTransit(); }
     void BlockSlots(Block@ b, array<int>& out ids)
     {
         ids.resize(0);
@@ -624,7 +624,33 @@ namespace AirEcoLayout {
         aiTerrainMgr.ReleaseGroup(aiTerrainMgr.GetLayoutInt(PAD + ".converter", 0));
         const int zone = aiTerrainMgr.GetLayoutInt(PAD + ".zone", 0);
         if (zone > 0) aiTerrainMgr.ReleaseZone(zone);
+        // v13: one zone per site when allied plans touched the bounds
+        for (int i = 0; i < aiTerrainMgr.GetLayoutInt(PAD + ".sites", 0); ++i) {
+            const int z = aiTerrainMgr.GetLayoutInt(PAD + ".sz" + i, 0);
+            if (z > 0 && z != zone) aiTerrainMgr.ReleaseZone(z);
+            aiTerrainMgr.SetLayoutInt(PAD + ".sz" + i, 0);
+        }
+        aiTerrainMgr.SetLayoutInt(PAD + ".sites", 0);
         aiTerrainMgr.SetLayoutInt(PAD + ".zone", 0);
+    }
+    bool PadV13() { return Global::RoleSettings::Air::EcoPadV13; }
+    // One native plan at a scored origin: the v13 partial-fit pad, or the v12 half spine.
+    bool PlanAt(const AIFloat3 &in c, CCircuitDef@ nano, CCircuitDef@ afus, CCircuitDef@ conv, const array<AIFloat3> &in prefs, float radius)
+    {
+        if (PadV13())
+            return aiTerrainMgr.PlanAirEcoPad(PAD, nano, afus, conv, c, AirLayout::facing,
+                Global::RoleSettings::Air::EcoPadV13MinRows, Global::RoleSettings::Air::EcoPadV13MaxRows,
+                Global::RoleSettings::Air::EcoPadV13Reactors, Global::RoleSettings::Air::EcoPadV13Converters,
+                Global::RoleSettings::Air::EcoPadV13Candidates, Global::RoleSettings::Air::EcoPadV13SearchRadius,
+                Global::RoleSettings::Air::EcoPadSpineNeighbourClearance, Global::RoleSettings::Air::EcoPadV13ClearCost,
+                AiMax(Global::RoleSettings::Air::EcoPadV13ReactorLead, Global::RoleSettings::Air::EcoPadFusions),
+                Global::RoleSettings::Air::EcoPadV13ConverterLead);
+        return aiTerrainMgr.PlanEconomySpine(PAD, nano, afus, conv, c, AirLayout::facing,
+            Global::RoleSettings::Air::EcoPadSpineRows, Global::RoleSettings::Air::EcoPadSpineServiceDepth,
+            Global::RoleSettings::Air::EcoPadSpineCandidates, radius,
+            Global::RoleSettings::Air::EcoPadSpineNeighbourClearance,
+            Global::RoleSettings::Air::EcoPadSpineReactors, prefs,
+            prefs.length() > 0 ? Global::RoleSettings::Air::EcoPadSpineTechRadius : 0.0f);
     }
     bool PlanPadSearch(CCircuitDef@ nano, CCircuitDef@ afus, CCircuitDef@ conv, const array<AIFloat3> &in prefs)
     {
@@ -654,7 +680,7 @@ namespace AirEcoLayout {
         }
         GenericHelpers::LogUtil("[AIR][PadSite] survey: " + sites.length() + " origins kept, off map " + off + ", outside home "
             + foreign + ", ally zone " + ally + ", low score " + low + ", best " + int(top * 100.0f), 1);
-        const int tries = AiMax(1, Global::RoleSettings::Air::EcoPadSiteTries);
+        const int tries = AiMax(1, PadV13() ? Global::RoleSettings::Air::EcoPadV13Tries : Global::RoleSettings::Air::EcoPadSiteTries);
         for (int t = 0; t < tries; ++t) {
             int best = -1;
             for (uint i = 0; i < scores.length(); ++i) if (scores[i] > 0.0f && (best < 0 || scores[i] > scores[best])) best = int(i);
@@ -665,12 +691,7 @@ namespace AirEcoLayout {
             // radius already covers them).
             for (uint i = 0; i < sites.length(); ++i)
                 if (MapHelpers::SqDist(sites[i], c) < 1.5f * step * 1.5f * step) scores[i] = 0.0f;
-            const bool ok = aiTerrainMgr.PlanEconomySpine(PAD, nano, afus, conv, c, f,
-                Global::RoleSettings::Air::EcoPadSpineRows, Global::RoleSettings::Air::EcoPadSpineServiceDepth,
-                Global::RoleSettings::Air::EcoPadSpineCandidates, Global::RoleSettings::Air::EcoPadSiteSearchRadius,
-                Global::RoleSettings::Air::EcoPadSpineNeighbourClearance,
-                Global::RoleSettings::Air::EcoPadSpineReactors, prefs,
-                prefs.length() > 0 ? Global::RoleSettings::Air::EcoPadSpineTechRadius : 0.0f);
+            const bool ok = PlanAt(c, nano, afus, conv, prefs, Global::RoleSettings::Air::EcoPadSiteSearchRadius);
             if (!ok) {
                 GenericHelpers::LogUtil("[AIR][PadSite] no plan at " + int(c.x) + "," + int(c.z) + " score " + int(s * 100.0f), 1);
                 continue;
@@ -679,7 +700,7 @@ namespace AirEcoLayout {
             const int reactors = aiTerrainMgr.GetGroupCount(aiTerrainMgr.GetLayoutInt(PAD + ".reactor", 0), false);
             const int convs = aiTerrainMgr.GetGroupCount(aiTerrainMgr.GetLayoutInt(PAD + ".converter", 0), false);
             const AIFloat3 at(float(aiTerrainMgr.GetLayoutInt(PAD + ".x", int(c.x))), 0.0f, float(aiTerrainMgr.GetLayoutInt(PAD + ".z", int(c.z))));
-            const bool small = turrets < Global::RoleSettings::Air::EcoPadSiteMinTurrets || reactors < Global::RoleSettings::Air::EcoPadSiteMinReactors
+            const bool small = !PadV13() && turrets < Global::RoleSettings::Air::EcoPadSiteMinTurrets || reactors < Global::RoleSettings::Air::EcoPadSiteMinReactors
                 || convs < Global::RoleSettings::Air::EcoPadSiteMinConverters;
             GenericHelpers::LogUtil("[AIR][PadSite] " + (small && t + 1 < tries ? "released" : "kept") + " plan at " + int(at.x) + "," + int(at.z)
                 + " from origin " + int(c.x) + "," + int(c.z) + " score " + int(s * 100.0f) + " flat " + int(flats[best] * 100.0f)
@@ -711,12 +732,7 @@ namespace AirEcoLayout {
         if (!planned && Global::RoleSettings::Air::EcoPadSiteSearch) planned = PlanPadSearch(nano, afus, conv, prefs);
         for (uint i = 0; i < origins.length() && !planned; ++i) {
             if (!AirLayout::Inside(origins[i], 64.0f)) continue;
-            planned = aiTerrainMgr.PlanEconomySpine(PAD, nano, afus, conv, origins[i], f,
-                Global::RoleSettings::Air::EcoPadSpineRows, Global::RoleSettings::Air::EcoPadSpineServiceDepth,
-                Global::RoleSettings::Air::EcoPadSpineCandidates, Global::RoleSettings::Air::EcoPadSpineSearchRadius,
-                Global::RoleSettings::Air::EcoPadSpineNeighbourClearance,
-                Global::RoleSettings::Air::EcoPadSpineReactors, prefs,
-                prefs.length() > 0 ? Global::RoleSettings::Air::EcoPadSpineTechRadius : 0.0f);
+            planned = PlanAt(origins[i], nano, afus, conv, prefs, Global::RoleSettings::Air::EcoPadSpineSearchRadius);
         }
         if (!planned) {
             GenericHelpers::LogUtil("[AIR][Pad] no half pad site yet (TECH starts " + prefs.length() + ")", 1);
@@ -1088,6 +1104,7 @@ namespace AirEcoLayout {
         const int mode = WindMode();
         // Owner 2026-11-30: the half pad is the first block, planned in the opening (after
         // TECH's spine and AIR's first campus search), before the winds spread.
+        if (PadV13() && PadActive()) RestorePadV13();
         if (blocks.length() == 0 && PadEnabled() && !padGivenUp) {
             if (ai.frame >= Global::RoleSettings::Air::EcoPadSpineFirstSeconds * SECOND
                 && (AirLayout::bays.length() > 0 || ai.frame >= 30 * SECOND)) {
@@ -1117,7 +1134,9 @@ namespace AirEcoLayout {
         if (last.spine) {
             // The pad is full when its converter bays and reactor bays are all used.
             CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side));
-            if (PadFreeBays(last, last.convGroup, conv) == 0 && PadFreeBays(last, last.reactorGroup, af) == 0) ReserveBlock();
+            // v13: bays the pad has not taken yet (under transitory eco or allied blockers) are still its room
+            if (PadFreeBays(last, last.convGroup, conv) == 0 && PadFreeBays(last, last.reactorGroup, af) == 0
+                && (!PadV13() || PadV13OpenBays() <= Global::RoleSettings::Air::EcoPadFusions)) ReserveBlock();   // fusion bays stay "open"
             return;
         }
         if (conv !is null && !aiTerrainMgr.CanPackNearGroup(last.zone, conv, last.group, last.facing, 0.0f, 0.0f)) ReserveBlock();
@@ -1144,7 +1163,7 @@ namespace AirEcoLayout {
     int siteFrame = 0, siteGrowFrame = 0;
     bool siteGivenUp = false;
     bool SiteGivenUp() { return siteGivenUp; }
-    bool SiteClearing() { return WindMode() != 0 && site.x >= 0.0f && (siteState == 1 || (siteState == 2 && WindMode() == 3 && !siteGivenUp)); }
+    bool SiteClearing() { return PadV13Clearing() || WindMode() != 0 && site.x >= 0.0f && (siteState == 1 || (siteState == 2 && WindMode() == 3 && !siteGivenUp)); }
     void BlockHalves(int cols, int rows, float halo, float &out halfAcross, float &out halfAlong, float &out bandAcross, float &out bandAlong)
     {
         CCircuitDef@ nano = BlockNano();
@@ -1173,7 +1192,7 @@ namespace AirEcoLayout {
             || n == UnitHelpers::GetAdvSolarNameForSide(s) || n == UnitHelpers::GetEnergyConverterNameForSide(s);
     }
     // AirReclaim: true for a structure the site wants gone first.
-    bool ReclaimFirst(const AIFloat3 &in p) { return SiteClearing() && InSite(p); }
+    bool ReclaimFirst(const AIFloat3 &in p) { return (SiteClearing() && InSite(p)) || OnPadV13(p); }
     bool ChooseSite()
     {
         float ha, hl, ba, bl;
@@ -1341,6 +1360,168 @@ namespace AirEcoLayout {
             GenericHelpers::LogUtil("[AIR][EcoSite] no block fits the cleared site (" + clutter + " T1 energy left); ordinary blocks", 1);
         }
         return b !is null;
+    }
+    // ------------------------------------------------------------------------
+    // Owner 2026-12-04 (pad v13, Air::EcoPadV13): the pad's ground funds the pad. Its AFUS and converter bays
+    // are held only a few ahead of construction (native RestoreAirEcoPad); AIR's transitory wind, solar,
+    // advanced solar and T1 converters go onto the open bays meanwhile, farthest bays first, inside the pad's
+    // own zone (ReserveInZone: FRONT and TECH never may, AIR's ordinary placements never do). Reclaim takes
+    // structures on the pad first (ReclaimFirst), still under its energy-margin rules; a transitory slot is
+    // released once its structure is gone, and the bay is re-taken for the pad. Allied structures on a
+    // clearable site are asked for with Team::AllyClear key "ap.<team>.<site>" (GantryFrontKind: no mex,
+    // fusion or AFUS).
+    // Cost: PlaceTransit reads <= 184 stored sites and tries <= ~16 ReserveInZone per site it can reach, at
+    // most once per 3 s per builder kind when nothing fits; TickTransit every 5 s is O(transit + owned + 3).
+    // ------------------------------------------------------------------------
+    array<int> transit;          // transitory slot ids on the pad
+    array<bool> transitBuilt;    // its structure was seen standing
+    array<int> transitSince;     // frame it was reserved (or loaded)
+    int transitRetry = 0;
+    int padClutter = 0;          // own T1 energy standing on the pad (TickTransit)
+    bool transitLoaded = false;
+    const string TRANSIT = "air.pad13.transit";
+    void LeaveTransit() { transit.resize(0); transitBuilt.resize(0); transitSince.resize(0); transitRetry = 0; padClutter = 0; transitLoaded = false; }
+    void SaveTransit()
+    {
+        aiTerrainMgr.SetLayoutInt(TRANSIT + ".count", int(transit.length()));
+        for (uint i = 0; i < transit.length(); ++i) aiTerrainMgr.SetLayoutInt(TRANSIT + "." + i, transit[i]);
+    }
+    void LoadTransit()
+    {
+        if (transitLoaded) return;
+        transitLoaded = true;
+        transit.resize(0); transitBuilt.resize(0); transitSince.resize(0);
+        const int n = AiMin(aiTerrainMgr.GetLayoutInt(TRANSIT + ".count", 0), 128);
+        for (int i = 0; i < n; ++i) {
+            transit.insertLast(aiTerrainMgr.GetLayoutInt(TRANSIT + "." + i, -1));
+            transitBuilt.insertLast(false); transitSince.insertLast(ai.frame);
+        }
+    }
+    bool PadV13Clearing() { return PadV13() && PadActive() && padClutter > 0; }
+    bool OnPadV13(const AIFloat3 &in p)
+    {
+        if (!PadV13() || !PadActive()) return false;
+        const float x1 = float(aiTerrainMgr.GetLayoutInt(PAD + ".minX", 0)) * 16.0f, z1 = float(aiTerrainMgr.GetLayoutInt(PAD + ".minZ", 0)) * 16.0f;
+        const float x2 = float(aiTerrainMgr.GetLayoutInt(PAD + ".maxX", 0)) * 16.0f, z2 = float(aiTerrainMgr.GetLayoutInt(PAD + ".maxZ", 0)) * 16.0f;
+        return x2 > x1 && p.x >= x1 && p.x <= x2 && p.z >= z1 && p.z <= z2;
+    }
+    CCircuitDef@ SiteDef(int family)
+    {
+        const string side = Global::AISettings::Side;
+        return family == 0 ? BlockNano() : family == 1 ? ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(side))
+            : ai.GetCircuitDef(UnitHelpers::GetAdvEnergyConverterNameForSide(side));
+    }
+    IUnitTask@ PlaceTransit(CCircuitUnit@ u, CCircuitDef@ d, Task::BuildType type, Task::Priority priority)
+    {
+        if (!PadV13() || !PadActive() || u is null || d is null || !IsT1Energy(d) || ai.frame < transitRetry) return null;
+        LoadTransit();
+        if (int(transit.length()) >= Global::RoleSettings::Air::EcoPadV13TransitSlots) return null;
+        const int n = aiTerrainMgr.GetLayoutInt(PAD + ".sites", 0);
+        const int f = aiTerrainMgr.GetLayoutInt(PAD + ".facing", 0);
+        const bool odd = (f & 1) == 1;
+        const AIFloat3 here = u.GetPos(ai.frame);
+        const float r = Global::RoleSettings::Air::EcoPadV13TransitRadius;
+        const float w = float(odd ? d.GetFootprintZ() : d.GetFootprintX()) * 16.0f, h = float(odd ? d.GetFootprintX() : d.GetFootprintZ()) * 16.0f;
+        const float reach = u.circuitDef.GetBuildDistance();
+        // Farthest bays first: the pad builds from its first sites outward, so the transitory eco stands longest
+        // where the pad comes last.
+        for (int i = n - 1; i >= 0; --i) {
+            AIFloat3 c;
+            int slot, zone;
+            const int code = aiTerrainMgr.AirEcoPadSite(PAD, i, c, slot, zone, null);
+            if (code < 0 || (code & 3) == 0 || zone <= 0) continue;
+            CCircuitDef@ bay = SiteDef(code & 3);
+            if (bay is null || MapHelpers::SqDist(here, c) > r * r) continue;
+            aiTerrainMgr.AirEcoPadSite(PAD, i, c, slot, zone, bay);
+            if (slot >= 0 || !aiTerrainMgr.CanReachAt(u, c, reach + 64.0f)) continue;
+            const float fx = float(odd ? bay.GetFootprintZ() : bay.GetFootprintX()) * 16.0f;
+            const float fz = float(odd ? bay.GetFootprintX() : bay.GetFootprintZ()) * 16.0f;
+            const int nx = AiMax(1, int(fx / w)), nz = AiMax(1, int(fz / h));
+            for (int iz = 0; iz < nz; ++iz) for (int ix = 0; ix < nx; ++ix) {
+                const AIFloat3 p(c.x - fx * 0.5f + (float(ix) + 0.5f) * w, 0.0f, c.z - fz * 0.5f + (float(iz) + 0.5f) * h);
+                const int id = aiTerrainMgr.ReserveInZone(d, p, f, zone, 0);
+                if (id < 0) continue;
+                IUnitTask@ task = AirLayout::Pinned(type, priority, d, id);
+                if (task is null) { aiTerrainMgr.ReleaseReservation(id); continue; }
+                transit.insertLast(id); transitBuilt.insertLast(false); transitSince.insertLast(ai.frame);
+                SaveTransit();
+                GenericHelpers::LogUtil("[AIR][Pad13] transitory " + d.GetName() + " slot=" + id + " on site " + i
+                    + " (" + ((code & 3) == 1 ? "afus" : "converter") + " bay) at " + int(p.x) + "," + int(p.z) + " builder=" + u.id
+                    + " transit=" + transit.length(), 1);
+                return task;
+            }
+        }
+        transitRetry = ai.frame + 3 * SECOND;
+        return null;
+    }
+    // Every 5 s from PlanBlocks: drop transitory slots whose structure is gone (reclaimed or lost) or never came,
+    // count the T1 energy still standing on the pad, ask allies for the next clearable sites, re-take bays.
+    void TickTransit()
+    {
+        LoadTransit();
+        bool changed = false;
+        for (int i = int(transit.length()) - 1; i >= 0; --i) {
+            const int id = transit[i];
+            const int st = aiTerrainMgr.GetReservationState(id);
+            bool drop = st < 0;
+            if (!drop) {
+                CCircuitUnit@ occupant = aiTerrainMgr.GetReservationUnit(id);
+                if (occupant !is null) { transitBuilt[i] = true; continue; }
+                drop = transitBuilt[i] || st == 2 || st == 4 || (st == 0 && ai.frame - transitSince[i] > 180 * SECOND);
+                if (drop) aiTerrainMgr.ReleaseReservation(id);
+            }
+            if (!drop) continue;
+            transit.removeAt(i); transitBuilt.removeAt(i); transitSince.removeAt(i);
+            changed = true;
+        }
+        if (changed) SaveTransit();
+        padClutter = 0;
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+            if (u !is null && IsT1Energy(u.circuitDef) && u.GetBuildProgress() >= 1.0f && OnPadV13(u.GetPos(ai.frame))) ++padClutter;
+        }
+        // Allied blockers: the first three clearable sites the pad does not hold yet, in the pad's own order.
+        const int n = aiTerrainMgr.GetLayoutInt(PAD + ".sites", 0);
+        int asked = 0;
+        for (int i = 0; i < n && asked < 3; ++i) {
+            AIFloat3 c;
+            int slot, zone;
+            const int code = aiTerrainMgr.AirEcoPadSite(PAD, i, c, slot, zone, null);
+            if (code < 0 || (code & 4) == 0) continue;
+            CCircuitDef@ bay = SiteDef(code & 3);
+            if (bay is null) continue;
+            aiTerrainMgr.AirEcoPadSite(PAD, i, c, slot, zone, bay);
+            if (slot >= 0 || zone > 0) continue;   // an allied structure stood there: its site zone is still deferred
+            ++asked;
+            const float half = float(AiMax(bay.GetFootprintX(), bay.GetFootprintZ())) * 8.0f;
+            Team::AllyClear::Hold("ap." + ai.teamId + "." + i, c, half, half);
+        }
+    }
+    // Reactor and converter sites of the v13 pad that hold no bay yet. O(sites) native reads.
+    int PadV13OpenBays()
+    {
+        const int n = aiTerrainMgr.GetLayoutInt(PAD + ".sites", 0);
+        int open = 0;
+        for (int i = 0; i < n; ++i) {
+            AIFloat3 c;
+            int slot, zone;
+            const int code = aiTerrainMgr.AirEcoPadSite(PAD, i, c, slot, zone, null);
+            if (code < 0 || (code & 3) == 0) continue;
+            CCircuitDef@ bay = SiteDef(code & 3);
+            if (bay is null) continue;
+            aiTerrainMgr.AirEcoPadSite(PAD, i, c, slot, zone, bay);
+            if (slot < 0) ++open;
+        }
+        return open;
+    }
+    void RestorePadV13()
+    {
+        TickTransit();
+        CCircuitDef@ nano = SiteDef(0), afus = SiteDef(1), conv = SiteDef(2);
+        if (nano is null || afus is null || conv is null) return;
+        aiTerrainMgr.RestoreAirEcoPad(PAD, nano, afus, conv, Global::RoleSettings::Air::EcoPadV13RestoreBudget,
+            Global::RoleSettings::Air::EcoPadV13ReactorLead, Global::RoleSettings::Air::EcoPadV13ConverterLead);
     }
     void AuditBlockReactors()
     {

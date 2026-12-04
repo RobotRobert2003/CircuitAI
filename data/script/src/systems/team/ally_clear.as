@@ -82,7 +82,9 @@ namespace AllyClear {
     // pop-up porc and artillery, intel, converters, walls, storage, advanced solars), never fusions, and no mexes
     // (their spot stays and would be built on again; new gantry sites keep spots out of their exits, IsExitClear)
     bool gfRequests = false;
-    bool IsFrontKey(const string &in key) { return key.findFirst("gf.") == 0; }
+    // AIR eco pad v13 (owner 2026-12-04, air_eco_layout.as): key "ap.<team>.<site>" takes the same rule (GantryFrontKind:
+    // no mex, fusion or AFUS, real overlaps only): the AIR pad reclaims allied structures on its sites as the gantry front does
+    bool IsFrontKey(const string &in key) { return key.findFirst("gf.") == 0 || key.findFirst("ap.") == 0; }
     bool GantryFrontKind(const string &in name)
     {
         return T3Unstick::Clearable(name, Global::T3Unstick::PopupRound) && !UnitHelpers::IsAnyFusionReactor(name)
