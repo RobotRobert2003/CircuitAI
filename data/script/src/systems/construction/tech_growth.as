@@ -336,7 +336,7 @@ namespace TechGrowth {
             TechBuild::LiftCapForRole(name);
             CCircuitDef@ def=ai.GetCircuitDef(name);
             const bool funded=seat==2 && def !is null && TechEconomyMath::FundedGrowthReactor(
-                aiEconomyMgr.metal.current,Global::RoleSettings::Tech::GrowthMetalReserve,def.costM,
+                aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage,Global::RoleSettings::Tech::GrowthMetalReserve,def.costM,
                 aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,aiEconomyMgr.energy.income,def.costE,
                 Global::RoleSettings::Tech::GrowthDrainSeconds,aiEconomyMgr.isEnergyStalling);
             @work=TechBuild::BuildByLayout(u,name,seat==2?Task::BuildType::ENERGY:Task::BuildType::CONVERT,funded);
