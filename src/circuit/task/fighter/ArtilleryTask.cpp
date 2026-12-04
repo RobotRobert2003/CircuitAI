@@ -598,6 +598,36 @@ static CEnemyInfo* ArtyStaticInRange(CCircuitAI* circuit, const CCircuitDef* cde
 	return dark;
 }
 
+// Owner 2026-12-04 (Stronghold ~26 min): Pulsar, Bulwark and Bastion are one equal tier,
+// nearest first. The nearest finished porc_first structure in LOS or on identified radar
+// within this slow launcher's actual weapon reach, other than `exclude`; nullptr when none.
+// O(known enemies).
+static CEnemyInfo* ArtyPorcFirstInRange(CCircuitAI* circuit, const CCircuitDef* cdef, const AIFloat3& pos, float range,
+		int exclude, float& outSq)
+{
+	outSq = 1e30f;
+	if ((cdef == nullptr) || !IsSlowMissileLauncher(cdef->GetDef()->GetName())) return nullptr;
+	const auto& porcFirst = circuit->GetMilitaryManager()->GetArtyCommInfo().porcFirstDefs;
+	if (porcFirst.empty()) return nullptr;
+	const int canTargetCat = cdef->GetTargetCategory();
+	CEnemyInfo* best = nullptr;
+	for (const auto& kv : circuit->GetEnemyInfos()) {
+		CEnemyInfo* e = kv.second;
+		const CCircuitDef* d = (e != nullptr) ? e->GetCircuitDef() : nullptr;
+		if ((d == nullptr) || (porcFirst.count(d->GetId()) == 0) || (e->GetId() == exclude) || e->IsHidden()
+			|| !e->IsInRadarOrLOS() || e->IsBeingBuilt() || (e->GetUnit() == nullptr)
+			|| e->GetData()->IsDead() || e->GetData()->IsDying() || ((d->GetCategory() & canTargetCat) == 0)
+			|| !MissileTargetAllowed(cdef, e)) continue;
+		const AIFloat3& ep = e->GetPos();
+		if (!cdef->HasSurfToWater() && (ep.y < -SQUARE_SIZE * 5)) continue;
+		const float sq = pos.SqDistance2D(ep);
+		if ((sq >= outSq) || (sq > SQUARE(ArtyReachTo(circuit, cdef, pos, ep, range)))) continue;
+		best = e;
+		outSq = sq;
+	}
+	return best;
+}
+
 /*
  * Owner 2026-11-04 15:23Z: recruitment for the overlap sequence. Every
  * Boreas/Negotiator/Ambassador of this AI (artillery_snipe units of at least
@@ -2006,6 +2036,17 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 				}
 			}
 		}
+		if ((join >= 0) && (st.stage == 0)) {
+			// owner 2026-12-04 (Stronghold): then Pulsar/Bulwark/Bastion, one tier, nearest first: one in
+			// range nearer than the call's threat keeps the launcher (was pulled past a Bastion to a Pulsar)
+			float pfSq = 0.f;
+			const CEnemyUnit* jt = enemyMgr->GetEnemyUnit(join);
+			if ((ArtyPorcFirstInRange(circuit, cdef, pos, range, join, pfSq) != nullptr)
+				&& ((jt == nullptr) || (pfSq < pos.SqDistance2D(jt->GetPos()))))
+			{
+				join = -1;
+			}
+		}
 		if (join >= 0) {
 			// owner 2026-11-30: a static in range (known, or a ghost owed volleys) keeps it too
 			bool sg = false;
@@ -2069,11 +2110,26 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			staticHere = nullptr;
 		}
 	}
-	if ((staticHere != nullptr) && (st.stage != 0)) {
-		circuit->LOG("SNIPE: %s %i leaves its snipe on %i (stage %i%s): %s %s %i in range %.0f, fires at it first",
+	// Owner 2026-12-04 (Stronghold ~26 min): a group on a Pulsar walked past a much nearer
+	// Bastion. Pulsar/Bulwark/Bastion are one tier, nearest first: one of them in reach and
+	// nearer than the snipe target takes the launcher off the snipe the same way; the live
+	// pick below then fires at the nearest of the tier.
+	CEnemyInfo* leaveFor = ((staticHere != nullptr) && (st.stage != 0)) ? staticHere : nullptr;
+	bool leavePorc = false;
+	if ((leaveFor == nullptr) && (st.stage != 0)) {
+		float pfSq = 0.f;
+		CEnemyInfo* pf = ArtyPorcFirstInRange(circuit, cdef, pos, range, st.threat, pfSq);
+		const CEnemyInfo* th = (pf != nullptr) ? circuit->GetEnemyInfo(st.threat) : nullptr;
+		if ((pf != nullptr) && ((th == nullptr) || (pfSq < pos.SqDistance2D(th->GetPos())))) {
+			leaveFor = pf;
+			leavePorc = true;
+		}
+	}
+	if (leaveFor != nullptr) {
+		circuit->LOG("SNIPE: %s %i leaves its snipe on %i (stage %i%s): %s %s %i in range %.0f, fires at it first%s",
 				cdef->GetDef()->GetName(), unit->GetId(), st.threat, st.stage, st.go ? ", going in" : "",
-				staticGhost ? "ghost" : (staticHere->IsInLOS() ? "LOS" : "radar"), staticHere->GetCircuitDef()->GetDef()->GetName(),
-				staticHere->GetId(), std::sqrt(pos.SqDistance2D(staticHere->GetPos())));
+				(!leavePorc && staticGhost) ? "ghost" : (leaveFor->IsInLOS() ? "LOS" : "radar"), leaveFor->GetCircuitDef()->GetDef()->GetName(),
+				leaveFor->GetId(), std::sqrt(pos.SqDistance2D(leaveFor->GetPos())), leavePorc ? " (porc_first, nearer)" : "");
 		if (st.fireHeld) {
 			st.fireHeld = false;
 			unit->TrySetFireState(cdef->GetFireState());
@@ -2274,12 +2330,18 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			// (Pulsar = Bulwark = Bastion before Persecutor = Rattlesnake = Eviscerator).
 			float sq = pos.SqDistance2D(e->GetPos());
 			const float trigger = reachOf(e->GetCircuitDef()) + info.triggerDistance;
-			if ((sq >= SQUARE(trigger)) && (direct || !nearTriggered(e->GetPos()))) {
+			// Owner 2026-12-04 (Stronghold ~26 min): a Bastion nearer than a Pulsar was no
+			// candidate outside its own reach (direct threats started only inside it) while the
+			// Pulsar started from start_radius. A direct threat in fallback_tiers (Bulwark,
+			// Bastion) now starts like a threat, so the nearest of the tier wins.
+			const bool tieredDirect = direct && (info.threatRank.count(eid) > 0);
+			const bool gateDirect = direct && !tieredDirect;
+			if ((sq >= SQUARE(trigger)) && (gateDirect || !nearTriggered(e->GetPos()))) {
 				// Owner 2026-11-23 (Smolders): 6 Ambassadors stood idle 1640-1730 from a
 				// Pulsar + Rattlesnake for 3 min, outside the 1500 trigger (reach + 0).
 				// A double heavy, or a threat an allied group is going in on, now
 				// starts from recruit_radius (2000); a single heavy still does not.
-				if (direct || (sq >= SQUARE(std::max(trigger, info.startRadius)))) continue;  // 2026-11-30: start_radius (was recruit_radius)
+				if (gateDirect || (sq >= SQUARE(std::max(trigger, info.startRadius)))) continue;  // 2026-11-30: start_radius (was recruit_radius)
 			}
 			// Only a threat that can start (a double heavy, or one an allied group is
 			// going in on) is a candidate, so a nearer single heavy cannot block it.
