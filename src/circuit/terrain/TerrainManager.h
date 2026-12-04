@@ -276,6 +276,16 @@ public:
         const std::vector<springai::AIFloat3>& preferences, float preferenceRadius);
     int RestoreEconomyPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor, CCircuitDef* converter, int budget);
     int ReserveInZone(CCircuitDef* def, const springai::AIFloat3& pos, int facing, int zone, int group);
+    // AIR eco pad v13 (owner 2026-12-04): partial-fit pad search, its stored blueprint, restore of sites
+    // whose ground came free, and the reclaim rule for transitory or allied structures on a site.
+    bool PlanAirEcoPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor, CCircuitDef* converter,
+        const springai::AIFloat3& origin, int facing, int minRows, int maxRows, int reactors, int converters,
+        int candidateLimit, float searchRadius, float neighbourClearance, float clearCost, int reactorLead, int converterLead);
+    int AirEcoPadSite(const std::string& name, int index, springai::AIFloat3& pos, int& slot, int& zone, CCircuitDef* def);
+    int RestoreAirEcoPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor, CCircuitDef* converter, int budget,
+        int reactorLead, int converterLead);
+    bool IsAirPadClearableKind(CCircuitDef* def, float clearCost) const;
+    bool IsAirPadSiteClearable(CCircuitDef* def, const springai::AIFloat3& pos, int facing, float clearCost);
     int NextRefilledSupportSlot(CCircuitUnit* builder, const CCircuitDef* def, int group, int budget);
 	// D-343 (SEA): as ReserveZone, but a rectangle touching a teammate's
 	// reservation is shrunk until it touches none instead of being refused.

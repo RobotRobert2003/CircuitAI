@@ -513,6 +513,30 @@ static int CTerrainManager_RestoreEconomyPad(CTerrainManager* mgr, const std::st
     return mgr->RestoreEconomyPad(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
         const_cast<CCircuitDef*>(converter), budget);
 }
+// AIR eco pad v13 (owner 2026-12-04): see CTerrainManager::PlanAirEcoPad
+static bool CTerrainManager_PlanAirEcoPad(CTerrainManager* mgr, const std::string& name, const CCircuitDef* nano,
+    const CCircuitDef* reactor, const CCircuitDef* converter, const AIFloat3& origin, int facing, int minRows, int maxRows,
+    int reactors, int converters, int candidates, float radius, float clearance, float clearCost, int reactorLead, int converterLead)
+{
+    return mgr->PlanAirEcoPad(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
+        const_cast<CCircuitDef*>(converter), origin, facing, minRows, maxRows, reactors, converters, candidates, radius,
+        clearance, clearCost, reactorLead, converterLead);
+}
+static int CTerrainManager_RestoreAirEcoPad(CTerrainManager* mgr, const std::string& name, const CCircuitDef* nano,
+    const CCircuitDef* reactor, const CCircuitDef* converter, int budget, int reactorLead, int converterLead)
+{
+    return mgr->RestoreAirEcoPad(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
+        const_cast<CCircuitDef*>(converter), budget, reactorLead, converterLead);
+}
+static int CTerrainManager_AirEcoPadSite(CTerrainManager* mgr, const std::string& name, int index, AIFloat3& pos, int& slot,
+    int& zone, const CCircuitDef* def)
+{
+    return mgr->AirEcoPadSite(name, index, pos, slot, zone, const_cast<CCircuitDef*>(def));
+}
+static bool CTerrainManager_IsAirPadClearableKind(CTerrainManager* mgr, const CCircuitDef* def, float clearCost)
+{
+    return mgr->IsAirPadClearableKind(const_cast<CCircuitDef*>(def), clearCost);
+}
 static int CTerrainManager_ReserveInZone(CTerrainManager* mgr, const CCircuitDef* def, const AIFloat3& pos, int facing, int zone, int group)
 {
     return mgr->ReserveInZone(const_cast<CCircuitDef*>(def), pos, facing, zone, group);
@@ -1679,6 +1703,10 @@ void CInitScript::RegisterMgr()
     r = engine->RegisterObjectMethod("CTerrainManager", "bool PlanEconomyPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, const AIFloat3& in, int, int, int, int, int, int, int, float, float, const array<AIFloat3>& in, float)", asFUNCTION(CTerrainManager_PlanEconomyPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "int RestoreEconomyPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, int)", asFUNCTION(CTerrainManager_RestoreEconomyPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveInZone(const CCircuitDef@, const AIFloat3& in, int, int, int)", asFUNCTION(CTerrainManager_ReserveInZone), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "bool PlanAirEcoPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, const AIFloat3& in, int, int, int, int, int, int, float, float, float, int, int)", asFUNCTION(CTerrainManager_PlanAirEcoPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int RestoreAirEcoPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, int, int, int)", asFUNCTION(CTerrainManager_RestoreAirEcoPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int AirEcoPadSite(const string& in, int, AIFloat3 &out, int &out, int &out, const CCircuitDef@)", asFUNCTION(CTerrainManager_AirEcoPadSite), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "bool IsAirPadClearableKind(const CCircuitDef@, float)", asFUNCTION(CTerrainManager_IsAirPadClearableKind), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetLayoutInt(const string& in, int)", asMETHOD(CTerrainManager, SetLayoutInt), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int PackNearGroup(int zone, const CCircuitDef@, int nanoGroup, int facing, const AIFloat3& in anchor, float maxReach, float minNanoDist, int group)", asFUNCTION(CTerrainManager_PackNearGroup), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int PickMost(int zone, const CCircuitDef@, int nanoGroup, int facing, float reach, float flush, const AIFloat3& in seed, AIFloat3& out)", asFUNCTION(CTerrainManager_PickMost), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
