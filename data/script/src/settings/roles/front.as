@@ -335,7 +335,7 @@ namespace Front {
             // tactical and long-range AA rungs (front_eco_pad.as FirstFusion)
             bool EcoPadFusionFirst = true;
             int EcoPadDriveFusionMinute = 12;      // a fusion on the pad while fewer than 2 fusions are built or started
-            int EcoPadDriveAfusMinute = 22;        // AFUS from here even with fewer than 2 fusions standing
+            int EcoPadAfusMinEnergyIncome = 1000;  // owner 12-04: an AFUS needs 2 fusions' worth standing and at least this E/s income
             int EcoPadDriveAfus = 4;
             int MexUpgradersAllied = 1;   // owner 12-04: at most this many dedicated T2 mex upgraders do allied mexes; the rest go to the eco pad
             float EcoPadDriveBankShare = 0.3f;     // ... when the bank holds this share of the reactor's metal cost

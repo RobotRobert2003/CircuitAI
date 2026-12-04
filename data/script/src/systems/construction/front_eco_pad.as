@@ -117,6 +117,14 @@ namespace FrontEcoPad {
         for (uint i = 0; i < Reactors.length(); ++i) n += FrontEcoLadder::Done(Reactors[i]);
         return n;
     }
+    // Finished reactors in fusion equivalents: a fusion 1, an AFUS 2 (Drive's AFUS gate)
+    int StandingFusionEquivalents()
+    {
+        int n = 0;
+        for (uint i = 0; i < Reactors.length(); ++i)
+            n += FrontEcoLadder::Done(Reactors[i]) * (Reactors[i].findFirst("afus") >= 0 ? 2 : 1);
+        return n;
+    }
     // FrontReclaim: both fusions come down once the first AFUS stands and the second is started
     bool ReclaimFusions()
     {
@@ -611,10 +619,27 @@ namespace FrontEcoPad {
     // Owner 2026-12-02 ("all FRONTs end up with 4 afus built"): headless 12-02 (two 70-minute games), FRONTs on
     // the native economy alone had no AFUS by minute 38 and some no fusion. A free T2 constructor asking for work
     // orders the pad's next reactor itself: a fusion while fewer than two fusions are built or started (from
-    // EcoPadDriveFusionMinute), then AFUS up to EcoPadDriveAfus (once two reactors stand, or from
-    // EcoPadDriveAfusMinute), one open order at a time, when the bank holds EcoPadDriveBankShare of its cost or
+    // EcoPadDriveFusionMinute), then AFUS up to EcoPadDriveAfus (AfusOpen), one open order at a time, when the bank holds EcoPadDriveBankShare of its cost or
     // metal income reaches EcoPadDriveMetalIncome. An open pad reactor order nobody is on is joined first.
     int driveLog = -100000;
+    // Owner 2026-12-04: "The AFUS should wait on a low-ish energy check from its first fusions to build the afus,
+    // since we don't want to build an afus if the fusions die. We want to rebuild the fusions." An AFUS is ordered
+    // only while two fusions' worth of reactors stand (a fusion 1, an AFUS 2) and energy income is at least
+    // Front::EcoPadAfusMinEnergyIncome. Fusions lost before then: reactorsStarted drops under 2 and the fusion
+    // branch rebuilds them first. (Replaces the minute-22 AFUS opening, which ignored the fusions.)
+    int afusGateLog = -100000;
+    bool AfusOpen()
+    {
+        const int standing = StandingFusionEquivalents();
+        const int income = int(aiEconomyMgr.energy.income);
+        const bool open = standing >= 2 && income >= Global::RoleSettings::Front::EcoPadAfusMinEnergyIncome;
+        if (!open && standing >= 1 && ai.frame - afusGateLog >= 60 * SECOND) {
+            afusGateLog = ai.frame;
+            GenericHelpers::LogUtil("[FRONT][Pad] AFUS waits on the fusions: standing " + standing + "/2 fusion equivalents, E +"
+                + income + " (needs +" + Global::RoleSettings::Front::EcoPadAfusMinEnergyIncome + ")", 1);
+        }
+        return open;
+    }
     // Live Bismuth 12-04 (AI 10): at 26-33 min with +80-119 metal and the energy bank stalling, the pad never
     // ordered its fusion: a stall was a veto here, though a reactor is what ends it. No energy gate.
     bool Afford(CCircuitDef@ d)
@@ -660,7 +685,7 @@ namespace FrontEcoPad {
             what = "fusion";
         }
         if (fusionOnly) return t;
-        const bool afusOpen = FinishedFusions() >= 2 || minute >= Global::RoleSettings::Front::EcoPadDriveAfusMinute;
+        const bool afusOpen = AfusOpen();
         if (t is null && afusOpen && FrontEcoLadder::AdvFusionsTotal() < Global::RoleSettings::Front::EcoPadDriveAfus && Afford(afus)) {
             @t = Reactor(u, afus, "pad drive: AFUS " + (FrontEcoLadder::AdvFusionsTotal() + 1) + "/" + Global::RoleSettings::Front::EcoPadDriveAfus);
             what = "AFUS";
