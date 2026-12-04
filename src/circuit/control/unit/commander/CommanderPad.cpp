@@ -121,7 +121,8 @@ AIFloat3 CCommanderController::ArtilleryHighGround(CCircuitDef* def,const AIFloa
     const float prefer=wantAir?cfg->group.highGroundAirPrefer:-1.f;
     const AIFloat3 forward=ForwardAt(site);
     const AIFloat3 at=HighGroundSite(ai,def,site,builder,forward,cfg->group.highGroundRadius,
-        cfg->group.highGroundGain,cfg->group.highGroundForward,wantAir?&airOnly:nullptr,cfg->group.highGroundAirForward,prefer);
+        cfg->group.highGroundGain,cfg->group.highGroundForward,wantAir?&airOnly:nullptr,cfg->group.highGroundAirForward,prefer,
+        cfg->group.highGroundFarRadius,cfg->group.highGroundFarGain);
     if(at.x!=site.x || at.z!=site.z) {
         ai->LOG("[CommanderGroup] high_ground def=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f team=%i",def->GetDef()->GetName(),
             site.x,site.z,ai->GetTerrainManager()->GetAreaData()->GetElevationAt(site.x,site.z),at.x,at.z,at.y,ai->GetTeamId());
@@ -138,7 +139,7 @@ AIFloat3 CCommanderController::ArtilleryHighGround(CCircuitDef* def,const AIFloa
         if(it->second.state==1) { *air=true; return site; }
         // Owner 2026-12-04: the air ask failed: the best ground high spot, as without air
         return HighGroundSite(ai,def,site,builder,forward,cfg->group.highGroundRadius,cfg->group.highGroundGain,
-            cfg->group.highGroundForward);
+            cfg->group.highGroundForward,nullptr,-1.f,-1.f,cfg->group.highGroundFarRadius,cfg->group.highGroundFarGain);
     }
     AirAsk ask; ask.key=key; ask.tier=IsArtilleryT1Def(def)?1:2; ask.site=airOnly;
     airAsksNew.push_back(ask);

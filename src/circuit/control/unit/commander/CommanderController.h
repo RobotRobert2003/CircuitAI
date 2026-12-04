@@ -448,7 +448,10 @@ struct CommanderGroupConfig {
     // Owner 2026-12-04 (Glitters AI 10 Rattlesnake on a slope below a plateau 280 elmos ahead): air-only high ground
     // may lie up to highGroundAirForward ahead of the site, and beats a reachable ground spot when it stands at least
     // highGroundAirPrefer higher. highGroundAirPrefer < 0: a reachable ground spot always wins (old behaviour).
-    float highGroundAirForward=300,highGroundAirPrefer=96;
+    float highGroundAirForward=300,highGroundAirPrefer=64;
+    // Owner 2026-12-04 (Stronghold AI 14 Gauntlet, ~455 plateau 430 elmos to the side): high ground out to
+    // highGroundFarRadius counts when it stands highGroundFarGain more above the site than highGroundGain asks.
+    float highGroundFarRadius=480,highGroundFarGain=64;
     // Owner 2026-11-30: a finished T2 special launcher (launcherDefs) of ours within
     // launcherHeavySearch of the anchor gets one T2 heavy porc (launcherHeavyDefs)
     // launcherHeavyAhead elmos ahead of it towards the enemy, by a T2 seat; a heavy of

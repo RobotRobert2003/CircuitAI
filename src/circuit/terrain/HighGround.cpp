@@ -51,7 +51,7 @@ bool StandingSpot(CTerrainManager* terrain, const terrain::SAreaData* area, CCir
 
 AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 	CCircuitUnit* builder, const AIFloat3& forward, float radius, float minGain, float maxForward, AIFloat3* airOnly,
-	float airForward, float airPrefer)
+	float airForward, float airPrefer, float farRadius, float farGain)
 {
 	if (airOnly != nullptr) *airOnly = AIFloat3(-1.f, 0.f, -1.f);
 	// Owner 2026-12-04: weigh air-only high ground against the ground pick (see HighGround.h)
@@ -70,7 +70,9 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 	const float forwardLength = std::sqrt(forward.x * forward.x + forward.z * forward.z);
 	struct Sample { AIFloat3 pos; float height; float distance; bool ahead; };
 	std::vector<Sample> samples;
-	for (float r = RING_STEP; r <= radius + 1.f; r += RING_STEP) {
+	const float outer = std::max(radius, farRadius);  // owner 2026-12-04: adjacent plateaus past `radius`
+	for (float r = RING_STEP; r <= outer + 1.f; r += RING_STEP) {
+		const float need = base + minGain + ((r > radius + 1.f) ? std::max(0.f, farGain) : 0.f);
 		const int count = std::max(6, int(std::ceil(TAU * r / RING_STEP)));
 		for (int i = 0; i < count; ++i) {
 			const float a = TAU * float(i) / float(count);
@@ -82,7 +84,7 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 				? ((p.x - site.x) * forward.x + (p.z - site.z) * forward.z) / forwardLength : 0.f;
 			if (along > airLimit) continue;
 			p.y = area->GetElevationAt(p.x, p.z);
-			if (p.y < base + minGain) continue;
+			if (p.y < need) continue;
 			samples.push_back({p, p.y, r, along > maxForward});  // ahead: an air-only sample
 		}
 	}

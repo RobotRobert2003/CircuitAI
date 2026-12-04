@@ -42,17 +42,20 @@ static AIFloat3 CBuilderManager_HighGroundAirSite(CBuilderManager* mgr, CCircuit
 // Owner 2026-12-04: the same two with air-only high ground up to airForward ahead, preferred over a ground spot
 // it stands airPrefer above (airPrefer < 0: the old behaviour); see terrain/HighGround.h
 static AIFloat3 CBuilderManager_HighGroundSiteAir(CBuilderManager* mgr, CCircuitDef* def, const AIFloat3& pos, CCircuitUnit* builder,
-	const AIFloat3& forward, float radius, float minGain, float maxForward, float airForward, float airPrefer)
+	const AIFloat3& forward, float radius, float minGain, float maxForward, float airForward, float airPrefer,
+	float farRadius, float farGain)
 {
-	return HighGroundSite(mgr->GetCircuit(), def, pos, builder, forward, radius, minGain, maxForward, nullptr, airForward, airPrefer);
+	return HighGroundSite(mgr->GetCircuit(), def, pos, builder, forward, radius, minGain, maxForward, nullptr, airForward, airPrefer,
+		farRadius, farGain);
 }
 
 static AIFloat3 CBuilderManager_HighGroundAirSitePrefer(CBuilderManager* mgr, CCircuitDef* def, const AIFloat3& pos, CCircuitUnit* builder,
-	const AIFloat3& forward, float radius, float minGain, float maxForward, float airForward, float airPrefer)
+	const AIFloat3& forward, float radius, float minGain, float maxForward, float airForward, float airPrefer,
+	float farRadius, float farGain)
 {
 	AIFloat3 air(-1.f, 0.f, -1.f);
 	const AIFloat3 ground = HighGroundSite(mgr->GetCircuit(), def, pos, builder, forward, radius, minGain, maxForward, &air,
-		airForward, airPrefer);
+		airForward, airPrefer, farRadius, farGain);
 	if (ground.x != pos.x || ground.z != pos.z) return AIFloat3(-1.f, 0.f, -1.f);
 	return air;
 }
@@ -183,8 +186,8 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindQueuedTask(CCircuitUnit@, int type)", asFUNCTION(CBuilderManager_FindQueuedTask), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float)", asFUNCTION(CBuilderManager_HighGroundSite), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-11-30
 	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundAirSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float)", asFUNCTION(CBuilderManager_HighGroundAirSite), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-01
-	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float, float, float)", asFUNCTION(CBuilderManager_HighGroundSiteAir), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-04
-	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundAirSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float, float, float)", asFUNCTION(CBuilderManager_HighGroundAirSitePrefer), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-04
+	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float, float, float, float, float)", asFUNCTION(CBuilderManager_HighGroundSiteAir), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-04
+	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundAirSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float, float, float, float, float)", asFUNCTION(CBuilderManager_HighGroundAirSitePrefer), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-04
 
 }
 

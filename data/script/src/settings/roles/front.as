@@ -763,7 +763,11 @@ namespace Front {
             // building on, high ground only air reaches may lie up to ArtilleryHighGroundAirForward ahead, and wins
             // over a reachable ground spot it stands ArtilleryHighGroundAirPrefer above (< 0: ground always wins)
             float ArtilleryHighGroundAirForward = 300.0f;
-            float ArtilleryHighGroundAirPrefer = 96.0f;
+            float ArtilleryHighGroundAirPrefer = 64.0f;
+            // owner 2026-12-04 (Stronghold AI 14 Gauntlet, ~455 plateau 430 elmos to the side): high ground out to
+            // ArtilleryHighGroundFarRadius counts when it stands ArtilleryHighGroundFarGain more above the site
+            float ArtilleryHighGroundFarRadius = 480.0f;
+            float ArtilleryHighGroundFarGain = 64.0f;
             // owner 2026-11-30: the agitator four-step's T1.5 light gun (step 3) is skipped while this many heavy laser towers
             // (PorcClusterHeavyTurrets) of ours stand within PadHltRadius (the commander group's pad cap is 2 / 500 as well)
             int PadHltMax = 2;

@@ -57,7 +57,8 @@ namespace AirBuildRequest {
         const AIFloat3 fwd(enemy.x - site.x, 0.0f, enemy.z - site.z);
         return aiBuilderMgr.HighGroundAirSite(d, site, b, fwd, Global::RoleSettings::Front::ArtilleryHighGroundRadius,
             Global::RoleSettings::Front::ArtilleryHighGroundGain, Global::RoleSettings::Front::ArtilleryHighGroundForward,
-            Global::RoleSettings::Front::ArtilleryHighGroundAirForward, Global::RoleSettings::Front::ArtilleryHighGroundAirPrefer);
+            Global::RoleSettings::Front::ArtilleryHighGroundAirForward, Global::RoleSettings::Front::ArtilleryHighGroundAirPrefer,
+            Global::RoleSettings::Front::ArtilleryHighGroundFarRadius, Global::RoleSettings::Front::ArtilleryHighGroundFarGain);
     }
     // AirSite towards the enemy start nearest `site`
     AIFloat3 AirSiteAhead(CCircuitDef@ d, const AIFloat3 &in site, CCircuitUnit@ b) {

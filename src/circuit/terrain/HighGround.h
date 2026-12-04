@@ -33,10 +33,14 @@ class CCircuitUnit;
  * ground spot reaches there still is not a ground candidate), and when the best air-only spot stands at least
  * airPrefer above the best ground candidate, `site` is returned so the caller asks AIR for the higher ground.
  * airPrefer < 0: the old behaviour (a reachable ground spot always wins, air only within maxForward).
+ *
+ * Owner 2026-12-04 (Stronghold, AI 14: Gauntlet moved +31 within 300 while a ~455 plateau stood 430 elmos to
+ * the side): with farRadius > radius, rings out to farRadius also count, needing minGain + farGain there.
  */
 springai::AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const springai::AIFloat3& site,
 	CCircuitUnit* builder, const springai::AIFloat3& forward, float radius, float minGain, float maxForward,
-	springai::AIFloat3* airOnly = nullptr, float airForward = -1.f, float airPrefer = -1.f);
+	springai::AIFloat3* airOnly = nullptr, float airForward = -1.f, float airPrefer = -1.f,
+	float farRadius = -1.f, float farGain = 0.f);
 
 } // namespace circuit
 
