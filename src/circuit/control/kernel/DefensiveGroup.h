@@ -1,0 +1,87 @@
+#pragma once
+// Defensive formations: callback-thread, ally-owned evidence. No engine handles
+// survive a callback. Tests: defensive_group_test.cpp. Damage coalesces by
+// attacker (at most one damage sample/second); old evidence expires on read.
+#include "terrain/RangedGeometry.h"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace circuit::defensive {
+using ranged::Point;
+inline float Progress(Point p, Point home, Point enemy) {
+    const float x=enemy.x-home.x, z=enemy.z-home.z, d=x*x+z*z;
+    return d>1.f ? ((p.x-home.x)*x+(p.z-home.z)*z)/d : 1.f;
+}
+struct Hit {
+    int attacker=-1, victim=-1, frame=-1, first=-1, kills=0, lastKill=-1;
+    Point pos{}, firstPos{}, victimPos{};
+    float tech=1.f;
+};
+struct History {
+    std::map<int,Hit> hits;
+    std::map<int,int> dead;
+    int nextPrune=0;
+    void Add(int attacker,int victim,int frame,Point pos,Point at,float tech,bool killed) {
+        dead.erase(attacker); // an engine id can be reused
+        auto& h=hits[attacker];
+        if(h.first<0) { h.first=frame; h.firstPos=pos; }
+        h.attacker=attacker; h.victim=victim; h.frame=frame;
+        h.pos=pos; h.tech=tech;
+        // Later damage must not relocate an earlier kill across the boundary.
+        if(killed || h.kills==0) h.victimPos=at;
+        if(killed) { ++h.kills; h.lastKill=frame; }
+    }
+    void Prune(int frame,int memory) {
+        if(frame<nextPrune) return;
+        nextPrune=frame+30;
+        for(auto i=hits.begin();i!=hits.end();) {
+            if(frame-i->second.frame>memory) i=hits.erase(i); else ++i;
+        }
+        for(auto i=dead.begin();i!=dead.end();) {
+            if(frame-i->second>memory*10) i=dead.erase(i); else ++i;
+        }
+    }
+};
+struct Growth {
+    int first=-1, sample=-1, initial=0, peak=0;
+    bool active=false;
+    bool Observe(int count,int frame,int sustain,bool advancing) {
+        if(first<0 || frame-sample>sustain*2 || count<initial/2) {
+            first=frame; initial=count; peak=count; active=false;
+        }
+        sample=frame; peak=std::max(peak,count);
+        active=active || (advancing && count>initial && frame-first>=sustain);
+        return active;
+    }
+};
+// An admitted force can cross coarse cell boundaries while pausing to repair.
+// Stable enemy IDs retain continuity; an unseen/dead force cannot seed a new
+// admission after expiry. Owned by one controller, never engine pointers.
+struct ForceMemory {
+    std::map<int,int> members;
+    bool Contains(int id,int frame,int memory) const {
+        const auto i=members.find(id);
+        return i!=members.end() && frame-i->second<=memory;
+    }
+    void Prune(int frame,int memory) {
+        for(auto i=members.begin();i!=members.end();) {
+            if(frame-i->second>memory) i=members.erase(i); else ++i;
+        }
+    }
+};
+enum class Phase { GATHER, APPROACH, SWEEP, PEEL, REPAIR, GUARD };
+inline bool CutPass(int entered,int alive,float minimumHealth,float lossLimit,float hurt) {
+    // Retreat at the limit, before the next casualty can exceed the budget.
+    return entered>0 && (alive<=std::ceil(float(entered)*(1.f-lossLimit)) || minimumHealth<hurt);
+}
+inline int Support(int tanks,int numerator,int denominator=100) {
+    return std::max(0,tanks)*std::max(0,numerator)/std::max(1,denominator);
+}
+inline Point Arc(Point target,Point back,float radius,float angle) {
+    const float c=std::cos(angle),s=std::sin(angle);
+    return {target.x+radius*(back.x*c-back.z*s), target.z+radius*(back.x*s+back.z*c)};
+}
+} // namespace circuit::defensive

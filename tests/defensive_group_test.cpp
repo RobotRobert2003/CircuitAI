@@ -1,0 +1,52 @@
+#include "control/kernel/DefensiveGroup.h"
+#include <cassert>
+#include <iostream>
+using namespace circuit::defensive;
+int main() {
+    assert(std::fabs(Progress({400,1200},{0,1000},{1000,1000})-.4f)<1e-6f);
+    assert(std::fabs(Progress({600,900},{1000,1000},{0,1000})-.4f)<1e-6f);
+    assert(Progress({0,0},{0,0},{0,0})==1.f);
+    // A sustained force of unchanged size is not a growing push. Growth must
+    // persist and advance, and loss of the force invalidates its old strength.
+    Growth g;
+    assert(!g.Observe(8,0,900,true));
+    assert(!g.Observe(8,900,900,true));
+    assert(!g.Observe(9,901,900,false));
+    assert(g.Observe(10,930,900,true));
+    assert(!g.Observe(2,960,900,true));
+    assert(!g.Observe(12,5000,900,true));
+    ForceMemory force;
+    force.members[42]=100;
+    assert(force.Contains(42,200,2700)); // same force after a coarse rebin
+    assert(!force.Contains(43,200,2700)); // unrelated force cannot inherit
+    assert(!force.Contains(42,2801,2700));
+    force.Prune(2801,2700);
+    assert(force.members.empty());
+    History h;
+    h.Add(4,10,0,{400,0},{350,0},1,false);
+    h.Add(4,10,30,{300,0},{350,0},1,true);
+    assert(h.hits.size()==1 && h.hits.begin()->second.first==0);
+    assert(h.hits.begin()->second.kills==1);
+    h.dead[4]=31;
+    h.Prune(4000,2700);
+    assert(h.hits.empty() && h.dead.count(4));
+    h.Add(4,11,4010,{200,0},{250,0},1,true);
+    assert(!h.dead.count(4)); // engine id reuse
+    for(int victim=100;victim<10000;++victim) h.Add(4,victim,4020,{190,0},{250,0},1,false);
+    assert(h.hits.size()==1 && h.hits.begin()->second.first==4010);
+    assert(h.hits.begin()->second.lastKill==4010); // damage cannot refresh an old kill
+    assert(!CutPass(10,9,.99f,.2f,.65f));
+    assert(CutPass(10,8,.99f,.2f,.65f));
+    assert(CutPass(10,10,.64f,.2f,.65f));
+    assert(!CutPass(0,0,1.f,.2f,.65f));
+    assert(Support(4,20)==0 && Support(5,20)==1 && Support(10,20)==2);
+    assert(Support(1,50)==0 && Support(2,50)==1);
+    // The swipe stays on a constant range circle on both map orientations;
+    // neither entry nor exit is a chord through the enemy's center.
+    for(int i=-65;i<=65;++i) {
+        const auto p=Arc({100,200},{1,0},500,float(i)/100.f);
+        assert(std::fabs(std::hypot(p.x-100,p.z-200)-500)<.001f);
+        assert(p.x>100);
+    }
+    std::cout << "defensive group tests passed\n";
+}

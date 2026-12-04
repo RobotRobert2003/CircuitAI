@@ -273,6 +273,7 @@ namespace Main {
         RocketArtyEscort::Update(); // owner 2026-12-05: a gathered rocket artillery escort moves out to its launchers
         TechRushSquad::Update();    // owner 2026-11-24: the t3rush opening's squad moves out once full
         BattleSquads::Update();     // owner 2026-11-24: lane goals of the launched battle squads
+        DefensiveGroups::Tick();
         SquadUtility::Update();     // owner 2026-11-29: T3 squad radar / jammer / flak orders and ally gifts
         PorcFrontLine::Tick();  // owner 2026-11-18: our porc front line for site clearing (systems/world/porc_front_line.as)
         Team::AllyPaths::Tick(); // owner 2026-11-27: publish our T2 lab / gantry exit paths to the allies (systems/team/ally_paths.as)

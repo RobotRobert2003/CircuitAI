@@ -1340,6 +1340,9 @@ int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int we
 	damageAttackerId = attackerId;
 	damageWeaponId = weaponId; damageDir = dir;
 	CEnemyInfo* attacker = GetEnemyInfo(attackerId);
+    if (militaryManager && militaryManager->GetBattleSquads()) {
+        militaryManager->GetBattleSquads()->PressureHit(unit, attacker, false);
+    }
 	if (battle != nullptr) {
 		battle->OnOwnDamaged(unit->GetPos(lastFrame));  // D-126: combat heat
 	}
@@ -1361,6 +1364,9 @@ int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int we
 
 int CCircuitAI::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
+    if (militaryManager && militaryManager->GetBattleSquads()) {
+        militaryManager->GetBattleSquads()->PressureHit(unit, attacker, true);
+    }
 	// Mobile losses must not mutate the shared layout revision.
 	if (!unit->GetCircuitDef()->IsMobile()) terrainManager->ForgetBuildStructure(unit->GetId());
 	unit->MarkDestroying();
@@ -1501,6 +1507,9 @@ int CCircuitAI::EnemyDamaged(CEnemyInfo* enemy)
 
 int CCircuitAI::EnemyDestroyed(CEnemyInfo* enemy)
 {
+    if (militaryManager && militaryManager->GetBattleSquads()) {
+        militaryManager->GetBattleSquads()->PressureDead(enemy->GetId());
+    }
 	if (battle != nullptr) {
 		battle->OnEnemyLost(enemy->GetPos(), enemy->GetCost());  // D-126
 	}

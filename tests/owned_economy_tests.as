@@ -1,5 +1,10 @@
 // Production helper with engine-boundary stubs; no duplicated selection logic.
 typedef int Id;
+namespace AiRole { const int TECH=1; }
+namespace Global {
+    namespace AISettings { int Role=0; }
+    namespace RoleSettings { namespace Tech { bool MexUpgradeSkipAllySpots=true; } }
+}
 class AIFloat3 {
     float x, y, z;
     AIFloat3() { x=0; y=0; z=0; }
@@ -29,7 +34,7 @@ class CCircuitUnit {
     float GetBuildProgress() const { return progress; }
 }
 class FakeAI {
-    int frame=0, enumerations=0;
+    int frame=0, enumerations=0, teamId=0;
     uint revision=0;
     array<CCircuitUnit@> units;
     uint GetOwnedUnitRevision() const { return revision; }
@@ -46,6 +51,12 @@ class FakeAI {
     }
 }
 FakeAI ai;
+class FakeEconomy {
+    int MexSpotOwner(const AIFloat3& in p) { return -1; }
+    int MexCaptureOwner(const AIFloat3& in p) { return -1; }
+    int MexSpotRule(const AIFloat3& in p) { return 0; }
+}
+FakeEconomy aiEconomyMgr;
 class FakeTerrain {
     float blockedX=-999.f;
     bool CanReachAtSafe(CCircuitUnit@ worker,const AIFloat3& in pos,float range) {return pos.x!=blockedX;}

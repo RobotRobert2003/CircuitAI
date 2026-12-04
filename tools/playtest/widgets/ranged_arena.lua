@@ -309,6 +309,32 @@ function widget:UnitFinished(id,def,team)
     end
 end
 function widget:GameFrame(f)
+    -- Correctness-only guard observation. Ask the engine's weapon geometry,
+    -- independently of the AI's hazard predicate. Never enabled in cost runs.
+    if cfg.heavy_guard_observation and f%30==0 and f>=300*30 and f<=380*30 then
+        local units,covered=0,0
+        for id,u in pairs(tracked) do
+            local d=UnitDefs[u.def]
+            if u.team==0 and d.name=="armstump" then
+                local x,y,z=Spring.GetUnitPosition(id)
+                if x then
+                    units=units+1
+                    local inside=false
+                    for enemy,e in pairs(tracked) do
+                        if e.team~=0 and UnitDefs[e.def].name=="armanni" and Spring.GetUnitPosition(enemy) then
+                            for weapon in ipairs(UnitDefs[e.def].weapons or {}) do
+                                local inRange=Spring.GetUnitWeaponTestRange(enemy,weapon,x,y,z)
+                                if inRange==nil then log("ERROR heavy_guard_range_unavailable") end
+                                inside=inside or inRange
+                            end
+                        end
+                    end
+                    if inside then covered=covered+1 end
+                end
+            end
+        end
+        log("heavy_guard units="..units.." in_range="..covered)
+    end
     if cfg.placement_fixture=="gantry-corridor" and not cfg.gantryTransitSeen and f%30==0 then
         for id,u in pairs(tracked) do
             if u.team==0 and UnitDefs[u.def].name=="armthor" then
@@ -593,8 +619,12 @@ function widget:GameFrame(f)
             g.queued=true
             for i=1,(anchorGroup(g) and g.count or 0) do
                 local columns=g.columns or 4;local spacing=g.spacing or 120
-                local x=g.position[1]+((i-1)%columns)*spacing
-                local z=g.position[2]+math.floor((i-1)/columns)*spacing
+                local dx,dz=((i-1)%columns)*spacing,math.floor((i-1)/columns)*spacing
+                -- Optional rigid fixture rotation preserves relative geometry
+                -- when its attack axis is moved inside a non-square map.
+                if g.rotate_grid_clockwise then dx,dz=dz,-dx end
+                local x=g.position[1]+dx
+                local z=g.position[2]+dz
                 local px,y,pz=site(g,x,z)
                 if px then queue[#queue+1]={g=g,x=px,y=y,z=pz} end
             end

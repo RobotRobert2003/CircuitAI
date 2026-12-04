@@ -8,6 +8,8 @@
 #include "script/FactoryScript.h"
 #include "script/ScriptManager.h"
 #include "module/FactoryManager.h"
+#include "unit/CircuitUnit.h"
+#include "unit/CircuitDef.h"
 #include "util/ExtAS.h"
 
 #include "angelscript/include/angelscript.h"
@@ -16,6 +18,21 @@
 namespace circuit {
 
 using namespace springai;
+
+IUnitTask* CFactoryScript::MakeConstructorTask(CFactoryManager* manager, CCircuitUnit* factory, bool pendingOnly)
+{
+    if (factory == nullptr || factory->GetCircuitDef()->IsAssist()) return nullptr;
+    // Selection only: retain the native pending-order traversal and eligibility.
+    // O(P) queued recruits on a factory task request, no per-frame scan/cache.
+    // Combat takeovers must never hide a queued mobile builder from its lab.
+    for (CRecruitTask* task : manager->factoryTasks) {
+        const CCircuitDef* def = task->GetBuildDef();
+        if (def != nullptr && def->IsMobile() && def->GetBuildSpeed() > 0.f && task->CanAssignTo(factory)) return task;
+    }
+    if (pendingOnly) return nullptr;
+    const bool active = (manager->noT1FacCount <= 0) || !manager->IsT1Factory(factory->GetCircuitDef());
+    return manager->UpdateBuildPower(factory, active);
+}
 
 // Per-task admission lever; ordinary Enqueue retains economy-driven priority.
 static IUnitTask* CFactoryManager_EnqueuePriority(CFactoryManager* manager,
@@ -64,6 +81,7 @@ CFactoryScript::CFactoryScript(CScriptManager* scr, CFactoryManager* mgr)
 	r = engine->RegisterObjectMethod("CFactoryManager", "IUnitTask@+ DefaultMakeTask(CCircuitUnit@)", asMETHOD(CFactoryManager, DefaultMakeTask), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CFactoryManager", "IUnitTask@+ MakeFactoryTask(CCircuitUnit@, bool keepActive, bool keepQueued = false)", asMETHOD(CFactoryManager, MakeFactoryTask), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CFactoryManager", "IUnitTask@+ GetPendingFactoryTask(CCircuitUnit@) const", asMETHOD(CFactoryManager, GetPendingFactoryTask), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CFactoryManager", "IUnitTask@+ MakeConstructorTask(CCircuitUnit@, bool pendingOnly = false)", asFUNCTION(CFactoryScript::MakeConstructorTask), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CFactoryManager", "void AbortTask(IUnitTask@)", asMETHODPR(CFactoryManager, AbortTask, (IUnitTask*), void), asCALL_THISCALL); ASSERT(r >= 0);  // D-076: a retiring factory drops its task
     r = engine->RegisterObjectMethod("CFactoryManager", "IUnitTask@+ Enqueue(const SRecruitTask& in, bool)", asFUNCTION(CFactoryManager_EnqueuePriority), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CFactoryManager", "IUnitTask@+ Enqueue(const SRecruitTask& in)", asMETHODPR(CFactoryManager, Enqueue, (const TaskS::SRecruitTask&), CRecruitTask*), asCALL_THISCALL); ASSERT(r >= 0);

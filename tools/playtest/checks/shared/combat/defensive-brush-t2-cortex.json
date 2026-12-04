@@ -1,0 +1,92 @@
+{
+  "stop_minute": 12,
+  "expect": [
+    {
+      "key": "loaded",
+      "pattern": "\\[RangedArena\\].*loaded",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "admitted",
+      "pattern": "\\[DefensiveGroups\\] opened brush-",
+      "scope": "any",
+      "by_minute": 3
+    },
+    {
+      "key": "correap",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=correap",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "corsala",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=corsala",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "corvrad",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=corvrad",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "coreter",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=coreter",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "corsent",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=corsent",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "corgol",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=corgol",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "constructor corcv",
+      "pattern": "\\[RangedArena\\].*finished id=\\d+ team=0 unit=corcv",
+      "scope": "any",
+      "by_minute": 8
+    },
+    {
+      "key": "constructor coracv",
+      "pattern": "\\[RangedArena\\].*finished id=\\d+ team=0 unit=coracv",
+      "scope": "any",
+      "by_minute": 8
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Fix compilation errors",
+      "scope": "any"
+    },
+    {
+      "key": "crash",
+      "pattern": "Access violation|has crashed|Fatal:",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[RangedArena\\].*ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "invariant",
+      "pattern": "\\[INVARIANT\\]",
+      "scope": "any"
+    },
+    {
+      "key": "T1 recruitment",
+      "pattern": "\\[DefensiveGroups\\].*factory=\\d+ builds corraid",
+      "scope": "any"
+    }
+  ]
+}

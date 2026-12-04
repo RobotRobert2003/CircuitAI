@@ -101,7 +101,11 @@ namespace Military {
 
 	IUnitTask@ AiMakeTask(CCircuitUnit@ u)
 	{
+        IUnitTask@ reservedDefense=DefensiveGroups::RecruitTask(u);
+        if (reservedDefense !is null) return reservedDefense;
         if(u !is null && CommanderGroup::Owns(u.id)) return CommanderGroup::Work(u);
+        IUnitTask@ defensive = DefensiveGroups::MilitaryTask(u);
+        if (defensive !is null) return defensive;
         IUnitTask@ mabm = MobileAntiNuke::MilitaryMakeTask(u);   // owner, 2026-11-24: FRONT mobile antinukes cover our artillery behind our porc
         if (mabm !is null) return mabm;
         IUnitTask@ emergency = AirEmergencyDefense::MilitaryMakeTask(u);   // owner, 2026-11-12: FRONT air-emergency squads
@@ -200,6 +204,7 @@ namespace Military {
 
 	void AiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
+        if (DefensiveGroups::RecruitTask(unit) !is null) return;
         if(CommanderGroup::OnAdded(unit)) return;
 		Team::Ferry::OnUnitAdded(unit);   // claim a transport, ours or a gift
 		T3Unstick::UnitAdded(unit);       // watch T3 units for getting penned in (owner 2026-10-20)
@@ -211,6 +216,8 @@ namespace Military {
 		TechRushSquad::UnitAdded(unit);   // owner 2026-11-24: the t3rush opening's battle squad
 		SquadUtility::UnitAdded(unit);    // owner 2026-11-29: T3 squad radar / jammer / flak (and the ones we build for an ally)
 		AirEmergencyDefense::UnitAdded(unit);   // owner 2026-11-24: TECH heavy T3s an air emergency can send
+        DefensiveGroups::UnitAdded(unit);
+        if (DefensiveGroups::Owns(unit.id)) return; // later production owners cannot consume this recruit
 		HeavyAirEscort::UnitAdded(unit);        // owner 2026-11-30: T3 heavies that can call AIR fighters
 		MobileAntiNuke::UnitAdded(unit);        // owner 2026-11-24: the FRONT mobile antinuke we ordered (ours or an ally's)
 
@@ -238,6 +245,7 @@ namespace Military {
         ScoutRaid::UnitRemoved(unit);
         StealthScout::UnitRemoved(unit);
         AirEmergencyDefense::UnitRemoved(unit);
+        DefensiveGroups::UnitRemoved(unit);
         HeavyAirEscort::UnitRemoved(unit);
 
 		// Delegate to role-specific handler if registered
@@ -249,6 +257,7 @@ namespace Military {
 
 	void AiLoad(IStream& istream)
 	{
+        DefensiveGroups::Load();
         TechBaseResponse::Reset();
         AmphibiousOps::Reset(); // ephemeral routes are rebuilt through Military::AiMakeTask
         AmphibiousOps::lastTick = -100000; // a loaded frame may precede the last live update

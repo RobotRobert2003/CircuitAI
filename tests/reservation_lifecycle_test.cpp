@@ -15,7 +15,7 @@ struct Definition {
     const char* GetName() const { return "radar"; }
 };
 struct SReservation {
-    int id=1, zone=0, facing=0, unitId=0;
+    int id=1, zone=0, facing=0, unitId=0, group=0, serveFails=0;
     bool consumed=false, claimed=true;
     Definition* def=nullptr;
     Point pos;

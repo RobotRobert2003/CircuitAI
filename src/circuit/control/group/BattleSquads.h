@@ -34,6 +34,7 @@
 #include "control/kernel/BattleGroup.h"
 #include "control/kernel/SquadFormation.h"
 #include "control/kernel/TradeMomentum.h"
+#include "control/kernel/DefensiveGroup.h"
 #include "AIFloat3.h"
 
 #include <map>
@@ -50,10 +51,12 @@ class CCircuitUnit;
 class CMilitaryManager;
 class CRouteTask;
 class IUnitTask;
+class CEnemyInfo;
 
 struct BattleSquadTemplate {
     std::string name;
     std::vector<int> screen, utility, artillery;  // sorted def ids; unlisted types fall back by role
+    std::vector<int> heavyPorc, ignoredCover;
     // Layout (elmos)
     float utilityAhead = 120.f, screenAhead = 140.f, spacing = 80.f, rowWidth = 480.f, rowDepth = 72.f;
     float rangeFraction = 0.95f, screenRangeFraction = 0.9f, minScreenDistance = 96.f;
@@ -122,6 +125,9 @@ struct BattleSquadTemplate {
     // again: back into range of its target, or another leg while it is still outmatched. -1: off (the
     // anchor keeps stepping withdraw_step back for the whole hold).
     float withdrawMin = -1.f, withdrawMax = -1.f;
+    // Opt-in defensive movement; all tuning remains in behaviour.json.
+    float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
+    float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
 };
 
 class CBattleSquads {
@@ -172,6 +178,18 @@ public:
     void TaskRemoved(IUnitTask* task);
     void UnitDestroyed(CCircuitUnit* unit, int frame);
     void EnemyKilled(int attackerId, float metal, int frame);
+    void PressureHit(CCircuitUnit* victim, CEnemyInfo* attacker, bool killed);
+    void PressureDead(int enemyId);
+    std::string Pressure(const springai::AIFloat3& home, const springai::AIFloat3& enemy,
+        float boundary, float radius, int sustain, int minimum);
+    int CommanderState(int target, const springai::AIFloat3& home, const springai::AIFloat3& enemy,
+        float boundary, float radius);
+    bool Defense(int squad, int mode, int target, const springai::AIFloat3& site);
+    int DefenseState(int squad) const;
+    int ArtilleryNear(const springai::AIFloat3& site) const;
+    springai::AIFloat3 Position(int squad) const;
+    int RepairTarget(int squad) const;
+    bool HeavyPorc(const springai::AIFloat3& point, float margin);
 
     static constexpr int UPDATE_FRAMES = 15;
 
@@ -184,6 +202,9 @@ private:
         int fireFrame = -100000;
         int sentFrame = -100000;  // owner 2026-11-29: when its slot was last sent (displaced-member resend)
         int joined = 0;  // frame it joined (the loss log's field life)
+        int countedPass = -1; // fired census epoch, no per-member set search
+        int enteredPass = -1; // starting cohort; reinforcements cannot dilute losses
+        std::vector<std::pair<int,int>> reloads; // ground weapon index -> last own reload frame
     };
     struct Squad {
         int id = -1, tmpl = -1;
@@ -215,6 +236,15 @@ private:
         // Owner 2026-12-03: the front's (screen + utility) HP at the last decision, HP of front members
         // lost since, the smoothed loss rate (share of front HP per second) and the collapse end frame.
         float frontHp = -1.f, frontDeaths = 0.f, lossRate = 0.f; int frontFrame = -1, collapseUntil = -1;
+        int defense=0, focus=-1, guarding=-1, phaseFrame=-1, passSize=0, passLost=0;
+        int defenseState=0; // 1 heavy porc blocks, 2 repairing, 3 guarding
+        defensive::Phase phase=defensive::Phase::GATHER;
+        ranged::Point arcBack{1.f,0.f};
+        float arcAngle=0.f;
+        springai::AIFloat3 peelTarget;
+        float peelRadius=0.f;
+        int firedCount = 0;
+        int passFrame = -1;
     };
 
     int TemplateIndex(const std::string& name) const;
@@ -229,6 +259,9 @@ private:
     void MoveMembers(Squad& from, Squad& into, int frame);
     bool Claim(Squad& s, CCircuitUnit* unit);
     void Drop(int squadId, const char* why);
+    void DecideDefense(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
+    void PlaceDefense(Squad& s, const BattleSquadTemplate& t, int frame,
+        const springai::AIFloat3* target, bool focus);
 
     CCircuitAI* ai;
     CMilitaryManager* military;
@@ -236,9 +269,12 @@ private:
     std::map<int, Squad> squads;              // id order: deterministic
     std::unordered_map<int, int> squadOf;     // member id -> squad id
     std::vector<int> nearby;                  // reused contact buffer
+    std::vector<int> pressureIndex;           // id -> current snapshot slot, rebuilt on each pressure query
     std::vector<int> counted;                 // reused: contact ids already summed by PathEnemy
     std::vector<std::pair<int, std::string>> releases;  // applied after the update loop
     int nextId = 1;
+    std::map<std::pair<int,int>, defensive::Growth> growing;
+    defensive::ForceMemory brushForce;
 };
 
 } // namespace circuit

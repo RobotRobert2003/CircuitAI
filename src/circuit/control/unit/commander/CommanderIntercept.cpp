@@ -323,7 +323,9 @@ bool CCommanderController::PriorityDGun(CCircuitUnit* unit,State& s,int frame) {
         ai->LOG("[INVARIANT] INV-214 commander priority shot has competing owner unit=%i",unit->GetId());
         task->Resume(unit); return true;
     }
-    if(!Fire(unit,s,best,frame,true)) return false;
+    // Heavy T1/T2 priority targets use the ordinary blast-safety check. Only
+    // an actual T3 target satisfies the immediate-T3 invariant in Fire().
+    if(!Fire(unit,s,best,frame,target->t3)) return false;
     s.priorityShot=frame;
     ai->LOG("[CommanderPriority] unit=%i target=%i action=fire distance=%.0f in_reach=%.1fs energy=%.0f frame=%i",
         unit->GetId(),target->id,nearest,float(frame-s.priorityInReach)/FRAMES_PER_SEC,bank,frame);
