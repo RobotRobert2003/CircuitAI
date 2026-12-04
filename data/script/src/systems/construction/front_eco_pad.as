@@ -123,14 +123,6 @@ namespace FrontEcoPad {
         return Active() && FrontEcoLadder::AdvFusions() >= 1 && FrontEcoLadder::AdvFusionsTotal() >= 2;
     }
     int reclaimLog = -100000;
-    // early_mex_upgraders.as PickAllied: a FRONT's dedicated T2 mex upgraders help allies only once its pad's two
-    // fusions are built or started (live Bismuth 12-04: AI 10's two T2 constructors did allied mexes 18:50-26 while
-    // the pad had no fusion). Front::EcoPadAlliedMexesAfterFusions.
-    bool NeedsFusions()
-    {
-        return Global::RoleSettings::Front::EcoPadAlliedMexesAfterFusions && Active()
-            && FrontEcoLadder::FusionsTotal() + FrontEcoLadder::AdvFusionsTotal() < 2;
-    }
     // FrontReclaim: a fusion standing on a pad's AFUS bay (those come down first)
     bool IsPadFusion(int unitId)
     {

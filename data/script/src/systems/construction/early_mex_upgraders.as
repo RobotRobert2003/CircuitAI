@@ -218,6 +218,16 @@ namespace EarlyMexUpgraders {
         return false;
     }
 
+    // Owner 2026-12-04 (live Bismuth, AI 10 FRONT: both upgraders did allied mexes 18:50-26 while the eco pad had no
+    // fusion): "At most, one t2 con should upgrade allied mexes. The second should go start on the pad." A FRONT's
+    // first Front::MexUpgradersAllied dedicated constructors (claim order) may take allied mexes; the rest are
+    // released once ours are done, and native's next ask gives them the pad (front_eco_pad.as Drive).
+    bool AlliedBarred(CCircuitUnit@ u) {
+        if (Global::AISettings::Role != AiRole::FRONT || u is null) return false;
+        const int i = claimed.find(u.id);
+        return i < 0 || i >= Global::RoleSettings::Front::MexUpgradersAllied;
+    }
+
     AIFloat3 PickAllied(CCircuitUnit@ u, CCircuitDef@ moho) {
         AIFloat3 best(-1, -1, -1);
         if (u is null || moho is null || u.circuitDef is null || !Global::RoleSettings::EarlyMexUpgradersAllied) return best;
@@ -230,9 +240,7 @@ namespace EarlyMexUpgraders {
         // Owner 2026-12-02 (Hera v1): AIR's one upgrader spent 15.5-21.5 min on allied mexes while the
         // pad's first fusion waited for a T2 constructor until 22.5. Released, it builds AIR's economy.
         if (Global::AISettings::Role == AiRole::AIR && !Global::RoleSettings::Air::MexUpgradersHelpAllies) return best;
-        // Owner 2026-12-04 (live Bismuth, AI 10 FRONT): both upgraders did allied mexes 18:50-26 with no fusion on the
-        // pad; a FRONT helps allies only once its pad's two fusions are built or started (FrontEcoPad::NeedsFusions).
-        if (Global::AISettings::Role == AiRole::FRONT && FrontEcoPad::NeedsFusions()) return best;
+        if (AlliedBarred(u)) return best;
         ScanAllied();
         const AIFloat3 from = u.GetPos(ai.frame);
         float bestSq = 3.4e+38f;
@@ -328,6 +336,8 @@ namespace EarlyMexUpgraders {
             GenericHelpers::LogUtil("[MexUpT2] " + name + " " + id + " assists a mex upgrade", 1);
             return help;
         }
+        // FRONT: ours done, allied mexes are another upgrader's job: off to the eco pad now (AlliedBarred)
+        if (AlliedBarred(u)) { Release(id, "ours done, allied mexes left to the first upgrader (FRONT eco pad)"); return null; }
         // nothing safe to upgrade: normal duty meanwhile; for good after the release delay
         if (idleSince < 0 || AnyResting()) idleSince = ai.frame;
         if (ai.frame - idleSince >= Global::RoleSettings::EarlyMexUpgradersReleaseSeconds * SECOND) {
