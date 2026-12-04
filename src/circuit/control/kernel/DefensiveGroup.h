@@ -16,15 +16,15 @@ inline float Progress(Point p, Point home, Point enemy) {
     return d>1.f ? ((p.x-home.x)*x+(p.z-home.z)*z)/d : 1.f;
 }
 struct Hit {
-    int attacker=-1, victim=-1, frame=-1, first=-1, kills=0, lastKill=-1;
-    Point pos{}, firstPos{}, victimPos{};
+    int attacker=-1, victim=-1, frame=-1, first=-1, kills=0, lastKill=-1, lastStaticKill=-1;
+    Point pos{}, firstPos{}, victimPos{}, staticVictimPos{};
     float tech=1.f;
 };
 struct History {
     std::map<int,Hit> hits;
     std::map<int,int> dead;
     int nextPrune=0;
-    void Add(int attacker,int victim,int frame,Point pos,Point at,float tech,bool killed) {
+    void Add(int attacker,int victim,int frame,Point pos,Point at,float tech,bool killed,bool structure=false) {
         dead.erase(attacker); // an engine id can be reused
         auto& h=hits[attacker];
         if(h.first<0) { h.first=frame; h.firstPos=pos; }
@@ -32,7 +32,10 @@ struct History {
         h.pos=pos; h.tech=tech;
         // Later damage must not relocate an earlier kill across the boundary.
         if(killed || h.kills==0) h.victimPos=at;
-        if(killed) { ++h.kills; h.lastKill=frame; }
+        if(killed) {
+            ++h.kills; h.lastKill=frame;
+            if(structure) { h.lastStaticKill=frame; h.staticVictimPos=at; }
+        }
     }
     void Prune(int frame,int memory) {
         if(frame<nextPrune) return;
@@ -45,6 +48,15 @@ struct History {
         }
     }
 };
+inline bool Advancing(const Hit& h,Point home,Point enemy,float boundary,int frame,int memory) {
+    // Stopping to fire at our buildings is still an inward assault. For mobile
+    // casualties alone, require observed advance to reject defending our push.
+    const bool structure=h.lastStaticKill>=0 && frame-h.lastStaticKill<=memory
+        && Progress(h.staticVictimPos,home,enemy)<=boundary;
+    const bool moving=Progress(h.victimPos,home,enemy)<=boundary
+        && Progress(h.firstPos,home,enemy)-Progress(h.pos,home,enemy)>.004f;
+    return Progress(h.pos,home,enemy)<=boundary+.06f && (structure || moving);
+}
 struct Growth {
     int first=-1, sample=-1, initial=0, peak=0;
     bool active=false;

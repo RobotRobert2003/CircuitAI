@@ -40,6 +40,9 @@ Admission requires an advancing, growing, sustained pure T1 ground force causing
 our losses. Unknown nearby radar contacts prevent pure-T1 admission; a recently
 identified contact can retain its tier for composition classification. Only the
 nearest two vehicle FRONT seats respond. Each owns its own growing formation.
+Kills of our static defenses/economy inside the boundary prove inward pressure
+even when the attacker stops to fire. Army-only losses require observed advance,
+so a stationary enemy defending against our own push cannot start the alarm.
 
 T1 vehicle plants build medium tanks, floor(20% tanks) ranged support and
 floor(20% tanks) faction riot tanks. A finished T2 vehicle plant stops new T1

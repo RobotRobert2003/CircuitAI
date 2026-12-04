@@ -6,6 +6,16 @@ int main() {
     assert(std::fabs(Progress({400,1200},{0,1000},{1000,1000})-.4f)<1e-6f);
     assert(std::fabs(Progress({600,900},{1000,1000},{0,1000})-.4f)<1e-6f);
     assert(Progress({0,0},{0,0},{0,0})==1.f);
+    Hit stopped;
+    stopped.pos=stopped.firstPos={400,0}; stopped.victimPos={350,0};
+    assert(!Advancing(stopped,{0,0},{1000,0},.4f,100,2700)); // defending our mobile push
+    stopped.lastStaticKill=100; stopped.staticVictimPos={350,0};
+    assert(Advancing(stopped,{0,0},{1000,0},.4f,100,2700)); // stopped salvo into our economy
+    assert(!Advancing(stopped,{0,0},{1000,0},.4f,2801,2700)); // old kill cannot admit a new push
+    stopped.staticVictimPos={500,0};
+    assert(!Advancing(stopped,{0,0},{1000,0},.4f,100,2700)); // outside our boundary
+    stopped.victimPos={350,0}; stopped.firstPos={500,0};
+    assert(Advancing(stopped,{0,0},{1000,0},.4f,100,2700));
     // A sustained force of unchanged size is not a growing push. Growth must
     // persist and advance, and loss of the force invalidates its old strength.
     Growth g;
@@ -35,6 +45,13 @@ int main() {
     for(int victim=100;victim<10000;++victim) h.Add(4,victim,4020,{190,0},{250,0},1,false);
     assert(h.hits.size()==1 && h.hits.begin()->second.first==4010);
     assert(h.hits.begin()->second.lastKill==4010); // damage cannot refresh an old kill
+    h.Add(5,12,5000,{400,0},{350,0},1,true,true);
+    h.Add(5,13,5010,{400,0},{500,0},1,true,false);
+    h.Add(5,14,5020,{400,0},{700,0},1,false);
+    const auto& assault=h.hits.at(5);
+    assert(assault.lastStaticKill==5000 && assault.staticVictimPos.x==350);
+    assert(Advancing(assault,{0,0},{1000,0},.4f,5020,2700));
+    assert(!Advancing(assault,{0,0},{1000,0},.4f,7701,2700));
     assert(!CutPass(10,9,.99f,.2f,.65f));
     assert(CutPass(10,8,.99f,.2f,.65f));
     assert(CutPass(10,10,.64f,.2f,.65f));

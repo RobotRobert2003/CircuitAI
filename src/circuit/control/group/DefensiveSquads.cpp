@@ -44,7 +44,7 @@ void CBattleSquads::PressureHit(CCircuitUnit* victim,CEnemyInfo* attacker,bool k
     const int key=attacker->GetId();
     const auto old=h.hits.find(key);
     if(!killed && old!=h.hits.end() && frame-old->second.frame<FRAMES_PER_SEC) return;
-    h.Add(attacker->GetId(),victim->GetId(),frame,P(attacker->GetPos()),P(victim->GetPos(frame)),d->GetTechLevel(),killed);
+    h.Add(attacker->GetId(),victim->GetId(),frame,P(attacker->GetPos()),P(victim->GetPos(frame)),d->GetTechLevel(),killed,!v->IsMobile());
 }
 void CBattleSquads::PressureDead(int id) {
     if(templates.empty()) return;
@@ -74,12 +74,7 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
         return id>=0 && size_t(id)<pressureIndex.size() && pressureIndex[id]>=0 ? &contacts[pressureIndex[id]] : nullptr;
     };
     auto advancing=[&](const defensive::Hit& h) {
-        // The loss must be on our side and the attacker must have advanced
-        // toward home. This rejects damage exchanged while defending our push.
-        return defensive::Progress(h.victimPos,P(home),P(enemy))<=boundary
-            && defensive::Progress(h.pos,P(home),P(enemy))<=boundary+.06f
-            && (defensive::Progress(h.firstPos,P(home),P(enemy))-
-                defensive::Progress(h.pos,P(home),P(enemy))>.004f);
+        return defensive::Advancing(h,P(home),P(enemy),boundary,frame,memory);
     };
     std::ostringstream result;
     int emitted=0;
