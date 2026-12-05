@@ -3,7 +3,7 @@
   "unit": "corraid",
   "side": "cortex",
   "role": "FRONT",
-  "description": "Real inward commander emergency, a vehicle FRONT and an allied bot FRONT. The vehicle reserve approaches from a distant flank. The bot FRONT must build, gather and trade exactly eight Grunts; the receiving Intercept must admit the transferred IDs. No admission or trade is injected. Reach probe confirms that the supplied tanks cannot reach a firing stand at3000,1000 while Grunts can.",
+  "description": "Real inward commander emergency, a vehicle FRONT and an allied bot FRONT. The vehicle reserve approaches from a distant flank. The bot FRONT must build, gather and trade exactly eight Grunts; the receiving Intercept must admit the transferred IDs. No admission or trade is injected. Reach probe confirms that the supplied tanks cannot reach a firing stand at3000,1000 while Grunts can. Test-only health replenishment holds the enemy commander until eight seconds after an actual donated bot damages it; production, trades, admission and damage are real.",
   "map": "Comet Catcher Remake 1.8",
   "map_key": "comet",
   "starts": [
@@ -211,5 +211,12 @@
   ],
   "transfer_observation": true,
   "defensive_bot_factory": "corlab",
-  "defensive_vehicle_factory": "corvp"
+  "defensive_vehicle_factory": "corvp",
+  "commander_survival_fixture": {
+    "team": 2,
+    "unit": "corcom",
+    "donor_team": 1,
+    "receiver_team": 0,
+    "release_delay_seconds": 8
+  }
 }

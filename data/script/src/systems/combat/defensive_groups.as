@@ -122,8 +122,10 @@ namespace DefensiveGroups {
         if (task is null) return true;
         const int type=task.GetType();
         if (type==int(Task::Type::PLAYER) || type==int(Task::Type::RETREAT) || task.IsExternalControlled()) return false;
-        if (allowAir && AirEmergencyDefense::memberOf.exists(""+u.id)) return true;
-        return cast<CRouteTask>(cast<IFighterTask>(task)) is null;
+        // An ordinary spam/army route is not a battle group. The explicit
+        // squad/commander/player/retreat guards above retain those owners;
+        // Add deliberately transfers this otherwise ungrouped responder.
+        return true;
     }
     void DetachAir(CCircuitUnit@ u) {
         const string key=""+u.id;

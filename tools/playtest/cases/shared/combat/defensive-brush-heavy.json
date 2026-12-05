@@ -3,7 +3,7 @@
   "unit": "armstump",
   "side": "armada",
   "role": "FRONT",
-  "description": "A growing T1 push admits Brush Guard. Overlapping heavy static covers the nearby frontage; the group must request a FRONT artillery formation and guard it. Three waves establish real observed growth despite first-wave casualties, matching the focused brush fixture.",
+  "description": "A growing T1 push admits Brush Guard. Overlapping heavy static covers the nearby frontage; the group must request a FRONT artillery formation and guard it. Three waves establish real observed growth despite first-wave casualties, matching the focused brush fixture. After the first safe-guard observation window, four real assault bots spawn within450 of the lowest-ID actual artillery unit. Existing shooting/damage assertions remain; a second minute of engine-range observations checks return to safe guarding.",
   "map": "Comet Catcher Remake 1.8",
   "map_key": "comet",
   "starts": [
@@ -236,9 +236,31 @@
       "spacing": 80,
       "columns": 4,
       "after_seconds": 120
+    },
+    {
+      "unit": "corthud",
+      "team": 1,
+      "count": 4,
+      "position": [
+        0,
+        0
+      ],
+      "after_seconds": 650,
+      "columns": 2,
+      "spacing": 55,
+      "relative_to": {
+        "team": 0,
+        "unit": "armmanni",
+        "select": "lowest_id",
+        "offset": [
+          -300,
+          0
+        ],
+        "max_distance": 450
+      }
     }
   ],
-  "completion_after_seconds": 660,
+  "completion_after_seconds": 840,
   "checks": "defensive-brush-heavy",
   "defensive_hold_free": true,
   "assertions": {
@@ -258,5 +280,6 @@
   "fixture_coordinates": "eastward",
   "storage_scenario": "dg-brush-heavy",
   "heavy_guard_observation": true,
-  "defensive_breakthrough_ratio": 100
+  "defensive_breakthrough_ratio": 100,
+  "heavy_guard_return_seconds": 780
 }

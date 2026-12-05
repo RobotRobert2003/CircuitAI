@@ -143,7 +143,9 @@ namespace DefensiveGroups {
             BotOrder@ o=BotFind(t.key,t.team); if (o is null || !BotActive(o)) return false;
             if (o.units.find(u.id)<0) o.units.insertLast(u.id);
             if (o.gather is null || o.gather.IsDead())
-                @o.gather=aiMilitaryMgr.EnqueueGather(TaskF::Defend(Task::FightType::DEFEND,1000000.0f),Global::Map::StartPos,ai.frame+12*MINUTE);
+                // Native EnqueueGather accepts RAID or ATTACK promotion only.
+                // The high threshold retains this finite batch until trade.
+                @o.gather=aiMilitaryMgr.EnqueueGather(TaskF::Defend(Task::FightType::ATTACK,1000000.0f),Global::Map::StartPos,ai.frame+12*MINUTE);
             if (o.gather !is null) aiMilitaryMgr.TransferUnit(u,o.gather);
             return true;
         }

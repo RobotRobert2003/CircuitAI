@@ -38,6 +38,7 @@ public:
         float range = 0.f, arc = -1.f, reload = 1.f, burst = 0.f;
         float heightMod = 1.f, cylinder = 0.f, speed = 0.f, gravity = 0.f;
         float heightBoost = -1.f;  // heightBoostFactor (cannon downhill reach; < 0 engine formula)
+        float leadScale = 1.f, targetMoveError = 0.f; // immutable engine prediction bounds
         bool starburst = false;
         float splash = 0.f, alphaScale = 1.f;
         float beamMinIntensity = 1.f, beamTargetBorder = 0.f;

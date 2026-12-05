@@ -3,7 +3,7 @@
   "unit": "armstump",
   "side": "armada",
   "role": "FRONT",
-  "description": "An inaccessible commander accompanies a deep push. A vehicle FRONT must retain a real nonempty Intercept, patrol nearby connected terrain and release only after ten game minutes without access. Reach probe confirms that the supplied tanks cannot reach a firing stand at3000,1000 while Pawns can.",
+  "description": "A commander on bot-traversable terrain accompanies a deep push. A vehicle FRONT must retain a real nonempty Intercept and patrol nearby connected ground for ten game minutes when its tanks cannot follow the commander terrain. Physical following access is separate from a possible downhill shot: the patrol may still select the commander when actually in range. The timer fixture requires the commander to remain alive until timeout; separate kill/retreat cases cover early release.",
   "map": "Comet Catcher Remake 1.8",
   "map_key": "comet",
   "starts": [
@@ -156,8 +156,14 @@
   "defensive_vehicle_seat": true,
   "defensive_motion_observation": true,
   "defensive_priority_observation": true,
+  "commander_selection_range_audit": true,
   "units": [
     "armstump",
     "armpw"
-  ]
+  ],
+  "commander_survival_fixture": {
+    "team": 1,
+    "unit": "corcom",
+    "until_seconds": 700
+  }
 }

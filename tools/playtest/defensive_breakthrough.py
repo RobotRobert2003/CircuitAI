@@ -4,6 +4,7 @@ import json
 import re
 import statistics
 from pathlib import Path
+from defensive_report import brush_losses_before_breakthrough
 
 
 def analyze(text, cfg):
@@ -12,10 +13,15 @@ def analyze(text, cfg):
     squad, own, enemy, ratio, size, frame = map(float, trigger.groups())
     squad, size, frame = int(squad), int(size), int(frame)
     failures = []
+    if cfg.get('commander_override_all_teams') and cfg.get('commander_overrides',{}).get('fallback')==0:
+        if not re.search(r':::AI LOG:S:\d+:T:1:F:\d+:L::\[Commander\] override fallback=0\b',text):
+            failures.append('enemy commander fixture posture was not applied')
     if own+.5 < (enemy-.5)*ratio or enemy <= 0: failures.append('conversion below recorded metal threshold')
     members = set()
-    positions, deaths, converted = {}, {}, False
+    positions, deaths, converted,spawn_positions = {}, {}, False,{}
     for line in text.splitlines():
+        spawned=re.search(r'spawn id=(\d+) team=1 unit=\w+ x=(-?[\d.]+) z=(-?[\d.]+)',line)
+        if spawned:spawn_positions[int(spawned[1])]=tuple(map(float,spawned.group(2,3)))
         m = re.search(r'member squad=(\d+) id=(\d+) unit=(\w+)', line)
         if m and int(m[1]) == squad and not converted: members.add(int(m[2]))
         if 'DEFENSE: breakthrough squad='+str(squad)+' ' in line: converted=True
@@ -35,6 +41,18 @@ def analyze(text, cfg):
     if first is None or last-first < .15: failures.append('no independently observed advance down the lane')
     if not deaths.get('corllt'): failures.append('no frontline static killed after conversion')
     if not deaths.get('corsolar'): failures.append('no backline economy killed after conversion')
+    if cfg.get('require_enemy_commander_kill') and not any(deaths.get(name) for name in ('armcom','corcom','legcom')):
+        failures.append('visible enemy commander not killed after conversion')
+    pre_conversion=brush_losses_before_breakthrough(text)
+    failures+=pre_conversion['failures']
+    adjacent_kills=[]
+    adjacent=cfg.get('adjacent_economy')
+    if adjacent:
+        x,z=adjacent['centre']
+        for unit in deaths.get('corsolar',[]):
+            at=spawn_positions.get(unit)
+            if at and (at[0]-x)**2+(at[1]-z)**2<=adjacent['radius']**2:adjacent_kills.append(unit)
+        if len(adjacent_kills)<adjacent['minimum_kills']:failures.append('adjacent backline economy not cleared')
     if re.search(r'SQUAD: release squad='+str(squad)+r'\b', text): failures.append('assault group released during scenario')
     completed_lane=bool(re.search(r'\[BattleSquads\] squad '+str(squad)+r' chain: reached the end of its lane',text))
     next_backline=bool(re.search(r'\[BattleSquads\] squad '+str(squad)+r' chain: attacks (corridor|lane) \d+ next',text))
@@ -42,6 +60,7 @@ def analyze(text, cfg):
     return dict(passed=not failures, failures=failures, squad=squad, frame=frame,
                 recorded_own=own, recorded_defenders=enemy, ratio=ratio, conversion_members=size,
                 observed_initial_progress=first, furthest_median_progress=last, completed_lane=completed_lane, next_backline=next_backline,
+                pre_conversion_pass_losses=pre_conversion['loss_fractions'],adjacent_economy_kills=adjacent_kills,
                 enemy_deaths_after_conversion={k:len(v) for k,v in deaths.items()})
 
 

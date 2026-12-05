@@ -2,6 +2,12 @@
   "stop_minute": 14,
   "expect": [
     {
+      "key": "enemy fixture posture applied",
+      "pattern": "\\[Commander\\] override fallback=0",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
       "key": "loaded",
       "pattern": "\\[RangedArena\\].*loaded",
       "scope": "any",

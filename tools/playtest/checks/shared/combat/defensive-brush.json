@@ -29,7 +29,7 @@
     },
     {
       "key": "repair",
-      "pattern": "DEFENSE: squad=\\d+ phase=3->4",
+      "pattern": "DEFENSE: swipe returned squad=",
       "scope": "any",
       "by_minute": 9,
       "after_key": "swipe"

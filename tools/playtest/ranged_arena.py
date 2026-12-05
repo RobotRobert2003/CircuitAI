@@ -28,6 +28,12 @@ def group_fixture_policy(source,values):
         if count!=1:raise ValueError('Missing/duplicate commander group fixture key: '+key)
     return source
 
+def enemy_fixture_scope(source, condition):
+    """Scope the enemy route without rewriting independently held allies."""
+    marker='if (ai.teamId==1 && u.circuitDef.IsMobile()'
+    if source.count(marker)!=1:raise ValueError('Enemy fixture route hook changed')
+    return source.replace(marker,'if ('+condition+' && u.circuitDef.IsMobile()',1)
+
 def defense_fixture_policy(values):
     """Explicit script-visible rule overrides for supplied correctness arenas."""
     lines=[]
@@ -241,6 +247,23 @@ def prepare(args):
             route.SetTraversal(true,48,false); route.SetRoute(points); return route;
         } // production-only fixture: retain army investment without clearing opponents
 '''
+    if case.get('defensive_routed_reserve'):
+        override+='''
+        if(ai.teamId==0 && u.circuitDef.IsMobile() && DefensiveGroups::operations.length()==0) {
+            CRouteTask@ route=cast<CRouteTask>(aiMilitaryMgr.Enqueue(TaskF::Route()));
+            array<AIFloat3> points={u.GetPos(ai.frame)};
+            route.SetTraversal(true,48,false); route.SetRoute(points); return route;
+        } // supplied ordinary routes; only real emergency admission may take them
+'''
+        reserve_path=staged/'script/src/systems/combat/defensive_groups.as'
+        reserve_source=reserve_path.read_text()
+        admission='if (!Eligible(u,op.kind==1)) return false;'
+        if reserve_source.count(admission)!=1: raise ValueError('Defensive admission fixture hook changed')
+        reserve_source=reserve_source.replace(admission,admission+'''
+        if(cast<CRouteTask>(cast<IFighterTask>(u.task)) !is null)
+            Log("admitted ordinary route id="+u.id);
+''')
+        reserve_path.write_text(reserve_source)
     if case.get('defensive_hold_free'):
         override+='''
         if('''+defensive_condition+''' && u.circuitDef.IsMobile()) {
@@ -282,7 +305,7 @@ def prepare(args):
     if not held_teams or any(type(team) is not int or team < 0 for team in held_teams):
         raise ValueError('hold_teams must contain nonnegative integer team IDs')
     hold_condition = '(' + ' || '.join('ai.teamId==' + str(team) for team in held_teams) + ')'
-    override=override.replace('ai.teamId==1', hold_condition)
+    override=enemy_fixture_scope(override,hold_condition)
     patched = source[:start]+override+source[start:]
     if case.get('native_route'): patched = 'CRouteTask@ FixtureRoute;\n'+patched
     path.write_text(patched)

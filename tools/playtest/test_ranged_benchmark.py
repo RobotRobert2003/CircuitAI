@@ -6,6 +6,28 @@ from ranged_benchmark import summarize
 
 
 class MeasurementsTest(unittest.TestCase):
+    def test_assault_scope_preserves_brush_budget_and_reports_all_later_losses(self):
+        cases=[('brush_before_breakthrough',1,20,True,True),
+               ('brush_before_breakthrough',3,0,True,False),
+               ('brush_before_breakthrough',0,0,False,False),
+               ('whole_run',1,20,True,False),('unknown',0,0,True,False)]
+        for scope,early,late,converted,expected in cases:
+            with self.subTest(scope=scope,early=early,late=late),tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)
+                cfg=dict(name='budget',unit='armstump',variant='ranged',seed=1,minutes=1,
+                         assertions=dict(min_kills=0,min_shooters=0,casualty_scope=scope))
+                lines=[f'[DefensiveGroups] member squad=1 id={unit} unit=armstump' for unit in range(10)]
+                lines+=['DEFENSE: squad=1 phase=4->1 minhp=1 frame=10']
+                lines += [f'[RangedArena] frame=20 death id={unit} team=0 unit=armstump cost=225' for unit in range(early)]
+                lines+=['DEFENSE: squad=1 phase=1->3 minhp=.6 frame=30','DEFENSE: squad=1 phase=3->4 minhp=.6 frame=40']
+                if converted:lines+=['DEFENSE: breakthrough squad=1 own=1800 defenders=1000 ratio=1.80 members=10 frame=100']
+                lines += [f'[RangedArena] frame=110 death id={100+unit} team=0 unit=armstump cost=225' for unit in range(late)]
+                lines+=['[RangedArena] frame=1800 orders team=0 nonlua=20 lua=0']
+                (path/'ranged-arena.json').write_text(json.dumps(cfg));(path/'infolog.txt').write_text('\n'.join(lines))
+                result=summarize(path)
+                self.assertEqual(result['passed'],expected)
+                self.assertEqual(result['friendly_losses'],early+late)
+
     def test_early_completion_requires_archived_survival_and_keeps_casualties(self):
         for mode,tail,expected in [('fast','',True),('performance','',False),
                 ('fast','[RangedArena] frame=1210 death id=1 team=0 unit=armcom cost=2700\n',False)]:

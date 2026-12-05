@@ -93,15 +93,55 @@ inline float AnchorRadius(float reach,Point offset,Point outward) {
     const float tangent=offset.z*outward.x-offset.x*outward.z;
     return std::sqrt(std::max(0.f,reach*reach-tangent*tangent))-radial;
 }
+// A terrain-projected slot can be far from the virtual centre (e.g. opposite
+// rims of a crater). A hull already at its assigned slot cannot catch that
+// centre; continue the route until the slots emerge on the far side instead.
+inline bool WaitForCohesion(float centreDistance,float allowed,float slotDistance,float arrival) {
+    return centreDistance>allowed && slotDistance>arrival;
+}
+inline Point BallOffset(int index,int count,Point forward,float spacing,float depth,float trail=0.f) {
+    const int width=std::max(1,int(std::ceil(std::sqrt(float(count)))));
+    const float rows=std::ceil(float(count)/float(width));
+    const float lateral=(float(index%width)-float(width-1)*.5f)*spacing;
+    const float back=(float(index/width)-(rows-1.f)*.5f)*depth+trail;
+    return {-forward.z*lateral-forward.x*back,forward.x*lateral-forward.z*back};
+}
+inline bool Reformed(float centreGap,float memberGap,float tolerance,float radius) {
+    return centreGap<tolerance && memberGap<radius+tolerance;
+}
+inline bool PassedFirst(Point pos,Point first,Point next,float clearance=0.f) {
+    const float dx=next.x-first.x,dz=next.z-first.z;
+    const float length=std::hypot(dx,dz);
+    // A MOVE inside the engine's completion envelope can finish before its
+    // queued continuation arrives, admitting an internal ATTACK ahead of it.
+    return length>1.f && (pos.x-first.x)*dx+(pos.z-first.z)*dz>-std::max(0.f,clearance)*length;
+}
 inline Point Arc(Point target,Point back,float radius,float angle);
+// The straight approach meets the firing circle tangentially on either side.
+// Inside the circle there is no external tangent; join the nearest radius.
+inline float EntryAngle(float distance,float radius,float side) {
+    return side*std::acos(std::clamp(radius/std::max(std::max(1.f,radius),distance),0.f,1.f));
+}
 // Expand smoothly from the swipe's tangent: zero initial radial derivative,
 // then progressively turn outward. Arc distance, rather than a wall-clock
 // timeout, controls this curve; waiting for cohesion cannot skip its entrance.
-inline Point ExitArc(Point target,Point back,float radius,float distance,float outward) {
+inline float ExitSide(Point back,Point centre,Point mapCentre) {
+    return -back.z*(mapCentre.x-centre.x)+back.x*(mapCentre.z-centre.z)>=0.f ? 1.f : -1.f;
+}
+inline float SwipeSide(Point back,Point heading,float fallback) {
+    const float tangent=-back.z*heading.x+back.x*heading.z;
+    return std::fabs(tangent)<.001f ? fallback : (tangent>0.f ? 1.f : -1.f);
+}
+inline Point ExitArc(Point target,Point back,float radius,float distance,float outward,float side=1.f) {
     const float r=std::max(64.f,radius);
-    const float angle=std::atan(distance/r);
+    const float d=std::max(0.f,distance);
+    const float angle=side*std::atan(d/(r+d));
     const float opening=std::max(1.f,outward);
-    const float growth=opening*(1.f-std::exp(-distance*distance/(2.f*opening*opening)));
+    // Zero initial radial derivative preserves the swipe's tangent, then the
+    // radius keeps growing. A capped radius stranded growing formations in
+    // PEEL inside their enlarged safety envelope. The angle stays below45deg
+    // so the path also keeps gaining distance on the original homeward side.
+    const float growth=std::max(0.f,d+opening*std::expm1(-d/opening));
     return Arc(target,back,r+growth,angle);
 }
 inline bool CutPass(int entered,int alive,float minimumHealth,float lossLimit,float hurt) {

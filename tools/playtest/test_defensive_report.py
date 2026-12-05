@@ -17,6 +17,9 @@ class DefensiveReportTest(unittest.TestCase):
         self.assertTrue(guard('\n'.join(rows))['passed'])
         self.assertFalse(guard('\n'.join(rows[:-50]))['passed'])
         self.assertFalse(guard('\n'.join(rows).replace('in_range=0', 'in_range=1', 1))['passed'])
+        self.assertFalse(guard('\n'.join(rows), return_after=580)['passed'])
+        rows += [f'[RangedArena] frame={f} heavy_guard units=12 in_range=0' for f in range(17400, 19230, 30)]
+        self.assertTrue(guard('\n'.join(rows), return_after=580)['passed'])
 
     def test_opening_checks_completion_not_queueing_and_preserves_constructors(self):
         cfg = dict(defensive_opening=dict(unit='armlatnk', count=2, heavy='armbull'), constructor_minimum={'armcv': 1})
@@ -48,6 +51,16 @@ class DefensiveReportTest(unittest.TestCase):
         rows = [r for r in self.fixture() if ' shot ' not in r]
         self.assertFalse(analyze('\n'.join(rows))['passed'])
         self.assertTrue(analyze('\n'.join(self.fixture()))['passed'])
+
+    def test_utility_losses_count_but_do_not_inflate_the_firing_majority(self):
+        rows=self.fixture()
+        rows=[f'[DefensiveGroups] member squad=1 id={i} unit=armjam' for i in range(10,15)]+rows
+        rows += [f'[RangedArena] frame=75 death id={i}' for i in range(10,14)]
+        result=analyze('\n'.join(rows))
+        self.assertTrue(result['passes'][0]['majority_fired'])
+        self.assertEqual(result['passes'][0]['losses'],4)
+        self.assertEqual(result['passes'][0]['loss_fraction'],4/15)
+        self.assertFalse(result['passed'])
 
     def test_production_requires_distinct_completed_units(self):
         line = '[DefensiveGroups] member squad=1 id=7 unit=armlatnk'

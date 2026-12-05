@@ -57,6 +57,13 @@ int main() {
     assert(CutPass(10,8,.99f,.2f,.65f));
     assert(CutPass(10,10,.64f,.2f,.65f));
     assert(!CutPass(0,0,1.f,.2f,.65f));
+    assert(WaitForCohesion(500.f,300.f,180.f,56.f));
+    assert(!WaitForCohesion(500.f,300.f,20.f,56.f)); // projected crater slot reached
+    assert(!WaitForCohesion(200.f,300.f,180.f,56.f)); // ordinary compact formation
+    assert(!Reformed(20.f,700.f,140.f,300.f)); // centre alone cannot hide a stranded cohort member
+    assert(Reformed(20.f,250.f,140.f,300.f));
+    const auto rear=BallOffset(3,4,{1.f,0.f},56.f,56.f,250.f);
+    assert(rear.x==-278.f && rear.z==28.f); // trailing utility is part of terrain clearance
     assert(Support(4,20)==0 && Support(5,20)==1 && Support(10,20)==2);
     assert(Support(1,50)==0 && Support(2,50)==1);
     assert(!Breakthrough(1799.f,1000.f,1.8f,true));
@@ -78,6 +85,29 @@ int main() {
             if(std::hypot(outward.x*anchor+x*56,outward.z*anchor+z*56)<=400.001f) ++inRange;
         assert(inRange*2>25);
     }
+    // Updating a pair must not reverse a hull already on its second leg.
+    assert(!PassedFirst({90,20},{100,0},{200,0}));
+    assert(PassedFirst({110,20},{100,0},{200,0}));
+    assert(PassedFirst({90,20},{100,0},{0,0}));
+    assert(!PassedFirst({110,20},{100,0},{0,0}));
+    assert(!PassedFirst({100,20},{100,0},{100,0}));
+    // Preserve a forward pair before the first MOVE enters its completion
+    // envelope, in both travel directions; distant joins remain unchanged.
+    assert(PassedFirst({70,20},{100,0},{200,0},48.f));
+    assert(!PassedFirst({40,20},{100,0},{200,0},48.f));
+    assert(PassedFirst({130,20},{100,0},{0,0},48.f));
+    assert(!PassedFirst({160,20},{100,0},{0,0},48.f));
+    assert(!PassedFirst({100,20},{100,0},{100,0},48.f));
+    // A straight entry must meet the circle's tangent without a sharp turn.
+    for(float side:{-1.f,1.f}) for(float distance:{450.f,1000.f,2000.f}) {
+        const float angle=EntryAngle(distance,400.f,side);
+        const auto entry=Arc({0,0},{1,0},400.f,angle);
+        const float dx=entry.x-distance,dz=entry.z;
+        const float length=std::hypot(dx,dz);
+        const Point tangent{-std::sin(angle)*side,std::cos(angle)*side};
+        assert((dx*tangent.x+dz*tangent.z)/length>.99999f);
+    }
+    assert(EntryAngle(200.f,400.f,1.f)==0.f);
     // Exit starts tangent to the swipe, opens away, and never reverses across
     // the target. Waiting at distance zero preserves this same entrance.
     const auto start=ExitArc({0,0},{1,0},400,0,500);
@@ -90,6 +120,20 @@ int main() {
         const float radius=std::hypot(exit.x,exit.z);
         assert(radius>=previous-.001f && exit.x>0.f && exit.z>0.f);
         previous=radius;
+    }
+    // A large, growing army must be able to leave a safety envelope wider
+    // than the old radius+500 cap, keeping a homeward component throughout.
+    const auto far=ExitArc({0,0},{1,0},400,4000,500);
+    assert(std::hypot(far.x,far.z)>3000.f && far.x>2000.f);
+    assert(ExitSide({-1,0},{100,100},{400,400})==-1.f);
+    assert(ExitSide({1,0},{100,100},{400,400})==1.f);
+    assert(SwipeSide({1,0},{-.8f,-.6f},1.f)==-1.f);
+    assert(SwipeSide({1,0},{-.8f,.6f},-1.f)==1.f);
+    assert(SwipeSide({1,0},{-1.f,0.f},-1.f)==-1.f);
+    for(int distance=0;distance<=4000;distance+=10) {
+        const auto right=ExitArc({0,0},{1,0},400,float(distance),500,1.f);
+        const auto left=ExitArc({0,0},{1,0},400,float(distance),500,-1.f);
+        assert(std::fabs(left.x-right.x)<.001f && std::fabs(left.z+right.z)<.001f);
     }
     // The swipe stays on a constant range circle on both map orientations;
     // neither entry nor exit is a chord through the enemy's center.

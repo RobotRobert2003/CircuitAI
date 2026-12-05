@@ -1,5 +1,5 @@
 {
-  "stop_minute": 12,
+  "stop_minute": 14,
   "expect": [
     {
       "key": "loaded",

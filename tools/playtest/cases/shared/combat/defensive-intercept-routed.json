@@ -1,0 +1,165 @@
+{
+  "name": "defensive-intercept-routed",
+  "unit": "armstump",
+  "side": "armada",
+  "role": "FRONT",
+  "description": "A commander accompanies an inward grunt push killing supplied mexes. Admission must come from actual enemy kills inside the 40% boundary; free tanks form Commander Intercept and focus the commander. The opposing commander is kept in an uncloaked posture to isolate visible pursuit and D-gun avoidance override; an unarmed allied air scout supplies legal tracking after the ground scout dies. A supplied allied radar retains legal tracking of the identified commander when it moves beyond direct LOS. The supplied deep enemy commander uses an offensive posture (no native home-perimeter fallback or health retreat); D-gun line combat remains enabled. This avoids applying its remote spawn-base fallback perimeter to a supplied advanced commander. Enemy fixture holds its commander forward with ordinary movement orders; the separate retreat scenario withdraws it. The supplied24-tank reserve initially owns ordinary movement routes. Admission must explicitly take those ungrouped routes, while retaining the original commander kill/release and numerical requirements.",
+  "map": "Comet Catcher Remake 1.8",
+  "map_key": "comet",
+  "starts": [
+    [
+      1000,
+      1000
+    ],
+    [
+      7200,
+      1000
+    ]
+  ],
+  "camera": [
+    2100,
+    1000,
+    2400
+  ],
+  "photos": [],
+  "enemy_destination": [
+    1900,
+    1000
+  ],
+  "hold_friendly": false,
+  "command_breakdown": true,
+  "batch_spawn": true,
+  "min_spawn_spacing": 38,
+  "groups": [
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 24,
+      "position": [
+        1600,
+        1200
+      ],
+      "spacing": 75,
+      "columns": 6,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 4,
+      "position": [
+        1950,
+        1000
+      ],
+      "spacing": 140,
+      "columns": 4,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armfav",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2000,
+        1000
+      ],
+      "after_seconds": 15,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corcom",
+      "team": 1,
+      "count": 1,
+      "position": [
+        2200,
+        1000
+      ],
+      "after_seconds": 18,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corak",
+      "team": 1,
+      "count": 16,
+      "position": [
+        2500,
+        1000
+      ],
+      "spacing": 100,
+      "columns": 4,
+      "after_seconds": 18,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2000,
+        1000
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armrad",
+      "team": 0,
+      "count": 1,
+      "position": [
+        1800,
+        1500
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    }
+  ],
+  "completion_after_seconds": 210,
+  "checks": "defensive-intercept-routed",
+  "commander_all_teams": true,
+  "commander_override_all_teams": true,
+  "commander_observation": true,
+  "height_probe": [
+    [
+      2400,
+      500,
+      3400,
+      1500,
+      10
+    ]
+  ],
+  "commander_overrides": {
+    "cloak_posture": 0,
+    "front_cloak_income": 1000000,
+    "fallback_metal": 20000,
+    "health_retreat": 0
+  },
+  "assertions": {
+    "min_kills": 1,
+    "min_shooters": 13,
+    "min_damage": 3000,
+    "max_losses": 24
+  },
+  "fixture_coordinates": "eastward",
+  "enemy_commander_route": {
+    "approach": [
+      2550,
+      1000
+    ],
+    "retreat": [
+      2550,
+      1000
+    ],
+    "retreat_seconds": 999
+  },
+  "defensive_motion_observation": true,
+  "formation_observation": true,
+  "observe_children": true,
+  "defensive_priority_observation": true,
+  "expect_commander_selection": true,
+  "defensive_hold_free": true,
+  "defensive_admission_trace": true,
+  "storage_scenario": "dg-intercept-routed",
+  "defensive_routed_reserve": true
+}

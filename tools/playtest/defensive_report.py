@@ -15,7 +15,7 @@ UTILITY = {'armseer', 'armjam', 'armyork', 'corvrad', 'coreter', 'corsent',
 
 
 def analyze(text):
-    members, passes, active, shots, dead = {}, [], {}, [], {}
+    members, all_members, passes, active, shots, dead = {}, {}, [], {}, [], {}
     partial, last_frame = [], 0
     repairs = []
     for line in text.splitlines():
@@ -24,6 +24,7 @@ def analyze(text):
         m = re.search(r'\[DefensiveGroups\] member squad=(\d+) id=(\d+) unit=(\w+)', line)
         if m:
             squad, unit = map(int, m.group(1, 2))
+            all_members.setdefault(squad, set()).add(unit)
             if m[3] not in UTILITY: members.setdefault(squad, set()).add(unit)
         m = re.search(r'\[RangedArena\] frame=(\d+) shot id=(\d+)', line)
         if m: shots.append(tuple(map(int, m.groups())))
@@ -39,7 +40,8 @@ def analyze(text):
         if after == 1:
             repairs.append(health)
             cohort = {u for u in members.get(squad, ()) if dead.get(u, frame+1) > frame}
-            active[squad] = dict(start=frame, units=sorted(cohort), peel=None, end=None, peel_health=None)
+            all_cohort = {u for u in all_members.get(squad, ()) if dead.get(u, frame+1) > frame}
+            active[squad] = dict(start=frame, units=sorted(cohort), all_units=sorted(all_cohort), peel=None, end=None, peel_health=None)
         if after == 3 and squad in active:
             active[squad]['peel'] = frame
             active[squad]['peel_health'] = health
@@ -54,22 +56,35 @@ def analyze(text):
         partial.append(p)
     for p in passes + partial:
         cohort = set(p['units'])
+        all_cohort = set(p['all_units'])
         before_peel = {u for f, u in shots if u in cohort and p['start'] <= f <= (p['peel'] or p['end'])}
         shooters = {u for f, u in shots if u in cohort and p['start'] <= f <= p['end']}
-        losses = {u for u in cohort if p['start'] <= dead.get(u, -1) <= p['end']}
+        losses = {u for u in all_cohort if p['start'] <= dead.get(u, -1) <= p['end']}
         p['shooters'] = len(shooters)
         p['shooters_before_peel'] = len(before_peel)
         p['losses'] = len(losses)
-        p['loss_fraction'] = len(losses)/len(cohort) if cohort else None
+        p['loss_fraction'] = len(losses)/len(all_cohort) if all_cohort else None
         p['majority_fired'] = len(shooters)*2 > len(cohort)
         p['majority_before_peel'] = len(before_peel)*2 > len(cohort)
         if p in passes: successful += p['majority_fired']
         if not cohort: failures.append('pass has no observed starting cohort')
-        elif len(losses) > len(cohort)*.2: failures.append('pass exceeded 20% starting-cohort losses')
+        elif len(losses) > len(all_cohort)*.2: failures.append('pass exceeded 20% starting-cohort losses')
     if not passes: failures.append('no completed brush and peel')
     if not successful: failures.append('no completed pass with an independently observed firing majority')
     if any(h < .9995 for h in repairs): failures.append('pass began before full repairs')
     return dict(passes=passes, incomplete_passes=partial, full_health_departures=repairs, failures=failures, passed=not failures)
+
+
+def brush_losses_before_breakthrough(text):
+    trigger=re.search(r'DEFENSE: breakthrough squad=\d+.* frame=(\d+)',text)
+    if not trigger:return dict(passed=False,failures=['no breakthrough conversion'],loss_fractions=[])
+    report=analyze(text[:trigger.start()])
+    rows=report['passes']+report['incomplete_passes']
+    fractions=[row['loss_fraction'] for row in rows]
+    failures=[]
+    if any(value is None for value in fractions):failures.append('missing pre-conversion Brush casualty denominator')
+    if any(value is not None and value>.2 for value in fractions):failures.append('pre-conversion Brush pass exceeded20% starting-cohort losses')
+    return dict(passed=not failures,failures=failures,loss_fractions=fractions,conversion_frame=int(trigger[1]))
 
 
 def production(text, minimum):
@@ -105,7 +120,7 @@ def opening_order(text, cfg):
                 finished_counts={n: len(v) for n, v in finished.items()}, failures=failures, passed=not failures)
 
 
-def guard(text):
+def guard(text, return_after=None):
     samples = [tuple(map(int, m.groups())) for m in re.finditer(
         r'\[RangedArena\] frame=(\d+) heavy_guard units=(\d+) in_range=(\d+)', text)]
     failures = []
@@ -114,6 +129,10 @@ def guard(text):
     if any(units == 0 or exposed for _, units, exposed in samples):
         failures.append('guard units absent or inside the engine weapon envelope')
     if 'guarding artillery=' not in text: failures.append('no artillery guard assignment')
+    if return_after is not None:
+        returned = [f for f, _, _ in samples if f >= return_after*30]
+        if len(returned) < 60 or returned[-1]-returned[0] < 60*30:
+            failures.append('missing a full minute of safe guarding after the supplied threat')
     return dict(samples=len(samples), first_frame=samples[0][0] if samples else None,
                 last_frame=samples[-1][0] if samples else None, failures=failures, passed=not failures)
 
@@ -124,13 +143,13 @@ def main():
     args = parser.parse_args()
     text = (args.directory/'infolog.txt').read_text(errors='replace')
     cfg = json.loads((args.directory/'ranged-arena.json').read_text())
-    result = (guard(text) if cfg.get('heavy_guard_observation') else
+    result = (guard(text, cfg.get('heavy_guard_return_seconds')) if cfg.get('heavy_guard_observation') else
               production(text, cfg['defensive_production']) if cfg.get('defensive_production') else analyze(text))
     if cfg.get('defensive_opening'):
         result['opening_order'] = opening_order(text, cfg)
         result['failures'] += result['opening_order']['failures']
         result['passed'] = not result['failures']
-    output = args.directory/'defensive-measurements-v5.json'
+    output = args.directory/'defensive-measurements-v6.json'
     if output.exists() and json.loads(output.read_text()) != result:
         raise RuntimeError('Refusing to overwrite different measurements: '+str(output))
     output.write_text(json.dumps(result, indent=2)+'\n')

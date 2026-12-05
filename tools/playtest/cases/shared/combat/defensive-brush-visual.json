@@ -22,6 +22,10 @@
     2800
   ],
   "photos": [
+    180,
+    210,
+    240,
+    270,
     300,
     330,
     360,
@@ -273,6 +277,8 @@
   "fixture_coordinates": "eastward",
   "defensive_breakthrough_ratio": 100,
   "defensive_motion_observation": true,
+  "observation_frames": 15,
+  "brush_motion_exposure": true,
   "formation_observation": true,
   "observe_children": true,
   "storage_scenario": "dg-brush-visual"

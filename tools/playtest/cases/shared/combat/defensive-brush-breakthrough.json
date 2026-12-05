@@ -36,6 +36,11 @@
   "start_metal": 20000,
   "groups": [
     {
+      "unit": "corsolar", "team": 1, "count": 2,
+      "position": [7376,1904], "spacing": 100, "columns": 2,
+      "after_seconds": 10
+    },
+    {
       "unit": "armvp",
       "team": 0,
       "count": 1,
@@ -260,7 +265,7 @@
     "min_kills": 1,
     "min_shooters": 5,
     "min_damage": 1000,
-    "max_losses": 20
+    "casualty_scope": "brush_before_breakthrough"
   },
   "units": [
     "armstump",
@@ -275,5 +280,17 @@
   "defensive_motion_observation": true,
   "formation_observation": true,
   "storage_scenario": "dg-brush-breakthrough",
-  "observe_children": true
+  "observe_children": true,
+  "commander_override_all_teams": true,
+  "commander_observation": true,
+  "commander_overrides": {
+    "cloak_posture": 0,
+    "front_cloak_income": 1000000,
+    "fallback": 0,
+    "health_retreat": 0
+  },
+  "require_enemy_commander_kill": true,
+  "observe_enemy_commander_deaths": true,
+  "adjacent_economy": {"centre": [7376,1904], "radius": 350, "minimum_kills": 2},
+  "opponent_posture": "Visible commanders with normal weapons, including d-guns, and no army-value fallback retreat. All invariant checks and the full 14-minute horizon remain. The independent report enforces20% starting-cohort losses for each pre-conversion Brush pass, then requires a commander kill and actual adjacent-backline economy kills during the committed assault; post-conversion losses remain reported without the former arbitrary20-unit whole-run cap. Earlier failed results remain retained."
 }

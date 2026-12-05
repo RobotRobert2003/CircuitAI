@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace circuit {
 
@@ -190,7 +191,21 @@ bool CBattleSquads::Add(int squad, CCircuitUnit* unit)
     m.id = id; m.rank = RankOf(templates[s.tmpl], unit->GetCircuitDef()); m.joined = ai->GetLastFrame();
     s.members.push_back(m);
     squadOf[id] = squad;
+    if(s.defense) {
+        unit->ClearPriorityTarget();
+        unit->SetMicroUntil(-1);
+        unit->SetCommanderTarget(-1,ai->GetLastFrame());
+    }
     return true;
+}
+
+bool CBattleSquads::ControlsDefensiveFire(const CCircuitUnit* unit) const
+{
+    if(!unit) return false;
+    const auto member=squadOf.find(unit->GetId());
+    if(member==squadOf.end()) return false;
+    const auto squad=squads.find(member->second);
+    return squad!=squads.end() && squad->second.defense!=0 && unit->GetTask()==squad->second.route;
 }
 
 bool CBattleSquads::Launch(int squad)
@@ -415,7 +430,10 @@ void CBattleSquads::UnitDestroyed(CCircuitUnit* unit, int frame)
     const auto gone = std::find_if(q.members.begin(), q.members.end(), [&](const Member& m) { return m.id == unit->GetId(); });
     if (gone == q.members.end()) return;
     if (gone->rank != Rank::ARTILLERY) q.frontDeaths += unit->GetCircuitDef()->GetHealth();  // the collapse rate counts deaths
-    if (q.defense > 1 && gone->rank != Rank::UTILITY && gone->enteredPass==q.passFrame
+    // Sensors and flak count as losses too. Keep the combat cohort as the
+    // denominator: utility deaths then make the retreat budget conservative,
+    // while non-ground weapons never inflate the required firing majority.
+    if (q.defense > 1 && gone->enteredPass==q.passFrame
         && (q.phase == defensive::Phase::APPROACH || q.phase == defensive::Phase::SWEEP || q.phase == defensive::Phase::PEEL)) ++q.passLost;
     // The field life per rank is the A/B measure: does the screen soak for the guns?
     if (t.log > 0.f) ai->LOG("SQUAD: lost squad=%i unit=%s %i rank=%s life=%i launched=%i left=%u frame=%i", q.id,
@@ -448,6 +466,7 @@ bool CBattleSquads::Claim(Squad& s, CCircuitUnit* unit)
     if (task == route) return true;
     if (type == IUnitTask::Type::FIGHTER
         && static_cast<IFighterTask*>(task)->GetFightType() == IFighterTask::FightType::ROUTE) return false;
+    if(s.defense) unit->SetMicroUntil(-1);
     military->AssignTask(unit, route);
     unit->TrySetFireState(CCircuitDef::FireType::OPEN);
     return true;
@@ -576,7 +595,12 @@ void CBattleSquads::Decide(Squad& s, int frame)
             if (templates[s.tmpl].log > 0.f) ai->LOG("SQUAD: taken squad=%i unit=%i by another route frame=%i", s.id, it->id, frame);
             squadOf.erase(it->id); it = s.members.erase(it); continue;
         }
-        if (s.defense && unit->GetTask()!=s.route) { ++it; continue; }
+        if (s.defense && unit->GetTask()!=s.route) {
+            static const bool traceMotion=std::getenv("CIRCUIT_TRACE_DEFENSE")!=nullptr;
+            if(traceMotion) ai->LOG("DEFENSE: delegated squad=%i id=%i task=%i frame=%i",s.id,it->id,
+                unit->GetTask() ? int(unit->GetTask()->GetType()) : -1,frame);
+            ++it; continue;
+        }
         if (frame - it->fireFrame >= 15 * FRAMES_PER_SEC) { unit->TrySetFireState(CCircuitDef::FireType::OPEN); it->fireFrame = frame; }
         centre += unit->GetPos(frame); ++counted;
         if (it->rank != Rank::ARTILLERY) {

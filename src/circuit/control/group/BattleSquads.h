@@ -189,6 +189,7 @@ public:
         float boundary, float radius);
     bool Defense(int squad, int mode, int target, const springai::AIFloat3& site);
     int DefenseState(int squad) const;
+    bool ControlsDefensiveFire(const CCircuitUnit* unit) const;
     int ArtilleryNear(const springai::AIFloat3& site) const;
     springai::AIFloat3 Position(int squad) const;
     int RepairTarget(int squad) const;
@@ -202,21 +203,24 @@ private:
         int id = -1;
         Rank rank = Rank::SCREEN;
         springai::AIFloat3 sent = springai::AIFloat3(-1.f, 0.f, -1.f);
+        springai::AIFloat3 sentNext = springai::AIFloat3(-1.f, 0.f, -1.f); // paired Brush MOVE continuation
         int fireFrame = -100000;
         int sentFrame = -100000;  // owner 2026-11-29: when its slot was last sent (displaced-member resend)
         int joined = 0;  // frame it joined (the loss log's field life)
         int countedPass = -1; // fired census epoch, no per-member set search
         int enteredPass = -1; // starting cohort; reinforcements cannot dilute losses
         std::vector<std::pair<int,int>> reloads; // ground weapon index -> last own reload frame
+        int passSlot = -1; // fixed while brushing; recruitment/deaths do not reflow survivors
     };
     struct Squad {
         int id = -1, tmpl = -1;
         std::string label;
         std::vector<Member> members;
         CRouteTask* route = nullptr;
-        bool launched = false, homeward = false;
+        bool launched = false, homeward = false, reforming = false, entryPlanned = false, entryComplete = false, passSwept = false;
         springai::AIFloat3 rally, goal = springai::AIFloat3(-1.f, 0.f, -1.f);
         springai::AIFloat3 anchor = springai::AIFloat3(-1.f, 0.f, -1.f);
+        springai::AIFloat3 reformGoal = springai::AIFloat3(-1.f, 0.f, -1.f);
         squad_formation::Rows rows;
         ranged::Point forward{1.f, 0.f};
         battle_group::Order order = battle_group::Order::NONE;
@@ -244,7 +248,8 @@ private:
         int unreachableSince=-1; // Intercept: 6 patrols inaccessible target, 7 timed out
         defensive::Phase phase=defensive::Phase::GATHER;
         ranged::Point arcBack{1.f,0.f};
-        float arcAngle=0.f;
+        float arcAngle=0.f, arcSign=1.f;
+        float swipeStartAngle=0.f;
         springai::AIFloat3 peelTarget;
         float peelRadius=0.f;
         float peelDistance=0.f;
@@ -252,6 +257,7 @@ private:
         float slowestSpeed=0.f;
         int firedCount = 0;
         int passFrame = -1;
+        int passFormation = 0; // includes utilities, frozen at pass entry
     };
 
     int TemplateIndex(const std::string& name) const;
@@ -267,6 +273,8 @@ private:
     bool Claim(Squad& s, CCircuitUnit* unit);
     void Drop(int squadId, const char* why);
     void DecideDefense(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
+    bool ReformPoint(const Squad& s,const BattleSquadTemplate& t,const springai::AIFloat3& centre,
+        const springai::AIFloat3& goal,int frame,springai::AIFloat3& point);
     void PlaceDefense(Squad& s, const BattleSquadTemplate& t, int frame,
         const springai::AIFloat3* target, bool focus);
 
