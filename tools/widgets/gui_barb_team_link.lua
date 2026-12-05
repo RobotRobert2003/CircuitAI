@@ -44,7 +44,10 @@
 --                  a second. Each record carries the old "barb|<topic>|<team>|<allyTeam>|<payload>"
 --                  line. BAR's user-widget sandbox (BAR PRs #9547/#9658/#9660) no longer
 --                  lets a user widget receive RecvSkirmishAIMessage (KI-617).
---   widget -> AI   Spring.SendSkirmishAIMessage(teamId, "barb|<command>|<teamId>|...")
+--   widget -> AI   Spring.SendSkirmishAIMessage(teamId, "barb|<command>|<teamId>|..."). BAR PR #10241
+--                  (2026-11-30) blocks that for user widgets, so the hub then writes the line to
+--                  <writeDir>/LuaUI/Config/BARb/cmd/team<N>.txt instead (cmdOutbox below); the AI
+--                  polls it 4 times a second. Companions send through WG.barb.SendAI.
 -- Commands carry the target team id and the AI ignores any other; the widget
 -- never broadcasts, so hosting two ally teams locally cannot cross-steer them.
 -- Wire formats: data/script/src/systems/presentation/widget_link.as and commands.as.
