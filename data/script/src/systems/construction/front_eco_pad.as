@@ -126,9 +126,13 @@ namespace FrontEcoPad {
         return n;
     }
     // FrontReclaim: both fusions come down once the first AFUS stands and the second is started
+    // Headless 12-04 (All That Glitters, AI 15): both fusions filled the pad's only reactor bays and AFUS 1 stood
+    // off the pad, so AFUS 2 had no bay to start on and the fusions waited for it to the end. With AFUS 1
+    // standing and no free AFUS bay left on the pads, the fusions come down to make room.
     bool ReclaimFusions()
     {
-        return Active() && FrontEcoLadder::AdvFusions() >= 1 && FrontEcoLadder::AdvFusionsTotal() >= 2;
+        if (!Active() || FrontEcoLadder::AdvFusions() < 1) return false;
+        return FrontEcoLadder::AdvFusionsTotal() >= 2 || (Total(3, 3) > 0 && Total(1, 0) == 0);
     }
     int reclaimLog = -100000;
     // FrontReclaim: a fusion standing on a pad's AFUS bay (those come down first)

@@ -27,6 +27,11 @@
 namespace FrontReclaim {
     array<int> targets;          // structures being reclaimed
     array<IUnitTask@> tasks;
+    // Every structure this program retired. Headless 12-04 (All That Glitters, 70 min): 11 pad fusions got a
+    // reclaim order and none came down. The order's constructor was taken by another program (LolCannon crew
+    // 24 s later) or the 120 s order lapsed; the fusion stayed retired, and a retired structure was never a
+    // candidate again, so it stood to the end. Ours are taken up again once no order is on them.
+    array<int> retired;
 
     bool IsSupport() { return Global::AISettings::Role == AiRole::SUPPORT; }
     bool Enabled() { return Global::RoleSettings::Front::ReclaimT1EnergyAfterFusion; }
@@ -145,6 +150,9 @@ namespace FrontReclaim {
         // second is started (FrontEcoPad::ReclaimFusions); the energy margin and refund-fit waits do not apply
         const bool pad = FrontEcoPad::ReclaimFusions();
         if (IsSupport() || !(FrontEcoLadder::ReclaimFusions() || pad) || aiEconomyMgr.isEnergyStalling) return false;
+        // owner 2026-12-04 ("reclaiming the old fusions ... frees the pad for denser energy production"): the
+        // pad's fusions come down together, not one at a time
+        if (pad) return true;
         const string fus = UnitHelpers::GetFusionNameForSide(Global::AISettings::Side);
         for (uint i = 0; i < targets.length(); ++i) {
             CCircuitUnit@ t = ai.GetTeamUnit(targets[i]);
@@ -153,7 +161,6 @@ namespace FrontReclaim {
         CCircuitDef@ d = ai.GetCircuitDef(fus);
         if (d is null) return false;
         const float fusOut = FrontEcoLadder::FusionOutput(fus);
-        if (pad) return true;
         if (!ProductionMath::LowTierEnergyReclaim(FrontEcoLadder::SecondAdvFusionStands(), aiEconomyMgr.energy.income, fusOut,
             aiEconomyMgr.energy.pull, Global::RoleSettings::Front::EcoLadderFusionReclaimMargin)) return false;
         const float bank = aiEconomyMgr.metal.current, storage = aiEconomyMgr.metal.storage;
@@ -205,7 +212,7 @@ namespace FrontReclaim {
             const string n = u.circuitDef.GetName();
             const bool lowTier = level >= 1 && (n == wind || n == solar || (level == 2 && n == advSolar));
             if (!lowTier && !(t1Conv && n == converter) && !(fusions && n == fusion)) continue;
-            if (targets.find(u.id) >= 0 || Lifecycle::IsRetiring(u)) continue;
+            if (targets.find(u.id) >= 0 || (Lifecycle::IsRetiring(u) && retired.find(u.id) < 0)) continue;
             const AIFloat3 p = u.GetPos(ai.frame);
             const float toWorker = MapHelpers::SqDist(wp, p);
             if (toWorker > reach * reach) continue;
@@ -229,6 +236,7 @@ namespace FrontReclaim {
         targets.insertLast(best.id);
         tasks.insertLast(task);
         const string bestName = best.circuitDef.GetName();
+        if (retired.find(best.id) < 0) retired.insertLast(best.id);
         Lifecycle::Retire(best, Tag() + (bestName == fusion ? " fusion replaced by advanced fusions"
             : bestName == converter ? " T1 converter retired past the first fusion" : " low-tier energy replaced by a fusion"));
         GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + bestName + " id=" + best.id
