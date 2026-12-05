@@ -499,8 +499,6 @@ namespace RoleSea {
     ******************************************************************************/ 
 
     IUnitTask@ Sea_BuilderAiMakeTask(CCircuitUnit@ builder) {
-        IUnitTask@ harborRally=SeaCombat::HarborBuilderRallyTask(builder);
-        if (harborRally !is null) return harborRally;
         IUnitTask@ commander=SeaBuild::Commander(builder);
         if (commander !is null) return commander;
         IUnitTask@ coastal=SeaCoast::Build(builder);

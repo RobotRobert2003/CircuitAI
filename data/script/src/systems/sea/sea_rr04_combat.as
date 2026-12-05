@@ -240,13 +240,13 @@ namespace SeaRR04Combat {
             if (muster.units[i]==unit.id) continue;
             CCircuitUnit@ member=ai.GetTeamUnit(muster.units[i]);
             if (member is null) continue;
-            IUnitTask@ released=ConfigureScout(aiMilitaryMgr.DefaultMakeTask(member));
-            if (released !is null && aiMilitaryMgr.TransferUnit(member,released)) {
+            IUnitTask@ releasedTask=ConfigureScout(aiMilitaryMgr.DefaultMakeTask(member));
+            if (releasedTask !is null && aiMilitaryMgr.TransferUnit(member,releasedTask)) {
                 const int pending=releasing.find(member.id);
                 if (pending>=0) releasing.removeAt(uint(pending));
                 continue;
             }
-            if (released !is null && !released.IsDead()) released.Abort();
+            if (releasedTask !is null && !releasedTask.IsDead()) releasedTask.Abort();
             if (releasing.find(member.id)<0) releasing.insertLast(member.id);
         }
         GenericHelpers::LogUtil("[SEA][RR04Scout] release body="+body+" ships="+muster.units.length()
