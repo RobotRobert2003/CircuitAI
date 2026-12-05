@@ -351,10 +351,10 @@ bool CRangedWorld::AssaultJoin(int porc,int unit,int frame,int minGroup,int maxW
 }
 float CRangedWorld::GuardMetal(int porc,const AIFloat3& at,float radius) const
 {
-    std::vector<int> near;
-    Nearby(at,radius,near);
+    std::vector<int> found;  // not "near": a Windows header macro
+    Nearby(at,radius,found);
     float total=0.f;
-    for(int i:near) {
+    for(int i:found) {
         const auto& c=contacts[i];
         if(c.id==porc || c.def==nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y<-20.f) continue;
         if(c.pos.SqDistance2D(at)>radius*radius) continue;
@@ -372,7 +372,7 @@ float CRangedWorld::AssaultMetal(const AIFloat3& at,float radius) const
     float total=0.f;
     for(const auto& [id,slot]:slots) {
         if(slot.pos.SqDistance2D(at)>radius*radius) continue;
-        const CCircuitUnit* u=circuit->GetTeamUnit(id);
+        CCircuitUnit* u=circuit->GetTeamUnit(id);
         if(u==nullptr || u->IsDead() || !u->GetCircuitDef()->GetRangedPolicy().outrangeAssault) continue;
         total+=u->GetCircuitDef()->GetCostM()*std::clamp(u->GetHealthPercent(),0.f,1.f);
     }
