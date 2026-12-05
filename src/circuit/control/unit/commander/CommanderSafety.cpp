@@ -277,12 +277,27 @@ bool CCommanderController::DoctrineShot(CCircuitUnit* unit,State& s,int frame,bo
     if(pos.y<0.f) return false; // BAR D-guns do not fire submerged
     auto* def=unit->GetCircuitDef();
     const float bank=ai->GetEconomyManager()->GetEnergyCur();
-    if(!unit->IsDGunReady(frame,bank)) return false; // actual bank: the shot outranks reserves
     const float range=unit->GetDGunRange()-12;
+    // Owner 2026-12-04 (Ascendancy, legcom 12670 beside Titan 14214): a T3 in
+    // D-gun reach that is not shot says why, at most once a second, so the
+    // next miss is visible in the infolog. O(local contacts), only on a miss.
+    const auto t3Miss=[&](const char* why) {
+        if(frame<s.doctrine.logNext) return;
+        for(const auto& c:contacts) {
+            if(c.friendly || c.blocker || !c.t3) continue;
+            const float distance=commander::Length(c.pos-P(pos));
+            if(distance>range+c.radius*.5f) continue;
+            s.doctrine.logNext=frame+FRAMES_PER_SEC;
+            ai->LOG("[CommanderDoctrine] unit=%i action=t3_no_shot target=%i why=%s distance=%.0f range=%.0f energy=%.0f reload=%i targetable=%i reserved=%i frame=%i",
+                unit->GetId(),c.id,why,distance,range,bank,std::max(0,unit->GetDGunReloadFrame()-frame),int(c.targetable),int(c.reserved),frame);
+            return;
+        }
+    };
+    if(!unit->IsDGunReady(frame,bank)) { t3Miss("not_ready"); return false; } // actual bank: the shot outranks reserves
     const float speed=std::max(1.f,def->GetDGunDef()->GetDef()->GetProjectileSpeed()*30.f);
     const float width=std::min(24.f,std::max(4.f,def->GetDGunDef()->GetAoe()*.25f));
     commander::Line best; const commander::Contact* target=nullptr;
-    float bestScore=-1e30f;
+    float bestScore=-1e30f; const char* t3Why="not_scored";
     for(const auto& c:contacts) {
         if(c.friendly || c.blocker || !c.targetable || c.reserved) continue;
         if(t3Only && !c.t3) continue;
@@ -296,8 +311,20 @@ bool CCommanderController::DoctrineShot(CCircuitUnit* unit,State& s,int frame,bo
         auto line=commander::ScoreLine(contacts,P(pos),lead-P(pos),range,speed,width,
             cfg->combat.killReward,cfg->combat.friendlyMargin,c.id);
         // A T3 is worth friendly losses in the lane (the priority D-gun rule);
-        // anything else is not.
-        if(!line.requiredHit || (line.blocked && !c.t3)) continue;
+        // anything else is not. Owner 2026-12-04: ScoreLine returns at the
+        // first friendly in the lane without scoring any enemy, so a blocked
+        // line never had requiredHit and this exemption was dead since
+        // 2026-11-06: a commander held or retreating beside a Titan with its
+        // own escorts or army in the lane never fired (Ascendancy, legcom
+        // 12670 and Titan 14214). The T3 lane is the PriorityDGun lane: aimed
+        // through the target's lead, friendly losses accepted, only a friendly
+        // commander in it vetoes (checked below).
+        if(c.t3 && line.blocked) {
+            line=commander::Line{};
+            line.direction=commander::Normal(lead-P(pos));
+            line.value=c.cost; line.target=c.id; line.requiredHit=true;
+        }
+        if(!line.requiredHit || (line.blocked && !c.t3)) { if(c.t3) t3Why="no_hit"; continue; }
         bool commanderInLane=false;
         for(const auto& f:contacts) {
             if(!f.friendly || !f.blocker) continue;
@@ -307,23 +334,23 @@ bool CCommanderController::DoctrineShot(CCircuitUnit* unit,State& s,int frame,bo
                 commanderInLane=true; break;
             }
         }
-        if(commanderInLane) continue;
+        if(commanderInLane) { if(c.t3) t3Why="commander_in_lane"; continue; }
         // T3 first, then the most metal the lane kills, then the nearest.
         const float score=(c.t3?1e6f:0.f)+line.value+c.cost*.1f-distance*.01f;
         if(score>bestScore) { bestScore=score; best=line; best.target=c.id; best.requiredHit=true; target=&c; }
     }
-    if(!target) return false;
+    if(!target) { t3Miss(t3Why); return false; }
     auto* task=dynamic_cast<CControlledTask*>(unit->GetTask());
     if(!task) {
         task=ai->GetBuilderManager()->EnqueueControlled(this,unit->GetTask());
         ai->GetBuilderManager()->AssignTask(unit,task);
-        if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); return false; }
+        if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); t3Miss("task_refused"); return false; }
         s.started=frame; s.conceal.requested=unit->GetUnit()->IsCloaked(); s.failed=0; ++operation;
         writer.MoveState(unit,CCircuitDef::MoveType::HOLD_POS,"doctrine");
     }
-    if(task->GetAssignees().size()!=1 || !task->GetAssignees().count(unit) || unit->GetDGunAct()) return false;
+    if(task->GetAssignees().size()!=1 || !task->GetAssignees().count(unit) || unit->GetDGunAct()) { t3Miss("task_busy"); return false; }
     const bool t3=target->t3; const int id=target->id; const float cost=target->cost;
-    if(!Fire(unit,s,best,frame,false,false,true)) return false;
+    if(!Fire(unit,s,best,frame,false,false,true)) { t3Miss("fire_refused"); return false; }
     auto& d=s.doctrine;
     d.shot=frame; d.shotTarget=id;
     if(t3) d.recloakUntil=frame+int(cfg->doctrine.recloakSeconds*FRAMES_PER_SEC);
