@@ -65,6 +65,7 @@ namespace Tech {
             bool EcoFlakEnabled = false;
             int EcoFlakMinimum = 1, EcoFlakMaximum = 15;
             float EcoFlakCooldownSeconds = 30.f, EcoFlakBaseRadius = 1000.f;
+            float EcoFlakStartSeconds = 120.f;   // new flak frame not begun by then: site dropped
             // D-306: loss recovery is asked only by idle builders, with bounded
             // native slot queries. Production refill uses the existing event path.
             bool EconomyRecoveryEnabled = true;

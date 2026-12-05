@@ -146,8 +146,13 @@ namespace TechBuild {
         const bool big = (name == UnitHelpers::GetFusionNameForSide(side)) || (name == UnitHelpers::GetAdvFusionNameForSide(side));
         if (!t1 && !adv && !big) return true;
         // D-079: no energy structure of any tier while energy floats; the
-        // surplus is converted and the AI chases metal
-        if (TechChain::EnergyFloats()) return false;
+        // surplus is converted and the AI chases metal. Not for the AFUS with
+        // the metal bank full: converters add nothing then (Bismuth 12-04
+        // headless: the AFUS seat waited "energy not allowed" for 12 min
+        // with metal 90-100 %; same spirit as the chain's D-105)
+        const bool afusName = name == UnitHelpers::GetAdvFusionNameForSide(side);
+        if (TechChain::EnergyFloats() && !(afusName
+            && TechEconomyMath::MetalBankFull(aiEconomyMgr.metal.current, aiEconomyMgr.metal.storage))) return false;
         if (big) return true;
         CCircuitDef@ fus = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(side));
         const bool fusionUp = (fus !is null && fus.count - aiBuilderMgr.GetUnfinishedCount(fus) > 0) || IntoAfus();
