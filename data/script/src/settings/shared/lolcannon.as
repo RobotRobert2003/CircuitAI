@@ -112,6 +112,7 @@ namespace LolCannon {
     // owner 2026-11-18: when an abandoned site's crews are released (no new site found), each
     // flies home and rejoins the constructor pool within EvacHomeRadius of home or after EvacSeconds
     bool EvacuateOnAbandon = true;
+    bool EvacuateOnEveryAbandon = true;   // owner 2026-12-05: also porc moves and failed orders with no new site
     float EvacHomeRadius = 1200.0f;
     int EvacSeconds = 90;
     // further back (owner 2026-10-27): every BackOffAfter failures for one cannon (a site
@@ -195,6 +196,20 @@ namespace LolCannon {
     int CrewRecruitBatch = 10;
     int CrewOrderSeconds = 20;      // claims and recruit orders this often
     int StarterGraceSeconds = 60;   // no T2 air constructor by then: our own T2 ground constructors may start the cannon
+    // owner 2026-12-05 (Swirly Rock 11-27): once the turrets are ready, any crew member able to
+    // build the cannon orders it when the starter has not after StarterTakeoverSeconds, is more
+    // than StarterFarElmos from the site, or is a ground stand-in and that member flies
+    int StarterTakeoverSeconds = 20;
+    float StarterFarElmos = 1500.0f;
+    // owner 2026-12-05 (All That Glitters 11-27): a crew member with nothing to build waits at
+    // the site's home side (StageBack towards home), sent there when it idles more than
+    // StageRadius from the site or on unsafe ground (home if that point is unsafe too), at most
+    // every StageMoveSeconds; turret/storage slots under enemy threat are held (no miss), and
+    // SlotUnsafeMoveSeconds of that with no frame moves the site (crews walk home if none)
+    float StageRadius = 600.0f;
+    float StageBack = 400.0f;
+    int StageMoveSeconds = 8;
+    int SlotUnsafeMoveSeconds = 90;
     // firing: only the roster below, best tier first (CSuperTask::SetTargetTier),
     // the engine's own targeting otherwise (FireState)
     bool FireTiers = true;

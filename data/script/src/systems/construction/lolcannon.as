@@ -1663,6 +1663,8 @@ namespace LolCannon {
         nextPorcCheck = 0;
         turretsOpen = true; nextHold = 0; nextTurretWaitLog = 0; blockFails = 0;
         nextTurretRetry = ai.frame + Global::LolCannon::TurretRetrySeconds * SECOND;
+        turretsReadyFrom = -1; slotUnsafeFrom = -1; slotUnsafeSeen = -1;
+        stageWait.deleteAll(); stageMoved.deleteAll();
         for (uint i = 0; i < storePos.length(); ++i) { storeTask.insertLast(null); storeMiss.insertLast(0); storeDead.insertLast(false); }
         nextStoreFix = 0;
     }
@@ -1805,6 +1807,16 @@ namespace LolCannon {
         for (uint k = 0; k < at.length() && flying < atOnce; ++k) {
             if ((tasks[k] !is null && !tasks[k].IsDead()) || misses[k] >= 3) continue;
             if (aiBuilderMgr.FindOwnNear(at[k], 24.0f, d) !is null) continue;
+            // owner 2026-12-05 (All That Glitters 11-27: every turret order at the next site died
+            // under enemy threat, all slots were given up for 120 s and 50 air crew hovered):
+            // the engine drops an order on ground it judges unsafe, so such a slot is held,
+            // not ordered, and its miss is not counted (the cannon's own rule, SiteSafe)
+            if (!aiTerrainMgr.CanReachAtSafe(u, at[k], u.circuitDef.GetBuildDistance())) {
+                if (tasks[k] !is null && tasks[k].IsDead()) @tasks[k] = null;
+                if (slotUnsafeFrom < 0) slotUnsafeFrom = ai.frame;
+                slotUnsafeSeen = ai.frame;
+                continue;
+            }
             if (tasks[k] !is null) ++misses[k];   // its last order ended with nothing standing
             if (ids[k] >= 0 && !aiTerrainMgr.IsLayoutEnabled()) {
                 // FRONT: a held slot is let go for its own order, which goes there unpinned
@@ -2394,7 +2406,10 @@ namespace LolCannon {
             BeginClear("the site moved from (" + int(old.x) + ", " + int(old.z) + ")");
             return;
         }
-        if (casualty) EvacuateCrew(old);   // owner 2026-11-18: the crew of an unsafe site leaves it
+        // owner 2026-11-18: the crew of an unsafe site leaves it; owner 2026-12-05: every site
+        // given up with no new one (enemy porc, failed orders too - All That Glitters 11-27: 44
+        // air crew released under a Doomsday Machine), not only a casualty abandon
+        if (casualty || Global::LolCannon::EvacuateOnEveryAbandon) EvacuateCrew(old);
         ReleaseCrew("the cannon's site moved");
         phase = IDLE;
         nextPlan = ai.frame + 30 * SECOND;
@@ -2450,8 +2465,107 @@ namespace LolCannon {
         if (kind == STARTER) @t = CannonWork(u, true);
         if (t is null && kind == STORE) @t = StoreWork(u);
         if (t is null) @t = TurretWork(u);
-        if (t is null) @t = CannonWork(u, crewCount[STARTER] == 0);
-        return (t is null) ? Wait(3) : t;
+        if (t is null) @t = CannonWork(u, crewCount[STARTER] == 0 || MayTakeOverCannon(u));
+        if (t !is null) return t;
+        // owner 2026-12-05: nothing to build here yet - wait, and StageTick flies a crew member
+        // that is far from the site (or on unsafe ground) to the site's home side
+        IUnitTask@ w = Wait(3);
+        if (w !is null) stageWait.set(Key(u.id), @w);
+        return w;
+    }
+
+    // owner 2026-12-05 (Swirly Rock 11-27: 17/17 turrets and 9/9 storages stood for 2.5 min,
+    // the T2 ground stand-in starter sat idle at home 3300 out and no one else could order the
+    // cannon): once the turrets are ready, a crew member able to build the cannon orders it
+    // when the starter is a ground stand-in and this one flies, when the starter is more than
+    // StarterFarElmos from the site, or StarterTakeoverSeconds after the turrets were ready
+    // with no order. starterId/starterFar/starterGround are refreshed once a second (StageTick).
+    bool MayTakeOverCannon(CCircuitUnit@ u)
+    {
+        CCircuitDef@ gun = Gun();
+        if (gun is null || turretsReadyFrom < 0 || (gunTask !is null && !gunTask.IsDead()) || !u.circuitDef.CanBuild(gun)) return false;
+        if (starterId < 0 || starterId == u.id) return true;
+        if (starterGround && u.circuitDef.IsAbleToFly()) return true;
+        if (starterFar) return true;
+        return ai.frame - turretsReadyFrom >= Global::LolCannon::StarterTakeoverSeconds * SECOND;
+    }
+
+    // ---------------------------------------------------------------- staging (owner 2026-12-05)
+
+    dictionary stageWait;            // crew id -> the Wait task BuilderTask handed it
+    dictionary stageMoved;           // crew id -> frame of its last staging move
+    int turretsReadyFrom = -1;       // first frame TurretsReady() held on this site
+    int starterId = -1;
+    bool starterGround = false, starterFar = false;
+    int slotUnsafeFrom = -1;         // first frame a turret/storage slot was held for threat (cleared after 10 s of none)
+    int slotUnsafeSeen = -1;
+    int nextStarterLog = 0;
+
+    // The staging point: the site, StageBack elmos towards home.
+    AIFloat3 StagePoint()
+    {
+        const AIFloat3 home = Home();
+        const float d = sqrt(MapHelpers::SqDist(site, home));
+        if (d <= Global::LolCannon::StageBack) return home;
+        const float t = Global::LolCannon::StageBack / d;
+        return AIFloat3(site.x + (home.x - site.x) * t, site.y, site.z + (home.z - site.z) * t);
+    }
+
+    // Once a second in BUILD. O(crew): the starter's state for MayTakeOverCannon, the turrets'
+    // ready frame, the long threat hold (site moved), and crew members idle on our Wait far from
+    // the site (or where it is unsafe for them) sent to StagePoint (home if that is unsafe too),
+    // at most every StageMoveSeconds each.
+    void StageTick()
+    {
+        if (phase != BUILD || site.x < 0.0f || crewOf.isEmpty()) {
+            stageWait.deleteAll(); stageMoved.deleteAll();
+            return;
+        }
+        if (turretsReadyFrom < 0 && TurretsReady()) turretsReadyFrom = ai.frame;
+        if (slotUnsafeFrom >= 0 && ai.frame - slotUnsafeSeen > 10 * SECOND) slotUnsafeFrom = -1;
+        if (slotUnsafeFrom >= 0 && ai.frame - slotUnsafeFrom >= Global::LolCannon::SlotUnsafeMoveSeconds * SECOND && !moveBack
+            && ProjectGun() is null) {
+            GenericHelpers::LogUtil("[LolCannon] site (" + int(site.x) + ", " + int(site.z) + "): its turret or storage slots stayed under enemy threat for "
+                + ((ai.frame - slotUnsafeFrom) / SECOND) + " s; moving the site", 1);
+            slotUnsafeFrom = -1;
+            moveBack = true;
+            forceMove = true;
+            casualtyMove = true;   // no new site: the crews walk home
+        }
+        starterId = -1; starterGround = false; starterFar = false;
+        const AIFloat3 stage = StagePoint();
+        const float r = Global::LolCannon::StageRadius;
+        array<string>@ keys = crewOf.getKeys();
+        for (uint k = 0; k < keys.length(); ++k) {
+            const int id = parseInt(keys[k]);
+            CCircuitUnit@ u = ai.GetTeamUnit(id);
+            if (u is null || u.circuitDef is null) continue;
+            const AIFloat3 p = u.GetPos(ai.frame);
+            const float sq = MapHelpers::SqDist(p, site);
+            if (CrewKind(id) == STARTER) {
+                starterId = id;
+                starterGround = !u.circuitDef.IsAbleToFly();
+                starterFar = sq > Global::LolCannon::StarterFarElmos * Global::LolCannon::StarterFarElmos;
+                if (turretsReadyFrom >= 0 && (gunTask is null || gunTask.IsDead()) && ai.frame >= nextStarterLog
+                    && ai.frame - turretsReadyFrom >= Global::LolCannon::StarterTakeoverSeconds * SECOND) {
+                    nextStarterLog = ai.frame + 60 * SECOND;
+                    GenericHelpers::LogUtil("[LolCannon] starter " + u.circuitDef.GetName() + " " + id + " has not ordered the cannon "
+                        + ((ai.frame - turretsReadyFrom) / SECOND) + " s after the turrets were ready (" + int(sqrt(sq)) + " from the site, task "
+                        + (u.task is null ? "none" : "" + u.task.GetType()) + "); any able crew member may order it", 1);
+                }
+            }
+            IUnitTask@ w;
+            if (!stageWait.get(keys[k], @w) || w is null || w.IsDead() || u.task !is w) { stageWait.delete(keys[k]); continue; }
+            const bool unsafeHere = !aiTerrainMgr.CanReachAtSafe(u, p, 0.0f);
+            if (sq <= r * r && !unsafeHere) continue;
+            int64 last = 0;
+            if (stageMoved.get(keys[k], last) && ai.frame - int(last) < Global::LolCannon::StageMoveSeconds * SECOND) continue;
+            AIFloat3 to = stage;
+            if (!aiTerrainMgr.CanReachAtSafe(u, to, 0.0f)) to = Home();
+            if (MapHelpers::SqDist(p, to) < 200.0f * 200.0f) continue;
+            u.CmdMoveTo(to);
+            stageMoved.set(keys[k], int64(ai.frame));
+        }
     }
 
     // ---------------------------------------------------------------- the fire roster
@@ -3531,7 +3645,7 @@ namespace LolCannon {
         pendingAbort.resize(0);
         for (int i = int(mine.length()) - 1; i >= 0; --i)
             if (mine[i] is null || mine[i].IsDead()) mine.removeAt(i);
-        if (RoleMay()) Advance();
+        if (RoleMay()) { Advance(); StageTick(); }
         EvacTick();
         if (watchIds.length() > 0) WatchFirstTargets();
         ScoutAreas();
