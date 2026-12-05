@@ -231,7 +231,11 @@ namespace FrontReclaim {
             if (rank < bestRank || (rank == bestRank && score < bestScore)) { @best = u; bestScore = score; bestRank = rank; }
         }
         if (best is null || !aiTerrainMgr.CanReachAt(worker, best.GetPos(ai.frame), worker.circuitDef.GetBuildDistance())) return null;
-        IUnitTask@ task = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, best, 120 * SECOND));
+        // Headless 12-04 g13: a fusion reclaim takes buildtime / workertime = 54000 / 200 = 270 s for one T1 rez bot
+        // (BAR reclaims units whole at the end), so the 120 s order lapsed every time. Half again its own time.
+        const float speed = AiMax(1.0f, worker.circuitDef.GetBuildSpeed());
+        const int timeout = AiMax(120, int(1.5f * best.circuitDef.GetBuildTime() / speed));
+        IUnitTask@ task = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, best, timeout * SECOND));
         if (task is null) return null;
         targets.insertLast(best.id);
         tasks.insertLast(task);
