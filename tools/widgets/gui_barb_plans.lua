@@ -70,7 +70,14 @@ end
 -- variables directly. Here they are locals mirrored from WG.barb once a
 -- second (refreshTeams); the closures see each reassignment. Without the hub
 -- the roster is empty and nothing is requested from any AI.
-local spEcho, spGetGameFrame, spSendSkirmishAIMessage = Spring.Echo, Spring.GetGameFrame, Spring.SendSkirmishAIMessage
+local spEcho, spGetGameFrame = Spring.Echo, Spring.GetGameFrame
+-- BAR PR #10241 (2026-11-30): user widgets cannot call Spring.SendSkirmishAIMessage; the hub's
+-- SendAI writes the AI's command file instead (gui_barb_team_link.lua, cmdOutbox).
+local function spSendSkirmishAIMessage(team, msg)
+	local h = WG.barb
+	if h and h.SendAI then return h.SendAI(team, msg) end
+	return Spring.SendSkirmishAIMessage(team, msg)
+end
 local aiOrder, ais = {}, {}
 local selected, selectedAlly = nil, nil
 
@@ -2047,6 +2054,7 @@ do
     local colours = {zone={0.18,0.55,0.9,0.5}, corridor={0.45,0.8,1,0.6},
         p={0.3,0.8,1,0.9}, h={0.35,0.55,0.75,0.6}, c={1,0.85,0.35,0.95},
         s={0.4,1,0.8,0.95}, b={0.3,0.55,0.7,0.35}, t={1,0.65,0.3,0.8},
+        q={0.8,0.8,0.9,0.45},   -- a pad's blueprint bay not held yet (its ground still blocked)
         resource={1,0.55,0.25,0.9}}
     local dirs = {[0]={0,1}, {1,0}, {0,-1}, {-1,0}}
     local function dispose(d) if d and d.list then gl.DeleteList(d.list); d.list=nil end end

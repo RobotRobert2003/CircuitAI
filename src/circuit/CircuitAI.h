@@ -450,6 +450,7 @@ private:
 	std::vector<std::shared_ptr<IModule>> modules;
 
 	friend class CInitScript;
+	friend class CWidgetState;  // widget command file -> LuaMessage
 	CInitScript* script;  // owner
 	struct SCategoryInfo {
 		int air;  // over surface

@@ -146,6 +146,55 @@ local function mayCommand(teamId)
 	return spAreTeamsAllied(teamId, spGetMyTeamID()) == true
 end
 
+-- Widget -> AI commands. BAR PR #10241 (2026-11-30) makes Spring.SendSkirmishAIMessage
+-- return false for user widgets, so a command for an AI hosted here falls back to its
+-- command file LuaUI/Config/BARb/cmd/team<N>.txt (the sandbox lets user widgets write
+-- under LuaUI/Config). The AI reads it about every 250 ms of wall time and hands each new
+-- line to the same handler (src/circuit/util/WidgetState.cpp, PollCommands):
+--   barbcmd|1|<team>|<token>|<seq>   then   c|<id>|<message> ...   then   end|<seq>
+-- <token> is new for every LuaUI load, so the AI restarts its id count with it.
+-- Cost: lines are queued and each changed team's file is rewritten once per Update or
+-- GameFrame, at most 128 short lines per file. The companion BARb widgets send through
+-- WG.barb.SendAI, so this is the only writer.
+local cmdOutbox = { teams = {}, dirty = {}, made = false,
+	token = tostring(os.time()) .. "-" .. tostring(mathFloor((os.clock() % 100000) * 1000)) }
+function cmdOutbox.Queue(teamId, msg)
+	local t = cmdOutbox.teams[teamId]
+	if not t then t = { lines = {}, id = 0, seq = 0 }; cmdOutbox.teams[teamId] = t end
+	t.id = t.id + 1
+	t.lines[#t.lines + 1] = "c|" .. t.id .. "|" .. (string.gsub(msg, "[\r\n]", " "))
+	if #t.lines > 160 then
+		local keep = {}
+		for i = #t.lines - 127, #t.lines do keep[#keep + 1] = t.lines[i] end
+		t.lines = keep
+	end
+	cmdOutbox.dirty[teamId] = true
+end
+function cmdOutbox.Flush()
+	if next(cmdOutbox.dirty) == nil then return end
+	if not cmdOutbox.made then Spring.CreateDir("LuaUI/Config/BARb/cmd"); cmdOutbox.made = true end
+	for teamId in pairs(cmdOutbox.dirty) do
+		local t = cmdOutbox.teams[teamId]
+		t.seq = t.seq + 1
+		local f = io.open("LuaUI/Config/BARb/cmd/team" .. teamId .. ".txt", "w")
+		if f then
+			f:write(string.format("barbcmd|1|%d|%s|%d\n", teamId, cmdOutbox.token, t.seq))
+			for i = mathMax(1, #t.lines - 127), #t.lines do f:write(t.lines[i], "\n") end
+			f:write("end|", t.seq, "\n")
+			f:close()
+		end
+	end
+	cmdOutbox.dirty = {}
+end
+local spSendSkirmishAIMessageEngine = spSendSkirmishAIMessage
+spSendSkirmishAIMessage = function(teamId, msg)
+	local ok = spSendSkirmishAIMessageEngine(teamId, msg)
+	if ok then return ok end
+	if type(msg) ~= "string" or not hostedHere(teamId) then return ok end
+	cmdOutbox.Queue(teamId, msg)
+	return true
+end
+
 -- ---------------------------------------------------------------- state
 
 local vsx, vsy = Spring.GetViewGeometry()
@@ -940,6 +989,8 @@ local function publishServices()
 			if not mayCommand(team) then return false end
 			return spSendSkirmishAIMessage(team, message)
 		end,
+		-- any message for an AI hosted here, also from the companion widgets (no role check)
+		SendAI = function(team, message) return spSendSkirmishAIMessage(team, message) end,
 		Lease = function(owner, team, topic, renew) return svc.lease(owner, team, topic, renew) end,
 		Release = function(owner, team, topic) svc.release(owner, team, topic) end,
 		-- dock, panels, look
@@ -1185,9 +1236,11 @@ end
 function widget:Update()
 	if stateFiles.Poll then stateFiles.Poll() end
 	svc.renewLeases()
+	cmdOutbox.Flush()
 end
 
 function widget:GameFrame(n)
+	cmdOutbox.Flush()
 	if n < 90 then return end
 	if lastQueryFrame < 0 or n % QUERY_INTERVAL_FRAMES == 0 then
 		local missing = false

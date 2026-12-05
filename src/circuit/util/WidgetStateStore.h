@@ -24,6 +24,7 @@
 #ifndef SRC_CIRCUIT_UTIL_WIDGETSTATESTORE_H_
 #define SRC_CIRCUIT_UTIL_WIDGETSTATESTORE_H_
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -33,6 +34,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace circuit {
 namespace widget_state {
@@ -176,6 +178,73 @@ inline bool WriteFileAtomically(const std::filesystem::path& path, const std::st
 		std::filesystem::rename(tmp, path, ec);
 	}
 	return !ec;
+}
+
+// Widget -> AI command file. BAR PR #10241 (2026-11-30) makes Spring.SendSkirmishAIMessage
+// return false for user widgets, so the BARb widgets write their commands here instead:
+//   <writeDir>/LuaUI/Config/BARb/cmd/team<N>.txt, rewritten whole by the widget:
+//     barbcmd|<format>|<team>|<token>|<seq>
+//     c|<id>|<message>      the latest commands, ids increasing within one token
+//     end|<seq>             trailer: a torn or half-written file is retried later
+// <token> changes whenever the widget restarts (LuaUI reload), which restarts its ids.
+// Each <message> is handed to CCircuitAI::LuaMessage exactly as the engine would.
+constexpr int kCmdFormat = 1;
+constexpr std::size_t kMaxCmdFileBytes = 64 * 1024;
+
+struct SCmdCursor {
+	std::string token;
+	long long lastId = 0;
+};
+
+// Appends the commands newer than `cursor` to `out` and advances it. Returns false
+// (cursor untouched) for a file that is torn, for another team or another format.
+// O(file size); the file holds at most a few hundred short lines.
+inline bool ParseCommands(const std::string& text, int team, SCmdCursor& cursor, std::vector<std::string>& out)
+{
+	std::vector<std::string> lines;
+	std::size_t at = 0;
+	while (at < text.size()) {
+		std::size_t end = text.find('\n', at);
+		if (end == std::string::npos) end = text.size();
+		std::string line = text.substr(at, end - at);
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		if (!line.empty()) lines.push_back(std::move(line));
+		at = end + 1;
+	}
+	if (lines.size() < 2) return false;
+	// header: barbcmd|<format>|<team>|<token>|<seq>
+	const std::string& head = lines.front();
+	if (head.compare(0, 8, "barbcmd|") != 0) return false;
+	std::vector<std::string> f;
+	for (std::size_t p = 0, q; ; p = q + 1) {
+		q = head.find('|', p);
+		f.push_back(head.substr(p, q == std::string::npos ? std::string::npos : q - p));
+		if (q == std::string::npos) break;
+	}
+	if (f.size() != 5 || f[1] != std::to_string(kCmdFormat) || f[2] != std::to_string(team) || f[3].empty()) return false;
+	if (lines.back() != "end|" + f[4]) return false;
+	long long last = (f[3] == cursor.token) ? cursor.lastId : 0;
+	long long newest = last;
+	std::vector<std::string> fresh;
+	for (std::size_t i = 1; i + 1 < lines.size(); ++i) {
+		const std::string& l = lines[i];
+		if (l.compare(0, 2, "c|") != 0) continue;
+		const std::size_t bar = l.find('|', 2);
+		if (bar == std::string::npos || bar == 2 || bar - 2 > 15) continue;
+		long long id = 0;
+		bool digits = true;
+		for (std::size_t k = 2; k < bar; ++k) {
+			if (l[k] < '0' || l[k] > '9') { digits = false; break; }
+			id = id * 10 + (l[k] - '0');
+		}
+		if (!digits || id <= last) continue;
+		fresh.push_back(l.substr(bar + 1));
+		newest = std::max(newest, id);
+	}
+	cursor.token = f[3];
+	cursor.lastId = newest;
+	for (auto& m : fresh) out.push_back(std::move(m));
+	return true;
 }
 
 } // namespace widget_state

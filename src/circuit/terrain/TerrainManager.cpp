@@ -4122,6 +4122,9 @@ bool CTerrainManager::PlanEconomyPad(const std::string& name, CCircuitDef* nano,
     SetLayoutInt(name + ".converters", converters);
     SetLayoutInt(name + ".x2", bestAnchor.x2); SetLayoutInt(name + ".z2", bestAnchor.z2);
     SetLayoutInt(name + ".x", bestAnchor.x2 * 8); SetLayoutInt(name + ".z", bestAnchor.z2 * 8);
+    // the blueprint's defs, for the overlay's not-yet-held bays (DescribeLayout)
+    SetLayoutInt(name + ".defS", nano->GetId()); SetLayoutInt(name + ".defR", reactor->GetId());
+    SetLayoutInt(name + ".defC", converter->GetId());
     SetLayoutInt(name + ".minX", bounds.minX); SetLayoutInt(name + ".minZ", bounds.minZ);
     SetLayoutInt(name + ".maxX", bounds.maxX); SetLayoutInt(name + ".maxZ", bounds.maxZ);
     circuit->LOG("[Layout][Pad] %s columns=%i rows=%i facing=%i mirror=%i turrets=%i reactors=%i converters=%i/%i candidates=%i at=(%i,%i)",
@@ -6033,6 +6036,39 @@ std::string CTerrainManager::DescribeLayout() const
 		snprintf(buf, sizeof(buf), "slot:%s:%i:%i:%i:%i:%i:%c%s;", unitDef->GetName(), int(r.pos.x), int(r.pos.z), r.facing, w, d,
 				state, r.tenant ? "t" : "");
 		out += buf;
+	}
+	// Eco pads (PlanEconomyPad, FRONT's mini TECH pad): blueprint bays not held yet, because the
+	// opening's T1 eco or a unit still stands there (RestoreEconomyPad takes them later), as state
+	// 'q'. Without them the overlay shows a pad with holes. Only the opt-in observer pays:
+	// O(pads x <=84 sites x log R), no engine calls.
+	static const std::string padTag = ".minSupport";
+	for (const auto& kv : layoutInts) {
+		const std::string& key = kv.first;
+		if (key.size() <= padTag.size() || key.compare(key.size() - padTag.size(), padTag.size(), padTag) != 0) {
+			continue;
+		}
+		const std::string name = key.substr(0, key.size() - padTag.size());
+		if (GetLayoutInt(name + ".zone", 0) <= 0) {
+			continue;
+		}
+		CCircuitDef* defs[3] = {circuit->GetCircuitDefSafe(GetLayoutInt(name + ".defS", -1)),
+			circuit->GetCircuitDefSafe(GetLayoutInt(name + ".defR", -1)), circuit->GetCircuitDefSafe(GetLayoutInt(name + ".defC", -1))};
+		if (defs[0] == nullptr || defs[1] == nullptr || defs[2] == nullptr) {
+			continue;
+		}
+		const auto plan = PadPlanFromLayout(*this, name, defs[0], defs[1], defs[2]);
+		for (const auto* s : PadBlueprint(plan, GetLayoutInt(name + ".converters", 0))) {
+			CCircuitDef* def = defs[s->family];
+			const AIFloat3 pos = Pos2BuildPos(def, AIFloat3(s->slot.centre.x2 * 8.f, 0.f, s->slot.centre.z2 * 8.f), s->slot.facing);
+			if (FindSlotAt(def, pos) >= 0) {
+				continue;  // held: listed above
+			}
+			UnitDef* ud = def->GetDef();
+			const int w = (((s->slot.facing & 1) == 0) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
+			const int d = (((s->slot.facing & 1) == 1) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
+			snprintf(buf, sizeof(buf), "slot:%s:%i:%i:%i:%i:%i:q;", ud->GetName(), int(pos.x), int(pos.z), s->slot.facing, w, d);
+			out += buf;
+		}
 	}
 	return out;
 }

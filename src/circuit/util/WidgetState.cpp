@@ -14,7 +14,10 @@
 #include "Log.h"
 #include "Roots.h"
 
+#include <fstream>
+#include <iterator>
 #include <system_error>
+#include <vector>
 #include <utility>
 
 namespace circuit {
@@ -24,6 +27,9 @@ using namespace springai;
 // The check is a bool test and a clock read; at speed 20 six frames are 10 ms
 // of wall time, so the wall-clock quiet/max delays decide the write rate.
 static constexpr int FLUSH_CHECK_FRAMES = FRAMES_PER_SEC / 5;
+// Widget commands: a scheduler tick every 10 frames, a stat call at most every 250 ms of wall time.
+static constexpr int CMD_CHECK_FRAMES = FRAMES_PER_SEC / 3;
+static constexpr int CMD_POLL_MS = 250;
 
 CWidgetState::CWidgetState(CCircuitAI* circuit)
 		: circuit(circuit)
@@ -66,6 +72,25 @@ void CWidgetState::Start()
 	enabled = true;
 	checkJob = CScheduler::GameJob(&CWidgetState::Check, this);
 	circuit->GetScheduler()->RunJobEvery(checkJob, FLUSH_CHECK_FRAMES, circuit->GetSkirmishAIId() % FLUSH_CHECK_FRAMES);
+
+	// Widget -> AI commands (BAR PR #10241): the previous game's file is not ours.
+	{
+		const std::string cmdRel = "LuaUI/Config/BARb/cmd/team" + std::to_string(circuit->GetTeamId()) + ".txt";
+		DataDirs* dirs = circuit->GetCallback()->GetDataDirs();
+		Roots* cmdRoots = dirs->GetRoots();
+		char cmdAbs[absPath_sizeMax] = {'\0'};
+		const bool found = cmdRoots->LocatePath(cmdAbs, absPath_sizeMax, cmdRel.c_str(), true /*writeable*/, true /*create*/, false /*dir*/);
+		delete cmdRoots;
+		delete dirs;
+		if (found && cmdAbs[0] != '\0') {
+			cmdPath = std::filesystem::path(cmdAbs);
+			std::filesystem::remove(cmdPath, ec);
+			cmdJob = CScheduler::GameJob(&CWidgetState::PollCommands, this);
+			circuit->GetScheduler()->RunJobEvery(cmdJob, CMD_CHECK_FRAMES, circuit->GetSkirmishAIId() % CMD_CHECK_FRAMES);
+		} else {
+			circuit->LOG("[WidgetState] no writable path for %s: widget commands disabled", cmdRel.c_str());
+		}
+	}
 }
 
 void CWidgetState::Stop()
@@ -79,6 +104,52 @@ void CWidgetState::Stop()
 		scheduler->RemoveJob(checkJob);
 	}
 	checkJob = nullptr;
+	if (scheduler != nullptr && cmdJob != nullptr) {
+		scheduler->RemoveJob(cmdJob);
+	}
+	cmdJob = nullptr;
+}
+
+void CWidgetState::PollCommands()
+{
+	if (!enabled || cmdPath.empty()) {
+		return;
+	}
+	const widget_state::Clock::time_point now = widget_state::Clock::now();
+	if (now < cmdNext) {
+		return;
+	}
+	cmdNext = now + std::chrono::milliseconds(CMD_POLL_MS);
+	std::error_code ec;
+	const std::uintmax_t size = std::filesystem::file_size(cmdPath, ec);
+	if (ec) {
+		return;  // no widget has written yet
+	}
+	const std::filesystem::file_time_type time = std::filesystem::last_write_time(cmdPath, ec);
+	if (ec || (cmdSeen && size == cmdSize && time == cmdTime)) {
+		return;
+	}
+	if (size > widget_state::kMaxCmdFileBytes) {
+		cmdSeen = true; cmdSize = size; cmdTime = time;
+		circuit->LOG("[WidgetState] command file too large (%u bytes): ignored", unsigned(size));
+		return;
+	}
+	std::string text;
+	{
+		std::ifstream in(cmdPath, std::ios::binary);
+		if (!in) {
+			return;
+		}
+		text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	}
+	std::vector<std::string> messages;
+	if (!widget_state::ParseCommands(text, circuit->GetTeamId(), cmdCursor, messages)) {
+		return;  // torn: the next poll reads it again
+	}
+	cmdSeen = true; cmdSize = size; cmdTime = time;
+	for (const std::string& m : messages) {
+		circuit->LuaMessage(m.c_str());
+	}
 }
 
 void CWidgetState::SetState(const std::string& key, const std::string& value)
