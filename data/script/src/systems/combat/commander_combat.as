@@ -251,7 +251,7 @@ namespace CommanderCombat {
             Option("commander_group_high_ground_air_retry_seconds",600.f);
             Option("commander_group_high_ground_air_forward",300.f);   // owner 2026-12-04: air-only plateau ahead
             Option("commander_group_high_ground_air_prefer",64.f);     // ... beats a ground spot this much lower
-            Option("commander_group_high_ground_far_radius",480.f);    // owner 2026-12-04: adjacent plateau past the radius
+            Option("commander_group_high_ground_far_radius",550.f);    // owner 2026-12-04: adjacent plateau past the radius
             Option("commander_group_high_ground_far_gain",64.f);
             Option("commander_group_launcher_heavy",0.f);
             Option("commander_group_launcher_heavy_ahead",260.f);
