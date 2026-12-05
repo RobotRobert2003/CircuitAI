@@ -27,6 +27,8 @@ public:
 private:
     void SelectTarget(CCircuitUnit* unit,int id,int weapon,float damage,float score=-1.f);
     bool Move(CCircuitUnit* unit,const springai::AIFloat3& destination,bool escape,bool urgent=false);
+    // Owner 2026-12-03: walk to the true, height-adjusted firing range of a ghost out of reach.
+    bool GhostApproach(CCircuitUnit* unit,const springai::AIFloat3& pos,int frame,const SGhostApproach& ghost);
     void Hold(CCircuitUnit* unit,bool unsafe=false);
     void UpdateFireState(CCircuitUnit* unit,bool open);
     void Disperse(CCircuitUnit* unit);

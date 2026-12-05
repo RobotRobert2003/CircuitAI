@@ -27,6 +27,22 @@ namespace AirRaids {
             if (d !is null) wave.AddChainDef(d, priority, group);
         }
     }
+    // Geothermal Powerplant, Offshore Geothermal Powerplant, Advanced Geothermal Powerplant, Prude,
+    // Advanced Underwater Geothermal Powerplant (units.json, 12-02/12-04).
+    array<string> Geothermals()
+    {
+        return array<string> = {"armgeo", "corgeo", "leggeo", "armuwgeo", "coruwgeo", "leguwgeo",
+            "armageo", "corageo", "legageo", "armgmm", "armuwageo", "coruwageo", "leganavaladvgeo"};
+    }
+    // Fusion Reactor, Cloakable Fusion Reactor, Naval Fusion Reactor (not the advanced ones).
+    array<string> Fusions()
+    {
+        array<string> ids = UnitHelpers::GetAllFusionReactors();
+        ids.insertLast("armckfus");
+        const array<string> sides = {"armada", "cortex", "legion"};
+        for (uint i = 0; i < sides.length(); ++i) ids.insertLast(UnitHelpers::GetNavalFusionNameForSide(sides[i]));
+        return ids;
+    }
     // Owner 2026-12-02: T1 bomber chain priorities, 11 (first) .. 1 (last). Groups form clusters:
     // 0 winds + tidal generators, 1 T1 energy converters, 2 construction turrets, 3 solar collectors,
     // 4 advanced solar collectors. Unit names checked against BAR language/en/units.json.
@@ -57,9 +73,10 @@ namespace AirRaids {
         _ChainDefs(wave, winds, 1.0f, 0);
         wave.AddChainCluster(0, 11.0f, 6, 3, 2);
         wave.AddChainCluster(0, 10.0f, 2, 2, 1);
-        // 3: geothermals, offshore and advanced ones (Prude included).
-        _ChainDefs(wave, array<string> = {"armgeo", "corgeo", "leggeo", "armuwgeo", "coruwgeo", "leguwgeo",
-            "armageo", "corageo", "legageo", "armgmm", "armuwageo", "coruwageo", "leganavaladvgeo"}, 9.0f);
+        // Owner 2026-12-04: the overrides (wind blocks, geothermals, fusions) lead the chain too, so the
+        // in-flight override and the chain agree: geothermals 10.8, fusions 10.6, ahead of wind pairs (10).
+        _ChainDefs(wave, Geothermals(), 10.8f);
+        _ChainDefs(wave, Fusions(), 10.6f);
         // 4: at least 6 T1 energy converters together; a smaller group is 11.
         _ChainDefs(wave, converters, 1.0f, 1);
         wave.AddChainCluster(1, 8.0f, 6, 1, 1);
@@ -145,13 +162,18 @@ namespace AirRaids {
             Global::RoleSettings::Air::StrikeRiskScale, Global::RoleSettings::Air::StrikeArmyReserve,
             Global::RoleSettings::Air::StrikeLocalAaReserve, false);
         AirOperations::Configure(wave, true, 2);
-        // Owner 2026-11-24: in flight, a visible fusion, T1 energy converter or lab (or higher priority)
-        // within StrikeImmediateRadius takes over the mex/wind run, but only when this pack kills it in one pass.
+        // Owner 2026-12-04: a T1 raid drops its moves for an immediate attack only on a 3x2 / 2x3 wind or
+        // tidal block (SetWindGridPolicy below, first), a geothermal (2) or a fusion (1). Every other
+        // target (AFUS, converters, factories ...) waits for the chain's priority list (ConfigureChain).
         {
-            const array<string> sides = {"armada", "cortex", "legion"};
-            for (uint i = 0; i < sides.length(); ++i) {
-                wave.AllowStrikeDef(ai.GetCircuitDef(UnitHelpers::GetEnergyConverterNameForSide(sides[i])), Global::RoleSettings::Air::T1ConverterPriority);
-                wave.AllowStrikeDef(ai.GetCircuitDef(UnitHelpers::GetNavalEnergyConverterNameForSide(sides[i])), Global::RoleSettings::Air::T1ConverterPriority);
+            const array<string> geos = Geothermals(), fusions = Fusions();
+            for (uint i = 0; i < geos.length(); ++i) {
+                CCircuitDef@ d = ai.GetCircuitDef(geos[i]);
+                if (d !is null) wave.AllowImmediateDef(d, 2.0f);
+            }
+            for (uint i = 0; i < fusions.length(); ++i) {
+                CCircuitDef@ d = ai.GetCircuitDef(fusions[i]);
+                if (d !is null) wave.AllowImmediateDef(d, 1.0f);
             }
         }
         wave.SetAttackHandoffPolicy(Global::RoleSettings::Air::StrikeEarlyAttack, Global::RoleSettings::Air::T1ImmediatePriority,

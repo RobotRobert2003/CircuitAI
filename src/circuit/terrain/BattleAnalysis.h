@@ -45,6 +45,7 @@ namespace circuit {
 
 class CCircuitAI;
 class CCircuitDef;
+class CEnemyUnit;
 class CWeaponDef;
 
 class CBattleAnalysis final : public std::enable_shared_from_this<CBattleAnalysis> {
@@ -197,6 +198,29 @@ public:
 	float GetAirContactCost(int index) const;
     bool IsAirContactArmed(int index) const;
     float GetArmedAirCost() const;
+    // Owner 2026-12-04 (commander drops by heavy transport): deterministic
+    // suspicious-radar-dot classifier. Each Update samples every observed
+    // unidentified dot (engine error position, exact velocity): altitude above
+    // terrain/water, horizontal speed, terrain under it. A dot that is airborne
+    // (or over water/cliffs no ground unit stands on), holds a constant speed
+    // and matches a registered heavy transport's speed is a suspect; an
+    // identified enemy of a registered transport def in flight is one too.
+    // Dots seen on the ground are released; dots seen steadily faster than
+    // every registered transport are never suspects again.
+    void ClearSuspectAirDefs();
+    void AddSuspectAirDef(CCircuitDef* def);
+    void SetSuspectAirParams(bool enabled, float minAltitude, float speedTolerance,
+        float steadyTolerance, int minSamples);
+    int GetSuspectAirCount() const { return static_cast<int>(suspectAir.size()); }
+    int GetSuspectAirId(int i) const { return i >= 0 && i < int(suspectAir.size()) ? suspectAir[i].id : -1; }
+    springai::AIFloat3 GetSuspectAirPos(int i) const;
+    springai::AIFloat3 GetSuspectAirVel(int i) const;   // elmos per second
+    int GetSuspectAirDefId(int i) const;   // the matched (or identified) transport def
+    float GetSuspectAirHealth(int i) const;
+    float GetSuspectAirCost(int i) const;
+    bool IsSuspectAirIdentified(int i) const { return i >= 0 && i < int(suspectAir.size()) && suspectAir[i].identified; }
+    // 0 unknown, 1 ground (released), 2 other air, 3 suspect, 4 too fast (permanent)
+    int GetRadarDotState(int enemyId) const;
     float AmphThreat(const springai::AIFloat3& pos) const;
     void AddAirSpotterDef(CCircuitDef* def);
     void ClearAirSpotterDefs();
@@ -429,6 +453,25 @@ private:
     // this conservative radius (default 700, about a T1 turret's range).
     void SetUnknownHazardRange(float range);
     std::vector<springai::AIFloat3> radarDots; // observed unidentified land contacts, per Update
+    // Suspicious radar dots (see GetSuspectAirCount).
+    struct SuspectAirDef { int defId; float speed, health, cost; };
+    struct DotSample { int frame; float x, z, alt, speed, ground, relief; };
+    struct DotTrack {
+        static constexpr int N = 8;
+        DotSample s[N];
+        int count = 0, head = 0, seen = -1, state = 0, def = -1;
+    };
+    struct SuspectAir { springai::AIFloat3 pos, vel; int id, def; bool identified; };
+    std::vector<SuspectAirDef> suspectDefs;
+    std::unordered_map<int, DotTrack> dotTracks;
+    std::unordered_map<int, int> fastDots;   // enemy id -> frame last seen
+    std::vector<SuspectAir> suspectAir;
+    bool suspectEnabled = false;
+    float suspectMinAlt = 45.f, suspectSpeedTol = 0.05f, suspectSteadyTol = 0.08f;
+    int suspectMinSamples = 4;
+    int TrackRadarDot(const CEnemyUnit* e, int frame);   // returns the dot's state
+    int MatchSuspectDef(float speed) const;
+    void PruneRadarDots(int frame);
     float unknownHazardRange = 700.f;
     // Raid routes solve on the shared per-class lane grid (no per-definition
     // terrain build). Base surface threat is cached by ThreatMap publication;

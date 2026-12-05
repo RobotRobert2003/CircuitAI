@@ -119,7 +119,7 @@ namespace AirOperations {
             }
         }
     }
-    void Configure(CAirWaveTask@ wave, bool offensive, int preference)
+    void Configure(CAirWaveTask@ wave, bool offensive, int preference, bool commanders = false)
     {
         wave.SetOperationPolicy(offensive, preference, Global::Map::StartPos,
             Global::RoleSettings::Air::StrikeEscortLead, Global::RoleSettings::Air::StrikeBacklineRiskLimit,
@@ -137,6 +137,9 @@ namespace AirOperations {
         if (offensive) {
             // A committed wave exhausts each class before descending. This also
             // lets new waves finish a defeated base after its named targets die.
+            // Owner 2026-12-04: T2 waves take enemy commanders after the tier targets (factories last)
+            // and before static defences and other buildings.
+            if (commanders) wave.AddTargetFallback(9);
             wave.AddTargetFallback(3); // preserve the existing frontline assault fallback
             wave.AddTargetFallback(4); // other economy and support structures
             wave.AddTargetFallback(7); // approved heavy ground units

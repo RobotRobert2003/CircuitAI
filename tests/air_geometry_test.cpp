@@ -40,6 +40,10 @@ int main()
     assert(OperationTargetClass(8, true, false, true, false, false));
     assert(!OperationTargetClass(8, true, true, true, false, false));
     assert(!OperationTargetClass(99, false, false, false, false, true));
+    assert(OperationTargetClass(9, true, false, true, false, false, -1, true));
+    assert(!OperationTargetClass(9, true, false, true, false, false, -1, false));
+    assert(!OperationTargetClass(9, false, false, true, false, false, -1, true));
+    assert(!OperationTargetClass(9, true, true, true, false, false, -1, true));
     assert(!OperationTargetClass(4, false, false, false, false, true, 5));
     assert(!OperationTargetClass(0, false, false, false, false, true, 5));
     assert(!OperationTargetClass(4, false, false, false, true, false, 2));

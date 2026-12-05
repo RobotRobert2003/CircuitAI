@@ -798,6 +798,7 @@ void CBattleAnalysis::Update(int frame)
     groundContacts.clear();
     ghosts.clear();
     radarDots.clear();
+    suspectAir.clear();
     navalContacts.clear();
     observedWaterWeapons.assign(height.size(), 0.f);
 	const float dt = float(frame - lastDecay) / FRAMES_PER_SEC;
@@ -819,10 +820,28 @@ void CBattleAnalysis::Update(int frame)
             if (e->IsInRadarOrLOS() && !e->IsIgnore()
                 && !(e->GetData().losStatus & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL
                     | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD))
-                && std::isfinite(e->GetPos().x) && std::isfinite(e->GetPos().z) && Height(e->GetPos()) >= 0.f)
-                radarDots.push_back(e->GetPos());
+                && std::isfinite(e->GetPos().x) && std::isfinite(e->GetPos().z)) {
+                // 2026-12-04: a dot classified as airborne is not a ground hazard.
+                const int dot = suspectEnabled ? TrackRadarDot(e, frame) : 0;
+                if (dot < 2 && Height(e->GetPos()) >= 0.f) radarDots.push_back(e->GetPos());
+            }
 			continue;
 		}
+        if (suspectEnabled && d->IsAbleToFly()) {
+            // An identified transport of a registered def, in flight, is a suspect too
+            // (unarmed, so the armed-only interception would skip it).
+            for (const auto& s : suspectDefs) {
+                if (s.defId != d->GetId()) continue;
+                const AIFloat3& v = e->GetVel();
+                const AIFloat3& p = e->GetPos();
+                if (e->IsInRadarOrLOS() && !(e->GetData().losStatus & (SEnemyData::LosMask::HIDDEN
+                        | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD))
+                    && std::isfinite(p.x) && std::isfinite(p.z)
+                    && std::hypot(v.x, v.z) * FRAMES_PER_SEC >= 30.f)
+                    suspectAir.push_back({p, AIFloat3(v.x * FRAMES_PER_SEC, 0.f, v.z * FRAMES_PER_SEC), e->GetId(), s.defId, true});
+                break;
+            }
+        }
 		const float m = d->GetCostM();
         // Role-level target preferences (e.g. TECH ignoring T1 combat) must not
         // label an occupied foothold empty. Still respect hidden/dead/neutral
@@ -929,6 +948,173 @@ void CBattleAnalysis::Update(int frame)
 			add(STATIC_DEF);
 		}
 	}
+    if (suspectEnabled) PruneRadarDots(frame);
+}
+
+// ---------------------------------------------------------------- suspicious radar dots
+
+void CBattleAnalysis::ClearSuspectAirDefs()
+{
+    suspectDefs.clear();
+}
+
+void CBattleAnalysis::AddSuspectAirDef(CCircuitDef* def)
+{
+    if (def == nullptr || !def->IsAbleToFly() || def->GetSpeed() <= 0.f) return;
+    for (const auto& s : suspectDefs) if (s.defId == def->GetId()) return;
+    suspectDefs.push_back({def->GetId(), def->GetSpeed(), def->GetHealth(), def->GetCostM()});
+}
+
+void CBattleAnalysis::SetSuspectAirParams(bool enabled, float minAltitude, float speedTolerance,
+    float steadyTolerance, int minSamples)
+{
+    suspectEnabled = enabled;
+    suspectMinAlt = std::isfinite(minAltitude) ? std::clamp(minAltitude, 10.f, 500.f) : 45.f;
+    suspectSpeedTol = std::isfinite(speedTolerance) ? std::clamp(speedTolerance, 0.005f, 0.5f) : 0.05f;
+    suspectSteadyTol = std::isfinite(steadyTolerance) ? std::clamp(steadyTolerance, 0.005f, 0.5f) : 0.08f;
+    suspectMinSamples = std::clamp(minSamples, 2, DotTrack::N);
+    if (!enabled) { dotTracks.clear(); fastDots.clear(); suspectAir.clear(); }
+}
+
+int CBattleAnalysis::MatchSuspectDef(float speed) const
+{
+    int best = -1;
+    float bestErr = std::numeric_limits<float>::max();
+    for (int i = 0; i < int(suspectDefs.size()); ++i) {
+        const float err = std::fabs(speed - suspectDefs[i].speed) / suspectDefs[i].speed;
+        if (err <= suspectSpeedTol && err < bestErr) { bestErr = err; best = i; }
+    }
+    return best;
+}
+
+int CBattleAnalysis::TrackRadarDot(const CEnemyUnit* e, int frame)
+{
+    const int id = e->GetId();
+    auto fast = fastDots.find(id);
+    if (fast != fastDots.end()) { fast->second = frame; return 4; }
+    const AIFloat3& p = e->GetPos();   // engine error position for radar-only dots
+    const AIFloat3& v = e->GetVel();   // exact velocity, elmos per frame
+    // Ground under the dot: the highest of the centre and four points a radar
+    // error away, water surface at 0. A ground unit's dot (error y <= 0.2 x 96)
+    // stays near it, even beside a cliff; aircraft cruise 100+ above it.
+    const float r = 96.f;
+    const float h0 = Height(p);
+    float hMax = h0, hMin = h0;
+    const float ox[4] = {r, -r, 0.f, 0.f}, oz[4] = {0.f, 0.f, r, -r};
+    for (int k = 0; k < 4; ++k) {
+        const float h = Height(AIFloat3(p.x + ox[k], 0.f, p.z + oz[k]));
+        hMax = std::max(hMax, h); hMin = std::min(hMin, h);
+    }
+    DotTrack& t = dotTracks[id];
+    if (t.seen >= 0 && frame - t.seen > 3 * FRAMES_PER_SEC) { t.count = 0; t.head = 0; }
+    t.seen = frame;
+    DotSample& s = t.s[t.head];
+    s = {frame, p.x, p.z, p.y - std::max(0.f, hMax), std::hypot(v.x, v.z) * FRAMES_PER_SEC, h0, hMax - hMin};
+    t.head = (t.head + 1) % DotTrack::N;
+    t.count = std::min(t.count + 1, DotTrack::N);
+    const int prev = t.state;
+    if (t.count < suspectMinSamples || suspectDefs.empty()) { t.state = 0; return 0; }
+
+    // Window: the newest samples (up to 6).
+    const int n = std::min(t.count, 6);
+    float alts[DotTrack::N], speeds[DotTrack::N];
+    int terrain = 0;
+    for (int k = 0; k < n; ++k) {
+        const DotSample& q = t.s[(t.head - 1 - k + DotTrack::N) % DotTrack::N];
+        alts[k] = q.alt; speeds[k] = q.speed;
+        // Unreachable for ground units: over water but well above its surface,
+        // or over a cliff (relief within one radar error) and above its top.
+        if (q.alt > 0.5f * suspectMinAlt && (q.ground < -5.f || q.relief > 150.f)) ++terrain;
+    }
+    std::sort(alts, alts + n);
+    std::sort(speeds, speeds + n);
+    const float medAlt = alts[n / 2], medSpeed = speeds[n / 2];
+    const float spread = speeds[n - 1] - speeds[0];
+    const bool air = medAlt >= suspectMinAlt || terrain >= 2;
+    const bool steady = medSpeed >= 30.f && spread <= suspectSteadyTol * medSpeed;
+    float maxDef = 0.f;
+    for (const auto& d : suspectDefs) maxDef = std::max(maxDef, d.speed);
+    int state;
+    t.def = -1;
+    if (air && steady && medSpeed > maxDef * (1.f + suspectSpeedTol) * 1.15f) {
+        state = 4;   // steadily faster than every registered transport: never one
+        fastDots[id] = frame;
+        dotTracks.erase(id);
+    } else if (air && steady && (t.def = MatchSuspectDef(medSpeed)) >= 0) {
+        state = 3;
+    } else if (air) {
+        state = 2;
+    } else if (medAlt < 0.5f * suspectMinAlt && terrain == 0) {
+        state = 1;   // on the ground (a landed transport too): released until it flies
+    } else {
+        state = 0;
+    }
+    if (state != 4) t.state = state;
+    if (state != prev && (state >= 3 || prev == 3)) {
+        circuit->LOG("[SuspectAir] frame=%d id=%d state=%d->%d pos=%.0f,%.0f alt=%.0f speed=%.1f spread=%.1f terrain=%d match=%s",
+            frame, id, prev, state, p.x, p.z, medAlt, medSpeed, spread, terrain,
+            (state == 3 && t.def >= 0) ? circuit->GetCircuitDef(suspectDefs[t.def].defId)->GetDef()->GetName() : "-");
+    }
+    return state;
+}
+
+void CBattleAnalysis::PruneRadarDots(int frame)
+{
+    for (auto it = dotTracks.begin(); it != dotTracks.end();) {
+        const DotTrack& t = it->second;
+        if (frame - t.seen > 10 * FRAMES_PER_SEC) { it = dotTracks.erase(it); continue; }
+        if (t.seen == frame && t.state == 3 && t.def >= 0) {
+            const CEnemyUnit* e = circuit->GetEnemyManager()->GetEnemyUnit(it->first);
+            if (e != nullptr) {
+                const AIFloat3& v = e->GetVel();
+                suspectAir.push_back({e->GetPos(), AIFloat3(v.x * FRAMES_PER_SEC, 0.f, v.z * FRAMES_PER_SEC),
+                    it->first, suspectDefs[t.def].defId, false});
+            }
+        }
+        ++it;
+    }
+    // Permanent marks live as long as the enemy is known to the ally team.
+    if (frame % (60 * FRAMES_PER_SEC) < FRAMES_PER_SEC) {
+        for (auto it = fastDots.begin(); it != fastDots.end();) {
+            if (circuit->GetEnemyManager()->GetEnemyUnit(it->first) == nullptr) it = fastDots.erase(it); else ++it;
+        }
+    }
+}
+
+AIFloat3 CBattleAnalysis::GetSuspectAirPos(int i) const
+{
+    return i >= 0 && i < int(suspectAir.size()) ? suspectAir[i].pos : AIFloat3(-1.f, 0.f, -1.f);
+}
+
+AIFloat3 CBattleAnalysis::GetSuspectAirVel(int i) const
+{
+    return i >= 0 && i < int(suspectAir.size()) ? suspectAir[i].vel : AIFloat3(0.f, 0.f, 0.f);
+}
+
+int CBattleAnalysis::GetSuspectAirDefId(int i) const
+{
+    return i >= 0 && i < int(suspectAir.size()) ? suspectAir[i].def : -1;
+}
+
+float CBattleAnalysis::GetSuspectAirHealth(int i) const
+{
+    const int def = GetSuspectAirDefId(i);
+    for (const auto& s : suspectDefs) if (s.defId == def) return s.health;
+    return 0.f;
+}
+
+float CBattleAnalysis::GetSuspectAirCost(int i) const
+{
+    const int def = GetSuspectAirDefId(i);
+    for (const auto& s : suspectDefs) if (s.defId == def) return s.cost;
+    return 0.f;
+}
+
+int CBattleAnalysis::GetRadarDotState(int enemyId) const
+{
+    if (fastDots.count(enemyId) != 0) return 4;
+    auto it = dotTracks.find(enemyId);
+    return it != dotTracks.end() ? it->second.state : 0;
 }
 
 void CBattleAnalysis::SampleNavalThreat(const AIFloat3& origin, float radius)

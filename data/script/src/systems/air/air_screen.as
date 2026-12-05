@@ -8,6 +8,8 @@ namespace AirScreen {
     array<int> interceptIds;
     int updated=-100000, screenLog=-100000;
     bool responding=false, changed=true;
+    bool suspectConfigured=false;
+    dictionary suspectLogged;
     dictionary fighterDefs;
     bool IsFighter(const CCircuitDef@ d)
     {
@@ -53,7 +55,50 @@ namespace AirScreen {
         for (uint i=0;i<starts.length();++i) { const float sq=MapHelpers::SqDist(anchor,starts[i]); if (sq<nearest) { nearest=sq; enemy=starts[i]; } }
         return enemy;
     }
+    // Owner 2026-12-04: suspicious radar dots (commander drops by heavy transport).
+    // The classifier itself runs in the C++ battle snapshot; AIR registers the
+    // transport defs once and adds the guarded suspects to the interception list.
+    void ConfigureSuspects() {
+        if (suspectConfigured) return;
+        suspectConfigured=true;
+        aiBattle.ClearSuspectAirDefs();
+        const array<string>@ names=Global::RoleSettings::Air::SuspectAirDefs;
+        for (uint i=0;i<names.length();++i) { CCircuitDef@ d=ai.GetCircuitDef(names[i]); if (d !is null) aiBattle.AddSuspectAirDef(d); }
+        aiBattle.SetSuspectAirParams(Global::RoleSettings::Air::SuspectAirEnabled, Global::RoleSettings::Air::SuspectMinAltitude,
+            Global::RoleSettings::Air::SuspectSpeedTolerance, Global::RoleSettings::Air::SuspectSteadyTolerance, Global::RoleSettings::Air::SuspectMinSamples);
+    }
+    // Don't chase every dot: only one over our territory, or near an allied start
+    // and not flying away from it.
+    bool SuspectGuarded(const AIFloat3 &in p, const AIFloat3 &in v) {
+        if (AirHome::Friendly(p)) return true;
+        AirHome::Refresh();
+        const float radius=Global::RoleSettings::Air::SuspectGuardRadius;
+        float best=radius*radius; AIFloat3 start(-1,0,-1);
+        if (Global::Map::HasStart && MapHelpers::SqDist(p,Global::Map::StartPos)<=best) { best=MapHelpers::SqDist(p,Global::Map::StartPos); start=Global::Map::StartPos; }
+        for (uint i=0;i<WallHelpers::starts.length();++i) {
+            const float sq=MapHelpers::SqDist(p,WallHelpers::starts[i]);
+            if (sq<=best) { best=sq; start=WallHelpers::starts[i]; }
+        }
+        if (start.x<0) return false;
+        return best<=0.25f*radius*radius || (start.x-p.x)*v.x+(start.z-p.z)*v.z>=0.0f;
+    }
+    void AddSuspects(array<int> &inout contactIds, array<AIFloat3> &inout contactPos, array<float> &inout remaining, array<bool> &inout suspect) {
+        for (int i=0;i<aiBattle.GetSuspectAirCount();++i) {
+            const int id=aiBattle.GetSuspectAirId(i);
+            const AIFloat3 p=aiBattle.GetSuspectAirPos(i);
+            if (contactIds.find(id)>=0 || !SuspectGuarded(p,aiBattle.GetSuspectAirVel(i))) continue;
+            const float budget=aiBattle.GetSuspectAirHealth(i)*Global::RoleSettings::Air::SuspectBudgetPerHealth;
+            contactIds.insertLast(id); contactPos.insertLast(p); remaining.insertLast(budget); suspect.insertLast(true);
+            if (!suspectLogged.exists(""+id)) {
+                suspectLogged.set(""+id,true);
+                CCircuitDef@ d=ai.GetCircuitDef(aiBattle.GetSuspectAirDefId(i));
+                GenericHelpers::LogUtil("[AIR][Suspect] intercept id="+id+" as="+(d is null?"?":d.GetName())+(aiBattle.IsSuspectAirIdentified(i)?" identified":" radar dot")
+                    +" pos="+int(p.x)+","+int(p.z)+" budget="+int(budget),1);
+            }
+        }
+    }
     void Tick() {
+        ConfigureSuspects();
         if (!changed && ai.frame-updated<Global::RoleSettings::Air::InterceptUpdateSeconds*SECOND) return;
         array<string>@ ids=routes.getKeys();
         for (uint i=0;i<ids.length();++i) {
@@ -77,12 +122,13 @@ namespace AirScreen {
         const AIFloat3 centre=AirPerimeter::vertices[cells/2];
         array<float> value(cells,0);
         for (uint i=0;i<ids.length();++i) { int c=0; cellByUnit.get(ids[i],c); CCircuitUnit@ u=ai.GetTeamUnit(parseInt(ids[i])); if (u !is null && c>=0 && c<cells) value[c]+=u.circuitDef.costM; }
-        array<float> remaining; array<int> contacts, contactIds;
+        array<float> remaining; array<int> contactIds; array<AIFloat3> contactPos; array<bool> suspect;
         for (int i=0;i<aiBattle.GetAirContactCount();++i) {
             if (!aiBattle.IsAirContactArmed(i) || !AirHome::Friendly(aiBattle.GetAirContactPos(i))) continue;
-            contacts.insertLast(i); contactIds.insertLast(aiBattle.GetAirContactId(i));
+            contactPos.insertLast(aiBattle.GetAirContactPos(i)); contactIds.insertLast(aiBattle.GetAirContactId(i)); suspect.insertLast(false);
             remaining.insertLast(aiBattle.GetAirContactCost(i)*Global::RoleSettings::Air::InterceptCostRatio);
         }
+        AddSuspects(contactIds,contactPos,remaining,suspect);
         if (int(interceptIds.length())!=cells) { interceptIds.resize(cells); for(int c=0;c<cells;++c) interceptIds[c]=-1; }
         array<int> selected(cells,-1);
         // Preserve engaged groups before spending the response budget on new
@@ -100,14 +146,14 @@ namespace AirScreen {
                 if (!ProductionMath::Inside(points[p].x,points[p].z,float(AiTerrainWidth()),float(AiTerrainHeight()),0))
                     Invariants::Violation("INV-080","AIR","fighter wall endpoint outside map");
             int target=selected[c]; float best=1.0e20f;
-            for (uint j=0;selected[c]<0 && j<contacts.length();++j) {
+            for (uint j=0;selected[c]<0 && j<contactIds.length();++j) {
                 if (remaining[j]<=0) continue;
-                const float sq=MapHelpers::SqDist(points[0],aiBattle.GetAirContactPos(contacts[j]));
+                const float sq=MapHelpers::SqDist(points[0],contactPos[j]);
                 if (sq<best) { best=sq; target=int(j); }
             }
             // Commit only the final desired mission: never patrol-then-intercept.
             if (target>=0) {
-                if (!AirHome::Friendly(aiBattle.GetAirContactPos(contacts[target])))
+                if (!suspect[target] && !AirHome::Friendly(contactPos[target]))
                     Invariants::Violation("INV-093", "AIR", "defensive interception selected outside friendly territory");
                 interceptIds[c]=contactIds[target]; task.SetAirTarget(interceptIds[c]);
                 if (selected[c]<0) remaining[target]-=value[c]; responding=true;
@@ -138,5 +184,5 @@ namespace AirScreen {
         routes.set(key,@task); cellByUnit.set(key,cell); registeredFrames.set(key,ai.frame); changed=true; Tick(); return task;
     }
     void Removed(int id) { routes.delete(""+id); cellByUnit.delete(""+id); registeredFrames.delete(""+id); changed=true; }
-    void Reset() { routes.deleteAll(); cellByUnit.deleteAll(); registeredFrames.deleteAll(); AirPerimeter::Reset(); groups.resize(0); interceptIds.resize(0); updated=-100000; screenLog=-100000; responding=false; changed=true; }
+    void Reset() { suspectConfigured=false; suspectLogged.deleteAll(); routes.deleteAll(); cellByUnit.deleteAll(); registeredFrames.deleteAll(); AirPerimeter::Reset(); groups.resize(0); interceptIds.resize(0); updated=-100000; screenLog=-100000; responding=false; changed=true; }
 }

@@ -202,6 +202,31 @@ int FusionsBeforeAfus = 2;
             bool StrikeCleanupMobile = false; // preserve T1 exclusion unless explicitly enabled
             int InterceptUpdateSeconds = 2;
             float InterceptCostRatio = 1.5f;
+            // Owner 2026-12-04 (commander drops by heavy transport): suspicious radar
+            // dots. A dot that flies (altitude, or over water/cliffs) at a constant
+            // speed matching one of these transports is intercepted like an armed air
+            // contact while it is in friendly territory or within SuspectGuardRadius of
+            // an allied start and not flying away from it. Fighters sent: metal
+            // budget = the transport's health x SuspectBudgetPerHealth.
+            bool SuspectAirEnabled = true;
+            array<string> SuspectAirDefs = {"armhvytrans", "corhvytrans", "legatrans", "armdfly", "corseah", "legstronghold"};
+            float SuspectMinAltitude = 45.0f;      // engine radar error is at most +-19 in height
+            float SuspectSpeedTolerance = 0.05f;   // radar dots carry the exact velocity
+            float SuspectSteadyTolerance = 0.08f;  // max-min speed over the last 6 s
+            int SuspectMinSamples = 4;             // seconds of track before a verdict
+            float SuspectGuardRadius = 3500.0f;
+            float SuspectBudgetPerHealth = 0.5f;   // 800 HP Hephaestus -> 400 metal of fighters
+            // Owner 2026-12-04: two T1 scout planes patrol the side edges enemy transports use
+            // (AirEdgeWatch), each from EdgeWatchFrom to EdgeWatchTo of the way from the enemy
+            // starts to ours, EdgeWatchInset in from the border; ordered right after the opening scout.
+            bool EdgeWatchEnabled = true;
+            float EdgeWatchInset = 500.0f;
+            float EdgeWatchFrom = 0.5f;
+            float EdgeWatchTo = 0.9f;
+            int EdgeWatchRestockSeconds = 60;
+            int EdgeWatchRestocks = 3;
+            float EdgeWatchShadowRange = 3000.0f;   // a suspect transport this near: shadow it
+            int EdgeWatchShadowSeconds = 20;        // keep following its track this long after the last sighting
             float WorkforceHorizonSeconds = 60.0f;
             float WorkforceReserveMetal = 100.0f;
             float WorkforceReserveEnergy = 200.0f;
@@ -488,10 +513,11 @@ int FusionsBeforeAfus = 2;
             float StrikeEdgeInset = 480.0f;
             bool StrikeSynchronize = true;
             int T1RaidMinimum = 3;
-            // Owner 2026-11-24: T1 raids leave a mex/wind run for a visible fusion, T1 energy converter,
-            // lab (or anything of higher strike priority) within StrikeImmediateRadius they can kill in one pass.
-            float T1ImmediatePriority = 1.0f; // fusion 1, lab 2, adv converter 3, AFUS 4
-            float T1ConverterPriority = 1.0f; // T1 energy converters join the in-flight handoff at this priority
+            // In-flight handoff of a T1 raid to a visible override def of at least this priority that it kills
+            // in one pass. Owner 2026-12-04: the T1 overrides are the 3x2 wind/tidal block (WindGrid*),
+            // geothermals (2) and fusions (1) only (AirRaids AllowImmediateDef); 0 = wind block only.
+            // Was every strike def >= 1: fusions, T1 converters, factories, T2 converters, AFUS (owner 2026-11-24).
+            float T1ImmediatePriority = 1.0f;
             // Owner 2026-11-24: a frontline T2 wave (no affordable economy target) needs at least this many
             // bombers, and before the economy opening has flown at least the opening draw.
             int FrontlineMinBombers = 8;
@@ -847,6 +873,10 @@ int FusionsBeforeAfus = 2;
             float BomberWeightConverter = 400.0f;    // 3) T2 energy converters, naval T2 converters
             float BomberWeightAdvGeo = 20.0f;        // 4) advanced geothermals, Prude
             float BomberWeightFactory = 1.0f;        // 5) factories, all tiers
+            // Owner 2026-12-04: 6) enemy commanders, after factories and before the porc / other-building
+            // fallbacks (target class 9 first in the fallback list; chain value weight * 1000).
+            bool BomberCommanderTier = true;
+            float BomberWeightCommander = 0.5f;
 
             /******************** COMMANDER FACTORY ASSIST ********************/
             // Maximum time spent assisting the opening aircraft plant. Assistance

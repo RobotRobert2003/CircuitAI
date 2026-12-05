@@ -5,6 +5,7 @@
 #include "air_recon.as"
 #include "air_scout_sweep.as"
 #include "air_radar_pickets.as"
+#include "air_edge_watch.as"
 #include "air_base_response.as"
 #include "air_naval_support.as"
 #include "../../helpers/math/air_math.as"
@@ -102,6 +103,11 @@ namespace AirProduction {
             if (t !is null) return t;
             if (aiTerrainMgr.GetLayoutInt("air.scout.finished", 0) == 0)
                 return aiFactoryMgr.Enqueue(TaskS::Wait(false, SECOND));
+        }
+        // owner 2026-12-04: two edge watch scouts right after the opening scout (well before 3:30)
+        if (basic) {
+            @t = AirEdgeWatch::Produce(u);
+            if (t !is null) return t;
         }
         const int firstCrew = basic ? Global::RoleSettings::Air::OpeningAirConstructors : (AirEconomy::PreparingFusion() ? 2 : 1);
         @t = Recruit(u, cons, firstCrew, "constructor.recovery", Task::Priority::HIGH, true);
@@ -387,6 +393,7 @@ namespace AirProduction {
         AirRecon::Reset();
         AirScoutSweep::Reset();
         AirRadarPickets::Reset();
+        AirEdgeWatch::Reset();
         AirOperations::Reset();
         AirRaids::Reset();
         if (openingScout !is null && !openingScout.IsDead()) openingScout.Abort();
@@ -471,6 +478,7 @@ namespace AirProduction {
         AirRecon::Tick();
         AirScoutSweep::Tick();
         AirRadarPickets::Tick();
+        AirEdgeWatch::Tick();
         AirNavalSupport::Tick();
         AirOperations::Tick();
         AirRaids::Update();

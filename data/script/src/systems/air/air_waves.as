@@ -423,7 +423,7 @@ namespace AirWaves {
                 return null;
             }
             if (!plannedDefensive) {
-                AirOperations::Configure(wt, true, 5);
+                AirOperations::Configure(wt, true, 5, Global::RoleSettings::Air::BomberCommanderTier);
                 // Tiered economy targets, picked the way the Liches pick theirs (AirBomberTargets).
                 AirBomberTargets::Apply(wt);
                 // Owner 2026-12-02: after the first attack, attack the next strike-weight target in range
@@ -432,6 +432,14 @@ namespace AirWaves {
                     wt.SetChainPolicy(Global::RoleSettings::Air::StrikeChainRadius, Global::RoleSettings::Air::StrikeChainPassLimit,
                         Global::RoleSettings::Air::StrikeChainLinkScale);
                     wt.SetChainFromStrikeDefs(true);
+                    // Enemy commanders chain last, after factories (tier value 1000).
+                    if (Global::RoleSettings::Air::BomberCommanderTier) {
+                        for (int id = 1; id <= ai.GetDefCount(); ++id) {
+                            CCircuitDef@ d = ai.GetCircuitDef(id);
+                            if (d !is null && d.IsMobile() && UnitHelpers::IsCommander(d))
+                                wt.AddChainDef(d, Global::RoleSettings::Air::BomberWeightCommander * 1000.0f, -1);
+                        }
+                    }
                 }
                 // The opening draw sizes an economy raid. A blocked backline
                 // must still allow a larger, payload-funded frontline assault.

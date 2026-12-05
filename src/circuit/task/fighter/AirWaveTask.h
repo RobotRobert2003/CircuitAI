@@ -132,6 +132,9 @@ public:
     void AddTargetFallback(int preference);
     bool PickOperationTarget(const springai::AIFloat3& from, float minStaticCost, bool includePrimary = true);
     void AllowStrikeDef(CCircuitDef* def, float priority);
+    // Owner 2026-12-04: when any are given, the in-flight handoff (TryImmediateStrike) considers only
+    // these defs, at these priorities, instead of the AllowStrikeDef weights; the wind block goes first.
+    void AllowImmediateDef(CCircuitDef* def, float priority);
     void AddSearchPoint(const springai::AIFloat3& point);
     int GetBomberCount() const;
     int GetTargetsDestroyed() const { return targetsDestroyed; }
@@ -309,6 +312,7 @@ private:
     std::unordered_map<int, int> windGridIndex; // enemy id -> windGrids index
     springai::AIFloat3 assemblyPos;
     std::map<int, float> allowedStrikeDefs;
+    std::map<int, float> immediateDefs;
     std::set<int> operationBomberDefs;
     std::vector<springai::AIFloat3> operationRoute;
     std::set<int> completedTargets;
