@@ -122,6 +122,12 @@ class SeaNativeSurfaceAuditTests(unittest.TestCase):
         self.assertNotIn('SetGatherPower(wave.gather,0.0f)',waves)
         self.assertIn('active !is null && active.ids.length()>0',waves)
 
+    def test_balanced_submarine_response_has_no_stale_threshold_override(self):
+        profile=(ROOT/'data/script/experimental_balanced/main.as').read_text()
+        self.assertEqual(profile.count('AssaultSubResponseMinimum = 3'),1)
+        self.assertNotIn('AssaultSubResponseMinimum = 10',profile)
+        self.assertIn('AssaultSubResponseRatio = 2.0f',profile)
+
     def test_flagship_escorts_use_persistent_guard_tasks(self):
         operations=(ROOT/'data/script/src/systems/sea/sea_operations.as').read_text()
         protection=(ROOT/'data/script/src/systems/sea/sea_protection.as').read_text()

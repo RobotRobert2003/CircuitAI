@@ -279,9 +279,6 @@ namespace Main {
         Global::RoleSettings::Sea::FrigateDestroyerScreen = true;
         Global::RoleSettings::Sea::PreferStrongestInRange = true;
         Global::RoleSettings::Sea::T1SubmarinesAfterT2Fusions = 2;
-        Global::RoleSettings::Sea::AssaultSubResponse = true;
-        Global::RoleSettings::Sea::AssaultSubResponseMinimum = 10;
-        Global::RoleSettings::Sea::AssaultSubResponseRatio = 2.0f;
         Global::RoleSettings::Sea::T2ConstructionShips = 3;
         Global::RoleSettings::Sea::T2EconomyTemplate = true;
         // Keep the 2x2 grid for compact fallback sites.
