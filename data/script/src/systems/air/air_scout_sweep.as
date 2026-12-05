@@ -85,6 +85,10 @@ namespace AirScoutSweep {
     // every enemy spawn spot (map file, enemy box: Lanes::EnemyStarts) nearest first, then
     // flies home. tours: planes still due their tour. <= 8 spots, once per arrival.
     dictionary tours, touring;  // touring: on the tour now (its end is logged with the reason)
+    // last seen place of each flying plane and its launch frame (owner 2026-12-05,
+    // Coastlines Dry): a lost plane logs where it died, how far along the wave axis
+    // and the known air threat there, so a sweep that falls short shows where and why
+    dictionary lastSeen, launched;
     array<AIFloat3>@ Tour(const AIFloat3 &in from) {
         array<AIFloat3> left = Lanes::EnemyStarts();
         array<AIFloat3> route;
@@ -516,10 +520,32 @@ namespace AirScoutSweep {
         const int total = Wanted(0)+Wanted(1);
         if (total <= 0 || int(staging.length()) < total) return false;
         starts.resize(0); goals.resize(0); edges.resize(0);
+        // A wave picks, in each of its `total` equal bands across the map, the candidate
+        // lane with the least known air threat out to the far edge (owner 2026-12-05,
+        // Coastlines Dry: Blinks flying the band centres died at 62-87% of the way over
+        // the enemy's air defence). A band with no known threat keeps its centre lane.
+        const int n = int(staging.length());
+        array<float> threat(n, 0.0f);
+        // padding 96: the rim stands 128 inside the map edge and AirThreatAlong returns
+        // infinity for a corridor that touches the edge (every lane read inf at 128)
+        if (wave) for (int c = 0; c < n; ++c) threat[c] = aiBattle.AirThreatAlong(staging[c], rims[c], 96.0f);
+        float centreSum = 0.0f, pickedSum = 0.0f; int moved = 0;
         for (int i = 0; i < total; ++i) {
-            const int index = AiMin(int(staging.length())-1,int((float(i)+0.5f)*float(staging.length())/float(total)));
+            const int mid = AiMin(n-1,int((float(i)+0.5f)*float(n)/float(total)));
+            int index = mid;
+            if (wave) {
+                const int lo = AiMin(n-1,int(float(i)*float(n)/float(total)));
+                const int hi = AiMax(lo+1,AiMin(n,int(float(i+1)*float(n)/float(total))));
+                for (int c = lo; c < hi; ++c)
+                    if (threat[c] < threat[index] - 0.001f
+                        || (threat[c] <= threat[index] + 0.001f && AiMax(c-mid,mid-c) < AiMax(index-mid,mid-index))) index = c;
+                centreSum += threat[mid]; pickedSum += threat[index];
+                if (index != mid) ++moved;
+            }
             starts.insertLast(staging[index]); goals.insertLast(targets[index]); edges.insertLast(rims[index]);
         }
+        if (wave) GenericHelpers::LogUtil("[AIR][ScoutSweep] wave lanes: "+moved+"/"+total+" moved off their band centre for less known air threat"
+            +" (sum "+centreSum+" -> "+pickedSum+")",1);
         return true;
     }
     void Begin() {
@@ -634,6 +660,17 @@ namespace AirScoutSweep {
             +" radar="+Count(1)+"/"+Wanted(1)+" past80="+NukeScoutProbe::Clock(probe80)
             +" latest call "+NukeScoutProbe::Clock(probeCall)+" furthest="+(probeCallBest > -1000.0f ? int(probeCallBest)+"%" : "none")+" pass80="+(probeBest >= 80.0f ? "yes" : "NO"),1);
     }
+    void Lost(const string &in key) {
+        AIFloat3 at;
+        if (!lastSeen.get(key, at)) return;
+        int64 from = -1;  // int64: dictionary::get into an int can read garbage
+        launched.get(key, from);
+        const bool outward = turning.exists(key);
+        GenericHelpers::LogUtil("[AIR][ScoutSweep] lost unit="+key+" at x="+int(at.x)+" z="+int(at.z)
+            +" axis="+int(NukeScoutProbe::Progress(at))+"% "+(outward ? "outbound" : "homebound")
+            +(from >= 0 ? " after "+(ai.frame-int(from))/SECOND+" s" : "")
+            +" known air threat="+aiBattle.AirThreatAlong(at, at, 0.0f),1);
+    }
     void Tick() {
         if (!Enabled() || !AirEconomy::Active() || ai.frame-checked<SECOND) return;
         checked=ai.frame;
@@ -650,6 +687,8 @@ namespace AirScoutSweep {
         for (uint i=0;i<away.length();++i) {
             CCircuitUnit@ u=ai.GetTeamUnit(parseInt(away[i])); CRouteTask@ task; flying.get(away[i],@task);
             AIFloat3 end; endpoints.get(away[i],end); int deadline=0; expires.get(away[i],deadline);
+            if (u !is null) lastSeen.set(away[i], u.GetPos(ai.frame));
+            else Lost(away[i]);
             AIFloat3 rim;
             if (turning.get(away[i],rim)) {
                 // out to the edge first: home is the route's end, not yet its arrival
@@ -685,6 +724,7 @@ namespace AirScoutSweep {
             }
             if (u !is null && u.task is task) { u.SetIdleMode(1); u.SetFireState(u.circuitDef.GetFireState()); }
             flying.delete(away[i]); endpoints.delete(away[i]); expires.delete(away[i]); turning.delete(away[i]); tours.delete(away[i]);
+            lastSeen.delete(away[i]); launched.delete(away[i]);
             if (task !is null && !task.IsDead()) task.Abort();
         }
         if (!forming && requested && ((firstPlantFrame>=0 && Gate()) || pendUrgent)) Begin();
@@ -778,6 +818,7 @@ namespace AirScoutSweep {
             task.SetAirControl(true); task.SetTraversal(true,256,false); task.SetRoute(route);
             if (!aiMilitaryMgr.TransferUnit(u,task)) { task.Abort(); continue; }
             flying.set(ids[i],@task); endpoints.set(ids[i],end); expires.set(ids[i],ai.frame+Global::RoleSettings::Air::ScoutSweepTimeoutSeconds*SECOND);
+            lastSeen.set(ids[i], u.GetPos(ai.frame)); launched.set(ids[i], int64(ai.frame));
             members.delete(ids[i]); arrived.delete(ids[i]);
             GenericHelpers::LogUtil("[AIR][ScoutSweep] crossing unit="+u.id+" def="+u.circuitDef.GetName()+" x="+int(route[0].x)+" z="+int(route[0].z)
                 +(route.length()>1 ? " then x="+int(end.x)+" z="+int(end.z) : ""),1);
@@ -812,6 +853,6 @@ namespace AirScoutSweep {
         draftT1=-1; draftRadar=0; formedAt=-1; probeSince=-1; probe80=-1; probeBestId=-1; probeBest=-1000.0f; probeCall=-1; probeCallBest=-1000.0f; nukedAt=AIFloat3(-1,0,-1); nukedSpread=0.0f; owedNuke=false; heldUntil=-1; released=false; pendFull=false; untilFull=false;
         emergencyDraftFrame=-1; owedEmergency=false; miniDone=false; pendMini=false; wantMini=false; radarlessWave=-1;
         @assembly=null; forming=false; dispatching=false; requested=false; firstPlantFrame=-1; nextPeriodic=-1; checked=-SECOND; planAfter=0;
-        excluded.deleteAll(); members.deleteAll(); arrived.deleteAll(); flying.deleteAll(); endpoints.deleteAll(); expires.deleteAll(); caps.deleteAll(); starts.resize(0); goals.resize(0); edges.resize(0); turning.deleteAll(); tours.deleteAll(); touring.deleteAll();
+        excluded.deleteAll(); members.deleteAll(); arrived.deleteAll(); flying.deleteAll(); endpoints.deleteAll(); expires.deleteAll(); caps.deleteAll(); starts.resize(0); goals.resize(0); edges.resize(0); turning.deleteAll(); tours.deleteAll(); touring.deleteAll(); lastSeen.deleteAll(); launched.deleteAll();
     }
 }
