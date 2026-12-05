@@ -80,6 +80,8 @@ const Lever LEVERS[] = {
     {"overwhelm_ratio", &BattleSquadTemplate::overwhelmRatio, 0.f, 20.f},
     {"static_reach_margin", &BattleSquadTemplate::staticReachMargin, -1.f, 1000.f},
     {"screen_leash", &BattleSquadTemplate::screenLeash, -1.f, 2000.f},
+    {"withdraw_min", &BattleSquadTemplate::withdrawMin, -1.f, 4000.f},
+    {"withdraw_max", &BattleSquadTemplate::withdrawMax, -1.f, 4000.f},
     {"period", &BattleSquadTemplate::period, 0.5f, 30.f},
     {"log", &BattleSquadTemplate::log, 0.f, 1.f},
 };
@@ -707,23 +709,50 @@ void CBattleSquads::Decide(Squad& s, int frame)
     if (wanted == Order::ADVANCE && targetIndex >= 0) wanted = Order::ATTACK;  // an unarmed structure in reach
     // A dive walks through: it attacks economy in reach and otherwise advances, whatever the balance.
     if (s.dive && !s.homeward) wanted = targetIndex >= 0 ? Order::ATTACK : Order::ADVANCE;
+    // Owner 2026-12-05: a bounded withdrawal leg is over once the guns reach its end (or the hold runs out).
+    const bool bounded = t.withdrawMax > 0.f && !s.homeward;
+    const int holdFrames = int(t.withdrawHoldSeconds * FRAMES_PER_SEC);
+    bool legDone = false;
+    if (bounded && s.order == Order::WITHDRAW) {
+        // no leg on record (a withdrawal begun before this lever applied): treated as finished, so it re-decides
+        const AIFloat3 end(s.legFrom.x + s.legDir.x * s.legDist, 0.f, s.legFrom.z + s.legDir.z * s.legDist);
+        legDone = !Valid(s.legFrom) || gunCentre.SqDistance2D(end) < 96.f * 96.f || frame - s.orderFrame >= holdFrames;
+    }
     if (!s.homeward && s.order != Order::NONE) {
-        const squad_formation::Hysteresis h{int(t.withdrawConfirm), int(t.withdrawHoldSeconds * FRAMES_PER_SEC), t.reenterFactor};
+        // overwhelm mode: back in once the ratio clears 1 / overwhelm_ratio (x reenter_factor without legs:
+        // a bounded leg is the hysteresis, and the guns go straight back into range after it)
+        const squad_formation::Hysteresis h{int(t.withdrawConfirm), holdFrames, bounded ? 1.f : t.reenterFactor};
         const float ratio = hostile > 0.f ? own / hostile : 1e6f;
-        // overwhelm mode: back in once the ratio clears 1 / overwhelm_ratio x reenter_factor
+        const int held = !bounded || s.order != Order::WITHDRAW ? frame - s.orderFrame : (legDone ? holdFrames : 0);
         wanted = overwhelmMode
-            ? squad_formation::Settle(s.order, wanted, frame - s.orderFrame, ratio, 1.f / t.overwhelmRatio, 1.f, h, s.withdrawStreak)
-            : squad_formation::Settle(s.order, wanted, frame - s.orderFrame, ratio, t.advantageEnter, entryScale, h, s.withdrawStreak);
+            ? squad_formation::Settle(s.order, wanted, held, ratio, 1.f / t.overwhelmRatio, 1.f, h, s.withdrawStreak)
+            : squad_formation::Settle(s.order, wanted, held, ratio, t.advantageEnter, entryScale, h, s.withdrawStreak);
     }
     if (s.homeward) wanted = Order::WITHDRAW;
     if (assaultIndex >= 0) wanted = Order::ATTACK;   // owner 2026-12-04: outrange assault, whatever the balance
+    bool newLeg = bounded && legDone && s.order == Order::WITHDRAW && wanted == Order::WITHDRAW;  // still outmatched: another leg
     if (s.order == Order::NONE || battle_group::Replace(s.order, wanted, frame - s.orderFrame, int(t.orderMinSeconds * FRAMES_PER_SEC))) {
         if (wanted != s.order) {
+            if (wanted == Order::WITHDRAW && bounded) newLeg = true;
             if (t.log > 0.f) ai->LOG("SQUAD: order squad=%i label=%s %s->%s own=%.0f hostile=%.0f momentum=%.2f armed=%i members=%u target=%i frame=%i",
                 s.id, s.label.c_str(), battle_group::Name(s.order), battle_group::Name(wanted), own, hostile, s.momentum, armed,
                 unsigned(s.members.size()), s.target, frame);
             s.order = wanted; s.orderFrame = frame;
         }
+    }
+    if (s.order != Order::WITHDRAW) s.legFrom = NONE_POS;
+    if (newLeg && s.order == Order::WITHDRAW) {
+        // From where the guns stand, toward base; min..max elmos, longer the heavier the threat
+        // (at the withdraw line: min; at twice it: max).
+        const float line = overwhelmMode ? t.overwhelmRatio : (t.advantageExit > 0.f ? 1.f / t.advantageExit : 1.f);
+        const float pressure = std::clamp(hostile / std::max(1.f, own) / std::max(.01f, line) - 1.f, 0.f, 1.f);
+        const float lo = std::max(0.f, std::min(t.withdrawMin, t.withdrawMax));
+        s.legFrom = gunCentre;
+        s.legDir = squad_formation::Toward(P(gunCentre), P(base), {-s.forward.x, -s.forward.z});
+        s.legDist = lo + (t.withdrawMax - lo) * pressure;
+        s.orderFrame = frame;
+        if (t.log > 0.f) ai->LOG("SQUAD: withdraw leg squad=%i label=%s dist=%.0f own=%.0f hostile=%.0f from=%.0f,%.0f frame=%i",
+            s.id, s.label.c_str(), s.legDist, own, hostile, gunCentre.x, gunCentre.z, frame);
     }
     const AIFloat3* target = (s.order == Order::ATTACK && targetIndex >= 0) ? &contacts[targetIndex].pos : nullptr;
     // Owner 2026-12-03: an armed structure's reach, so the screen holds outside it while the guns outrange it.
@@ -735,6 +764,10 @@ void CBattleSquads::Decide(Squad& s, int frame)
     const ranged::Point c2 = P(centre);
     if (target != nullptr) {
         s.forward = squad_formation::Toward(c2, P(*target), s.forward);
+    } else if (s.order == Order::WITHDRAW && bounded && Valid(s.legFrom)) {
+        // Owner 2026-12-05: a bounded leg: the guns' row stands legDist back from where they stood.
+        s.anchor = AIFloat3(s.legFrom.x + s.legDir.x * s.legDist, 0.f, s.legFrom.z + s.legDir.z * s.legDist);
+        CTerrainManager::CorrectPosition(s.anchor);
     } else if (s.order == Order::WITHDRAW) {
         // Facing stays toward the threat; the anchor walks back toward base.
         const ranged::Point home = squad_formation::Toward(c2, P(base), {-s.forward.x, -s.forward.z});

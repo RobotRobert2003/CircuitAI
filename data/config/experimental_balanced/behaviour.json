@@ -72,6 +72,8 @@
 		// screen_leash of the guns, withdraw only from 2.5 x our value (overwhelm_ratio), porc counted only
 		// while it reaches the guns (static_reach_margin)
 		"overwhelm_ratio": 2.5, "static_reach_margin": 100, "screen_leash": 200,
+		// owner 2026-12-05: a pull-back is 450-700 elmos from where the guns stood, then back into range
+		"withdraw_min": 450, "withdraw_max": 700, "withdraw_hold_seconds": 16,
 		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},

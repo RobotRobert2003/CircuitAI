@@ -115,6 +115,13 @@ struct BattleSquadTemplate {
     //                     ahead of where the guns actually are along the axis, so the fast screen does not
     //                     run to the fight slot while the guns are still driving up. -1: off.
     float overwhelmRatio = 0.f, staticReachMargin = -1.f, screenLeash = -1.f;
+    // Owner 2026-12-05 ("when they retreat backwards for the potshots routine, it should only be 450-700
+    // elmos backwards, and then return to in range of their targets"): withdraw_max > 0 makes a withdrawal
+    // a bounded leg: the guns walk withdraw_min..withdraw_max elmos back from where they stood (the
+    // heavier the threat, the longer), and once there (or after withdraw_hold_seconds) the squad decides
+    // again: back into range of its target, or another leg while it is still outmatched. -1: off (the
+    // anchor keeps stepping withdraw_step back for the whole hold).
+    float withdrawMin = -1.f, withdrawMax = -1.f;
 };
 
 class CBattleSquads {
@@ -198,6 +205,11 @@ private:
         float momentum = 0.f, own = 0.f, hostile = 0.f;
         int created = 0;
         int withdrawStreak = 0;  // consecutive withdraw wishes (Settle)
+        // Owner 2026-12-05: the current bounded withdrawal leg (withdraw_max): where the guns stood, the
+        // way home and how far.
+        springai::AIFloat3 legFrom = springai::AIFloat3(-1.f, 0.f, -1.f);
+        ranged::Point legDir{0.f, 0.f};
+        float legDist = 0.f;
         int assaultPorc = -1;    // owner 2026-12-04: the outranging structure this squad is assaulting
         int assaultSince = -1;   // frame the assault began (held at least 10 s unless the structure dies or is heavily guarded)
         // Owner 2026-12-03: the front's (screen + utility) HP at the last decision, HP of front members
