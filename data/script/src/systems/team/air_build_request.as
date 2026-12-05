@@ -33,6 +33,15 @@ namespace AirBuildRequest {
         bool nanoDone = false;
         int nanoTries = 0;
         int nativeKey = -1;        // "cp:" keys: the native ask's key
+        // owner 2026-12-05 (AirBuildTrade): the AIR traded us its air constructors; we own the order and the crew
+        bool traded = false;
+        CCircuitDef@ gun;
+        IUnitTask@ task;
+        array<int> crew;           // traded air constructor ids, ours or still being handed over
+        int crewFrame = -1;        // frame the last crew was promised (hand-over grace)
+        int lastAsk = 0;           // frame of the last ask for a crew
+        int target = -1;           // the frame, once placed
+        int until = 0;
     }
     array<Req@> reqs;
     dictionary served;             // key -> frame an AIR's gun stood there
@@ -40,13 +49,14 @@ namespace AirBuildRequest {
     array<string> endedKeys;       // ended since the callers last drained them (PopEnded)
     array<bool> endedBuilt;
     int serialNext = 0;
+    array<int> spare;              // traded air constructors whose job ended: used first for our next air-only gun
 
     void Log(const string &in s) { GenericHelpers::LogUtil("[AirBuild] " + s, 1); }
     string At(const AIFloat3 &in p) { return "(" + int(p.x) + "," + int(p.z) + ")"; }
     bool On() { return Global::RoleSettings::Front::AirBuildEnabled && Global::RoleSettings::Front::ArtilleryHighGround; }
 
     void Reset() {
-        reqs.resize(0); served.deleteAll(); failed.deleteAll(); endedKeys.resize(0); endedBuilt.resize(0);
+        reqs.resize(0); served.deleteAll(); failed.deleteAll(); endedKeys.resize(0); endedBuilt.resize(0); spare.resize(0);
     }
 
     // The highest buildable spot near `site` that no ground standing spot of b reaches, when b reaches no higher
@@ -96,12 +106,21 @@ namespace AirBuildRequest {
         if (!On() || airSite.x < 0.0f || FailedRecently(key)) return false;
         if (Pending(key)) return true;
         Req@ r = Req(); r.serial = ++serialNext; r.key = key; r.tier = tier >= 2 ? 2 : 1; r.site = airSite;
+        if (Global::RoleSettings::Front::AirBuildTrade && TakeSpare(r) > 0) {
+            r.traded = true; r.team = ai.teamId; r.ackFrame = ai.frame; r.lastAsk = ai.frame;
+            r.until = ai.frame + Global::RoleSettings::Front::AirBuildJobSeconds * SECOND;
+            reqs.insertLast(r);
+            Log(key + ": high ground " + At(airSite) + " out of our builders' reach; our traded air constructors build "
+                + r.gun.GetName() + " (request " + r.serial + ")");
+            return true;
+        }
         if (!Send(r)) { Log(key + ": no AIR ally to build high ground " + At(airSite) + " by air"); return false; }
         reqs.insertLast(r);
         return true;
     }
     void End(Req@ r, bool built, const string &in why) {
         if (r is null) return;
+        if (r.traded) Release(r, built);
         if (built) served.set(r.key, int64(ai.frame));
         else failed.set(r.key, int64(ai.frame));
         if (r.nativeKey >= 0) aiBuilderMgr.CommanderAirResult(r.nativeKey, built);   // native keeps its own state
@@ -124,13 +143,28 @@ namespace AirBuildRequest {
     }
 
     // From AirArtillery::HandleMessage (the AIR's replies)
-    void Reply(const string &in kind, int serial, const string &in arg, int fromTeam) {
+    void Reply(const string &in kind, int serial, const string &in arg, const string &in ids, int fromTeam) {
         Req@ r = Find("", serial);
         if (r is null || r.team != fromTeam) {   // a late answer to a request we gave up or moved on: release that AIR's crew
-            if (kind == "ack") AiSendMessage("barbairbuild|cancel|" + serial, fromTeam);
+            if (kind == "ack" && ids.length() > 0) {   // traded: they are ours already, kept for the next air-only gun
+                array<string>@ parts = ids.split(",");
+                for (uint i = 0; i < parts.length(); ++i) { const int id = parseInt(parts[i]); if (id >= 0 && spare.find(id) < 0) spare.insertLast(id); }
+            } else if (kind == "ack") AiSendMessage("barbairbuild|cancel|" + serial, fromTeam);
             return;
         }
-        if (kind == "ack") { r.ackFrame = ai.frame; Log(r.key + ": AIR team " + fromTeam + " builds " + arg + " by air (request " + serial + ")"); }
+        if (kind == "ack" && ids.length() > 0) {
+            r.ackFrame = ai.frame; r.traded = true; r.crewFrame = ai.frame;
+            if (r.gun is null) @r.gun = ai.GetCircuitDef(arg);
+            if (r.until == 0) r.until = ai.frame + Global::RoleSettings::Front::AirBuildJobSeconds * SECOND;
+            array<string>@ parts = ids.split(",");
+            for (uint i = 0; i < parts.length(); ++i) { const int id = parseInt(parts[i]); if (id >= 0 && r.crew.find(id) < 0) r.crew.insertLast(id); }
+            Log(r.key + ": AIR team " + fromTeam + " traded us air constructors " + ids + " to build " + arg + " (request " + serial + ")");
+        }
+        else if (kind == "ack") { r.ackFrame = ai.frame; Log(r.key + ": AIR team " + fromTeam + " builds " + arg + " by air (request " + serial + ")"); }
+        else if (kind == "nack" && r.traded) {   // a re-ask for a lost crew: the job stands, the next ask comes in AirBuildReaskSeconds
+            r.tried.insertLast(fromTeam); Log(r.key + ": AIR team " + fromTeam + " refused a new crew (" + arg + ")");
+            if (!Send(r)) Log(r.key + ": no AIR has a free air constructor now; asking again in " + Global::RoleSettings::Front::AirBuildReaskSeconds + " s");
+        }
         else if (kind == "nack") { r.tried.insertLast(fromTeam); Log(r.key + ": AIR team " + fromTeam + " refused (" + arg + ")"); if (!Send(r)) End(r, false, "no AIR took it"); }
         else if (kind == "done") End(r, true, "AIR gun " + arg);
         else if (kind == "fail") End(r, false, arg);
@@ -155,6 +189,7 @@ namespace AirBuildRequest {
         for (int i = int(reqs.length()) - 1; i >= 0; --i) {
             Req@ r = reqs[i];
             if (r is null) { reqs.removeAt(i); continue; }
+            if (r.traded) { Work(r); continue; }
             if (r.ackFrame < 0 && ai.frame - r.sentFrame > Global::RoleSettings::Front::AirBuildAckSeconds * SECOND) {
                 r.tried.insertLast(r.team);
                 Log(r.key + ": AIR team " + r.team + " did not answer request " + r.serial);
@@ -168,6 +203,108 @@ namespace AirBuildRequest {
         }
         // ended keys nobody drained (a caller switched off) do not pile up
         while (endedKeys.length() > 32) { endedKeys.removeAt(0); endedBuilt.removeAt(0); }
+    }
+
+    // ---- owner 2026-12-05: traded crews (AirBuildTrade) ----
+    // Owner: "when FRONT asks for an AIR constructor to build an elevated Agitator or a Persecutor, the AIR con should be
+    // traded to that FRONT and stay on the job until it's finished. If that con dies, FRONT asks for another, at most
+    // once every 20 seconds."
+    // Cost: Work runs once a second per traded job (a handful), over its crew (AirBuildCons ids); CrewWork is one pass
+    // over the live requests per MakeTask ask of a FRONT builder, and returns at once when no job is traded.
+    bool Controlled(CCircuitUnit@ u) {
+        return u.task !is null && (u.task.IsExternalControlled() || u.task.GetType() == int(Task::Type::PLAYER));
+    }
+    bool Usable(CCircuitUnit@ u) {
+        return u !is null && u.circuitDef !is null && UnitHelpers::IsAirConstructor(u.circuitDef)
+            && u.GetBuildProgress() >= 1.0f && !Controlled(u);
+    }
+    // Spare traded air constructors that build the tier's gun join r's crew (r.gun set by the first); the count joined
+    int TakeSpare(Req@ r) {
+        int n = 0;
+        for (int i = int(spare.length()) - 1; i >= 0 && int(r.crew.length()) < Global::RoleSettings::Front::AirBuildCons; --i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(spare[i]);
+            if (u is null) { spare.removeAt(i); continue; }
+            if (!Usable(u)) continue;
+            CCircuitDef@ d = AirArtillery::GunFor(r.tier, u);
+            if (d is null || (r.gun !is null && !(d is r.gun))) continue;
+            @r.gun = d;
+            r.crew.insertLast(u.id); spare.removeAt(i); ++n;
+        }
+        return n;
+    }
+    // The crew's order: help the frame once placed, else the gun on the site
+    IUnitTask@ Order(Req@ r) {
+        if (r.task !is null && !r.task.IsDead()) return r.task;
+        @r.task = null;
+        if (r.gun is null) return null;
+        const int left = r.until - ai.frame;
+        if (left <= 0) return null;
+        CCircuitUnit@ frame = r.target >= 0 ? ai.GetTeamUnit(r.target) : null;
+        IUnitTask@ t;
+        if (frame !is null && frame.GetBuildProgress() < 1.0f) @t = aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, frame, left));
+        else {
+            if (r.gun.maxThisUnit >= 0 && r.gun.maxThisUnit <= r.gun.count) r.gun.maxThisUnit = r.gun.count + 1;
+            @t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::HIGH, r.gun, r.site, 0.0f, true, left));
+        }
+        if (t is null || t.IsDead()) return null;
+        // no native auto-abort: the job's own clock, crew and re-ask rules end it (as air_artillery.as Take)
+        IBuilderTask@ bt = cast<IBuilderTask>(t);
+        if (bt !is null) bt.canAutoAbort = false;
+        @r.task = t;
+        return t;
+    }
+    // Builder MakeTask (builder.as): a traded crew member asking for work goes back on its gun
+    IUnitTask@ CrewWork(CCircuitUnit@ u) {
+        if (u is null || reqs.length() == 0) return null;
+        for (uint i = 0; i < reqs.length(); ++i) {
+            Req@ r = reqs[i];
+            if (r is null || !r.traded || r.crew.find(u.id) < 0) continue;
+            return Order(r);
+        }
+        return null;
+    }
+    // The crew's ids go to the spare list (ended job: they become ordinary builders until our next air-only gun)
+    void Release(Req@ r, bool built) {
+        if (!built && r.task !is null && !r.task.IsDead()) aiBuilderMgr.AbortTask(r.task);
+        @r.task = null;
+        for (uint k = 0; k < r.crew.length(); ++k) if (spare.find(r.crew[k]) < 0) spare.insertLast(r.crew[k]);
+        r.crew.resize(0);
+    }
+    // Once a second: keep the crew on the gun, drop the dead, re-ask for a crew when none is left
+    void Work(Req@ r) {
+        IBuilderTask@ bt = cast<IBuilderTask>(r.task);
+        if (bt !is null && !bt.IsDead() && bt.target !is null) r.target = bt.target.id;
+        CCircuitUnit@ frame = r.target >= 0 ? ai.GetTeamUnit(r.target) : null;
+        if (frame !is null && frame.GetBuildProgress() >= 1.0f) { End(r, true, "traded crew built " + frame.circuitDef.GetName() + " " + frame.id); return; }
+        if (frame is null) r.target = -1;   // never placed, or the frame was destroyed: the order starts over on the site
+        if (ai.frame > r.until) { End(r, false, "not finished in " + Global::RoleSettings::Front::AirBuildJobSeconds + " s"); return; }
+        int live = 0;
+        for (int k = int(r.crew.length()) - 1; k >= 0; --k) {
+            CCircuitUnit@ u = ai.GetTeamUnit(r.crew[k]);
+            if (u is null) {
+                const int owner = ai.GetFriendlyUnitTeam(r.crew[k]);
+                if (owner >= 0 && owner != ai.teamId && ai.frame - r.crewFrame < 15 * SECOND) continue;   // still being handed over
+                Log(r.key + ": traded air constructor " + r.crew[k] + (owner < 0 ? " lost" : " never arrived") + " (request " + r.serial + ")");
+                r.crew.removeAt(k);
+                continue;
+            }
+            if (!Usable(u)) { r.crew.removeAt(k); continue; }   // a player took it over
+            ++live;
+        }
+        if (live > 0) {
+            IUnitTask@ t = Order(r);
+            if (t !is null) for (uint k = 0; k < r.crew.length(); ++k) {
+                CCircuitUnit@ u = ai.GetTeamUnit(r.crew[k]);
+                if (u !is null && !(u.task is t)) aiBuilderMgr.AssignTask(u, t);
+            }
+        }
+        if (r.crew.length() > 0) return;
+        if (TakeSpare(r) > 0) { Log(r.key + ": spare traded air constructors take over request " + r.serial); return; }
+        if (ai.frame - r.lastAsk < Global::RoleSettings::Front::AirBuildReaskSeconds * SECOND) return;
+        r.lastAsk = ai.frame;
+        r.tried.resize(0);
+        r.serial = ++serialNext;   // a fresh serial: a late ack of the old one is kept as spare
+        if (!Send(r)) Log(r.key + ": no AIR ally for a new crew; asking again in " + Global::RoleSettings::Front::AirBuildReaskSeconds + " s");
     }
 
     // The first request an AIR took whose nano turret is still owed (front_porc_cluster_counter.as AirNano)

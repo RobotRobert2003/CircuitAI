@@ -7,7 +7,8 @@
 //
 // Protocol over AiSendMessage (allies only, Team::HandleMessage):
 //     barbairbuild|req|<serial>|<tier>|<x>|<z>     FRONT -> one AIR (nearest by start, Team::Roster)
-//     barbairbuild|ack|<serial>|<def>              AIR   -> FRONT: AirBuildCons air constructors are on it
+//     barbairbuild|ack|<serial>|<def>[|<ids>]      AIR   -> FRONT: AirBuildCons air constructors are on it; with
+//                                                  AirBuildTrade (owner 2026-12-05) <ids> were given to the FRONT
 //     barbairbuild|nack|<serial>|<why>             AIR   -> FRONT: none free; the FRONT tries the next AIR
 //     barbairbuild|done|<serial>|<unitId>          AIR   -> FRONT: the gun stands (it is the AIR's unit)
 //     barbairbuild|fail|<serial>|<why>             AIR   -> FRONT: the order ended with no gun
@@ -80,7 +81,7 @@ namespace AirArtillery {
         if (u is null || u.circuitDef is null || !UnitHelpers::IsAirConstructor(u.circuitDef) || u.GetBuildProgress() < 1.0f) return false;
         if (u.task is null || u.task.IsDead()) return true;
         if (u.task.IsExternalControlled() || u.task.GetType() == int(Task::Type::RETREAT) || u.task.GetType() == int(Task::Type::PLAYER)) return false;
-        if (LolCannon::IsCrew(u.id) || OnJob(u)) return false;
+        if (LolCannon::IsCrew(u.id) || OnJob(u) || AirPadCrew::Owns(u.id) || EarlyMexUpgraders::IsClaimed(u.id)) return false;
         IBuilderTask@ bt = cast<IBuilderTask>(u.task);
         return bt is null || bt.target is null || bt.GetBuildType() >= int(Task::BuildType::REPAIR);
     }
@@ -123,6 +124,7 @@ namespace AirArtillery {
         array<CCircuitUnit@>@ cons = FreeCrew(tier, null, site, uint(Global::RoleSettings::Front::AirBuildCons));
         CCircuitDef@ gun = crewGun;
         if (gun is null || cons is null || cons.length() == 0) { AiSendMessage(MSG + "|nack|" + serial + "|no free T" + tier + " air constructor", fromTeam); return; }
+        if (Global::RoleSettings::Front::AirBuildTrade && fromTeam != ai.teamId) { Trade(serial, tier, site, fromTeam, cons, gun); return; }
         if (gun.maxThisUnit >= 0 && gun.maxThisUnit <= gun.count) gun.maxThisUnit = gun.count + 1;
         IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::HIGH, gun, site, 0.0f, true,
             Global::RoleSettings::Front::AirBuildOrderSeconds * SECOND));
@@ -143,6 +145,26 @@ namespace AirArtillery {
         AiSendMessage(MSG + "|ack|" + serial + "|" + gun.GetName(), fromTeam);
         Log("team " + fromTeam + " request " + serial + ": " + j.crew.length() + " T" + tier + " air constructors build " + gun.GetName()
             + " at (" + int(site.x) + "," + int(site.z) + ")" + (tier >= 2 ? "; T2 air constructors lent " + LentT2() : ""));
+    }
+    // Owner 2026-12-05: "when FRONT asks for an AIR constructor to build an elevated Agitator or a Persecutor, the AIR
+    // con should be traded to that FRONT and stay on the job until it's finished. If that con dies, FRONT asks for
+    // another, at most once every 20 seconds." The AIR gives the constructors away and keeps no job: the FRONT owns
+    // the order, the crew and the re-asks (air_build_request.as). AIR's own count rules (air.as) restock its air
+    // constructors. Ack: barbairbuild|ack|<serial>|<def>|<id>,<id>
+    void Trade(int serial, int tier, const AIFloat3 &in site, int fromTeam, array<CCircuitUnit@>@ cons, CCircuitDef@ gun) {
+        array<CCircuitUnit@> gift;
+        string ids;
+        for (uint i = 0; i < cons.length(); ++i) {
+            if (cons[i] is null) continue;
+            gift.insertLast(cons[i]);
+            ids += (ids.length() > 0 ? "," : "") + cons[i].id;
+        }
+        if (gift.length() == 0) { AiSendMessage(MSG + "|nack|" + serial + "|no free T" + tier + " air constructor", fromTeam); return; }
+        // the ack first: the FRONT knows the ids before the engine hands them over
+        AiSendMessage(MSG + "|ack|" + serial + "|" + gun.GetName() + "|" + ids, fromTeam);
+        ai.GiveUnits(gift, fromTeam);
+        Log("team " + fromTeam + " request " + serial + ": traded " + gift.length() + " T" + tier + " air constructors (" + ids
+            + ") to build " + gun.GetName() + " at (" + int(site.x) + "," + int(site.z) + ")");
     }
     void End(uint i, const string &in kind, const string &in why) {
         Job@ j = jobs[i];
@@ -202,7 +224,7 @@ namespace AirArtillery {
             for (uint j = 0; j < jobs.length(); ++j)
                 if (jobs[j] !is null && jobs[j].serial == serial && jobs[j].team == fromTeamId) { End(j, "", "cancelled by team " + fromTeamId); break; }
         } else {
-            AirBuildRequest::Reply(p[1], serial, p.length() >= 4 ? p[3] : "", fromTeamId);
+            AirBuildRequest::Reply(p[1], serial, p.length() >= 4 ? p[3] : "", p.length() >= 5 ? p[4] : "", fromTeamId);
         }
         return true;
     }

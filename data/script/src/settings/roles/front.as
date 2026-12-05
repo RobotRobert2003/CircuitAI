@@ -784,6 +784,12 @@ namespace Front {
             int AirBuildServeSeconds = 1200;
             int AirBuildRetrySeconds = 600;
             int AirBuildCrewlessSeconds = 30;               // AIR side: a job with no air constructor left this long is aborted
+            // owner 2026-12-05: the AIR trades its air constructors to the FRONT that asked; they stay on that gun until it
+            // stands. All of them dead: the FRONT asks again, at most once every AirBuildReaskSeconds. The job gives up only
+            // after AirBuildJobSeconds. Traded constructors whose job ended are reused for our next air-only gun first.
+            bool AirBuildTrade = true;
+            int AirBuildReaskSeconds = 20;
+            int AirBuildJobSeconds = 900;
             float PorcClusterT2JoinRadius = 1200.0f;      // a T2 seat this near the group centre has reached it
             float PorcClusterT2MinMetalIncome = 65.0f;    // 10 s minimum, exclusive ("> 65")
             // owner 2026-11-18: a T1 gun this rule built is flagged; once the T2 gate passes and a T2 seat is at the group,

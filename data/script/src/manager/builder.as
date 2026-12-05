@@ -2031,6 +2031,9 @@ namespace Builder {
 		if (Team::Ferry::IsGift(u.id)) return Team::Ferry::GiftTask(u);
 		if (Team::Recovery::IsGift(u.id))
 			return aiBuilderMgr.Enqueue(TaskB::Wait(2 * SECOND));
+		// owner, 2026-12-05: an AIR's air constructor traded to this FRONT for a high-ground gun stays on that gun
+		// until it stands (air_build_request.as CrewWork; one pass over a handful of requests, none when empty)
+		if (Global::AISettings::Role == AiRole::FRONT) { IUnitTask@ ab = AirBuildRequest::CrewWork(u); if (ab !is null) return ab; }
 		// owner, 2026-11-18: crew released from a lolcannon site abandoned for its casualties fly home first
 		{ IUnitTask@ ev = LolCannon::EvacWork(u); if (ev !is null) return ev; }
 		// owner, 2026-11-24: a builder that sees enemy air drops one AA turret, then resumes (air_sight_aa.as)
