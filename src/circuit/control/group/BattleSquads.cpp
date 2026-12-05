@@ -21,6 +21,8 @@ using battle_group::Order;
 using battle_group::Stance;
 
 namespace {
+constexpr float MAX_ASSAULT_REACH = 3000.f;           // owner 2026-12-04 outrange assault: map-wide specials excluded
+constexpr int ASSAULT_HOLD = 10 * FRAMES_PER_SEC;     // a started outrange assault is held at least 10 s
 ranged::Point P(const AIFloat3& p) { return {p.x, p.z}; }
 bool Valid(const AIFloat3& p) { return p.x >= 0.f; }
 const AIFloat3 NONE_POS(-1.f, 0.f, -1.f);
@@ -605,7 +607,9 @@ void CBattleSquads::Decide(Squad& s, int frame)
         float nearestPorc = 0.f;
         if (guns > 0.f) for (int i : nearby) {
             const auto& c = contacts[i];
-            if (c.def == nullptr || c.mobile || c.ghost || !c.armed || c.def->IsAbleToFly() || c.groundRange < guns * t.rangeFraction) continue;
+            // Map-wide specials (Juno, reach 32000) are not porc to walk into.
+            if (c.def == nullptr || c.mobile || c.ghost || !c.armed || c.def->IsAbleToFly() || c.groundRange < guns * t.rangeFraction
+                || c.groundRange > MAX_ASSAULT_REACH) continue;
             const float d = c.pos.SqDistance2D(centre);
             if (d > t.engageRadius * t.engageRadius || (assaultIndex >= 0 && d >= nearestPorc)) continue;
             assaultIndex = i; nearestPorc = d;
@@ -618,15 +622,29 @@ void CBattleSquads::Decide(Squad& s, int frame)
                 if (s.assaultPorc != c.id && t.log > 0.f)
                     ai->LOG("SQUAD: outrange assault squad=%i label=%s porc=%i (%s) reach=%.0f guns=%.0f guard=%.0f own=%.0f frame=%i",
                         s.id, s.label.c_str(), c.id, c.def->GetDef()->GetName(), c.groundRange, guns, guard, own, frame);
+                if (s.assaultPorc != c.id) s.assaultSince = frame;
                 s.assaultPorc = c.id;
                 targetIndex = assaultIndex;
                 hostile = guard;
             } else assaultIndex = -1;
         }
+        // Hold a started assault at least ASSAULT_HOLD frames while its structure is still seen and not
+        // heavily guarded (1.5 x), so a squad does not turn back after a step (cand runs flapped 1-5 s).
+        if (assaultIndex < 0 && s.assaultPorc >= 0 && frame - s.assaultSince < ASSAULT_HOLD) {
+            for (int i : nearby) {
+                const auto& c = contacts[i];
+                if (c.id != s.assaultPorc || c.ghost) continue;
+                if (world->GuardMetal(c.id, c.pos, t.outrangeAssaultRadius) < own * t.outrangeAssaultRatio * 1.5f) {
+                    assaultIndex = i; targetIndex = i;
+                }
+                break;
+            }
+        }
     }
     if (assaultIndex < 0 && s.assaultPorc >= 0) {
-        if (t.log > 0.f) ai->LOG("SQUAD: outrange assault end squad=%i porc=%i frame=%i", s.id, s.assaultPorc, frame);
-        s.assaultPorc = -1;
+        if (t.log > 0.f) ai->LOG("SQUAD: outrange assault end squad=%i porc=%i after=%.0fs frame=%i", s.id, s.assaultPorc,
+            float(frame - s.assaultSince) / FRAMES_PER_SEC, frame);
+        s.assaultPorc = -1; s.assaultSince = -1;
     }
     s.target = targetIndex >= 0 ? contacts[targetIndex].id : -1;
     s.own = own; s.hostile = hostile;

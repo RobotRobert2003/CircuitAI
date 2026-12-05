@@ -173,6 +173,7 @@ private:
         int created = 0;
         int withdrawStreak = 0;  // consecutive withdraw wishes (Settle)
         int assaultPorc = -1;    // owner 2026-12-04: the outranging structure this squad is assaulting
+        int assaultSince = -1;   // frame the assault began (held at least 10 s unless the structure dies or is heavily guarded)
         // Owner 2026-12-03: the front's (screen + utility) HP at the last decision, HP of front members
         // lost since, the smoothed loss rate (share of front HP per second) and the collapse end frame.
         float frontHp = -1.f, frontDeaths = 0.f, lossRate = 0.f; int frontFrame = -1, collapseUntil = -1;

@@ -572,6 +572,7 @@ void CRangedEngagement::UpdateOutrangeAssault(CCircuitUnit* unit,const AIFloat3&
             if(p.porcHazardList && p.porcHazardDefs.count(c.def->GetId())==0) continue;
             const float hz=world.Hz(c,p.pressStatic)+StaticMargin(p);
             if(hz<ring) continue;   // we outrange it: the normal firing ring works
+            if(c.groundRange>3000.f) continue;   // map-wide specials (Juno) are not porc to walk into
             const float d2=pos.SqDistance2D(c.pos);
             const float reach=hz+600.f;
             if(d2>reach*reach || d2>=best) continue;

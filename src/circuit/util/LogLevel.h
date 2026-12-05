@@ -62,6 +62,7 @@ inline constexpr SRule RULES[] = {
 	{"RANGED: ", 2},
 	{"RANGED: lost commander", 1},
 	{"RANGED: march push", 1},
+	{"RANGED: outrange assault", 1},
 	{"RANGEDTIME: ", 2},
 	{"SHOTREACH: ", 2},
 	{"ENEMY: ghost ", 2},
