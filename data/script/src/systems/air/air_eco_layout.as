@@ -700,8 +700,10 @@ namespace AirEcoLayout {
             const int reactors = aiTerrainMgr.GetGroupCount(aiTerrainMgr.GetLayoutInt(PAD + ".reactor", 0), false);
             const int convs = aiTerrainMgr.GetGroupCount(aiTerrainMgr.GetLayoutInt(PAD + ".converter", 0), false);
             const AIFloat3 at(float(aiTerrainMgr.GetLayoutInt(PAD + ".x", int(c.x))), 0.0f, float(aiTerrainMgr.GetLayoutInt(PAD + ".z", int(c.z))));
-            const bool small = !PadV13() && turrets < Global::RoleSettings::Air::EcoPadSiteMinTurrets || reactors < Global::RoleSettings::Air::EcoPadSiteMinReactors
-                || convs < Global::RoleSettings::Air::EcoPadSiteMinConverters;
+            // v13: the native planner already holds the 80% fit, and holds bays only a few ahead, so these counts
+            // say nothing about its size (2026-12-04: a 47/48-turret 12-AFUS plan was released on converterBays=4).
+            const bool small = !PadV13() && (turrets < Global::RoleSettings::Air::EcoPadSiteMinTurrets || reactors < Global::RoleSettings::Air::EcoPadSiteMinReactors
+                || convs < Global::RoleSettings::Air::EcoPadSiteMinConverters);
             GenericHelpers::LogUtil("[AIR][PadSite] " + (small && t + 1 < tries ? "released" : "kept") + " plan at " + int(at.x) + "," + int(at.z)
                 + " from origin " + int(c.x) + "," + int(c.z) + " score " + int(s * 100.0f) + " flat " + int(flats[best] * 100.0f)
                 + "% free " + int(builds[best] * 100.0f) + "% relief " + int(reliefs[best]) + " turrets=" + turrets + " reactorBays=" + reactors

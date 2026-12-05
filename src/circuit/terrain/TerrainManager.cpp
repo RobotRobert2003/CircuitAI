@@ -4316,7 +4316,7 @@ bool CTerrainManager::PlanAirEcoPad(const std::string& name, CCircuitDef* nano, 
     if (int(best.sites.size()) > AirPadMaxSites) best.sites.resize(AirPadMaxSites);
     std::array<int,3> groups{nextGroupId++, nextGroupId++, nextGroupId++};
     for (int g : groups) SetLayoutInt("pad.group." + std::to_string(g), 1);
-    // Zones: the bounds when nothing allied touches them, else one per site.
+    // Zones: the bounds when nothing allied touches them, else one per run of sites.
     std::vector<int> made;
     auto commit = [&](int zone) {
         if (activeLayoutZones.insert(zone).second) {
@@ -4329,18 +4329,40 @@ bool CTerrainManager::PlanAirEcoPad(const std::string& name, CCircuitDef* nano, 
     const int whole = IsAllyLayoutRectBlocked(int2(best.bounds.minX, best.bounds.minZ), int2(best.bounds.maxX, best.bounds.maxZ))
         ? 0 : ReserveZone(AIFloat3(centre.x2 * 8.f, 0.f, centre.z2 * 8.f), 0, best.bounds.Width() * 8.f, best.bounds.Depth() * 8.f, false);
     if (whole != 0) commit(whole);
+    // An allied entry touches the bounds: hold runs of consecutive sites (the planner emits them block by block)
+    // under one zone each, grown while the run's rect stays clear of allies and tight (area <= 2x its sites),
+    // instead of one zone per site (Glitters 2026-12-04: 71 zones for one pad).
+    std::vector<int> siteZone(best.sites.size(), whole);
+    if (whole == 0) {
+        auto rectOf = [&](size_t k) { return base_layout::RectFromCentre(best.sites[k].slot.centre, best.sites[k].slot.footprint, best.facing); };
+        auto area = [](const base_layout::Rect& r) { return r.Width() * r.Depth(); };
+        for (size_t i = 0; i < best.sites.size();) {
+            base_layout::Rect run = rectOf(i);
+            if (IsAllyLayoutRectBlocked(int2(run.minX, run.minZ), int2(run.maxX, run.maxZ))) { ++i; continue; }
+            int sum = area(run);
+            size_t j = i + 1;
+            for (; j < best.sites.size() && j - i < 24; ++j) {
+                const auto r = rectOf(j);
+                const base_layout::Rect u{std::min(run.minX, r.minX), std::min(run.minZ, r.minZ), std::max(run.maxX, r.maxX), std::max(run.maxZ, r.maxZ)};
+                if (area(u) > 2 * (sum + area(r)) || IsAllyLayoutRectBlocked(int2(u.minX, u.minZ), int2(u.maxX, u.maxZ))) break;
+                run = u;
+                sum += area(r);
+            }
+            const auto c = base_layout::CentreOf(run);
+            const int zone = ReserveZone(AIFloat3(c.x2 * 8.f, 0.f, c.z2 * 8.f), 0, run.Width() * 8.f, run.Depth() * 8.f, false);
+            if (zone != 0) {
+                commit(zone);
+                for (size_t k = i; k < j; ++k) siteZone[k] = zone;
+            }
+            i = j;
+        }
+    }
     int held[3] = {0, 0, 0}, deferred = 0;
     for (size_t i = 0; i < best.sites.size(); ++i) {
         const auto& s = best.sites[i];
         SetLayoutInt(name + ".s" + std::to_string(i), PackAirPadSite(int(s.family), int(s.fit), s.slot.centre.x2, s.slot.centre.z2));
-        int zone = whole;
-        if (zone == 0) {
-            const auto r = base_layout::RectFromCentre(s.slot.centre, s.slot.footprint, best.facing);
-            const auto c = base_layout::CentreOf(r);
-            zone = ReserveZone(AIFloat3(c.x2 * 8.f, 0.f, c.z2 * 8.f), 0, r.Width() * 8.f, r.Depth() * 8.f, false);
-            if (zone == 0) { ++deferred; continue; }   // an allied structure stands there: RestoreAirEcoPad
-            commit(zone);
-        }
+        const int zone = siteZone[i];
+        if (zone == 0) { ++deferred; continue; }   // an allied structure stands there: RestoreAirEcoPad
         SetLayoutInt(name + ".sz" + std::to_string(i), zone);
         if (s.fit != air_pad::FREE) continue;   // clearable: reserved once its blockers are reclaimed
         // Reactor and converter bays are held only `lead` ahead of construction: the rest of the pad's ground stays
