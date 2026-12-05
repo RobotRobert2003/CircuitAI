@@ -14,6 +14,10 @@
 //
 // One AIR per ally team runs it (the lowest team id among the AIRs). A lost scout
 // is replaced after EdgeWatchRestockSeconds, at most EdgeWatchRestocks times per edge.
+// A scout that sees a suspect transport (AirScreen suspects) within EdgeWatchShadowRange
+// leaves its patrol and shadows it, so the fighters keep it in sight (owner 2026-12-04:
+// test 1 lost contact between glimpses); it flies to where the transport should be for
+// EdgeWatchShadowSeconds after the last sighting, then returns to its edge.
 namespace AirEdgeWatch {
     class Edge {
         AIFloat3 a(-1, 0, -1), b(-1, 0, -1);
@@ -21,6 +25,9 @@ namespace AirEdgeWatch {
         int lostAt = -1;
         int restocks = 0;
         bool routed = false;
+        // a suspect transport this scout shadows (keeps in sight for the fighters)
+        int shadowId = -1, shadowSeen = -1;
+        AIFloat3 shadowPos(-1, 0, -1), shadowVel(0, 0, 0);
     }
     array<Edge@> edges;
     dictionary owned;                  // plane id -> edge index
@@ -167,6 +174,44 @@ namespace AirEdgeWatch {
         else { route.insertLast(e.b); route.insertLast(e.a); }
         if (group.SetUnitRoute(u, route, 128.0f)) e.routed = true;
     }
+    bool Shadowed(int id, Edge@ self) {
+        for (uint i = 0; i < edges.length(); ++i) if (edges[i] !is self && edges[i].shadowId == id) return true;
+        return false;
+    }
+    bool Shadow(Edge@ e, CCircuitUnit@ u) {
+        const AIFloat3 here = u.GetPos(ai.frame);
+        const float range = Global::RoleSettings::Air::EdgeWatchShadowRange;
+        int best = -1; float bd = range * range;
+        for (int i = 0; i < aiBattle.GetSuspectAirCount(); ++i) {
+            const int id = aiBattle.GetSuspectAirId(i);
+            if (id == e.shadowId) { best = i; break; }
+            if (Shadowed(id, e)) continue;
+            const float d = MapHelpers::SqDist(here, aiBattle.GetSuspectAirPos(i));
+            if (d < bd) { bd = d; best = i; }
+        }
+        if (best >= 0) {
+            const int id = aiBattle.GetSuspectAirId(best);
+            if (id != e.shadowId) {
+                const AIFloat3 p = aiBattle.GetSuspectAirPos(best);
+                GenericHelpers::LogUtil("[AIR][EdgeWatch] plane=" + u.id + " shadows suspect=" + id + " at " + int(p.x) + "," + int(p.z) + " " + Clock(ai.frame), 1);
+            }
+            e.shadowId = id; e.shadowPos = aiBattle.GetSuspectAirPos(best); e.shadowVel = aiBattle.GetSuspectAirVel(best); e.shadowSeen = ai.frame;
+        }
+        if (e.shadowId < 0) return false;
+        const float age = float(ai.frame - e.shadowSeen) / SECOND;
+        if (age > Global::RoleSettings::Air::EdgeWatchShadowSeconds) {
+            GenericHelpers::LogUtil("[AIR][EdgeWatch] plane=" + u.id + " lost suspect=" + e.shadowId + ", back to edge " + Clock(ai.frame), 1);
+            e.shadowId = -1; e.routed = false;
+            return false;
+        }
+        // where it should be now, two seconds ahead
+        const float t = age + 2.0f;
+        const AIFloat3 at = AirScreen::Clamp(AIFloat3(e.shadowPos.x + e.shadowVel.x * t, 0, e.shadowPos.z + e.shadowVel.z * t));
+        array<AIFloat3> route = {at, AirScreen::Clamp(AIFloat3(at.x + e.shadowVel.x * 2.0f, 0, at.z + e.shadowVel.z * 2.0f))};
+        group.SetUnitRoute(u, route, 128.0f);
+        e.routed = false;   // back to the patrol route once the shadow ends
+        return true;
+    }
     // Air_MilitaryAiUnitRemoved
     void Removed(CCircuitUnit@ u) {
         if (u is null || !Owns(u.id)) return;
@@ -174,14 +219,14 @@ namespace AirEdgeWatch {
         if (index < 0 || index >= int(edges.length())) return;
         Edge@ e = edges[index];
         if (e.plane != u.id) return;
-        e.plane = -1; e.routed = false; e.lostAt = ai.frame;
+        e.plane = -1; e.routed = false; e.lostAt = ai.frame; e.shadowId = -1;
         const AIFloat3 at = u.GetPos(ai.frame);
         GenericHelpers::LogUtil("[AIR][EdgeWatch] lost plane=" + u.id + " edge " + index + " at " + Clock(ai.frame)
             + " x=" + int(at.x) + " z=" + int(at.z) + " restocks=" + e.restocks + "/" + Global::RoleSettings::Air::EdgeWatchRestocks, 1);
     }
     void Tick() {
         if (!Active() || ai.frame < nextTick) return;
-        nextTick = ai.frame + 2 * SECOND;
+        nextTick = ai.frame + SECOND;
         Plan();
         if (owned.getSize() == 0) return;
         EnsureGroup();
@@ -193,7 +238,7 @@ namespace AirEdgeWatch {
             Edge@ e = edges[index];
             if (u is null || !AirRecon::Controlled(u)) {
                 owned.delete(keys[i]);
-                if (e.plane == parseInt(keys[i])) { e.plane = -1; e.routed = false; e.lostAt = ai.frame; }
+                if (e.plane == parseInt(keys[i])) { e.plane = -1; e.routed = false; e.lostAt = ai.frame; e.shadowId = -1; }
                 continue;
             }
             if (group is null) continue;
@@ -203,7 +248,7 @@ namespace AirEdgeWatch {
                 e.routed = false;
                 continue;
             }
-            Route(e, u);
+            if (!Shadow(e, u)) Route(e, u);
         }
         if (ai.frame >= nextLog) {
             nextLog = ai.frame + 60 * SECOND;
@@ -220,6 +265,6 @@ namespace AirEdgeWatch {
     void Reset() {
         if (group !is null && !group.IsDead()) group.Abort();
         @group = null; owned.deleteAll();
-        for (uint i = 0; i < edges.length(); ++i) { edges[i].plane = -1; edges[i].routed = false; }
+        for (uint i = 0; i < edges.length(); ++i) { edges[i].plane = -1; edges[i].routed = false; edges[i].shadowId = -1; }
     }
 }
