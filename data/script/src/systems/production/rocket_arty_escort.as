@@ -96,13 +96,13 @@ namespace RocketArtyEscort {
 
     // Live launchers no escort of ours follows and no battle squad owns.
     array<int> Unescorted() {
-        array<int> out;
+        array<int> loose;
         for (uint i = 0; i < arty.length(); ++i) {
             CCircuitUnit@ a = ai.GetTeamUnit(arty[i]);
             if (a is null || a.GetBuildProgress() < 1.0f || aiMilitaryMgr.BattleSquadOf(a.id) >= 0) continue;
-            out.insertLast(a.id);
+            loose.insertLast(a.id);
         }
-        return out;
+        return loose;
     }
 
     // Drop escort squads that are gone. O(S).
