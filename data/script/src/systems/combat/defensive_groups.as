@@ -332,6 +332,10 @@ namespace DefensiveGroups {
                 // over Brush Guard's opener, combat and utility recruitment.
                 IUnitTask@ commandNeeds=CommanderGroup::RecruitSupport(f);
                 if (commandNeeds !is null) return commandNeeds;
+                // Keep the current bounded rocket-escort request ahead of
+                // continuous Brush production, after constructors/commander needs.
+                IUnitTask@ rocketEscort=RocketArtyEscort::FactoryMakeTask(f);
+                if (rocketEscort !is null) return rocketEscort;
             }
             if (kind==1) {
                 const bool gantry=UnitHelpers::IsGantryLab(n);
