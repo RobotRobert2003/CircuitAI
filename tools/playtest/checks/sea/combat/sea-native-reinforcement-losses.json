@@ -1,0 +1,23 @@
+{
+  "stop_minute":5,
+  "expect":[
+    {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"first-wave","pattern":"\\[SEA\\]\\[NativeWave\\].*release=.*ships=5/5","scope":"any","by_minute":2},
+    {"key":"two-wounded","pattern":"\\[NativeLossTest\\] two surviving hulls health=70","scope":"any","after_key":"first-wave","by_minute":2},
+    {"key":"two-recovered","pattern":"\\[NativeLossTest\\] two surviving hulls health=100","scope":"any","after_key":"two-wounded","by_minute":3},
+    {"key":"reinforcement-route","pattern":"\\[SEA\\]\\[NativeReinforce\\].*route=safe","scope":"any","after_key":"first-wave","by_minute":4},
+    {"key":"two-losses","pattern":"\\[SeaArena\\].*fixture_removed team=0 unit=armpship count=2","scope":"any","by_minute":4},
+    {"key":"genuine-recall","pattern":"\\[SEA\\]\\[NativeWave\\].*recall wave=.*committed=5 healthy=3 live=3 repairing=0 next=0 destroyed=2","scope":"any","after_key":"two-losses","by_minute":5},
+    {"key":"returned-to-gather","pattern":"\\[SEA\\]\\[NativeSurfaceTask\\] fight=2 units=6 mixed=1","scope":"any","after_key":"genuine-recall","by_minute":5}
+  ],
+  "forbid":[
+    {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+    {"key":"transfer","pattern":"\\[SEA\\]\\[NativeReinforce\\].*failed|ownership changed","scope":"any"},
+    {"key":"route-owner","pattern":"\\[SEA\\]\\[NativeSurface\\] route-owner violation","scope":"any"},
+    {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"},
+    {"key":"loss-observer","pattern":"\\[NativeLossTest\\].*ERROR|Error in.*sea_native_loss_watch","scope":"any"},
+    {"key":"false-casualties","pattern":"\\[SEA\\]\\[NativeWave\\].*recall.*committed=5 healthy=3 live=5","scope":"any"},
+    {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+    {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

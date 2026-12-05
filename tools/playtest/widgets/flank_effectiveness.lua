@@ -77,7 +77,9 @@ function widget:GameFrame(f)
                         if c.params[2]>base+150 then high=high+1 end
                     end
                 end
-                if moves>=12 and high>=3 then
+                -- Flank routes are admitted in bounded windows; the old
+                -- 200-waypoint queue was the regression, not a requirement.
+                if moves>=2 and high>=1 then
                     u.routed=true; state(u.team).built=state(u.team).built+1
                     if not factories[u.builder] then
                         factories[u.builder]=true

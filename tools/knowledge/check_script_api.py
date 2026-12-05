@@ -44,16 +44,16 @@ def read(path):
         return f.read()
 
 
-def registrations():
+def registrations(script_src=SCRIPT_SRC):
     """type -> {member: declaration}; globals: name -> type; global functions: names."""
     members = {}
     global_types = {}
     global_funcs = set()
     decls = []
-    for name in sorted(os.listdir(SCRIPT_SRC)):
+    for name in sorted(os.listdir(script_src)):
         if not name.endswith(".cpp"):
             continue
-        text = read(os.path.join(SCRIPT_SRC, name))
+        text = read(os.path.join(script_src, name))
         for typ, decl in RE_METHOD.findall(text) + RE_PROPERTY.findall(text):
             members.setdefault(typ, {})[member_name(decl)] = decl
             decls.append(decl)
@@ -89,9 +89,16 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--dll", help="SkirmishAI.dll to check the used declarations against")
     ap.add_argument("--scripts", default=SCRIPT_DIR, help="Exact staged script tree; defaults to active repository data/script")
+    ap.add_argument("--registration-source", default=SCRIPT_SRC, help="Directory containing the matching native script registration .cpp files")
     args = ap.parse_args(argv)
 
-    members, global_types, _ = registrations()
+    if not os.path.isdir(args.registration_source):
+        print("Registration source directory not found: %s" % args.registration_source)
+        return 1
+    members, global_types, _ = registrations(args.registration_source)
+    if not members or not global_types:
+        print("No native script registrations found in: %s" % args.registration_source)
+        return 1
     if not os.path.isdir(args.scripts):
         print("Script directory not found: %s" % args.scripts)
         return 1

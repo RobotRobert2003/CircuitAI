@@ -1,0 +1,97 @@
+{
+    "name":  "sea-joint-launch",
+    "map":  "Glacial Gap v1.1",
+    "map_key":  "glacial",
+    "starts":  [
+                   [
+                       2300,
+                       4000
+                   ],
+                   [
+                       2300,
+                       4800
+                   ],
+                   [
+                       12000,
+                       4400
+                   ]
+               ],
+    "ally_spots":  "1,2",
+    "enemy_team":  2,
+    "checks":  "sea-joint-launch",
+    "patrol_observer":  true,
+    "enemy_routes":  [
+                         {
+                             "unit":  "corroy",
+                             "points":  [
+                                            [
+                                                5500,
+                                                4400
+                                            ],
+                                            [
+                                                5700,
+                                                4400
+                                            ]
+                                        ]
+                         }
+                     ],
+    "settings":  {
+                     "SquadControl":  "true",
+                     "JointFleet":  "true"
+                 },
+    "groups":  [
+                   {
+                       "unit":  "corsy",
+                       "team":  2,
+                       "count":  1,
+                       "position":  [
+                                        11500,
+                                        4400
+                                    ]
+                   },
+                   {
+                       "unit":  "corroy",
+                       "team":  2,
+                       "count":  4,
+                       "position":  [
+                                        5600,
+                                        4400
+                                    ],
+                       "columns":  2,
+                       "spacing":  150
+                   },
+                   {
+                       "unit":  "armpeep",
+                       "team":  0,
+                       "count":  1,
+                       "position":  [
+                                        5600,
+                                        4400
+                                    ]
+                   },
+                   {
+                       "unit":  "armroy",
+                       "team":  0,
+                       "count":  5,
+                       "position":  [
+                                        3000,
+                                        4100
+                                    ],
+                       "columns":  3,
+                       "spacing":  140,
+                       "after_seconds":  20
+                   },
+                   {
+                       "unit":  "armroy",
+                       "team":  1,
+                       "count":  5,
+                       "position":  [
+                                        3000,
+                                        4700
+                                    ],
+                       "columns":  3,
+                       "spacing":  140,
+                       "after_seconds":  20
+                   }
+               ]
+}

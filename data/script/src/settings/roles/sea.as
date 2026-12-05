@@ -80,6 +80,7 @@ namespace Sea {
             array<float> ArmadaTierOneRatios={0.5f,2.0f,1.0f};
             array<float> CortexTierOneRatios={0.5f,2.5f,1.0f};
             array<float> LegionTierOneRatios={0.5f,3.0f,1.0f};
+            int PreT2SurfaceShipsBeforeSubmarine = 6;
             array<float> ArmadaTierTwoRatios={0.5f,0.5f,2.0f};
             array<float> CortexTierTwoRatios={0.5f,0.5f,2.0f};
             array<float> LegionTierTwoRatios={0.5f,0.5f,2.0f};
@@ -88,9 +89,17 @@ namespace Sea {
             // most MaxBattleships); shore siege ships once the fleet holds
             // SiegeFleetMetal, one per SiegeShipFleetMetal (max MaxSiegeShips).
             bool CapitalShips = true;
-            int CapitalAfterCruisers = 4;
+            int CapitalAfterCruisers = 3;
             int CruisersPerBattleship = 3;
-            int MaxBattleships = 3;
+            int MaxBattleships = 5;
+            int FlagshipRequiredCruisers = 15;
+            int FlagshipRequiredBattleships = 5;
+            int T2PacketRequiredCruisers = 3;
+            int T2PacketRequiredBattleships = 1;
+            float FlagshipFleetMetal = 12000.0f;
+            int MaxFlagships = 1;
+            int FlagshipJammerEscort = 1;
+            int FlagshipAAEscort = 5;
             float SiegeShipFleetMetal = 5000.0f;
             int MaxSiegeShips = 4;
             float TierOneSiegeFleetMetal = 3000.0f; // Legion Octeres at the T1 yard
@@ -112,6 +121,7 @@ namespace Sea {
             float EngagedTargetMargin = 300.0f;
             float FrigateFiringRangeFraction = 0.85f;
             float FrigateKiteRangeFraction = 0.65f;
+            float FleetStrafeStep = 384.0f;
             int FrigateMovementCommitSeconds = 4;
             // KI-611: gun hulls that outrange a hover kite it, holding fire from
             // outside its reach plus this margin (elmos).
@@ -171,6 +181,8 @@ namespace Sea {
             // (+ ForwardRepairBuffer) and wait there to be healed, instead of
             // sailing to base. false restores the base retreat.
             bool ForwardRepair = true;
+            bool RecoverySplitRoles = false;
+            bool RepairRequireRecovery = false;
             // D-347: a rez sub keeps a resurrection this long before it may be
             // reassigned (repair jobs used to interrupt it every 2 s).
             int RecoveryResurrectCommitSeconds = 120;
@@ -182,13 +194,16 @@ namespace Sea {
             // D-351: submarine routes go out one leg at a time (elmos); the
             // next leg follows when the leg is walked. 0 = whole route.
             float SubmarineLegLength = 1024.0f;
-            float FleetLegLength = 0.0f;          // surface hulls: whole route
+            float FleetLegLength = 0.0f;          // balanced cuts surface routes into 500-elmo legs
             // D-351: a cohort keeps its current objective unless another of the
             // same rank scores this many times higher. 1 = no hold.
             float TargetHoldRatio = 1.5f;
+            bool PreferStrongestInRange = false;
             float ForwardRepairBuffer = 250.0f;
+            float ForwardRepairLeadDistance = 512.0f; // extra headroom so a closing enemy does not pin the hold
+            int ForwardRepairSearchCells = 3;     // 7x7 cells: include long-ranged naval fire before choosing a hold
             float ForwardRepairHealth = 0.75f;     // publish a point below this health
-            float ForwardRepairMaxDistance = 2000.0f;
+            float ForwardRepairMaxDistance = 3000.0f;
             int ForwardRepairSeconds = 30;         // a point expires unless renewed
             float UnknownContactRange = 500.0f;    // sonar contact with no definition
             int ConverterAnnexes = 4;
@@ -212,13 +227,20 @@ namespace Sea {
             int InvasionLabTurrets = 6, InvasionGantryTurrets = 12;
             int InvasionWaveSize = 6, InvasionWaveSeconds = 90;
             bool CompactEconomy = true; // compact layout/economy policy; independent of experimental fleet/production
+            bool ContinuousEconomy = false;
+            int OpeningTidals = 0;
+            int OpeningMexes = 4;
             int EconomyTurretSide = 4;
+            bool T2EconomyTemplate = false;
             int TidalClusterSites = 48;
             float FactoryEconomyClearance = 128.0f;
             int FusionMinimumTurrets = 2;
+            int T2EconomyCaretakerTarget = 2;
             // SEA layout economies size conversion from actual surplus, not
             // the legacy 40 M/s ceiling (still retained for legacy callers).
             int ConverterParallelProjects = 3;
+            int TidalParallelProjects = 1;
+            bool AssistEconomyProjects = false;
             float ConverterEnergyReserve = 100.0f;
             float FusionBudgetSeconds = 360.0f;
             float EconomyBlockRadius = 1400.0f;
@@ -226,6 +248,52 @@ namespace Sea {
             bool ExperimentalBuild = false;
             bool ForwardHarbors = true;
             bool AdaptiveFleet = true; // SEA combat is independent of base-layout migration
+            bool RR04Combat = false;
+            int RR04ScoutMusterSize = 3;
+            int RR04ScoutMusterSeconds = 120;
+            bool RR04ScoutAvoidStaticDefences = true;
+            float ScoutStaticDefenceMargin = 256.0f;
+            int StaticDefenceMinimumShips = 7;
+            int MinimumAttackShips = 3;
+            float StaticDefenceRangeMargin = 128.0f;
+            int RR04MinimumAA = 2;
+            float RR04HeavyAirCost = 2000.0f;
+            int RR04AAPerHeavyAir = 3;
+            int RR04MinimumCruisers = 3;
+            int RR04MissileShips = 5;
+            int RR04AssaultSubs = 5;
+            int RR04SeaWonAssaultSubs = 60;
+            float RR04HeavyFleetMetal = 35000.0f;
+            int RR04AntiSwarmShips = 5;
+            int RR04SuperFleetUnits = 20;
+            int RR04FirstCapitalFleetUnits = 12;
+            int RR04LateFusions = 6;
+            int RR04ExtraNukeCooldownSeconds = 120;
+            int RR04ExtraSuperCooldownSeconds = 180;
+            int RR04FrigatesPerDestroyer = 2;
+            int RR04T1AntiSubShips = 3;
+            bool NativeSurfaceCombat = false; // RR04-compatible native DEFEND/ATTACK surface squads
+            bool NativeSurfaceMetalWaves = false;
+            bool NativeSurfaceReinforcements = false;
+            float NativeSurfaceReinforceRadius = 768.0f;
+            int NativeSurfaceReinforceRouteSeconds = 10;
+            float NativeSurfaceRallyFraction = 0.25f;
+            int NativeSurfaceWaveMinShips = 5;
+            int NativeSurfaceWaveMaximumShips = 20;
+            int NativeSurfaceWaveStagingMinimumSeconds = 30;
+            int NativeSurfaceWaveStagingMaximumSeconds = 45;
+            float NativeSurfaceWaveMinPower = 0.0f;
+            int NativeSurfaceFailureGrowthShips = 2;
+            int NativeSurfaceFailureMaximumShips = 20;
+            int NativeSurfaceFailureResetSeconds = 90;
+            float NativeSurfaceFailureStrengthRatio = 0.0f; // zero retains the legacy count policy
+            bool NativeSurfaceLocalThreats = false;
+            float NativeSurfaceEnemyMetalRatio = 1.05f;
+            float NativeSurfaceSmallContactMetal = 1200.0f;
+            int NativeSurfaceSmallContactMinShips = 3;
+            int NativeSurfaceWaveTimeoutSeconds = 120;
+            int NativeSurfaceUrgentMinShips = 3;
+            float NativeSurfaceUrgentHomeMetal = 1.0f;
             bool FleetOperations = true;
             bool FleetAttackKnownBases = true;
             bool SubmarineHoldFireline = true;
@@ -244,6 +312,7 @@ namespace Sea {
             // D-231: SEA-only mission, grouping and economic growth controls.
             float RecoveryOpportunityMultiple = 3.0f;
             float FleetRowSpacing = 96.0f;
+            int FleetFormationColumns = 0;
             float FleetCohortRadius = 720.0f;
             int FleetCohortMaximum = 24;
             float FleetPursuitLeash = 1000.0f;
@@ -260,6 +329,80 @@ namespace Sea {
             float TaskForceRadius = 2200.0f;
             int FleetReleaseCount = 7;
             int FleetReleaseSeconds = 60;
+            // SEA squads (SeaSquads): surface combat cohorts of one water body
+            // gather at a rally and attack together, the way native
+            // DEFEND/ATTACK squads do. Replaces the count/timer release and
+            // the task force for surface combat cohorts when on.
+            bool SquadControl = false;
+            // Match allied SEA starts to distinct opposing SEA starts in
+            // lateral order, then prefer that sector's contacts. Urgent home
+            // threats retain permission to break the assignment.
+            bool SquadOpposingStarts = false;
+            int SquadMinShips = 0;
+            int SquadBreakoutShips = 20;
+            int SquadBreakoutStartSeconds = 900;
+            int SquadBreakoutStep = 5;
+            int SquadBreakoutSeconds = 30;
+            int SquadWaveGrowth = 0;
+            float SquadLossShare = 0.0f;
+            float SquadCasualtyLossShare = 0.0f;
+            int SquadLargeFleetShips = 0;
+            float SquadLargeFleetLossShare = 0.0f;
+            float SquadCasualtyOverfillShare = 0.0f;
+            float SquadCasualtyRegroupRadius = 256.0f;
+            int SquadCasualtyMoveSeconds = 12;
+            float SquadMinPower = 150.0f;        // native quota.attack equivalent (behaviour.json power)
+            float SquadAttackScale = 1.0f;       // x strongest reachable enemy group influence
+            float SquadFightWorthShare = 1.0f;   // required own/enemy metal share for launch
+            float SquadRetreatRatio = 0.7f;      // own/enemy metal that enters bounded pressure
+            float SquadGatherRadius = 900.0f;    // cohort centre to rally to count as gathered
+            float SquadJoinDistance = 2400.0f;   // a launched cohort may reach an attacking squad within this
+            int SquadRegroupSeconds = 16;        // native IsMustRegroup cadence
+            int SquadRegroupMaxSeconds = 60;     // native regroup timeout
+            float SquadRegroupArrivalRadius = 384.0f;
+            float SquadReleaseCohesionRadius = 100.0f;
+            float SquadLegReleaseShare = .85f;
+            int SquadPressureSeconds = 3;
+            int SquadPressureHoldSeconds = 15;
+            int SquadPressureCooldownSeconds = 20;
+            float SquadPressureStep = .05f;
+            float SquadPressureMinimumStep = 500.0f;
+            float SquadPressureMaximumStep = 800.0f;
+            int SquadPressureResumeShare = 90;
+            int SquadGatherRouteRefreshSeconds = 15; // repair a live but stalled rally queue
+            int SquadStageAdvanceSeconds = 30;
+            float SquadStageAdvanceStep = 0.05f;
+            float SquadGatherFallbackStep = 0.10f;
+            float SquadFallbackStep = 0.15f;
+            float SquadRallyMinimum = 0.05f;
+            float SquadRallyThreatStep = 0.05f;
+            int SquadRearmSeconds = 30;
+            float SquadLeadSwitchRatio = 1.5f;
+            float SquadSafeThreat = 0.1f;        // aiBattle.SurfThreat at or below this counts as safe
+            int SquadEnemyMemorySeconds = 90;    // keep the largest recent enemy naval metal this long
+            float SeaLaneShoreClearance = 300.0f; // interior naval lanes stay this far from dry land
+            // Joint allied fleet (SeaFleet): allied SEA squads on one water body
+            // share summaries, plan together which enemy fleet to fight, meet
+            // between their rallies and launch together. Each AI computes the
+            // same deterministic plan; a joint move needs every partner to
+            // publish the same target. Requires SquadControl.
+            bool JointFleet = false;
+            bool PerPlayerTargets = true;        // group enemy fleets by owning player as well as position
+            float EnemyForceRadius = 1200.0f;    // contacts within this of a fleet centre join it
+            float EnemySupportRadius = 2200.0f;  // other enemy fleets this close count as support
+            float SquadSplitMargin = 1.3f;       // every part of a split must clear its bar by this
+            bool SquadAllowSplit = true;
+            int JointMeetSeconds = 60;           // then launch with whoever arrived, if still strong enough
+            int JointLaunchGraceSeconds = 10;    // power-quota abort waits this long after a joint launch
+            float SquadUnlocatedWeight = 1.0f;   // remembered enemy metal outside known fleets, added to every fleet's threat
+            float JointReadyShare = 0.75f;       // share of available metal gathered at the meet point to report ready
+            int FleetSummarySeconds = 2;
+            int FleetSummaryExpirySeconds = 6;
+            float SquadAllyFightRadius = 2200.0f; // credit an ally only near the same local target on the same body
+            float AlliedHarborDefenseRadius = 2400.0f; // protect allied SEA starts before the enemy reaches the yard
+            float AlliedHarborDefenseShare = 0.5f;     // ceil half of ready local hulls; stable cohort detachments
+            bool SquadSharedWaypoint = false;     // joined surface combat uses one shared movement point
+            int SquadAttackWaypointMaximum = 0;  // 0 keeps the native route; balanced uses <=4 checked naval legs
             int FleetSearchSeconds = 45;
             array<string> CombatSubmarineDefinitions = { "armsub", "corsub", "legnavysub", "armserp", "corssub", "armsubk", "corshark", "leganavyheavysub", "leganavybattlesub" };
             float SubmarineShoreMinimumDistance = 0.0f;
@@ -270,6 +413,11 @@ namespace Sea {
             int SubmarinePerimeterCandidates = 32;
             float FleetScreenRadius = 1100.0f;
             float FleetScreenRatio = 1.2f;
+            // Legion assault frigates are the torpedo/ASW screen for gun
+            // destroyers when no naval contact is available to engage.
+            bool FrigateDestroyerScreen = false;
+            float FrigateDestroyerScreenRadius = 2200.0f;
+            float FrigateDestroyerScreenDistance = 320.0f;
             float FleetLaneSpacing = 72.0f;
             int FleetScouts = 3;
             // D-300: small-boat waste (27 Skaters built, 24 lost in a natural
@@ -283,10 +431,18 @@ namespace Sea {
             float ScoutReplacementSeconds = 120.0f; // D-301: was 90 (still 10-12 built per game)
             int SmallBoatBase = 2;
             int SmallBoatMax = 4; // D-301: meta ~1 per 6-10 ships; was 6
+            float ScoutOpeningChance = 0.0f;
+            int ScoutOpeningCount = 5;
             float SmallBoatFleetMetal = 1500.0f;
             int SmallBoatAirMax = 8;            // D-301: AA-counter budget when enemy air is the deficit layer
             float SmallBoatAirFleetMetal = 750.0f;
             bool T1SubmarinesAfterT2 = true; // constructors and urgent counters retain precedence
+            // Keep the normal T1 surface composition until this many naval
+            // fusions are complete. 0 preserves the pre-gate T1 sub stream.
+            int T1SubmarinesAfterT2Fusions = 0;
+            bool AssaultSubResponse = false;
+            int AssaultSubResponseMinimum = 10;
+            float AssaultSubResponseRatio = 2.0f;
             float FirstT2BankSeconds = 2.0f; // startup buffer; full package still needs sustained M/E funding
             int HarborSurveySeconds = 90; // keep an untouched site stable long enough for reconnaissance
             float ShoreSurveyCell = 320.0f;
@@ -426,6 +582,7 @@ namespace Sea {
             float RecoveryMetalResumeFraction = 0.40f;
             float RecoverySearchRadius = 24000.0f;
             int RecoveryResurrectionGroupSize = 4;
+            int RecoveryScanSeconds = 5;
             float RecoveryRepairCombatClearance = 600.0f;
             // Target = 1 + min(income / MetalIncomePerRezSub, fleet / FleetMetalPerRezSub), rounded down.
             float MetalIncomePerRezSub = 60.0f;
@@ -476,6 +633,11 @@ namespace Sea {
             // Maintain at least this many T2 destroyers; when below, enqueue in batches
             int MinT2DestroyerCount = 5;
             int T2DestroyerBatchSize = 5;
+            int T2ConstructionShips = 2;
+            bool ReclaimTidalsForT2 = false;
+            float TidalReclaimEnergyMargin = 1.15f;
+            float TidalReclaimRadius = 2400.0f;
+            int TidalReclaimConcurrent = 2;
 
             /******************** COMMANDER FACTORY ASSIST (SEA) ********************/
             // Duration (in seconds) from game start during which the SEA commander

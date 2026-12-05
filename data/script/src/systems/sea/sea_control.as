@@ -88,7 +88,8 @@ namespace SeaControl {
             Basin@ b=Get(body);
             const int id=aiBattle.GetSeaForceDefId(i);
             const CCircuitDef@ d=id>=0 ? ai.GetCircuitDef(id) : null;
-            const bool armed=d !is null && (d.HasSurfToLand() || d.HasSurfToWater() || d.HasSubToWater());
+            const bool armed=d !is null && SeaMath::NavalEnemyCombatHull(SeaOperations::FleetAA(d),
+                d.HasSurfToLand(),d.HasSurfToWater(),d.HasSubToLand(),d.HasSubToWater());
             if ((flags&1)!=0) {
                 if (armed && (flags&8)==0) b.friendly+=aiBattle.GetSeaForceCost(i);
             } else if (armed || (flags&(16|32))!=0) {
@@ -103,6 +104,18 @@ namespace SeaControl {
                 Global::RoleSettings::Sea::SeaControlQuietSeconds*SECOND,
                 b.shores==0 ? b.total : b.surveyed,b.shores==0 ? b.total : b.shores,
                 Global::RoleSettings::Sea::SeaControlSurveyFraction,Global::RoleSettings::Sea::SeaControlMinimumFleet);
+            if (SeaDebug::Active()) {
+                array<int> empty;
+                SeaDebug::Decision@ trace=SeaDebug::Begin("control-"+b.body,"sea control policy",AIFloat3(-1,0,-1),empty);
+                trace.reason="control state "+b.state+" (advisory; not attack permission)";
+                trace.metrics="body="+b.body+";enemy_metal="+SeaDebug::Number(b.enemy)
+                    +";friendly_metal="+SeaDebug::Number(b.friendly)
+                    +";shores="+b.shores+";surveyed="+b.surveyed+";uncovered="+b.uncovered
+                    +";quiet_frames="+(ai.frame-b.lastThreat)
+                    +";required_quiet_frames="+(Global::RoleSettings::Sea::SeaControlQuietSeconds*SECOND)
+                    +";survey_fraction="+SeaDebug::Number(Global::RoleSettings::Sea::SeaControlSurveyFraction)
+                    +";minimum_fleet="+SeaDebug::Number(Global::RoleSettings::Sea::SeaControlMinimumFleet);
+            }
             if (before!=b.state || ai.frame%(30*SECOND)<5*SECOND)
                 GenericHelpers::LogUtil("[SEA][Control] body="+b.body+" state="+b.state+" enemy="+b.enemy
                     +" friendly="+b.friendly+" shores="+b.shores+" surveyed="+b.surveyed+" uncovered="+b.uncovered,1);

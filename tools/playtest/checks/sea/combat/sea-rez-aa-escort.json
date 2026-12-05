@@ -1,0 +1,16 @@
+{
+  "stop_minute": 3,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "rez-ratio", "pattern": "\\[RR04T1RatioProbe\\].*selected=armrecl", "scope": "any", "by_minute": 2},
+    {"key": "aa-destroyer", "pattern": "\\[SEA\\]\\[RR04Guard\\].*def=armaas target=\\d+ targetDef=armroy yard=0", "scope": "any", "by_minute": 1},
+    {"key": "aa-persistent", "pattern": "\\[SEA\\]\\[PersistentGuard\\] unit=\\d+ vip=\\d+ persistent=1", "scope": "any", "after_key": "aa-destroyer", "by_minute": 1},
+    {"key": "aa-retarget", "pattern": "\\[SEA\\]\\[RR04Guard\\].*def=armaas target=\\d+ targetDef=armroy yard=0", "scope": "any", "after_minute": 0.7, "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

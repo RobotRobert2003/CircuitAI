@@ -1,0 +1,25 @@
+{
+  "name": "sea-static-defense-pack",
+  "map": "Supreme Isthmus v1.7",
+  "map_key": "supreme",
+  "profile": "experimental_balanced",
+  "starts": [[7492, 1220], [4814, 11077]],
+  "checks": "sea/combat/sea-static-defense-pack.json",
+  "patrol_observer": true,
+  "native_task_observer": true,
+  "protect_health": {"armpship": 0, "armatl": 1},
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "FleetOperations": "false",
+    "MilitaryAttackThreshold": "1.0f",
+    "MinimumAttackShips": "3",
+    "StaticDefenceMinimumShips": "7",
+    "StaticDefenceRangeMargin": "128.0f"
+  },
+  "groups": [
+    {"unit": "armpship", "team": 0, "count": 6, "position": [5400, 1200], "columns": 3, "spacing": 120},
+    {"unit": "armatl", "team": 1, "count": 1, "position": [6000, 1200]},
+    {"unit": "armpship", "team": 0, "count": 1, "position": [5280, 1200], "after_seconds": 120}
+  ]
+}

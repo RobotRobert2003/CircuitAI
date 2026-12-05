@@ -1,0 +1,15 @@
+{
+  "name": "sea-rr04-t1-armada",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-rr04-t1-armada.json",
+  "rr04_t1_production_observer": true,
+  "groups": [
+    {"unit": "armsy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "armpt", "team": 0, "count": 3, "position": [2700, 4600], "columns": 3, "spacing": 100},
+    {"unit": "armasy", "team": 0, "count": 1, "position": [2800, 4200], "after_seconds": 50},
+    {"unit": "armroy", "team": 0, "count": 3, "position": [3200, 4400], "columns": 3, "spacing": 140, "after_seconds": 100}
+  ]
+}

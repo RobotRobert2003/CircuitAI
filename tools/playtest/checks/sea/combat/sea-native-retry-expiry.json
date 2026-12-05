@@ -1,0 +1,19 @@
+{
+  "stop_minute":5,
+  "expect":[
+    {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"first-wave","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*wave=2 release=.*ships=5/5","scope":"any","by_minute":2},
+    {"key":"losses","pattern":"\\[SeaArena\\].*fixture_removed team=0 unit=armpship count=2","scope":"any","by_minute":3},
+    {"key":"recall","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*recall wave=2 .*next=0 destroyed=2","scope":"any","after_key":"losses","by_minute":3},
+    {"key":"waiting-five","pattern":"\\[SEA\\]\\[NativeSurface\\] owner=native ships=5 attack=0 defend=5 route=0","scope":"any","after_minute":2.7,"after_key":"recall","by_minute":3.3},
+    {"key":"expired","pattern":"\\[SEA\\]\\[NativeWave\\] body=0 strength retry expired","scope":"any","after_key":"waiting-five","by_minute":3.6},
+    {"key":"retry-wave","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*wave=3 release=.*ships=5/5 .*required=0 .*power=\\d+/1 .*staged=(30|45)","scope":"any","after_key":"expired","by_minute":4.2}
+  ],
+  "forbid":[
+    {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+    {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"},
+    {"key":"route-owner","pattern":"\\[SEA\\]\\[NativeSurface\\] route-owner violation","scope":"any"},
+    {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+    {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

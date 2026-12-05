@@ -1,0 +1,15 @@
+{
+  "name": "sea-rr04-cortex-contact",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-rr04-cortex-contact.json",
+  "native_task_observer": true,
+  "enemy_health_observer": true,
+  "groups": [
+    {"unit": "corroy", "team": 0, "count": 12, "position": [3000, 4400], "columns": 4, "spacing": 140},
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [3400, 4400]},
+    {"unit": "armroy", "team": 1, "count": 4, "position": [3700, 4400], "columns": 4, "spacing": 140}
+  ]
+}

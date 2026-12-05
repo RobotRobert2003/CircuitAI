@@ -1,0 +1,15 @@
+{
+ "stop_minute":5,
+ "expect":[
+  {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+  {"key":"launch","pattern":"\\[SEA\\]\\[Squad\\] team=\\d+ body=\\d+ launch joint","scope":"any","by_minute":3.5},
+  {"key":"weak-loss","pattern":"\\[SeaArena\\].* death .*team=2 .*unit=corpship","scope":"any","after_key":"launch","by_minute":5}
+ ],
+ "forbid":[
+  {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+  {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+  {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena|Removed widget: SEA combat arena","scope":"any"},
+  {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"},
+  {"key":"strong-engaged","pattern":"\\[SeaArena\\].* death .*team=2 .*unit=corroy","scope":"any"}
+ ]
+}

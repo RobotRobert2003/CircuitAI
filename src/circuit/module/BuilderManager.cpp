@@ -1407,6 +1407,9 @@ IBuilderTask* CBuilderManager::EnqueueBuild(const TaskB::SBuildTask& ti, int res
 			task = new CBMexUpTask(this, ti.priority, ti.buildDef, ti.i.spotId, ti.position, cost, ti.timeout);
 		} break;
 		case IBuilderTask::BuildType::REPAIR: {
+			if (ti.ref.target == nullptr) {
+				return nullptr;
+			}
 			auto it = repairUnits.find(ti.ref.target->GetId());
 			if ((it != repairUnits.end()) && (it->second != nullptr)) {
 				return it->second;

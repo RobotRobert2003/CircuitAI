@@ -2,7 +2,7 @@
 
 These helpers edit only the caller-supplied tree. Namespaces are resolved with
 balanced braces after masking comments/strings, never by the next closing line.
-No runtime AI behavior or settings precedence is implemented here.
+Explicit overrides also replace assignments in the selected staged profile.
 """
 from pathlib import Path
 import re
@@ -41,7 +41,7 @@ def role_settings_path(source_root, role):
     return path
 
 
-def apply_override(source_root, expression):
+def apply_override(source_root, expression, profile_main=None):
     """Key=value is TECH shorthand; Role.Key=value selects a role explicitly."""
     key, separator, value = expression.partition('=')
     if not separator or not value.strip(): raise ValueError('Expected [Role.]Key=value')
@@ -70,6 +70,17 @@ def apply_override(source_root, expression):
             matches.append((start, finish))
     if len(matches) != 1: raise ValueError(f'Expected one {role}.{key} setting, found {len(matches)}')
     start, finish = matches[0]
+    if profile_main is not None:
+        profile_main = Path(profile_main)
+        profile = profile_main.read_bytes().decode('utf-8')
+        pattern = rf'\bGlobal::RoleSettings::{role}::{key}\s*=(?!=)([^;]+);'
+        for assignment in reversed(list(re.finditer(pattern, mask(profile)))):
+            first, last = assignment.span(1)
+            raw = profile[first:last]
+            first += len(raw) - len(raw.lstrip())
+            last -= len(raw) - len(raw.rstrip())
+            profile = profile[:first]+value.strip()+profile[last:]
+        profile_main.write_bytes(profile.encode('utf-8'))
     path.write_bytes((source[:start]+value.strip()+source[finish:]).encode('utf-8'))
     return f'{role}::{key}'
 

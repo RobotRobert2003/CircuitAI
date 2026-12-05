@@ -1,0 +1,14 @@
+{
+  "stop_minute": 3.5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "pending", "pattern": "\\[RR04ExtraProbe\\] before=1 queued=1 pending=0 cancelled=1 cooldown=0", "scope": "any", "by_minute": 2},
+    {"key": "expiry", "pattern": "\\[RR04ExtraProbe\\] expired=1", "scope": "any", "by_minute": 3.5}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "probe", "pattern": "\\[RR04(?:Extra|T1Ratio)Probe\\] ERROR", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"}
+  ]
+}

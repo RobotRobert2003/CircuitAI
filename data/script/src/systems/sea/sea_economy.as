@@ -5,6 +5,13 @@
 #include "../team/team_economy.as"
 
 namespace SeaEconomy {
+    Economy::_SlidingMinQueue metalBalance, energyBalance;
+    bool EnergyDeficit() {
+        return energyBalance.getMin(ai.frame,10*SECOND,aiEconomyMgr.energy.income-aiEconomyMgr.energy.pull)<0;
+    }
+    bool MetalDeficit() {
+        return metalBalance.getMin(ai.frame,10*SECOND,aiEconomyMgr.metal.income-aiEconomyMgr.metal.pull)<0;
+    }
     array<int> owned;
     array<int> productionFactories;
     // Once-per-second membership remains unchanged. The local power index is
@@ -88,6 +95,8 @@ namespace SeaEconomy {
     }
     bool NeedsConverter(CCircuitDef@ d) {
         if (d is null) return false;
+        if (Global::RoleSettings::Sea::ContinuousEconomy && (aiEconomyMgr.energy.storage<=0
+            || aiEconomyMgr.energy.current<aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyStorageLowPercent)) return false;
         int pending=0;
         const float gap=ConversionGap(pending), draw=aiEconomyMgr.GetEnergyUse(d);
         const bool ready=SeaMath::ConversionReady(aiEconomyMgr.IsMetalMap(),aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,
@@ -153,6 +162,15 @@ namespace SeaEconomy {
         }
         return n;
     }
+    int InFlight(CCircuitDef@ d) {
+        if (d is null) return 0;
+        int n=0;
+        for (uint i=0; i<projects.length(); ++i) {
+            IBuilderTask@ t=cast<IBuilderTask>(projects[i]);
+            if (t !is null && !t.IsDead() && t.buildDef is d) ++n;
+        }
+        return n;
+    }
     int Have(CCircuitDef@ d) { return d is null ? 0 : d.count+Pending(d); }
     string Constructor(const string &in side, bool advanced) {
         if (advanced) return side=="armada" ? "armacsub" : side=="cortex" ? "coracsub" : "leganavyconsub";
@@ -186,6 +204,12 @@ namespace SeaEconomy {
     bool Busy(int id) { return busy.exists(""+id); }
     void Tick() {
         if (!SeaLayout::Enabled() || ai.frame-frame<SECOND) return;
+        // Two bounded ten-second queues, sampled with the existing SEA census;
+        // no per-worker population scan or additional scheduler job.
+        if (Global::RoleSettings::Sea::ContinuousEconomy) {
+            metalBalance.push(ai.frame,aiEconomyMgr.metal.income-aiEconomyMgr.metal.pull,10*SECOND);
+            energyBalance.push(ai.frame,aiEconomyMgr.energy.income-aiEconomyMgr.energy.pull,10*SECOND);
+        }
         const int window=AiMax(2,Global::RoleSettings::Sea::CapacityObservationSeconds);
         if (capacityFrame<0 || ai.frame-capacityFrame>2*SECOND) { capacityBanks.resize(0); capacityFull=0; }
         capacityFrame=ai.frame;

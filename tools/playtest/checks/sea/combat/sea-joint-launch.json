@@ -1,0 +1,18 @@
+{
+ "stop_minute":5,
+ "expect":[
+  {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+  {"key":"meet0","pattern":"\\[SEA\\]\\[Fleet\\] team=0 body=\\d+ meet fleet=","scope":"any","by_minute":2},
+  {"key":"meet1","pattern":"\\[SEA\\]\\[Fleet\\] team=1 body=\\d+ meet fleet=","scope":"any","by_minute":2},
+  {"key":"launch0","pattern":"\\[SEA\\]\\[Squad\\] team=0 body=\\d+ launch (joint|join) ","scope":"any","after_key":"meet0","by_minute":3.5},
+  {"key":"launch1","pattern":"\\[SEA\\]\\[Squad\\] team=1 body=\\d+ launch (joint|join) ","scope":"any","after_key":"meet1","by_minute":3.5},
+  {"key":"enemy-loss","pattern":"\\[SeaArena\\].* death .*team=2 .*unit=corroy","scope":"any","after_key":"launch0","by_minute":5}
+ ],
+ "forbid":[
+  {"key":"understrength","pattern":"\\[SEA\\]\\[Squad\\].*(?:launch|reinforce).*gatheredShips=[0-4] ","scope":"any"},
+  {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+  {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+  {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena|Removed widget: SEA combat arena","scope":"any"},
+  {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+ ]
+}

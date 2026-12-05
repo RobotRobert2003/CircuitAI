@@ -1,0 +1,19 @@
+{
+  "name": "sea-squad-fallback",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "starts": [[2300, 4400], [5000, 4400]],
+  "checks": "sea-squad-fallback",
+  "patrol_observer": true,
+  "enemy_routes": [{"unit": "corroy", "points": [[4550, 4400], [4750, 4400]]}],
+  "settings": {"SquadControl": "true", "SquadMinPower": "150.0f"},
+  "pressure_audit": {"minimum_step": 500, "maximum_step": 800},
+  "acceptance": {"minimum_survivors": {"armroy": 3}},
+  "groups": [
+    {"unit": "armfrad", "team": 0, "count": 1, "position": [3200, 4400]},
+    {"unit": "armroy", "team": 0, "count": 7, "position": [2700, 4400], "columns": 3, "spacing": 140},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [5000, 4400]},
+    {"unit": "corroy", "team": 1, "count": 2, "position": [4650, 4400], "columns": 2, "spacing": 150},
+    {"unit": "corroy", "team": 1, "count": 12, "position": [4700, 4400], "columns": 4, "spacing": 150, "after_seconds": 45}
+  ]
+}

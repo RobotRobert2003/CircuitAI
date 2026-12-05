@@ -117,7 +117,10 @@ namespace SeaExpansion {
             CCircuitUnit@ yard=Factory::primaryT1Shipyard;
             if (yard is null) continue;
             const AIFloat3 safe=yard.GetPos(ai.frame);
-            if (!ClearOfEnemies(safe) || !aiTerrainMgr.CanReachAt(u,safe,u.circuitDef.GetBuildDistance())) continue;
+            const int body=aiBattle.WaterBody(u.GetPos(ai.frame),false);
+            if (!ClearOfEnemies(safe) || aiBattle.WaterBody(safe,false)!=body
+                || !aiTerrainMgr.CanMoveTo(u,safe)
+                || !aiTerrainMgr.CanReachAt(u,safe,u.circuitDef.GetBuildDistance())) continue;
             withdrawing.set(key,int64(ai.frame+30*SECOND));
             // AssignTask detaches only this worker; an abandoned frame remains
             // native-owned and recoverable. WAIT(false) preserves this one MOVE.

@@ -1,6 +1,7 @@
 #include "../../helpers/spatial/layout_helpers.as"
 #include "../../helpers/units/unit_helpers.as"
 #include "../../helpers/math/front_factory_math.as"
+#include "../sea/sea_layout.as"
 #include "../world/lanes.as"
 
 // Placement policy only. Existing TACTICAL economy, production, assistance and
@@ -15,6 +16,7 @@ namespace TacticalLayout {
 
     void Init(const string& in side) {
         if (Enabled()) aiTerrainMgr.SetLayoutEnabled(true);
+        SeaLayout::Init(side);
     }
 
     bool Supported(const string& in name) {

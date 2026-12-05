@@ -2190,11 +2190,13 @@
 				"power": 1.0
 			},
 			"armdecade": {
+				"standoff": 0.80,
 				"role": ["raider"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"armpship": {
+				"standoff": 0.80,
 				"role": ["riot"],
 				"attribute": ["siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
@@ -2209,6 +2211,7 @@
 				
 			},
 			"armroy": {
+				"standoff": 0.80,
 				"role": ["skirmish", "anti_sub"],
 				"attribute": ["siege", "rare"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
@@ -2235,6 +2238,7 @@
 				"power": 1.0
 			},
 			"armcrus": {
+				"standoff": 0.80,
 				"role": ["assault", "skirmish", "naval", "anti_sub"],
 				"attribute": ["anti_sub"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
@@ -2257,12 +2261,14 @@
 				"power": 1.0
 			},
 			"armmship": {
+				"standoff": 0.80,
 				"role": ["artillery", "naval"],
 				"attribute": ["siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"armbats": {
+				"standoff": 0.80,
 				"role": ["heavy", "assault", "naval"],
 				"attribute": ["siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
@@ -2270,6 +2276,7 @@
 				"retreat": 0
 			},
 			"armepoch": {
+				"standoff": 0.80,
 				"role": ["artillery", "assault", "naval"],
 				"attribute": ["super", "siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0,
@@ -2628,11 +2635,13 @@
 				"power": 1.0
 			},
 			"corpship": {
+				"standoff": 0.80,
 				"role": ["riot"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"corroy": {
+				"standoff": 0.80,
 				"role": ["skirmish", "anti_sub"], 				//assault
 				"attribute": ["siege", "support", "rare"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
@@ -2667,6 +2676,7 @@
 				"power": 1.0
 			},
 			"corcrus": {
+				"standoff": 0.80,
 				"role": ["skirmish", "naval"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
@@ -2687,18 +2697,21 @@
 				"power": 1.0
 			},
 			"cormship": {
+				"standoff": 0.80,
 				"role": ["artillery", "naval"],
 				"attribute": ["siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"corbats": {
+				"standoff": 0.80,
 				"role": ["heavy", "naval"],
 				"attribute": ["siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"corblackhy": {
+				"standoff": 0.80,
 				"role": ["super", "naval"],
 				"attribute": ["siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},

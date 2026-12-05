@@ -27,11 +27,15 @@ public:
 
 	void SetPosition(const springai::AIFloat3& pos) { position = pos; }
 	void SetMaxPower(float power) { maxPower = power * powerMod; }
+	void SetAttackPermission(bool value) { attackPermissionSet = true; attackPermission = value; }
+    void SetAttackFocus(const springai::AIFloat3& pos, float radius);
 //	void SetWantedTarget(CEnemyInfo* enemy) { SetTarget(enemy); }
 
 	bool IsGather() const { return gatherDeadline >= 0; }
 	FightType GetPromote() const { return promote; }
 	int GetCreatedFrame() const { return createdFrame; }
+	const springai::AIFloat3& GetAttackFocus() const { return attackFocus; }
+	float GetAttackFocusRadius() const { return attackFocusRadius; }
 
 protected:
 	float GetMaxPower() const { return maxPower; }
@@ -49,8 +53,12 @@ private:
 	FightType check;
 	FightType promote;
 	float maxPower;
+	bool attackPermissionSet = false;
+	bool attackPermission = false;
 	int createdFrame;   // for the wait cap; see Update()
 	int gatherDeadline; // opt-in isolated rally; script owns threshold and deadline
+    springai::AIFloat3 attackFocus = springai::AIFloat3(-1.f, 0.f, -1.f);
+    float attackFocusRadius = 0.f;
 };
 
 } // namespace circuit

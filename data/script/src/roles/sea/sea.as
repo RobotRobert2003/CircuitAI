@@ -278,8 +278,20 @@ namespace RoleSea {
             if (workers>=2) {
                 IUnitTask@ workforce=SeaFactories::Workforce(u);
                 if (workforce !is null) return workforce;
+                if (isT1Shipyard && Global::RoleSettings::Sea::RR04Combat) {
+                    CCircuitDef@ priority=SeaCombat::T1Priority(u);
+                    if (priority !is null) {
+                        SeaComposition::Pending(u,true);
+                        IUnitTask@ task=SeaFactories::Recruit(u,priority,Task::RecruitType::FIREPOWER);
+                        if (task !is null) return task;
+                    }
+                }
                 IUnitTask@ utility=SeaFactories::Utility(u);
                 if (utility !is null) return utility;
+                if (isT1Shipyard && Global::RoleSettings::Sea::RR04Combat) {
+                    IUnitTask@ ratio=SeaFactories::RR04T1Ratio(u,side);
+                    if (ratio !is null) { SeaComposition::Pending(u,true); return ratio; }
+                }
                 CCircuitDef@ combat=SeaCombat::Select(u);
                 if (combat !is null) return SeaFactories::Recruit(u,combat,Task::RecruitType::FIREPOWER);
             }
@@ -309,26 +321,12 @@ namespace RoleSea {
             }
 
             // Early resurrection submarine policy (configurable)
-            // Gate by global setting and income-scaling helper, similar to early bot-lab expansion in TECH
             if (Global::RoleSettings::Sea::EnableEarlyRezSub) {
-                float mi = aiEconomyMgr.metal.income;
-                // Side IDs: armada -> armrecl, cortex -> correcl, legion -> legnavyrezsub (Dionysus)
-                string rezSub = (side == "armada" ? "armrecl" : side == "cortex" ? "correcl" : "legnavyrezsub");
-                int haveRez = UnitDefHelpers::GetUnitDefCount(rezSub);
-                bool shouldRez = EconomyHelpers::ShouldBuildT1ResurrectionSub(
-                    /*metalIncome*/ mi,
-                    /*currentRezSubCount*/ haveRez,
-                    /*metalIncomePerRezSub*/ Global::RoleSettings::Sea::MetalIncomePerRezSub,
-                    /*earlyEnabled*/ Global::RoleSettings::Sea::EnableEarlyRezSub
-                );
-                if (shouldRez) {
-                    CCircuitDef@ dRez = ai.GetCircuitDef(rezSub);
-                    if (dRez !is null && dRez.IsAvailable(ai.frame)) {
-                        return aiFactoryMgr.Enqueue(
-                            TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::NORMAL, dRez, pos, 64.f)
-                        );
-                    }
-                }
+                CCircuitDef@ dRez=SeaCombat::ResurrectionSubPriority(u);
+                if (dRez !is null)
+                    return aiFactoryMgr.Enqueue(
+                        TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::NORMAL, dRez, pos, 64.f)
+                    );
             }
         }
 
@@ -343,6 +341,8 @@ namespace RoleSea {
                     );
                 }
             }
+            if (SeaCombat::Active() && Global::RoleSettings::Sea::RR04Combat)
+                return SeaFactories::RR04AdvancedFallback(u,side);
 
             // T2 shipyard production policy (configurable counts per class)
             // 1) Destroyers (T2/cruiser-tier): if below target, enqueue a batch at NORMAL priority
@@ -435,16 +435,18 @@ namespace RoleSea {
                 }
             }
 
-            // 7) Flagship (capital ship): ensure at least 1, placed last in sequence
-            // Side IDs: armada -> armepoch, cortex -> corblackhy; Legion falls back to Cortex variant
-            string flagshipName = (side == "armada" ? "armepoch" : (side == "cortex" ? "corblackhy" : "corblackhy"));
-            int haveFlagship = UnitDefHelpers::GetUnitDefCount(flagshipName);
-            if (haveFlagship >= 0 && haveFlagship < 1) {
-                CCircuitDef@ dFlag = ai.GetCircuitDef(flagshipName);
-                if (dFlag !is null && dFlag.IsAvailable(ai.frame)) {
-                    return aiFactoryMgr.Enqueue(
-                        TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::NORMAL, dFlag, pos, 64.f)
-                    );
+            // 7) Flagship (capital ship): ensure each faction's roster has one
+            // of its capital leads. Legion has a brawler and long-range arty.
+            array<string> flagships={side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship"};
+            if (side=="legion") flagships.insertLast("leganavyartyship");
+            for (uint flagship=0;flagship<flagships.length();++flagship) {
+                const string flagshipName=flagships[flagship];
+                int haveFlagship=UnitDefHelpers::GetUnitDefCount(flagshipName);
+                if (haveFlagship>=0 && haveFlagship<1) {
+                    CCircuitDef@ dFlag=ai.GetCircuitDef(flagshipName);
+                    if (dFlag !is null && dFlag.IsAvailable(ai.frame))
+                        return aiFactoryMgr.Enqueue(
+                            TaskS::Recruit(Task::RecruitType::FIREPOWER,Task::Priority::NORMAL,dFlag,pos,64.f));
                 }
             }
         }
@@ -497,11 +499,13 @@ namespace RoleSea {
     ******************************************************************************/ 
 
     IUnitTask@ Sea_BuilderAiMakeTask(CCircuitUnit@ builder) {
+        IUnitTask@ harborRally=SeaCombat::HarborBuilderRallyTask(builder);
+        if (harborRally !is null) return harborRally;
+        IUnitTask@ commander=SeaBuild::Commander(builder);
+        if (commander !is null) return commander;
         IUnitTask@ coastal=SeaCoast::Build(builder);
         if (coastal !is null) return coastal;
         if (builder !is null && SeaRecovery::IsSub(builder.circuitDef)) return SeaRecovery::Make(builder);
-        IUnitTask@ commander=SeaBuild::Commander(builder);
-        if (commander !is null) return commander;
         // Run before native default-task creation: it may enqueue discretionary
         // converters/guards even when the first ship has free reachable metal.
         IUnitTask@ mex=SeaBuild::OpeningMex(builder);
@@ -831,6 +835,8 @@ namespace RoleSea {
 
         // After seaplane (or if not required), if energy below threshold and tidal desired, enqueue tidal
         if (wantsTidal && ei < Global::RoleSettings::Sea::TidalEnergyIncomeMinimum) {
+            CCircuitDef@ tidal=ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(unitSide));
+            if (SeaEconomy::InFlight(tidal)>=AiMax(1,Global::RoleSettings::Sea::TidalParallelProjects)) return null;
             AIFloat3 pos2 = Sea_GetObjectiveBuildPos(currentObjective, conLocation);
             // Assign to avoid multiple builders colliding on the same tidal in one frame
             if (!ObjectiveHelpers::TryAssign(currentObjective.id, "SEA_" + label + "_TIDAL")) return null;

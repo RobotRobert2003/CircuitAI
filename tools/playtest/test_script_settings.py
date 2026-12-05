@@ -38,5 +38,23 @@ class SettingsTest(unittest.TestCase):
         source=self.write('source/global.as','namespace Global { namespace RoleSettings { namespace Tech { float X=1; } } }')
         staged=self.write('staged/global.as',source.read_text());apply_override(self.root/'staged','X=2')
         self.assertIn('X=1',source.read_text());self.assertIn('X=2',staged.read_text())
+    def test_override_survives_selected_profile_initialization(self):
+        defaults=self.write('global.as','namespace Global { namespace RoleSettings { namespace Sea { float Power=50; } } }')
+        profile=self.write('balanced/main.as','void Init() {\r\nGlobal::RoleSettings::Sea::Power = 150.0f;\r\n'
+            'Global::RoleSettings::Sea::Power = 200.0f;\r\nGlobal::RoleSettings::Air::Power = 300.0f;\r\n'
+            '// Global::RoleSettings::Sea::Power = 400.0f;\r\n}')
+        other=self.write('other/main.as',profile.read_text())
+        apply_override(self.root,'Sea.Power=1.0f',profile)
+        self.assertIn('Power=1.0f;',defaults.read_text())
+        self.assertEqual(profile.read_text().count('Sea::Power = 1.0f;'),2)
+        self.assertIn('Air::Power = 300.0f;',profile.read_text())
+        self.assertIn('// Global::RoleSettings::Sea::Power = 400.0f;',profile.read_text())
+        self.assertIn(b'\r\n',profile.read_bytes())
+        self.assertNotIn('1.0f',other.read_text())
+    def test_profile_override_handles_quoted_semicolons(self):
+        self.write('global.as','namespace Global { namespace RoleSettings { namespace Tech { string Label="old"; } } }')
+        profile=self.write('main.as','void Init() { Global::RoleSettings::Tech::Label = "old;value"; }')
+        apply_override(self.root,'Label="new;value"',profile)
+        self.assertIn('Label = "new;value";',profile.read_text())
 
 if __name__=='__main__':unittest.main()

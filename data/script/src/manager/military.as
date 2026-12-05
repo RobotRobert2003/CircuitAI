@@ -271,11 +271,16 @@ namespace Military {
 	float g_cachedEnemyAirCostPerPlayer     = 0.f;
 	float g_cachedEnemyWaterCostPerPlayer   = 0.f;
 	int   g_cachedEnemyPlayerCount          = 1;
+	int   g_enemyThreatCacheFrame            = -100000;
+	int   g_enemyCostCacheFrame              = -100000;
+	const int EnemyCacheFrames = 10 * SECOND;
 
 	// Update the cached enemy threat information for roles and layers.
 	// Intended to be called every ~10 seconds from Main::AiUpdate to amortize expensive queries.
 	void UpdateEnemyThreatCache()
 	{
+		if (ai.frame - g_enemyThreatCacheFrame < EnemyCacheFrames) return;
+		g_enemyThreatCacheFrame = ai.frame;
 		g_cachedRoleThreats.deleteAll();
 
 		float mobileThreat = aiEnemyMgr.mobileThreat;
@@ -387,6 +392,8 @@ namespace Military {
 	// Intended to be called every ~10 seconds from Main::AiUpdate to amortize expensive queries.
 	void UpdateEnemyCostCache()
 	{
+		if (ai.frame - g_enemyCostCacheFrame < EnemyCacheFrames) return;
+		g_enemyCostCacheFrame = ai.frame;
 		g_cachedRoleCosts.deleteAll();
 		GenericHelpers::LogUtil("[Military] UpdateEnemyCostCache: start (frame=" + ai.frame + ")", 3);
 

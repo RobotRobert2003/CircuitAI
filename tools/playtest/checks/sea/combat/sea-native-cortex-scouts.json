@@ -1,0 +1,18 @@
+{
+  "stop_minute":3,
+  "expect":[
+    {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"scout","pattern":"\\[SeaArena\\].*finished.*team=0 unit=corpt","scope":"any","by_minute":1},
+    {"key":"wave","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*release=.*ships=5/5","scope":"any","by_minute":2},
+    {"key":"native-five","pattern":"\\[SEA\\]\\[NativeSurface\\] owner=native ships=5 attack=5 defend=0 route=0","scope":"any","after_key":"wave","by_minute":3},
+    {"key":"scout-work","pattern":"\\[SEA\\]\\[ScoutOrders\\] new=[1-9]\\d*","scope":"any","by_minute":3}
+  ],
+  "forbid":[
+    {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+    {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"},
+    {"key":"route-owner","pattern":"\\[SEA\\]\\[NativeSurface\\] route-owner violation","scope":"any"},
+    {"key":"scout-in-wave","pattern":"\\[SEA\\]\\[NativeSurfaceTask\\].*defs=.*corpt","scope":"any"},
+    {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+    {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "stop_minute": 8,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaOpening\\] observer loaded", "scope": "any", "by_minute": 1},
+    {"key": "yard-ready", "pattern": "\\[SeaOpening\\] yard team=0 mex=[0-4] tidals=3 commanderDistance=\\d+", "scope": "any", "by_minute": 6},
+    {"key": "yard", "pattern": "\\[SeaOpening\\] finished team=0 unit=(armsy|corsy|legsy) id=\\d+", "scope": "any", "by_minute": 7, "after_key": "yard-ready"},
+    {"key": "radar-order", "pattern": "\\[SEA\\]\\[Opening\\] floating radar after shipyard builder=\\d+ def=armfrad", "scope": "test", "by_minute": 7, "after_key": "yard"},
+    {"key": "radar-start", "pattern": "\\[SeaOpening\\] radar-created team=0 unit=(armfrad|corfrad|legfrad) id=(?P<radar>\\d+) builder=(armcom|corcom|legcom)", "scope": "any", "by_minute": 7, "after_key": "radar-order"},
+    {"key": "radar-finished", "pattern": "\\[SeaOpening\\] finished team=0 unit=(armfrad|corfrad|legfrad) id=(?P<radar>\\d+)", "scope": "any", "by_minute": 8, "after_key": "radar-start", "same_as": "radar-start"}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"},
+    {"key": "observer-error", "pattern": "Error in.*sea_opening_watch", "scope": "any"}
+  ]
+}

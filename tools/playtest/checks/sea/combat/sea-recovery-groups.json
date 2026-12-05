@@ -1,0 +1,16 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "SeaRecoveryGroups\\] loaded", "scope": "any", "by_minute": 1},
+    {"key": "empty", "pattern": "SeaRecoveryGroups\\] PASS empty", "scope": "any", "by_minute": 1},
+    {"key": "split", "pattern": "SeaRecoveryGroups\\] PASS split", "scope": "any", "by_minute": 1},
+    {"key": "other-body", "pattern": "SeaRecoveryGroups\\] PASS other-body", "scope": "any", "by_minute": 1},
+    {"key": "concurrent", "pattern": "SeaRecoveryGroups\\] PASS concurrent", "scope": "any", "by_minute": 1},
+    {"key": "reset", "pattern": "SeaRecoveryGroups\\] PASS reset", "scope": "any", "by_minute": 1.2},
+    {"key": "salvage-only", "pattern": "SeaRecoveryGroups\\] PASS salvage-only", "scope": "any", "by_minute": 1.5},
+    {"key": "replacement", "pattern": "SeaRecoveryGroups\\] PASS replacement", "scope": "any", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "errors", "pattern": "INVARIANT|SCRIPT CRASH|: ERR\\s+:|has crashed|Lib exception|SeaRecoveryGroups\\] FAIL|SeaArena.*ERROR|Null pointer access", "scope": "any"}
+  ]
+}

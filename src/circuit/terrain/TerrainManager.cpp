@@ -5459,6 +5459,12 @@ const SBlockingMap& CTerrainManager::GetBlockingMap()
 
 bool CTerrainManager::IsZoneAlly(const AIFloat3& pos) const
 {
+	// Forward layout searches can approach or cross the map edge. Invalid
+	// positions are excluded by callers, so never index a negative/coerced
+	// low-resolution ally cell.
+	if (!geom::is_in_map(pos)) {
+		return true;
+	}
 	const int x = int(pos.x) / (GRID_RATIO_ALLY * BUILD_SQUARE_SIZE);
 	const int z = int(pos.z) / (GRID_RATIO_ALLY * BUILD_SQUARE_SIZE);
 	return blockingMap.IsZoneAlly(x, z);

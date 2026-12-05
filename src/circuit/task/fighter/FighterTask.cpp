@@ -10,6 +10,7 @@
 #include "map/InfluenceMap.h"
 #include "map/ThreatMap.h"
 #include "module/BuilderManager.h"
+#include "module/MilitaryManager.h"
 #include "setup/SetupManager.h"
 #include "terrain/TerrainManager.h"
 #include "unit/action/RearmAction.h"
@@ -19,6 +20,10 @@
 #include "CircuitAI.h"
 #include "control/unit/commander/CommanderController.h"
 #include "util/Utils.h"
+
+#include <iomanip>
+#include <locale>
+#include <sstream>
 
 namespace circuit {
 
@@ -36,6 +41,9 @@ IFighterTask::IFighterTask(ITaskModule* mgr, FightType type, float powerMod, int
 		, attackFrame(-1)
 		, target(nullptr)
 {
+	if (auto* military = dynamic_cast<CMilitaryManager*>(mgr)) {
+		seaDebugId = military->AllocateSeaDebugId();
+	}
 }
 
 IFighterTask::~IFighterTask()
@@ -43,6 +51,78 @@ IFighterTask::~IFighterTask()
 	if (target != nullptr) {
 		target->UnbindTask(this);
 	}
+}
+
+bool IFighterTask::CapturesSeaDecision() const
+{
+	const auto* military = dynamic_cast<const CMilitaryManager*>(manager);
+	if (military == nullptr || !military->IsSeaDebugEnabled()) return false;
+	for (const CCircuitUnit* unit : units) {
+		const CCircuitDef* def = unit->GetCircuitDef();
+		if (def->IsFloater() || def->IsSurfer() || def->IsSubmarine()) return true;
+	}
+	return false;
+}
+
+std::string IFighterTask::DescribeSeaTask() const
+{
+	std::ostringstream out;
+	out.imbue(std::locale::classic());
+	out << std::setprecision(std::numeric_limits<float>::max_digits10);
+	const auto metric = [&out](const char* key, float value, bool evaluated) {
+		out << key << '=';
+		if (evaluated) out << value;
+		else out << "not_evaluated";
+		out << ';';
+	};
+	const std::string key = "native-" + std::to_string(seaDebugId);
+	out << "F|" << key << "|native task " << int(fightType) << '|'
+		<< seaDecision.frame << '|' << seaDecision.status << '|'
+		<< position.x << '|' << position.z << '|'
+		<< (target == nullptr ? -1 : target->GetId()) << '|';
+	for (const CCircuitUnit* unit : units) out << unit->GetId() << ',';
+	out << "|state=" << int(state) << ";live_power=" << attackPower
+		<< ";live_modifier=" << powerMod << ";target_gate=" << seaDecision.gate << ';';
+	metric("decision_power", seaDecision.power, seaDecision.frame >= 0);
+	metric("decision_modifier", seaDecision.modifier, seaDecision.frame >= 0);
+	metric("ally_influence_safe", seaDecision.allyInfluenceSafe, seaDecision.allySafeEvaluated);
+	metric("base_distance_sq", seaDecision.baseDistanceSq, seaDecision.baseDistanceEvaluated);
+	out << "hull_decision_frame=" << seaDecision.microFrame
+		<< ";activity=" << seaDecision.activity << ";activity_frame=" << seaDecision.activityFrame << '~';
+	const auto writeCandidate = [&](const SSeaCandidate& candidate, int frame) {
+		out << "C|" << key << '|' << (candidate.ownHull >= 0 ? "hull target" : candidate.id < 0 ? "group" : "unit")
+			<< '|' << candidate.id << '|' << candidate.group << "|-1|"
+			<< frame << '|' << candidate.reason
+			<< '|' << candidate.x << '|' << candidate.z << '|'
+			<< candidate.cost << '|';
+		if (candidate.influenceEvaluated) out << candidate.influence;
+		else out << "not_evaluated";
+		out << '|';
+		metric("scale", candidate.scale, candidate.scaleEvaluated);
+		metric("ally_influence", candidate.allyInfluence, candidate.allyInfluenceEvaluated);
+		metric("metric", candidate.metric, candidate.metricEvaluated);
+		metric("check_power", candidate.checkPower, candidate.checkPowerEvaluated);
+		metric("weapon_range", candidate.weaponRange, candidate.rangeEvaluated);
+		metric("enemy_base_distance", candidate.enemyBaseDistance, candidate.enemyBaseDistanceEvaluated);
+		out << "own_hull=" << candidate.ownHull << ";phase=" << candidate.phase
+			<< ";observed_frame=" << candidate.observedFrame << '|';
+		for (int member : candidate.members) out << member << ',';
+		out << '~';
+	};
+	for (const SSeaCandidate& candidate : seaDecision.candidates) {
+		writeCandidate(candidate, seaDecision.frame);
+		for (const SSeaGroupInput& input : candidate.groupInputs) {
+			out << "C|" << key << "|group contribution|" << input.id << '|'
+				<< candidate.group << "|-1|" << candidate.groupInputFrame << '|'
+				<< (input.id < 0 ? "inferred contact contribution; not a unit target"
+					: "group input contribution; individual target gate not evaluated here")
+				<< '|' << input.x << '|' << input.z << '|' << input.cost << '|' << input.influence
+				<< "|los_flags=" << input.flags << ";input_frame=" << candidate.groupInputFrame
+				<< ";position_observation_frame=not_exposed|~";
+		}
+	}
+	for (const SSeaCandidate& candidate : seaDecision.microCandidates) writeCandidate(candidate, seaDecision.microFrame);
+	return out.str();
 }
 
 void IFighterTask::AssignTo(CCircuitUnit* unit)

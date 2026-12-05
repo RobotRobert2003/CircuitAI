@@ -1,0 +1,17 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "native-owner", "pattern": "\\[SEA\\]\\[NativeSurface\\] owner=native ships=12 attack=[1-9]\\d* .*route=0", "scope": "any", "by_minute": 2},
+    {"key": "detected", "pattern": "\\[SeaArena\\].*detected id=(?P<enemy>\\d+) unit=armroy", "scope": "any", "by_minute": 2, "after_key": "native-owner"},
+    {"key": "target-accepted", "pattern": "\\[NativeTaskDebug\\].*native task 5\\|\\d+\\|target accepted\\|[^|]*\\|[^|]*\\|(?P<enemy>\\d+)\\|", "scope": "any", "by_minute": 3, "after_key": "detected", "same_as": "detected"},
+    {"key": "enemy-damaged", "pattern": "\\[SeaArena\\].*(?:enemy|death) id=(?P<enemy>\\d+) team=1 (?:unit=armroy .*share=0\\.\\d+|cost=.*unit=armroy)", "scope": "any", "by_minute": 4, "after_key": "detected", "same_as": "detected"}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "route-owner", "pattern": "\\[SEA\\]\\[NativeSurface\\] route-owner violation", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

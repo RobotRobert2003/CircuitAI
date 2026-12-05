@@ -28,6 +28,11 @@ public:
 	virtual void OnUnitIdle(CCircuitUnit* unit) override;
 
 	virtual void OnRearmStart(CCircuitUnit* unit) override;
+	void SetAvoidStaticDefences(bool enabled, float margin)
+	{
+		avoidStaticDefences = enabled;
+		staticDefenceMargin = margin;
+	}
 
 private:
 	void Execute(CCircuitUnit* unit, bool isUpdating);
@@ -35,6 +40,10 @@ private:
 	void ApplyTargetPath(const CQueryPathMulti* query, bool isUpdating);
 	void FallbackScout(CCircuitUnit* unit, bool isUpdating);
 	void ApplyScoutPath(const CQueryPathSingle* query);
+	bool StaticDefenceSafe(const CCircuitUnit* unit,
+		const springai::AIFloat3& pos) const;
+	bool avoidStaticDefences = false;
+	float staticDefenceMargin = 0.f;
 };
 
 } // namespace circuit

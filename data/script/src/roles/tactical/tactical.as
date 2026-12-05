@@ -245,7 +245,7 @@ namespace RoleTactical {
 			@t = SeaConstructor::T2Ladder(builder, s, "TACTICAL");
 			if (t is null) @t = SeaConstructor::AssistPrimary(builder, s, 120 * SECOND);
 		}
-		return (t !is null) ? t : defaultTask;
+		return SeaConstructor::SharedPlacement(builder,t !is null ? t : defaultTask);
 	}
 
 	// D-352: the race-won spots the team owns (a summit, an island; owner this

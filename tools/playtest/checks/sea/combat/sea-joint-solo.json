@@ -1,0 +1,14 @@
+{
+ "stop_minute":4,
+ "expect":[
+  {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+  {"key":"solo0","pattern":"\\[SEA\\]\\[Squad\\] team=0 body=\\d+ launch solo","scope":"any","by_minute":2},
+  {"key":"weak-loss","pattern":"\\[SeaArena\\].* death .*team=2 .*unit=corpship","scope":"any","after_key":"solo0","by_minute":4}
+ ],
+ "forbid":[
+  {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+  {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+  {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena|Removed widget: SEA combat arena","scope":"any"},
+  {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+ ]
+}

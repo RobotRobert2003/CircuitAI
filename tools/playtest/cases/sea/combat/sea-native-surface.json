@@ -1,0 +1,36 @@
+{
+  "name": "sea-native-surface",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea-native-surface",
+  "patrol_observer": true,
+  "enemy_routes": [{"unit": "corroy", "points": [[12500, 4000], [12700, 4000]]}],
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "SquadControl": "true",
+    "SquadMinPower": "150.0f",
+    "AlliedHarborDefenseRadius": "2000.0f"
+  },
+  "native_surface_audit": true,
+  "acceptance": {"minimum_survivors": {"armroy": 3}},
+  "groups": [
+    {"unit": "armsy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "armfrad", "team": 0, "count": 1, "position": [3200, 4400]},
+    {"unit": "armroy", "team": 0, "count": 18, "position": [2700, 4400], "columns": 6, "spacing": 140},
+    {"unit": "armpship", "team": 0, "count": 11, "position": [2750, 4550], "columns": 4, "spacing": 140},
+    {"unit": "armepoch", "team": 0, "count": 1, "position": [2700, 4350]},
+    {"unit": "armsjam", "team": 0, "count": 1, "position": [2550, 4300]},
+    {"unit": "armaas", "team": 0, "count": 1, "position": [2500, 4500]},
+    {"unit": "armaas", "team": 0, "count": 1, "position": [2600, 4500], "after_seconds": 20},
+    {"unit": "armaas", "team": 0, "count": 1, "position": [2700, 4500], "after_seconds": 40},
+    {"unit": "armaas", "team": 0, "count": 1, "position": [2800, 4500], "after_seconds": 60},
+    {"unit": "armaas", "team": 0, "count": 1, "position": [2900, 4500], "after_seconds": 80},
+    {"unit": "armantiship", "team": 0, "count": 2, "position": [2400, 4450], "columns": 2, "spacing": 120},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [12925, 4000]},
+    {"unit": "corroy", "team": 1, "count": 15, "position": [12400, 4000], "columns": 5, "spacing": 150},
+    {"unit": "corroy", "team": 1, "count": 15, "position": [12450, 4000], "columns": 5, "spacing": 150, "after_seconds": 45},
+    {"unit": "corbats", "team": 1, "count": 8, "position": [12600, 4000], "columns": 4, "spacing": 180, "after_seconds": 45}
+  ]
+}

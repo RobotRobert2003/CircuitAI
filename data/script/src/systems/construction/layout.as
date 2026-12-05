@@ -958,6 +958,7 @@ namespace Layout {
             float best = -1.0f; int bestIdx = -1; AIFloat3 bestCentre;
             for (uint i = 0; i < fronts.length(); ++i) {
                 const AIFloat3 centre = fronts[i] + fwd * (float(depth) * 0.5f * cell);
+                if (!centre.IsInMap()) continue;
                 if (aiTerrainMgr.IsZoneAlly(centre)) continue;   // an ally's ground
                 const float score = BoxScore(centre, across, depth);
                 if (score >= minScore && score > best) { best = score; bestIdx = int(i); bestCentre = centre; }

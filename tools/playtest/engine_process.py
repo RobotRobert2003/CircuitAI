@@ -46,7 +46,12 @@ class EngineProcess:
             image = ctypes.create_unicode_buffer(32768)
             size = wintypes.DWORD(len(image))
             if not self.api.QueryFullProcessImageNameW(self.handle, 0, image, ctypes.byref(size)):
-                raise ctypes.WinError(ctypes.get_last_error())
+                error = ctypes.get_last_error()
+                # Windows can retain an exited process object while its image
+                # name is unavailable. Only a signalled handle proves exit.
+                if self.api.WaitForSingleObject(self.handle, 0) == 0:
+                    raise ProcessLookupError(pid)
+                raise ctypes.WinError(error)
             self.exe = canonical(image.value)
         except BaseException:
             self.close()

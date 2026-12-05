@@ -76,7 +76,10 @@ namespace SeaRetreat {
             if (!enemies.get(key,@bucket) || bucket is null) { @bucket=array<float>(); enemies.set(key,@bucket); }
             bucket.insertLast(p.x); bucket.insertLast(p.z); bucket.insertLast(reach);
         }
-        const float buffer=Global::RoleSettings::Sea::ForwardRepairBuffer;
+        // The extra lead keeps a repaired ship from stopping at the first safe
+        // pixel and waiting for a pursuer to consume the entire range margin.
+        const float buffer=Global::RoleSettings::Sea::ForwardRepairBuffer
+            + Global::RoleSettings::Sea::ForwardRepairLeadDistance;
         for (uint i=0;i<SeaCombat::owned.length();++i) {
             CCircuitUnit@ ship=ai.GetTeamUnit(SeaCombat::owned[i]);
             if (ship is null || !ship.circuitDef.IsMobile() || ship.circuitDef.IsAbleToFly() || ship.circuitDef.GetBuildSpeed()>0) continue;
@@ -84,32 +87,62 @@ namespace SeaRetreat {
             if (!retreating && ship.GetHealthPercent()>=Global::RoleSettings::Sea::ForwardRepairHealth) continue;
             const AIFloat3 position=ship.GetPos(ai.frame);
             const int body=aiBattle.WaterBody(position,false);
-            if (body<0) continue;
-            // Local enemies (3x3 cells) and the one whose reach is closest to us.
+            SeaDebug::Decision@ debug;
+            if (SeaDebug::Active()) {
+                array<int> member={ship.id};
+                @debug=SeaDebug::Begin("repair-hold-"+ship.id,"damaged ship repair hold",position,member);
+                debug.reason="evaluating safe forward repair hold";
+                debug.metrics="body="+body+";native_retreat="+retreating
+                    +";health="+SeaDebug::Number(ship.GetHealthPercent())
+                    +";repair_health="+SeaDebug::Number(Global::RoleSettings::Sea::ForwardRepairHealth)
+                    +";buffer="+SeaDebug::Number(buffer);
+            }
+            if (Global::RoleSettings::Sea::RepairRequireRecovery && !SeaRecovery::HasRepair(body)) {
+                if (debug !is null) debug.reason="no recovery provider: clear forward hold";
+                ship.ClearRetreatHold(); holds.delete(""+ship.id);
+                continue;
+            }
+            if (body<0) { if (debug !is null) debug.reason="no connected water body"; continue; }
+            // Include the full naval weapon envelope, not only adjacent cells.
+            // A 1,500-2,000-elmo gun could hit a "clear" hold while sitting
+            // two cells away; that made damaged ships stop in artillery range.
             array<float> local;
             const int cx=int(position.x/HoldCell), cz=int(position.z/HoldCell);
             float worst=1e30f; AIFloat3 from(-1,0,-1);
-            for (int dz=-1;dz<=1;++dz) for (int dx=-1;dx<=1;++dx) {
+            const int cells=Global::RoleSettings::Sea::ForwardRepairSearchCells;
+            for (int dz=-cells;dz<=cells;++dz) for (int dx=-cells;dx<=cells;++dx) {
                 array<float>@ bucket;
                 if (!enemies.get(Cell(body,cx+dx,cz+dz),@bucket) || bucket is null) continue;
                 for (uint k=0;k+2<bucket.length();k+=3) {
                     local.insertLast(bucket[k]); local.insertLast(bucket[k+1]); local.insertLast(bucket[k+2]);
                     const float gap=sqrt(MapHelpers::SqDist(position,AIFloat3(bucket[k],0,bucket[k+1])))-bucket[k+2];
+                    if (debug !is null) {
+                        SeaDebug::Candidate@ row=SeaDebug::Add(debug,-1,-1,AIFloat3(bucket[k],0,bucket[k+1]),0,"enemy weapon envelope");
+                        row.power=bucket[k+2]; row.metrics="gap="+SeaDebug::Number(gap);
+                        row.reason="included in local safety envelope; owner/ID unavailable in this index";
+                    }
                     if (gap<worst) { worst=gap; from=AIFloat3(bucket[k],0,bucket[k+1]); }
                 }
             }
             const string id=""+ship.id;
-            if (from.x<0) { if (!retreating) { ship.ClearRetreatHold(); holds.delete(id); } continue; }
-            // Keep a previous hold while it is still clear of every local reach.
+            if (from.x<0) {
+                if (debug !is null) debug.reason="no local weapon envelope";
+                if (!retreating) { ship.ClearRetreatHold(); holds.delete(id); } continue;
+            }
+            // Keep moving/reselecting a hold while enemies threaten it. A repair
+            // provider may be travelling, so "arrived" is never permission to
+            // remain inside updated weapon coverage.
             AIFloat3 previous;
             if (holds.get(id,previous) && Clear(previous,local,buffer)
                 && aiBattle.SurfThreat(previous)<=aiBattle.SurfThreat(position)) {
                 ship.SetRetreatHold(previous,ai.frame+Global::RoleSettings::Sea::ForwardRepairSeconds*SECOND);
+                if (debug !is null) { debug.reason="retain safe repair hold"; debug.position=previous; }
                 Note(ship,previous,retreating);
                 continue;
             }
             // Already clear of every reach plus the buffer: hold right here.
             if (Clear(position,local,buffer)) {
+                if (debug !is null) debug.reason="already clear: repair hold at current position";
                 holds.set(id,position);
                 ship.SetRetreatHold(position,ai.frame+Global::RoleSettings::Sea::ForwardRepairSeconds*SECOND);
                 Note(ship,position,retreating);
@@ -128,21 +161,36 @@ namespace SeaRetreat {
                 // Step out until clear of every local enemy's reach plus buffer.
                 for (float step=AiMax(0.0f,worst<0 ? -worst : 0.0f)+buffer*.5f;step<=Global::RoleSettings::Sea::ForwardRepairMaxDistance;step+=128.0f) {
                     const AIFloat3 p=position+dir*step;
-                    if (!ProductionMath::Inside(p.x,p.z,float(AiTerrainWidth()),float(AiTerrainHeight()),0)) break;
-                    if (aiBattle.Height(p)>-8.0f || aiBattle.WaterBody(p,false)!=body) break;
+                    SeaDebug::Candidate@ row;
+                    if (debug !is null) @row=SeaDebug::Add(debug,int(t),ai.teamId,p,0,"repair site");
+                    if (!ProductionMath::Inside(p.x,p.z,float(AiTerrainWidth()),float(AiTerrainHeight()),0)) {
+                        SeaDebug::Reject(row,"outside map; stop direction"); break;
+                    }
+                    if (aiBattle.Height(p)>-8.0f || aiBattle.WaterBody(p,false)!=body) {
+                        SeaDebug::Reject(row,"too shallow or wrong water body; stop direction"); break;
+                    }
                     bool clear=true;
                     for (uint k=0;k+2<local.length() && clear;k+=3) {
                         const float r=local[k+2]+buffer;
                         if (MapHelpers::SqDist(p,AIFloat3(local[k],0,local[k+1]))<r*r) clear=false;
                     }
-                    if (!clear) continue;
-                    if (MapHelpers::SqDist(p,Global::Map::StartPos)>homeSq+1.0f) break; // never farther from home
-                    if (aiBattle.SurfThreat(p)>aiBattle.SurfThreat(position) || !aiTerrainMgr.CanReachAt(ship,p,128)) break;
+                    if (!clear) { SeaDebug::Reject(row,"inside enemy weapon envelope"); continue; }
+                    if (MapHelpers::SqDist(p,Global::Map::StartPos)>homeSq+1.0f) {
+                        SeaDebug::Reject(row,"farther from home; stop direction"); break;
+                    }
+                    if (aiBattle.SurfThreat(p)>aiBattle.SurfThreat(position) || !aiTerrainMgr.CanReachAt(ship,p,128)) {
+                        SeaDebug::Reject(row,"more threatened or unreachable; stop direction"); break;
+                    }
+                    SeaDebug::Reject(row,"selected");
                     hold=p; found=true; break;
                 }
             }
             if (found) { holds.set(id,hold); ship.SetRetreatHold(hold,ai.frame+Global::RoleSettings::Sea::ForwardRepairSeconds*SECOND); Note(ship,hold,retreating); }
             else if (!retreating) { ship.ClearRetreatHold(); holds.delete(id); }
+            if (debug !is null) {
+                debug.reason=found ? "safe rear repair hold selected" : "no safe rear hold found";
+                if (found) debug.position=hold;
+            }
         }
         PublishRepair();
     }

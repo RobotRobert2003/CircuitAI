@@ -1,0 +1,13 @@
+{
+  "stop_minute": 25,
+  "expect": [
+    {"key": "observer", "pattern": "\\[FlankTest\\] loaded|\\[FlankTest\\] PASS", "scope": "any", "by_minute": 1},
+    {"key": "exit-reserved", "pattern": "\\[TECH\\]\\[Flank\\] reserved flank lab exit zone=", "scope": "any", "by_minute": 25},
+    {"key": "exit-routed", "pattern": "\\[TECH\\]\\[Flank\\] routed flank exit through assembly=.* points=\\d+", "scope": "any", "after_key": "exit-reserved", "by_minute": 25},
+    {"key": "bounded-queue", "pattern": "\\[FlankTest\\] PASS bounded queue team=.*maxMoves=([0-9]|1[0-2])", "scope": "any", "after_key": "exit-routed", "by_minute": 25}
+  ],
+  "forbid": [
+    {"key": "command-burst", "pattern": "\\[FlankTest\\] FAIL command-burst", "scope": "any"},
+    {"key": "script-error", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Access violation|has crashed", "scope": "any"}
+  ]
+}

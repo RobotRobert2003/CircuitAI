@@ -1,0 +1,19 @@
+{
+  "name": "sea-scout-static-defense",
+  "map": "Supreme Isthmus v1.7",
+  "map_key": "supreme",
+  "profile": "experimental_balanced",
+  "starts": [[7492, 1220], [4814, 11077]],
+  "checks": "sea/combat/sea-scout-static-defense.json",
+  "patrol_observer": true,
+  "settings": {
+    "RR04Combat": "true",
+    "RR04ScoutMusterSize": "3",
+    "RR04ScoutMusterSeconds": "30",
+    "RR04ScoutAvoidStaticDefences": "true"
+  },
+  "groups": [
+    {"unit": "armpt", "team": 0, "count": 3, "position": [5000, 1200], "columns": 3, "spacing": 100},
+    {"unit": "armatl", "team": 1, "count": 1, "position": [6000, 1200]}
+  ]
+}
