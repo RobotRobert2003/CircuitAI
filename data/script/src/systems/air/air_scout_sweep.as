@@ -400,6 +400,49 @@ namespace AirScoutSweep {
         }
         heldUntil = -1; untilFull = false; released = true;
         GenericHelpers::LogUtil("[AIR][ScoutSweep] half-stockpile call releases the forming package T1="+Count(0)+"/"+Wanted(0)+" radar="+Count(1)+"/"+Wanted(1),1);
+        FighterFill();
+    }
+    // A nuke wave the half-stockpile call finds short of T1 scouts (owner 2026-12-05:
+    // "scouts, or fighters if lacking scouts", the sweep at the far map end before the
+    // first stockpile finishes; headless Coastlines_Dry had 2-6 of 10 Blinks then): home
+    // fighters fly the missing lanes now, out to the far edge and back like the scouts.
+    // Never during a base emergency (the base keeps its fighters, as the emergency draft).
+    bool NukeWaveForming() { return forming && !dispatching && wantUrgent && !Targeted() && !wantMini; }
+    void FighterFill() {
+        if (!NukeWaveForming()) return;
+        const int missing = Wanted(0) - Count(0);
+        if (missing <= 0) return;
+        if (AirBaseResponse::Emergency()) {
+            GenericHelpers::LogUtil("[AIR][ScoutSweep] fighter fill skipped: base contact (T1 "+Count(0)+"/"+Wanted(0)+")",1);
+            return;
+        }
+        int lanes = int(starts.length());
+        if (int(edges.length()) < lanes) lanes = int(edges.length());
+        array<bool> used(lanes, false);
+        array<string>@ keys = members.getKeys();
+        for (uint i = 0; i < keys.length(); ++i) { int slot = -1; members.get(keys[i], slot); if (slot >= 0 && slot < lanes) used[slot] = true; }
+        // free lanes, T1 lanes first (radar lanes stay for the radar planes still due)
+        array<int> lanesFree;
+        for (int pass = 0; pass < 2; ++pass)
+            for (int n = 0; n < lanes; ++n) {
+                if (used[n]) continue;
+                const int kind = ((n+1)*Wanted(1)/lanes != n*Wanted(1)/lanes) ? 1 : 0;
+                if ((pass == 0) == (kind == 0)) lanesFree.insertLast(n);
+            }
+        dictionary picked;
+        int sent = 0;
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        for (uint i = 0; i < ids.length() && sent < missing && sent < int(lanesFree.length()); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+            if (!Draftable(u, picked, false) || !AirScreen::IsFighter(u.circuitDef)) continue;
+            picked.set(""+u.id, true);
+            const int slot = lanesFree[sent];
+            array<AIFloat3>@ route = array<AIFloat3>();
+            route.insertLast(edges[slot]); route.insertLast(starts[lanes > 1 ? (slot + lanes / 2) % lanes : slot]);
+            Fly(u, route);
+            if (Flying(u.id)) { turning.set(""+u.id, edges[slot]); ++sent; }
+        }
+        GenericHelpers::LogUtil("[AIR][ScoutSweep] fighter fill: "+sent+" fighters fly the wave's missing T1 lanes ("+Count(0)+"/"+Wanted(0)+" scouts built)",1);
     }
 
     AIFloat3 Mean(const array<AIFloat3> &in points, const AIFloat3 &in fallback) {

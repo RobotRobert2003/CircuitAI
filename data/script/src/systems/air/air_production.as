@@ -159,6 +159,13 @@ namespace AirProduction {
         // A requested, sustained-income scout package precedes discretionary
         // workforce growth. Actual base/air emergencies keep their reserve.
         if (!emergency) {
+            // owner 2026-12-05: a nuke wave forming goes ahead of the lane pickets (Coastlines_Dry
+            // headless: the pickets took the first T2 plant's radar planes, the wave's came
+            // 4-5 min after the first missile was stocked)
+            if (AirScoutSweep::NukeWaveForming()) {
+                @t = AirScoutSweep::Produce(u);
+                if (t !is null) return t;
+            }
             // owner 2026-11-24: one radar picket per FRONT lane, restocked
             @t = AirRadarPickets::Produce(u);
             if (t !is null) return t;
