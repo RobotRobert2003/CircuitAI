@@ -77,6 +77,9 @@ const Lever LEVERS[] = {
     {"dive_chance", &BattleSquadTemplate::diveChance, 0.f, 1.f},
     {"utility_trail", &BattleSquadTemplate::utilityTrail, -1.f, 2000.f},
     {"artillery_trail", &BattleSquadTemplate::artilleryTrail, -1.f, 2000.f},
+    {"overwhelm_ratio", &BattleSquadTemplate::overwhelmRatio, 0.f, 20.f},
+    {"static_reach_margin", &BattleSquadTemplate::staticReachMargin, -1.f, 1000.f},
+    {"screen_leash", &BattleSquadTemplate::screenLeash, -1.f, 2000.f},
     {"period", &BattleSquadTemplate::period, 0.5f, 30.f},
     {"log", &BattleSquadTemplate::log, 0.f, 1.f},
 };
@@ -540,7 +543,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
 {
     const BattleSquadTemplate& t = templates[s.tmpl];
     // Prune members that are gone or no longer ours; claim strays back.
-    AIFloat3 centre; int counted = 0, armed = 0;
+    AIFloat3 centre, gunCentre; int counted = 0, armed = 0, guns = 0;
     float own = 0.f, frontHp = 0.f, frontMax = 0.f;
     bool hasUtility = false, hasArtillery = false;
     for (auto it = s.members.begin(); it != s.members.end();) {
@@ -560,7 +563,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
         else {
             ++armed;
             own += unit->GetCircuitDef()->GetCostM() * std::clamp(unit->GetHealthPercent(), 0.f, 1.f);
-            if (it->rank == Rank::ARTILLERY) hasArtillery = true;
+            if (it->rank == Rank::ARTILLERY) { hasArtillery = true; gunCentre += unit->GetPos(frame); ++guns; }
         }
         ++it;
     }
@@ -570,6 +573,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
         return;
     }
     centre *= 1.f / float(counted);
+    gunCentre = guns > 0 ? gunCentre * (1.f / float(guns)) : centre;
     s.rows = squad_formation::Stack(hasUtility, hasArtillery, t.utilityAhead, t.screenAhead);
     // Owner 2026-12-03: heavy attack on the front -> it collapses onto the guns (Place). O(1).
     if (s.frontFrame >= 0 && frame > s.frontFrame && frontMax > 0.f) {
@@ -618,7 +622,10 @@ void CBattleSquads::Decide(Squad& s, int frame)
         const auto& c = contacts[i];
         if (c.def == nullptr || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
         const float d = c.pos.SqDistance2D(centre);
-        if (c.armed && d <= t.threatRadius * t.threatRadius) {
+        // Owner 2026-12-05: with static_reach_margin, a structure counts only while it reaches the guns.
+        const bool reaches = c.mobile || t.staticReachMargin < 0.f
+            || c.pos.SqDistance2D(gunCentre) <= (c.groundRange + t.staticReachMargin) * (c.groundRange + t.staticReachMargin);
+        if (c.armed && d <= t.threatRadius * t.threatRadius && reaches) {
             const float health = c.def->GetHealth() > 0.f ? std::clamp(c.health / c.def->GetHealth(), 0.f, 1.f) : 1.f;
             hostile += c.cost * health * (c.mobile ? 1.f : t.staticWeight);
         }
@@ -692,14 +699,21 @@ void CBattleSquads::Decide(Squad& s, int frame)
     const float entryScale = trade::EntryScale(s.momentum, t.momentumPress, t.momentumCaution);
     const bool fallBack = trade::FallsBack(s.momentum, t.momentumFallBack);
     squad_formation::Balance balance{own, hostile, hostile > 0.f};
-    Order wanted = squad_formation::Decide(balance, s.order, t.advantageEnter, t.advantageExit, entryScale, fallBack);
+    // Owner 2026-12-05: an artillery squad with overwhelm_ratio bombards whatever is in reach and
+    // withdraws only from an overwhelming force (squad_formation::Overwhelm); no momentum fall-back.
+    const bool overwhelmMode = t.overwhelmRatio > 0.f && hasArtillery;
+    Order wanted = overwhelmMode ? squad_formation::Overwhelm(own, hostile, targetIndex >= 0, t.overwhelmRatio)
+        : squad_formation::Decide(balance, s.order, t.advantageEnter, t.advantageExit, entryScale, fallBack);
     if (wanted == Order::ADVANCE && targetIndex >= 0) wanted = Order::ATTACK;  // an unarmed structure in reach
     // A dive walks through: it attacks economy in reach and otherwise advances, whatever the balance.
     if (s.dive && !s.homeward) wanted = targetIndex >= 0 ? Order::ATTACK : Order::ADVANCE;
     if (!s.homeward && s.order != Order::NONE) {
         const squad_formation::Hysteresis h{int(t.withdrawConfirm), int(t.withdrawHoldSeconds * FRAMES_PER_SEC), t.reenterFactor};
         const float ratio = hostile > 0.f ? own / hostile : 1e6f;
-        wanted = squad_formation::Settle(s.order, wanted, frame - s.orderFrame, ratio, t.advantageEnter, entryScale, h, s.withdrawStreak);
+        // overwhelm mode: back in once the ratio clears 1 / overwhelm_ratio x reenter_factor
+        wanted = overwhelmMode
+            ? squad_formation::Settle(s.order, wanted, frame - s.orderFrame, ratio, 1.f / t.overwhelmRatio, 1.f, h, s.withdrawStreak)
+            : squad_formation::Settle(s.order, wanted, frame - s.orderFrame, ratio, t.advantageEnter, entryScale, h, s.withdrawStreak);
     }
     if (s.homeward) wanted = Order::WITHDRAW;
     if (assaultIndex >= 0) wanted = Order::ATTACK;   // owner 2026-12-04: outrange assault, whatever the balance
@@ -856,6 +870,19 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
     // member counts, on the squad route or not (headless 11-29, isolated Glitters: with the
     // screen off the route this second the utility had no sample and ran 3,400 elmos ahead).
     float screenAlong = 0.f; int screenCount = 0;
+    // Owner 2026-12-05: the guns' actual mean place along the axis, for the screen leash. O(M).
+    float gunAlong = 0.f; int gunCount = 0;
+    if (t.screenLeash >= 0.f && s.launched && !collapsed) {
+        for (const Member& m : s.members) {
+            if (m.rank != Rank::ARTILLERY) continue;
+            CCircuitUnit* unit = ai->GetTeamUnit(m.id);
+            if (unit == nullptr || unit->IsDead()) continue;
+            const AIFloat3& p = unit->GetPos(frame);
+            gunAlong += (p.x - s.anchor.x) * fwd.x + (p.z - s.anchor.z) * fwd.z;
+            ++gunCount;
+        }
+        if (gunCount > 0) gunAlong /= float(gunCount);
+    }
     if (t.utilityTrail >= 0.f || t.artilleryTrail >= 0.f) {
         for (const Member& m : s.members) {
             if (m.rank != Rank::SCREEN) continue;
@@ -870,7 +897,15 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
     for (int r = 0; r < int(Rank::COUNT); ++r) {
         const Rank rank = Rank(r);
         const Stance stance = rank == Rank::SCREEN ? screenStance : rearStance;
-        const bool moves = collapsed || !(stance == Stance::HOLD || stance == Stance::COVER) || s.order == Order::HOLD || !s.launched;
+        float ahead = rank == Rank::SCREEN ? s.rows.screen : (rank == Rank::UTILITY ? s.rows.utility : s.rows.artillery);
+        // Owner 2026-12-05: the screen keeps within screen_leash of the guns' actual place (a held screen
+        // too: it covers a withdrawal from just in front of the guns, not from where the fight was).
+        bool leashed = false;
+        if (rank == Rank::SCREEN && gunCount > 0 && ahead > gunAlong + t.screenLeash) {
+            ahead = squad_formation::Leash(ahead, gunAlong, t.screenLeash);
+            leashed = true;
+        }
+        const bool moves = collapsed || leashed || !(stance == Stance::HOLD || stance == Stance::COVER) || s.order == Order::HOLD || !s.launched;
         // Members of this rank, across the axis (left to right), ties by id.
         struct Item { Member* m; float lateral; CCircuitUnit* unit; };
         std::vector<Item> items;
@@ -885,7 +920,6 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
             return a.lateral != b.lateral ? a.lateral < b.lateral : a.m->id < b.m->id;
         });
-        float ahead = rank == Rank::SCREEN ? s.rows.screen : (rank == Rank::UTILITY ? s.rows.utility : s.rows.artillery);
         if (screenCount > 0 && rank != Rank::SCREEN && !collapsed)   // a collapse: the guns hold, the front comes to them
             ahead = squad_formation::Trail(ahead, screenAlong, rank == Rank::UTILITY ? t.utilityTrail : t.artilleryTrail);
         const ranged::Point rowCentre{s.anchor.x + fwd.x * ahead, s.anchor.z + fwd.z * ahead};

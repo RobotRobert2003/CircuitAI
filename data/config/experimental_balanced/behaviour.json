@@ -60,14 +60,18 @@
 		"screen": ["armflash", "corgator", "leghades", "leghelios"],
 		"utility": ["armsam", "cormist"],
 		"artillery": ["armart", "corwolv", "legbar", "legrail"],
-		"utility_ahead": 90, "screen_ahead": 110, "spacing": 64, "row_width": 400, "row_depth": 64,
+		"utility_ahead": 80, "screen_ahead": 80, "spacing": 64, "row_width": 400, "row_depth": 64,
 		"utility_trail": 90, "artillery_trail": 140,
-		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 80,
+		"range_fraction": 0.98, "screen_range_fraction": 0.9, "min_screen_distance": 80,
 		"threat_radius": 1400, "engage_radius": 1900, "static_weight": 1.5,
 		"advantage_enter": 1.2, "advantage_exit": 0.7,
 		"pace_step": 300, "pace_tolerance": 200, "wait_seconds": 20, "repath": 64, "withdraw_step": 450,
 		"withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
-		"momentum_prior": 300, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0.4,
+		"momentum_prior": 300, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0,
+		// owner 2026-12-05: bombard from 98% of the terrain-adjusted reach (range_fraction), the screen within
+		// screen_leash of the guns, withdraw only from 2.5 x our value (overwhelm_ratio), porc counted only
+		// while it reaches the guns (static_reach_margin)
+		"overwhelm_ratio": 2.5, "static_reach_margin": 100, "screen_leash": 200,
 		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},

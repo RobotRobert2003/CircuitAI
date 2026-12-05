@@ -62,6 +62,11 @@ inline float Trail(float plannedAhead, float screenAlong, float trail) {
     return trail < 0.f ? plannedAhead : std::min(plannedAhead, screenAlong - trail);
 }
 
+// Owner 2026-12-05: the screen row stands at most `leash` ahead of the guns' actual place
+// (`gunAlong`, their mean along the axis from the anchor). O(1).
+inline float Leash(float plannedAhead, float gunAlong, float leash) {
+    return leash < 0.f ? plannedAhead : std::min(plannedAhead, gunAlong + leash);
+}
 // Members per row: as many as fit `width` at `spacing`, at least one.
 inline int PerRow(float width, float spacing) {
     if (width <= 0.f || spacing <= 0.f) return 1;
@@ -101,6 +106,14 @@ inline battle_group::Order Decide(const Balance& b, battle_group::Order current,
     return current == Order::ATTACK ? Order::ATTACK : Order::HOLD;
 }
 
+// Owner 2026-12-05 (T1 artillery bombardment): withdraw only while the hostile value is at least
+// `ratio` x our own (an overwhelming force), else attack whatever is in reach, else advance. The
+// caller settles it with enter = 1 / ratio (Settle). O(1).
+inline battle_group::Order Overwhelm(float own, float hostile, bool target, float ratio) {
+    using battle_group::Order;
+    if (ratio > 0.f && hostile > 0.f && hostile >= own * ratio) return Order::WITHDRAW;
+    return target ? Order::ATTACK : Order::ADVANCE;
+}
 // Owner 2026-11-25 (A/B: 586 attack->withdraw and 260 withdraw->attack flips in six games, the
 // squads walked in and out of range): settle the wanted order with hysteresis.
 //   - attack -> withdraw only after `confirm` decisions in a row wanted it (one radar blip or a

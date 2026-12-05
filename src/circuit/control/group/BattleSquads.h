@@ -102,6 +102,19 @@ struct BattleSquadTemplate {
     // utility does not run past slow heavies to its target-relative slot (headless 11-29: vehicle
     // utility 800 elmos ahead of the Juggernauts in a fight). Negative: off (the planned slot).
     float utilityTrail = -1.f, artilleryTrail = -1.f;
+    // Owner 2026-12-05 (T1 artillery: "bombard from 98% of their true max range with the screening
+    // force close by; only retreat if a very large force is approaching which will overwhelm them"):
+    //   overwhelm_ratio   > 0, squads with artillery: the order ignores advantage_enter/exit and trade
+    //                     momentum: it withdraws only while the hostile value is at least this many times
+    //                     its own, attacks (bombards) whenever a target is within engage_radius, else
+    //                     advances; a withdrawal turns back below overwhelm_ratio / reenter_factor. 0: off.
+    //   static_reach_margin >= 0: an armed structure adds to the hostile value only while its ground
+    //                     reach + margin covers the artillery row (porc the guns outrange is a target,
+    //                     not a threat). -1: off (every armed structure within threat_radius counts).
+    //   screen_leash      >= 0, squads with artillery: the screen row never stands more than this far
+    //                     ahead of where the guns actually are along the axis, so the fast screen does not
+    //                     run to the fight slot while the guns are still driving up. -1: off.
+    float overwhelmRatio = 0.f, staticReachMargin = -1.f, screenLeash = -1.f;
 };
 
 class CBattleSquads {

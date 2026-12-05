@@ -88,6 +88,19 @@ int main() {
         assert(Settle(Order::WITHDRAW, Order::ADVANCE, 400, 0.f, 1.2f, 1.f, h, streak) == Order::ADVANCE);
         assert(Settle(Order::HOLD, Order::WITHDRAW, 0, .5f, 1.2f, 1.f, h, streak) == Order::WITHDRAW);       // only attack waits
     }
+    {  // Owner 2026-12-05: the screen leash and the overwhelm-only retreat.
+        assert(Near(Leash(160.f, 0.f, 200.f), 160.f));      // guns at their row: the planned screen row
+        assert(Near(Leash(160.f, -500.f, 200.f), -300.f));  // guns still 500 back: the screen waits 200 ahead of them
+        assert(Near(Leash(160.f, -500.f, -1.f), 160.f));    // off
+        assert(Overwhelm(1000.f, 2400.f, true, 2.5f) == Order::ATTACK);     // 2.4 x: bombard
+        assert(Overwhelm(1000.f, 2500.f, true, 2.5f) == Order::WITHDRAW);   // 2.5 x: overwhelmed
+        assert(Overwhelm(1000.f, 0.f, false, 2.5f) == Order::ADVANCE);
+        assert(Overwhelm(1000.f, 900.f, false, 2.5f) == Order::ADVANCE);    // contact, nothing in reach
+        // back in once own / hostile >= (1 / 2.5) x 1.25 = 0.5
+        Hysteresis h; int streak = 0;
+        assert(Settle(Order::WITHDRAW, Order::ATTACK, 400, .45f, 1.f / 2.5f, 1.f, h, streak) == Order::HOLD);
+        assert(Settle(Order::WITHDRAW, Order::ATTACK, 400, .55f, 1.f / 2.5f, 1.f, h, streak) == Order::ATTACK);
+    }
     std::puts("squad_formation_test: ok");
     return 0;
 }
