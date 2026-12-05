@@ -103,7 +103,8 @@ CEconomyManager::~CEconomyManager()
 	delete energyRes;
 	delete economy;
 
-	delete factoryTask;
+	// Shared task lifetime: release our reference, never delete (script handles)
+	if (factoryTask != nullptr) factoryTask->Release();
 }
 
 void CEconomyManager::InitHandlers()
@@ -2299,8 +2300,19 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
 		factoryTask = nullptr;
 		return task;
 	} else {
-		delete factoryTask;
+		// Tartar Steppe 2026-12-05 (SCRIPT CRASH in FrontT2LabCrew::Live): the
+		// dormant pick was already published to script by Enqueue's TaskAdded,
+		// and scripts keep counted handles to it. A raw delete freed it under
+		// those handles (no TaskRemoved either), so the next IsDead/Release on
+		// the handle ran on freed memory. Abort pairs TaskAdded with TaskRemoved
+		// (Cancel also drops the planned-factory count AddFactory took); then
+		// only our own reference goes, and a script handle keeps a dead task.
+		IBuilderTask* dropped = factoryTask;
 		factoryTask = nullptr;
+		circuit->LOG("[TaskLifetime] event=factory-pick-drop def=%s refs=%i",
+				(dropped->GetBuildDef() != nullptr) ? dropped->GetBuildDef()->GetDef()->GetName() : "?", dropped->GetRefCount());
+		builderMgr->AbortTask(dropped);
+		dropped->ClearRelease();
 	}
 
 	return nullptr;
