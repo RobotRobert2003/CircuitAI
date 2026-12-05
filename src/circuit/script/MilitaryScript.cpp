@@ -101,6 +101,21 @@ static bool CMilitaryManager_BattleSquadGoal(CMilitaryManager* mgr, int squad, c
 	CBattleSquads* squads = mgr->GetBattleSquads();
 	return squads != nullptr && squads->SetGoal(squad, goal);
 }
+static bool CMilitaryManager_BattleSquadFollow(CMilitaryManager* mgr, int squad, CCircuitUnit* unit)
+{
+	CBattleSquads* squads = mgr->GetBattleSquads();
+	return squads != nullptr && squads->Follow(squad, unit);
+}
+static int CMilitaryManager_BattleSquadFollowing(CMilitaryManager* mgr, int squad)
+{
+	CBattleSquads* squads = mgr->GetBattleSquads();
+	return squads != nullptr ? squads->Following(squad) : -1;
+}
+static bool CMilitaryManager_BattleSquadFollows(CMilitaryManager* mgr, int squad, int unitId)
+{
+	CBattleSquads* squads = mgr->GetBattleSquads();
+	return squads != nullptr && squads->Follows(squad, unitId);
+}
 static bool CMilitaryManager_BattleSquadRelease(CMilitaryManager* mgr, int squad)
 {
 	CBattleSquads* squads = mgr->GetBattleSquads();
@@ -207,6 +222,10 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadAdd(int, CCircuitUnit@)", asFUNCTION(CMilitaryManager_BattleSquadAdd), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadLaunch(int)", asFUNCTION(CMilitaryManager_BattleSquadLaunch), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadGoal(int, const AIFloat3& in)", asFUNCTION(CMilitaryManager_BattleSquadGoal), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	// owner 2026-12-05: escort squads (the heavy rocket artillery's tank screen)
+	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadFollow(int, CCircuitUnit@)", asFUNCTION(CMilitaryManager_BattleSquadFollow), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadFollowing(int)", asFUNCTION(CMilitaryManager_BattleSquadFollowing), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadFollows(int, int)", asFUNCTION(CMilitaryManager_BattleSquadFollows), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadRelease(int)", asFUNCTION(CMilitaryManager_BattleSquadRelease), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "IUnitTask@+ BattleSquadTask(CCircuitUnit@)", asFUNCTION(CMilitaryManager_BattleSquadTask), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadOf(int)", asFUNCTION(CMilitaryManager_BattleSquadOf), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

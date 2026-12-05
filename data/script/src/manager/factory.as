@@ -176,6 +176,9 @@ namespace Factory {
 		// owner, 2026-12-02: 5 free T1 vehicle artillery -> this T1 vehicle plant builds their screen and AA (t1_veh_arty_group.as)
 		IUnitTask@ artyGroup = T1VehArtyGroup::FactoryMakeTask(u);
 		if (artyGroup !is null) return artyGroup;
+		// owner, 2026-12-05: 3 unescorted Ambassador/Negotiator/Boreas -> this T2 vehicle plant builds 3 Bull/Tiger/Prometheus to escort them (rocket_arty_escort.as)
+		IUnitTask@ rocketEscort = RocketArtyEscort::FactoryMakeTask(u);
+		if (rocketEscort !is null) return rocketEscort;
 		IUnitTask@ recovery = Team::Recovery::FactoryMakeTask(u);
 		if (recovery !is null) return recovery;
 		if (SeaFactories::Hold(u)) return aiFactoryMgr.Enqueue(TaskS::Wait(true, SECOND));

@@ -17,6 +17,7 @@
 #include "../systems/production/tech_rush_squad.as"
 #include "../systems/production/squad_utility.as"
 #include "../systems/production/t1_veh_arty_group.as"
+#include "../systems/production/rocket_arty_escort.as"
 
 namespace Military {
 
@@ -206,6 +207,7 @@ namespace Military {
 		ThugFireAtWill::UnitAdded(unit);  // Thugs and Maces always fire at will (owner 2026-10-19)
 		HeavyWave::UnitAdded(unit);       // owner 2026-11-16: counts our gantry heavies, admits held wave members
 		T1VehArtyGroup::UnitAdded(unit);  // owner 2026-12-02: T1 vehicle artillery index + group recruits
+		RocketArtyEscort::UnitAdded(unit);   // owner 2026-12-05: Ambassador/Negotiator/Boreas index + escort tanks
 		TechRushSquad::UnitAdded(unit);   // owner 2026-11-24: the t3rush opening's battle squad
 		SquadUtility::UnitAdded(unit);    // owner 2026-11-29: T3 squad radar / jammer / flak (and the ones we build for an ally)
 		AirEmergencyDefense::UnitAdded(unit);   // owner 2026-11-24: TECH heavy T3s an air emergency can send
@@ -226,6 +228,7 @@ namespace Military {
         TechHeavyDelivery::Removed(unit);
         HeavyWave::UnitRemoved(unit);
         T1VehArtyGroup::UnitRemoved(unit);
+        RocketArtyEscort::UnitRemoved(unit);
         TechRushSquad::UnitRemoved(unit);
         TechCapitalRush::Removed(unit);
 		Team::Ferry::OnUnitRemoved(unit);
@@ -253,6 +256,7 @@ namespace Military {
         HeavyWave::Load(); // held heavies back to ordinary military policy
         BattleSquads::Load(); // owner 2026-11-24: native squads keep their last lane goal
         T1VehArtyGroup::Load();
+        RocketArtyEscort::Load();
         TechRushSquad::Load();
         SquadUtility::Load();
         FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy

@@ -71,6 +71,21 @@
 		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},
+	// Owner 2026-12-05: heavy rocket artillery escort (systems/production/rocket_arty_escort.as). Once 3 of our
+	// Ambassador/Negotiator/Boreas are alive outside a battle squad, the T2 vehicle plant builds 3 Bull/Tiger/Prometheus
+	// as an escort squad: the launchers are NOT members (their own controller keeps them), the tanks follow them
+	// (BattleSquads DecideEscort): screen_ahead in front of the launchers, out toward an armed enemy unit within
+	// escort_radius of them (at most escort_leash ahead), no merges, released once every launcher is gone.
+	"t2_rocket_escort": {
+		"screen": ["armbull", "correap", "legaheattank"],
+		"utility": [],
+		"artillery": [],
+		"screen_ahead": 140, "spacing": 88, "row_width": 360, "row_depth": 80,
+		"screen_range_fraction": 0.9,
+		"follow_radius": 1500, "escort_radius": 900, "escort_leash": 450,
+		"threat_radius": 1600, "engage_radius": 2000, "repath": 64,
+		"break_size": 1, "size_max": 8, "merge_radius": 0, "home_radius": 1200, "period": 1, "log": 1
+	},
 	"t3_rush": {
 		// owner 2026-12-02: Legion Daedalus (16,500 hp, 1,000 range) in front, Myrmidon (9,200 hp, 1,100-1,380 range) at the back as the guns
 		"screen": ["armraz", "corshiva", "legerailtank"],

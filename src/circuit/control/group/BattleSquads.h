@@ -93,6 +93,10 @@ struct BattleSquadTemplate {
     // the enemy backline (script sets that goal), attacks economy first, ignores the balance
     // (no withdraw short of break-up) and the ghost hold. 0: never (the ordinary battle).
     float diveChance = 0.f;
+    // Owner 2026-12-05: escort squads (Follow): the guarded units within follow_radius of the
+    // squad are the anchor (else all of them); the screen steps toward an armed mobile enemy within
+    // escort_radius of the guarded units, at most escort_leash ahead of them.
+    float followRadius = 1500.f, escortRadius = 900.f, escortLeash = 400.f;
     // Owner 2026-11-29: the utility (radar, jammer, flak) and the artillery trail the screen's
     // actual place: a row never stands more than screen centre - trail along the axis, so fast
     // utility does not run past slow heavies to its target-relative slot (headless 11-29: vehicle
@@ -113,6 +117,13 @@ public:
     bool Add(int squad, CCircuitUnit* unit);
     bool Launch(int squad);
     bool SetGoal(int squad, const springai::AIFloat3& goal);
+    // Owner 2026-12-05: the squad escorts `unit`, which stays outside the squad (its own task keeps
+    // moving and firing it); the squad stands in front of its escorted units and goes where they go,
+    // released once every one of them is gone. Followed units of one squad are a set. O(F).
+    bool Follow(int squad, CCircuitUnit* unit);
+    // Live followed units, -1 when the squad no longer exists. O(F).
+    int Following(int squad) const;
+    bool Follows(int squad, int unitId) const;
     bool Release(int squad, const char* why);
     // The squad's route for a member (null when the unit is in no squad). O(1) expected.
     IUnitTask* TaskFor(CCircuitUnit* unit);
@@ -168,6 +179,8 @@ private:
         int orderFrame = -1, nextFrame = 0, nextLog = 0, waitSince = -1, target = -1;
         bool ghostHeld = false;
         bool dive = false;       // owner 2026-11-25: rolled at launch (dive_chance)
+        bool escort = false;     // owner 2026-12-05: Follow made it an escort squad
+        std::vector<int> follow; // owner 2026-12-05: the units it escorts (not members)
         trade::Ledger trades;
         float momentum = 0.f, own = 0.f, hostile = 0.f;
         int created = 0;
@@ -183,6 +196,7 @@ private:
     Rank RankOf(const BattleSquadTemplate& t, const CCircuitDef* def) const;
     CRouteTask* EnsureRoute(Squad& s);
     void Decide(Squad& s, int frame);
+    void DecideEscort(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
     void Place(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3* target, float targetReach, int frame);
     float GhostDepth(const springai::AIFloat3& p, float margin, float maxRange) const;
     float StandoffFor(CCircuitUnit* unit, const springai::AIFloat3& target, ranged::Point dir, float fraction);

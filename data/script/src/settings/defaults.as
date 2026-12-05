@@ -25,6 +25,7 @@
 #include "shared/heavy_wave.as"
 #include "shared/battle_squads.as"
 #include "shared/t1_veh_arty_group.as"
+#include "shared/rocket_arty_escort.as"
 #include "roles/tech.as"
 #include "roles/air.as"
 #include "roles/front.as"
