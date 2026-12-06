@@ -180,8 +180,10 @@ namespace RocketArtyEscort {
         queued = 0;
         IUnitTask@ first = null;
         CCircuitDef@ d = ai.GetCircuitDef(name);
-        if (d is null || count <= 0 || !u.circuitDef.CanBuild(d) || !d.IsAvailable(ai.frame)) return null;
+        if (d is null || count <= 0 || !u.circuitDef.CanBuild(d)) return null;
+        // lift the cap first (headless 12-06: Prophet sat at its unit cap, so IsAvailable refused it and Armada groups had no radar)
         SquadUtility::Hold(d, count);
+        if (!d.IsAvailable(ai.frame)) { for (int i = 0; i < count; ++i) SquadUtility::Unhold(name); return null; }
         for (int i = 0; i < count; ++i) {
             IUnitTask@ r = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, d, at, 64.f));
             if (r is null) { SquadUtility::Unhold(name); continue; }
