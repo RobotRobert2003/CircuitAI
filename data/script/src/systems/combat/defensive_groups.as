@@ -26,6 +26,7 @@ namespace DefensiveGroups {
         AIFloat3 laneSite(-1.0f,0.0f,-1.0f);
         bool launched = false, front = false;
         bool assault = false;
+        int lastGantryLog = -100000;
         int lostSince = -1;   // kind 1, launched: first frame the commander was not in sight (-1 seen)
         AIFloat3 site, home, enemy;
         float enemyMetal = 0.0f;
@@ -382,6 +383,19 @@ namespace DefensiveGroups {
                     if (mixed !is null) return mixed;
                 }
                 const array<string>@ names=gantry ? @Global::RoleSettings::Front::AirEmergencyDefenseT3Units : @Global::RoleSettings::Front::AirEmergencyDefenseUnits;
+                // Owner 2026-12-06 (Entrenched Plains: AI 8's only gantry built 26 Praetorians for one intercept from
+                // 18:31 to past 26:00, one after another, while 13+ of them stood alive at the last sighting): a gantry
+                // feeds an intercept only until it launches and only while this operation's living T3 members plus
+                // pending ones are under InterceptGantryMax. Then the gantry goes back to its normal production
+                // (heavy pair or t3 rush pair, and their T3 squads). O(members x names) per gantry ask.
+                if (gantry && (op.launched || CountKinds(op,names)>=Global::DefensiveGroups::InterceptGantryMax)) {
+                    if (ai.frame-op.lastGantryLog>=30*SECOND) {
+                        op.lastGantryLog=ai.frame;
+                        Log(op.key+" gantry "+f.id+" back to normal production: "+(op.launched ? "launched" : "enough T3")
+                            +" with "+CountKinds(op,names)+" T3 alive or pending (max "+Global::DefensiveGroups::InterceptGantryMax+")");
+                    }
+                    continue;
+                }
                 int64 turn=0; if (!factoryTurn.get(""+f.id,turn)) turn=0;
                 for (uint k=0; k<names.length(); ++k) {
                     const uint slot=(uint(turn)+k)%names.length();
