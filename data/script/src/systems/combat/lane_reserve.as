@@ -333,7 +333,9 @@ namespace LaneReserve {
     // non-builder not on the Excluded list, and in no battle squad (release it from yours first: BattleSquadAdd
     // refuses a member of another squad). The 30% cap and the post's reachability still apply: false = refused,
     // the caller keeps the unit. FRONT only (Active()).
-    bool Donate(CCircuitUnit@ u, const string &in from)
+    // lane: a BattleSquads::LaneAt lane index, or -1 for "nearest". Each AI has one reserve, on the lane of its post;
+    // a unit meant for another lane is refused (an ally's reserve cannot take our units).
+    bool Donate(CCircuitUnit@ u, int lane, const string &in from)
     {
         if (!Active() || u is null || u.circuitDef is null || !ai.IsOwnedUnit(u)) return false;
         const CCircuitDef@ d = u.circuitDef;
@@ -341,6 +343,13 @@ namespace LaneReserve {
             || UnitHelpers::IsCommander(d) || Global::LaneReserve::Excluded.find(d.GetName()) >= 0
             || aiMilitaryMgr.BattleSquadOf(u.id) >= 0) return false;
         if (ai.frame >= nextScan) { nextScan = ai.frame + int(Global::LaneReserve::ScanSeconds * SECOND); Scan(); Prune(); Send(); }
+        if (lane >= 0 && post.x >= 0.0f) {
+            const int ours = BattleSquads::LaneAt(post);
+            if (ours >= 0 && ours != lane) {
+                Log("skip id=" + u.id + " unit=" + d.GetName() + " (from " + from + "): lane " + lane + ", our reserve is on lane " + ours);
+                return false;
+            }
+        }
         return Take(u, d.GetName() + " (from " + from + ")", false);
     }
 
