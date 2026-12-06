@@ -1331,9 +1331,29 @@ bool ArtyApproach99(CCircuitAI* circuit, CCircuitUnit* unit, int frame, const AI
 		st.approachTarget = -1;
 		return false;
 	}
+	// Owner 2026-12-05 (Forge, AI 12, 3 Ambassadors idle ~20 s at 22:46): the spot is at 0.99 x
+	// range, but "arrived" was "within 48 of the spot", so they stopped 1,316-1,362 from a Scorpion
+	// with range 1,300: out of the pick's range, no order, no shot. Arrived now also means inside
+	// the pick's range of the target; short of it, step in along the line to 0.97 x that range.
+	const AIFloat3 tgt = best->GetPos();
+	const float pickReach = IsStaticArtyDef(best->GetCircuitDef()) ? ArtyReachTo(circuit, cdef, pos, tgt, range) : range;
+	const bool nearSpot = pos.SqDistance2D(spot) <= SQUARE(48.f);
+	const bool shortOfReach = pos.SqDistance2D(tgt) > SQUARE(std::max(0.f, pickReach - 8.f));
+	AIFloat3 goal = spot;
+	if (nearSpot && shortOfReach) {
+		AIFloat3 d = tgt - pos;
+		d.y = 0.f;
+		const float len = d.Length2D();
+		if (len > 1.f) {
+			const float step = std::max(32.f, len - pickReach * 0.97f);
+			goal = AIFloat3(pos.x + d.x / len * step, pos.y, pos.z + d.z / len * step);
+			CTerrainManager::CorrectPosition(goal);
+		}
+	}
+	const bool needMove = !nearSpot || shortOfReach;
 	// Stall guard: the order is live but the unit has not moved 24 elmo in 8 s while
 	// still short of the spot: mark the spot bad for this move type, drop the target.
-	if ((st.approachTarget == best->GetId()) && (pos.SqDistance2D(spot) > SQUARE(48.f))) {
+	if ((st.approachTarget == best->GetId()) && needMove) {
 		if ((st.approachStallFrame < 0) || (pos.SqDistance2D(st.approachStallPos) > SQUARE(24.f))) {
 			st.approachStallPos = pos;
 			st.approachStallFrame = frame;
@@ -1359,10 +1379,15 @@ bool ArtyApproach99(CCircuitAI* circuit, CCircuitUnit* unit, int frame, const AI
 		st.approachTarget = best->GetId();
 		st.approachSpot = spot;
 		st.approachOrderUntil = frame + FRAMES_PER_SEC * 3;
-		if (pos.SqDistance2D(spot) > SQUARE(48.f)) {
+		if (needMove) {
+			if (nearSpot) {
+				circuit->LOG("APPROACHIN: %s %i at the spot but %.0f from %s %i (reach %.0f): steps in to (%.0f, %.0f)",
+						cdef->GetDef()->GetName(), unit->GetId(), std::sqrt(pos.SqDistance2D(tgt)),
+						best->GetCircuitDef()->GetDef()->GetName(), best->GetId(), pickReach, goal.x, goal.z);
+			}
 			if (unit->GetTravelAct() != nullptr) unit->GetTravelAct()->StateWait();
 			TRY_UNIT(circuit, unit,
-				unit->CmdMoveTo(spot, 0, frame + FRAMES_PER_SEC * 8);
+				unit->CmdMoveTo(goal, 0, frame + FRAMES_PER_SEC * 8);
 			)
 		}
 	}
