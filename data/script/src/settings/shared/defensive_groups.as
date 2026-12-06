@@ -26,6 +26,9 @@ namespace Global { namespace DefensiveGroups {
     // Owner 2026-12-06: a launched intercept whose commander has been out of sight this long becomes a lane
     // battlegroup (Frontline Assault down its lane) instead of waiting at the last sighting. 0 = off.
     int InterceptLostSeconds = 45;
+    // Owner 2026-12-06: a gantry builds T3 for an intercept only before launch and while the operation's living +
+    // pending T3 members are under this; then it returns to normal production.
+    int InterceptGantryMax = 6;
     // Owner 2026-12-06: FRONT land fighters idle (no order) within IdleSweepRadius of our start for IdleSweepSeconds,
     // at least IdleSweepMin of them, become a lane battlegroup (DefensiveGroups::IdleSweep). Needs the 12-06 DLL (IdleArmy).
     bool IdleSweep = true;
