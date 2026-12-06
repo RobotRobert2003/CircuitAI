@@ -301,17 +301,22 @@ namespace LaneReserve {
             if (share < 1.0f) return;
             share -= 1.0f;
         }
-        const string name = u.circuitDef.GetName() + (rez ? " (rezzed)" : "");
-        if (post.x < 0.0f) { ++noPorc; Log("skip id=" + u.id + " unit=" + name + ": no lane porc"); return; }
+        Take(u, u.circuitDef.GetName() + (rez ? " (rezzed)" : ""), rez);
+    }
+
+    // The cap, the post's reachability, then into the reserve. True when it joined.
+    bool Take(CCircuitUnit@ u, const string &in name, bool rez)
+    {
+        if (post.x < 0.0f) { ++noPorc; Log("skip id=" + u.id + " unit=" + name + ": no lane porc"); return false; }
         const float cost = u.circuitDef.costM;
         if (reserveValue + cost > Global::LaneReserve::CapShare * army) {
             ++capped;
             Log("skip id=" + u.id + " unit=" + name + ": cap reserve=" + int(reserveValue) + "+" + int(cost)
                 + " > " + int(Global::LaneReserve::CapShare * 100.0f) + "% of army=" + int(army));
-            return;
+            return false;
         }
-        if (!aiTerrainMgr.CanReachAt(u, post, 250.0f) || !Ensure()) return;
-        if (!aiMilitaryMgr.BattleSquadAdd(squad, u)) return;
+        if (!aiTerrainMgr.CanReachAt(u, post, 250.0f) || !Ensure()) return false;
+        if (!aiMilitaryMgr.BattleSquadAdd(squad, u)) return false;
         members.insertLast(u.id);
         reserveValue += cost;
         ++taken;
@@ -320,6 +325,23 @@ namespace LaneReserve {
         if (task !is null) aiMilitaryMgr.TransferUnit(u, task);
         Log("join squad=" + squad + " id=" + u.id + " unit=" + name + " reserve=" + int(reserveValue) + "/" + int(army)
             + " members=" + members.length());
+        return true;
+    }
+
+    // Another system hands a unit straight to the reserve (no TakeShare count, no recruit delay), e.g. the 25% of an
+    // ended Commander Intercept's force (owner 2026-12-06). The unit must be ours, a finished mobile ground
+    // non-builder not on the Excluded list, and in no battle squad (release it from yours first: BattleSquadAdd
+    // refuses a member of another squad). The 30% cap and the post's reachability still apply: false = refused,
+    // the caller keeps the unit. FRONT only (Active()).
+    bool Donate(CCircuitUnit@ u, const string &in from)
+    {
+        if (!Active() || u is null || u.circuitDef is null || !ai.IsOwnedUnit(u)) return false;
+        const CCircuitDef@ d = u.circuitDef;
+        if (!d.IsMobile() || d.IsAbleToFly() || d.GetBuildSpeed() > 0.0f || u.GetBuildProgress() < 1.0f
+            || UnitHelpers::IsCommander(d) || Global::LaneReserve::Excluded.find(d.GetName()) >= 0
+            || aiMilitaryMgr.BattleSquadOf(u.id) >= 0) return false;
+        if (ai.frame >= nextScan) { nextScan = ai.frame + int(Global::LaneReserve::ScanSeconds * SECOND); Scan(); Prune(); Send(); }
+        return Take(u, d.GetName() + " (from " + from + ")", false);
     }
 
     // Main AiUpdate, once a second.
