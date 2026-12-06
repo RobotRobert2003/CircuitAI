@@ -11,14 +11,23 @@ namespace Global { namespace DefensiveGroups {
     float GroupCostRatio = 0.5f;
     float BrushCostRatio = 1.1f;       // preserve the army: muster an advantage first
     int GatherSeconds = 45;
-    // Owner 2026-12-06 (Forge: Commander Intercept squads of 5 launched after 45 s and died piecemeal to the
-    // human commanders): an intercept launches once all responders together muster InterceptMinGroup at the
-    // rally with InterceptCostRatio x the commander's metal, or after InterceptGatherSeconds with at least
-    // InterceptTimeoutMinGroup. Brush Guard keeps MinGroup / BrushCostRatio / no timeout.
-    int InterceptMinGroup = 12;
-    float InterceptCostRatio = 1.0f;
-    int InterceptGatherSeconds = 90;
+    // Owner 2026-12-06 (Coastlines Dry, second rule; replaces the 12-unit / 1.0x commander-metal gate):
+    // an intercept launches once ALL AIs answering the same commander together have mustered at their
+    // rallies at least InterceptCountRatio x the commander's attacking escort count AND
+    // InterceptCostRatio x the escort's metal. The commander itself is excluded from both (the native
+    // pressure scan already counts only the armed mobile ground units around it). Every responder
+    // launches on the leader's common clock. InterceptMinGroup is only a floor for a near-lone commander.
+    // InterceptGatherSeconds 0 = no timeout (launch only on the ratio rule).
+    float InterceptCountRatio = 0.75f;
+    float InterceptCostRatio = 0.75f;
+    int InterceptMinGroup = 5;
+    int InterceptGatherSeconds = 0;
     int InterceptTimeoutMinGroup = 8;
+    // Owner 2026-12-06: T1 vehicle plants answering an intercept keep these pairs level: Blitz = Stout,
+    // Incisor = Brute, Helios + Alaris (combined) = Decurion. "|" joins units that count together on the
+    // fast side; the plant builds the side with fewer units (fast side first on a tie). Same faction order.
+    array<string> InterceptVehicleFast = {"armflash", "corgator", "leghelios|leghades"};
+    array<string> InterceptVehicleSlow = {"armstump", "corraid", "leggat"};
     float RallyBehind = 1000.0f;
     int CrewMin = 3, CrewMax = 6;
     float CrewBehind = 250.0f;

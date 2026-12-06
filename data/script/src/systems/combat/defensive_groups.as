@@ -28,6 +28,7 @@ namespace DefensiveGroups {
         bool assault = false;
         AIFloat3 site, home, enemy;
         float enemyMetal = 0.0f;
+        int enemyCount = 0, lastStatus = -100000;
         array<int> fronts, members;
         array<Crew@> crew;
         dictionary ready;
@@ -169,16 +170,16 @@ namespace DefensiveGroups {
             || Global::DefensiveGroups::T2Support.find(n)>=0 || Global::DefensiveGroups::Radar.find(n)>=0
             || Global::DefensiveGroups::Jammer.find(n)>=0 || Global::DefensiveGroups::Flak.find(n)>=0;
     }
-    Operation@ Open(int kind,int target,const AIFloat3 &in site,float metal,int started,int leader,const string &in key) {
+    Operation@ Open(int kind,int target,const AIFloat3 &in site,float metal,int count,int started,int leader,const string &in key) {
         Operation@ op=Find(key);
-        if (op !is null) { op.site=site; op.enemyMetal=metal; op.seen=ai.frame; return op; }
+        if (op !is null) { op.site=site; op.enemyMetal=metal; op.enemyCount=count; op.seen=ai.frame; return op; }
         const array<int> fronts=Responders(site,kind==2);
         const bool mine=fronts.find(ai.teamId)>=0;
         if (!mine && (kind!=1 || !HasGantry())) return null;
         const string tmpl=kind==1 ? Global::DefensiveGroups::InterceptTemplate : Global::DefensiveGroups::BrushTemplate;
         if (!BattleSquads::Has(tmpl)) return null;
         @op=Operation(); op.kind=kind; op.target=target; op.key=key; op.site=site;
-        op.enemyMetal=metal; op.started=started; op.seen=ai.frame; op.leader=leader; op.front=mine; op.fronts=fronts;
+        op.enemyMetal=metal; op.enemyCount=count; op.started=started; op.seen=ai.frame; op.leader=leader; op.front=mine; op.fronts=fronts;
         Axes(op.home,op.enemy);
         const AIFloat3 rally=Behind(site,Global::Map::StartPos,Global::DefensiveGroups::RallyBehind);
         op.squad=aiMilitaryMgr.BattleSquadCreate(tmpl,kind==1 ? "Commander Intercept" : "Brush Guard",rally);
@@ -195,21 +196,22 @@ namespace DefensiveGroups {
         Log("opened "+key+" squad="+op.squad+" members="+op.members.length()+" target="+target);
         return op;
     }
-    void Call(int kind,int target,const AIFloat3 &in site,float metal) {
+    void Call(int kind,int target,const AIFloat3 &in site,float metal,int count) {
         const array<int> fronts=Responders(site,kind==2);
         if (fronts.length()==0 || fronts[0]!=ai.teamId) return;
         // A lane-wide Brush Guard remains one operation even as the pressure anchor moves.
         const string key=kind==1 ? "comm-"+target : "brush-"+fronts[0];
-        Operation@ op=Open(kind,target,site,metal,ai.frame,ai.teamId,key);
+        Operation@ op=Open(kind,target,site,metal,count,ai.frame,ai.teamId,key);
         if (op is null) return;
-        AiSendMessage(MSG+"|call|"+key+"|"+kind+"|"+target+"|"+site.x+"|"+site.z+"|"+metal+"|"+op.started);
+        AiSendMessage(MSG+"|call|"+key+"|"+kind+"|"+target+"|"+site.x+"|"+site.z+"|"+metal+"|"+op.started+"|"+count);
     }
     bool Handle(const string &in msg,int from) {
         if (msg.findFirst(MSG+"|")!=0) return false;
         const array<string>@ p=msg.split("|");
         if (p.length()<3) return true;
         if (BotMessage(p,from)) return true;
-        if (p[1]=="call" && p.length()==9) {
+        // p[9], the attacking escort count, was added 2026-12-06; a 9-field call is an older build.
+        if (p[1]=="call" && (p.length()==9 || p.length()==10)) {
             const int kind=parseInt(p[3]);
             const AIFloat3 at(parseFloat(p[5]),0.0f,parseFloat(p[6]));
             const array<int> fronts=Responders(at,kind==2);
@@ -217,7 +219,7 @@ namespace DefensiveGroups {
             if ((kind!=1 && kind!=2) || fronts.length()==0 || sender is null || sender.role!=AiRole::FRONT) return true;
             Operation@ existing=Find(p[2]);
             if (existing !is null && existing.leader!=from) return true;
-            Open(kind,parseInt(p[4]),at,parseFloat(p[7]),parseInt(p[8]),from,p[2]);
+            Open(kind,parseInt(p[4]),at,parseFloat(p[7]),p.length()==10 ? parseInt(p[9]) : 0,parseInt(p[8]),from,p[2]);
         } else {
             Operation@ op=Find(p[2]);
             if (op is null) return true;
@@ -285,6 +287,36 @@ namespace DefensiveGroups {
         }
         return "";
     }
+    // Owner 2026-12-06: a T1 vehicle plant answering a Commander Intercept keeps
+    // its faction's fast/slow pair level (Blitz = Stout, Incisor = Brute,
+    // Helios + Alaris = Decurion). Counts are this operation's living members
+    // plus pending tickets, so losses are replaced on the side that lost them.
+    // O(pairs x members) once per factory ask; pairs <= 3, no allocation beyond the split.
+    IUnitTask@ InterceptVehicleMix(Operation@ op,CCircuitUnit@ f) {
+        const uint fastLists=Global::DefensiveGroups::InterceptVehicleFast.length();
+        const uint slowLists=Global::DefensiveGroups::InterceptVehicleSlow.length();
+        const uint pairs=fastLists<slowLists ? fastLists : slowLists;
+        for (uint k=0; k<pairs; ++k) {
+            const string slow=Global::DefensiveGroups::InterceptVehicleSlow[k];
+            CCircuitDef@ d=ai.GetCircuitDef(slow);
+            if (d is null || !f.circuitDef.CanBuild(d)) continue;
+            const array<string>@ fast=Global::DefensiveGroups::InterceptVehicleFast[k].split("|");
+            int fastCount=0; string fastPick=""; int fewest=0x7fffffff;
+            for (uint i=0; i<fast.length(); ++i) {
+                CCircuitDef@ fd=ai.GetCircuitDef(fast[i]);
+                if (fd is null || !f.circuitDef.CanBuild(fd)) continue;
+                const int have=Count(op,fast[i]);
+                fastCount+=have;
+                if (have<fewest) { fewest=have; fastPick=fast[i]; }
+            }
+            const int slowCount=Count(op,slow);
+            const bool fastFirst=fastPick!="" && fastCount<=slowCount;
+            IUnitTask@ task=Recruit(op,f,fastFirst ? fastPick : slow);
+            if (task is null && fastPick!="") @task=Recruit(op,f,fastFirst ? slow : fastPick);
+            if (task !is null) return task;
+        }
+        return null;
+    }
     bool ControlsGroundFactory(CCircuitUnit@ f) {
         if (!Enabled() || f is null || f.circuitDef is null || Lifecycle::IsRetiring(f)) return false;
         const string n=f.circuitDef.GetName();
@@ -344,6 +376,10 @@ namespace DefensiveGroups {
                 const bool gantry=UnitHelpers::IsGantryLab(n);
                 const bool ground=UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n) || Vehicle(n);
                 if (!gantry && !(op.front && ground)) continue;
+                if (UnitHelpers::IsT1VehicleLab(n)) {
+                    IUnitTask@ mixed=InterceptVehicleMix(op,f);
+                    if (mixed !is null) return mixed;
+                }
                 const array<string>@ names=gantry ? @Global::RoleSettings::Front::AirEmergencyDefenseT3Units : @Global::RoleSettings::Front::AirEmergencyDefenseUnits;
                 int64 turn=0; if (!factoryTurn.get(""+f.id,turn)) turn=0;
                 for (uint k=0; k<names.length(); ++k) {
@@ -549,15 +585,36 @@ namespace DefensiveGroups {
                 if (fresh) units+=ready.count;
             }
             bool timeout=false;
+            int need=0; float needMetal=0.0f;
             if (op.kind==1) {
-                // owner 2026-12-06: bigger intercepts - the responders' combined muster, not 5 each
-                enough=units>=Global::DefensiveGroups::InterceptMinGroup
-                    && total>=op.enemyMetal*Global::DefensiveGroups::InterceptCostRatio;
-                timeout=ai.frame-op.started>=Global::DefensiveGroups::InterceptGatherSeconds*SECOND
+                // Owner 2026-12-06: every AI answering this commander counts, gantry
+                // responders included, not only the FRONT seats. O(responders) per second.
+                units=0; total=0.0f;
+                const array<string>@ keys=op.ready.getKeys();
+                for (uint i=0; i<keys.length(); ++i) {
+                    Ready@ ready=null;
+                    if (!op.ready.get(keys[i],@ready) || ready is null || ai.frame-ready.frame>10*SECOND) continue;
+                    units+=ready.count; total+=ready.metal;
+                }
+                // 75% of the escort's count and metal, commander excluded; the floor
+                // only matters for a nearly unescorted commander.
+                need=AiMax(Global::DefensiveGroups::InterceptMinGroup,
+                    int(float(op.enemyCount)*Global::DefensiveGroups::InterceptCountRatio+0.999f));
+                needMetal=op.enemyMetal*Global::DefensiveGroups::InterceptCostRatio;
+                enough=units>=need && total>=needMetal;
+                timeout=Global::DefensiveGroups::InterceptGatherSeconds>0
+                    && ai.frame-op.started>=Global::DefensiveGroups::InterceptGatherSeconds*SECOND
                     && units>=Global::DefensiveGroups::InterceptTimeoutMinGroup;
+                if (!enough && !timeout && ai.frame-op.lastStatus>=15*SECOND) {
+                    op.lastStatus=ai.frame;
+                    Log(op.key+" gathering "+units+"/"+need+" units, "+int(total)+"/"+int(needMetal)
+                        +" metal vs escort "+op.enemyCount+" units "+int(op.enemyMetal)+" metal");
+                }
             } else enough=enough && total>=op.enemyMetal*Global::DefensiveGroups::BrushCostRatio;
             if (enough || timeout) {
-                Log(op.key+" musters "+units+" units, "+int(total)+" metal"+(timeout ? " (gather timeout)" : ""));
+                Log(op.key+" musters "+units+" units, "+int(total)+" metal"
+                    +(op.kind==1 ? " vs escort "+op.enemyCount+" units "+int(op.enemyMetal)+" metal" : "")
+                    +(timeout ? " (gather timeout)" : ""));
                 op.launchAt=((ai.frame+3*SECOND-1)/SECOND)*SECOND;
                 AiSendMessage(MSG+"|go|"+op.key+"|"+op.launchAt);
             }
@@ -672,7 +729,7 @@ namespace DefensiveGroups {
                 const array<string>@ rows=observations.split(";");
                 for (uint i=0; i<rows.length(); ++i) {
                     const array<string>@ p=rows[i].split("|"); if (p.length()!=6) continue;
-                    Call(parseInt(p[0]),parseInt(p[1]),AIFloat3(parseFloat(p[2]),0.0f,parseFloat(p[3])),parseFloat(p[4]));
+                    Call(parseInt(p[0]),parseInt(p[1]),AIFloat3(parseFloat(p[2]),0.0f,parseFloat(p[3])),parseFloat(p[4]),parseInt(p[5]));
                 }
             }
         }
@@ -697,7 +754,7 @@ namespace DefensiveGroups {
             }
             if (op.kind==1 && op.leader==ai.teamId && ai.frame-op.lastCall>=3*SECOND) {
                 op.lastCall=ai.frame;
-                AiSendMessage(MSG+"|call|"+op.key+"|1|"+op.target+"|"+op.site.x+"|"+op.site.z+"|"+op.enemyMetal+"|"+op.started);
+                AiSendMessage(MSG+"|call|"+op.key+"|1|"+op.target+"|"+op.site.x+"|"+op.site.z+"|"+op.enemyMetal+"|"+op.started+"|"+op.enemyCount);
                 // A gantry may have completed since the initial muster. Late
                 // responders get the original common launch clock as well.
                 if (op.launchAt>=0) AiSendMessage(MSG+"|go|"+op.key+"|"+op.launchAt);

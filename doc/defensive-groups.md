@@ -28,6 +28,18 @@ gantry. Each AI owns its own group; readiness messages establish a common launch
 clock. FRONT and gantry recruitment reuse the air-emergency unit lists and muster
 defaults. Existing eligible air-emergency defenders can transfer into Intercept.
 
+T1 vehicle plants keep their faction's pair level (owner 2026-12-06):
+Blitz = Stout, Incisor = Brute, Helios + Alaris combined = Decurion
+(`InterceptVehicleFast` / `InterceptVehicleSlow`); other plants keep the
+air-emergency rotation. The group launches when every AI answering the same
+commander has together mustered at least 75% of the escort's unit count and 75%
+of its metal (`InterceptCountRatio`, `InterceptCostRatio`). The commander is
+excluded from both; the native pressure scan reports only the armed mobile
+ground units within the contact radius. `InterceptMinGroup` (5) is a floor for a
+nearly unescorted commander; `InterceptGatherSeconds` 0 disables the timeout.
+All responders launch on the leader's common clock and fire at will with the
+commander as the preferred target.
+
 Members bypass ordinary independent commander avoidance and move to individual
 98% elevation-adjusted ground-weapon range. Losing the escort **does not end the
 hunt**. A confirmed death or observed retreat beyond the boundary releases the
