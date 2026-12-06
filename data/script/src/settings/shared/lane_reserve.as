@@ -3,6 +3,10 @@ namespace Global { namespace LaneReserve {
     bool Enabled = true;
     string Template = "lane_reserve";      // behaviour.json "squad_formations"; no template, no reserve
     float TakeShare = 0.25f;               // this share of the eligible units we produce joins the reserve (every 4th)
+    // Owner 2026-12-06: "This lane reserve will also recruit 25% of rezzed units by that AI into its ranks."
+    float RezTakeShare = 0.25f;            // this share of our eligible resurrected units joins (own running count)
+    float RezReadyHealth = 0.6f;           // a rezzed unit still retreating to repair is judged once this healthy ...
+    int RezWaitSeconds = 120;              // ... or after this long, whichever comes first
     float CapShare = 0.30f;                // the reserve stops recruiting at this share of our mobile army's metal
     int RecruitDelaySeconds = 3;           // a new unit is judged this long after it is finished (other owners first)
     float ScanSeconds = 3.0f;              // porc, jammer and army census, then the post is sent again

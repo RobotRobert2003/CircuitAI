@@ -55,6 +55,11 @@ FRONT only, one reserve per AI. This file:
           arty, melee, AA). Every eligible unit adds TakeShare (0.25) to a
           running share; at 1 it joins the reserve (every 4th eligible unit),
           unless that would lift the reserve past CapShare (30%) of the army.
+          Resurrected units (owner 12-06: "also recruit 25% of rezzed units")
+          keep their own running share (RezTakeShare); their native
+          retreat-to-repair does not disqualify them, and one still
+          retreating is judged once RezReadyHealth healthy or after
+          RezWaitSeconds.
 
 Cost: the census is one O(U) pass over our units every ScanSeconds plus
 O(P log P) for P lane porc; the recruit check is O(1) per produced unit; the
@@ -64,11 +69,12 @@ recruit; the native squad sends the rest.
 ******************************************************************************/
 namespace LaneReserve {
     array<int> pendingIds, pendingFrames;   // units added, judged RecruitDelaySeconds later
+    array<bool> pendingRez;                 // ... resurrected (rules param "resurrected"), own share
     array<int> members;                     // our reserve's members (pruned per census)
     int squad = -1;
-    float share = 0.0f;
+    float share = 0.0f, rezShare = 0.0f;
     int nextScan = 0, nextLog = 0;
-    int eligible = 0, taken = 0, capped = 0, noPorc = 0;
+    int eligible = 0, taken = 0, capped = 0, noPorc = 0, rezEligible = 0, rezTaken = 0;
     AIFloat3 post(-1.0f, 0.0f, -1.0f);
     array<AIFloat3> front;                  // front porc, furthest first
     array<AIFloat3> lane;                   // advance lane: furthest front porc -> nearest enemy start
@@ -215,11 +221,13 @@ namespace LaneReserve {
     }
 
     // ---------------- recruits ----------------
-    bool PlainTask(CCircuitUnit@ u)
+    // rez: a resurrected unit's native retreat-to-repair (ITaskModule::Resurrected) does not keep it out.
+    bool PlainTask(CCircuitUnit@ u, bool rez)
     {
         IUnitTask@ task = u.task;
         if (task is null) return true;
         const int type = task.GetType();
+        if (rez && type == int(Task::Type::RETREAT) && !task.IsExternalControlled()) return true;
         if (type == int(Task::Type::PLAYER) || type == int(Task::Type::RETREAT) || task.IsExternalControlled()) return false;
         if (type != int(Task::Type::FIGHTER)) return type == int(Task::Type::IDLE);
         IFighterTask@ ft = cast<IFighterTask>(task);
@@ -230,7 +238,7 @@ namespace LaneReserve {
             || f == Task::FightType::ARTY || f == Task::FightType::MELEE || f == Task::FightType::AA;
     }
 
-    bool Eligible(CCircuitUnit@ u)
+    bool Eligible(CCircuitUnit@ u, bool rez)
     {
         if (u is null || u.circuitDef is null || !ai.IsOwnedUnit(u)) return false;
         const CCircuitDef@ d = u.circuitDef;
@@ -240,7 +248,7 @@ namespace LaneReserve {
         if (aiMilitaryMgr.BattleSquadOf(u.id) >= 0 || CommanderGroup::Owns(u.id) || DefensiveGroups::Owns(u.id)
             || FrontArtySquad::SquadOf(u.id) !is null || FrontWaveEscort::EscortWave(u.id) !is null
             || AirEmergencyDefense::memberOf.exists("" + u.id)) return false;
-        return PlainTask(u);
+        return PlainTask(u, rez);
     }
 
     void UnitAdded(CCircuitUnit@ u)
@@ -248,6 +256,7 @@ namespace LaneReserve {
         if (u is null || !Active() || u.circuitDef is null || !u.circuitDef.IsMobile() || u.circuitDef.IsAbleToFly()) return;
         if (pendingIds.length() >= 256) return;   // bounded; a burst beyond it is simply not judged
         pendingIds.insertLast(u.id); pendingFrames.insertLast(ai.frame);
+        pendingRez.insertLast(u.GetRulesParam("resurrected", 0.0f) != 0.0f);
     }
 
     void UnitRemoved(CCircuitUnit@ u)
@@ -270,14 +279,29 @@ namespace LaneReserve {
         return true;
     }
 
-    void Judge(CCircuitUnit@ u)
+    // A rezzed unit still retreating to be repaired waits (RezReadyHealth, at most RezWaitSeconds).
+    bool RezWaiting(CCircuitUnit@ u, int waited)
     {
-        if (!Eligible(u)) return;
-        ++eligible;
-        share += Global::LaneReserve::TakeShare;
-        if (share < 1.0f) return;
-        share -= 1.0f;
-        const string name = u.circuitDef.GetName();
+        if (u is null || waited >= Global::LaneReserve::RezWaitSeconds * SECOND) return false;
+        IUnitTask@ task = u.task;
+        return task !is null && task.GetType() == int(Task::Type::RETREAT) && u.GetHealthPercent() < Global::LaneReserve::RezReadyHealth;
+    }
+
+    void Judge(CCircuitUnit@ u, bool rez)
+    {
+        if (!Eligible(u, rez)) return;
+        if (rez) {
+            ++rezEligible;
+            rezShare += Global::LaneReserve::RezTakeShare;
+            if (rezShare < 1.0f) return;
+            rezShare -= 1.0f;
+        } else {
+            ++eligible;
+            share += Global::LaneReserve::TakeShare;
+            if (share < 1.0f) return;
+            share -= 1.0f;
+        }
+        const string name = u.circuitDef.GetName() + (rez ? " (rezzed)" : "");
         if (post.x < 0.0f) { ++noPorc; Log("skip id=" + u.id + " unit=" + name + ": no lane porc"); return; }
         const float cost = u.circuitDef.costM;
         if (reserveValue + cost > Global::LaneReserve::CapShare * army) {
@@ -291,6 +315,7 @@ namespace LaneReserve {
         members.insertLast(u.id);
         reserveValue += cost;
         ++taken;
+        if (rez) ++rezTaken;
         IUnitTask@ task = aiMilitaryMgr.BattleSquadTask(u);
         if (task !is null) aiMilitaryMgr.TransferUnit(u, task);
         Log("join squad=" + squad + " id=" + u.id + " unit=" + name + " reserve=" + int(reserveValue) + "/" + int(army)
@@ -310,26 +335,30 @@ namespace LaneReserve {
         const int delay = Global::LaneReserve::RecruitDelaySeconds * SECOND;
         uint keep = 0;
         for (uint i = 0; i < pendingIds.length(); ++i) {
-            if (ai.frame - pendingFrames[i] < delay) {
-                pendingIds[keep] = pendingIds[i]; pendingFrames[keep] = pendingFrames[i]; ++keep;
+            CCircuitUnit@ u = null;
+            bool wait = ai.frame - pendingFrames[i] < delay;
+            if (!wait && pendingRez[i]) { @u = ai.GetTeamUnit(pendingIds[i]); wait = RezWaiting(u, ai.frame - pendingFrames[i]); }
+            if (wait) {
+                pendingIds[keep] = pendingIds[i]; pendingFrames[keep] = pendingFrames[i]; pendingRez[keep] = pendingRez[i]; ++keep;
                 continue;
             }
-            Judge(ai.GetTeamUnit(pendingIds[i]));
+            if (u is null) @u = ai.GetTeamUnit(pendingIds[i]);
+            Judge(u, pendingRez[i]);
         }
-        pendingIds.resize(keep); pendingFrames.resize(keep);
+        pendingIds.resize(keep); pendingFrames.resize(keep); pendingRez.resize(keep);
         if (ai.frame >= nextLog) {
             nextLog = ai.frame + int(Global::LaneReserve::LogSeconds * SECOND);
             Log("status squad=" + (Alive() ? "" + squad : "none") + " mode=" + (Alive() ? aiMilitaryMgr.BattleSquadReserveMode(squad) : -1)
                 + " members=" + members.length() + " reserve=" + int(reserveValue) + " army=" + int(army)
                 + " share=" + (army > 0.0f ? int(100.0f * reserveValue / army) : 0) + "% eligible=" + eligible + " taken=" + taken
-                + " capped=" + capped + " noporc=" + noPorc + " post=" + int(post.x) + "," + int(post.z) + " front=" + front.length()
+                + " rez=" + rezTaken + "/" + rezEligible + " capped=" + capped + " noporc=" + noPorc + " post=" + int(post.x) + "," + int(post.z) + " front=" + front.length()
                 + (frontBuilding ? " building" : "") + " porcmetal=" + int(porcValue) + " jammer=" + jammerId + "/" + int(jammerRadius));
         }
     }
 
     void Load()
     {
-        pendingIds.resize(0); pendingFrames.resize(0); members.resize(0);
-        squad = -1; share = 0.0f; nextScan = 0; nextLog = 0;
+        pendingIds.resize(0); pendingFrames.resize(0); pendingRez.resize(0); members.resize(0);
+        squad = -1; share = 0.0f; rezShare = 0.0f; nextScan = 0; nextLog = 0;
     }
 }
