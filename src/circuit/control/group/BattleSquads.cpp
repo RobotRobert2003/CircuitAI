@@ -1,6 +1,7 @@
 #include "control/group/BattleSquads.h"
 #include "module/MilitaryManager.h"
 #include "setup/SetupManager.h"
+#include "spring/SpringUnit.h"
 #include "task/fighter/RangedWorld.h"
 #include "task/fighter/RouteTask.h"
 #include "terrain/TerrainManager.h"
