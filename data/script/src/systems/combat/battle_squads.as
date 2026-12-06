@@ -80,6 +80,30 @@ namespace BattleSquads {
         if (i>=0) { committedPush[uint(i)]=true; lanes[uint(i)]=lane; }
     }
 
+    // Owner 2026-12-06: the FRONT lane passing nearest `pos`, whoever's seat it is; -1 none. O(lanes x points).
+    int NearestLaneTeam(const AIFloat3 &in pos) {
+        const array<int>@ teams = CoverageLanes::LaneTeams();
+        int best = -1; float nearest = 1e30f;
+        for (uint t = 0; t < teams.length(); ++t) {
+            array<AIFloat3>@ path = CoverageLanes::LaneOf(teams[t]);
+            if (path is null) continue;
+            float d;
+            CoverageLanes::Progress(path, pos, d);
+            if (d < nearest) { nearest = d; best = teams[t]; }
+        }
+        return best;
+    }
+    // Owner 2026-12-06: a squad that moves as one down the lane it stands nearest, and keeps it.
+    void TrackNearestLane(int squad, const AIFloat3 &in pos) {
+        Track(squad, pos);
+        const int i = ids.find(squad);
+        if (i < 0) return;
+        const int team = NearestLaneTeam(pos);
+        if (team >= 0) { homeTeams[uint(i)] = team; laneTeams[uint(i)] = team; }
+        KeepLane(squad);
+        GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " keeps the lane nearest it: " + (team < 0 ? "none (objective fallback)" : "team " + team + "'s lane"), 1);
+    }
+
     void Untrack(uint i) {
         const int kept = keepLane.find(ids[i]);
         if (kept >= 0) keepLane.removeAt(uint(kept));

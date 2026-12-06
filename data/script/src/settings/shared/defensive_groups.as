@@ -26,6 +26,10 @@ namespace Global { namespace DefensiveGroups {
     // Owner 2026-12-06: a launched intercept whose commander has been out of sight this long becomes a lane
     // battlegroup (Frontline Assault down its lane) instead of waiting at the last sighting. 0 = off.
     int InterceptLostSeconds = 45;
+    // Owner 2026-12-06: the ended intercept's survivors: this share (by metal) to the lane reserve, the rest a
+    // caution lane battlegroup on this template (each unit fires from max range, the group moves as one).
+    float InterceptReserveShare = 0.25f;
+    string InterceptLaneTemplate = "lane_caution";
     // Owner 2026-12-06: a gantry builds T3 for an intercept only before launch and while the operation's living +
     // pending T3 members are under this; then it returns to normal production.
     int InterceptGantryMax = 6;

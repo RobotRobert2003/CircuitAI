@@ -712,9 +712,12 @@ namespace DefensiveGroups {
     }
     // Owner 2026-12-06 (Entrenched Plains: AI 8/11/12 intercept squads parked 5+ minutes at the last
     // sighting of a commander that had left sight): a launched intercept whose commander stays out of sight
-    // InterceptLostSeconds, or whose native patrol ran out, is not released to idle army control. The same
-    // squad becomes a Frontline Assault battlegroup that attacks down its lane (BattleSquads::TrackAssault);
-    // the operation itself ends, so a fresh sighting can open a new intercept. O(tickets + crew).
+    // InterceptLostSeconds, or whose native patrol ran out, ends. Owner 2026-12-06 later: its survivors are
+    // not released idle. InterceptReserveShare of them (by metal, rounded down) go to the lane reserve of the
+    // lane they stand nearest (DonateToReserve); the rest form a new battlegroup on InterceptLaneTemplate, a
+    // caution attack in which every unit fires from its max range (fire_first) and the group moves as one
+    // down the lane it stands nearest (BattleSquads::TrackNearestLane). A fresh sighting can open a new
+    // intercept. O(members + tickets + crew).
     void Detach(uint index,const string &in why) {
         Operation@ op=operations[index];
         operations.removeAt(index);
@@ -725,11 +728,52 @@ namespace DefensiveGroups {
             SquadUtility::Unhold(ticket.name);
         }
         for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].task !is null && !op.crew[k].task.IsDead()) op.crew[k].task.Abort();
-        const int lane=op.lane>=0 ? op.lane : BattleSquads::LaneAt(op.site);
-        aiMilitaryMgr.BattleSquadDefense(op.squad,4,-1,op.enemy);
-        BattleSquads::TrackAssault(op.squad,op.enemy,lane);
-        Log(op.key+" converted to a lane battlegroup ("+why+") squad="+op.squad+" lane="+lane
-            +" members="+aiMilitaryMgr.BattleSquadSize(op.squad));
+        // The survivors, before the squad goes. Most expensive first, so the reserve share is whole units.
+        array<CCircuitUnit@> units;
+        for (uint k=0; k<op.members.length(); ++k) {
+            CCircuitUnit@ u=ai.GetTeamUnit(op.members[k]);
+            if (u is null || aiMilitaryMgr.BattleSquadOf(u.id)!=op.squad) continue;
+            uint at=0;
+            while (at<units.length() && units[at].circuitDef.costM>=u.circuitDef.costM) ++at;
+            units.insertAt(at,u);
+        }
+        const AIFloat3 centre=aiMilitaryMgr.BattleSquadPosition(op.squad);
+        aiMilitaryMgr.BattleSquadRelease(op.squad);
+        if (units.length()==0) { Log(op.key+" ended ("+why+"): no survivors"); return; }
+        const AIFloat3 at=centre.x>=0.0f ? centre : units[0].GetPos(ai.frame);
+        float total=0.0f; for (uint k=0; k<units.length(); ++k) total+=units[k].circuitDef.costM;
+        const float share=total*Global::DefensiveGroups::InterceptReserveShare;
+        const int lane=BattleSquads::LaneAt(at);
+        array<CCircuitUnit@> keep;
+        float given=0.0f; int donated=0;
+        // Walk from the cheapest up so the reserve gets whole units without passing its share.
+        for (int k=int(units.length())-1; k>=0; --k) {
+            CCircuitUnit@ u=units[uint(k)];
+            if (given+u.circuitDef.costM<=share && DonateToReserve(u,lane,op.key)) { given+=u.circuitDef.costM; ++donated; }
+            else keep.insertLast(u);
+        }
+        if (keep.length()==0) { Log(op.key+" ended ("+why+"): all "+donated+" survivor(s) to the lane reserve"); return; }
+        const string tmpl=BattleSquads::Has(Global::DefensiveGroups::InterceptLaneTemplate) ? Global::DefensiveGroups::InterceptLaneTemplate : Global::DefensiveGroups::BrushTemplate;
+        const int squad=aiMilitaryMgr.BattleSquadCreate(tmpl,"Intercept Lane Attack",at);
+        if (squad<0) { Log(op.key+" ended ("+why+"): no lane battlegroup could be made"); return; }
+        int added=0;
+        for (uint k=0; k<keep.length(); ++k) {
+            CCircuitUnit@ u=keep[k];
+            if (!aiMilitaryMgr.BattleSquadAdd(squad,u)) continue;
+            IUnitTask@ route=aiMilitaryMgr.BattleSquadTask(u);
+            if (route !is null && u.task !is route) aiMilitaryMgr.TransferUnit(u,route);
+            ++added;
+        }
+        if (added==0) { aiMilitaryMgr.BattleSquadRelease(squad); Log(op.key+" ended ("+why+"): survivors refused the lane battlegroup"); return; }
+        aiMilitaryMgr.BattleSquadLaunch(squad);
+        BattleSquads::TrackNearestLane(squad,at);
+        Log(op.key+" ended ("+why+"): "+added+" unit(s) form lane battlegroup squad="+squad+" ("+tmpl+"), "
+            +donated+" unit(s) ("+int(given)+" of "+int(total)+" metal) to the lane reserve of lane "+lane);
+    }
+    // The lane reserve's intake (lane-reserve thread). Until it is merged, nobody is donated and every survivor
+    // stays in the lane battlegroup. Returns true when the reserve took the unit.
+    bool DonateToReserve(CCircuitUnit@ u,int lane,const string &in source) {
+        return false;
     }
     // Owner 2026-12-06 (Entrenched Plains: 25 AI 10 Brutes stood with no order at the plant exit for 8-12
     // minutes): "their current orders should have timed out, a new rally point set, and a battlegroup made

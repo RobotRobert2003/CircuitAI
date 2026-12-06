@@ -76,6 +76,21 @@
             "artillery": ["armsam", "cormist", "legrail", "legbar", "armjanus", "corlevlr", "leghelios", "armlatnk", "corsala", "legaskirmtank", "armmart", "corgol", "legmed", "legamcluster"],
         "utility": ["armseer", "armjam", "armyork", "corvrad", "coreter", "corsent", "legavrad", "legavjam", "legvflak"]
     },
+    // Owner 2026-12-06: an ended commander intercept's survivors (systems/combat/defensive_groups.as Detach) as a
+    // caution attack down the lane they stand nearest. Every unit fires from its max reach (fire_first, true_reach,
+    // range_fraction) instead of closing in; the group paces as one (pace_step/pace_tolerance); it enters a fight
+    // only with a clear edge (advantage_enter 1.4, momentum_caution 1) and steps back from 1.5 x its value.
+    "lane_caution": {
+        "range_fraction": 0.98, "screen_range_fraction": 0.98, "true_reach": 1,
+        "fire_first": 1, "fire_approach": 0, "fire_hold_seconds": 12,
+        "spacing": 64, "row_width": 480, "row_depth": 64,
+        "pace_step": 250, "pace_tolerance": 160, "wait_seconds": 10, "repath": 48, "period": 0.5,
+        "threat_radius": 1600, "engage_radius": 1900, "seek_radius": 2000, "static_weight": 1.5,
+        "advantage_enter": 1.4, "advantage_exit": 0.9, "overwhelm_ratio": 1.5,
+        "momentum_prior": 300, "momentum_half_life": 120, "momentum_press": 0.3, "momentum_caution": 1.0, "momentum_fall_back": 0,
+        "withdraw_step": 400, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 12,
+        "stall_seconds": 30, "merge_radius": 0, "break_size": 0, "size_max": 64
+    },
 	// Owner 2026-12-02: T1 vehicle artillery group (systems/production/t1_veh_arty_group.as). Once 5 of our
 	// Shellshocker/Wolverine/Barrage/Lance stand, the T1 vehicle plant adds 5 Blitz/Incisor/Helios as the screen and
 	// 1 Whistler/Lasher (AA, middle) or, for Legion, 1 Lance (AA and long range, with the artillery).
