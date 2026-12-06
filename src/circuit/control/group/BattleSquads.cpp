@@ -92,6 +92,7 @@ const Lever LEVERS[] = {
     {"ghost_fire", &BattleSquadTemplate::ghostFire, 0.f, 1.f},
     {"mobile_reach_margin", &BattleSquadTemplate::mobileReachMargin, -1.f, 2000.f},
     {"stall_seconds", &BattleSquadTemplate::stallSeconds, 0.f, 600.f},
+    {"true_reach", &BattleSquadTemplate::trueReach, 0.f, 1.f},
     {"fire_first", &BattleSquadTemplate::fireFirst, 0.f, 1.f},
     {"fire_approach", &BattleSquadTemplate::fireApproach, 0.f, 1000.f},
     {"fire_hold_seconds", &BattleSquadTemplate::fireHoldSeconds, 2.f, 120.f},
@@ -501,16 +502,13 @@ float CBattleSquads::GhostDepth(const AIFloat3& p, float margin, float maxRange)
     return worst;
 }
 
-// The height-aware distance from `target` at which `unit`'s longest ground
-// weapon still reaches, standing along `dir` (target -> squad). O(weapons x 3).
-float CBattleSquads::StandoffFor(CCircuitUnit* unit, const AIFloat3& target, ranged::Point dir, float fraction)
+// A def's longest ground-capable weapon, else its longest; nullptr if unarmed. O(W).
+static const CRangedWorld::Weapon* GroundWeapon(CRangedWorld* world, int land, CCircuitDef* def)
 {
-    auto world = military->GetRangedWorld();
-    const auto& caps = world->CapabilitiesFor(unit->GetCircuitDef());
+    const auto& caps = world->CapabilitiesFor(def);
     // Owner 2026-12-02: only weapons that can hit a ground target count. Lance (legrail) and the
     // missile trucks carry a longer air-only weapon; standing at its reach left Lance's 650 ground
     // laser out of range. A unit with no ground-capable weapon keeps the longest one.
-    const int land = ai->GetLandCategory();
     const CRangedWorld::Weapon* best = nullptr;
     const CRangedWorld::Weapon* any = nullptr;
     for (const auto& w : caps.weapons) {
@@ -518,9 +516,24 @@ float CBattleSquads::StandoffFor(CCircuitUnit* unit, const AIFloat3& target, ran
         if (any == nullptr || w.range > any->range) any = &w;
         if ((w.category & land) != 0 && (best == nullptr || w.range > best->range)) best = &w;
     }
-    if (best == nullptr) best = any;
+    return best != nullptr ? best : any;
+}
+
+float CBattleSquads::TrueReach(CCircuitDef* def, const AIFloat3& from, const AIFloat3& to, bool groundOnly)
+{
+    const CRangedWorld::Weapon* w = def != nullptr ? GroundWeapon(military->GetRangedWorld().get(), ai->GetLandCategory(), def) : nullptr;
+    if (w == nullptr || (groundOnly && (w->category & ai->GetLandCategory()) == 0)) return 0.f;   // an AA-only enemy is no threat to guns
+    return military->GetRangedWorld()->Range(*w, from, to);
+}
+
+// The height-aware distance from `target` at which `unit`'s longest ground
+// weapon still reaches, standing along `dir` (target -> squad). O(weapons x 3).
+float CBattleSquads::StandoffFor(CCircuitUnit* unit, const AIFloat3& target, ranged::Point dir, float fraction)
+{
+    const CRangedWorld::Weapon* best = GroundWeapon(military->GetRangedWorld().get(), ai->GetLandCategory(), unit->GetCircuitDef());
     if (best == nullptr) return unit->GetCircuitDef()->GetMaxRange() * fraction;
-    const float r = world->StandoffRange(*best, target, AIFloat3(dir.x, 0.f, dir.z), fraction);
+    // Height-aware (CRangedWorld::StandoffRange): fraction x the true reach from the stand itself.
+    const float r = military->GetRangedWorld()->StandoffRange(*best, target, AIFloat3(dir.x, 0.f, dir.z), fraction);
     return r > 0.f ? r : best->range * fraction * .5f;
 }
 
@@ -705,8 +718,17 @@ void CBattleSquads::Decide(Squad& s, int frame)
         if (c.def == nullptr || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
         const float d = c.pos.SqDistance2D(centre);
         // Owner 2026-12-05: with static_reach_margin, a structure counts only while it reaches the guns.
-        bool reaches = c.mobile || t.staticReachMargin < 0.f
-            || c.pos.SqDistance2D(gunCentre) <= (c.groundRange + t.staticReachMargin) * (c.groundRange + t.staticReachMargin);
+        // Owner 2026-12-06 (true_reach, "do not count an enemy unit as a threat unless their guns are within that
+        // unit's range exactly"): its height-aware reach to each gun where it stands, + margin (0 in the template).
+        bool reaches = c.mobile || t.staticReachMargin < 0.f;
+        if (!reaches && t.trueReach > 0.f && !gunSpots.empty()) {
+            for (const AIFloat3& g : gunSpots) {
+                const float r = TrueReach(c.def, c.pos, g, true) + t.staticReachMargin;
+                if (r > 0.f && c.pos.SqDistance2D(g) <= r * r) { reaches = true; break; }
+            }
+        } else if (!reaches) {
+            reaches = c.pos.SqDistance2D(gunCentre) <= (c.groundRange + t.staticReachMargin) * (c.groundRange + t.staticReachMargin);
+        }
         // Owner 2026-12-06: porc still in its 20 s build grace cannot fire yet (a target, not a threat).
         if (reaches && !c.mobile && t.staticReachMargin >= 0.f) {
             const CEnemyInfo* e = ai->GetEnemyInfo(c.id);
@@ -714,9 +736,11 @@ void CBattleSquads::Decide(Squad& s, int frame)
         }
         // Owner 2026-12-06 (mobile_reach_margin): a mobile counts only while a gun stands in its reach + margin.
         if (reaches && c.mobile && c.armed && !gunSpots.empty()) {
-            const float r = c.groundRange + t.mobileReachMargin;
             reaches = false;
-            for (const AIFloat3& g : gunSpots) if (c.pos.SqDistance2D(g) <= r * r) { reaches = true; break; }
+            for (const AIFloat3& g : gunSpots) {
+                const float r = (t.trueReach > 0.f ? TrueReach(c.def, c.pos, g, true) : c.groundRange) + t.mobileReachMargin;
+                if (r > 0.f && c.pos.SqDistance2D(g) <= r * r) { reaches = true; break; }
+            }
         }
         if (seeking) {
             const float g = c.pos.SqDistance2D(gunCentre);
@@ -1216,7 +1240,8 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
     const AIFloat3& here = unit->GetPos(frame);
     auto world = military->GetRangedWorld();
     const auto& contacts = world->Contacts();
-    world->Nearby(here, range + approach + 64.f, fireNearby);
+    // true_reach: a cannon reaches past its flat range downhill (WeaponReach.h), so the query is widened.
+    world->Nearby(here, range * (t.trueReach > 0.f ? 1.4f : 1.f) + approach + 64.f, fireNearby);
     int best = -1, bestTier = 99; float bestD = 0.f;
     int walk = -1; float walkD = 0.f;
     for (int i : fireNearby) {
@@ -1225,7 +1250,8 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
         if ((def->GetTargetCategory() & c.def->GetCategory()) == 0) continue;
         const float d = std::sqrt(here.SqDistance2D(c.pos));
         // the engine measures to the target's edge; a small inner margin keeps the order from sliding out of range
-        const float reach = range * t.rangeFraction + c.radius * .5f;
+        // owner 2026-12-06 true_reach: range_fraction x the true reach from where it stands to the target, not the flat range
+        const float reach = (t.trueReach > 0.f ? TrueReach(def, here, c.pos) : range) * t.rangeFraction + c.radius * .5f;
         if (d <= reach) {
             const int tier = c.id == s.target ? 0 : CRangedWorld::CommanderContact(c) ? 5
                 : (c.armed ? (c.mobile ? 2 : 1) : (c.mobile ? 4 : 3));

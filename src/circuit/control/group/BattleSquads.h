@@ -146,6 +146,13 @@ struct BattleSquadTemplate {
     //                      with each lagging member's state. 0: off.
     float seekRadius = 0.f, targetMemorySeconds = 0.f, ghostTargetSeconds = 0.f, ghostIgnoreSeconds = 120.f;
     float ghostFire = 0.f, mobileReachMargin = -1.f, stallSeconds = 0.f;
+    //   true_reach         1: (owner 2026-12-06, Entrenched Plains: 4 Shellshockers hung just outside reach)
+    //                      every reach test of the squad is the engine's height-aware reach between the two
+    //                      actual positions (util/WeaponReach.h: longer downhill, shorter uphill), not the
+    //                      def's flat range: an enemy adds to the hostile value only while a gun stands in its
+    //                      true reach + mobile/static_reach_margin (0: exactly in range to fire), and a fire_first
+    //                      member is in reach of a target by its own true reach x range_fraction. 0: flat ranges.
+    float trueReach = 0.f;
     //   fire_first         1: (owner 2026-12-06, Entrenched Plains: guns re-spaced under fire instead of
     //                      shooting) a screen or artillery member with an identified ground enemy inside its
     //                      weapon reach is held where it stands and fires: an ATTACK order on a structure
@@ -324,6 +331,9 @@ private:
     void FireRelease(Squad& s, Member& m, CCircuitUnit* unit);
     float GhostDepth(const springai::AIFloat3& p, float margin, float maxRange) const;
     float StandoffFor(CCircuitUnit* unit, const springai::AIFloat3& target, ranged::Point dir, float fraction);
+    // owner 2026-12-06 true_reach: the height-aware 2-D reach from `from` to `to` of a def's longest ground-capable
+    // weapon (else its longest; groundOnly: 0 then), 0 if unarmed. O(W) for its W weapons.
+    float TrueReach(CCircuitDef* def, const springai::AIFloat3& from, const springai::AIFloat3& to, bool groundOnly = false);
     bool TryMerge(Squad& s, int frame);
     void MoveMembers(Squad& from, Squad& into, int frame);
     bool Claim(Squad& s, CCircuitUnit* unit);
