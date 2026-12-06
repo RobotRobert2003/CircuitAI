@@ -1,0 +1,98 @@
+{
+  "stop_minute": 12,
+  "expect": [
+    {
+      "key": "loaded",
+      "pattern": "\\[RangedArena\\].*loaded",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "admitted",
+      "pattern": "\\[DefensiveGroups\\] opened brush-",
+      "scope": "any",
+      "by_minute": 3
+    },
+    {
+      "key": "legaheattank",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=legaheattank",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "legaskirmtank",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=legaskirmtank",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "legavrad",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=legavrad",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "legavjam",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=legavjam",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "legvflak",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=legvflak",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "legmed",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=legmed",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "legamcluster",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=legamcluster",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "constructor legcv",
+      "pattern": "\\[RangedArena\\].*finished id=\\d+ team=0 unit=legcv",
+      "scope": "any",
+      "by_minute": 8
+    },
+    {
+      "key": "constructor legacv",
+      "pattern": "\\[RangedArena\\].*finished id=\\d+ team=0 unit=legacv",
+      "scope": "any",
+      "by_minute": 8
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Fix compilation errors",
+      "scope": "any"
+    },
+    {
+      "key": "crash",
+      "pattern": "Access violation|has crashed|Fatal:",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[RangedArena\\].*ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "invariant",
+      "pattern": "\\[INVARIANT\\]",
+      "scope": "any"
+    },
+    {
+      "key": "T1 recruitment",
+      "pattern": "\\[DefensiveGroups\\].*factory=\\d+ builds leggat",
+      "scope": "any"
+    }
+  ]
+}

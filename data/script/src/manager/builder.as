@@ -2025,6 +2025,8 @@ namespace Builder {
 	}
 
 	IUnitTask@ AiMakeTask(CCircuitUnit@ u) {
+        IUnitTask@ defensive = DefensiveGroups::BuilderTask(u);
+        if (defensive !is null) return defensive;
 		// Ferry gifts belong to logistics before shared spam/track providers.
 		// Returning the hold lets native transfer only this worker; never abort
 		// its old shared construction task to park a donated constructor.

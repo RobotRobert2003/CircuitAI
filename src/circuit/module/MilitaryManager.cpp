@@ -2458,7 +2458,8 @@ void CMilitaryManager::UpdateCommanderSnipe()
 		// is no lock, so its controller keeps shooting what it can hit.
 		// (2026-10-27 skipped every `ranged` hull, which cost Fatboys the lock.)
 		if (unit->IsDead() || task == nullptr || task->GetType() == IUnitTask::Type::NIL
-			|| task->GetType() == IUnitTask::Type::PLAYER || task->IsExternalControlled())
+            || task->GetType() == IUnitTask::Type::PLAYER || task->IsExternalControlled()
+            || (battleSquads && battleSquads->ControlsDefensiveFire(unit)))
 		{
 			if (locked >= 0) unit->SetCommanderTarget(-1, frame);
 			continue;

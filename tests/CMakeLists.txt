@@ -210,3 +210,8 @@ add_executable(circuit_missile_target_policy_test missile_target_policy_test.cpp
 target_compile_features(circuit_missile_target_policy_test PRIVATE cxx_std_20)
 target_include_directories(circuit_missile_target_policy_test PRIVATE ../src/circuit)
 add_test(NAME circuit_missile_target_policy_test COMMAND circuit_missile_target_policy_test)
+
+add_executable(circuit_defensive_group_test defensive_group_test.cpp)
+target_compile_features(circuit_defensive_group_test PRIVATE cxx_std_20)
+target_include_directories(circuit_defensive_group_test PRIVATE ../src/circuit)
+add_test(NAME circuit_defensive_group_test COMMAND circuit_defensive_group_test)

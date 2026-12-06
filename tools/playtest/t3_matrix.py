@@ -212,6 +212,7 @@ def main():
     ap.add_argument('--lines', default='l')
     ap.add_argument('--speed', type=int, default=20)
     ap.add_argument('--engine', default='recoil_2026.07.04')
+    ap.add_argument('--game', help='Pin the game archive for a reproducible matrix')
     ap.add_argument('--mode',choices=['fast','visual','performance'],default='fast')
     ap.add_argument('--minutes', type=int, default=5)
     ap.add_argument('--headless', action='store_true')
@@ -249,6 +250,8 @@ def main():
                        '--data', args.data, '--minutes', str(args.minutes), '--speed', str(args.speed),'--mode',args.mode,'--engine',args.engine]
             if args.headless:
                 command.append('--headless')
+            if args.game:
+                command += ['--game', args.game]
             diagnostic=out.parent/(out.stem+'-'+name+'-runner.txt')
             print('Running '+name+'; log: '+str(diagnostic),flush=True)
             # Keep progress and pre-report failures on disk while the engine

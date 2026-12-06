@@ -206,11 +206,25 @@ namespace CommanderGroup {
             && CommanderGroupMath::ReplacementResource(aiEconomyMgr.energy.current,decoyReserveE,
                 aiEconomyMgr.energy.income,aiEconomyMgr.energy.pull,def.costE,seconds);
     }
-    IUnitTask@ Recruit(CCircuitUnit@ factory) {
+    IUnitTask@ RecruitConstructors(CCircuitUnit@ factory) {
         Update();
         IUnitTask@ task=FrontConstructors::Recruit(factory,enabled);
         if(task !is null || !enabled) return task;
         for(int i=0;i<desired;++i) {@task=RecruitSeat(factory,i,t2);if(task !is null) return task;}
+        return null;
+    }
+    IUnitTask@ Recruit(CCircuitUnit@ factory) {
+        IUnitTask@ task=RecruitConstructors(factory);
+        if(task !is null || !enabled) return task;
+        return RecruitSupport(factory);
+    }
+    // Finite radar/jammer/decoy seats, separately callable after constructor
+    // providers and before a defensive formation takes over combat production.
+    IUnitTask@ RecruitSupport(CCircuitUnit@ factory) {
+        if(Global::AISettings::Role!=AiRole::FRONT) return null;
+        Update();
+        if(!enabled) return null;
+        IUnitTask@ task;
         if(desired>0) {
             @task=RecruitSeat(factory,3,radars);if(task !is null) return task;
             @task=RecruitSeat(factory,4,jammers);if(task !is null) return task;

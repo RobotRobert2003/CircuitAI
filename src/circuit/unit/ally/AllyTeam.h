@@ -16,6 +16,7 @@
 #include "control/kernel/CommanderCombat.h"
 #include "control/service/CombatSnapshot.h"
 #include "control/kernel/DefenseClaims.h"
+#include "control/kernel/DefensiveGroup.h"
 #include "resource/MetalField.h"
 #include "task/static/StrategicTargeting.h"
 #include "task/static/TierTargeting.h"
@@ -65,6 +66,7 @@ public:
 
 public:
 	CAllyTeam(const TeamIds& tids, const geom::CRegion* sb);
+    defensive::History defensivePressure; // ally lifetime; ids and values only
 	~CAllyTeam();
 
 	int GetSize() const { return teamIds.size(); }

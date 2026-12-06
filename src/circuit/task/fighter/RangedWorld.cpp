@@ -104,6 +104,11 @@ const CRangedWorld::Capabilities& CRangedWorld::CapabilitiesFor(CCircuitDef* def
         w.burst=std::max(wd->GetBeamTime(),wd->GetSalvoDelay()*std::max(0,wd->GetSalvoSize()-1));
         w.alphaScale=float(std::max(1,wd->GetSalvoSize())*std::max(1,wd->GetProjectilesPerShot()));
         w.splash=wd->GetAreaOfEffect(); w.heightMod=wd->GetHeightMod(); w.cylinder=wd->GetCylinderTargetting();
+        // Engine Weapon::GetLeadVec can predict anywhere from boost to
+        //2-boost times actual velocity. Cache definition metadata once, not
+        // live weapon state or hidden enemy data in the formation loop.
+        w.leadScale=2.f-std::clamp(wd->GetPredictBoost(),0.f,1.f);
+        w.targetMoveError=std::max(0.f,wd->GetTargetMoveError());
         const std::string weaponType=wd->GetType();
         w.ballistic=weaponType=="Cannon";
         w.instant=weaponType=="BeamLaser" || weaponType=="LightningCannon" || weaponType=="Melee";

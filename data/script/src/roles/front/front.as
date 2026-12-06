@@ -427,9 +427,17 @@ namespace RoleFront {
     // - T2 Vehicle Plant: maintain at least MinT2VehicleConstructorCount T2 vehicle constructors
     IUnitTask@ Front_FactoryAiMakeTask(CCircuitUnit@ u)
     {
-        if (u is null) return aiFactoryMgr.DefaultMakeTask(u);
+        return Front_FactoryTask(u,false);
+    }
+    IUnitTask@ Front_ConstructionTask(CCircuitUnit@ u)
+    {
+        return Front_FactoryTask(u,true);
+    }
+    IUnitTask@ Front_FactoryTask(CCircuitUnit@ u,bool constructorsOnly)
+    {
+        if (u is null) return constructorsOnly ? null : aiFactoryMgr.DefaultMakeTask(u);
         const CCircuitDef@ facDef = u.circuitDef;
-        if (facDef is null) return aiFactoryMgr.DefaultMakeTask(u);
+        if (facDef is null) return constructorsOnly ? null : aiFactoryMgr.DefaultMakeTask(u);
 
         string factoryName = facDef.GetName();
         string side = UnitHelpers::GetSideForUnitName(factoryName);
@@ -454,18 +462,22 @@ namespace RoleFront {
             }
 
             // After constructor enforcement, try one-time scout rush for T1 bot lab
-            IUnitTask@ rushTask = Front_TryScoutRush(u, factoryName, side);
-            if (rushTask !is null) return rushTask;
+            if (!constructorsOnly) {
+                IUnitTask@ rushTask = Front_TryScoutRush(u, factoryName, side);
+                if (rushTask !is null) return rushTask;
 
             // After scout rush, try one-time T1 raider opener for T1 bot lab
-            IUnitTask@ raiderTask = Front_TryT1RaiderOpener(u, factoryName, side);
-            if (raiderTask !is null) return raiderTask;
+                IUnitTask@ raiderTask = Front_TryT1RaiderOpener(u, factoryName, side);
+                if (raiderTask !is null) return raiderTask;
+            }
             IUnitTask@ postRaidConstructor = Front_TryPostRaidConstructor(u, botConstructorNames);
             if (postRaidConstructor !is null) return postRaidConstructor;
 
             // Owner (2026-10-19): until a T2 factory stands, a roll every few minutes for a held bot wave
-            IUnitTask@ botWave = FrontTankMass::Try(u, factoryName, side, g_frontRaiderOpenerDone || FrontOpener::WasQueued("batch"));
-            if (botWave !is null) return botWave;
+            if (!constructorsOnly) {
+                IUnitTask@ botWave = FrontTankMass::Try(u, factoryName, side, g_frontRaiderOpenerDone || FrontOpener::WasQueued("batch"));
+                if (botWave !is null) return botWave;
+            }
         }
 
         // T1 Vehicle Plant enforcement
@@ -488,23 +500,29 @@ namespace RoleFront {
             }
 
             // After constructor enforcement, try one-time scout rush for T1 vehicle plant
-            IUnitTask@ rushTask2 = Front_TryScoutRush(u, factoryName, side);
-            if (rushTask2 !is null) return rushTask2;
+            if (!constructorsOnly) {
+                IUnitTask@ rushTask2 = Front_TryScoutRush(u, factoryName, side);
+                if (rushTask2 !is null) return rushTask2;
 
             // After scout rush, try one-time T1 raider opener for T1 vehicle plant
-            IUnitTask@ raiderTask2 = Front_TryT1RaiderOpener(u, factoryName, side);
-            if (raiderTask2 !is null) return raiderTask2;
+                IUnitTask@ raiderTask2 = Front_TryT1RaiderOpener(u, factoryName, side);
+                if (raiderTask2 !is null) return raiderTask2;
+            }
             IUnitTask@ postRaidConstructor2 = Front_TryPostRaidConstructor(u, vehicleConstructorNames);
             if (postRaidConstructor2 !is null) return postRaidConstructor2;
 
             // Owner (2026-10-19): until a T2 factory stands, a roll every few minutes for a held medium tank mass
-            IUnitTask@ massTask = FrontTankMass::Try(u, factoryName, side, g_frontRaiderOpenerDone || FrontOpener::WasQueued("batch"));
-            if (massTask !is null) return massTask;
+            if (!constructorsOnly) {
+                IUnitTask@ massTask = FrontTankMass::Try(u, factoryName, side, g_frontRaiderOpenerDone || FrontOpener::WasQueued("batch"));
+                if (massTask !is null) return massTask;
+            }
         }
 
         // Owner (2026-11-01): a FRONT gantry builds TECH's late heavies, one per ask (native gave it only waits)
-        IUnitTask@ heavy = FrontGantry::Produce(u, side);
-        if (heavy !is null) return heavy;
+        if (!constructorsOnly) {
+            IUnitTask@ heavy = FrontGantry::Produce(u, side);
+            if (heavy !is null) return heavy;
+        }
 
         // Owner (2026-10-31): extra T2 constructors (and assist bots) for converter blocks and mex upgrades
         IUnitTask@ extraBuilder = FrontOverflow::Recruit(u, factoryName, side);
@@ -529,7 +547,7 @@ namespace RoleFront {
         }
 
         // Owner (2026-10-31): while a T2 bot lab stands, a roll every few minutes for a held heavy or artillery bot squad
-        if (UnitHelpers::IsT2BotLab(factoryName) && !EdgeLanes::IsEdgeLab(u) && !Spam::routeByFactory.exists("" + u.id)) {
+        if (!constructorsOnly && UnitHelpers::IsT2BotLab(factoryName) && !EdgeLanes::IsEdgeLab(u) && !Spam::routeByFactory.exists("" + u.id)) {
             IUnitTask@ botSquad = FrontArtySquad::BotRoll(u, side);
             if (botSquad !is null) return botSquad;
         }
@@ -553,16 +571,18 @@ namespace RoleFront {
         }
 
         // Owner (2026-10-19): a T2 vehicle plant rolls every few minutes for a held Bull/Tiger/Prometheus mass
-        if (UnitHelpers::IsT2VehicleLab(factoryName)) {
+        if (!constructorsOnly && UnitHelpers::IsT2VehicleLab(factoryName)) {
             IUnitTask@ massT2 = FrontTankMass::Try(u, factoryName, side, true);
             if (massT2 !is null) return massT2;
         }
 
-        IUnitTask@ siege = LandSiege::Produce(u);
-        if (siege !is null) return siege;
+        if (!constructorsOnly) {
+            IUnitTask@ siege = LandSiege::Produce(u);
+            if (siege !is null) return siege;
+        }
 
         // Fall back to default when no rule triggers
-        return aiFactoryMgr.DefaultMakeTask(u);
+        return constructorsOnly ? null : aiFactoryMgr.DefaultMakeTask(u);
     }
 
     // Owner 2026-11-30 (Hades Ponds, team 11): an unfinished legavp frame went away, native's

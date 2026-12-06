@@ -35,6 +35,7 @@ public:
 	CCircuitDef* GetFactoryToBuild(const springai::AIFloat3& pos, bool isStart, bool isReset);
 
 private:
+    static IUnitTask* MakeConstructorTask(CFactoryManager* manager, CCircuitUnit* factory, bool pendingOnly);
 	void SetTierWeights(CCircuitDef* facDef, int surfType, int tier, const CScriptArray* array);
 	CScriptArray* GetTierWeights(CCircuitDef* facDef, int surfType, int tier) const;
 	void SetImportance(CCircuitDef* facDef, const CScriptArray* array);

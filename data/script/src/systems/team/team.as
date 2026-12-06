@@ -16,6 +16,7 @@
 #include "../combat/front_radar.as"
 #include "../combat/anti_spam.as"
 #include "../combat/air_emergency_defense.as"
+#include "../combat/defensive_groups.as"
 #include "../combat/heavy_air_escort.as"
 #include "../world/coverage_lanes.as"
 #include "../production/rez_replenish.as"
@@ -64,6 +65,7 @@ namespace Team {
             GenericHelpers::LogUtil("[Team] Ignored message from non-allied team " + fromTeamId + ": " + msg, 2);
             return;
         }
+        if (DefensiveGroups::Handle(msg, fromTeamId)) return;
         if (SeaTech::Handle(msg, fromTeamId)) return;
         if (NukeRecon::Handle(msg, fromTeamId)) return;
         if (SiloAntiNukes::Handle(msg, fromTeamId)) return;   // owner, 2026-11-18: allied antinuke interceptions

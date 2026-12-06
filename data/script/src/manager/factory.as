@@ -133,6 +133,10 @@ namespace Factory {
 		// constructor donations/recovery and spam. Checking only in the TECH
 		// delegate allowed these earlier providers to restart a retired lab.
 		if (Lifecycle::IsRetiring(u)) return null;
+        IUnitTask@ constructor = DefensiveGroups::ConstructorTask(u);
+        if (constructor !is null) return constructor;
+        IUnitTask@ defensive = DefensiveGroups::FactoryTask(u);
+        if (defensive !is null) return defensive;
 		// owner, 2026-12-01: a T2 factory stood 2 min -> T1 bot/vehicle labs build only constructors,
 		// Air Emergency defence and rez bots (t1_factory_lock.as), ahead of every other provider
 		if (T1FactoryLock::Locked(u)) return T1FactoryLock::MakeTask(u);

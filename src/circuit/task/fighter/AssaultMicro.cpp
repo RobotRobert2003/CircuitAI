@@ -1,6 +1,8 @@
 #include "task/fighter/AssaultMicro.h"
 #include "task/UnitTask.h"
 #include "task/fighter/FighterTask.h"
+#include "control/group/BattleSquads.h"
+#include "module/MilitaryManager.h"
 #include "unit/CircuitUnit.h"
 #include "unit/enemy/EnemyManager.h"
 #include "unit/enemy/EnemyUnit.h"
@@ -178,6 +180,7 @@ void CAssaultMicro::Release(CCircuitUnit* unit, State& s, int frame)
 void CAssaultMicro::Update()
 {
     const int frame = circuit->GetLastFrame();
+    const auto* squads=circuit->GetMilitaryManager()->GetBattleSquads();
     static const bool trace = std::getenv("CIRCUIT_ASSAULT_TRACE") != nullptr;
     bool any = false;
     for (const auto& kv : circuit->GetTeamUnits()) {
@@ -200,7 +203,8 @@ void CAssaultMicro::Update()
         // Fire at will always (owner 2026-11-08), owned or not.
         if (unit->GetRequestedFireState() != CCircuitDef::FireType::OPEN) unit->TrySetFireState(CCircuitDef::FireType::OPEN);
         IUnitTask* task = unit->GetTask();
-        if (task == nullptr || task->GetType() != IUnitTask::Type::FIGHTER || task->IsExternalControlled()) {
+        if (task == nullptr || task->GetType() != IUnitTask::Type::FIGHTER || task->IsExternalControlled()
+            || (squads && squads->ControlsDefensiveFire(unit))) {
             if (s.owned) { s.owned = false; s.mode = Mode::NONE; s.prevMove = -1; unit->SetMicroUntil(-1); }
             continue;
         }

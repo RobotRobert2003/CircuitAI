@@ -4,6 +4,150 @@ from test_lane_ui_memory import ROOT, LuaRuntime
 
 
 class ArenaObserverTests(unittest.TestCase):
+    def test_starting_enemy_commander_death_is_observed_in_supplied_assault(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.natural=false;cfg.observe_enemy_commander_deaths=true
+            UnitDefs[2].customParams={iscommander=true};UnitDefs[2].metalCost=2700
+            widget:UnitDamaged(2,2,1,100,false)
+            widget:UnitDestroyed(2,2,1,1,1,0)
+        ''')
+        self.assertTrue(any('death id=2 team=1' in s for s in lua.globals().lines.values()))
+
+    def test_source_range_audit_runs_even_without_active_preference(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.defensive_priority_observation=true;cfg.commander_selection_range_audit=true
+            UnitDefs[1].weapons={{weaponDef=7}};UnitDefs[2].customParams={iscommander=true}
+            widget:UnitDamaged(2,2,1,1,false)
+            reachable=false
+            Spring.GetUnitWeaponTestRange=function() return reachable end
+            widget:GameFrame(1)
+            reachable=true;widget:GameFrame(2)
+            widget:GameFrame(3)
+        ''')
+        observed=[s for s in lua.globals().lines.values() if 'defensive_reach ' in s]
+        self.assertEqual(len(observed),2)
+        self.assertIn('inrange=0',observed[0]);self.assertIn('inrange=1',observed[1])
+
+    def test_exposure_uses_opposing_engine_target_and_range_tests(self):
+        lua=LuaRuntime()
+        lua.execute('''
+            cfg={brush_motion_exposure=true}; tracked={[1]={team=0,def=1},[2]={team=1,def=2}}
+            UnitDefs={[1]={weapons={{}}},[2]={weapons={{},{}}}}
+            calls={}; reachable=true
+            Spring={AreTeamsAllied=function(a,b) return a==b end,
+                ValidUnitID=function() return true end,GetUnitIsDead=function() return false end,
+                GetUnitWeaponTestTarget=function(enemy,weapon,target)
+                    assert(enemy==2 and target==1); calls[#calls+1]=weapon; return weapon==2 end,
+                GetUnitWeaponTestRange=function(enemy,weapon,target) assert(weapon==2);return reachable end}
+        ''')
+        source=(ROOT/'tools/playtest/widgets/ranged_arena.lua').read_text()
+        helper=source.split('local function motionExposed',1)[1].split('-- Supplied correctness',1)[0]
+        lua.execute('function motionExposed'+helper)
+        lua.execute('''
+            assert(motionExposed(1,0)==1)
+            assert(#calls==2)
+            reachable=false;assert(motionExposed(1,0)==0)
+            cfg.brush_motion_exposure=false;assert(motionExposed(1,0)==-1)
+        ''')
+
+    def test_survival_fixture_waits_for_actual_gift_damage_then_expires(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.commander_survival_fixture={team=1,unit="enemy",donor_team=2,receiver_team=0,release_delay_seconds=8}
+            frame=30;Spring.GetGameFrame=function() return frame end
+            heals={};Spring.SendLuaRulesMsg=function(s) heals[#heals+1]=s end
+            widget:UnitDamaged(2,2,1,100,false)
+            assert(#heals==1)
+            frame=300;widget:UnitGiven(1,1,0,2)
+            widget:UnitDamaged(2,2,1,100,false)
+            assert(#heals==2)
+            frame=539;widget:UnitDamaged(2,2,1,100,false)
+            assert(#heals==3)
+            frame=540;widget:UnitDamaged(2,2,1,100,false)
+            assert(#heals==3)
+        ''')
+        lines=list(lua.globals().lines.values())
+        self.assertEqual(sum('survival_fixture_bot_damage' in s for s in lines),1)
+        self.assertEqual(sum('damage id=2' in s for s in lines),4)
+
+    def test_survival_timer_preserves_target_only_until_deadline(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.commander_survival_fixture={team=1,unit="enemy",until_seconds=600}
+            frame=17999;Spring.GetGameFrame=function() return frame end
+            heals={};Spring.SendLuaRulesMsg=function(s) heals[#heals+1]=s end
+            widget:UnitDamaged(1,1,0,100,false)
+            widget:UnitDamaged(2,2,1,100,false)
+            widget:UnitDamaged(2,2,1,100,false)
+            assert(#heals==1)
+            frame=18000;widget:UnitDamaged(2,2,1,100,false)
+            assert(#heals==1)
+        ''')
+
+    def test_declared_lowest_id_anchor_resolves_multiple_artillery(self):
+        lua=self.observer()
+        lua.execute('''
+            UnitDefs[3]={name="artillery",speed=30,canMove=true}
+            widget:UnitCreated(8,3,0,1);widget:UnitCreated(3,3,0,1)
+            cfg.groups={{unit="enemy",team=1,count=1,position={0,0},after_seconds=450,
+                relative_to={unit="artillery",team=0,select="lowest_id",offset={300,0},max_distance=450}}}
+            UnitDefNames={enemy={id=2}};UnitDefs[2].speed=30;UnitDefs[2].canMove=true
+            Spring.GetUnitPosition=function(id) return id*100,0,1000 end
+            Spring.GetUnitCurrentCommand=function() return 10 end
+            Spring.GetGroundHeight=function() return 0 end
+            Spring.TestMoveOrder=function() return true end
+            sent={};Spring.SendCommands=function(s) sent[#sent+1]=s end
+            widget:GameFrame(13503)
+        ''')
+        self.assertEqual(list(lua.globals().sent.values()),['give 1 enemy 1 @600,0,1000'])
+
+    def test_given_unit_is_observed_under_its_new_team(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.transfer_observation=true
+            UnitDefs[3]={name="armpw",metalCost=48}
+            widget:UnitGiven(3,3,0,1)
+        ''')
+        self.assertTrue(any('given id=3 from=1 to=0 unit=armpw' in s for s in lua.globals().lines.values()))
+
+    def test_consumed_preference_is_observed_only_on_changes(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.defensive_priority_observation=true
+            UnitDefs[1].weapons={{weaponDef=7}}
+            UnitDefs[2].customParams={iscommander=true}
+            target=2; reachable=true
+            Spring.GetUnitRulesParam=function() return target end
+            Spring.GetUnitWeaponTestRange=function() return reachable end
+            widget:GameFrame(1)
+            reachable=false; widget:GameFrame(2)
+            target=-1; widget:GameFrame(3)
+            target=2; widget:GameFrame(4)
+        ''')
+        observations=[s for s in lua.globals().lines.values() if 'defensive_priority ' in s]
+        self.assertEqual(len(observations),2)
+        self.assertIn('inrange=1',observations[0])
+        self.assertIn('inrange=0',observations[1])
+
+    def test_commander_range_is_measured_at_preferred_command_issue(self):
+        lua=self.observer()
+        lua.execute('''
+            cfg.defensive_motion_observation=true
+            UnitDefs[1].weapons={{weaponDef=7}}
+            UnitDefs[2].customParams={iscommander=true}
+            reachable=true
+            Spring.GetUnitWeaponTestRange=function(id,weapon,target) return reachable end
+            widget:UnitCommand(1,1,0,34923,{2},{},0,0,false,false)
+            reachable=false
+            widget:UnitCommand(1,1,0,34923,{2},{},0,0,false,false)
+        ''')
+        observations=[s for s in lua.globals().lines.values() if 'defensive_priority ' in s]
+        self.assertEqual(len(observations),2)
+        self.assertIn('inrange=1',observations[0])
+        self.assertIn('inrange=0',observations[1])
+
     def test_mobile_builder_completion_is_observed_with_factories_frozen(self):
         lua=self.observer()
         lua.execute('''

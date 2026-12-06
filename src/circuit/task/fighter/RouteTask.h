@@ -74,6 +74,7 @@ public:
     void SetRowSpacing(float spacing); // opt-in rows; legacy routes use zero
 	void SetTraversal(bool preserveWaypoints, float radius, bool fightAtEnd);
     void SetHoldPosition(bool enabled) { holdPosition = enabled; }
+    void SetFormationControl(bool enabled) { formationControl = enabled; }
 	// Opt-in looping engine patrol; ordinary routes retain their traversal.
 	void SetPatrol(bool enabled) { patrol = enabled; dirty = !route.empty(); }
 	/*
@@ -143,6 +144,7 @@ private:
 	bool patrol = false;
 	bool resumeAhead = false;
     bool holdPosition = false;
+    bool formationControl = false; // movement and targets owned by a defensive formation
     bool airControl = false;
     bool seaControl = false;
     bool compactMoves = false; // policy opt-in; other roles keep their commands

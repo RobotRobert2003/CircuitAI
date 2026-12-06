@@ -1,0 +1,80 @@
+{
+  "stop_minute": 14,
+  "expect": [
+    {
+      "key": "enemy fixture posture applied",
+      "pattern": "\\[Commander\\] override fallback=0",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "loaded",
+      "pattern": "\\[RangedArena\\].*loaded",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "admitted",
+      "pattern": "\\[DefensiveGroups\\] opened brush-",
+      "scope": "any",
+      "by_minute": 3
+    },
+    {
+      "key": "launched",
+      "pattern": "\\[DefensiveGroups\\] brush-.*launched together",
+      "scope": "any",
+      "by_minute": 6,
+      "after_key": "admitted"
+    },
+    {
+      "key": "conversion",
+      "pattern": "DEFENSE: breakthrough squad=",
+      "scope": "any",
+      "by_minute": 8,
+      "after_key": "launched"
+    },
+    {
+      "key": "assault",
+      "pattern": "converted to Frontline Assault",
+      "scope": "any",
+      "by_minute": 8,
+      "after_key": "conversion"
+    },
+    {
+      "key": "lane complete",
+      "pattern": "\\[BattleSquads\\] squad \\d+ chain: reached the end of its lane",
+      "scope": "any",
+      "by_minute": 12,
+      "after_key": "assault"
+    },
+    {
+      "key": "next backline",
+      "pattern": "\\[BattleSquads\\] squad \\d+ chain: attacks (corridor|lane) \\d+ next",
+      "scope": "any",
+      "by_minute": 14,
+      "after_key": "lane complete"
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Fix compilation errors",
+      "scope": "any"
+    },
+    {
+      "key": "crash",
+      "pattern": "Access violation|has crashed|Fatal:",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[RangedArena\\].*ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "invariant",
+      "pattern": "\\[INVARIANT\\]",
+      "scope": "any"
+    }
+  ]
+}

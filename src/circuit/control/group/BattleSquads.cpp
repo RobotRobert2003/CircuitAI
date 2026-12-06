@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace circuit {
 
@@ -82,6 +83,19 @@ const Lever LEVERS[] = {
     {"screen_leash", &BattleSquadTemplate::screenLeash, -1.f, 2000.f},
     {"withdraw_min", &BattleSquadTemplate::withdrawMin, -1.f, 4000.f},
     {"withdraw_max", &BattleSquadTemplate::withdrawMax, -1.f, 4000.f},
+    {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
+    {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
+    {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
+    {"brush_hurt", &BattleSquadTemplate::brushHurt, .3f, .95f},
+    {"repair_done", &BattleSquadTemplate::repairDone, .9f, 1.f},
+    {"repair_behind", &BattleSquadTemplate::repairBehind, 200.f, 2000.f},
+    {"heavy_margin", &BattleSquadTemplate::heavyMargin, 0.f, 1000.f},
+    {"guard_radius", &BattleSquadTemplate::guardRadius, 100.f, 1000.f},
+    {"breakthrough_ratio", &BattleSquadTemplate::breakthroughRatio, 1.f, 100.f},
+    {"commander_priority", &BattleSquadTemplate::commanderPriority, .01f, 1.f},
+    {"intercept_patrol_seconds", &BattleSquadTemplate::interceptPatrolSeconds, 1.f, 3600.f},
+    {"intercept_patrol_radius", &BattleSquadTemplate::interceptPatrolRadius, 16.f, 500.f},
+    {"intercept_fan", &BattleSquadTemplate::interceptFan, .1f, 1.570796f},
     {"period", &BattleSquadTemplate::period, 0.5f, 30.f},
     {"log", &BattleSquadTemplate::log, 0.f, 1.f},
 };
@@ -101,8 +115,9 @@ void CBattleSquads::ReadConfig(const Json::Value& root)
         t.name = name;
         for (const std::string& key : j.getMemberNames()) {
             const Json::Value& v = j[key];
-            if (key == "screen" || key == "utility" || key == "artillery") {
-                std::vector<int>& list = key == "screen" ? t.screen : (key == "utility" ? t.utility : t.artillery);
+            if (key == "screen" || key == "utility" || key == "artillery" || key == "heavy_porc" || key == "ignored_cover") {
+                std::vector<int>& list = key == "screen" ? t.screen : (key == "utility" ? t.utility :
+                    (key == "heavy_porc" ? t.heavyPorc : (key == "ignored_cover" ? t.ignoredCover : t.artillery)));
                 if (!v.isArray()) { ai->LOG("SQUAD: %s.%s: not an array", name.c_str(), key.c_str()); continue; }
                 for (const auto& unit : v) {
                     // Another faction's file may list types this game lacks: skipped quietly.
@@ -176,7 +191,21 @@ bool CBattleSquads::Add(int squad, CCircuitUnit* unit)
     m.id = id; m.rank = RankOf(templates[s.tmpl], unit->GetCircuitDef()); m.joined = ai->GetLastFrame();
     s.members.push_back(m);
     squadOf[id] = squad;
+    if(s.defense) {
+        unit->ClearPriorityTarget();
+        unit->SetMicroUntil(-1);
+        unit->SetCommanderTarget(-1,ai->GetLastFrame());
+    }
     return true;
+}
+
+bool CBattleSquads::ControlsDefensiveFire(const CCircuitUnit* unit) const
+{
+    if(!unit) return false;
+    const auto member=squadOf.find(unit->GetId());
+    if(member==squadOf.end()) return false;
+    const auto squad=squads.find(member->second);
+    return squad!=squads.end() && squad->second.defense!=0 && unit->GetTask()==squad->second.route;
 }
 
 bool CBattleSquads::Launch(int squad)
@@ -248,6 +277,10 @@ void CBattleSquads::Drop(int squadId, const char* why)
     const auto it = squads.find(squadId);
     if (it == squads.end()) return;
     CRouteTask* route = it->second.route;
+    if (it->second.defense) for (const Member& m : it->second.members) {
+        auto u = ai->GetTeamUnit(m.id);
+        if (u && u->GetTask() == route) u->ClearPriorityTarget();
+    }
     for (const Member& m : it->second.members) squadOf.erase(m.id);
     ai->LOG("SQUAD: release squad=%i label=%s members=%u why=%s killed=%.0f lost=%.0f frame=%i",
         squadId, it->second.label.c_str(), unsigned(it->second.members.size()), why,
@@ -372,6 +405,7 @@ CRouteTask* CBattleSquads::EnsureRoute(Squad& s)
     s.route = static_cast<CRouteTask*>(task);
     s.route->SetTraversal(false, 96.f, false);
     s.route->SetHoldPosition(true);   // they stand on their slots and fire at will; no chasing
+    s.route->SetFormationControl(s.defense != 0);
     s.route->SetRoute({Valid(s.anchor) ? s.anchor : s.rally});
     for (Member& m : s.members) m.sent = NONE_POS;
     return s.route;
@@ -396,6 +430,11 @@ void CBattleSquads::UnitDestroyed(CCircuitUnit* unit, int frame)
     const auto gone = std::find_if(q.members.begin(), q.members.end(), [&](const Member& m) { return m.id == unit->GetId(); });
     if (gone == q.members.end()) return;
     if (gone->rank != Rank::ARTILLERY) q.frontDeaths += unit->GetCircuitDef()->GetHealth();  // the collapse rate counts deaths
+    // Sensors and flak count as losses too. Keep the combat cohort as the
+    // denominator: utility deaths then make the retreat budget conservative,
+    // while non-ground weapons never inflate the required firing majority.
+    if (q.defense > 1 && gone->enteredPass==q.passFrame
+        && (q.phase == defensive::Phase::APPROACH || q.phase == defensive::Phase::SWEEP || q.phase == defensive::Phase::PEEL)) ++q.passLost;
     // The field life per rank is the A/B measure: does the screen soak for the guns?
     if (t.log > 0.f) ai->LOG("SQUAD: lost squad=%i unit=%s %i rank=%s life=%i launched=%i left=%u frame=%i", q.id,
         unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), squad_formation::Name(gone->rank),
@@ -427,6 +466,7 @@ bool CBattleSquads::Claim(Squad& s, CCircuitUnit* unit)
     if (task == route) return true;
     if (type == IUnitTask::Type::FIGHTER
         && static_cast<IFighterTask*>(task)->GetFightType() == IFighterTask::FightType::ROUTE) return false;
+    if(s.defense) unit->SetMicroUntil(-1);
     military->AssignTask(unit, route);
     unit->TrySetFireState(CCircuitDef::FireType::OPEN);
     return true;
@@ -555,6 +595,12 @@ void CBattleSquads::Decide(Squad& s, int frame)
             if (templates[s.tmpl].log > 0.f) ai->LOG("SQUAD: taken squad=%i unit=%i by another route frame=%i", s.id, it->id, frame);
             squadOf.erase(it->id); it = s.members.erase(it); continue;
         }
+        if (s.defense && unit->GetTask()!=s.route) {
+            static const bool traceMotion=std::getenv("CIRCUIT_TRACE_DEFENSE")!=nullptr;
+            if(traceMotion) ai->LOG("DEFENSE: delegated squad=%i id=%i task=%i frame=%i",s.id,it->id,
+                unit->GetTask() ? int(unit->GetTask()->GetType()) : -1,frame);
+            ++it; continue;
+        }
         if (frame - it->fireFrame >= 15 * FRAMES_PER_SEC) { unit->TrySetFireState(CCircuitDef::FireType::OPEN); it->fireFrame = frame; }
         centre += unit->GetPos(frame); ++counted;
         if (it->rank != Rank::ARTILLERY) {
@@ -576,6 +622,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
     }
     centre *= 1.f / float(counted);
     gunCentre = guns > 0 ? gunCentre * (1.f / float(guns)) : centre;
+    if (s.defense != 0) { DecideDefense(s, t, centre, frame); return; }
     s.rows = squad_formation::Stack(hasUtility, hasArtillery, t.utilityAhead, t.screenAhead);
     // Owner 2026-12-03: heavy attack on the front -> it collapses onto the guns (Place). O(1).
     if (s.frontFrame >= 0 && frame > s.frontFrame && frontMax > 0.f) {

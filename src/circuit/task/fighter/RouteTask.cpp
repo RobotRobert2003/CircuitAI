@@ -198,6 +198,18 @@ void CRouteTask::Update()
 		CCircuitAI* circuit = manager->GetCircuit();
 		CCircuitDef* def = unit->GetCircuitDef();
 		ObserveProgress(unit);  // spam lanes: which waypoint the live queue is on
+        // A defensive formation deliberately replaces individual commander avoidance,
+        // artillery snipe and range micro. Its own controller supplies all movement.
+        if (formationControl) {
+            if (!changed && IsAtEnd(unit)) { retryUnits.erase(unit); continue; }
+            if (!changed && TopUp(unit)) continue;
+            // Arrival leaves an empty queue deliberately. Only a displaced/
+            // failed route requests recovery; reuse the normal route's bounded
+            // idle retry rather than issuing the same MOVE every update.
+            const bool retry=retryUnits.count(unit) && circuit->GetLastFrame()-lastIssue[unit]>=FRAMES_PER_SEC;
+            if (changed || retry) { retryUnits.erase(unit); IssueRoute(unit,NearestAheadIndex(unit)); }
+            continue;
+        }
 		// Owner 2026-11-03: the artillery snipe comes before range micro and
 		// ghost fire; the route resumes (below) once it lets go.
 		if (ArtySpamRetreatStep(circuit, unit, circuit->GetLastFrame())) {
@@ -290,6 +302,10 @@ void CRouteTask::Update()
 void CRouteTask::OnUnitIdle(CCircuitUnit* unit)
 {
 	if (issuing.count(unit) != 0) return;
+    if (formationControl) {
+        if (!IsAtEnd(unit)) retryUnits.insert(unit);
+        return;
+    }
     // Idle notifications can arrive after an earlier callback installed the
     // same route. Only an exact live suffix owned by this task may absorb it;
     // STOP, expiry, foreign orders and changed intent still recover at once.
@@ -319,6 +335,7 @@ void CRouteTask::OnUnitIdle(CCircuitUnit* unit)
 
 void CRouteTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
+    if (formationControl) return;
     ArtySpamRetreatDamaged(manager->GetCircuit(), unit, attacker);  // 2026-11-06
     if (seaControl && !combatRetreat) return;
     if (seaControl && repairThreshold > 0.f && unit->GetHealthPercent() < repairThreshold) {
@@ -558,7 +575,7 @@ bool CRouteTask::TopUp(CCircuitUnit* unit)
 {
     if (issuing.count(unit)!=0 || unit->GetTask()!=this || !WindowOpen(unit)) return false;
     if (airControl && airTarget>=0) return false;  // attacking its air target, not routing
-    if ((sniping.count(unit)!=0) || ArtySnipeOwns(manager->GetCircuit(), unit)) return false;
+    if (!formationControl && ((sniping.count(unit)!=0) || ArtySnipeOwns(manager->GetCircuit(), unit))) return false;
     auto* circuit=manager->GetCircuit();
     const int frame=circuit->GetLastFrame();
     const auto last=lastIssue.find(unit);
@@ -668,7 +685,7 @@ unsigned int CRouteTask::AheadIndex(CCircuitUnit* unit) const
 
 void CRouteTask::IssueDirect(CCircuitUnit* unit)
 {
-	if ((sniping.count(unit) != 0) || ArtySnipeOwns(manager->GetCircuit(), unit)) return;  // ArtySnipeStep owns it (also right after a transfer); resumes after
+	if (!formationControl && ((sniping.count(unit) != 0) || ArtySnipeOwns(manager->GetCircuit(), unit))) return;  // ArtySnipeStep owns it (also right after a transfer); resumes after
 	const auto& route = RouteFor(unit);
 	if (route.empty()) {
 		return;
@@ -697,7 +714,7 @@ void CRouteTask::IssueDirect(CCircuitUnit* unit)
 
 void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
 {
-	if ((sniping.count(unit) != 0) || ArtySnipeOwns(manager->GetCircuit(), unit)) return;  // ArtySnipeStep owns it (also right after a transfer); resumes after
+	if (!formationControl && ((sniping.count(unit) != 0) || ArtySnipeOwns(manager->GetCircuit(), unit))) return;  // ArtySnipeStep owns it (also right after a transfer); resumes after
     if (airControl && airTarget >= 0) {
         auto* circuit = manager->GetCircuit();
         auto* enemy = circuit->GetEnemyInfo(airTarget);

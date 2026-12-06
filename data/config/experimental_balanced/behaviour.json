@@ -53,6 +53,26 @@
 		// owner 2026-11-25: half the heavy squads dive through the front for the enemy backline, eco first
 		"dive_chance": 0.5
 	},
+    "commander_intercept": {
+        "range_fraction": 0.98, "spacing": 64, "row_depth": 64,
+        "pace_tolerance": 200, "repath": 24, "period": 0.5,
+        "intercept_patrol_seconds": 600, "intercept_patrol_radius": 120, "intercept_fan": 1.55,
+        "merge_radius": 0, "break_size": 0, "size_max": 64,
+        "ignored_cover": ["armllt", "corllt", "leglht"]
+    },
+    "brush_guard": {
+        "range_fraction": 0.98, "spacing": 56, "row_depth": 56,
+        "pace_tolerance": 140, "repath": 24, "period": 0.5,
+        "merge_radius": 0, "break_size": 0, "size_max": 64,
+        "engage_radius": 2200, "brush_angle": 0.65, "brush_seconds": 14,
+        "breakthrough_ratio": 1.8, "commander_priority": 0.25,
+          "advantage_enter": 1.1,
+        "brush_loss": 0.2, "brush_hurt": 0.65, "repair_done": 1.0,
+        "repair_behind": 500, "heavy_margin": 100, "guard_radius": 500,
+        "heavy_porc": ["armanni", "cordoom", "legbastion", "armamb", "cortoast", "legacluster"],
+            "artillery": ["armsam", "cormist", "legrail", "legbar", "armjanus", "corlevlr", "leghelios", "armlatnk", "corsala", "legaskirmtank", "armmart", "corgol", "legmed", "legamcluster"],
+        "utility": ["armseer", "armjam", "armyork", "corvrad", "coreter", "corsent", "legavrad", "legavjam", "legvflak"]
+    },
 	// Owner 2026-12-02: T1 vehicle artillery group (systems/production/t1_veh_arty_group.as). Once 5 of our
 	// Shellshocker/Wolverine/Barrage/Lance stand, the T1 vehicle plant adds 5 Blitz/Incisor/Helios as the screen and
 	// 1 Whistler/Lasher (AA, middle) or, for Legion, 1 Lance (AA and long range, with the artillery).
