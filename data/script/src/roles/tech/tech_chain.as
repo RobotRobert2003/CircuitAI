@@ -938,10 +938,38 @@ namespace TechChain
             }
             projectBlocker="";
             powerSiteRetry = 0;
+            if (d.GetName() == DefFor("silo")) siloSiteFails = 0;
             return t;
         }
         ProjectBlocked("no-supported-site",d,nd.count-aiBuilderMgr.GetUnfinishedCount(nd),required);
+        if (d.GetName() == DefFor("silo")) return SiloSiteFallback(d, nd);
         return null;
+    }
+
+    // Live Proving Grounds 12-05 AI 8 (TECH nuke rush): the packed search found no silo
+    // site within the completed turrets' reach for 8+ minutes; the chain held at the silo
+    // step and every constructor idled with the metal bank full. After a few failed
+    // searches, native placement puts the silo as near the turrets as the ground allows.
+    int siloSiteFails = 0;
+    IUnitTask@ SiloSiteFallback(CCircuitDef@ d, CCircuitDef@ nd)
+    {
+        if (++siloSiteFails < Global::RoleSettings::Tech::NukeRushSiloSiteFallbackTries) return null;
+        // the completed turrets' centre: one owned-unit pass per failed search (5 s apart)
+        float sx = 0.0f, sz = 0.0f; int n = 0;
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ t = ai.GetTeamUnit(ids[i]);
+            if (t is null || t.circuitDef !is nd || t.GetBuildProgress() < 1.0f) continue;
+            const AIFloat3 p = t.GetPos(ai.frame);
+            sx += p.x; sz += p.z; ++n;
+        }
+        AIFloat3 anchor = Layout::BaseCentre();
+        if (n > 0) { anchor.x = sx / float(n); anchor.z = sz / float(n); }
+        IUnitTask@ t = Builder::EnqueueNukeSilo(Global::AISettings::Side, anchor, SQUARE_SIZE * 32, 300 * SECOND);
+        GenericHelpers::LogUtil("[TECH][NukeRush] no packed silo site after " + siloSiteFails + " searches: native site near "
+            + n + " turrets at (" + int(anchor.x) + ", " + int(anchor.z) + ") " + (t is null ? "refused" : "ordered"), 1);
+        if (t !is null) { siloSiteFails = 0; projectBlocker = ""; powerSiteRetry = 0; }
+        return t;
     }
 
     // Later nuke-rush silos (owner, 2026-10-17): packed in the base layout's zones next to the
@@ -1443,6 +1471,19 @@ namespace TechChain
                 unmet = unmetBefore;
                 Trace("no upgradable mex: on to the next step", int(i), s, have, u);
                 continue;
+            }
+            // Live Proving Grounds 12-05 AI 8: both T2 constructors waited at the silo step
+            // for 8+ min while 2 own T1 mexes stayed unupgraded (the rush's own upgrades stop at
+            // NukeRushMexUpgrades and its chain keeps the dedicated upgraders away). While the
+            // silo cannot be ordered, a T2 constructor upgrades an open mex instead.
+            if (NukeRush() && s.key == "silo" && ai.frame >= mohoBlockedUntil
+                && UnitHelpers::GetConstructorTier(u.circuitDef) == 2) {
+                CCircuitDef@ moho = ai.GetCircuitDef(DefFor("moho"));
+                if (moho !is null && u.circuitDef.CanBuild(moho)) {
+                    Step upgrade("moho", moho.GetName(), 1);
+                    IUnitTask@ up = Order(-1, @upgrade, moho, u);
+                    if (up !is null) { Trace("silo waits: upgrades an open mex", int(i), s, have, u); return up; }
+                }
             }
             Trace("cannot order yet", int(i), s, have, u);
             return null;

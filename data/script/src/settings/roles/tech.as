@@ -543,6 +543,10 @@ namespace Tech {
             int NukeRushT2Constructors = 2;                 // ordinary constructor scaling resumes when the silo stands
             int NukeRushTurrets = 5;                        // concentrated build power for fusion and silo
             int NukeRushFusionTurrets = 2;                  // start fusion while T1 workers finish the remaining support
+            // Live Proving Grounds 12-05 AI 8: no packed silo site within the 5 standing turrets' reach for
+            // 8+ min (layout reservations fill the ground there); every constructor idled, metal at 95%.
+            // After this many failed searches the silo goes to native placement beside the turrets.
+            int NukeRushSiloSiteFallbackTries = 3;
             int NukeRushEnergyStores = 2;                   // bank fusion surplus during silo construction for stockpile wind lulls
             int NukeRushStockpileBudgetSeconds = 300;       // spare-energy construction until first missile stocks; bounded recovery if silo stalls
             int NukeRushScouts = 2;                         // earn enemy-base vision before the first missile is ready
