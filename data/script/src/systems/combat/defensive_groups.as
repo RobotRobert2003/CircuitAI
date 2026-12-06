@@ -770,10 +770,10 @@ namespace DefensiveGroups {
         Log(op.key+" ended ("+why+"): "+added+" unit(s) form lane battlegroup squad="+squad+" ("+tmpl+"), "
             +donated+" unit(s) ("+int(given)+" of "+int(total)+" metal) to the lane reserve of lane "+lane);
     }
-    // The lane reserve's intake (lane-reserve thread). Until it is merged, nobody is donated and every survivor
-    // stays in the lane battlegroup. Returns true when the reserve took the unit.
+    // The lane reserve's intake (systems/combat/lane_reserve.as). It refuses (false, we keep the unit) when this
+    // AI has no reserve, the reserve is on another lane or full, or the unit is not one it takes.
     bool DonateToReserve(CCircuitUnit@ u,int lane,const string &in source) {
-        return false;
+        return LaneReserve::Donate(u,lane,source);
     }
     // Owner 2026-12-06 (Entrenched Plains: 25 AI 10 Brutes stood with no order at the plant exit for 8-12
     // minutes): "their current orders should have timed out, a new rally point set, and a battlegroup made

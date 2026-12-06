@@ -297,7 +297,7 @@ int CBattleSquads::RepairTarget(int id) const {
 int CBattleSquads::ArtilleryNear(const AIFloat3& at) const {
     int best=-1; float distance=std::numeric_limits<float>::max();
     for(const auto& [id,s]:squads) {
-        if(s.defense || s.homeward) continue;
+        if(s.defense || s.homeward || s.reserve) continue;   // owner 2026-12-06: a lane reserve keeps its guns
         bool gun=false;
         for(const auto& m:s.members) if(m.rank==Rank::ARTILLERY) { gun=true; break; }
         const float d=s.anchor.SqDistance2D(at);

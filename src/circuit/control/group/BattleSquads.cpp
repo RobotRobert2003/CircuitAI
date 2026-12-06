@@ -113,6 +113,22 @@ const Lever LEVERS[] = {
     {"intercept_dodge_seconds", &BattleSquadTemplate::interceptDodgeSeconds, .5f, 30.f},
     {"intercept_attack_cycle", &BattleSquadTemplate::interceptAttackCycle, 0.f, 60.f},
     {"intercept_attack_seconds", &BattleSquadTemplate::interceptAttackSeconds, .5f, 30.f},
+    // owner 2026-12-06 lane reserve (ReserveSquads.cpp)
+    {"listed_artillery_only", &BattleSquadTemplate::listedArtilleryOnly, 0.f, 1.f},
+    {"reserve_alert", &BattleSquadTemplate::reserveAlert, 100.f, 4000.f},
+    {"reserve_leash", &BattleSquadTemplate::reserveLeash, 100.f, 5000.f},
+    {"reserve_calm_seconds", &BattleSquadTemplate::reserveCalmSeconds, 0.f, 60.f},
+    {"snipe_radius", &BattleSquadTemplate::snipeRadius, 0.f, 5000.f},
+    {"snipe_leash", &BattleSquadTemplate::snipeLeash, 0.f, 4000.f},
+    {"snipe_min_range", &BattleSquadTemplate::snipeMinRange, 0.f, 3000.f},
+    {"collapse_size", &BattleSquadTemplate::collapseSize, 0.f, 200.f},
+    {"collapse_band", &BattleSquadTemplate::collapseBand, 100.f, 5000.f},
+    {"collapse_check_seconds", &BattleSquadTemplate::collapseCheckSeconds, 1.f, 60.f},
+    {"collapse_resist", &BattleSquadTemplate::collapseResist, .05f, 10.f},
+    {"collapse_scan", &BattleSquadTemplate::collapseScan, 200.f, 5000.f},
+    {"collapse_step", &BattleSquadTemplate::collapseStep, 100.f, 3000.f},
+    {"collapse_cooldown_seconds", &BattleSquadTemplate::collapseCooldownSeconds, 0.f, 900.f},
+    {"collapse_base_skip", &BattleSquadTemplate::collapseBaseSkip, 0.f, 6000.f},
     {"period", &BattleSquadTemplate::period, 0.5f, 30.f},
     {"log", &BattleSquadTemplate::log, 0.f, 1.f},
 };
@@ -176,7 +192,8 @@ CBattleSquads::Rank CBattleSquads::RankOf(const BattleSquadTemplate& t, const CC
     if (std::binary_search(t.artillery.begin(), t.artillery.end(), id)) return Rank::ARTILLERY;
     if (std::binary_search(t.utility.begin(), t.utility.end(), id)) return Rank::UTILITY;
     if (std::binary_search(t.screen.begin(), t.screen.end(), id)) return Rank::SCREEN;
-    if (def->IsRoleArty()) return Rank::ARTILLERY;
+    // owner 2026-12-06 lane reserve: listed_artillery_only keeps unlisted guns out of the back row
+    if (def->IsRoleArty() && t.listedArtilleryOnly <= 0.f) return Rank::ARTILLERY;
     if (def->IsRoleSupport() || def->IsRoleAA()) return Rank::UTILITY;
     return Rank::SCREEN;
 }
@@ -407,7 +424,7 @@ float CBattleSquads::PathFriends(const std::vector<AIFloat3>& path, float width,
     float total = 0.f;
     const float w2 = width * width;
     for (const auto& [id, s] : squads) {
-        if (id == exceptSquad || !s.launched || s.homeward || !Valid(s.anchor)) continue;
+        if (id == exceptSquad || !s.launched || s.homeward || s.reserve || !Valid(s.anchor)) continue;   // a reserve stays home
         for (const AIFloat3& p : path) {
             if (s.anchor.SqDistance2D(p) <= w2) { total += s.own; break; }
         }
@@ -657,6 +674,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
     centre *= 1.f / float(counted);
     gunCentre = guns > 0 ? gunCentre * (1.f / float(guns)) : centre;
     if (s.defense != 0) { DecideDefense(s, t, centre, frame); return; }
+    // Owner 2026-12-06: a lane reserve holds behind the front porc (ReserveSquads.cpp), never merges or walks home.
+    if (s.reserve) { DecideReserve(s, t, centre, own, hasUtility, hasArtillery, frame); return; }
     s.rows = squad_formation::Stack(hasUtility, hasArtillery, t.utilityAhead, t.screenAhead);
     // Owner 2026-12-03: heavy attack on the front -> it collapses onto the guns (Place). O(1).
     if (s.frontFrame >= 0 && frame > s.frontFrame && frontMax > 0.f) {

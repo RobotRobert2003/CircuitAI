@@ -150,6 +150,31 @@
 		"threat_radius": 1600, "engage_radius": 2000, "repath": 64,
 		"break_size": 1, "size_max": 16, "merge_radius": 0, "home_radius": 1200, "period": 1, "log": 1
 	},
+	// Owner 2026-12-06: the lane reserve (systems/combat/lane_reserve.as, control/group/ReserveSquads.cpp). A passive group
+	// 100 elmos behind the furthest front porc, inside our jammer: 25% of the eligible units we produce, at most 30% of our
+	// mobile army's metal. Mobile enemies within reserve_alert of the post or a front porc are pushed back from 98% of each
+	// member's true (height-aware) reach, then it returns; outnumbered overwhelm_ratio x (own + porc x static_weight) it
+	// holds at the post and fires. With no threat the listed guns - Thanatos leghrk, Arbiter corhrk, Sheldon cormort,
+	// Hound armfido (units.json 2026-12-06) - snipe enemy static artillery that reaches a front porc, the rest screening
+	// in front of them. listed_artillery_only: other role-arty units stand in the screen, not with the guns.
+	"lane_reserve": {
+		"artillery": ["leghrk", "corhrk", "cormort", "armfido"],
+		"utility": ["armjam", "armseer", "armyork", "armmark", "armaser", "armaak", "coreter", "corvrad", "corsent", "corvoyr", "corspec", "coraak",
+			"legavjam", "legavrad", "legvflak", "legaradk", "legajamk", "legadvaabot"],
+		"listed_artillery_only": 1,
+		"utility_ahead": 80, "screen_ahead": 100, "spacing": 60, "row_width": 540, "row_depth": 60,
+		"range_fraction": 0.98, "screen_range_fraction": 0.98, "min_screen_distance": 80, "porc_hold_margin": 64,
+		"static_weight": 1.5, "overwhelm_ratio": 1.6,
+		"reserve_alert": 1000, "reserve_leash": 1800, "reserve_calm_seconds": 4,
+		"snipe_radius": 2600, "snipe_leash": 1200, "snipe_min_range": 700,
+		// owner 2026-12-06: lane collapsed (no armed enemy porc or units within 1500 of the lane short of their base)
+		// and 20+ members -> advance down it until armed resistance reaches 80% of its metal, then withdraw
+		"collapse_size": 20, "collapse_band": 1500, "collapse_check_seconds": 5, "collapse_resist": 0.8,
+		"collapse_scan": 1800, "collapse_step": 700, "collapse_cooldown_seconds": 90, "collapse_base_skip": 1500,
+		"true_reach": 1, "fire_first": 1, "fire_approach": 200, "fire_hold_seconds": 12,
+		"repath": 48, "pace_tolerance": 200, "order_min_seconds": 2,
+		"break_size": 0, "size_max": 64, "merge_radius": 0, "home_radius": 1200, "period": 1, "log": 1
+	},
 	"t3_rush": {
 		// owner 2026-12-02: Legion Daedalus (16,500 hp, 1,000 range) in front, Myrmidon (9,200 hp, 1,100-1,380 range) at the back as the guns
 		"screen": ["armraz", "corshiva", "legerailtank"],
