@@ -362,7 +362,7 @@ namespace Spam {
             const string key = "" + labs[i].id;
             int previous = -1;
             if (!factoryVersion.get(key, previous) || previous != routesVersion) {
-                labs[i].CmdFactoryRoute(RouteOf(labs[i]));
+                SendFactoryRoute(labs[i], RouteOf(labs[i]));
                 factoryVersion.set(key, routesVersion);
             }
         }
@@ -370,7 +370,7 @@ namespace Spam {
             const string key = "" + followers[i].id;
             int previous = -1;
             if (!factoryVersion.get(key, previous) || previous != routesVersion) {
-                followers[i].CmdFactoryRoute(_RouteOfKey(_LaneKey(key), followers[i].GetPos(ai.frame)));
+                SendFactoryRoute(followers[i], _RouteOfKey(_LaneKey(key), followers[i].GetPos(ai.frame)));
                 factoryVersion.set(key, routesVersion);
             }
         }
@@ -825,6 +825,31 @@ namespace Spam {
     {
         _EnsureFocus();
         return _RouteOfKey("" + factory.id, factory.GetPos(ai.frame), corner);
+    }
+
+    // Owner 2026-12-06 (Proving Grounds, AI 14 legvp): a T1 factory doing spam
+    // production is exempt from the 2-waypoint route cap, so its rally carries
+    // the whole jackknife lane. Callers are the spam and edge-lane pumps only.
+    bool IsT1Factory(const CCircuitDef@ d)
+    {
+        if (d is null) return false;
+        const string n = d.GetName();
+        return UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT1VehicleLab(n) || UnitHelpers::IsT1HoverPlant(n)
+            || UnitHelpers::IsT1Shipyard(n) || UnitHelpers::GetAllT1AircraftPlants().find(n) >= 0;
+    }
+    bool FullFactoryRoute(CCircuitUnit@ factory)
+    {
+        return Global::Spam::FullLaneOrders && factory !is null && IsT1Factory(factory.circuitDef);
+    }
+    // Send a spam factory its lane: the whole lane for a T1 spam factory, else 2 points.
+    void SendFactoryRoute(CCircuitUnit@ factory, const array<AIFloat3> &in route)
+    {
+        if (factory is null) return;
+        const bool full = FullFactoryRoute(factory);
+        factory.CmdFactoryRoute(route, full);
+        GenericHelpers::LogUtil("[Spam] factory route " + factory.circuitDef.GetName() + " " + factory.id
+            + " points=" + route.length() + " sent=" + ((full || route.length() < 2) ? route.length() : 2u)
+            + RouteText(route), 1);
     }
 
     // D-312: logistics borrows a real spam lane without creating a factory or

@@ -59,7 +59,7 @@ factory and has held EdgeMinMetalIncome (60) and EdgeMinEnergyIncome for 10 s;
 below ReleaseFraction of them it pauses. The lab produces
 Spam::SpamUnitFor(lab) on repeat (native repeat recruit, as
 Spam::FactoryMakeTask) while the lane is on. Its units take the lane as their factory route
-(CmdFactoryRoute: the first rally, then the next two shift-queued) and join
+(Spam::SendFactoryRoute: a T1 lab gets the whole lane, owner 2026-12-06) and join
 the lab's Spam route task (Spam::RouteFor / MilitaryMakeTask), which holds
 them on the lane and at the far corner. The edge lab is not one of Spam's
 income-scaled pumps: it never counts toward LabsWanted, never takes a spread
@@ -750,7 +750,7 @@ namespace EdgeLanes {
             @repeat = null;
         }
         if (lab !is null && repeat !is null && routeSent != Spam::routesVersion) {
-            lab.CmdFactoryRoute(Spam::RouteOf(lab));
+            Spam::SendFactoryRoute(lab, Spam::RouteOf(lab));
             routeSent = Spam::routesVersion;
         }
         if (repeat !is null) {
@@ -1103,7 +1103,7 @@ namespace EdgeLanes {
         if (d.maxThisUnit < d.count + 50) d.maxThisUnit = d.count + 50;
         if (!d.IsAvailable(ai.frame)) return null;
         if (Spam::RouteFor(factory) is null) return null;
-        factory.CmdFactoryRoute(Spam::RouteOf(factory));
+        Spam::SendFactoryRoute(factory, Spam::RouteOf(factory));
         routeSent = Spam::routesVersion;
         @repeat = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::NORMAL, d,
             factory.GetPos(ai.frame), 64.f, true));

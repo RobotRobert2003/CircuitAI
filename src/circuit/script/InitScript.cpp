@@ -1163,18 +1163,28 @@ static void CCircuitUnit_SetLagRepeat(CCircuitUnit* unit, bool on)
 // D-111: a factory's route: the move orders every unit it builds leaves with.
 // The first replaces the factory's previous orders; the rest are queued behind.
 // Build orders are the factory's own queue and are untouched.
-static void CCircuitUnit_CmdFactoryRoute(CCircuitUnit* unit, const CScriptArray* route)
+static void CCircuitUnit_CmdFactoryRouteFull(CCircuitUnit* unit, const CScriptArray* route, bool full)
 {
 	if (route == nullptr) {
 		return;
 	}
 	// Owner 2026-11-30: at most MAX_MOVE_WAYPOINTS points; the route task
 	// that takes each new unit sends the rest of its lane 2 at a time.
-	const asUINT count = std::min(route->GetSize(), asUINT(MAX_MOVE_WAYPOINTS));
+	// Owner 2026-12-06 (Proving Grounds, AI 14 legvp): a T1 factory doing spam
+	// production (`full`, set by Spam:: / EdgeLanes::) is exempt: its rally
+	// carries the whole jackknife lane (end, corner, back, home), the same
+	// lane its units get from their cap-exempt route task.
+	const asUINT count = full ? route->GetSize() : std::min(route->GetSize(), asUINT(MAX_MOVE_WAYPOINTS));
+	CCircuitUnit::MoveCapBypass bypass(unit, full);
 	for (asUINT i = 0; i < count; ++i) {
 		const AIFloat3& p = *static_cast<const AIFloat3*>(route->At(i));
 		unit->CmdMoveTo(p, (i == 0) ? 0 : UNIT_COMMAND_OPTION_SHIFT_KEY);
 	}
+}
+
+static void CCircuitUnit_CmdFactoryRoute(CCircuitUnit* unit, const CScriptArray* route)
+{
+	CCircuitUnit_CmdFactoryRouteFull(unit, route, false);
 }
 
 void CInitScript::RegisterCore()
@@ -1574,6 +1584,7 @@ void CInitScript::RegisterCore()
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdMoveTo(const AIFloat3& in)", asFUNCTION(CCircuitUnit_CmdMoveTo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // D-112
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdRepeat(bool)", asFUNCTION(CCircuitUnit_CmdRepeat), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // D-111
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdFactoryRoute(const array<AIFloat3>@+)", asFUNCTION(CCircuitUnit_CmdFactoryRoute), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // D-111
+	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdFactoryRoute(const array<AIFloat3>@+, bool)", asFUNCTION(CCircuitUnit_CmdFactoryRouteFull), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-06: spam factories keep the full lane
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void SetLagRepeat(bool)", asFUNCTION(CCircuitUnit_SetLagRepeat), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "bool IsLagRepeat() const", asMETHOD(CCircuitUnit, IsLagRepeat), asCALL_THISCALL); ASSERT(r >= 0);
 	// Auto-handle retains only a generation-validated task; preserve unit.task syntax.
