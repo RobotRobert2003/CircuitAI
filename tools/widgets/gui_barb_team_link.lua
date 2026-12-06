@@ -163,13 +163,21 @@ local cmdOutbox = { teams = {}, dirty = {}, made = false,
 	token = tostring(os.time()) .. "-" .. tostring(mathFloor((os.clock() % 100000) * 1000)) }
 function cmdOutbox.Queue(teamId, msg)
 	local t = cmdOutbox.teams[teamId]
-	if not t then t = { lines = {}, id = 0, seq = 0 }; cmdOutbox.teams[teamId] = t end
+	if not t then t = { lines = {}, msgs = {}, id = 0, seq = 0 }; cmdOutbox.teams[teamId] = t end
+	msg = (string.gsub(msg, "[\r\n]", " "))
+	-- A repeat (resurrection claims resend every second) replaces its older copy: the AI
+	-- still gets it once, and repeats cannot push other commands out of the 128-line file.
+	-- Cost: one scan of at most 160 short strings per queued command.
+	for i = #t.msgs, 1, -1 do
+		if t.msgs[i] == msg then table.remove(t.msgs, i); table.remove(t.lines, i); break end
+	end
 	t.id = t.id + 1
-	t.lines[#t.lines + 1] = "c|" .. t.id .. "|" .. (string.gsub(msg, "[\r\n]", " "))
+	t.lines[#t.lines + 1] = "c|" .. t.id .. "|" .. msg
+	t.msgs[#t.msgs + 1] = msg
 	if #t.lines > 160 then
-		local keep = {}
-		for i = #t.lines - 127, #t.lines do keep[#keep + 1] = t.lines[i] end
-		t.lines = keep
+		local keep, keepMsgs = {}, {}
+		for i = #t.lines - 127, #t.lines do keep[#keep + 1] = t.lines[i]; keepMsgs[#keepMsgs + 1] = t.msgs[i] end
+		t.lines, t.msgs = keep, keepMsgs
 	end
 	cmdOutbox.dirty[teamId] = true
 end
