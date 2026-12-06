@@ -16,6 +16,7 @@
 #include "CircuitAI.h"
 #include "util/Utils.h"
 #include "Log.h"
+#include "AISCommands.h"
 #include "Sim/Units/CommandAI/Command.h"
 #include <sstream>
 #include <limits>
