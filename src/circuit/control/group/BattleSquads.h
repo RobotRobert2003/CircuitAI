@@ -176,6 +176,18 @@ struct BattleSquadTemplate {
     // then its MOVE slot is re-sent. 0: off.
     float interceptDodge = 0.f, interceptDodgeSeconds = 3.f;
     float interceptAttackCycle = 0.f, interceptAttackSeconds = 2.5f;
+    // Owner 2026-12-06 lane reserve (control/group/ReserveSquads.cpp; script systems/combat/lane_reserve.as):
+    //   listed_artillery_only 1: only the template's "artillery" list is the artillery rank (the role-arty fallback
+    //                      puts other guns in the screen), so only those guns go to the back on a snipe.
+    //   reserve_alert      an armed mobile ground enemy within this of the post or a front porc is a threat to it.
+    //   reserve_leash      a threat farther than this from the post is counted but not chased.
+    //   reserve_calm_seconds a lost threat (out of radar and LOS) is pushed at its last place this long.
+    //   snipe_radius       enemy static artillery within this of the post can be sniped...
+    //   snipe_leash        ...when a listed gun's 98% true-reach stand is within this of the post...
+    //   snipe_min_range    ...and it is role artillery or its ground reach is at least this.
+    float listedArtilleryOnly = 0.f;
+    float reserveAlert = 1000.f, reserveLeash = 1800.f, reserveCalmSeconds = 4.f;
+    float snipeRadius = 2600.f, snipeLeash = 1200.f, snipeMinRange = 700.f;
 };
 
 class CBattleSquads {
@@ -239,6 +251,14 @@ public:
     springai::AIFloat3 Position(int squad) const;
     int RepairTarget(int squad) const;
     bool HeavyPorc(const springai::AIFloat3& point, float margin);
+    // Owner 2026-12-06 lane reserve (ReserveSquads.cpp): the squad parks at `post` (behind the furthest front porc,
+    // inside our jammer), guards the `porc` positions (furthest first) and the post, pushes armed mobiles that come
+    // within reserve_alert of them back from 98% of each member's true reach, then returns; with no such threat its
+    // listed guns snipe enemy static artillery that reaches a front porc, the rest screening in front of them.
+    // porcValue: the metal of the guarded porc (it fights beside the reserve). O(P) for P porc (at most 32).
+    bool Reserve(int squad, const springai::AIFloat3& post, std::vector<springai::AIFloat3>&& porc, float porcValue);
+    // 0 hold at the post, 1 push, 2 snipe, 3 outnumbered (holds at the post and fires), -1 gone or not a reserve.
+    int ReserveMode(int squad) const;
 
     static constexpr int UPDATE_FRAMES = 15;
 
@@ -317,6 +337,12 @@ private:
         int firedCount = 0;
         int passFrame = -1;
         int passFormation = 0; // includes utilities, frozen at pass entry
+        // Owner 2026-12-06 lane reserve (Reserve): the post, the guarded porc (furthest first), their metal, the mode.
+        bool reserve = false;
+        springai::AIFloat3 post = springai::AIFloat3(-1.f, 0.f, -1.f);
+        std::vector<springai::AIFloat3> porc;
+        float porcValue = 0.f;
+        int reserveMode = 0, reserveFrame = -1;
     };
 
     int TemplateIndex(const std::string& name) const;
@@ -324,6 +350,10 @@ private:
     CRouteTask* EnsureRoute(Squad& s);
     void Decide(Squad& s, int frame);
     void DecideEscort(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
+    // Owner 2026-12-06 lane reserve (ReserveSquads.cpp). O(M log M + K x P + K_s x G) per decision for M members,
+    // K contacts near the post and porc, P porc, K_s static contacts and G guns (a handful each).
+    void DecideReserve(Squad& s, const BattleSquadTemplate& t, float own, bool hasUtility, bool hasArtillery, int frame);
+    void PlaceReservePush(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& target, int frame);
     void Place(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3* target, float targetReach, int frame);
     // owner 2026-12-06 fire_first: true while the member is held to fire (or walked in by ATTACK); O(K) for the
     // K contacts within its reach + fire_approach. FireRelease hands a held member back to its slot.
@@ -352,6 +382,7 @@ private:
     std::vector<int> nearby;                  // reused contact buffer
     std::vector<int> fireNearby;              // reused: FireStep's contacts in one member's reach
     std::vector<springai::AIFloat3> gunSpots; // reused: this decision's gun positions (mobile_reach_margin)
+    std::vector<CCircuitUnit*> reserveGuns;   // reused: a reserve's listed guns on its route (snipe)
     std::vector<int> pressureIndex;           // id -> current snapshot slot, rebuilt on each pressure query
     std::vector<int> counted;                 // reused: contact ids already summed by PathEnemy
     std::vector<std::pair<int, std::string>> releases;  // applied after the update loop

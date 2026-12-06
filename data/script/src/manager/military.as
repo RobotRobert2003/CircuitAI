@@ -18,6 +18,7 @@
 #include "../systems/production/squad_utility.as"
 #include "../systems/production/t1_veh_arty_group.as"
 #include "../systems/production/rocket_arty_escort.as"
+#include "../systems/combat/lane_reserve.as"
 
 namespace Military {
 
@@ -217,6 +218,7 @@ namespace Military {
 		SquadUtility::UnitAdded(unit);    // owner 2026-11-29: T3 squad radar / jammer / flak (and the ones we build for an ally)
 		AirEmergencyDefense::UnitAdded(unit);   // owner 2026-11-24: TECH heavy T3s an air emergency can send
         DefensiveGroups::UnitAdded(unit);
+        LaneReserve::UnitAdded(unit);     // owner 2026-12-06: judged a few seconds later for the lane reserve
         if (DefensiveGroups::Owns(unit.id)) return; // later production owners cannot consume this recruit
 		HeavyAirEscort::UnitAdded(unit);        // owner 2026-11-30: T3 heavies that can call AIR fighters
 		MobileAntiNuke::UnitAdded(unit);        // owner 2026-11-24: the FRONT mobile antinuke we ordered (ours or an ally's)
@@ -246,6 +248,7 @@ namespace Military {
         StealthScout::UnitRemoved(unit);
         AirEmergencyDefense::UnitRemoved(unit);
         DefensiveGroups::UnitRemoved(unit);
+        LaneReserve::UnitRemoved(unit);
         HeavyAirEscort::UnitRemoved(unit);
 
 		// Delegate to role-specific handler if registered
@@ -266,6 +269,7 @@ namespace Military {
         BattleSquads::Load(); // owner 2026-11-24: native squads keep their last lane goal
         T1VehArtyGroup::Load();
         RocketArtyEscort::Load();
+        LaneReserve::Load();   // owner 2026-12-06: a new reserve opens with the next recruit
         TechRushSquad::Load();
         SquadUtility::Load();
         FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy
