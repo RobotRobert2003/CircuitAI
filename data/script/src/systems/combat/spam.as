@@ -848,7 +848,7 @@ namespace Spam {
         const bool full = FullFactoryRoute(factory);
         factory.CmdFactoryRoute(route, full);
         GenericHelpers::LogUtil("[Spam] factory route " + factory.circuitDef.GetName() + " " + factory.id
-            + " points=" + route.length() + " sent=" + ((full || route.length() < 2) ? route.length() : 2u)
+            + " points=" + route.length() + " sent=" + ((full || route.length() < 2) ? route.length() : uint(2))
             + RouteText(route), 1);
     }
 
