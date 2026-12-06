@@ -229,9 +229,11 @@ int CBattleSquads::CommanderState(int id,const AIFloat3& home,const AIFloat3& en
         }
         // Absence of LOS is never evidence of death. With LOS on the commander
         // wait for refreshed observations before concluding its escorts cleared.
-        return 0;
+        // Owner 2026-12-06 (Entrenched Plains): 2 = only a remembered image (ghost), so policy can time a
+        // launched intercept out into a lane battlegroup instead of parking it at the last sighting.
+        return c.ghost ? 2 : 0;
     }
-    return 0;
+    return 2;   // not observed at all (older policy reads only < 0)
 }
 
 bool CBattleSquads::Defense(int id,int mode,int target,const AIFloat3& site) {
@@ -247,6 +249,15 @@ bool CBattleSquads::Defense(int id,int mode,int target,const AIFloat3& site) {
     if(!s.launched && s.goal.x>=0.f) {
         s.rally.x+=site.x-s.goal.x; s.rally.z+=site.z-s.goal.z;
         CTerrainManager::CorrectPosition(s.rally);
+    }
+    // Owner 2026-12-06: policy turns a stale Commander Intercept into a Frontline Assault down its lane,
+    // the same state the native breakthrough sets.
+    if(mode==4 && s.defense!=4) {
+        const int frame=ai->GetLastFrame();
+        s.defenseState=4; s.phase=Phase::ASSAULT; s.label="Frontline Assault"; s.passFrame=frame;
+        for(auto& m:s.members) m.enteredPass=frame;
+        ai->LOG("DEFENSE: converted squad=%i to frontline assault members=%u goal=%.0f,%.0f frame=%i",
+            s.id,unsigned(s.members.size()),site.x,site.z,frame);
     }
     s.defense=mode; s.focus=mode==1 ? target : -1; s.guarding=mode==3 ? target : -1; s.goal=site;
     // Team messages intentionally carry only X/Z. A ground target at Y=0

@@ -26,6 +26,7 @@ namespace DefensiveGroups {
         AIFloat3 laneSite(-1.0f,0.0f,-1.0f);
         bool launched = false, front = false;
         bool assault = false;
+        int lostSince = -1;   // kind 1, launched: first frame the commander was not in sight (-1 seen)
         AIFloat3 site, home, enemy;
         float enemyMetal = 0.0f;
         int enemyCount = 0, lastStatus = -100000;
@@ -695,10 +696,80 @@ namespace DefensiveGroups {
         aiMilitaryMgr.BattleSquadRelease(op.squad);
         Log("released "+op.key);
     }
+    // Owner 2026-12-06 (Entrenched Plains: AI 8/11/12 intercept squads parked 5+ minutes at the last
+    // sighting of a commander that had left sight): a launched intercept whose commander stays out of sight
+    // InterceptLostSeconds, or whose native patrol ran out, is not released to idle army control. The same
+    // squad becomes a Frontline Assault battlegroup that attacks down its lane (BattleSquads::TrackAssault);
+    // the operation itself ends, so a fresh sighting can open a new intercept. O(tickets + crew).
+    void Detach(uint index,const string &in why) {
+        Operation@ op=operations[index];
+        operations.removeAt(index);
+        if (op.kind==1) AiSendMessage(MSG+"|botend|"+op.key);
+        for (int k=int(tickets.length())-1; k>=0; --k) if (tickets[k].key==op.key) {
+            Ticket@ ticket=tickets[k]; tickets.removeAt(uint(k));
+            if (ticket.task !is null && !ticket.task.IsDead()) ticket.task.Abort();
+            SquadUtility::Unhold(ticket.name);
+        }
+        for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].task !is null && !op.crew[k].task.IsDead()) op.crew[k].task.Abort();
+        const int lane=op.lane>=0 ? op.lane : BattleSquads::LaneAt(op.site);
+        aiMilitaryMgr.BattleSquadDefense(op.squad,4,-1,op.enemy);
+        BattleSquads::TrackAssault(op.squad,op.enemy,lane);
+        Log(op.key+" converted to a lane battlegroup ("+why+") squad="+op.squad+" lane="+lane
+            +" members="+aiMilitaryMgr.BattleSquadSize(op.squad));
+    }
+    // Owner 2026-12-06 (Entrenched Plains: 25 AI 10 Brutes stood with no order at the plant exit for 8-12
+    // minutes): "their current orders should have timed out, a new rally point set, and a battlegroup made
+    // that attacks down their lane". Every 5 s, FRONT reads its land fighters that hold a base-kind native task
+    // (rally/guard/defend/raid/attack), no battle squad and no engine command within IdleSweepRadius of its
+    // start (IdleArmy). Those still idle there after IdleSweepSeconds, at least IdleSweepMin of them, become
+    // one Frontline Assault battlegroup on the Brush Guard template that attacks down our lane. O(team units).
+    dictionary idleSince;
+    int nextSweep = 0;
+    void IdleSweep() {
+        if (!Global::DefensiveGroups::IdleSweep || Global::AISettings::Role!=AiRole::FRONT || ai.frame<nextSweep) return;
+        nextSweep=ai.frame+5*SECOND;
+        const array<string>@ ids=aiMilitaryMgr.IdleArmy(Global::Map::StartPos,Global::DefensiveGroups::IdleSweepRadius).split(",");
+        dictionary now;
+        array<CCircuitUnit@> due;
+        for (uint i=0; i<ids.length(); ++i) {
+            if (ids[i]=="") continue;
+            int since=ai.frame;
+            if (idleSince.exists(ids[i])) since=int(idleSince[ids[i]]);
+            now.set(ids[i],since);
+            if (ai.frame-since<Global::DefensiveGroups::IdleSweepSeconds*SECOND) continue;
+            CCircuitUnit@ u=ai.GetTeamUnit(parseInt(ids[i]));
+            if (u !is null) due.insertLast(u);
+        }
+        idleSince=now;
+        if (int(due.length())<Global::DefensiveGroups::IdleSweepMin) return;
+        AIFloat3 home,enemy; Axes(home,enemy);
+        if (enemy.x<0.0f || !BattleSquads::Has(Global::DefensiveGroups::BrushTemplate)) return;
+        const int squad=aiMilitaryMgr.BattleSquadCreate(Global::DefensiveGroups::BrushTemplate,"Idle Sweep",due[0].GetPos(ai.frame));
+        if (squad<0) return;
+        string names="";
+        int added=0;
+        for (uint i=0; i<due.length(); ++i) {
+            CCircuitUnit@ u=due[i];
+            if (!aiMilitaryMgr.BattleSquadAdd(squad,u)) continue;
+            IUnitTask@ route=aiMilitaryMgr.BattleSquadTask(u);
+            if (route !is null && u.task !is route) aiMilitaryMgr.TransferUnit(u,route);
+            idleSince.delete(""+u.id);
+            ++added;
+            if (added<=12) names+=(names=="" ? "" : ", ")+u.circuitDef.GetName()+" "+u.id;
+        }
+        if (added==0) { aiMilitaryMgr.BattleSquadRelease(squad); return; }
+        aiMilitaryMgr.BattleSquadLaunch(squad);
+        aiMilitaryMgr.BattleSquadDefense(squad,4,-1,enemy);
+        const int lane=BattleSquads::HomeLane(Global::Map::StartPos);
+        BattleSquads::TrackAssault(squad,enemy,lane);
+        Log("idle sweep: "+added+" unit(s) idle "+Global::DefensiveGroups::IdleSweepSeconds+"+ s near our start become lane battlegroup squad="
+            +squad+" lane="+lane+": "+names+(added>12 ? ", ..." : ""));
+    }
     void Tick() {
         if (ai.frame<nextTick) return;
         nextTick=ai.frame+SECOND;
         BotTick();
+        IdleSweep();
         if (!Enabled()) { while (operations.length()>0) Close(operations.length()-1); return; }
         for (int k=int(tickets.length())-1; k>=0; --k) if (tickets[k].task is null || tickets[k].task.IsDead()) {
             if (tickets[k].stale<0) tickets[k].stale=ai.frame;
@@ -743,8 +814,19 @@ namespace DefensiveGroups {
             }
             if (op.guard>=0 && aiMilitaryMgr.BattleSquadSize(op.guard)<0) op.guard=-1;
             if (op.guard<=-2 && ai.GetTeamUnit(-2-op.guard) is null) op.guard=-1;
-            const bool ended=op.kind==1 && aiMilitaryMgr.CommanderInterceptState(op.target,op.home,op.enemy,
-                Global::DefensiveGroups::Boundary,Global::DefensiveGroups::ContactRadius)<0;
+            const int commander=op.kind==1 ? aiMilitaryMgr.CommanderInterceptState(op.target,op.home,op.enemy,
+                Global::DefensiveGroups::Boundary,Global::DefensiveGroups::ContactRadius) : 0;
+            const bool ended=op.kind==1 && commander<0;
+            // 2 = the commander is not in sight (older DLLs never return it: no timeout there).
+            if (op.kind==1 && op.launched && !ended && aiMilitaryMgr.BattleSquadSize(op.squad)>=0) {
+                if (commander==2) { if (op.lostSince<0) op.lostSince=ai.frame; }
+                else op.lostSince=-1;
+                const int lostFor=op.lostSince>=0 ? ai.frame-op.lostSince : 0;
+                if (Global::DefensiveGroups::InterceptLostSeconds>0 && lostFor>=Global::DefensiveGroups::InterceptLostSeconds*SECOND) {
+                    Detach(uint(i),"commander "+op.target+" out of sight "+(lostFor/SECOND)+" s"); continue;
+                }
+                if (nativeState==7) { Detach(uint(i),"patrol over"); continue; }
+            }
             // A commander lost from sight is not dead: retain the response,
             // while ordinary pressure uses a bounded quiet expiry.
             if (ended || op.kind==1 && nativeState==7 || op.kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND || op.seen<0
