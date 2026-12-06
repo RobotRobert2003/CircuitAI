@@ -10,6 +10,7 @@ namespace TechHeavyDelivery {
         bool removed = false;
         bool giving = false;
         bool landed = false;
+        int flights = 0; // forward flights tried; bounded by HeavyDeliveryFlightAttempts
         int nextFrontPlan = 0;
         int nextFlightAttempt = 0;
         int nextRefusalLog = 0;
@@ -192,7 +193,21 @@ namespace TechHeavyDelivery {
             // ground, including failed-flight landing recovery. The pool may
             // already have reset FAILED after native cleared its cargo ID.
             // Re-loading here repeated the same refused drop in the live game.
-            if (forward) delivery.landed = true;
+            // A failed run far from the drop may fly again (bounded attempts,
+            // pause, fresh front plan); one blocked corridor no longer grounds
+            // the cargo for the whole walk (Darkside 2026-12-05 Mammoth).
+            if (forward && !delivery.landed) {
+                ++delivery.flights;
+                const float reach = Global::RoleSettings::Tech::HeavyDeliveryReflyDistance;
+                const bool far = delivery.frontDestination.x < 0.0f
+                    || MapHelpers::SqDist(unit.GetPos(ai.frame), delivery.frontDestination) > reach * reach;
+                if (far && delivery.flights < Global::RoleSettings::Tech::HeavyDeliveryFlightAttempts) {
+                    delivery.nextFlightAttempt = ai.frame + int(Global::RoleSettings::Tech::HeavyDeliveryReflySeconds * SECOND);
+                    delivery.nextFrontPlan = delivery.nextFlightAttempt; // replan right before the retry
+                    GenericHelpers::LogUtil("[HeavyDelivery] refly later cargo=" + unitId + " flights="
+                        + delivery.flights + "/" + Global::RoleSettings::Tech::HeavyDeliveryFlightAttempts, 1);
+                } else delivery.landed = true;
+            }
             // Terminal ferry states guarantee release from the aircraft. A dead
             // carrier is also terminal; never reset another cargo's native task.
             delivery.carrier = -1;

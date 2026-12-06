@@ -91,6 +91,14 @@ namespace Tech {
             float HeavyDeliveryAirPadding = 192.0f;
             float HeavyDeliveryAirThreat = 0.5f;
             float HeavyDeliveryBlockedSeconds = 90.0f;
+            // A forward flight that ends with the cargo still this far from its
+            // front drop (blocked corridor, failed run) may fly again, after a
+            // pause and a fresh front plan, up to this many flights per cargo.
+            // Darkside 2026-12-05: one 6 s corridor block walked a Mammoth
+            // ~4,300 elmos while its heavy transport sat idle.
+            int HeavyDeliveryFlightAttempts = 3;
+            float HeavyDeliveryReflySeconds = 30.0f;
+            float HeavyDeliveryReflyDistance = 1500.0f;
             float HeavyDeliveryFrontRadius = 128.0f;
             // Drop probes from the fog edge back toward the lane start (each one
             // FindSafeDropSpot); 12 was a fixed 64-elmo window that found nothing
