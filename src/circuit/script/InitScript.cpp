@@ -1356,6 +1356,7 @@ void CInitScript::RegisterCore()
 //	asbind20::global(engine)
 //		.function("void AiLog(const string& in)", &CInitScript::Log, asbind20::auxiliary(this));
 	r = engine->RegisterGlobalFunction("void AiLog(const string& in)", asMETHOD(CInitScript, Log), asCALL_THISCALL_ASGLOBAL, this); ASSERT(r >= 0);
+	r = engine->RegisterGlobalFunction("float AiTrueReach(CCircuitUnit@, const AIFloat3& in)", asMETHOD(CInitScript, TrueReach), asCALL_THISCALL_ASGLOBAL, this); ASSERT(r >= 0);
 	r = engine->RegisterGlobalProperty("const bool AiPerfEnabled", const_cast<bool*>(&performance::enabled)); ASSERT(r >= 0);
 	r = engine->RegisterGlobalFunction("void AiPerfBegin(int)", asMETHOD(CInitScript, PerfBegin), asCALL_THISCALL_ASGLOBAL, this); ASSERT(r >= 0);
 	r = engine->RegisterGlobalFunction("void AiPerfEnd(int)", asMETHOD(CInitScript, PerfEnd), asCALL_THISCALL_ASGLOBAL, this); ASSERT(r >= 0);
@@ -2316,6 +2317,15 @@ void CInitScript::PerfBegin(int phase) const { performance::Begin(circuit, phase
 void CInitScript::PerfEnd(int phase) const { performance::End(circuit, phase); }
 void CInitScript::PerfBeginLabel(const std::string& label) const { performance::BeginLabel(circuit, label); }
 void CInitScript::PerfEndLabel() const { performance::EndLabel(circuit); }
+
+float CInitScript::TrueReach(CCircuitUnit* unit, const AIFloat3& to) const
+{
+	if (unit == nullptr) return 0.f;
+	const CCircuitDef* cdef = unit->GetCircuitDef();
+	const float flat = cdef->GetMaxRange();
+	const float real = circuit->GetBattle()->EffectiveRange(cdef, unit->GetPos(circuit->GetLastFrame()), to);
+	return (real > 0.f) ? real : flat;
+}
 
 void CInitScript::Log(const std::string& msg) const
 {

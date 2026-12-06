@@ -716,7 +716,8 @@ namespace FrontArtySquad {
                 if (behind > lag) { lag = behind; lagName = m.circuitDef.GetName() + " " + m.id; }
             }
             if (pulled > 0) GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + ": " + pulled + " member(s) put back on the squad route", 1);
-            const float range = l.circuitDef.GetMaxRange() * Global::RoleSettings::Front::ArtySquadRangeFraction;
+            // Owner 2026-12-06: the fraction of the lead's true (height-aware) reach to the enemy, not its flat range.
+            const float range = (known ? AiTrueReach(l, enemy) : l.circuitDef.GetMaxRange()) * Global::RoleSettings::Front::ArtySquadRangeFraction;
             AIFloat3 goal = s.leadGoal;
             string state = "hold";
             if (!known) { state = "no enemy known"; goal = lp; }

@@ -768,19 +768,22 @@ void CBattleSquads::Decide(Squad& s, int frame)
     // their own rules); nearest such structure within engage_radius. O(M + nearby + ghosts).
     int assaultIndex = -1;
     if (t.outrangeAssaultRatio > 0.f && !s.homeward && !s.dive) {
-        float guns = 0.f;
+        float guns = 0.f; CCircuitDef* gunDef = nullptr;
         for (const Member& m : s.members) {
             if (m.rank != Rank::ARTILLERY) continue;
             CCircuitUnit* unit = ai->GetTeamUnit(m.id);
             if (unit == nullptr || !unit->GetCircuitDef()->GetRangedPolicy().outrangeAssault) continue;
-            guns = std::max(guns, unit->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND));
+            const float r = unit->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND);
+            if (r > guns) { guns = r; gunDef = unit->GetCircuitDef(); }
         }
         float nearestPorc = 0.f;
         if (guns > 0.f) for (int i : nearby) {
             const auto& c = contacts[i];
             // Map-wide specials (Juno, reach 32000) are not porc to walk into.
-            if (c.def == nullptr || c.mobile || c.ghost || !c.armed || c.def->IsAbleToFly() || c.groundRange < guns * t.rangeFraction
-                || c.groundRange > MAX_ASSAULT_REACH) continue;
+            if (c.def == nullptr || c.mobile || c.ghost || !c.armed || c.def->IsAbleToFly() || c.groundRange > MAX_ASSAULT_REACH) continue;
+            // owner 2026-12-06 true_reach: it outranges us when its reach beats range_fraction of our true reach to it
+            const float ours = (t.trueReach > 0.f && gunDef != nullptr) ? TrueReach(gunDef, gunCentre, c.pos) : guns;
+            if (c.groundRange < ours * t.rangeFraction) continue;
             const float d = c.pos.SqDistance2D(centre);
             if (d > t.engageRadius * t.engageRadius || (assaultIndex >= 0 && d >= nearestPorc)) continue;
             assaultIndex = i; nearestPorc = d;

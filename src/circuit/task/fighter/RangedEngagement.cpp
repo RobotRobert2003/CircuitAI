@@ -564,7 +564,7 @@ void CRangedEngagement::UpdateOutrangeAssault(CCircuitUnit* unit,const AIFloat3&
     const auto& p=unit->GetCircuitDef()->GetRangedPolicy();
     float maxRange=0.f;
     for(const auto& w:caps.weapons) maxRange=std::max(maxRange,w.range);
-    const float ring=maxRange*p.rangeFraction;
+    const float flatRing=maxRange*p.rangeFraction;
     int bestId=-1; float best=std::numeric_limits<float>::max(); AIFloat3 bestPos;
     {
         // Hz without the current exemption: the target must still outrange us to stay the target.
@@ -573,7 +573,11 @@ void CRangedEngagement::UpdateOutrangeAssault(CCircuitUnit* unit,const AIFloat3&
             if(c.def==nullptr || c.mobile || c.ghost || !c.armed || c.def->IsAbleToFly()) continue;
             if(p.porcHazardList && p.porcHazardDefs.count(c.def->GetId())==0) continue;
             const float hz=world.Hz(c,p.pressStatic)+StaticMargin(p);
-            if(hz<ring) continue;   // we outrange it: the normal firing ring works
+            if(hz<flatRing*1.4f) {
+                // owner 2026-12-06: our ring is range_fraction of the true reach from here to it (uphill shorter)
+                const float ring=TrueReach(pos,c.pos)*p.rangeFraction;
+                if(hz<ring) continue;   // we outrange it: the normal firing ring works
+            }
             if(c.groundRange>3000.f) continue;   // map-wide specials (Juno) are not porc to walk into
             const float d2=pos.SqDistance2D(c.pos);
             const float reach=hz+600.f;
@@ -612,7 +616,7 @@ void CRangedEngagement::UpdateScreenPoke(CCircuitUnit* unit,const AIFloat3& pos,
     const auto& p=unit->GetCircuitDef()->GetRangedPolicy();
     float maxRange=0.f;
     for(const auto& w:caps.weapons) maxRange=std::max(maxRange,w.range);
-    const float ring=maxRange*p.rangeFraction;
+    const float flatRing=maxRange*p.rangeFraction;
     world.Nearby(pos,maxRange+600.f,pokeNearby);
     const auto& contacts=world.Contacts();
     float best=std::numeric_limits<float>::max();
@@ -620,7 +624,9 @@ void CRangedEngagement::UpdateScreenPoke(CCircuitUnit* unit,const AIFloat3& pos,
         const auto& c=contacts[i];
         if(c.def==nullptr || c.mobile || c.ghost || !c.armed || c.def->IsAbleToFly()) continue;
         if(p.porcHazardList && p.porcHazardDefs.count(c.def->GetId())==0) continue;
-        if(world.Hz(c,p.pressStatic)+StaticMargin(p)<ring) continue;   // we outrange it: the normal firing ring works
+        const float hz=world.Hz(c,p.pressStatic)+StaticMargin(p);
+        // owner 2026-12-06: our ring is range_fraction of the true reach from here to it (uphill shorter)
+        if(hz<flatRing*1.4f && hz<TrueReach(pos,c.pos)*p.rangeFraction) continue;   // we outrange it: the normal firing ring works
         const float d2=pos.SqDistance2D(c.pos);
         if(d2>=best || !world.HasScreen(id,pos,c.pos)) continue;
         best=d2; pokePorc=c.id; pokePos=c.pos;
@@ -654,6 +660,16 @@ bool CRangedEngagement::GhostStructure(const AIFloat3& pos,AIFloat3& goal,const 
     }
     return best<std::numeric_limits<float>::max();
 }
+float CRangedEngagement::TrueReach(const AIFloat3& from,const AIFloat3& to) const
+{
+    float maxRange=0.f;
+    for(const auto& w:caps.weapons) if(!w.fake) maxRange=std::max(maxRange,w.range);
+    AIFloat3 ground=to;
+    ground.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(to.x,to.z);
+    float real=0.f;
+    for(const auto& w:caps.weapons) if(!w.fake && w.range>=maxRange*0.9f) real=std::max(real,world.Range(w,from,ground));
+    return real>0.f ? real : maxRange;
+}
 bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFloat3* objective,float maxRange)
 {
     if(noMarch) return false;
@@ -663,6 +679,8 @@ bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFlo
     AIFloat3 goal;
     if(objective) goal=*objective; else if(!MarchGoal(pos,goal)) return false;
     goal.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(goal.x,goal.z);
+    // Owner 2026-12-06: the stop is range_fraction of the true (height-aware) reach from here to the goal.
+    if(objective) maxRange=TrueReach(pos,goal);
     const float stop=std::max(maxRange*policy.rangeFraction,float(ai->GetPathfinder()->GetSquareSize()));
     if(pos.SqDistance2D(goal)<=stop*stop) { marching=false; return false; }
     // Keep a live, still-legal march towards the same goal.

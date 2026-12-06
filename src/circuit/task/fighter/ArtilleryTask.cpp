@@ -573,6 +573,26 @@ static float ArtyReachTo(CCircuitAI* circuit, const CCircuitDef* cdef, const AIF
 	return (real > 0.f) ? real : range;
 }
 
+// Owner 2026-12-06 ("97-100% weapon range calculations in all ranged and artillery units use the true range, so
+// units perched at their actual weapon range aren't just out of range"): the stand at `fraction` of the true reach
+// from `aim`, along base + off (radians from the aim). The flat guess is moved to fraction x the reach from its own
+// ground and checked once more (the reach changes slowly with the radius); never farther than the last test. O(1).
+static AIFloat3 ArtyTrueStand(CCircuitAI* circuit, const CCircuitDef* cdef, const AIFloat3& aim, float angle, float fraction,
+		float range, float scale = 1.f)
+{
+	const float cx = std::cos(angle), cz = std::sin(angle);
+	auto at = [&](float r) { AIFloat3 c(aim.x + cx * r, 0.f, aim.z + cz * r); CTerrainManager::CorrectPosition(c); return c; };
+	float r = range * fraction * scale;
+	AIFloat3 c = at(r);
+	for (int i = 0; i < 2; ++i) {
+		const float next = ArtyReachTo(circuit, cdef, c, aim, range) * fraction * scale;
+		if (!(next > 0.f) || (std::fabs(next - r) < 8.f)) break;
+		r = (i == 1) ? std::min(r, next) : next;
+		c = at(r);
+	}
+	return c;
+}
+
 static CEnemyInfo* ArtyStaticInRange(CCircuitAI* circuit, const CCircuitDef* cdef, const CMilitaryManager::SArtySnipeState& st,
 		const AIFloat3& pos, float range, int exclude, bool& ghost)
 {
@@ -1010,7 +1030,7 @@ bool ArtyRadarDotStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame, const 
 		st.dotScan = frame + FRAMES_PER_SEC;
 		if (ArtyUnsafeHere(circuit, unit, pos, frame)) return false;  // retreat comes first (Task C: real reach for the 3 launchers)
 		const bool notAW = !cdef->HasSurfToWater();
-		float bestSq = SQUARE(range);
+		float bestSq = SQUARE(range * 1.5f);
 		for (auto& kv : circuit->GetEnemyInfos()) {
 			CEnemyInfo* e = kv.second;
 			if ((e == nullptr) || (e->GetCircuitDef() != nullptr) || e->IsInLOS() || e->IsHidden()
@@ -1020,7 +1040,8 @@ bool ArtyRadarDotStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame, const 
 			if (notAW && (ep.y < -SQUARE_SIZE * 5)) continue;
 			if (ep.y > std::max(0.f, circuit->GetMap()->GetElevationAt(ep.x, ep.z)) + 100.f) continue;  // airborne
 			const float sq = pos.SqDistance2D(ep);
-			if (sq < bestSq) {
+			// owner 2026-12-06: in range by the true (height-aware) reach from here
+			if ((sq < bestSq) && (sq <= SQUARE(ArtyReachTo(circuit, cdef, pos, ep, range)))) {
 				bestSq = sq;
 				dot = e;
 			}
@@ -1135,9 +1156,9 @@ static bool ArtyHoldBeforeMove(CCircuitAI* circuit, CCircuitUnit* unit, int fram
 	const bool timed = IsTimedGhostLauncher(lname);
 
 	CEnemyInfo* known = nullptr;   // 1) / 2): nearest
-	float knownSq = sqRange;
+	float knownSq = sqRange * 2.25f;   // owner 2026-12-06: true reach below (downhill up to 1.5 x)
 	CEnemyInfo* ghost = nullptr;   // 3): nearest
-	float ghostSq = sqRange;
+	float ghostSq = sqRange * 2.25f;
 	const CEnemyInfo* skipped = nullptr;
 	const char* skipWhy = nullptr;
 	for (const auto& kv : circuit->GetEnemyInfos()) {
@@ -1145,7 +1166,8 @@ static bool ArtyHoldBeforeMove(CCircuitAI* circuit, CCircuitUnit* unit, int fram
 		if ((e == nullptr) || e->GetData()->IsDead() || e->GetData()->IsDying()) continue;
 		const AIFloat3& ep = e->GetPos();
 		const float sq = pos.SqDistance2D(ep);
-		if (sq >= sqRange) continue;
+		// owner 2026-12-06: in range by the true (height-aware) reach from here to its ground
+		if ((sq >= sqRange * 2.25f) || (sq >= SQUARE(ArtyReachTo(circuit, cdef, pos, ep, range)))) continue;
 		if (notAW && (ep.y < -SQUARE_SIZE * 5)) continue;
 		const CCircuitDef* edef = e->GetCircuitDef();
 		if ((edef != nullptr) && (((edef->GetCategory() & canTargetCat) == 0) || edef->IsIgnore())) continue;
@@ -1263,7 +1285,7 @@ bool ArtyApproach99(CCircuitAI* circuit, CCircuitUnit* unit, int frame, const AI
 		// owner 2026-12-04: unfinished porc does not outrange us yet: approach and kill it
 		if (d->HasSurfToLand() && !e->IsBeingBuilt() && IsListedPorc(circuit, d) && (d->GetMaxRange(CCircuitDef::RangeType::LAND) + 16.f > want)) continue;
 		const float sq = pos.SqDistance2D(e->GetPos());
-		if (sq <= SQUARE(range)) continue;  // in range: the pick's job
+		if (sq <= SQUARE(ArtyReachTo(circuit, cdef, pos, e->GetPos(), range))) continue;  // in (true) range: the pick's job
 		if (skipped(e->GetId())) continue;
 		cands.emplace_back(sq, e);
 	}
@@ -1293,7 +1315,8 @@ bool ArtyApproach99(CCircuitAI* circuit, CCircuitUnit* unit, int frame, const AI
 				const float standY = terrainMgr->GetAreaData()->GetElevationAt(p.x, p.z);
 				const float tgY = terrainMgr->GetAreaData()->GetElevationAt(tp.x, tp.z);
 				const float real = circuit->GetBattle()->ReachAt(cdef, standY, tgY) * 0.99f;
-				if ((real > 0.f) && (real < want)) {
+				// owner 2026-12-06: the true reach either way (downhill longer too), not only cut uphill
+				if ((real > 0.f) && (std::fabs(real - want) >= 8.f)) {
 					p = AIFloat3(tp.x + (dir.x * c - dir.z * s) * real, tp.y, tp.z + (dir.x * s + dir.z * c) * real);
 					CTerrainManager::CorrectPosition(p);
 				}
@@ -1306,7 +1329,7 @@ bool ArtyApproach99(CCircuitAI* circuit, CCircuitUnit* unit, int frame, const AI
 				// a cliff face beside a flat spot still in range: try the nearest flat cell within 96
 				AIFloat3 q = p;
 				if ((gr == CTerrainManager::GroundReach::STEEP) && terrainMgr->SnapGroundGoal(unit, pos, q, 96.f)
-					&& (q.SqDistance2D(tp) <= SQUARE(range * 0.995f)) && !ArtyRealUnsafeAt(circuit, q)) {
+					&& (q.SqDistance2D(tp) <= SQUARE(ArtyReachTo(circuit, cdef, q, tp, range) * 0.995f)) && !ArtyRealUnsafeAt(circuit, q)) {
 					spot = q; found = true; best = e;
 					break;
 				}
@@ -1336,7 +1359,8 @@ bool ArtyApproach99(CCircuitAI* circuit, CCircuitUnit* unit, int frame, const AI
 	// with range 1,300: out of the pick's range, no order, no shot. Arrived now also means inside
 	// the pick's range of the target; short of it, step in along the line to 0.97 x that range.
 	const AIFloat3 tgt = best->GetPos();
-	const float pickReach = IsStaticArtyDef(best->GetCircuitDef()) ? ArtyReachTo(circuit, cdef, pos, tgt, range) : range;
+	// owner 2026-12-06: every target by the true (height-aware) reach, not only static artillery
+	const float pickReach = ArtyReachTo(circuit, cdef, pos, tgt, range);
 	const bool nearSpot = pos.SqDistance2D(spot) <= SQUARE(48.f);
 	const bool shortOfReach = pos.SqDistance2D(tgt) > SQUARE(std::max(0.f, pickReach - 8.f));
 	AIFloat3 goal = spot;
@@ -1989,7 +2013,8 @@ bool ArtyPriorityStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame, CMilit
 			const CCircuitDef* edef = e->GetCircuitDef();
 			if ((edef == nullptr) || ((edef->GetCategory() & canTargetCat) == 0)) continue;
 			const float sq = pos.SqDistance2D(e->GetPos());
-			if (sq > sqRange) continue;
+			// owner 2026-12-06: in range by the true (height-aware) reach from here
+			if ((sq > sqRange * 2.25f) || (sq > SQUARE(ArtyReachTo(circuit, cdef, pos, e->GetPos(), range)))) continue;
 			const float v = e->GetVel().SqLength2D();
 			const bool isComm = edef->IsRoleComm() && (v <= comm.maxSqSpeed);
 			const bool isPorc = !isComm && (comm.porcFirstDefs.count(edef->GetId()) > 0) && !e->IsBeingBuilt();
@@ -2218,7 +2243,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 				const CEnemyInfo* e = ekv.second;
 				const CCircuitDef* ed = (e != nullptr) ? e->GetCircuitDef() : nullptr;
 				if ((ed != nullptr) && ed->IsRoleComm() && e->IsInRadarOrLOS() && !e->IsHidden()
-					&& (pos.SqDistance2D(e->GetPos()) <= SQUARE(range)))
+					&& (pos.SqDistance2D(e->GetPos()) <= SQUARE(ArtyReachTo(circuit, cdef, pos, e->GetPos(), range))))
 				{
 					join = -1;
 					break;
@@ -2372,8 +2397,8 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
             if (!cdef->HasSurfToWater() && ep.y < -SQUARE_SIZE * 5) continue;
             if (!edef && ep.y > std::max(0.f, circuit->GetMap()->GetElevationAt(ep.x, ep.z)) + 100.f) continue;
             const float sq = pos.SqDistance2D(ep);
-            // owner 2026-12-03: static artillery by actual weapon reach (height), the rest by flat range
-            const float pickReach = IsStaticArtyDef(edef) ? ArtyReachTo(circuit, cdef, pos, ep, range) : range;
+            // owner 2026-12-03: static artillery by actual weapon reach (height); owner 2026-12-06: every target
+            const float pickReach = ArtyReachTo(circuit, cdef, pos, ep, range);
             if (sq >= SQUARE(pickReach)) continue;
             int tier = 5;  // unidentified dot
             if (e->IsInLOS() || (edef != nullptr)) {
@@ -2482,7 +2507,8 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			const float base = std::atan2(pos.z - tp.z, pos.x - tp.x);
 			for (int k = 0; k < 24; ++k) {
 				const float off = ((k + 1) / 2) * (3.14159265f / 12.f) * ((k % 2 == 0) ? 1.f : -1.f);
-				AIFloat3 c(tp.x + std::cos(base + off) * snipeR, 0.f, tp.z + std::sin(base + off) * snipeR);
+				// owner 2026-12-06: snipe_range_fraction of the true reach from that spot (uphill shorter, downhill longer)
+				const AIFloat3 c = ArtyTrueStand(circuit, cdef, tp, base + off, info.snipeFraction, range);
 				const float cap = std::max(0.f, pos.distance2D(tp) - snipeR)
 					+ t->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND) * 1.5707963f;  // owner 02:50Z detour cap
 				if (pos.SqDistance2D(c) > SQUARE(cap)) continue;
@@ -2547,7 +2573,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			// firing spot only break ties. The old "a threat others already work on counts
 			// at half distance" bonus is gone: with the 750/400 call it pulled launchers
 			// past nearer targets to a far group's threat.
-			const bool inRange = sq <= SQUARE(range);
+			const bool inRange = sq <= SQUARE(ArtyReachTo(circuit, cdef, pos, e->GetPos(), range));   // owner 2026-12-06: true reach
 			const bool clear = clearSpot(e);
 			int rank = std::numeric_limits<int>::max();
 			auto rit = info.threatRank.find(e->GetCircuitDef()->GetId());
@@ -2738,8 +2764,9 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 		for (float ring : {1.f, 0.85f}) {
 			for (int k = 0; k <= 12; ++k) {
 				const float off = ((k + 1) / 2) * (3.14159265f / 12.f) * ((k % 2 == 0) ? 1.f : -1.f);
-				AIFloat3 c(aim.x + std::cos(base + off) * radius * ring, 0.f, aim.z + std::sin(base + off) * radius * ring);
-				CTerrainManager::CorrectPosition(c);
+				// owner 2026-12-06: radius / range of the true reach from that spot (uphill shorter, downhill longer)
+				const AIFloat3 c = (range > 0.f) ? ArtyTrueStand(circuit, cdef, aim, base + off, radius / range, range, ring)
+					: AIFloat3(aim.x + std::cos(base + off) * radius * ring, 0.f, aim.z + std::sin(base + off) * radius * ring);
 				if (!terrain->CanMoveToPos(unit->GetArea(), c)) continue;
 				const float sq = pos.SqDistance2D(c);
 				if (sq > SQUARE(maxWalk)) continue;
@@ -2806,7 +2833,7 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 		// the prep spots below lead it back out first (test: 4 of 8 units that
 		// sniped alone from inside died).
 		if (!safeAt(pos, -1, true)
-			&& (pos.SqDistance2D(threat->GetPos()) <= SQUARE(range * info.snipeFraction + 16.f)))
+			&& (pos.SqDistance2D(threat->GetPos()) <= SQUARE(ArtyReachTo(circuit, cdef, pos, threat->GetPos(), range) * info.snipeFraction + 16.f)))
 		{
 			circuit->LOG("SNIPE: %s %i already within range of %s %i inside its reach, snipes now",
 					cdef->GetDef()->GetName(), unit->GetId(), SnipeName(threat), st.threat);
@@ -2909,7 +2936,8 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 					bestSpot.x, bestSpot.z, std::sqrt(bestSq));
 			target = best;
 		}
-		const bool inRange = pos.SqDistance2D(target->GetPos()) <= SQUARE(range * info.prepFraction + 16.f);
+		// owner 2026-12-06: prep_range_fraction of the true reach from here
+		const bool inRange = pos.SqDistance2D(target->GetPos()) <= SQUARE(ArtyReachTo(circuit, cdef, pos, target->GetPos(), range) * info.prepFraction + 16.f);
 		// Slid into a threat's reach (the engine walks a unit closer when 3D
 		// range falls short): back to the spot; the second time, give it up.
 		const bool drift = !safeAt(pos, -1, true) && safeAt(st.spot, target->GetId(), false);
@@ -3332,7 +3360,9 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 			return finish("confirm: no volley, gives up");
 		}
 		const float snipeRange = range * info.snipeFraction;
-		const bool move = pos.SqDistance2D(threat->GetPos()) > SQUARE(snipeRange + 16.f);
+		// owner 2026-12-06: in range = snipe_range_fraction of the true reach from here
+		const float trueSnipe = ArtyReachTo(circuit, cdef, pos, threat->GetPos(), range) * info.snipeFraction;
+		const bool move = pos.SqDistance2D(threat->GetPos()) > SQUARE(trueSnipe + 16.f);
 		const int key = -3 - st.threat * 2 - (threatSeen ? 0 : 1);  // re-aims at once on live <-> ghost
 		if (move && (st.orderKey != key)) {
 			if (st.hasSnipeSpot) st.spot = st.snipeSpot;
@@ -3358,7 +3388,13 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 	const int canTargetCat = cdef->GetTargetCategory();
 	const int noChaseCat = cdef->GetNoChaseCategory();
 	float range = cdef->GetMaxRange();
-	float minSqDist = SQUARE(range);
+	// Owner 2026-12-06 ("97-100% weapon range calculations in all ranged and artillery units use the true range"):
+	// an enemy is in range by the true (height-aware) reach from here to its ground (ArtyReachTo: uphill shorter,
+	// downhill longer), so the nearest-pick bounds open to 1.5 x the flat range and each pick asks inReach. O(1).
+	auto inReach = [&](const CEnemyInfo* e, float sq) {
+		return (sq <= SQUARE(range * 1.5f)) && (sq <= SQUARE(ArtyReachTo(circuit, cdef, pos, e->GetPos(), range)));
+	};
+	float minSqDist = SQUARE(range * 1.5f);
 
 	enemyPositions.clear();
 	threatMap->SetThreatType(unit);
@@ -3380,22 +3416,22 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 		const CMilitaryManager::SArtyCommInfo& artyComm = circuit->GetMilitaryManager()->GetArtyCommInfo();
 		const bool commTargets = artyComm.isEnabled && (artyComm.defs.count(cdef->GetId()) > 0);
 		CEnemyInfo* commTarget = nullptr;
-		float commSqDist = SQUARE(range);
+		float commSqDist = SQUARE(range * 1.5f);
 		// Then a heavy unit (Fatboy, Tzar, ...) moving at most a fraction of its
 		// own top speed, still ahead of every structure.
 		CEnemyInfo* heavyTarget = nullptr;
-		float heavySqDist = SQUARE(range);
+		float heavySqDist = SQUARE(range * 1.5f);
 		// Owner 2026-11-24: Pulsar, Bulwark, Bastion ("porc_first") in range come
 		// between the commanders and the heavy units, nearest first.
 		CEnemyInfo* porcTarget = nullptr;
-		float porcSqDist = SQUARE(range);
+		float porcSqDist = SQUARE(range * 1.5f);
 		// Owner 2026-11-24 23:38Z: "join me in attacking this target". A threat an
 		// Ambassador/Negotiator/Boreas of the ally team is sniping (stage 2+, within
 		// 10 s) from within call_radius of this unit, in range: after the commanders,
 		// before everything else, nearest first. O(registry) once, then a set lookup.
 		callPick = -1;
 		CEnemyInfo* callTarget = nullptr;
-		float callSqDist = SQUARE(range);
+		float callSqDist = SQUARE(range * 1.5f);
 		std::vector<int> called;
 		{
 			const int cframe = circuit->GetLastFrame();
@@ -3448,7 +3484,7 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 				&& (std::find(called.begin(), called.end(), enemy->GetId()) != called.end()))
 			{
 				const float sqDist = pos.SqDistance2D(enemy->GetPos());
-				if (sqDist < callSqDist) {
+				if ((sqDist < callSqDist) && inReach(enemy, sqDist)) {
 					callTarget = enemy;
 					callSqDist = sqDist;
 				}
@@ -3459,7 +3495,7 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 				&& (enemy->GetVel().SqLength2D() <= artyComm.maxSqSpeed))
 			{
 				const float sqDist = pos.SqDistance2D(enemy->GetPos());
-				if (sqDist < commSqDist) {
+				if ((sqDist < commSqDist) && inReach(enemy, sqDist)) {
 					commTarget = enemy;
 					commSqDist = sqDist;
 				}
@@ -3470,7 +3506,7 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 				&& !(ghost && GhostGone(circuit, enemy->GetId())))
 			{
 				const float sqDist = pos.SqDistance2D(enemy->GetPos());
-				if (sqDist < porcSqDist) {
+				if ((sqDist < porcSqDist) && inReach(enemy, sqDist)) {
 					porcTarget = enemy;
 					porcSqDist = sqDist;
 				}
@@ -3480,7 +3516,7 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 				auto it = artyComm.heavyMaxSqSpeed.find(edef->GetId());
 				if ((it != artyComm.heavyMaxSqSpeed.end()) && (enemy->GetVel().SqLength2D() <= it->second)) {
 					const float sqDist = pos.SqDistance2D(enemy->GetPos());
-					if (sqDist < heavySqDist) {
+					if ((sqDist < heavySqDist) && inReach(enemy, sqDist)) {
 						heavyTarget = enemy;
 						heavySqDist = sqDist;
 					}
@@ -3502,10 +3538,11 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 			}
 
 			const float sqDist = pos.SqDistance2D(enemy->GetPos());
-			if ((sqDist < minSqDist) && ghost && GhostGone(circuit, enemy->GetId())) {
+			const bool nearer = (sqDist < minSqDist) && inReach(enemy, sqDist);
+			if (nearer && ghost && GhostGone(circuit, enemy->GetId())) {
 				continue;  // owner 16:57Z: its wreck (or empty spot) is seen: no salvo
 			}
-			if (sqDist < minSqDist) {
+			if (nearer) {
 				if (edef->IsEnemyRoleAny(CCircuitDef::RoleMask::BUILDER)) {
 					bestTarget = enemy;
 					minSqDist = sqDist;
@@ -3583,7 +3620,7 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 			}
 
 			const float sqDist = pos.SqDistance2D(enemy->GetPos());
-			if (sqDist < minSqDist) {
+			if (inReach(enemy, sqDist)) {
 				continue;
 			}
 

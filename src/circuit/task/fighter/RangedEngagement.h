@@ -56,6 +56,10 @@ private:
     // the objective (or the nearest known enemy) and stop where the walk would
     // enter live or ghost static coverage: the front. False when nothing to do.
     bool March(CCircuitUnit* unit,const springai::AIFloat3& pos,const springai::AIFloat3* objective,float maxRange);
+    // Owner 2026-12-06 ("97-100% weapon range calculations in all ranged and artillery units use the true range"):
+    // the longest height-aware 2-D reach of our main weapons (range >= 0.9 x the longest) from `from` to the ground
+    // under `to` (util/WeaponReach.h: shorter uphill, longer downhill); the flat longest range if none. O(W).
+    float TrueReach(const springai::AIFloat3& from,const springai::AIFloat3& to) const;
     bool MarchGoal(const springai::AIFloat3& pos,springai::AIFloat3& goal);
     // Owner 2026-11-16: RANGEDTIME log lines, once per unit: born (first
     // assignment), front, engage (first shot or drone launch target).
