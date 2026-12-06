@@ -385,6 +385,13 @@ namespace Front {
             float RebuildMetalIncome = 10.0f;            // mexes keep coming until metal income reaches this
             float RebuildHomeThreat = 8.0f;              // the start counts as enemy-held above this surface threat
             int RebuildStaleSeconds = 30;                // a rebuild energy/factory order not started by then is aborted
+            // Owner 2026-12-06 (Forge team 11, Plains and Passes team 15): a FRONT whose lab stood and then died
+            // rebuilds it with every T1 constructor, recovering or not, before more mexes once the bank covers
+            // RebuildLabBankFraction of the lab, the start mexes stand or no mex was added for RebuildMexStallSeconds
+            bool RebuildLostLab = true;
+            int RebuildLostLabDelaySeconds = 5;          // no factory this long after one had stood
+            float RebuildLabBankFraction = 0.5f;         // of the cheapest T1 lab's metal cost
+            int RebuildMexStallSeconds = 60;             // no new mex of ours this long: the mex step yields
             bool EcoLadderLaterAdvFusionAtStart = false;  // second and later advanced fusions tried at the start before the eco anchor
             float EcoLadderGantryMetalIncome = 225.0f;    // the gantry waits for this metal income (owner, 2026-10-16; 225 since 2026-10-25)
             float EcoLadderFusionReclaimMargin = 1.0f;    // income without the fusion covers the pull (always once the second advanced fusion stands)

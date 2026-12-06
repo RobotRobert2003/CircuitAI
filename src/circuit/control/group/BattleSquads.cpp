@@ -104,7 +104,11 @@ const Lever LEVERS[] = {
     {"commander_priority", &BattleSquadTemplate::commanderPriority, .01f, 1.f},
     {"intercept_patrol_seconds", &BattleSquadTemplate::interceptPatrolSeconds, 1.f, 3600.f},
     {"intercept_patrol_radius", &BattleSquadTemplate::interceptPatrolRadius, 16.f, 500.f},
-    {"intercept_fan", &BattleSquadTemplate::interceptFan, .1f, 1.570796f},
+    {"intercept_fan", &BattleSquadTemplate::interceptFan, .1f, 2.6f},
+    {"intercept_dodge", &BattleSquadTemplate::interceptDodge, 0.f, 300.f},
+    {"intercept_dodge_seconds", &BattleSquadTemplate::interceptDodgeSeconds, .5f, 30.f},
+    {"intercept_attack_cycle", &BattleSquadTemplate::interceptAttackCycle, 0.f, 60.f},
+    {"intercept_attack_seconds", &BattleSquadTemplate::interceptAttackSeconds, .5f, 30.f},
     {"period", &BattleSquadTemplate::period, 0.5f, 30.f},
     {"log", &BattleSquadTemplate::log, 0.f, 1.f},
 };

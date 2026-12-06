@@ -540,15 +540,24 @@ namespace DefensiveGroups {
             AiSendMessage(MSG+"|ready|"+op.key+"|"+count+"|"+metal);
         }
         if (op.leader==ai.teamId && op.launchAt<0) {
-            bool enough=true; float total=0.0f;
+            bool enough=true; float total=0.0f; int units=0;
             for (uint i=0; i<op.fronts.length(); ++i) {
                 Ready@ ready=null;
-                if (!op.ready.get(""+op.fronts[i],@ready) || ready is null || ai.frame-ready.frame>10*SECOND
-                    || ready.count<Global::DefensiveGroups::MinGroup) enough=false;
+                const bool fresh=op.ready.get(""+op.fronts[i],@ready) && ready !is null && ai.frame-ready.frame<=10*SECOND;
+                if (!fresh || (op.kind==2 && ready.count<Global::DefensiveGroups::MinGroup)) enough=false;
                 if (ready !is null) total+=ready.metal;
+                if (fresh) units+=ready.count;
             }
-            enough=enough && total>=op.enemyMetal*(op.kind==2 ? Global::DefensiveGroups::BrushCostRatio : Global::DefensiveGroups::GroupCostRatio);
-            if (enough || op.kind==1 && ai.frame-op.started>=Global::DefensiveGroups::GatherSeconds*SECOND) {
+            bool timeout=false;
+            if (op.kind==1) {
+                // owner 2026-12-06: bigger intercepts - the responders' combined muster, not 5 each
+                enough=units>=Global::DefensiveGroups::InterceptMinGroup
+                    && total>=op.enemyMetal*Global::DefensiveGroups::InterceptCostRatio;
+                timeout=ai.frame-op.started>=Global::DefensiveGroups::InterceptGatherSeconds*SECOND
+                    && units>=Global::DefensiveGroups::InterceptTimeoutMinGroup;
+            } else enough=enough && total>=op.enemyMetal*Global::DefensiveGroups::BrushCostRatio;
+            if (enough || timeout) {
+                Log(op.key+" musters "+units+" units, "+int(total)+" metal"+(timeout ? " (gather timeout)" : ""));
                 op.launchAt=((ai.frame+3*SECOND-1)/SECOND)*SECOND;
                 AiSendMessage(MSG+"|go|"+op.key+"|"+op.launchAt);
             }

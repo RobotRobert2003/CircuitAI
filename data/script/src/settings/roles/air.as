@@ -333,6 +333,15 @@ int FusionsBeforeAfus = 2;
             int T1SupportCap = 16;
             float TransitionMinEnergy = 1200.0f;
             int TransitionEarliestSeconds = 8 * 60;
+            // Owner 2026-12-06 (Forge: the first T2 air plant at 16:40 on +11 metal, the bank capped under the
+            // plant's cost): the first advanced plant is admitted once min(FirstLabBankFraction x its metal
+            // cost, FirstLabBankStorageFraction x metal storage) is banked, with these incomes, from this time
+            // (AirEconomy::FirstLabBanked). 0 fraction: off (the full-cost bank rule only).
+            float FirstLabBankFraction = 0.5f;
+            float FirstLabBankStorageFraction = 0.8f;
+            float FirstLabBankMinMetal = 8.0f;
+            float FirstLabBankMinEnergy = 200.0f;
+            int FirstLabBankEarliestSeconds = 5 * 60;
             // D-368: the first-lab saving hold (transition.save) ends while the metal bank
             // is floating and holds the funded lab's remaining cost plus this fraction of
             // storage besides: what the hold protects is banked and the rest overflows.
@@ -343,7 +352,12 @@ int FusionsBeforeAfus = 2;
             int TransitionOverflowSeconds = 120;
             int HomeFighterFloor = 6;
             int HomeFighterCeiling = 60;
-            int OpeningAirConstructors = 3;
+            int OpeningAirConstructors = 4;   // owner 2026-12-06: was 3 (more air constructors)
+            // Owner 2026-12-06 (Forge: no air constructor until 2:15, then 3 for four minutes): the first
+            // EarlyAirConstructors right after the opening scout, before the edge scouts; the first-lab crew
+            // (FirstLabMinT1Constructors) ahead of the rest of the opening screen once this many fighters are ordered
+            int EarlyAirConstructors = 2;
+            int FirstLabCrewAfterFighters = 3;
             // Owner 2026-10-27 (Moonshine Run: the first T2 air plant started with 4 T1 air constructors
             // and took 200 s): the first T2 air plant waits for this many completed T1 air constructors,
             // and the T1 air plant keeps building them up to this count until it stands (0 = off).

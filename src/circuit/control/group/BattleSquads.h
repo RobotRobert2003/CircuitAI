@@ -152,6 +152,13 @@ struct BattleSquadTemplate {
     float breakthroughRatio = 1.8f, commanderPriority = .25f;
     float interceptPatrolSeconds = 600.f, interceptPatrolRadius = 120.f;
     float interceptFan = 1.55f;
+    // Owner 2026-12-06 (Forge: intercept hulls stood still in the commander's D-gun line): in range of the
+    // commander each hull strafes sideways by intercept_dodge elmos, switching side every
+    // intercept_dodge_seconds (staggered per hull), keeping SET_TARGET on the commander; every
+    // intercept_attack_cycle seconds it also gets a real ATTACK on the commander for intercept_attack_seconds,
+    // then its MOVE slot is re-sent. 0: off.
+    float interceptDodge = 0.f, interceptDodgeSeconds = 3.f;
+    float interceptAttackCycle = 0.f, interceptAttackSeconds = 2.5f;
 };
 
 class CBattleSquads {
@@ -232,6 +239,7 @@ private:
         int enteredPass = -1; // starting cohort; reinforcements cannot dilute losses
         std::vector<std::pair<int,int>> reloads; // ground weapon index -> last own reload frame
         int passSlot = -1; // fixed while brushing; recruitment/deaths do not reflow survivors
+        int attackUntil = -1; // commander intercept: end frame of its current real ATTACK window
     };
     struct Squad {
         int id = -1, tmpl = -1;

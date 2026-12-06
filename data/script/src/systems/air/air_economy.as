@@ -441,12 +441,29 @@ namespace AirEconomy {
     }
     bool BankedLab(CCircuitDef@ plant)
     {
-        return plant !is null && plant.costM > 0.0f && aiEconomyMgr.metal.current >= plant.costM;
+        return plant !is null && plant.costM > 0.0f && (aiEconomyMgr.metal.current >= plant.costM || FirstLabBanked(plant));
+    }
+    // Owner 2026-12-06 (Forge AIR: +11 metal and a bank stuck at ~1,100 of storage for ten minutes; the
+    // full-cost bank rule could never pass under that storage and the plant came at 16:40): the first
+    // advanced plant is admitted on a partial bank, the rest paid from income while it is built:
+    // min(FirstLabBankFraction x cost, FirstLabBankStorageFraction x storage) banked, metal income at
+    // least FirstLabBankMinMetal and energy income FirstLabBankMinEnergy, from FirstLabBankEarliestSeconds.
+    bool FirstLabBanked(CCircuitDef@ plant)
+    {
+        if (plant is null || plant.costM <= 0.0f || t2 > 0 || MetalEconomy::Active() || recovery) return false;
+        if (Global::RoleSettings::Air::FirstLabBankFraction <= 0.0f
+            || ai.frame < Global::RoleSettings::Air::FirstLabBankEarliestSeconds * SECOND) return false;
+        const float need = AiMin(plant.costM * Global::RoleSettings::Air::FirstLabBankFraction,
+            aiEconomyMgr.metal.storage * Global::RoleSettings::Air::FirstLabBankStorageFraction);
+        return aiEconomyMgr.metal.current >= need
+            && Economy::GetMinMetalIncomeLast10s() >= Global::RoleSettings::Air::FirstLabBankMinMetal
+            && Economy::GetMinEnergyIncomeLast10s() >= Global::RoleSettings::Air::FirstLabBankMinEnergy;
     }
     bool Transition(CCircuitDef@ plant)
     {
         if (MetalEconomy::Active()) return t2 == 0 ? MetalEconomy::AirScreenReady()
             : MetalEconomy::Funded(plant) && MetalMath::Sustainable(metal, energy, 30, 40) >= 15;
+        if (FirstLabBanked(plant)) return true;
         return plant !is null && (BankedLab(plant) || Economy::GetMinEnergyIncomeLast10s() >= Global::RoleSettings::Air::TransitionMinEnergy)
             && ProductionMath::LabIncomeReady(Economy::GetMinMetalIncomeLast10s(),
             Economy::IncomeWindowReady(), Global::RoleSettings::Air::TransitionMinMetal, aiEconomyMgr.metal.current, plant.costM);

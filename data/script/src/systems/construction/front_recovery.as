@@ -25,6 +25,7 @@ namespace FrontRecovery {
 
     void Update(float mi) {
         if (!On()) return;
+        if (Global::RoleSettings::Front::RebuildLostLab) TrackFactory();
         if (!active) {
             if (mi > peak) peak = mi;
             if (peak >= Global::RoleSettings::Front::RecoveryMinPeakMetalIncome
@@ -104,11 +105,72 @@ namespace FrontRecovery {
         return UnitDefHelpers::SumUnitDefCounts(mexes);
     }
 
+    // ---- Lost lab (owner, 2026-12-06) ------------------------------------
+    // Forge 12-06 team 11 (Cortex vehicle FRONT): its only lab died at ~4:45; Rebuild looped on step 1 for
+    // 20 min (2 of RebuildMexes 3 mexes, the same spot re-queued every 10 s, ~950 metal banked) and never
+    // reached the factory step. Plains and Passes team 15: the lab died at 6:30 before Recovery's income
+    // peak, so Rebuilding() stayed false and native's Reset re-ask (every ~310 s) was never built.
+    // Owner: it applies only to a FRONT whose factory had stood and then died (never before the first lab).
+    bool hadFactory = false;
+    int factoryLostFrame = -1;
+    int lastMexCount = -1, mexGainFrame = -1, lastTrackFrame = -1;
+
+    // O(1) per call; once per frame at most (Rebuilding() runs on every builder ask).
+    void TrackFactory() {
+        if (lastTrackFrame == ai.frame) return;
+        lastTrackFrame = ai.frame;
+        const int n = aiFactoryMgr.GetFactoryCount();
+        if (n >= 1) {
+            hadFactory = true;
+            if (factoryLostFrame >= 0) {
+                GenericHelpers::LogUtil("[FRONT][Rebuild] lab back after " + ((ai.frame - factoryLostFrame) / SECOND) + " s", 1);
+                factoryLostFrame = -1;
+            }
+        } else if (hadFactory && factoryLostFrame < 0) {
+            factoryLostFrame = ai.frame;
+            GenericHelpers::LogUtil("[FRONT][Rebuild] lab lost: every T1 constructor restarts it | bank "
+                + int(aiEconomyMgr.metal.current) + " | T1 constructors " + T1Constructors(), 1);
+        }
+        const int mexes = OwnMexes();
+        if (mexes > lastMexCount) mexGainFrame = ai.frame;
+        lastMexCount = mexes;
+    }
+
+    // A factory had stood and none has for RebuildLostLabDelaySeconds.
+    bool LostLab() {
+        if (!Global::RoleSettings::Front::RebuildLostLab) return false;
+        TrackFactory();
+        return factoryLostFrame >= 0
+            && ai.frame - factoryLostFrame >= Global::RoleSettings::Front::RebuildLostLabDelaySeconds * SECOND;
+    }
+
+    // No new mex of ours for RebuildMexStallSeconds: the mex step stops blocking the factory step.
+    bool MexStalled() {
+        return mexGainFrame >= 0 && ai.frame - mexGainFrame >= Global::RoleSettings::Front::RebuildMexStallSeconds * SECOND;
+    }
+
+    // The bank already covers RebuildLabBankFraction of the cheapest T1 lab this constructor can build.
+    bool BankCoversLab(CCircuitUnit@ u) {
+        const string side = UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
+        array<string> names = {UnitHelpers::GetT1BotLabForSide(side)};
+        const array<string> vehs = UnitHelpers::GetAllT1VehicleLabs();
+        for (uint i = 0; i < vehs.length(); ++i) names.insertLast(vehs[i]);
+        float cheapest = 1e9f;
+        for (uint i = 0; i < names.length(); ++i) {
+            CCircuitDef@ d = ai.GetCircuitDef(names[i]);
+            if (d is null || !u.circuitDef.CanBuild(d)) continue;
+            if (d.costM < cheapest) cheapest = d.costM;
+        }
+        return cheapest < 1e8f && aiEconomyMgr.metal.current >= cheapest * Global::RoleSettings::Front::RebuildLabBankFraction;
+    }
+
     bool Rebuilding() {
         if (!On() || !Global::RoleSettings::Front::Rebuild) return false;
         const bool noFactory = aiFactoryMgr.GetFactoryCount() < 1;
+        const bool lostLab = LostLab();
         // An early wipe-out never reached the recovery peak: no factory and no commander is enough.
-        if (!active && !(noFactory && Builder::commander is null && ai.frame >= 120 * SECOND)) return false;
+        // A lab that stood and then died is enough too (owner, 2026-12-06).
+        if (!active && !lostLab && !(noFactory && Builder::commander is null && ai.frame >= 120 * SECOND)) return false;
         // Income below RebuildMetalIncome keeps the rebuild going only for a FRONT that lost its
         // factory (headless round 3: a struggling Legion FRONT with a lab and 3 cons switched on).
         if (noFactory) wiped = true;
@@ -214,8 +276,20 @@ namespace FrontRecovery {
             if (t !is null) return t;
         }
         walkMoveFrame.delete("" + u.id);
-        // 1. the start mexes, and more until metal income reaches RebuildMetalIncome (mexes before energy)
-        if (ShortOfMetal()) {
+        // 0b. a lab that stood and died comes back first once the bank covers most of it, the start mexes
+        //     stand, or the mex step has added nothing for RebuildMexStallSeconds (Forge 12-06 team 11)
+        const bool lostLab = LostLab();
+        if (lostLab && (BankCoversLab(u) || MexStalled() || OwnMexes() >= Global::RoleSettings::Front::RebuildMexes)) {
+            if (aiEconomyMgr.isEnergyStalling && aiEconomyMgr.energy.income < Global::RoleSettings::Front::RebuildEnergyIncome) {
+                @t = RebuildEnergyTask(u, anchor);
+                if (t !is null) return t;
+            }
+            @t = RebuildFactoryTask(u, anchor);
+            if (t !is null) return t;
+        }
+        // 1. the start mexes, and more until metal income reaches RebuildMetalIncome (mexes before energy);
+        //    after a lost lab, a mex step that added nothing for RebuildMexStallSeconds yields
+        if (ShortOfMetal() && !(lostLab && MexStalled())) {
             @t = aiEconomyMgr.EnqueueMexWithin(u, anchor, Global::RoleSettings::Front::RebuildHomeRadius, 0, true);
             if (t is null) @t = aiEconomyMgr.EnqueueMexWithin(u, anchor, Global::RoleSettings::Front::RecoveryMexRadius, 0, true);
             // near the constructor only when the start is held

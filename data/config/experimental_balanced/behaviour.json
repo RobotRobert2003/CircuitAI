@@ -56,7 +56,10 @@
     "commander_intercept": {
         "range_fraction": 0.98, "spacing": 64, "row_depth": 64,
         "pace_tolerance": 200, "repath": 24, "period": 0.5,
-        "intercept_patrol_seconds": 600, "intercept_patrol_radius": 120, "intercept_fan": 1.55,
+        "intercept_patrol_seconds": 600, "intercept_patrol_radius": 120,
+        // owner 2026-12-06 (Forge): a wider fan round the commander, sideways D-gun dodges and real ATTACK windows
+        "intercept_fan": 2.2, "intercept_dodge": 90, "intercept_dodge_seconds": 3,
+        "intercept_attack_cycle": 6, "intercept_attack_seconds": 2.5,
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "ignored_cover": ["armllt", "corllt", "leglht"]
     },

@@ -105,6 +105,12 @@ namespace AirProduction {
             if (aiTerrainMgr.GetLayoutInt("air.scout.finished", 0) == 0)
                 return aiFactoryMgr.Enqueue(TaskS::Wait(false, SECOND));
         }
+        // owner 2026-12-06 (Forge: no air constructor until 2:15, the plant made 7 scouts first): the first
+        // EarlyAirConstructors come right after the opening scout, ahead of the edge scouts
+        if (basic) {
+            @t = Recruit(u, cons, Global::RoleSettings::Air::EarlyAirConstructors, "constructor.early", Task::Priority::HIGH, true);
+            if (t !is null) return t;
+        }
         // owner 2026-12-04: two edge watch scouts right after the opening scout (well before 3:30)
         if (basic) {
             @t = AirEdgeWatch::Produce(u);
@@ -124,6 +130,15 @@ namespace AirProduction {
         // waiting for wind income while it could work on an interceptor.
         CCircuitUnit@ scoutUnit = ai.GetTeamUnit(aiTerrainMgr.GetLayoutInt("air.scout.id", -1));
         const int scoutAway = scoutUnit !is null && scoutUnit.circuitDef.GetName() == fighter ? 1 : 0;
+        // owner 2026-12-06 (Forge: 3 air constructors for four minutes while the 6-fighter opening screen was
+        // built): once FirstLabCrewAfterFighters fighters are ordered, the first-lab crew comes ahead of the
+        // rest of the screen while no enemy aircraft are over the base
+        if (basic && AirEconomy::t2 == 0 && aiTerrainMgr.GetLayoutInt("air.screen.established", 0) == 0
+            && Projected(ai.GetCircuitDef(fighter)) >= Global::RoleSettings::Air::FirstLabCrewAfterFighters
+            && AirScreen::IntrusionCost() <= 0.0f) {
+            @t = Recruit(u, cons, Global::RoleSettings::Air::FirstLabMinT1Constructors, "constructor.firstlab.early", Task::Priority::HIGH, true);
+            if (t !is null) return t;
+        }
         if (basic && aiTerrainMgr.GetLayoutInt("air.screen.established", 0) == 0) {
             const int initialTarget = ProductionMath::DefenceRecruitTarget(Global::RoleSettings::Air::HomeFighterFloor,
                 AirScreen::CountOther(fighter), scoutAway);

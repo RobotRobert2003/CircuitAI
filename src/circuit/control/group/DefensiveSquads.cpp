@@ -935,6 +935,13 @@ void CBattleSquads::PlaceDefense(Squad& s,const BattleSquadTemplate& t,int frame
             const auto back=defensive::Arc({0.f,0.f},{-s.forward.x,-s.forward.z},1.f,angle);
             const float range=StandoffFor(u,*target,back,t.rangeFraction);
             point=AIFloat3(target->x+back.x*range,0.f,target->z+back.z*range);
+            if(s.defense==1 && t.interceptDodge>0.f) {
+                // Sideways strafe across the commander's line of fire: the slot moves
+                // tangentially, the side flipping per hull on a staggered clock. O(1).
+                const int flip=std::max(1,int(t.interceptDodgeSeconds*FRAMES_PER_SEC));
+                const float side=(((frame+m.id*13)/flip)%2) ? 1.f : -1.f;
+                point.x-=back.z*t.interceptDodge*side; point.z+=back.x*t.interceptDodge*side;
+            }
         } else {
             const auto offset=defensive::BallOffset(layout,formation,s.forward,t.spacing,t.rowDepth,utility?t.repairBehind*.5f:0.f);
             point.x+=offset.x; point.z+=offset.z;
@@ -1001,15 +1008,18 @@ void CBattleSquads::PlaceDefense(Squad& s,const BattleSquadTemplate& t,int frame
         // asking HasCommands then suppresses MOVE recovery for five seconds.
         // One live own-unit command read per active member; no wrapper or scan.
         const bool lostMove=brushPass && ai->GetUnitAPI()->GetCMD(u->GetId())!=CMD_MOVE;
+        // A finished commander ATTACK window hands the hull back to its MOVE slot now.
+        if(m.attackUntil>=0 && frame>=m.attackUntil) { m.attackUntil=-1; m.sent.x=-1.f; }
+        const bool attacking=m.attackUntil>=0;
         static const bool traceMotion=std::getenv("CIRCUIT_TRACE_DEFENSE")!=nullptr;
         if(lostMove && traceMotion) {
             const auto here=u->GetPos(frame);
             ai->LOG("DEFENSE: move recovery squad=%i id=%i phase=%i pair=%i pos=%.0f,%.0f first=%.0f,%.0f next=%.0f,%.0f micro=%i frame=%i",
                 s.id,m.id,int(s.phase),int(sendPair),here.x,here.z,point.x,point.z,continuation.x,continuation.z,u->GetMicroUntil(),frame);
         }
-        if(lostMove || m.sent.x<0.f || sendPair!=(m.sentNext.x>=0.f) || frame==s.phaseFrame || m.sent.SqDistance2D(point)>t.repath*t.repath
+        if(!attacking && (lostMove || m.sent.x<0.f || sendPair!=(m.sentNext.x>=0.f) || frame==s.phaseFrame || m.sent.SqDistance2D(point)>t.repath*t.repath
             || (sendPair && m.sentNext.SqDistance2D(continuation)>t.repath*t.repath)
-            || (frame-m.sentFrame>5*FRAMES_PER_SEC && !ai->GetCallback()->Unit_HasCommands(u->GetId()))) {
+            || (frame-m.sentFrame>5*FRAMES_PER_SEC && !ai->GetCallback()->Unit_HasCommands(u->GetId())))) {
             auto points=sendPair ? std::vector<AIFloat3>{point,continuation} : std::vector<AIFloat3>{point};
             if(route->SetUnitRoute(u,std::move(points),24.f)) {
                 m.sent=point; m.sentNext=sendPair ? continuation : AIFloat3(-1.f,0.f,-1.f); m.sentFrame=frame;
@@ -1054,6 +1064,17 @@ void CBattleSquads::PlaceDefense(Squad& s,const BattleSquadTemplate& t,int frame
             if(u->GetPriorityTarget()!=s.target) {
                 if(commander && t.log>0.f) ai->LOG("DEFENSE: preferred squad=%i id=%i target=%i action=select frame=%i",s.id,u->GetId(),s.target,frame);
                 u->CmdPriorityTarget(s.target);
+            }
+            // Owner 2026-12-06: a real ATTACK on the commander for a staggered window of each
+            // cycle, between the dodging MOVE slots. One command per hull per cycle.
+            if(commander && s.defense==1 && t.interceptAttackCycle>0.f && !attacking && selected->IsInLOS() && selected->GetUnit()) {
+                const int cycle=std::max(1,int(t.interceptAttackCycle*FRAMES_PER_SEC));
+                const int window=std::max(1,std::min(cycle,int(t.interceptAttackSeconds*FRAMES_PER_SEC)));
+                if((frame+m.id*29)%cycle<window) {
+                    TRY_UNIT(ai,u,u->GetUnit()->Attack(selected->GetUnit(),UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,frame+window+FRAMES_PER_SEC);)
+                    m.attackUntil=frame+window;
+                    if(t.log>0.f) ai->LOG("DEFENSE: intercept attack squad=%i id=%i target=%i frame=%i",s.id,u->GetId(),s.target,frame);
+                }
             }
         } else if(u->GetPriorityTarget()>=0) {
             if(t.log>0.f) ai->LOG("DEFENSE: preferred squad=%i id=%i target=%i action=clear frame=%i",s.id,u->GetId(),u->GetPriorityTarget(),frame);
