@@ -57,15 +57,25 @@ namespace {
 ranged::Point RP(const AIFloat3& p) { return {p.x, p.z}; }
 bool RValid(const AIFloat3& p) { return p.x >= 0.f; }
 const AIFloat3 RNONE(-1.f, 0.f, -1.f);
-enum ReserveModeId { MODE_HOLD = 0, MODE_PUSH = 1, MODE_SNIPE = 2, MODE_OUTNUMBERED = 3 };
+enum ReserveModeId { MODE_HOLD = 0, MODE_PUSH = 1, MODE_SNIPE = 2, MODE_OUTNUMBERED = 3, MODE_ADVANCE = 4, MODE_WITHDRAW = 5 };
 const char* ModeName(int m)
 {
     switch (m) {
         case MODE_PUSH: return "push";
         case MODE_SNIPE: return "snipe";
         case MODE_OUTNUMBERED: return "outnumbered";
+        case MODE_ADVANCE: return "advance";
+        case MODE_WITHDRAW: return "withdraw";
         default: return "hold";
     }
+}
+// Squared 2D distance from p to the segment a-b.
+float SegmentSq(const AIFloat3& p, const AIFloat3& a, const AIFloat3& b)
+{
+    const float dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz;
+    const float u = len2 > 1.f ? std::clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / len2, 0.f, 1.f) : 0.f;
+    const float ex = a.x + dx * u - p.x, ez = a.z + dz * u - p.z;
+    return ex * ex + ez * ez;
 }
 float HealthShare(const CRangedWorld::Contact& c)
 {
@@ -90,13 +100,103 @@ bool CBattleSquads::Reserve(int squad, const AIFloat3& post, std::vector<AIFloat
     return true;
 }
 
+bool CBattleSquads::ReserveLane(int squad, std::vector<AIFloat3>&& lane)
+{
+    const auto it = squads.find(squad);
+    if (it == squads.end()) return false;
+    Squad& s = it->second;
+    s.lane = std::move(lane);
+    s.lane.erase(std::remove_if(s.lane.begin(), s.lane.end(),
+        [](const AIFloat3& q) { return !std::isfinite(q.x) || !std::isfinite(q.z) || q.x < 0.f; }), s.lane.end());
+    if (s.lane.size() > 32) s.lane.resize(32);
+    for (AIFloat3& q : s.lane) CTerrainManager::CorrectPosition(q);
+    if (s.lane.size() < 2) s.lane.clear();
+    return true;
+}
+
+float CBattleSquads::LaneAlong(const Squad& s, const AIFloat3& p) const
+{
+    // The distance along the lane of p's nearest lane point. O(L).
+    float best = -1.f, bestAlong = 0.f, along = 0.f;
+    for (size_t i = 1; i < s.lane.size(); ++i) {
+        const AIFloat3& a = s.lane[i - 1]; const AIFloat3& b = s.lane[i];
+        const float dx = b.x - a.x, dz = b.z - a.z, len = std::sqrt(dx * dx + dz * dz);
+        const float u = len > 1.f ? std::clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / (len * len), 0.f, 1.f) : 0.f;
+        const float d = SegmentSq(p, a, b);
+        if (best < 0.f || d < best) { best = d; bestAlong = along + u * len; }
+        along += len;
+    }
+    return bestAlong;
+}
+
+AIFloat3 CBattleSquads::LanePoint(const Squad& s, float along) const
+{
+    if (s.lane.empty()) return s.post;
+    for (size_t i = 1; i < s.lane.size(); ++i) {
+        const AIFloat3& a = s.lane[i - 1]; const AIFloat3& b = s.lane[i];
+        const float len = std::sqrt(a.SqDistance2D(b));
+        if (along <= len || i + 1 == s.lane.size()) {
+            const float u = len > 1.f ? std::clamp(along / len, 0.f, 1.f) : 1.f;
+            AIFloat3 p(a.x + (b.x - a.x) * u, 0.f, a.z + (b.z - a.z) * u);
+            CTerrainManager::CorrectPosition(p);
+            return p;
+        }
+        along -= len;
+    }
+    return s.lane.back();
+}
+
+// The lane is clear (collapse): no armed enemy static (seen or ghost porc) and no enemy ground mobile (seen or radar,
+// an unidentified blip counts) within collapse_band of the lane, its last collapse_base_skip elmos left out.
+// O((K + G) x L) over every contact and ghost, run once per collapse_check_seconds while the reserve holds.
+bool CBattleSquads::LaneClear(const Squad& s, const BattleSquadTemplate& t)
+{
+    if (s.lane.size() < 2) return false;
+    float total = 0.f;
+    for (size_t i = 1; i < s.lane.size(); ++i) total += std::sqrt(s.lane[i - 1].SqDistance2D(s.lane[i]));
+    const float checkLen = total - t.collapseBaseSkip;
+    if (checkLen <= 0.f) return false;
+    // The checked part of the lane as a polyline (shortened at its end).
+    std::vector<AIFloat3> line{s.lane.front()};
+    float left = checkLen;
+    for (size_t i = 1; i < s.lane.size() && left > 0.f; ++i) {
+        const AIFloat3& a = s.lane[i - 1]; const AIFloat3& b = s.lane[i];
+        const float len = std::sqrt(a.SqDistance2D(b));
+        if (len <= left) { line.push_back(b); left -= len; continue; }
+        const float u = len > 1.f ? left / len : 1.f;
+        line.push_back(AIFloat3(a.x + (b.x - a.x) * u, 0.f, a.z + (b.z - a.z) * u));
+        left = 0.f;
+    }
+    const float band2 = t.collapseBand * t.collapseBand;
+    auto inLane = [&](const AIFloat3& p) {
+        for (size_t i = 1; i < line.size(); ++i) if (SegmentSq(p, line[i - 1], line[i]) <= band2) return true;
+        return false;
+    };
+    auto world = military->GetRangedWorld();
+    world->Refresh();  // idempotent per frame
+    for (const auto& c : world->Contacts()) {
+        if (c.pos.y < -20.f) continue;   // under water: not this lane's fight
+        if (c.def != nullptr) {
+            if (c.def->IsAbleToFly()) continue;
+            if (!c.mobile && !c.armed) continue;          // eco and walls do not hold a lane
+            if (c.mobile && c.ghost) continue;            // a mobile's last sighting is not a unit there
+        } else if (c.ghost) continue;
+        if (inLane(c.pos)) return false;
+    }
+    for (const auto& g : world->Ghosts()) {
+        if (g.def == nullptr || g.mobile || !g.armed || g.def->IsAbleToFly()) continue;
+        if (inLane(g.pos)) return false;
+    }
+    return true;
+}
+
 int CBattleSquads::ReserveMode(int squad) const
 {
     const auto it = squads.find(squad);
     return it == squads.end() || !it->second.reserve ? -1 : it->second.reserveMode;
 }
 
-void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, float own, bool hasUtility, bool hasArtillery, int frame)
+void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const AIFloat3& centre, float own, bool hasUtility, bool hasArtillery, int frame)
 {
     s.own = own;
     const AIFloat3& base = ai->GetSetupManager()->GetBasePos();
@@ -145,6 +245,46 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, float 
 
     int mode = MODE_HOLD;
     AIFloat3 aim = RNONE; int aimId = -1; float aimReach = 0.f;
+    // Owner 2026-12-06 collapse advance. Our porc or post threatened: home first, the advance ends.
+    const int cooldown = int(t.collapseCooldownSeconds * FRAMES_PER_SEC);
+    if ((s.advancing || s.withdrawing) && (outnumbered || pushPick >= 0)) {
+        if (t.log > 0.f) ai->LOG("SQUAD: reserve squad=%i team=%i advance ended: called home hostile=%.0f frame=%i",
+            s.id, ai->GetTeamId(), hostile, frame);
+        s.advancing = s.withdrawing = false; s.advanceCooldown = frame + cooldown;
+    }
+    AIFloat3 advanceAt = RNONE; int advanceAim = -1;
+    if (s.advancing && s.lane.size() < 2) { s.advancing = false; s.withdrawing = true; s.advanceFrame = frame; }
+    if (s.advancing) {
+        // Resistance round the reserve's centre: armed enemy metal x health, statics (and ghost porc) x static_weight.
+        // O(K + G) for K contacts within collapse_scan and G ghosts.
+        world->Nearby(centre, t.collapseScan, nearby);
+        float resist = 0.f, nearD = 0.f;
+        for (int i : nearby) {
+            const auto& c = contacts[i];
+            if (c.def == nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f || (c.mobile && c.ghost)) continue;
+            resist += c.cost * HealthShare(c) * (c.mobile ? 1.f : t.staticWeight);
+            const float d = c.pos.SqDistance2D(centre);
+            if (c.mobile && (advanceAim < 0 || d < nearD)) { advanceAim = i; nearD = d; }
+        }
+        const float scan2 = t.collapseScan * t.collapseScan;
+        for (const auto& g : world->Ghosts()) {
+            if (g.def == nullptr || g.mobile || !g.armed || g.def->IsAbleToFly() || g.pos.SqDistance2D(centre) > scan2) continue;
+            resist += g.cost * t.staticWeight;
+        }
+        s.resistance = resist;
+        if (resist >= t.collapseResist * std::max(1.f, own)) {
+            if (t.log > 0.f) ai->LOG("SQUAD: reserve squad=%i team=%i advance met resistance %.0f >= %.0f%% of own=%.0f at %.0f/%.0f along, withdraw frame=%i",
+                s.id, ai->GetTeamId(), resist, t.collapseResist * 100.f, own, s.laneProgress, LaneAlong(s, s.lane.back()), frame);
+            s.advancing = false; s.withdrawing = true; s.advanceFrame = frame; s.advanceCooldown = frame + cooldown;
+        } else {
+            s.laneProgress = std::max(s.laneProgress, LaneAlong(s, centre));
+            advanceAt = LanePoint(s, s.laneProgress + t.collapseStep);
+        }
+    }
+    if (s.withdrawing && (centre.SqDistance2D(s.post) <= 600.f * 600.f || frame - s.advanceFrame > 150 * FRAMES_PER_SEC)) {
+        if (t.log > 0.f) ai->LOG("SQUAD: reserve squad=%i team=%i back at the post frame=%i", s.id, ai->GetTeamId(), frame);
+        s.withdrawing = false;
+    }
     if (outnumbered) {
         mode = MODE_OUTNUMBERED;
     } else if (pushPick >= 0) {
@@ -155,6 +295,13 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, float 
         mode = MODE_PUSH; aim = s.memPos; aimId = s.memId;   // a threat that just left radar and LOS
     }
     if (mode != MODE_PUSH) { s.memPos = RNONE; s.memId = -1; }
+    if (mode == MODE_HOLD && s.advancing) {
+        // Down the lane; an armed mobile met on the way is pushed at 98% true reach (still advancing).
+        if (advanceAim >= 0) { aim = contacts[advanceAim].pos; aimId = contacts[advanceAim].id; }
+        mode = MODE_ADVANCE;
+    } else if (mode == MODE_HOLD && s.withdrawing) {
+        mode = MODE_WITHDRAW;
+    }
 
     // The snipe: enemy static artillery that reaches a front porc, for a listed gun standing near the post.
     if (mode == MODE_HOLD && hasArtillery && !s.porc.empty() && t.snipeRadius > 0.f) {
@@ -195,7 +342,22 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, float 
         }
     }
 
-    const Order wanted = (mode == MODE_PUSH || mode == MODE_SNIPE) ? Order::ATTACK : Order::HOLD;
+    // A clear lane and at least collapse_size members: advance down it. The scan every collapse_check_seconds.
+    if (mode == MODE_HOLD && t.collapseSize > 0.f && float(s.members.size()) >= t.collapseSize && s.lane.size() >= 2
+            && frame >= s.advanceCooldown && frame >= s.collapseCheck) {
+        s.collapseCheck = frame + int(t.collapseCheckSeconds * FRAMES_PER_SEC);
+        if (LaneClear(s, t)) {
+            s.advancing = true; s.withdrawing = false; s.advanceFrame = frame;
+            s.laneProgress = LaneAlong(s, centre); s.resistance = 0.f;
+            advanceAt = LanePoint(s, s.laneProgress + t.collapseStep);
+            mode = MODE_ADVANCE;
+            if (t.log > 0.f) ai->LOG("SQUAD: reserve squad=%i team=%i lane clear, advance members=%u own=%.0f lane=%.0f frame=%i",
+                s.id, ai->GetTeamId(), unsigned(s.members.size()), own, LaneAlong(s, s.lane.back()), frame);
+        }
+    }
+
+    const Order wanted = (mode == MODE_PUSH || mode == MODE_SNIPE) ? Order::ATTACK
+        : mode == MODE_ADVANCE ? Order::ADVANCE : mode == MODE_WITHDRAW ? Order::WITHDRAW : Order::HOLD;
     if (mode != s.reserveMode || wanted != s.order) {
         if (t.log > 0.f) ai->LOG("SQUAD: reserve squad=%i team=%i %s->%s own=%.0f porc=%.0f hostile=%.0f target=%i (%s) members=%u frame=%i",
             s.id, ai->GetTeamId(), ModeName(s.reserveMode), ModeName(mode), own, s.porcValue, hostile, aimId,
@@ -207,8 +369,15 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, float 
     }
     s.target = aimId; s.hostile = hostile;
 
-    if (mode == MODE_PUSH) {
+    if (mode == MODE_PUSH || (mode == MODE_ADVANCE && aimId >= 0)) {
         PlaceReservePush(s, t, aim, frame);
+    } else if (mode == MODE_ADVANCE) {
+        // The ordinary formation marching down the lane: its anchor collapse_step ahead of the reserve's progress.
+        const AIFloat3 ahead = LanePoint(s, s.laneProgress + t.collapseStep + 200.f);
+        s.forward = squad_formation::Toward(RP(advanceAt), RP(ahead), s.forward);
+        s.anchor = advanceAt;
+        s.rows = squad_formation::Stack(hasUtility, hasArtillery, t.utilityAhead, t.screenAhead);
+        Place(s, t, nullptr, 0.f, frame);
     } else if (mode == MODE_SNIPE) {
         // The ordinary formation against the target: the guns at their own standoff, the screen and utility in
         // front of them toward it.
@@ -217,6 +386,7 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, float 
         Place(s, t, &aim, aimReach, frame);
     } else {
         // At the post: the screen on it facing the front porc, utility and guns one and two rows behind.
+        // (withdrawing: the same rows at the post, routed with the withdrawal's delays)
         s.forward = facing;
         s.anchor = s.post;
         s.rows.screen = 0.f;
@@ -229,10 +399,10 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, float 
         s.nextLog = frame + 20 * FRAMES_PER_SEC;
         int ranks[3] = {};
         for (const Member& m : s.members) ++ranks[int(m.rank)];
-        ai->LOG("SQUAD: reserve status squad=%i team=%i mode=%s screen=%i utility=%i artillery=%i own=%.0f porc=%u/%.0f hostile=%.0f post=%.0f,%.0f front=%.0f,%.0f target=%i killed=%.0f lost=%.0f frame=%i",
+        ai->LOG("SQUAD: reserve status squad=%i team=%i mode=%s screen=%i utility=%i artillery=%i own=%.0f porc=%u/%.0f hostile=%.0f post=%.0f,%.0f front=%.0f,%.0f target=%i lane=%u along=%.0f resist=%.0f killed=%.0f lost=%.0f frame=%i",
             s.id, ai->GetTeamId(), ModeName(mode), ranks[0], ranks[1], ranks[2], own, unsigned(s.porc.size()), s.porcValue, hostile,
             s.post.x, s.post.z, s.porc.empty() ? -1.f : s.porc.front().x, s.porc.empty() ? -1.f : s.porc.front().z, aimId,
-            s.trades.killed, s.trades.lost, frame);
+            unsigned(s.lane.size()), s.laneProgress, s.resistance, s.trades.killed, s.trades.lost, frame);
     }
 }
 

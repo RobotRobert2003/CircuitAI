@@ -188,6 +188,23 @@ struct BattleSquadTemplate {
     float listedArtilleryOnly = 0.f;
     float reserveAlert = 1000.f, reserveLeash = 1800.f, reserveCalmSeconds = 4.f;
     float snipeRadius = 2600.f, snipeLeash = 1200.f, snipeMinRange = 700.f;
+    // Owner 2026-12-06 lane reserve advance: "If the opposing enemies in the lane are in a state of full collapse (all
+    // porc destroyed, enemy units destroyed) and the lane reserve has grown to at least 20 units, then the lane reserve
+    // can push down the lane until it meets resistance of 80% of its metal value, then withdraw."
+    //   collapse_size      at least this many members (0: no advance).
+    //   collapse_band      the lane is clear when no armed enemy static (seen or ghost) and no armed mobile ground enemy
+    //                      (seen or radar) lies within this of the lane line (script's BattleSquadReserveLane).
+    //   collapse_check_seconds the clear-lane scan runs this often while the reserve holds.
+    //   collapse_resist    advancing, it withdraws once armed enemy metal x health within collapse_scan of its centre
+    //                      (statics x static_weight) reaches this share of its own metal.
+    //   collapse_scan      that resistance radius around the reserve's centre.
+    //   collapse_step      the advance anchor runs this far ahead of the reserve's progress along the lane.
+    //   collapse_cooldown_seconds after a withdrawal (or a call home) it does not advance again for this long.
+    float collapseSize = 20.f, collapseBand = 1500.f, collapseCheckSeconds = 5.f;
+    //   collapse_base_skip the clear-lane scan leaves out the last this-many elmos of the lane (the enemy's base core):
+    //                      its defences are the resistance the advance stops at, not a reason never to start.
+    float collapseResist = .8f, collapseScan = 1800.f, collapseStep = 700.f, collapseCooldownSeconds = 90.f;
+    float collapseBaseSkip = 1500.f;
 };
 
 class CBattleSquads {
@@ -257,7 +274,11 @@ public:
     // listed guns snipe enemy static artillery that reaches a front porc, the rest screening in front of them.
     // porcValue: the metal of the guarded porc (it fights beside the reserve). O(P) for P porc (at most 32).
     bool Reserve(int squad, const springai::AIFloat3& post, std::vector<springai::AIFloat3>&& porc, float porcValue);
-    // 0 hold at the post, 1 push, 2 snipe, 3 outnumbered (holds at the post and fires), -1 gone or not a reserve.
+    // The lane the reserve may advance down once it is clear (collapse_*): from the front porc toward the enemy, at
+    // most 32 points. Empty: no advance. O(L).
+    bool ReserveLane(int squad, std::vector<springai::AIFloat3>&& lane);
+    // 0 hold at the post, 1 push, 2 snipe, 3 outnumbered (holds at the post and fires), 4 advance down a clear lane,
+    // 5 withdraw to the post, -1 gone or not a reserve.
     int ReserveMode(int squad) const;
 
     static constexpr int UPDATE_FRAMES = 15;
@@ -343,6 +364,11 @@ private:
         std::vector<springai::AIFloat3> porc;
         float porcValue = 0.f;
         int reserveMode = 0, reserveFrame = -1;
+        // Advance down a collapsed lane (collapse_*): lane line, progress along it, cooldown, next clear-lane scan.
+        std::vector<springai::AIFloat3> lane;
+        bool advancing = false, withdrawing = false;
+        float laneProgress = 0.f, resistance = 0.f;
+        int advanceFrame = -1, advanceCooldown = -1, collapseCheck = -1;
     };
 
     int TemplateIndex(const std::string& name) const;
@@ -352,8 +378,13 @@ private:
     void DecideEscort(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
     // Owner 2026-12-06 lane reserve (ReserveSquads.cpp). O(M log M + K x P + K_s x G) per decision for M members,
     // K contacts near the post and porc, P porc, K_s static contacts and G guns (a handful each).
-    void DecideReserve(Squad& s, const BattleSquadTemplate& t, float own, bool hasUtility, bool hasArtillery, int frame);
+    void DecideReserve(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, float own, bool hasUtility, bool hasArtillery, int frame);
     void PlaceReservePush(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& target, int frame);
+    // Collapse advance helpers: the lane is clear of armed enemies (O(K x L) over every contact and ghost, every
+    // collapse_check_seconds), a lane point at a distance along it, a position's distance along it (O(L)).
+    bool LaneClear(const Squad& s, const BattleSquadTemplate& t);
+    springai::AIFloat3 LanePoint(const Squad& s, float along) const;
+    float LaneAlong(const Squad& s, const springai::AIFloat3& p) const;
     void Place(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3* target, float targetReach, int frame);
     // owner 2026-12-06 fire_first: true while the member is held to fire (or walked in by ATTACK); O(K) for the
     // K contacts within its reach + fire_approach. FireRelease hands a held member back to its slot.

@@ -38,6 +38,13 @@ FRONT only, one reserve per AI. This file:
           start. The nearest of our static jammers within JammerSearch keeps it
           inside JammerShare of its jam radius. Sent with the front porc and
           their metal to BattleSquadReserve every census.
+  lane    the furthest front porc -> the nearest enemy start, sent with
+          BattleSquadReserveLane. Owner 12-06: "If the opposing enemies in the
+          lane are in a state of full collapse (all porc destroyed, enemy units
+          destroyed) and the lane reserve has grown to at least 20 units, then
+          the lane reserve can push down the lane until it meets resistance of
+          80% of its metal value, then withdraw." The advance is native
+          (collapse_* levers in the template).
   recruit each unit added to the military manager is judged
           RecruitDelaySeconds later, so production owners that take a unit as
           it comes out (battle squads, waves, intercepts) have it first. It is
@@ -64,6 +71,7 @@ namespace LaneReserve {
     int eligible = 0, taken = 0, capped = 0, noPorc = 0;
     AIFloat3 post(-1.0f, 0.0f, -1.0f);
     array<AIFloat3> front;                  // front porc, furthest first
+    array<AIFloat3> lane;                   // advance lane: furthest front porc -> nearest enemy start
     float porcValue = 0.0f, army = 0.0f, reserveValue = 0.0f;
     bool frontBuilding = false;
     int jammerId = -1;
@@ -80,10 +88,10 @@ namespace LaneReserve {
     bool Alive() { return squad >= 0 && aiMilitaryMgr.BattleSquadSize(squad) >= 0; }
 
     // ---------------- census ----------------
-    void Axis(AIFloat3 &out home, AIFloat3 &out axis)
+    void Axis(AIFloat3 &out home, AIFloat3 &out axis, AIFloat3 &out enemy)
     {
         home = Global::Map::StartPos;
-        AIFloat3 enemy = home;
+        enemy = home;
         const array<AIFloat3> starts = Lanes::EnemyStarts();
         float best = 1.0e30f;
         for (uint i = 0; i < starts.length(); ++i) {
@@ -105,8 +113,8 @@ namespace LaneReserve {
 
     void Scan()
     {
-        AIFloat3 home, axis;
-        Axis(home, axis);
+        AIFloat3 home, axis, enemy;
+        Axis(home, axis, enemy);
         array<AIFloat3> pPos; array<float> pFwd, pCost; array<bool> pDone;
         array<AIFloat3> jPos; array<float> jRad; array<int> jId;
         army = 0.0f;
@@ -143,7 +151,7 @@ namespace LaneReserve {
         }
         if (best < 0) best = bestAny;
         front.resize(0); porcValue = 0.0f; frontBuilding = false;
-        if (best < 0) { post = AIFloat3(-1.0f, 0.0f, -1.0f); return; }
+        if (best < 0) { post = AIFloat3(-1.0f, 0.0f, -1.0f); lane.resize(0); return; }
         frontBuilding = !pDone[best];
         // Front porc, furthest first: insertion by Forward (P is small).
         array<int> picked;
@@ -158,6 +166,9 @@ namespace LaneReserve {
         for (uint k = 0; k < picked.length(); ++k) { front.insertLast(pPos[picked[k]]); porcValue += pCost[picked[k]]; }
         // The post: BehindPorc behind the furthest front porc, toward our start.
         const AIFloat3 lead = pPos[best];
+        // The lane it may advance down once the enemy there collapses: the furthest front porc -> the enemy start.
+        lane.resize(0);
+        if (enemy.SqDistance2D(lead) > 1000.0f * 1000.0f) { lane.insertLast(lead); lane.insertLast(enemy); }
         AIFloat3 p(lead.x - axis.x * Global::LaneReserve::BehindPorc, 0.0f, lead.z - axis.z * Global::LaneReserve::BehindPorc);
         // ... inside JammerShare of the nearest static jammer's radius.
         jammerId = -1; jammerRadius = 0.0f;
@@ -200,6 +211,7 @@ namespace LaneReserve {
     {
         if (!Alive() || post.x < 0.0f) return;
         aiMilitaryMgr.BattleSquadReserve(squad, post, front, porcValue);
+        aiMilitaryMgr.BattleSquadReserveLane(squad, lane);
     }
 
     // ---------------- recruits ----------------

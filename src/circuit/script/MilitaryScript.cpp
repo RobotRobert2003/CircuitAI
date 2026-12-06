@@ -242,6 +242,12 @@ static bool CMilitaryManager_BattleSquadReserve(CMilitaryManager* mgr, int squad
 	CBattleSquads* squads = mgr->GetBattleSquads();
 	return squads != nullptr && squads->Reserve(squad, post, BattleSquadPath(porc), porcValue);
 }
+// Owner 2026-12-06: the lane the reserve may advance down once it collapses (collapse_* levers).
+static bool CMilitaryManager_BattleSquadReserveLane(CMilitaryManager* mgr, int squad, const CScriptArray* lane)
+{
+	CBattleSquads* squads = mgr->GetBattleSquads();
+	return squads != nullptr && squads->ReserveLane(squad, BattleSquadPath(lane));
+}
 static int CMilitaryManager_BattleSquadReserveMode(CMilitaryManager* mgr, int squad)
 {
 	CBattleSquads* squads = mgr->GetBattleSquads();
@@ -320,6 +326,7 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "float BattleSquadPathFriends(const array<AIFloat3>& in, float, int)", asFUNCTION(CMilitaryManager_BattleSquadPathFriends), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadOrder(int)", asFUNCTION(CMilitaryManager_BattleSquadOrder), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadReserve(int, const AIFloat3& in, const array<AIFloat3>& in, float)", asFUNCTION(CMilitaryManager_BattleSquadReserve), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadReserveLane(int, const array<AIFloat3>& in)", asFUNCTION(CMilitaryManager_BattleSquadReserveLane), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadReserveMode(int)", asFUNCTION(CMilitaryManager_BattleSquadReserveMode), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "float JammerRadius(CCircuitDef@)", asFUNCTION(CMilitaryManager_JammerRadius), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "void DefaultMakeDefence(int, const AIFloat3& in)", asMETHOD(CMilitaryManager, DefaultMakeDefence), asCALL_THISCALL); ASSERT(r >= 0);

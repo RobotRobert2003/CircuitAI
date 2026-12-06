@@ -121,6 +121,14 @@ const Lever LEVERS[] = {
     {"snipe_radius", &BattleSquadTemplate::snipeRadius, 0.f, 5000.f},
     {"snipe_leash", &BattleSquadTemplate::snipeLeash, 0.f, 4000.f},
     {"snipe_min_range", &BattleSquadTemplate::snipeMinRange, 0.f, 3000.f},
+    {"collapse_size", &BattleSquadTemplate::collapseSize, 0.f, 200.f},
+    {"collapse_band", &BattleSquadTemplate::collapseBand, 100.f, 5000.f},
+    {"collapse_check_seconds", &BattleSquadTemplate::collapseCheckSeconds, 1.f, 60.f},
+    {"collapse_resist", &BattleSquadTemplate::collapseResist, .05f, 10.f},
+    {"collapse_scan", &BattleSquadTemplate::collapseScan, 200.f, 5000.f},
+    {"collapse_step", &BattleSquadTemplate::collapseStep, 100.f, 3000.f},
+    {"collapse_cooldown_seconds", &BattleSquadTemplate::collapseCooldownSeconds, 0.f, 900.f},
+    {"collapse_base_skip", &BattleSquadTemplate::collapseBaseSkip, 0.f, 6000.f},
     {"period", &BattleSquadTemplate::period, 0.5f, 30.f},
     {"log", &BattleSquadTemplate::log, 0.f, 1.f},
 };
@@ -667,7 +675,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
     gunCentre = guns > 0 ? gunCentre * (1.f / float(guns)) : centre;
     if (s.defense != 0) { DecideDefense(s, t, centre, frame); return; }
     // Owner 2026-12-06: a lane reserve holds behind the front porc (ReserveSquads.cpp), never merges or walks home.
-    if (s.reserve) { DecideReserve(s, t, own, hasUtility, hasArtillery, frame); return; }
+    if (s.reserve) { DecideReserve(s, t, centre, own, hasUtility, hasArtillery, frame); return; }
     s.rows = squad_formation::Stack(hasUtility, hasArtillery, t.utilityAhead, t.screenAhead);
     // Owner 2026-12-03: heavy attack on the front -> it collapses onto the guns (Place). O(1).
     if (s.frontFrame >= 0 && frame > s.frontFrame && frontMax > 0.f) {

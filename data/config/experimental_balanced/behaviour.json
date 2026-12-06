@@ -152,6 +152,10 @@
 		"static_weight": 1.5, "overwhelm_ratio": 1.6,
 		"reserve_alert": 1000, "reserve_leash": 1800, "reserve_calm_seconds": 4,
 		"snipe_radius": 2600, "snipe_leash": 1200, "snipe_min_range": 700,
+		// owner 2026-12-06: lane collapsed (no armed enemy porc or units within 1500 of the lane short of their base)
+		// and 20+ members -> advance down it until armed resistance reaches 80% of its metal, then withdraw
+		"collapse_size": 20, "collapse_band": 1500, "collapse_check_seconds": 5, "collapse_resist": 0.8,
+		"collapse_scan": 1800, "collapse_step": 700, "collapse_cooldown_seconds": 90, "collapse_base_skip": 1500,
 		"true_reach": 1, "fire_first": 1, "fire_approach": 200, "fire_hold_seconds": 12,
 		"repath": 48, "pace_tolerance": 200, "order_min_seconds": 2,
 		"break_size": 0, "size_max": 64, "merge_radius": 0, "home_radius": 1200, "period": 1, "log": 1
