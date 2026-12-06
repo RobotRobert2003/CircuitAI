@@ -11,6 +11,8 @@
 #include "control/group/BattleSquads.h"
 #include "CircuitAI.h"
 #include "unit/CircuitUnit.h"
+#include "task/fighter/FighterTask.h"
+#include "util/Utils.h"
 #include "util/ExtAS.h"
 #include "angelscript/include/angelscript.h"
 #include "angelscript/add_on/scriptarray/scriptarray.h"
@@ -104,6 +106,36 @@ static AIFloat3 CMilitaryManager_BattleSquadPosition(CMilitaryManager* mgr,int i
 }
 static bool CMilitaryManager_BattleSquadHeavyPorc(CMilitaryManager* mgr,const AIFloat3& site,float margin) {
     auto s=mgr->GetBattleSquads(); return s && s->HeavyPorc(site,margin);
+}
+// Owner 2026-12-06 (Entrenched Plains: 25 Brutes sat with no order at AI 10's plant exit for 8-12 minutes):
+// own land fighters with a fighter task of the base kinds (rally/guard/defend/raid/attack), no battle squad,
+// no engine command and within radius of centre. Ids joined with ",". O(team units), one queue read each.
+static std::string CMilitaryManager_IdleArmy(CMilitaryManager* mgr,const AIFloat3& centre,float radius)
+{
+	CCircuitAI* circuit=mgr->GetCircuit();
+	CBattleSquads* squads=mgr->GetBattleSquads();
+	const int frame=circuit->GetLastFrame();
+	std::string out;
+	for(const auto& kv:circuit->GetTeamUnits()) {
+		CCircuitUnit* u=kv.second;
+		if(u==nullptr || u->GetCircuitDef()==nullptr) continue;
+		const CCircuitDef* d=u->GetCircuitDef();
+		if(!d->IsMobile() || d->IsAbleToFly() || d->IsBuilder() || !d->IsAttacker() || d->IsRoleComm() || d->IsRoleScout()) continue;
+		IUnitTask* task=u->GetTask();
+		if(task==nullptr || task->GetType()!=IUnitTask::Type::FIGHTER) continue;
+		const auto ft=static_cast<IFighterTask*>(task)->GetFightType();
+		using FT=IFighterTask::FightType;
+		if(ft!=FT::RALLY && ft!=FT::GUARD && ft!=FT::DEFEND && ft!=FT::RAID && ft!=FT::ATTACK) continue;
+		if(squads!=nullptr && squads->SquadOf(u->GetId())>=0) continue;
+		if(u->GetPos(frame).SqDistance2D(centre)>radius*radius) continue;
+		auto commands=u->GetUnit()->GetCurrentCommands();
+		const bool idle=commands.empty();
+		utils::free_clear(commands);
+		if(!idle) continue;
+		if(!out.empty()) out+=",";
+		out+=std::to_string(u->GetId());
+	}
+	return out;
 }
 static int CMilitaryManager_BattleSquadCreate(CMilitaryManager* mgr, const std::string& tmpl, const std::string& label, const AIFloat3& rally)
 {
@@ -250,6 +282,7 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
     r = engine->RegisterObjectMethod("CMilitaryManager", "AIFloat3 BattleSquadPosition(int)", asFUNCTION(CMilitaryManager_BattleSquadPosition), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadHeavyPorc(const AIFloat3& in, float)", asFUNCTION(CMilitaryManager_BattleSquadHeavyPorc), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadTemplate(const string& in)", asFUNCTION(CMilitaryManager_BattleSquadTemplate), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "string IdleArmy(const AIFloat3& in, float)", asFUNCTION(CMilitaryManager_IdleArmy), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadCreate(const string& in, const string& in, const AIFloat3& in)", asFUNCTION(CMilitaryManager_BattleSquadCreate), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadAdd(int, CCircuitUnit@)", asFUNCTION(CMilitaryManager_BattleSquadAdd), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadLaunch(int)", asFUNCTION(CMilitaryManager_BattleSquadLaunch), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

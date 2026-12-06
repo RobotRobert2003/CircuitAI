@@ -23,6 +23,15 @@ namespace Global { namespace DefensiveGroups {
     int InterceptMinGroup = 5;
     int InterceptGatherSeconds = 0;
     int InterceptTimeoutMinGroup = 8;
+    // Owner 2026-12-06: a launched intercept whose commander has been out of sight this long becomes a lane
+    // battlegroup (Frontline Assault down its lane) instead of waiting at the last sighting. 0 = off.
+    int InterceptLostSeconds = 45;
+    // Owner 2026-12-06: FRONT land fighters idle (no order) within IdleSweepRadius of our start for IdleSweepSeconds,
+    // at least IdleSweepMin of them, become a lane battlegroup (DefensiveGroups::IdleSweep). Needs the 12-06 DLL (IdleArmy).
+    bool IdleSweep = true;
+    int IdleSweepSeconds = 90;
+    float IdleSweepRadius = 2500.0f;
+    int IdleSweepMin = 4;
     // Owner 2026-12-06: T1 vehicle plants answering an intercept keep these pairs level: Blitz = Stout,
     // Incisor = Brute, Helios + Alaris (combined) = Decurion. "|" joins units that count together on the
     // fast side; the plant builds the side with fewer units (fast side first on a tie). Same faction order.
