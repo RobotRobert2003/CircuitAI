@@ -92,6 +92,9 @@ const Lever LEVERS[] = {
     {"ghost_fire", &BattleSquadTemplate::ghostFire, 0.f, 1.f},
     {"mobile_reach_margin", &BattleSquadTemplate::mobileReachMargin, -1.f, 2000.f},
     {"stall_seconds", &BattleSquadTemplate::stallSeconds, 0.f, 600.f},
+    {"fire_first", &BattleSquadTemplate::fireFirst, 0.f, 1.f},
+    {"fire_approach", &BattleSquadTemplate::fireApproach, 0.f, 1000.f},
+    {"fire_hold_seconds", &BattleSquadTemplate::fireHoldSeconds, 2.f, 120.f},
     {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
     {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
     {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
@@ -969,7 +972,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
             float worst = 0.f; int lagging = 0;
             for (const Member& m : s.members) {
                 CCircuitUnit* unit = ai->GetTeamUnit(m.id);
-                if (unit == nullptr || !Valid(m.sent)) continue;
+                if (unit == nullptr || !Valid(m.sent) || m.fireHeld) continue;  // a held gun is firing, not stalled
                 const float d = std::sqrt(unit->GetPos(frame).SqDistance2D(m.sent));
                 worst = std::max(worst, d);
                 if (d > t.paceTolerance) ++lagging;
@@ -1097,6 +1100,12 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
 
     const int perRow = squad_formation::PerRow(t.rowWidth, t.spacing);
     const auto* area = ai->GetTerrainManager()->GetAreaData();
+    // Owner 2026-12-06 (fire_first): firing beats spacing, except while withdrawing or walking home,
+    // when every held member is handed back to its slot. O(M) per decision for the release pass.
+    const bool fireMode = t.fireFirst > 0.f && s.launched && !s.homeward && s.order != Order::WITHDRAW;
+    if (t.fireFirst > 0.f && !fireMode) {
+        for (Member& m : s.members) if (m.fireHeld) FireRelease(s, m, ai->GetTeamUnit(m.id));
+    }
     // Owner 2026-11-29: where the screen actually stands along the axis (its members' mean, O(M)),
     // so the utility and artillery rows trail it (squad_formation::Trail). Every live screen
     // member counts, on the squad route or not (headless 11-29, isolated Glitters: with the
@@ -1162,6 +1171,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         const ranged::Point rowCentre{s.anchor.x + fwd.x * ahead, s.anchor.z + fwd.z * ahead};
         for (int i = 0; i < int(items.size()); ++i) {
             Member& m = *items[i].m;
+            if (fireMode && rank != Rank::UTILITY && FireStep(s, t, m, items[i].unit, frame)) continue;
             if (!moves && Valid(m.sent)) continue;
             ranged::Point slot = squad_formation::RowSlot(rowCentre, fwd, i, int(items.size()), t.spacing, perRow, t.rowDepth);
             if (target != nullptr && rank == Rank::ARTILLERY) {
@@ -1182,6 +1192,81 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             if (Valid(m.sent) && m.sent.SqDistance2D(point) < t.repath * t.repath && !displaced) continue;
             if (route->SetUnitRoute(items[i].unit, {point}, rank == Rank::SCREEN ? 32.f : 48.f)) { m.sent = point; m.sentFrame = frame; }
         }
+    }
+}
+
+// Owner 2026-12-06 (Entrenched Plains: "it is more important for artillery battlegroups to fire at things
+// in range (through set target & attack orders) than to constantly readjust their relative placement in close
+// quarters"; three Wolverines stalled just short of a Twin Guard and a Warden). A member with an identified
+// ground enemy inside its weapon reach is held: the squad's aim if in reach, else the nearest armed structure,
+// armed mobile, other structure, other mobile (commanders last: our guns are no commander killers). A structure
+// gets an engine ATTACK (it stays in range and fires; nothing to chase), a mobile only priority fire (SET_TARGET)
+// and a STOP, so no member chases a raider out of the group. Artillery with nothing in reach whose aim is a seen
+// structure it outranges within reach + fire_approach gets an ATTACK on it: the engine walks it into range.
+// Held members get no formation slot; the route leaves them alone (CRouteTask::SetHeld). Re-ordered only when
+// the target changes or fire_hold_seconds passed. O(K) for K contacts within reach + approach of the member.
+bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, CCircuitUnit* unit, int frame)
+{
+    if (s.route == nullptr || unit == nullptr) return false;
+    CCircuitDef* def = unit->GetCircuitDef();
+    const float range = def->GetMaxRange(CCircuitDef::RangeType::LAND);
+    if (range <= 0.f) { if (m.fireHeld) FireRelease(s, m, unit); return false; }
+    const bool gun = m.rank == Rank::ARTILLERY;
+    const float approach = gun ? t.fireApproach : 0.f;
+    const AIFloat3& here = unit->GetPos(frame);
+    auto world = military->GetRangedWorld();
+    const auto& contacts = world->Contacts();
+    world->Nearby(here, range + approach + 64.f, fireNearby);
+    int best = -1, bestTier = 99; float bestD = 0.f;
+    int walk = -1; float walkD = 0.f;
+    for (int i : fireNearby) {
+        const auto& c = contacts[i];
+        if (c.def == nullptr || c.ghost || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
+        if ((def->GetTargetCategory() & c.def->GetCategory()) == 0) continue;
+        const float d = std::sqrt(here.SqDistance2D(c.pos));
+        // the engine measures to the target's edge; a small inner margin keeps the order from sliding out of range
+        const float reach = range * t.rangeFraction + c.radius * .5f;
+        if (d <= reach) {
+            const int tier = c.id == s.target ? 0 : CRangedWorld::CommanderContact(c) ? 5
+                : (c.armed ? (c.mobile ? 2 : 1) : (c.mobile ? 4 : 3));
+            if (tier < bestTier || (tier == bestTier && d < bestD)) { best = i; bestTier = tier; bestD = d; }
+        } else if (gun && approach > 0.f && c.id == s.target && !c.mobile && c.los
+                && c.groundRange + 16.f < range && d <= reach + approach) {
+            walk = i; walkD = d;
+        }
+    }
+    const int pick = best >= 0 ? best : walk;
+    if (pick < 0) { if (m.fireHeld) FireRelease(s, m, unit); return false; }
+    const auto& c = contacts[pick];
+    CEnemyInfo* enemy = ai->GetEnemyInfo(c.id);
+    if (enemy == nullptr || enemy->IsHidden() || !enemy->IsInRadarOrLOS()) { if (m.fireHeld) FireRelease(s, m, unit); return false; }
+    const bool walking = best < 0;
+    const bool renew = m.fireTarget != c.id || m.fireApproach != walking
+        || frame - m.fireOrder >= int(t.fireHoldSeconds * FRAMES_PER_SEC);
+    if (renew) {
+        const int timeout = frame + int(t.fireHoldSeconds * FRAMES_PER_SEC) + FRAMES_PER_SEC;
+        if (c.mobile) {
+            TRY_UNIT(ai, unit, unit->CmdStop(); unit->CmdSetTarget(enemy);)
+        } else {
+            unit->Attack(enemy, false, timeout, false);
+        }
+        if (t.log > 0.f && (m.fireTarget != c.id || m.fireApproach != walking))
+            ai->LOG("SQUAD: fire squad=%i unit=%s %i rank=%s target=%i (%s) d=%.0f range=%.0f mode=%s frame=%i",
+                s.id, def->GetDef()->GetName(), m.id, squad_formation::Name(m.rank), c.id, c.def->GetDef()->GetName(),
+                walking ? walkD : bestD, range, walking ? "approach" : (c.mobile ? "settarget" : "attack"), frame);
+        m.fireTarget = c.id; m.fireOrder = frame; m.fireApproach = walking;
+    }
+    if (!m.fireHeld) { s.route->SetHeld(unit, true); m.fireHeld = true; }
+    m.sent = NONE_POS;   // on release its slot is sent afresh
+    return true;
+}
+
+void CBattleSquads::FireRelease(Squad& s, Member& m, CCircuitUnit* unit)
+{
+    m.fireHeld = false; m.fireTarget = -1; m.fireApproach = false; m.sent = NONE_POS;
+    if (s.route != nullptr && unit != nullptr) {
+        s.route->SetHeld(unit, false);
+        TRY_UNIT(ai, unit, unit->CmdSetTarget(nullptr);)
     }
 }
 

@@ -146,6 +146,16 @@ struct BattleSquadTemplate {
     //                      with each lagging member's state. 0: off.
     float seekRadius = 0.f, targetMemorySeconds = 0.f, ghostTargetSeconds = 0.f, ghostIgnoreSeconds = 120.f;
     float ghostFire = 0.f, mobileReachMargin = -1.f, stallSeconds = 0.f;
+    //   fire_first         1: (owner 2026-12-06, Entrenched Plains: guns re-spaced under fire instead of
+    //                      shooting) a screen or artillery member with an identified ground enemy inside its
+    //                      weapon reach is held where it stands and fires: an ATTACK order on a structure
+    //                      (the squad's aim first), priority fire (SET_TARGET) on a mobile, and no formation
+    //                      slot until nothing is in reach. Not while withdrawing or walking home. 0: off.
+    //   fire_approach      > 0: an artillery member with nothing in reach whose squad aim is a seen structure
+    //                      it outranges, within reach + fire_approach, gets one ATTACK order on it, so the
+    //                      engine walks it the last elmos into range ("stalled almost in range").
+    //   fire_hold_seconds  the ATTACK order's timeout; a held member's order is renewed after this long.
+    float fireFirst = 0.f, fireApproach = 0.f, fireHoldSeconds = 20.f;
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
@@ -240,6 +250,9 @@ private:
         std::vector<std::pair<int,int>> reloads; // ground weapon index -> last own reload frame
         int passSlot = -1; // fixed while brushing; recruitment/deaths do not reflow survivors
         int attackUntil = -1; // commander intercept: end frame of its current real ATTACK window
+        // owner 2026-12-06 fire_first: what the squad holds this member to fire on, and since when
+        int fireTarget = -1, fireOrder = -100000;
+        bool fireHeld = false, fireApproach = false;
     };
     struct Squad {
         int id = -1, tmpl = -1;
@@ -305,6 +318,10 @@ private:
     void Decide(Squad& s, int frame);
     void DecideEscort(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
     void Place(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3* target, float targetReach, int frame);
+    // owner 2026-12-06 fire_first: true while the member is held to fire (or walked in by ATTACK); O(K) for the
+    // K contacts within its reach + fire_approach. FireRelease hands a held member back to its slot.
+    bool FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, CCircuitUnit* unit, int frame);
+    void FireRelease(Squad& s, Member& m, CCircuitUnit* unit);
     float GhostDepth(const springai::AIFloat3& p, float margin, float maxRange) const;
     float StandoffFor(CCircuitUnit* unit, const springai::AIFloat3& target, ranged::Point dir, float fraction);
     bool TryMerge(Squad& s, int frame);
@@ -323,6 +340,7 @@ private:
     std::map<int, Squad> squads;              // id order: deterministic
     std::unordered_map<int, int> squadOf;     // member id -> squad id
     std::vector<int> nearby;                  // reused contact buffer
+    std::vector<int> fireNearby;              // reused: FireStep's contacts in one member's reach
     std::vector<springai::AIFloat3> gunSpots; // reused: this decision's gun positions (mobile_reach_margin)
     std::vector<int> pressureIndex;           // id -> current snapshot slot, rebuilt on each pressure query
     std::vector<int> counted;                 // reused: contact ids already summed by PathEnemy

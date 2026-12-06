@@ -106,6 +106,12 @@ public:
 	// artillery snipe holds this unit (its route orders wait). O(log U).
 	bool IsEngaging(CCircuitUnit* unit) const { return engaging.count(unit) != 0; }
 	bool IsSniping(CCircuitUnit* unit) const { return sniping.count(unit) != 0; }
+	// Owner 2026-12-06 (battle squads, fire_first): a member its squad holds where it stands to fire on
+	// a target in its reach (or sent in with one ATTACK order). While held the route issues it nothing:
+	// Update (range micro, ghost volleys, snipe, top-ups), idle recovery and route changes skip it, so the
+	// squad's own fire order is not replaced. The squad releases it and then sends its slot. O(log U).
+	void SetHeld(CCircuitUnit* unit, bool hold) { if (hold) held.insert(unit); else held.erase(unit); }
+	bool IsHeld(CCircuitUnit* unit) const { return held.count(unit) != 0; }
 
 private:
 	void IssueRoute(CCircuitUnit* unit, unsigned int fromIdx);
@@ -136,6 +142,7 @@ private:
 	// Owner 2026-11-03: units the artillery snipe owns (ArtySnipeStep); route
 	// orders (script SetUnitRoute included) wait until it hands them back.
 	std::set<CCircuitUnit*> sniping;
+	std::set<CCircuitUnit*> held;  // owner 2026-12-06: SetHeld (battle squad fire_first)
 	int laneCount;
 	float laneSpacing;
     float rowSpacing = 0.f;

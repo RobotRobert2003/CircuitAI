@@ -106,6 +106,10 @@
 		// overwhelm_ratio x our value.
 		"seek_radius": 2400, "target_memory_seconds": 10, "ghost_target_seconds": 40, "ghost_ignore_seconds": 120,
 		"ghost_fire": 1, "mobile_reach_margin": 300, "stall_seconds": 30,
+		// owner 2026-12-06 (Entrenched Plains): firing beats spacing. A member with a seen enemy in its reach holds
+		// and fires (ATTACK on structures, SET_TARGET on mobiles) instead of taking new formation slots; a gun whose
+		// aim structure is within reach + 300 is walked in by an ATTACK order (fire_approach).
+		"fire_first": 1, "fire_approach": 300, "fire_hold_seconds": 20,
 		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},

@@ -95,6 +95,7 @@ void CRouteTask::RemoveAssignee(CCircuitUnit* unit)
 	IFighterTask::RemoveAssignee(unit);
 	ghostFire.erase(unit->GetId());
 	sniping.erase(unit);
+	held.erase(unit);
 	lanes.erase(unit);
     rows.erase(unit);
     const auto slot = formationSlots.find(unit);
@@ -198,6 +199,7 @@ void CRouteTask::Update()
 		CCircuitAI* circuit = manager->GetCircuit();
 		CCircuitDef* def = unit->GetCircuitDef();
 		ObserveProgress(unit);  // spam lanes: which waypoint the live queue is on
+		if (held.count(unit) != 0) continue;  // owner 2026-12-06: its squad holds it to fire (SetHeld)
         // A defensive formation deliberately replaces individual commander avoidance,
         // artillery snipe and range micro. Its own controller supplies all movement.
         if (formationControl) {
@@ -304,6 +306,7 @@ void CRouteTask::Update()
 void CRouteTask::OnUnitIdle(CCircuitUnit* unit)
 {
 	if (issuing.count(unit) != 0) return;
+	if (held.count(unit) != 0) return;  // owner 2026-12-06: its squad holds it to fire (SetHeld)
     if (formationControl) {
         if (!IsAtEnd(unit)) retryUnits.insert(unit);
         return;
@@ -717,6 +720,7 @@ void CRouteTask::IssueDirect(CCircuitUnit* unit)
 void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
 {
 	if (!formationControl && ((sniping.count(unit) != 0) || ArtySnipeOwns(manager->GetCircuit(), unit))) return;  // ArtySnipeStep owns it (also right after a transfer); resumes after
+	if (held.count(unit) != 0) return;  // owner 2026-12-06: its squad holds it to fire (SetHeld)
     if (airControl && airTarget >= 0) {
         auto* circuit = manager->GetCircuit();
         auto* enemy = circuit->GetEnemyInfo(airTarget);
