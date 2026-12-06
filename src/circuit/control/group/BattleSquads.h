@@ -125,6 +125,27 @@ struct BattleSquadTemplate {
     // again: back into range of its target, or another leg while it is still outmatched. -1: off (the
     // anchor keeps stepping withdraw_step back for the whole hold).
     float withdrawMin = -1.f, withdrawMax = -1.f;
+    // Owner 2026-12-06 (T1 artillery rework: "close to range, fire a salvo, withdraw 300-500 only if
+    // overmatched; retreat only when enemies close in and can fire on them"). Squads with artillery:
+    //   seek_radius        > 0: the target is the nearest armed enemy (seen, radar-identified or, with
+    //                      ghost_target_seconds, a ghost structure) within this of the guns' centre, else
+    //                      the nearest unarmed structure there; replaces the engage_radius pick around the
+    //                      squad centre (the guns go looking for work instead of waiting for it). 0: off.
+    //   target_memory_seconds > 0: a target that left radar and LOS keeps its last place this long, so the
+    //                      squad finishes the approach and salvo instead of flipping attack/advance. 0: off.
+    //   ghost_target_seconds > 0: ghost armed structures (last seen, out of radar and LOS) are targets, each
+    //                      at most this long per squad, then left for ghost_ignore_seconds. 0: off.
+    //   ghost_fire         1: the guns fire their RangedPolicy ghost_volleys at ghost porc in reach from the
+    //                      squad route (CRouteTask::SetGhostVolleys). 0: off.
+    //   mobile_reach_margin >= 0: an armed mobile adds to the hostile value only while a gun stands within its
+    //                      ground reach + margin (enemies that can fire on the guns). -1: off (threat_radius).
+    //   unfinished porc (CEnemyInfo::IsBeingBuilt, the 20 s build grace) never adds to the hostile value
+    //                      while static_reach_margin is on: it cannot fire yet.
+    //   stall_seconds      > 0: a launched squad whose guns moved under 96 elmos in this long while their
+    //                      slots are farther than pace_tolerance re-sends every slot and logs "SQUAD: stall"
+    //                      with each lagging member's state. 0: off.
+    float seekRadius = 0.f, targetMemorySeconds = 0.f, ghostTargetSeconds = 0.f, ghostIgnoreSeconds = 120.f;
+    float ghostFire = 0.f, mobileReachMargin = -1.f, stallSeconds = 0.f;
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
@@ -238,6 +259,16 @@ private:
         springai::AIFloat3 legFrom = springai::AIFloat3(-1.f, 0.f, -1.f);
         ranged::Point legDir{0.f, 0.f};
         float legDist = 0.f;
+        // Owner 2026-12-06: the remembered target (target_memory_seconds): place, armed structure reach, id, frame seen.
+        springai::AIFloat3 memPos = springai::AIFloat3(-1.f, 0.f, -1.f);
+        float memReach = 0.f; int memId = -1, memFrame = -1;
+        // Owner 2026-12-06: ghost targets taken (ghost id, first frame aimed, frame it is left until), bounded by
+        // the ghosts near the squad; pruned once left past their ignore window.
+        struct GhostAim { int id, since, until; };
+        std::vector<GhostAim> ghostAims;
+        // Owner 2026-12-06: stall check (stall_seconds): where the guns stood and since when.
+        springai::AIFloat3 stallPos = springai::AIFloat3(-1.f, 0.f, -1.f);
+        int stallFrame = -1;
         int assaultPorc = -1;    // owner 2026-12-04: the outranging structure this squad is assaulting
         int assaultSince = -1;   // frame the assault began (held at least 10 s unless the structure dies or is heavily guarded)
         // Owner 2026-12-03: the front's (screen + utility) HP at the last decision, HP of front members
@@ -284,6 +315,7 @@ private:
     std::map<int, Squad> squads;              // id order: deterministic
     std::unordered_map<int, int> squadOf;     // member id -> squad id
     std::vector<int> nearby;                  // reused contact buffer
+    std::vector<springai::AIFloat3> gunSpots; // reused: this decision's gun positions (mobile_reach_margin)
     std::vector<int> pressureIndex;           // id -> current snapshot slot, rebuilt on each pressure query
     std::vector<int> counted;                 // reused: contact ids already summed by PathEnemy
     std::vector<std::pair<int, std::string>> releases;  // applied after the update loop

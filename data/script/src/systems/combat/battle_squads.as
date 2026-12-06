@@ -42,6 +42,9 @@ namespace BattleSquads {
     array<int> chainRetry;             // parallel: holding: frame of the next look; -1 not holding
     array<int> chainHeldSince;         // parallel: frame it began holding at its last end
     array<array<AIFloat3>> reached;    // parallel: lane ends it reached
+    // Owner 2026-12-06 (live 12-05: the lane switch walked T1 artillery squads off their front lane onto
+    // lanes with no enemy at all): squads that keep their lane, never switched. Not parallel; O(kept).
+    array<int> keepLane;
     const int SAMPLES = 20;
 
     bool Has(const string &in tmpl) { return aiMilitaryMgr.BattleSquadTemplate(tmpl); }
@@ -67,6 +70,10 @@ namespace BattleSquads {
         reached.insertLast(array<AIFloat3>());
         aiMilitaryMgr.BattleSquadGoal(squad, first);
     }
+    // The squad keeps its lane: no lane switch (chaining at the lane's end still applies).
+    void KeepLane(int squad) {
+        if (squad >= 0 && keepLane.find(squad) < 0) keepLane.insertLast(squad);
+    }
     void TrackAssault(int squad,const AIFloat3 &in first,int lane) {
         Track(squad,first);
         const int i=ids.find(squad);
@@ -74,6 +81,8 @@ namespace BattleSquads {
     }
 
     void Untrack(uint i) {
+        const int kept = keepLane.find(ids[i]);
+        if (kept >= 0) keepLane.removeAt(uint(kept));
         ids.removeAt(i); goals.removeAt(i); lanes.removeAt(i); switchedAt.removeAt(i); nextCheck.removeAt(i);
         committedPush.removeAt(i);
         chainKind.removeAt(i); chainId.removeAt(i); chainReverse.removeAt(i); chainEnd.removeAt(i);
@@ -95,7 +104,7 @@ namespace BattleSquads {
             // owner 2026-12-03: every squad chains, a diving one too once it reaches its backline start
             if (Global::BattleSquads::Chain) Chain(uint(i), m.GetPos(ai.frame), dive);
             const bool chained = chainKind[i] != CHAIN_NONE || chainRetry[i] >= 0;
-            if (!dive && !chained && Global::BattleSquads::LaneSwitch && ai.frame >= nextCheck[i]) {
+            if (!dive && !chained && Global::BattleSquads::LaneSwitch && ai.frame >= nextCheck[i] && keepLane.find(squad) < 0) {
                 nextCheck[i] = ai.frame + AiMax(1, Global::BattleSquads::LaneCheckSeconds) * SECOND;
                 if (homeTeams[i] >= 0) CheckCorridor(uint(i), m); else CheckLane(uint(i), m);
             }

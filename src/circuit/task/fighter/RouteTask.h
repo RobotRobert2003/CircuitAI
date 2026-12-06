@@ -98,6 +98,14 @@ public:
 	unsigned int GetRouteSize() const { return route.size(); }
 	const std::vector<springai::AIFloat3>& GetRoute() const { return route; }  // 2026-11-24: spotters keep off spam lanes
 	bool IsAtEnd(CCircuitUnit* unit) const;
+	// Owner 2026-12-06 (battle squads, ghost_fire): every member with RangedPolicy ghost_volleys fires
+	// that many stationary volleys at ghost porc already in its reach while nothing seen is in range
+	// (GhostFireStep, as the ranged controller does). Off: only the listed rocket artillery (ghost_units).
+	void SetGhostVolleys(bool enabled) { ghostVolleys = enabled; }
+	// Owner 2026-12-06: diagnostics for the squad stall log: the route's range micro, ghost volley or
+	// artillery snipe holds this unit (its route orders wait). O(log U).
+	bool IsEngaging(CCircuitUnit* unit) const { return engaging.count(unit) != 0; }
+	bool IsSniping(CCircuitUnit* unit) const { return sniping.count(unit) != 0; }
 
 private:
 	void IssueRoute(CCircuitUnit* unit, unsigned int fromIdx);
@@ -124,6 +132,7 @@ private:
 	// fires on ghost porc in range after ghost_idle_seconds (GhostFireStep).
 	std::unordered_map<int, SGhostFire> ghostFire;
 	std::unordered_map<int, bool> ghostSupport;
+	bool ghostVolleys = false;  // owner 2026-12-06: SetGhostVolleys
 	// Owner 2026-11-03: units the artillery snipe owns (ArtySnipeStep); route
 	// orders (script SetUnitRoute included) wait until it hands them back.
 	std::set<CCircuitUnit*> sniping;

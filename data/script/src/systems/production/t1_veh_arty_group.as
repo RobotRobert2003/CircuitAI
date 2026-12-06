@@ -190,6 +190,7 @@ namespace T1VehArtyGroup {
         }
         aiMilitaryMgr.BattleSquadLaunch(squad);
         BattleSquads::Track(squad, rally);
+        BattleSquads::KeepLane(squad);   // owner 2026-12-06: T1 artillery keeps its front lane
         GenericHelpers::LogUtil("[T1ArtyGroup] squad " + squad + " launches with " + alive + " unit(s) after "
             + ((ai.frame - started) / SECOND) + " s (" + (slots.length() == 0 ? "complete" : slots.length() + " never came, deadline") + ")", 1);
         slots.resize(0);

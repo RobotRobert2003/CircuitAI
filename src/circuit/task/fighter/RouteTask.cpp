@@ -266,7 +266,9 @@ void CRouteTask::Update()
 			engaging.insert(unit);  // owner 2026-11-04 20:03Z: unidentified radar dot in range
 			continue;
 		} else if (GhostFireStep(circuit, unit, unit->GetPos(circuit->GetLastFrame()), circuit->GetLastFrame(),
-				ghostFire[unit->GetId()], ghostSupport)) {
+				ghostFire[unit->GetId()], ghostSupport,
+				ghostVolleys ? def->GetRangedPolicy().ghostVolleys : 0, true,
+				ghostVolleys ? def->GetRangedPolicy().ghostVolleysHeavy : 0)) {
 			// Owner 2026-11-02: a ghost volley pauses the route like range micro;
 			// the route resumes on the next update once it has fired.
 			engaging.insert(unit);

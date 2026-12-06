@@ -92,8 +92,15 @@
 		// screen_leash of the guns, withdraw only from 2.5 x our value (overwhelm_ratio), porc counted only
 		// while it reaches the guns (static_reach_margin)
 		"overwhelm_ratio": 2.5, "static_reach_margin": 100, "screen_leash": 200,
-		// owner 2026-12-05: a pull-back is 450-700 elmos from where the guns stood, then back into range
-		"withdraw_min": 450, "withdraw_max": 700, "withdraw_hold_seconds": 16,
+		// owner 2026-12-06: close to range, fire, and pull back only 300-500 elmos from where the guns stood
+		"withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		// owner 2026-12-06 (live 12-05: 50-81% of squad time advancing with nothing in engage radius, attack and
+		// advance flipping as targets left radar): aim at the nearest armed contact or armed ghost within
+		// seek_radius of the guns, keep a lost aim target_memory_seconds, a ghost at most ghost_target_seconds
+		// (then ignored ghost_ignore_seconds), ghost volleys from the guns (ghost_fire), a mobile counted as
+		// hostile only while it reaches a gun + mobile_reach_margin, and a stalled squad re-sent (stall_seconds)
+		"seek_radius": 2400, "target_memory_seconds": 10, "ghost_target_seconds": 40, "ghost_ignore_seconds": 120,
+		"ghost_fire": 1, "mobile_reach_margin": 150, "stall_seconds": 30,
 		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},
