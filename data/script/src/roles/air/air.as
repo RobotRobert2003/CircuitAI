@@ -713,6 +713,8 @@ namespace RoleAir {
     {
         IUnitTask@ picketTask = AirRadarPickets::TaskFor(u);   // owner 2026-11-24: lane radar pickets
         if (picketTask !is null) return picketTask;
+        IUnitTask@ infiltrateTask = AirEdgeInfiltrate::TaskFor(u);   // owner 2026-12-05: pre-nuke edge scouts
+        if (infiltrateTask !is null) return infiltrateTask;
         IUnitTask@ edgeTask = AirEdgeWatch::TaskFor(u);   // owner 2026-12-04: edge watch scouts
         if (edgeTask !is null) return edgeTask;
         IUnitTask@ defenceTask = AirBaseResponse::TaskFor(u);
@@ -742,6 +744,7 @@ namespace RoleAir {
         AirProduction::Removed(unit);
         AirRadarPickets::Removed(unit);
         AirEdgeWatch::Removed(unit);
+        AirEdgeInfiltrate::Removed(unit);
         AirWaves::OnUnitRemoved(unit);
         AirLiches::Removed(unit);
     }

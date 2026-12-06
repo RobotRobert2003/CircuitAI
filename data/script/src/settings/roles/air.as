@@ -227,6 +227,18 @@ int FusionsBeforeAfus = 2;
             int EdgeWatchRestocks = 3;
             float EdgeWatchShadowRange = 3000.0f;   // a suspect transport this near: shadow it
             int EdgeWatchShadowSeconds = 20;        // keep following its track this long after the last sighting
+            // Edge infiltration scouts (owner 2026-12-05, AirEdgeInfiltrate): this many extra T1 scouts,
+            // built while TECH's first silo is built, sent at its half-stockpile call, half along each
+            // side edge (EdgeInfiltrateInset from the border, the pair's second EdgeInfiltratePairStep
+            // further in) to the enemy's back corner, along the back edge to its middle, then a patrol
+            // of the enemy starts for EdgeInfiltratePatrolSeconds. A start counts as seen within
+            // EdgeInfiltrateSpawnSeen of a plane.
+            bool EdgeInfiltrateEnabled = true;
+            int EdgeInfiltrateCount = 4;
+            float EdgeInfiltrateInset = 160.0f;
+            float EdgeInfiltratePairStep = 240.0f;
+            int EdgeInfiltratePatrolSeconds = 240;
+            float EdgeInfiltrateSpawnSeen = 700.0f;
             float WorkforceHorizonSeconds = 60.0f;
             float WorkforceReserveMetal = 100.0f;
             float WorkforceReserveEnergy = 200.0f;

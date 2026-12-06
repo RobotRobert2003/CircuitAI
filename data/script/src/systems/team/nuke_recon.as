@@ -6,7 +6,7 @@
 // The request carries the silo's latest aim (owner 2026-10-28) and AIR flies it
 // at once, T1 scouts only before its T2 plant (AirScoutSweep::Urgent).
 namespace NukeRecon {
-    int siloId=-1, completed=-1, checked=-SECOND, sentFrame=-1, earlyFrame=-1;
+    int siloId=-1, completed=-1, checked=-SECOND, sentFrame=-1, earlyFrame=-1, prepFrame=-1;
     bool sent=false;
     void Finished(CCircuitUnit@ u) {
         if (sent || (siloId>=0 && ai.GetTeamUnit(siloId) !is null)
@@ -32,6 +32,18 @@ namespace NukeRecon {
         earlyFrame=ai.frame;
         GenericHelpers::LogUtil("[TECH][NukeRecon] early call silo frame="+frame.id+" built="+int(frame.GetBuildProgress()*100.0f)+"% AIR="+provider,1);
     }
+    // The prep call (owner 2026-12-05): the first silo frame stands, so AIR builds its
+    // edge infiltration scouts (AirEdgeInfiltrate) before the silo finishes.
+    void Prep() {
+        if (prepFrame>=0 || siloId>=0) return;
+        CCircuitDef@ def=ai.GetCircuitDef(TechChain::DefFor("silo"));
+        if (def is null || def.count<=0) return;
+        const int provider=LolCannonRecon::Provider(AiRole::AIR);
+        if (provider<0) return;
+        AiSendMessage("nukerecon|first|prep",provider);
+        prepFrame=ai.frame;
+        GenericHelpers::LogUtil("[TECH][NukeRecon] prep call: first silo frame stands, AIR="+provider+" builds its edge scouts",1);
+    }
     // The completion call (owner 2026-11-06): the moment the first silo is
     // finished TECH asks AIR to build 10 T1 + 10 radar planes (radar with a T2
     // plant) and send them across, each type spread evenly over the map's width,
@@ -43,6 +55,7 @@ namespace NukeRecon {
         NukeScoutProbe::TechTick();
         if (sent || Global::AISettings::Role!=AiRole::TECH || ai.frame-checked<SECOND) return;
         checked=ai.frame;
+        Prep();
         Early();
         CCircuitUnit@ silo=ai.GetTeamUnit(siloId);
         if (silo is null) { siloId=-1; completed=-1; return; }
@@ -114,8 +127,9 @@ namespace NukeRecon {
             float spread=0.0f;
             if (parts.length()>=5) { at=AIFloat3(parseFloat(parts[2]),0,parseFloat(parts[3])); spread=parseFloat(parts[4]); }
             const string kind=parts.length()==3 ? parts[2] : "";
-            if (kind=="done") AirScoutSweep::Wave("silo finished TECH="+fromTeamId);   // 10 T1 + 10 radar across, built first
-            else if (kind=="release") AirScoutSweep::Release();                      // the half-stockpile call
+            if (kind=="prep") { AirEdgeInfiltrate::Prepare("silo frame TECH="+fromTeamId); return true; }   // edge scouts, built before the silo finishes
+            if (kind=="done") { AirEdgeInfiltrate::Prepare("silo finished TECH="+fromTeamId); AirScoutSweep::Wave("silo finished TECH="+fromTeamId); }   // 10 T1 + 10 radar across, built first
+            else if (kind=="release") { AirScoutSweep::Release(); AirEdgeInfiltrate::Launch(); }                      // the half-stockpile call
             // nukerecon|first|early: the silo-frame call; the package is held until the half-stockpile call
             else AirScoutSweep::Urgent(at,spread,kind=="early");
             GenericHelpers::LogUtil("[AIR][ScoutSweep] nuke request TECH="+fromTeamId+" at=("+int(at.x)+","+int(at.z)+") spread="+int(spread),1);

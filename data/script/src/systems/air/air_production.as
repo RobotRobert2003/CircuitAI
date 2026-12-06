@@ -6,6 +6,7 @@
 #include "air_scout_sweep.as"
 #include "air_radar_pickets.as"
 #include "air_edge_watch.as"
+#include "air_edge_infiltrate.as"
 #include "air_base_response.as"
 #include "air_naval_support.as"
 #include "../../helpers/math/air_math.as"
@@ -107,6 +108,9 @@ namespace AirProduction {
         // owner 2026-12-04: two edge watch scouts right after the opening scout (well before 3:30)
         if (basic) {
             @t = AirEdgeWatch::Produce(u);
+            if (t !is null) return t;
+            // owner 2026-12-05: the edge infiltration scouts, while TECH's first silo is built
+            @t = AirEdgeInfiltrate::Produce(u);
             if (t !is null) return t;
         }
         const int firstCrew = basic ? Global::RoleSettings::Air::OpeningAirConstructors : (AirEconomy::PreparingFusion() ? 2 : 1);
@@ -401,6 +405,7 @@ namespace AirProduction {
         AirScoutSweep::Reset();
         AirRadarPickets::Reset();
         AirEdgeWatch::Reset();
+        AirEdgeInfiltrate::Reset();
         AirOperations::Reset();
         AirRaids::Reset();
         if (openingScout !is null && !openingScout.IsDead()) openingScout.Abort();
@@ -486,6 +491,7 @@ namespace AirProduction {
         AirScoutSweep::Tick();
         AirRadarPickets::Tick();
         AirEdgeWatch::Tick();
+        AirEdgeInfiltrate::Tick();
         AirNavalSupport::Tick();
         AirOperations::Tick();
         AirRaids::Update();
