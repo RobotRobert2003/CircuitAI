@@ -222,6 +222,7 @@ public:
 	bool IsLayoutOwned() const { return layoutOwned; }
 	int GetReservationId() const { return reservationId; }
     void RefreshBuildSiteClaim();
+	bool HasBuildSiteClaim() const { return buildSiteClaim != 0; }  // overlay (DescribeBuildIntents)
 	// Called by the existing watchdog, only for script-opted-in roles.
 	void RecoverConstruction(CCircuitUnit* unit, int retryFrames, int releaseFrames);
 protected:

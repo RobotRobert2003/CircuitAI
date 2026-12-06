@@ -6075,10 +6075,13 @@ std::string CTerrainManager::DescribeLayout() const
 
 std::string CTerrainManager::DescribeBuildIntents(int maxEntries) const
 {
-	// Build jobs placed by hand (script Enqueue at a chosen spot, native placement) that never took a
-	// registry slot: eco ladder, converter blocks, porc, tactical sites, T2 labs and the like. Only
-	// jobs with a decided spot and not started yet (a started one stands on the map). Mex/geo spots
-	// are listed as resources already. Only the opt-in observer pays: O(tasks x log R), no engine calls.
+	// Build jobs placed when queued (script Enqueue at a chosen spot, native placement) that hold no
+	// registry slot: FRONT's eco ladder, converters, porc, tactical sites, AA and the like. TECH and AIR
+	// plan such sites ahead as registry slots; these only hold the ordinary site claim every job takes
+	// (ReserveBuildSite, shared with allies). State i = claim held, x = claim refused (the ground is
+	// taken by an ally's plan, a corridor or a clearing lease), so the job waits. Only jobs with a
+	// decided spot, not started (a started one stands on the map). Mex/geo spots are listed as
+	// resources already. Only the opt-in observer pays: O(tasks x log R), no engine calls.
 	std::string out;
 	if (maxEntries <= 0) {
 		return out;
@@ -6088,7 +6091,11 @@ std::string CTerrainManager::DescribeBuildIntents(int maxEntries) const
 	int count = 0;
 	CBuilderManager* builderMgr = circuit->GetBuilderManager();
 	for (int t = static_cast<int>(IBuilderTask::BuildType::FACTORY); t <= static_cast<int>(IBuilderTask::BuildType::CONVERT); ++t) {
-		for (const IBuilderTask* task : builderMgr->GetTasks(static_cast<IBuilderTask::BuildType>(t))) {
+		const IBuilderTask::BuildType type = static_cast<IBuilderTask::BuildType>(t);
+		if (type == IBuilderTask::BuildType::GEO || type == IBuilderTask::BuildType::GEOUP) {
+			continue;
+		}
+		for (const IBuilderTask* task : builderMgr->GetTasks(type)) {
 			CCircuitDef* def = task->GetBuildDef();
 			const AIFloat3& pos = task->GetBuildPos();
 			if (def == nullptr || task->GetTarget() != nullptr || !geom::is_valid(pos) || FindSlotAt(def, pos) >= 0) {
@@ -6098,7 +6105,8 @@ std::string CTerrainManager::DescribeBuildIntents(int maxEntries) const
 			const int facing = task->GetFacing();
 			const int w = (((facing & 1) == 0) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
 			const int d = (((facing & 1) == 1) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
-			snprintf(buf, sizeof(buf), "slot:%s:%i:%i:%i:%i:%i:i;", ud->GetName(), int(pos.x), int(pos.z), facing, w, d);
+			snprintf(buf, sizeof(buf), "slot:%s:%i:%i:%i:%i:%i:%c;", ud->GetName(), int(pos.x), int(pos.z), facing, w, d,
+					task->HasBuildSiteClaim() ? 'i' : 'x');
 			out += buf;
 			if (++count >= maxEntries) {
 				return out;

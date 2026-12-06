@@ -2055,7 +2055,8 @@ do
         p={0.3,0.8,1,0.9}, h={0.35,0.55,0.75,0.6}, c={1,0.85,0.35,0.95},
         s={0.4,1,0.8,0.95}, b={0.3,0.55,0.7,0.35}, t={1,0.65,0.3,0.8},
         q={0.8,0.8,0.9,0.45},   -- a pad's blueprint bay not held yet (its ground still blocked)
-        i={1,0.45,0.85,0.85},   -- a queued build job with no reservation (FRONT eco ladder, converters, porc, tactical)
+        i={1,0.45,0.85,0.85},   -- a queued job's site claim (FRONT eco ladder, converters, porc, tactical, AA)
+        x={1,0.25,0.2,0.9},     -- a queued job whose site claim was refused (it waits)
         resource={1,0.55,0.25,0.9}}
     local dirs = {[0]={0,1}, {1,0}, {0,-1}, {-1,0}}
     local function dispose(d) if d and d.list then gl.DeleteList(d.list); d.list=nil end end
@@ -2539,7 +2540,7 @@ function tabUI.drawBlueprints(K, left, right, top, bottom)
 		{ I.close, "Hide", "plansOff", A.plansOff, "Hide blueprints and stop requesting snapshots", mode == nil },
 	})
 	y = K.statusLine(left, right, y, blueprints.Status(), nil, nil)
-	y = K.statusLine(left, right, y, "cyan = planned, grey = held or built, yellow = claimed, mint = under construction, pale = pad bay waiting, pink = queued job", nil, "planLegend")
+	y = K.statusLine(left, right, y, "cyan = planned, grey = held or built, yellow = claimed, mint = under construction, pale = pad bay waiting, pink = queued job, red = job blocked", nil, "planLegend")
 	y = K.statusLine(left, right, y, "orange X = protected metal or geo, arrows = factory exit; updates within 4 game seconds", nil, nil)
 	return y
 end
