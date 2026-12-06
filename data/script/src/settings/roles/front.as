@@ -918,6 +918,17 @@ int TacticalTradeDonorKeep = 1;            // a donor gives an idle T2 construct
             // to normal army control (Military::AiMakeTask). A released unit never rejoins a squad by itself; a
             // TECH heavy can be sent again by a later emergency. 0 = never released (the old behaviour).
             int AirEmergencyDefenseReleaseSeconds = 600;
+            // Home defense (owner 2026-12-05, Darkside team 13: enemies came down a dead neighbour's edge
+            // into this FRONT's base and nothing built or sent defenders). Once a second a FRONT sums the
+            // enemy mobile ground metal within HomeDefenseRadius of its start; at HomeDefenseMinMetal or more
+            // its labs build AirEmergencyDefenseUnits and send them straight at it (no rally), and free
+            // fighters near home join. Ends AirEmergencyDefenseEndSeconds after the metal drops; defenders go
+            // back to normal army control; no new one for HomeDefenseCooldownSeconds. Log [FRONT][HomeDefense].
+            bool HomeDefense = true;
+            float HomeDefenseRadius = 2000.0f;
+            float HomeDefenseMinMetal = 600.0f;      // a scout or two never calls it
+            int HomeDefenseTimeoutSeconds = 240;     // a constant one: labs back to normal, defenders stay till clear
+            int HomeDefenseCooldownSeconds = 60;
         }
 }
 }

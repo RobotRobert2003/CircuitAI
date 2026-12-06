@@ -97,6 +97,7 @@ namespace AirEmergencyDefense {
         array<int> passed;
         dictionary reach;          // unit def name -> bool, from this FRONT's labs to the spot (static, once per def)
         bool handedOver = false;   // this FRONT passed it on
+        bool home = false;         // owner 2026-12-05: this FRONT's own base (HomeTick), not an AIR call
     }
     // Cooldown zones (owner 2026-11-14): after this FRONT's response ends (or times
     // out), it ignores new emergencies within CooldownRadius of the spot for
@@ -129,6 +130,7 @@ namespace AirEmergencyDefense {
         CRouteTask@ task;
         array<int> members;
         bool patrolOnly = false;   // its emergency ended: left on patrol
+        bool home = false;         // answering this FRONT's own home emergency: no rally wait, released when it ends
         // defense report (owner 2026-11-12), reset for each emergency the squad answers
         int airTeam = -1;
         int startFrame = -1, endFrame = -1, firstArrival = -1, lastReport = -100000;
@@ -235,7 +237,22 @@ namespace AirEmergencyDefense {
         if (e is null) return false;
         if (!e.over && ai.frame - e.lastOn >= EndFrames()) {
             e.over = true;
-            if (e.mine) {
+            if (e.mine && e.home) {
+                // owner 2026-12-05: our own base is clear. The defenders go back to normal army
+                // control on the next ReleaseDue (no 600 s patrol at home); no cooldown zone, which
+                // would also make this FRONT refuse AIR calls near its base; HomeTick has its own pause.
+                Squad@ s = SquadBySerial(e.serial);
+                int n = 0;
+                if (s !is null) {
+                    s.patrolOnly = true; if (s.endFrame < 0) s.endFrame = ai.frame;
+                    for (uint k = 0; k < s.members.length(); ++k)
+                        if (joinedAt.exists("" + s.members[k])) { joinedAt.set("" + s.members[k], ai.frame - ReleaseFrames()); ++n; }
+                }
+                homeQuietUntil = ai.frame + AiMax(0, Global::RoleSettings::Front::HomeDefenseCooldownSeconds) * SECOND;
+                GenericHelpers::LogUtil("[FRONT][HomeDefense] emergency " + e.serial + " over" + (e.timedOut ? " (had timed out)" : "")
+                    + ": " + n + " defender(s) back to normal army control, no new home emergency for "
+                    + Global::RoleSettings::Front::HomeDefenseCooldownSeconds + " s", 1);
+            } else if (e.mine) {
                 Squad@ s = SquadBySerial(e.serial);
                 if (s !is null) { s.patrolOnly = true; if (s.endFrame < 0) s.endFrame = ai.frame; }
                 AddCooldown(e.site);   // counted from the end, also after a timeout
@@ -248,10 +265,16 @@ namespace AirEmergencyDefense {
         }
         // a constant emergency: this FRONT stops sending after TimeoutSeconds; the squad stays on patrol
         if (!e.over && e.mine && !e.timedOut && e.started >= 0
-            && ai.frame - e.started >= AiMax(1, Global::RoleSettings::Front::AirEmergencyDefenseTimeoutSeconds) * SECOND) {
+            && ai.frame - e.started >= AiMax(1, e.home ? Global::RoleSettings::Front::HomeDefenseTimeoutSeconds
+                : Global::RoleSettings::Front::AirEmergencyDefenseTimeoutSeconds) * SECOND) {
             e.timedOut = true;
             Squad@ s = SquadBySerial(e.serial);
             if (s !is null) { s.patrolOnly = true; if (s.endFrame < 0) s.endFrame = ai.frame; }
+            if (e.home)
+                GenericHelpers::LogUtil("[FRONT][HomeDefense] emergency " + e.serial + " timed out after "
+                    + (ai.frame - e.started) / SECOND + " s: labs back to normal, " + (s is null ? 0 : int(s.members.length()))
+                    + " defender(s) keep patrolling (" + int(e.site.x) + "," + int(e.site.z) + ") until it clears", 1);
+            else
             GenericHelpers::LogUtil(Tag() + " AIR team " + e.airTeam + " emergency " + e.serial
                 + " timed out after " + (ai.frame - e.started) / SECOND + " s: labs back to normal, squad "
                 + (s is null ? 0 : int(s.members.length())) + " units left on patrol at (" + int(e.site.x) + "," + int(e.site.z)
@@ -291,6 +314,10 @@ namespace AirEmergencyDefense {
             Team::Roster::Entry@ e = fronts[i];
             if (e is null || e.teamId == ai.teamId || teams.find(e.teamId) >= 0 || excluded.find(e.teamId) >= 0) continue;
             if (!TeamEconomy::Alive(e.teamId)) continue;
+            // owner 2026-12-05 (Darkside): a FRONT the edge lanes judged dead (commander lost, income under 40
+            // for minutes) still has engine income from its last mex; it took one of the two answer slots
+            // ("nearest FRONTs 14,13") after it died, so only one live FRONT answered
+            if (EdgeLanes::deadFrame.exists("" + e.teamId)) continue;
             teams.insertLast(e.teamId); dists.insertLast(MapHelpers::SqDist(site, e.startPos));
         }
         const float mine = dists[0];
@@ -620,14 +647,14 @@ namespace AirEmergencyDefense {
             GenericHelpers::LogUtil(Tag() + " emergency " + e.serial + " reuses squad " + old.serial
                 + " (" + old.members.length() + " units) patrolling (" + int(old.site.x) + "," + int(old.site.z) + ")", 1);
             if (!old.finalDone) Final(old);
-            old.serial = e.serial; old.site = e.site; old.patrolOnly = false;
+            old.serial = e.serial; old.site = e.site; old.patrolOnly = false; old.home = e.home;
             StartReport(old, e);
             Route(old);
             return old;
         }
         Prune();
         @s = Squad();
-        s.serial = e.serial; s.site = e.site;
+        s.serial = e.serial; s.site = e.site; s.home = e.home;
         StartReport(s, e);
         squads.insertLast(s);
         return s;
@@ -687,7 +714,7 @@ namespace AirEmergencyDefense {
         s.finalDone = true;
         const int end = s.endFrame >= 0 ? s.endFrame : ai.frame;
         const bool cleared = s.enemyNow <= AiMax(50.0f, s.enemyPeak * 0.1f);
-        GenericHelpers::LogUtil(Tag() + "[Report] final squad " + s.serial + " AIR team " + s.airTeam
+        GenericHelpers::LogUtil(Tag() + "[Report] final squad " + s.serial + (s.home ? " home" : " AIR team " + s.airTeam)
             + " at (" + int(s.site.x) + "," + int(s.site.z) + "): emergency " + (end - s.startFrame) / SECOND + " s"
             + ", first arrival " + (s.firstArrival < 0 ? "never" : ("+" + (s.firstArrival - s.startFrame) / SECOND + " s"))
             + ", joined " + s.joined + ", lost " + s.lost + ", alive " + s.members.length() + ", at spot " + s.arrived
@@ -695,9 +722,125 @@ namespace AirEmergencyDefense {
             + ", cleared " + (cleared ? "yes" : "no") + ", groups " + s.groups, 1);
     }
 
+    /************************************************************************
+     Home defense (owner 2026-12-05, Darkside team 13). A FRONT answered only
+     AIR's calls: when enemies walked down the dead neighbour's edge into its
+     own base, nothing built or sent defenders and its T2 lab died. Once a
+     second each FRONT sums the enemy MOBILE ground metal it knows within
+     HomeDefenseRadius of its start; at HomeDefenseMinMetal or more it raises
+     its own emergency under the key "home": always its own (no AIR call, no
+     ranking, no hand-off, no cooldown zone), and the existing squad plumbing
+     answers it: its free T1/T2 land labs build AirEmergencyDefenseUnits, the
+     units go straight to the contact (no rally wait), and free fighters that
+     ask for a task within the radius join. It ends EndSeconds after the metal
+     drops under the threshold; the defenders go back to normal army control
+     at once and no new home emergency starts for HomeDefenseCooldownSeconds.
+     HomeDefenseTimeoutSeconds bounds a constant one (labs back to normal).
+     Cost: one pass over the published ground contacts per second, FRONT only
+     (the same pass EnemyMetal makes per reporting squad); no allocation but
+     the emergency and squad, no orders but the squad's route task.
+     ************************************************************************/
+    const string HomeKey = "home";
+    int homeChecked = -100000;
+    int homeQuietUntil = -1;
+
+    bool HomeEnabled() { return Enabled() && Global::AISettings::Role == AiRole::FRONT && Global::RoleSettings::Front::HomeDefense; }
+
+    // the live, not timed-out home emergency, null when none
+    Emergency@ HomeLive()
+    {
+        if (emergencies.getSize() == 0) return null;
+        Emergency@ e = null;
+        if (!emergencies.get(HomeKey, @e) || e is null || !e.home || !e.mine || e.timedOut || !Live(e)) return null;
+        return e;
+    }
+
+    // Enemy mobile ground metal within HomeDefenseRadius of our start; site = the
+    // contact nearest the metal-weighted centre (a real land position). O(contacts).
+    float HomeContact(AIFloat3 &out site)
+    {
+        site = AIFloat3(-1.0f, 0.0f, -1.0f);
+        const AIFloat3 home = Global::Map::StartPos;
+        const float r = Global::RoleSettings::Front::HomeDefenseRadius;
+        const float r2 = r * r;
+        float metal = 0.0f, cx = 0.0f, cz = 0.0f;
+        const int contacts = aiBattle.GetGroundContactCount();
+        for (int i = 0; i < contacts; ++i) {
+            const AIFloat3 p = aiBattle.GetGroundContactPos(i);
+            if (MapHelpers::SqDist(home, p) > r2) continue;
+            const CCircuitDef@ d = ai.GetCircuitDef(aiBattle.GetGroundContactDefId(i));
+            if (d is null || !d.IsMobile() || d.IsAbleToFly()) continue;
+            metal += d.costM; cx += p.x * d.costM; cz += p.z * d.costM;
+        }
+        if (metal <= 0.0f) return 0.0f;
+        cx /= metal; cz /= metal;
+        float best = 1e30f;
+        for (int i = 0; i < contacts; ++i) {
+            const AIFloat3 p = aiBattle.GetGroundContactPos(i);
+            if (MapHelpers::SqDist(home, p) > r2) continue;
+            const CCircuitDef@ d = ai.GetCircuitDef(aiBattle.GetGroundContactDefId(i));
+            if (d is null || !d.IsMobile() || d.IsAbleToFly()) continue;
+            const float sq = (p.x - cx) * (p.x - cx) + (p.z - cz) * (p.z - cz);
+            if (sq < best) { best = sq; site = p; }
+        }
+        return metal;
+    }
+
+    void HomeTick()
+    {
+        if (!HomeEnabled() || ai.frame - homeChecked < SECOND) return;
+        homeChecked = ai.frame;
+        AIFloat3 site;
+        const float metal = HomeContact(site);
+        Emergency@ e = null;
+        emergencies.get(HomeKey, @e);
+        const bool live = e !is null && Live(e);   // Live ends it EndSeconds after the last strong reading
+        if (metal < Global::RoleSettings::Front::HomeDefenseMinMetal || site.x < 0.0f) return;
+        if (live) {
+            e.lastOn = ai.frame;
+            const float reroute = Global::RoleSettings::Front::AirEmergencyDefenseRerouteDistance;
+            if (MapHelpers::SqDist(site, e.site) > reroute * reroute) {
+                e.site = site;
+                Squad@ s = SquadBySerial(e.serial);
+                if (s !is null) { s.site = site; Route(s); }
+            }
+            return;
+        }
+        if (ai.frame < homeQuietUntil) return;
+        @e = Emergency();
+        e.airTeam = ai.teamId; e.home = true; e.mine = true;
+        e.serial = nextSerial++; e.site = site; e.lastOn = ai.frame; e.started = ai.frame;
+        emergencies.set(HomeKey, @e);
+        string why;
+        const bool labs = CanHelp(e, why);
+        const AIFloat3 start = Global::Map::StartPos;
+        GenericHelpers::LogUtil("[FRONT][HomeDefense] emergency " + e.serial + ": enemy ground metal " + int(metal)
+            + " within " + int(Global::RoleSettings::Front::HomeDefenseRadius) + " of our start, centre (" + int(site.x) + ","
+            + int(site.z) + "), " + int(sqrt(MapHelpers::SqDist(site, start))) + " from it; "
+            + (labs ? "labs switch to defense, " + why : "no lab can help (" + why + "), free fighters near home join"), 1);
+        Join(e);
+    }
+
+    // A free fighter of ours inside the home radius that may join the home squad.
+    bool HomeRecruit(CCircuitUnit@ u, Emergency@ e)
+    {
+        // a unit an AIR squad released earlier is normal army again: home may take it (a new call)
+        const CCircuitDef@ d = u.circuitDef;
+        if (!d.IsMobile() || d.IsAbleToFly() || !d.HasSurfToLand()) return false;
+        if (d.IsRoleAny(Unit::Role::BUILDER.mask) || d.IsRoleAny(Unit::Role::COMM.mask)) return false;
+        IUnitTask@ t = u.task;
+        if (t !is null && (t.IsExternalControlled() || t.GetType() == int(Task::Type::PLAYER) || t.GetType() == int(Task::Type::RETREAT))) return false;
+        const float r = Global::RoleSettings::Front::HomeDefenseRadius;
+        if (MapHelpers::SqDist(u.GetPos(ai.frame), Global::Map::StartPos) > r * r) return false;
+        if (FrontArtySquad::SquadOf(u.id) !is null || FrontWaveEscort::EscortWave(u.id) !is null
+            || aiMilitaryMgr.BattleSquadOf(u.id) >= 0) return false;
+        return SquadBySerial(e.serial) !is null;
+    }
+
     // Team::CheckOrphaned (every 30 frames)
     void Tick()
     {
+        HomeTick();
         if ((squads.length() == 0 && joinedAt.getSize() == 0) || ai.frame - reportSampled < ReportSampleSeconds * SECOND) return;
         reportSampled = ai.frame;
         ReleaseDue();   // owner 2026-12-02: members go back to normal control after ReleaseSeconds
@@ -718,7 +861,7 @@ namespace AirEmergencyDefense {
             ReleaseGroup(s);
             // owner 2026-11-14: units out but none ever got to the spot (terrain the static test missed): pass it on
             // (not TECH: its heavies walk far and slowly, and TECH has no hand-off)
-            if (!IsTech() && !s.patrolOnly && s.firstArrival < 0 && s.joined >= Global::RoleSettings::Front::AirEmergencyDefenseStuckUnits
+            if (!IsTech() && !s.home && !s.patrolOnly && s.firstArrival < 0 && s.joined >= Global::RoleSettings::Front::AirEmergencyDefenseStuckUnits
                 && ai.frame - s.startFrame >= AiMax(1, Global::RoleSettings::Front::AirEmergencyDefenseStuckSeconds) * SECOND) {
                 Emergency@ e = EmergencyBySerial(s.serial);
                 if (e !is null && e.mine && !e.over)
@@ -886,8 +1029,14 @@ namespace AirEmergencyDefense {
     IUnitTask@ MilitaryMakeTask(CCircuitUnit@ u)
     {
         if (u is null || u.circuitDef is null) return null;
-        if (owed.getSize() == 0 && memberOf.getSize() == 0) return null;
         const string ukey = "" + u.id;
+        Emergency@ home = HomeLive();
+        if (home !is null && !memberOf.exists(ukey) && HomeRecruit(u, home)) {
+            // owner 2026-12-05: a free fighter at home joins the home defense (released in Live when it ends)
+            memberOf.set(ukey, home.serial);
+            released.delete(ukey);
+        }
+        if (owed.getSize() == 0 && memberOf.getSize() == 0) return null;
         if (released.getSize() > 0 && released.exists(ukey)) return null;   // owner 2026-12-02: back to normal control for good
         int serial = -1;
         if (!memberOf.get(ukey, serial)) {
@@ -913,7 +1062,9 @@ namespace AirEmergencyDefense {
             if (!joinedAt.exists(ukey)) joinedAt.set(ukey, ai.frame);   // the release clock starts on assignment
             u.SetFireState(2);
             // a big attack: wait for the group at the rally point
-            const bool big = !s.patrolOnly && s.enemyPeak >= Global::RoleSettings::Front::AirEmergencyDefenseGroupMetal;
+            // (not at home: the lab is in the fight, a rally toward home would be behind the lab; Darkside 12-05
+            // the rally sent 15 Incisors/Tigers 4,600 elmos away and none got there before the deadline)
+            const bool big = !s.patrolOnly && !s.home && s.enemyPeak >= Global::RoleSettings::Front::AirEmergencyDefenseGroupMetal;
             CRouteTask@ rally = big ? EnsureRally(s) : null;
             if (rally !is null) {
                 if (s.waiting.length() == 0) s.waitSince = ai.frame;
