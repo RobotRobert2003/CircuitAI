@@ -508,8 +508,9 @@ private:
 	CWeaponDef* MainWeapon(const CCircuitDef* cdef) const;
 	mutable std::unordered_map<int, CWeaponDef*> mainWeapon;   // def id -> its longest-range weapon
 	// Owner 2026-11-24: CanEverHit's per-def shot model and its result cache
-	enum class ShotMode : int { RANGE_ONLY = 0, ARC, HIGH_ARC, LINE };   // HIGH_ARC: a fixed high-trajectory main cannon
-	struct ShotModel { ShotMode mode = ShotMode::RANGE_ONLY; float aimFrom = 16.f; float aoe = 0.f; weapon_reach::Ballistics b; };
+	// HIGH_ARC: a fixed high-trajectory main cannon; PURSUIT: a trajectoryHeight missile (owner 2026-12-05)
+	enum class ShotMode : int { RANGE_ONLY = 0, ARC, HIGH_ARC, LINE, PURSUIT };
+	struct ShotModel { ShotMode mode = ShotMode::RANGE_ONLY; float aimFrom = 16.f; float aoe = 0.f; weapon_reach::Ballistics b; weapon_reach::Pursuit p; };
 	const ShotModel& MainShotModel(CCircuitDef* cdef);
 	std::unordered_map<int, ShotModel> shotModels;
 	std::unordered_map<std::uint64_t, std::pair<int, ShotReach>> shotReachCache;   // key -> (until frame, result)

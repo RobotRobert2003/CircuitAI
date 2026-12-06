@@ -414,6 +414,14 @@ const CBattleAnalysis::ShotModel& CBattleAnalysis::MainShotModel(CCircuitDef* cd
 		m.b.range = range;
 		m.b.heightMod = wd->GetHeightMod();
 		m.b.cylinder = wd->GetCylinderTargetting();
+		m.p = weapon_reach::Pursuit();
+		if ((type == "MissileLauncher") && (wd->GetTrajectoryHeight() > 0.f)) {
+			m.p.height = wd->GetTrajectoryHeight();
+			m.p.maxSpeed = wd->GetProjectileSpeed();
+			m.p.startSpeed = wd->GetStartVelocity();
+			m.p.accel = wd->GetWeaponAcceleration();
+			m.p.aoe = wd->GetAreaOfEffect();
+		}
 		if (type == "Cannon") {
 			m.b.kind = weapon_reach::Kind::CANNON;
 			m.b.speed = wd->GetProjectileSpeed();   // elmos per frame
@@ -429,6 +437,8 @@ const CBattleAnalysis::ShotModel& CBattleAnalysis::MainShotModel(CCircuitDef* cd
 			|| (bestType == "EmgCannon") || (bestType == "Rifle") || (bestType == "Flame") || (bestType == "DGun"))
 		{
 			m.mode = ShotMode::LINE;
+		} else if ((bestType == "MissileLauncher") && (m.p.height > 0.f)) {
+			m.mode = ShotMode::PURSUIT;   // owner 2026-12-05: Catapult, Janus, Banisher, Recluse, ...
 		}
 	}
 	// the aim point (aimfrom piece) of a ground hull: about half its model height
@@ -442,6 +452,11 @@ bool CBattleAnalysis::ShotClear(CCircuitDef* cdef, const AIFloat3& from, float f
 	const float dx = to.x - from.x, dz = to.z - from.z;
 	const float dist = std::sqrt(dx * dx + dz * dz);
 	if ((dist < 1.f) || (m.mode == ShotMode::RANGE_ONLY)) return true;
+	if (m.mode == ShotMode::PURSUIT) {
+		const auto shot = weapon_reach::PursuitClear(m.p, from.x, fromY, from.z, to.x, toY, to.z,
+			[this](float x, float z) { return Height(AIFloat3(x, 0.f, z)); });
+		if (shot != weapon_reach::PursuitShot::LINE) return shot == weapon_reach::PursuitShot::CLEAR;
+	}
 	const float ux = dx / dist, uz = dz / dist;
 	const float dy = toY - fromY;
 	constexpr float STEP = 8.f;   // the heightmap's own square

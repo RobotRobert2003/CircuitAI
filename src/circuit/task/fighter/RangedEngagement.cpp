@@ -33,6 +33,8 @@ namespace circuit {
 namespace {
 constexpr float POKE_DIRECTION_MIN_LENGTH_SQ = .5f;
 constexpr float PRESSED_STATIC_TARGET_MULTIPLIER = 2.f;
+constexpr float REFUSED_POCKET = 256.f;   // owner 2026-12-05: refused-shot pocket radius
+constexpr float REFUSED_STAND = 128.f;    // the stand a pocket was refused from
 // Owner 2026-11-07 (priority_min_tech): far above any value/HP score (those are
 // ~0.01-1000 even with commander_priority 100), so the tier always wins.
 constexpr float PRIORITY_TIER_OFFSET = 1.e6f;
@@ -1670,6 +1672,8 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
         const bool counted=inMax(c); if(counted) ++inReach;
         if(Spam(policy,c)) { if(counted) ++skSpam; continue; } // owner 2026-10-19: never a priority target
         if(!shunned.empty() && Shunned(c.id)) continue;         // owner 2026-11-23: refused shot / no firing site
+        if(frame<pocketUntil && c.pos.SqDistance2D(pocketPos)<SQUARE(REFUSED_POCKET)
+            && pos.SqDistance2D(pocketFrom)<SQUARE(REFUSED_STAND)) continue;   // owner 2026-12-05: refused pocket from this stand
         if(!c.los && !policy.allowRadar) { if(counted) ++skLos; continue; }
         if((c.mobile && !policy.allowMobile)||(!c.mobile && !policy.allowStatic)) { if(counted) ++skKind; continue; }
         // D-294 (owner correction): artillery and radar are a pairing, so a
@@ -1865,10 +1869,19 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             // range and trajectory tests pass (cliff lip). After shun_refusals stalls
             // on the same target, leave it and take the next target or objective.
             if(policy.shunSeconds>0.f) {
-                if(refusedTarget!=c.id) { refusedTarget=c.id; refusedCount=0; }
+                // Owner 2026-12-05 (Darkside 34:00): T1 units behind a small cliff took turns as
+                // the target, so the per-id count never reached shun_refusals and the Catapult
+                // held for minutes. Another target in the same pocket from the same stand counts.
+                const bool samePocket=refusedTarget>=0 && refusedPos.SqDistance2D(c.pos)<SQUARE(REFUSED_POCKET)
+                    && refusedFrom.SqDistance2D(pos)<SQUARE(REFUSED_STAND);
+                if(refusedTarget!=c.id && !samePocket) { refusedCount=0; refusedFrom=pos; }
+                refusedTarget=c.id; refusedPos=c.pos;
                 if(++refusedCount>=policy.shunRefusals) {
                     const int refused=c.id;
                     refusedTarget=-1; refusedCount=0;
+                    pocketPos=c.pos; pocketFrom=pos; pocketUntil=frame+int(policy.shunSeconds*FRAMES_PER_SEC);
+                    ai->LOG("RANGED: no-shot pocket unit=%d def=%s at=%.0f,%.0f from=%.0f,%.0f target=%d (%s) seconds=%.0f",
+                        id,def->GetDef()->GetName(),c.pos.x,c.pos.z,pos.x,pos.z,refused,c.def ? c.def->GetDef()->GetName() : "dot",policy.shunSeconds);
                     Shun(refused,"no shot");
                     SelectTarget(unit,-1,-1,0.f);
                     return;

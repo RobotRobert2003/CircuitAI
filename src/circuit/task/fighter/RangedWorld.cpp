@@ -127,6 +127,12 @@ const CRangedWorld::Capabilities& CRangedWorld::CapabilitiesFor(CCircuitDef* def
         w.gravity=wd->GetMyGravity()>0.f ? wd->GetMyGravity() : -circuit->GetMap()->GetGravity();
         w.heightBoost=wd->GetHeightBoostFactor();
         w.starburst=weaponType=="StarburstLauncher";
+        if(weaponType=="MissileLauncher" && wd->GetTrajectoryHeight()>0.f) {
+            w.pursuit.height=wd->GetTrajectoryHeight(); w.pursuit.maxSpeed=w.speed;
+            w.pursuit.startSpeed=wd->GetStartVelocity(); w.pursuit.accel=wd->GetWeaponAcceleration();
+            w.pursuit.aoe=wd->GetAreaOfEffect();
+        }
+        w.highFixed=w.ballistic && w.high && wd->GetHighTrajectory()==1;
         c.weapons.push_back(std::move(w));
     }
     return c;
@@ -708,7 +714,19 @@ float CRangedWorld::StandoffRange(const Weapon& w,const AIFloat3& to,const AIFlo
 }
 bool CRangedWorld::Trajectory(const Weapon& w,const AIFloat3& from,const AIFloat3& to) const
 {
-    if(w.fake || w.high) return true; // starburst/carrier requires actual firing fixture
+    if(w.fake) return true; // carrier requires actual firing fixture
+    const auto* area=circuit->GetTerrainManager()->GetAreaData();
+    // Owner 2026-12-05 (Darkside 34:00, a Catapult held T1 targets behind a small cliff and
+    // never fired): a trajectoryHeight missile was "high", so always clear. Test its pursuit
+    // curve as the engine does; a close target falls back to the straight ray below.
+    bool line=false;
+    if(w.pursuit.height>0.f) {
+        const auto shot=weapon_reach::PursuitClear(w.pursuit,from.x,from.y+24.f,from.z,to.x,to.y+16.f,to.z,
+            [area](float x,float z){ return area->GetElevationAt(x,z); });
+        if(shot!=weapon_reach::PursuitShot::LINE) return shot==weapon_reach::PursuitShot::CLEAR;
+        line=true;
+    }
+    if(w.high && !w.highFixed && !line) return true; // starburst, switchable arcs: range only
     const float distance=std::sqrt(from.SqDistance2D(to));
     // Owner 2026-11-24 (cliff-top Persecutor: the engine refused shots this called clear): 16-elmo
     // samples (32 stepped over cliff lips); as the engine, a cannon's last 1/16 is not tested and a
@@ -720,9 +738,9 @@ bool CRangedWorld::Trajectory(const Weapon& w,const AIFloat3& from,const AIFloat
         const float v2=w.speed*w.speed;
         const float disc=v2*v2-w.gravity*(w.gravity*distance*distance+2.f*(to.y-from.y)*v2);
         if(disc<0.f) return false;
-        tangent=(v2-std::sqrt(disc))/std::max(1.f,w.gravity*distance);
+        // a fixed highTrajectory=1 cannon takes the high root (CCannon::CalcWantedDir)
+        tangent=((w.highFixed ? v2+std::sqrt(disc) : v2-std::sqrt(disc)))/std::max(1.f,w.gravity*distance);
     }
-    const auto* area=circuit->GetTerrainManager()->GetAreaData();
     for(int i=1;i<last;++i) {
         const float t=float(i)/steps, x=distance*t;
         const float y=w.ballistic && w.speed>0.f ? from.y+24.f+x*tangent-w.gravity*x*x*(1.f+tangent*tangent)/(2.f*w.speed*w.speed)

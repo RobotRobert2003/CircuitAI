@@ -125,6 +125,11 @@ private:
     // frame: engine-refused shots and objectives with no firing site or path.
     std::vector<std::pair<int,int>> shunned;   // contact id, until frame
     int refusedTarget=-1, refusedCount=0;      // stalls on the current target
+    // Owner 2026-12-05 (Darkside, Catapult): stalls on any target in one pocket (within
+    // REFUSED_POCKET of the last refused one) from one stand count together; a shunned pocket
+    // is skipped as a shot from that stand until pocketUntil (moving off it lifts it).
+    springai::AIFloat3 refusedPos, refusedFrom, pocketPos, pocketFrom;
+    int pocketUntil=0;
     int marchObjective=-1, marchObjectiveHalts=0;   // objective of the march, its no-progress halts
     bool Shunned(int contact) const;
     void SetMarchObjective(int contact) { if(contact!=marchObjective) { marchObjective=contact; marchObjectiveHalts=0; } }

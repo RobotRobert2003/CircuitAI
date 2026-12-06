@@ -5,6 +5,7 @@
 #include "terrain/RangedGeometry.h"
 #include "terrain/GroundCohort.h"
 #include "terrain/LocalRush.h"
+#include "util/WeaponReach.h"
 #include "AIFloat3.h"
 #include <algorithm>
 #include <map>
@@ -43,6 +44,10 @@ public:
         float splash = 0.f, alphaScale = 1.f;
         float beamMinIntensity = 1.f, beamTargetBorder = 0.f;
         bool ballistic = false, high = false, forward = false, fake = false, guided = false, instant = false, continuous = false;
+        // Owner 2026-12-05: a trajectoryHeight missile (pursuit.height > 0) and a fixed high-arc
+        // cannon (highFixed) are tested on their own arcs, not passed as "high, always clear".
+        weapon_reach::Pursuit pursuit;
+        bool highFixed = false;
         Weapon(); ~Weapon();
         Weapon(Weapon&&) noexcept; Weapon& operator=(Weapon&&) noexcept;
     };

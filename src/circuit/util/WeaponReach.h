@@ -81,6 +81,63 @@ inline float Reach2D(const Ballistics& b, float fromY, float toY)
 	return std::sqrt(std::max(0.f, b.range * b.range - hd * hd));
 }
 
+// Owner 2026-12-05 (Darkside, Catapult behind a small cliff): a MissileLauncher with
+// trajectoryHeight > 0 (Catapult, Janus, Banisher, Recluse, ...) flies a pursuit curve,
+// not a straight ray. Port of the ground part of CMissileLauncher::HaveFreeLineOfFire
+// (RecoilEngine MissileLauncher.cpp): Heun's method, 7 inner points, 8 linear segments,
+// the ground sampled every 8 elmos except the last damageAreaOfEffect elmos.
+// Speeds in elmos per frame, acceleration in elmos per frame^2 (as the AI callback gives).
+struct Pursuit {
+	float startSpeed = 0.f;   // startvelocity
+	float accel = 0.f;        // weaponacceleration
+	float maxSpeed = 0.f;     // projectilespeed
+	float height = 0.f;       // trajectoryHeight
+	float aoe = 0.f;          // damageAreaOfEffect
+};
+enum class PursuitShot { CLEAR, BLOCKED, LINE };   // LINE: the engine uses the straight ray test here
+
+// height(x, z) -> ground height. fromY/toY: the weapon's aim-from point and the target's aim point.
+template<class HeightFn>
+PursuitShot PursuitClear(const Pursuit& p, float fx, float fy, float fz, float tx, float ty, float tz, HeightFn height)
+{
+	const float dx = tx - fx, dz = tz - fz, yt = ty - fy;
+	const float rt = std::sqrt(dx * dx + dz * dz);
+	if (rt <= 0.f) return PursuitShot::CLEAR;
+	if ((p.height <= 0.f) || (p.maxSpeed <= 0.f)) return PursuitShot::LINE;
+	const float ux = dx / rt, uz = dz / rt;
+	float dist = std::sqrt(rt * rt + yt * yt);
+	const float eH = dist * p.height;
+	const float eHT = std::trunc(dist / p.maxSpeed);
+	const float h = eHT / 8.f;
+	if (h < 1.f) return PursuitShot::LINE;   // impact within 8 frames
+	float md[9] = {0.f}, mh[9] = {0.f};
+	md[8] = rt; mh[8] = yt;
+	float t = 0.f;
+	for (int i = 1; i < 8; ++i) {
+		dist = std::sqrt((rt - md[i - 1]) * (rt - md[i - 1]) + std::pow(yt + eH * (1.f - t / eHT) - mh[i - 1], 2.f));
+		float v = std::min(p.startSpeed + p.accel * t, p.maxSpeed);
+		const float drdt = v * (rt - md[i - 1]) / std::max(1e-3f, dist);
+		const float dydt = v * (yt + eH * (1.f - t / eHT) - mh[i - 1]) / std::max(1e-3f, dist);
+		const float rEst = md[i - 1] + h * drdt, yEst = mh[i - 1] + h * dydt;
+		t += h;
+		dist = std::sqrt((rt - rEst) * (rt - rEst) + std::pow(yt + eH * (1.f - t / eHT) - yEst, 2.f));
+		v = std::min(p.startSpeed + p.accel * t, p.maxSpeed);
+		const float drdt2 = v * (rt - rEst) / std::max(1e-3f, dist);
+		const float dydt2 = v * (yt + eH * (1.f - t / eHT) - yEst) / std::max(1e-3f, dist);
+		md[i] = md[i - 1] + (h * .5f) * (drdt + drdt2);
+		mh[i] = mh[i - 1] + (h * .5f) * (dydt + dydt2);
+	}
+	int ii = 1;
+	for (float dd = 0.f; dd < rt - p.aoe; dd += 8.f) {
+		while ((ii < 8) && (dd > md[ii])) ++ii;
+		const float seg = md[ii] - md[ii - 1];
+		const float ratio = (std::fabs(seg) > 1e-3f) ? (dd - md[ii - 1]) / seg : 1.f;
+		const float y = fy + mh[ii - 1] + ratio * (mh[ii] - mh[ii - 1]);
+		if (height(fx + ux * dd, fz + uz * dd) > y) return PursuitShot::BLOCKED;
+	}
+	return PursuitShot::CLEAR;
+}
+
 } // namespace weapon_reach
 } // namespace circuit
 
