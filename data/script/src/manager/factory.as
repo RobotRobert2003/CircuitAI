@@ -180,7 +180,8 @@ namespace Factory {
 		// owner, 2026-12-02: 5 free T1 vehicle artillery -> this T1 vehicle plant builds their screen and AA (t1_veh_arty_group.as)
 		IUnitTask@ artyGroup = T1VehArtyGroup::FactoryMakeTask(u);
 		if (artyGroup !is null) return artyGroup;
-		// owner, 2026-12-05: 3 unescorted Ambassador/Negotiator/Boreas -> this T2 vehicle plant builds 3 Bull/Tiger/Prometheus to escort them (rocket_arty_escort.as)
+		// owner, 2026-12-05/06: 3+ clustered unescorted T2 artillery (Ambassador/Negotiator/Boreas/Tremor, Arbiter/Thanatos) -> this T2 plant/lab
+		// builds one escort per launcher (2 per Tremor) plus a flak, radar and jammer (rocket_arty_escort.as)
 		IUnitTask@ rocketEscort = RocketArtyEscort::FactoryMakeTask(u);
 		if (rocketEscort !is null) return rocketEscort;
 		IUnitTask@ recovery = Team::Recovery::FactoryMakeTask(u);

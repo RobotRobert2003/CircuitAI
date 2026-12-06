@@ -332,8 +332,11 @@ namespace DefensiveGroups {
                 // over Brush Guard's opener, combat and utility recruitment.
                 IUnitTask@ commandNeeds=CommanderGroup::RecruitSupport(f);
                 if (commandNeeds !is null) return commandNeeds;
-                // Keep the current bounded rocket-escort request ahead of
-                // continuous Brush production, after constructors/commander needs.
+            }
+            if (kind==2 && (Vehicle(n) || UnitHelpers::IsT2BotLab(n))) {
+                // Keep the current bounded artillery-escort request ahead of
+                // continuous Brush production, after constructors/commander needs
+                // (owner 2026-12-06: T2 bot labs escort Arbiters/Thanatos too).
                 IUnitTask@ rocketEscort=RocketArtyEscort::FactoryMakeTask(f);
                 if (rocketEscort !is null) return rocketEscort;
             }

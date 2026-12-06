@@ -111,15 +111,18 @@
 	// as an escort squad: the launchers are NOT members (their own controller keeps them), the tanks follow them
 	// (BattleSquads DecideEscort): screen_ahead in front of the launchers, out toward an armed enemy unit within
 	// escort_radius of them (at most escort_leash ahead), no merges, released once every launcher is gone.
+	// Owner 2026-12-06: widened to Tremor (2 Tigers each), Arbiter (Sumo) and Thanatos (Phalanx) from the T2 bot labs, one
+	// escort per launcher in the cluster (at most 12) plus a flak, radar and jammer of the plant (utility, halfway to the screen).
 	"t2_rocket_escort": {
-		"screen": ["armbull", "correap", "legaheattank"],
-		"utility": [],
+		"screen": ["armbull", "correap", "legaheattank", "corcan", "legshot"],
+		"utility": ["armyork", "armseer", "armjam", "corsent", "corvrad", "coreter", "legvflak", "legavrad", "legavjam",
+			"coraak", "corvoyr", "corspec", "legadvaabot", "legaradk", "legajamk"],
 		"artillery": [],
-		"screen_ahead": 140, "spacing": 88, "row_width": 360, "row_depth": 80,
+		"screen_ahead": 140, "spacing": 88, "row_width": 420, "row_depth": 80,
 		"screen_range_fraction": 0.9,
 		"follow_radius": 1500, "escort_radius": 900, "escort_leash": 450,
 		"threat_radius": 1600, "engage_radius": 2000, "repath": 64,
-		"break_size": 1, "size_max": 8, "merge_radius": 0, "home_radius": 1200, "period": 1, "log": 1
+		"break_size": 1, "size_max": 16, "merge_radius": 0, "home_radius": 1200, "period": 1, "log": 1
 	},
 	"t3_rush": {
 		// owner 2026-12-02: Legion Daedalus (16,500 hp, 1,000 range) in front, Myrmidon (9,200 hp, 1,100-1,380 range) at the back as the guns
