@@ -25,7 +25,7 @@
 #include "map/MapManager.h"
 #include "map/InfluenceMap.h"
 #include "module/EconomyManager.h"
-#include "module/BuilderManager.h"  // Only for UpdateAreaUsers
+#include "module/BuilderManager.h"  // UpdateAreaUsers, DescribeBuildIntents
 #include "module/FactoryManager.h"
 #include "resource/MetalManager.h"
 #include "resource/EnergyManager.h"
@@ -6068,6 +6068,41 @@ std::string CTerrainManager::DescribeLayout() const
 			const int d = (((s->slot.facing & 1) == 1) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
 			snprintf(buf, sizeof(buf), "slot:%s:%i:%i:%i:%i:%i:q;", ud->GetName(), int(pos.x), int(pos.z), s->slot.facing, w, d);
 			out += buf;
+		}
+	}
+	return out;
+}
+
+std::string CTerrainManager::DescribeBuildIntents(int maxEntries) const
+{
+	// Build jobs placed by hand (script Enqueue at a chosen spot, native placement) that never took a
+	// registry slot: eco ladder, converter blocks, porc, tactical sites, T2 labs and the like. Only
+	// jobs with a decided spot and not started yet (a started one stands on the map). Mex/geo spots
+	// are listed as resources already. Only the opt-in observer pays: O(tasks x log R), no engine calls.
+	std::string out;
+	if (maxEntries <= 0) {
+		return out;
+	}
+	char buf[160];
+	const int cell = SQUARE_SIZE * 2;
+	int count = 0;
+	CBuilderManager* builderMgr = circuit->GetBuilderManager();
+	for (int t = static_cast<int>(IBuilderTask::BuildType::FACTORY); t <= static_cast<int>(IBuilderTask::BuildType::CONVERT); ++t) {
+		for (const IBuilderTask* task : builderMgr->GetTasks(static_cast<IBuilderTask::BuildType>(t))) {
+			CCircuitDef* def = task->GetBuildDef();
+			const AIFloat3& pos = task->GetBuildPos();
+			if (def == nullptr || task->GetTarget() != nullptr || !geom::is_valid(pos) || FindSlotAt(def, pos) >= 0) {
+				continue;
+			}
+			UnitDef* ud = def->GetDef();
+			const int facing = task->GetFacing();
+			const int w = (((facing & 1) == 0) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
+			const int d = (((facing & 1) == 1) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
+			snprintf(buf, sizeof(buf), "slot:%s:%i:%i:%i:%i:%i:i;", ud->GetName(), int(pos.x), int(pos.z), facing, w, d);
+			out += buf;
+			if (++count >= maxEntries) {
+				return out;
+			}
 		}
 	}
 	return out;

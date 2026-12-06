@@ -103,7 +103,14 @@ namespace WidgetLink {
         if (ai.frame > layoutUntil) { SetLayoutOverlay(false); return; }
         if (!force && layoutFrame >= 0 && ai.frame - layoutFrame < 4 * SECOND) return;
         layoutFrame = ai.frame;
-        const string snapshot = aiTerrainMgr.IsLayoutEnabled() ? aiTerrainMgr.DescribeLayout() : "";
+        // FRONT switches layout placement off again after planning its eco pad; its registry slots still
+        // stand, so FRONT always lists them.
+        const bool front = Global::AISettings::Role == AiRole::FRONT;
+        string snapshot = (front || aiTerrainMgr.IsLayoutEnabled()) ? aiTerrainMgr.DescribeLayout() : "";
+        // FRONT places most of its eco ladder, converters, porc and tactical sites as plain build
+        // jobs without a registry slot; list those queued sites too (state i) so the tab shows
+        // everything FRONT is trying to take (owner 2026-12-05).
+        if (front) snapshot += aiTerrainMgr.DescribeBuildIntents(200);
         if (!force && snapshot == layoutLast) return;
         layoutLast = snapshot;
         // The native store skips an unchanged value, so a forced refresh of the

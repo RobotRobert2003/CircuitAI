@@ -493,6 +493,9 @@ public:
 	int NextSlotConnected(int group, const springai::AIFloat3& centre) const;
 	// "kind:def:x:z:facing:w:d:state;..." for the widget overlay (cells of 16 elmos).
 	std::string DescribeLayout() const;
+	// Overlay only: queued build jobs that hold no reservation (state i), so the Blueprints tab
+	// shows every site a role is trying to take, not only its registry slots. Capped at maxEntries.
+	std::string DescribeBuildIntents(int maxEntries) const;
 	// Everything of the layout goes: reservations, zones, marks, the flag (a role switch).
 	void ResetLayout();
 	// Save/load of the whole layout state (CR-003); called by CBuilderManager
