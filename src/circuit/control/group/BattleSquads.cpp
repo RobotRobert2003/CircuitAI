@@ -687,6 +687,12 @@ void CBattleSquads::Decide(Squad& s, int frame)
     int armedTarget = -1, otherTarget = -1;
     // Owner 2026-12-06 (seek_radius): the nearest armed / unarmed-structure contact to the guns.
     int seekArmed = -1, seekOther = -1; float seekArmedD = 0.f, seekOtherD = 0.f;
+    // Owner 2026-12-06 (headless A/B, Carrot Mountains: a seeking squad chased targets 5,000 elmos into
+    // the enemy base past a 22-unit enemy squad that could not reach the guns yet, and died): the
+    // seek area's pressure = every armed mobile within seek_radius of the guns plus the structures that
+    // reach them. While it is at least overwhelm_ratio x our value the squad does not seek (no seek,
+    // ghost or remembered aim; contacts within engage_radius still apply).
+    float pressure = 0.f;
     for (int i : nearby) {
         const auto& c = contacts[i];
         if (c.def == nullptr || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
@@ -707,6 +713,10 @@ void CBattleSquads::Decide(Squad& s, int frame)
         }
         if (seeking) {
             const float g = c.pos.SqDistance2D(gunCentre);
+            if (c.armed && g <= t.seekRadius * t.seekRadius && (c.mobile || reaches)) {
+                const float health = c.def->GetHealth() > 0.f ? std::clamp(c.health / c.def->GetHealth(), 0.f, 1.f) : 1.f;
+                pressure += c.cost * health * (c.mobile ? 1.f : t.staticWeight);
+            }
             if (g <= t.seekRadius * t.seekRadius) {
                 if (c.armed) { if (seekArmed < 0 || g < seekArmedD) { seekArmed = i; seekArmedD = g; } }
                 else if (!c.mobile) { if (seekOther < 0 || g < seekOtherD) { seekOther = i; seekOtherD = g; } }
@@ -785,7 +795,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
     float aimReach = (aim && targetIndex != assaultIndex && !contacts[targetIndex].mobile && contacts[targetIndex].armed)
         ? contacts[targetIndex].groundRange : 0.f;
     const char* aimFrom = aim ? "contact" : "none";
-    if (seeking && assaultIndex < 0) {
+    const bool pressed = seeking && t.overwhelmRatio > 0.f && pressure > 0.f && pressure >= own * t.overwhelmRatio;
+    if (seeking && assaultIndex < 0 && !pressed) {
         const int pick = seekArmed >= 0 ? seekArmed : seekOther;
         // A ghost armed structure nearer than any seen armed contact. O(G) for G ghosts of this side,
         // plus O(A) per ghost in range for the A ghosts this squad aimed at (a handful).
@@ -822,7 +833,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
     }
     if (aim) {
         s.memPos = aimPos; s.memReach = aimReach; s.memId = aimId; s.memFrame = frame;
-    } else if (t.targetMemorySeconds > 0.f && Valid(s.memPos) && !s.homeward && !s.dive
+    } else if (t.targetMemorySeconds > 0.f && Valid(s.memPos) && !s.homeward && !s.dive && !pressed
             && frame - s.memFrame <= int(t.targetMemorySeconds * FRAMES_PER_SEC) && ai->GetEnemyInfo(s.memId) != nullptr) {
         aim = true; aimPos = s.memPos; aimReach = s.memReach; aimId = s.memId; aimFrom = "memory";
     } else {
@@ -1004,10 +1015,10 @@ void CBattleSquads::Decide(Squad& s, int frame)
             }
         }
         for (int r = 0; r < 3; ++r) if (ranks[r] > 0) along[r] /= float(ranks[r]);
-        ai->LOG("SQUAD: status squad=%i team=%i label=%s order=%s screen=%i utility=%i artillery=%i along=%.0f/%.0f/%.0f own=%.0f hostile=%.0f momentum=%.2f killed=%.0f lost=%.0f anchor=%.0f,%.0f centre=%.0f,%.0f target=%i aim=%s guns=%.0f,%.0f frame=%i",
+        ai->LOG("SQUAD: status squad=%i team=%i label=%s order=%s screen=%i utility=%i artillery=%i along=%.0f/%.0f/%.0f own=%.0f hostile=%.0f momentum=%.2f killed=%.0f lost=%.0f anchor=%.0f,%.0f centre=%.0f,%.0f target=%i aim=%s pressure=%.0f guns=%.0f,%.0f frame=%i",
             s.id, ai->GetTeamId(), s.label.c_str(), battle_group::Name(s.order), ranks[0], ranks[1], ranks[2], along[0], along[1], along[2],
             own, hostile, s.momentum, s.trades.killed, s.trades.lost, s.anchor.x, s.anchor.z, centre.x, centre.z, s.target, aimFrom,
-            gunCentre.x, gunCentre.z, frame);
+            pressure, gunCentre.x, gunCentre.z, frame);
     }
 }
 

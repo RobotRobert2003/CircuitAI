@@ -98,9 +98,11 @@
 		// advance flipping as targets left radar): aim at the nearest armed contact or armed ghost within
 		// seek_radius of the guns, keep a lost aim target_memory_seconds, a ghost at most ghost_target_seconds
 		// (then ignored ghost_ignore_seconds), ghost volleys from the guns (ghost_fire), a mobile counted as
-		// hostile only while it reaches a gun + mobile_reach_margin, and a stalled squad re-sent (stall_seconds)
+		// hostile only while it reaches a gun + mobile_reach_margin, and a stalled squad re-sent (stall_seconds).
+		// No seeking while the armed mobiles in the seek area (plus porc reaching the guns) are at least
+		// overwhelm_ratio x our value.
 		"seek_radius": 2400, "target_memory_seconds": 10, "ghost_target_seconds": 40, "ghost_ignore_seconds": 120,
-		"ghost_fire": 1, "mobile_reach_margin": 150, "stall_seconds": 30,
+		"ghost_fire": 1, "mobile_reach_margin": 300, "stall_seconds": 30,
 		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},
