@@ -68,6 +68,11 @@ public:
     explicit CRangedWorld(CCircuitAI* circuit);
     ~CRangedWorld();
     const Capabilities& CapabilitiesFor(CCircuitDef* def);
+    // Owner 2026-12-07 (Juggernaut/Titan): the weapon a hull with behaviour "engage_weapon" engages
+    // with: its rank-th longest distinct range among ground-capable (landCategory), damaging, non-fake
+    // weapons (rank 2 = the beam laser, not the rockets). nullptr when the def has no engage rank or
+    // too few such weapons. O(W log W) once per def, then a cache lookup.
+    const Weapon* EngageWeapon(CCircuitDef* def, int landCategory);
     void Refresh();
     void Join(CCircuitUnit* unit);
     void Leave(int id);
@@ -254,6 +259,7 @@ private:
     bool finiteStaticHazards = true;
     const CRangedObservation::Metadata& MetadataFor(CCircuitDef* def) { return observation->MetadataFor(def); }
     std::unordered_map<int,Capabilities> capabilities;
+    std::unordered_map<int, int> engageIndex;  // def id -> index into its Capabilities::weapons, -1 none
     ranged::SpatialIndex formations;
     // Owner 2026-11-02 ghost porc (hazard only), shared in the observation
     // since the D-462 merge: built once per side per contact rebuild.

@@ -35,6 +35,7 @@ class IBuilderTask;
 class CFGuardTask;
 class CRangedWorld;
 class CAssaultMicro;
+class CEngageMicro;
 class CBattleSquads;
 
 namespace TaskF {
@@ -830,6 +831,7 @@ public:
 	// spam is in reach, else keeps its default fire state.
 	void UpdateSpamFireHold();
 	void UpdateAssaultMicro();
+	void UpdateEngageMicro();
 	// Debug goal: takes the military non-spam units in reach into one
 	// CDebugGoalTask while it is on, ends the task when it is off
 	void UpdateDebugGoal();
@@ -906,6 +908,7 @@ public:
 private:
 	std::shared_ptr<CRangedWorld> rangedWorld;
 	std::shared_ptr<CAssaultMicro> assaultMicro;  // owner 2026-11-08
+	std::shared_ptr<CEngageMicro> engageMicro;    // owner 2026-12-07 (Juggernaut/Titan laser)
 	struct SStealthDodge {
 		float radius = 0.f;
 		int until = 0;           // dodge holds until this frame

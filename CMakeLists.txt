@@ -16,6 +16,7 @@ set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/
 set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/task/fighter/EscortStrikeTask.cpp)
 set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/task/fighter/DebugGoalTask.cpp)
 set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/task/fighter/AssaultMicro.cpp)
+set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/task/fighter/EngageMicro.cpp)
 set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/control/group/BattleSquads.cpp)
 set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/control/group/DefensiveSquads.cpp)
 set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/control/group/ReserveSquads.cpp)

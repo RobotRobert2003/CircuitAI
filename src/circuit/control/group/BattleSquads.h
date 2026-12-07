@@ -311,6 +311,9 @@ public:
     bool Defense(int squad, int mode, int target, const springai::AIFloat3& site);
     int DefenseState(int squad) const;
     bool ControlsDefensiveFire(const CCircuitUnit* unit) const;
+    // Owner 2026-12-07: the unit is a member of a squad and still on that squad's route (the squad
+    // places and holds it; CEngageMicro leaves it alone). O(1).
+    bool Owns(const CCircuitUnit* unit) const;
     int ArtilleryNear(const springai::AIFloat3& site) const;
     springai::AIFloat3 Position(int squad) const;
     int RepairTarget(int squad) const;

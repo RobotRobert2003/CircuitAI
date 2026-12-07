@@ -41,6 +41,7 @@
 #include "task/fighter/RangedWorld.h"
 #include "task/fighter/RangedEngagement.h"
 #include "task/fighter/AssaultMicro.h"
+#include "task/fighter/EngageMicro.h"
 #include "task/fighter/AntiAirTask.h"
 #include "task/fighter/AntiHeavyTask.h"
 #include "task/fighter/SupportTask.h"
@@ -1124,6 +1125,9 @@ void CMilitaryManager::InitMilitary()
 		// Owner 2026-11-08: shared Mace/Thug/Satyr/Aggravator/Rocketeer/Ballista micro.
 		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateAssaultMicro, this),
 				FRAMES_PER_SEC / 2, offset + 5);
+		// Owner 2026-12-07: Juggernaut/Titan engage at their beam laser (behaviour "engage_weapon").
+		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateEngageMicro, this),
+				FRAMES_PER_SEC / 2, offset + 7);
 		// Owner 2026-11-23: stealth dodge, every 3 frames (a 60-100 elmo/s raider
 		// closes ~8 elmos between checks; the script's 1 Hz tick let it close ~100).
 		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateStealthDodge, this), 3, offset % 3);
@@ -2679,6 +2683,12 @@ void CMilitaryManager::UpdateAssaultMicro()
 {
 	if (!assaultMicro) assaultMicro = std::make_shared<CAssaultMicro>(circuit);
 	assaultMicro->Update();
+}
+
+void CMilitaryManager::UpdateEngageMicro()
+{
+	if (!engageMicro) engageMicro = std::make_shared<CEngageMicro>(circuit);
+	engageMicro->Update();
 }
 
 void CMilitaryManager::UpdateSensorGuards()

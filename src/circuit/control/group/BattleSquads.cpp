@@ -252,6 +252,15 @@ bool CBattleSquads::ControlsDefensiveFire(const CCircuitUnit* unit) const
     return squad!=squads.end() && squad->second.defense!=0 && unit->GetTask()==squad->second.route;
 }
 
+bool CBattleSquads::Owns(const CCircuitUnit* unit) const
+{
+    if (unit == nullptr) return false;
+    const auto member = squadOf.find(unit->GetId());
+    if (member == squadOf.end()) return false;
+    const auto squad = squads.find(member->second);
+    return squad != squads.end() && squad->second.route != nullptr && unit->GetTask() == squad->second.route;
+}
+
 bool CBattleSquads::Launch(int squad)
 {
     const auto it = squads.find(squad);
@@ -560,6 +569,14 @@ float CBattleSquads::TrueReach(CCircuitDef* def, const AIFloat3& from, const AIF
 // weapon still reaches, standing along `dir` (target -> squad). O(weapons x 3).
 float CBattleSquads::StandoffFor(CCircuitUnit* unit, const AIFloat3& target, ranged::Point dir, float fraction)
 {
+    if (unit == nullptr || unit->GetCircuitDef() == nullptr) return 0.f;
+    // Owner 2026-12-07 (Juggernaut/Titan "engage_weapon"): the engage weapon (their beam laser) at its
+    // own fraction (98%) of its true reach, not the longer rockets at the template's fraction.
+    if (const CRangedWorld::Weapon* engage = military->GetRangedWorld()->EngageWeapon(unit->GetCircuitDef(), ai->GetLandCategory())) {
+        const float f = unit->GetCircuitDef()->GetEngageFraction();
+        const float r = military->GetRangedWorld()->StandoffRange(*engage, target, AIFloat3(dir.x, 0.f, dir.z), f);
+        return r > 0.f ? r : engage->range * f * .5f;
+    }
     const CRangedWorld::Weapon* best = GroundWeapon(military->GetRangedWorld().get(), ai->GetLandCategory(), unit->GetCircuitDef());
     if (best == nullptr) return unit->GetCircuitDef()->GetMaxRange() * fraction;
     // Height-aware (CRangedWorld::StandoffRange): fraction x the true reach from the stand itself.
@@ -1301,7 +1318,12 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
 {
     if (s.route == nullptr || unit == nullptr) return false;
     CCircuitDef* def = unit->GetCircuitDef();
-    const float range = def->GetMaxRange(CCircuitDef::RangeType::LAND);
+    if (def == nullptr) return false;
+    // Owner 2026-12-07 (Juggernaut/Titan): a hull with an engage weapon is held only once that weapon
+    // (the beam laser) reaches, at engage_fraction of its true reach; until then it keeps walking to
+    // its slot (StandoffFor places it at the laser) instead of stopping at rocket range.
+    const CRangedWorld::Weapon* engage = military->GetRangedWorld()->EngageWeapon(def, ai->GetLandCategory());
+    const float range = engage != nullptr ? engage->range : def->GetMaxRange(CCircuitDef::RangeType::LAND);
     if (range <= 0.f) { if (m.fireHeld) FireRelease(s, m, unit); return false; }
     const bool gun = m.rank == Rank::ARTILLERY;
     const float approach = gun ? t.fireApproach : 0.f;
@@ -1332,7 +1354,9 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
         const float d = std::sqrt(here.SqDistance2D(c.pos));
         // the engine measures to the target's edge; a small inner margin keeps the order from sliding out of range
         // owner 2026-12-06 true_reach: range_fraction x the true reach from where it stands to the target, not the flat range
-        const float reach = (t.trueReach > 0.f ? TrueReach(def, here, c.pos) : range) * t.rangeFraction + c.radius * .5f;
+        const float reach = engage != nullptr
+            ? world->Range(*engage, here, c.pos) * def->GetEngageFraction() + c.radius * .5f
+            : (t.trueReach > 0.f ? TrueReach(def, here, c.pos) : range) * t.rangeFraction + c.radius * .5f;
         if (d <= reach) {
             const int tier = c.id == s.target ? 0 : CRangedWorld::CommanderContact(c) ? 5
                 : (c.armed ? (c.mobile ? 2 : 1) : (c.mobile ? 4 : 3));

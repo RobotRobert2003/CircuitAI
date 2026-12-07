@@ -2197,6 +2197,8 @@
 			"armbanth": { //Titan
 				"role": ["assault", "heavy"],
 				"attribute": ["melee"],
+				// owner 2026-12-07: engage at the beam laser (2nd longest), 98% of its true reach, not the rockets
+				"engage_weapon": {"rank": 2, "range_fraction": 0.98},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2771,6 +2773,8 @@
 			"corkorg": {
 				"role": ["assault", "heavy"],
 				"attribute": ["melee", "solo"],
+				// owner 2026-12-07: engage at the beam laser (2nd longest), 98% of its true reach, not the rockets
+				"engage_weapon": {"rank": 2, "range_fraction": 0.98},
 				"power": 1,
 				"retreat": 0,
 				"threat": {"air": 0.1, "water": 0, "surf": 2,
