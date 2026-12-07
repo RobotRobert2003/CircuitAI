@@ -382,6 +382,7 @@ private:
         bool advancing = false, withdrawing = false;
         float laneProgress = 0.f, resistance = 0.f;
         int advanceFrame = -1, advanceCooldown = -1, collapseCheck = -1;
+        int pushTarget = -1;   // the enemy the last push placed against (-1: not pushing)
     };
 
     int TemplateIndex(const std::string& name) const;
@@ -392,7 +393,8 @@ private:
     // Owner 2026-12-06 lane reserve (ReserveSquads.cpp). O(M log M + K x P + K_s x G) per decision for M members,
     // K contacts near the post and porc, P porc, K_s static contacts and G guns (a handful each).
     void DecideReserve(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, float own, bool hasUtility, bool hasArtillery, int frame);
-    void PlaceReservePush(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& target, int frame);
+    // retarget: a new push target, sent at once past the correction_seconds gate (MaySend).
+    void PlaceReservePush(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& target, bool retarget, int frame);
     // Collapse advance helpers: the lane is clear of armed enemies (O(K x L) over every contact and ghost, every
     // collapse_check_seconds), a lane point at a distance along it, a position's distance along it (O(L)).
     bool LaneClear(const Squad& s, const BattleSquadTemplate& t);

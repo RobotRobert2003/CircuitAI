@@ -228,7 +228,7 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
         return best;
     };
     float hostile = 0.f;
-    int armedPick = -1, otherPick = -1; float armedD = 0.f, otherD = 0.f;
+    int armedPick = -1, otherPick = -1, stickyPick = -1; float armedD = 0.f, otherD = 0.f;
     for (int i : nearby) {
         const auto& c = contacts[i];
         if (c.def == nullptr || c.ghost || !c.mobile || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
@@ -236,10 +236,14 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
         if (d > alert2) continue;
         if (c.armed) hostile += c.cost * HealthShare(c);
         if (c.pos.SqDistance2D(s.post) > leash2) continue;
+        if (c.id == s.memId) stickyPick = i;
         if (c.armed) { if (armedPick < 0 || d < armedD) { armedPick = i; armedD = d; } }
         else if (otherPick < 0 || d < otherD) { otherPick = i; otherD = d; }
     }
-    const int pushPick = armedPick >= 0 ? armedPick : otherPick;
+    // The current target stays while it is still a threat (armed, or nothing armed is there): no flip-flopping
+    // between two near-equal enemies, so a retarget (sent past the 15 s correction gate) is a real one.
+    const int pushPick = stickyPick >= 0 && (contacts[stickyPick].armed || armedPick < 0) ? stickyPick
+        : armedPick >= 0 ? armedPick : otherPick;
     const float defence = own + s.porcValue * t.staticWeight;
     const bool outnumbered = t.overwhelmRatio > 0.f && hostile > 0.f && hostile >= t.overwhelmRatio * std::max(1.f, defence);
 
@@ -258,14 +262,16 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
         // Resistance round the reserve's centre: armed enemy metal x health, statics (and ghost porc) x static_weight.
         // O(K + G) for K contacts within collapse_scan and G ghosts.
         world->Nearby(centre, t.collapseScan, nearby);
-        float resist = 0.f, nearD = 0.f;
+        float resist = 0.f, nearD = 0.f; int sticky = -1;
         for (int i : nearby) {
             const auto& c = contacts[i];
             if (c.def == nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f || (c.mobile && c.ghost)) continue;
             resist += c.cost * HealthShare(c) * (c.mobile ? 1.f : t.staticWeight);
             const float d = c.pos.SqDistance2D(centre);
             if (c.mobile && (advanceAim < 0 || d < nearD)) { advanceAim = i; nearD = d; }
+            if (c.mobile && c.id == s.pushTarget) sticky = i;
         }
+        if (sticky >= 0) advanceAim = sticky;   // the enemy it is already fighting stays its target
         const float scan2 = t.collapseScan * t.collapseScan;
         for (const auto& g : world->Ghosts()) {
             if (g.def == nullptr || g.mobile || !g.armed || g.def->IsAbleToFly() || g.pos.SqDistance2D(centre) > scan2) continue;
@@ -369,8 +375,11 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
     }
     s.target = aimId; s.hostile = hostile;
 
+    if (!(mode == MODE_PUSH || (mode == MODE_ADVANCE && aimId >= 0))) s.pushTarget = -1;
     if (mode == MODE_PUSH || (mode == MODE_ADVANCE && aimId >= 0)) {
-        PlaceReservePush(s, t, aim, frame);
+        const bool retarget = aimId != s.pushTarget;
+        s.pushTarget = aimId;
+        PlaceReservePush(s, t, aim, retarget, frame);
     } else if (mode == MODE_ADVANCE) {
         // The ordinary formation marching down the lane: its anchor collapse_step ahead of the reserve's progress.
         const AIFloat3 ahead = LanePoint(s, s.laneProgress + t.collapseStep + 200.f);
@@ -409,7 +418,7 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
 // The push: each armed member at range_fraction (98%) of its own true reach from the target, fanned round it on the
 // post side (its lateral order kept, spacing apart along the arc), the utility one row behind the farthest gun.
 // A member that already has an enemy in reach holds and fires (fire_first). O(M log M + M x 3).
-void CBattleSquads::PlaceReservePush(Squad& s, const BattleSquadTemplate& t, const AIFloat3& target, int frame)
+void CBattleSquads::PlaceReservePush(Squad& s, const BattleSquadTemplate& t, const AIFloat3& target, bool retarget, int frame)
 {
     CRouteTask* route = EnsureRoute(s);
     const ranged::Point back = squad_formation::Toward(RP(target), RP(s.post), {-s.forward.x, -s.forward.z});  // target -> post
@@ -421,7 +430,8 @@ void CBattleSquads::PlaceReservePush(Squad& s, const BattleSquadTemplate& t, con
         CTerrainManager::CorrectPosition(point);
         point.y = area->GetElevationAt(point.x, point.z);
         // owner 2026-12-06: forward or back as a group, minor corrections at most every correction_seconds
-        if (!MaySend(s, t, m, unit, point, t.repath, frame)) return;
+        // (a new target is a new order: sent at once)
+        if (!(retarget && RValid(point)) && !MaySend(s, t, m, unit, point, t.repath, frame)) return;
         if (route->SetUnitRoute(unit, {point}, radius)) { m.sent = point; m.sentFrame = frame; m.sentOrder = s.order; m.sentLead = 0.f; }
     };
     struct Item { Member* m; CCircuitUnit* unit; float lateral; };
