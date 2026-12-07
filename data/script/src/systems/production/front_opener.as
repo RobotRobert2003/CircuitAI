@@ -18,15 +18,26 @@ namespace FrontOpener {
     bool closed = true;
     Task::FightType launch = Task::FightType::RAID; // the squad the gather becomes once full
 
-    // D-471: Cortex has its own chance; Legion and any other side use the shared one.
+    // D-471: Cortex has its own chance; owner 2026-12-07: Legion too; any other side uses the shared one.
     float TankChance(const string &in side) {
-        return side == "cortex" ? Global::RoleSettings::Front::VehicleTankOpenerChanceCortex
-            : Global::RoleSettings::Front::VehicleTankOpenerChance;
+        if (side == "cortex") return Global::RoleSettings::Front::VehicleTankOpenerChanceCortex;
+        if (side == "legion") return Global::RoleSettings::Front::VehicleTankOpenerChanceLegion;
+        return Global::RoleSettings::Front::VehicleTankOpenerChance;
     }
     bool Enabled() {
         return Global::RoleSettings::Front::VehicleTankOpenerChance > 0.0f
             || Global::RoleSettings::Front::VehicleTankOpenerChanceCortex > 0.0f
+            || Global::RoleSettings::Front::VehicleTankOpenerChanceLegion > 0.0f
             || Global::RoleSettings::Front::VehicleOpenerHoldArmada;
+    }
+    // Owner (2026-12-07): a Legion vehicle opener batch is all Alaris (leghades) or all Helios
+    // (leghelios), one draw per game at VehicleTankOpenerHeliosShareLegion; never Wheelies.
+    string LegionTank() {
+        const float share = Global::RoleSettings::Front::VehicleTankOpenerHeliosShareLegion;
+        if (share <= 0.0f) return "leghades";
+        if (share >= 1.0f) return "leghelios";
+        const array<float> weights = {1.0f - share, share};
+        return AiDice(weights) == 1 ? "leghelios" : "leghades";
     }
     bool WasQueued(const string &in part) {
         return Enabled() && aiTerrainMgr.GetLayoutInt("front.opener." + part) != 0;
@@ -46,9 +57,12 @@ namespace FrontOpener {
         }
         const float chance = TankChance(side);
         if (chance <= 0.0f || !UnitHelpers::IsT1VehicleLab(name)) return null;
-        const string tank = side == "cortex" ? "corgator" : (side == "legion" ? "leghades" : "");
+        const string tank = side == "cortex" ? "corgator" : (side == "legion" ? LegionTank() : "");
         if (tank == "") return null;
         CCircuitDef@ def = ai.GetCircuitDef(tank);
+        // A Helios the plant cannot build falls back to the Alaris before the batch reverts to scouts
+        if (side == "legion" && tank == "leghelios" && (def is null || !factory.circuitDef.CanBuild(def)
+            || !def.IsAvailable(ai.frame) || def.power <= 0.0f)) @def = ai.GetCircuitDef("leghades");
         if (def is null || !factory.circuitDef.CanBuild(def) || !def.IsAvailable(ai.frame)
             || def.power <= 0.0f) return null;
         // Forced 0/1 settings are deterministic and consume no random draw.

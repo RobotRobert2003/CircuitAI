@@ -410,6 +410,11 @@ namespace Front {
             // D-471: Cortex vehicle labs keep the Rascal scout, then open with
             // the RaiderOpenerCount batch as Incisors (corgator), not Rascals.
             float VehicleTankOpenerChanceCortex = 1.0f;
+            // Owner (2026-12-07): Legion vehicle plants keep the one Wheelie scout, then open with the
+            // RaiderOpenerCount batch as tanks, not ten Wheelies: all Alaris (leghades) or all Helios
+            // (leghelios), VehicleTankOpenerHeliosShareLegion of games Helios.
+            float VehicleTankOpenerChanceLegion = 1.0f;
+            float VehicleTankOpenerHeliosShareLegion = 0.5f;
             // Owner (2026-11-08): an Armada T1 vehicle plant holds its RaiderOpenerCount Blitzes at the plant
             // (FrontOpener gather) and sends them out together as one raid, instead of the native raid squads
             // that trickle out after the first group leaves. Off here, on in experimental_balanced.
