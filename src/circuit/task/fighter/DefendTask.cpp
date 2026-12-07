@@ -64,6 +64,7 @@ bool CDefendTask::CanAssignTo(CCircuitUnit* unit) const
 	CDefendTask* current = static_cast<CDefendTask*>(unit->GetTask());  // 2026-10-22: null-safe
 	if (current == nullptr || IsGather() || current->IsGather()
 		|| TreatSupportAsCombat() != current->TreatSupportAsCombat()
+		|| GetCombatRetreat() != current->GetCombatRetreat()
 		|| !CanMergeCasualtyRecovery(*current)) return false;
 	return (leader == nullptr || leader->GetCircuitDef()->GetTargetMinCost() == unit->GetCircuitDef()->GetTargetMinCost())
         && (attackPower < maxPower) && (current->GetPromote() == promote);

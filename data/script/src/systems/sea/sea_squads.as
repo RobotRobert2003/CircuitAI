@@ -311,6 +311,21 @@ namespace SeaSquads {
         }
         return false;
     }
+    bool CombatRetreatAllowed(Squad@ s) {
+        if (s is null) return true;
+        array<string>@ keys=s.joined.getKeys();
+        for (uint i=0;i<keys.length();++i) {
+            SeaOperations::Cohort@ cohort=SeaOperations::BySerial(int(parseInt(keys[i])));
+            if (cohort is null) continue;
+            for (uint j=0;j<cohort.ids.length();++j) {
+                CCircuitUnit@ unit=ai.GetTeamUnit(cohort.ids[j]);
+                if (unit !is null && unit.task !is null
+                    && (!aiMilitaryMgr.IsSquadCombatRetreat(unit.task)
+                        || SeaCombat::LightAssaultUnit(unit.id))) return false;
+            }
+        }
+        return true;
+    }
     void Publish(Squad@ s) {
         if (s is null || !s.present
             || ai.frame-s.summaryFrame<Global::RoleSettings::Sea::FleetSummarySeconds*SECOND) return;
@@ -1323,7 +1338,8 @@ namespace SeaSquads {
                             +" enemy="+int(stageEnemyMetal)+" metal="+int(gatheredMetal),1);
                     }
                 }
-                const bool outmatched=s.attacking && SeaMath::SquadUnderPressure(s.joinedPower,
+                const bool combatRetreat=CombatRetreatAllowed(s);
+                const bool outmatched=combatRetreat && s.attacking && SeaMath::SquadUnderPressure(s.joinedPower,
                     Global::RoleSettings::Sea::SquadMinPower,s.joinedMetal,s.enemyMetal,
                     Global::RoleSettings::Sea::SquadRetreatRatio);
                 // Winning attacks advance one 5% rung after holding 30 s.
@@ -1341,11 +1357,12 @@ namespace SeaSquads {
             s.bar=s.threat*Global::RoleSettings::Sea::SquadAttackScale;
             if (s.bar<Global::RoleSettings::Sea::SquadMinPower) s.bar=Global::RoleSettings::Sea::SquadMinPower;
             if (!s.failsafe && s.attacking && s.joinedLiveShips<=0) Abort(s,"spent");
-            if (!s.failsafe && s.attacking && SeaMath::SquadRebuild(s.joinedLiveShips,s.committedShips,
+            const bool combatRetreat=CombatRetreatAllowed(s);
+            if (combatRetreat && !s.failsafe && s.attacking && SeaMath::SquadRebuild(s.joinedLiveShips,s.committedShips,
                 Global::RoleSettings::Sea::SquadMinShips,Global::RoleSettings::Sea::SquadLossShare)) {
                 Abort(s,"casualties"); continue;
             }
-            if (s.attacking && SquadronHealthTripped(s)) {
+            if (combatRetreat && s.attacking && SquadronHealthTripped(s)) {
                 Abort(s,"fleet health"); continue;
             }
             // A flagship leads while present; otherwise keep the strongest

@@ -362,6 +362,7 @@ namespace Sea {
             // threats retain permission to break the assignment.
             bool SquadOpposingStarts = false;
             int SquadMinShips = 0;
+            bool LightAssaultNoRetreat = false;
             int SquadBreakoutShips = 20;
             int SquadBreakoutStartSeconds = 900;
             int SquadBreakoutStep = 5;

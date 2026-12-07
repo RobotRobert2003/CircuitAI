@@ -75,6 +75,7 @@ bool CAttackTask::CanAssignTo(CCircuitUnit* unit) const
     const auto* other = dynamic_cast<const CAttackTask*>(unit->GetTask());
 	if (other != nullptr && TreatSupportAsCombat() != other->TreatSupportAsCombat()) return false;
 	if (other != nullptr && !CanMergeCasualtyRecovery(*other)) return false;
+    if (other != nullptr && GetCombatRetreat() != other->GetCombatRetreat()) return false;
     const bool focused = geom::is_valid(attackFocus);
     const bool otherFocused = other != nullptr && geom::is_valid(other->attackFocus);
     if (focused != otherFocused
