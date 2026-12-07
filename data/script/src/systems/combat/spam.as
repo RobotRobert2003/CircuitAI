@@ -374,6 +374,14 @@ namespace Spam {
                 factoryVersion.set(key, routesVersion);
             }
         }
+        for (uint i = 0; i < followers.length(); ++i) {
+            const string key = "" + followers[i].id;
+            int previous = -1;
+            if (!factoryVersion.get(key, previous) || previous != routesVersion) {
+                followers[i].CmdFactoryRoute(_RouteOfKey(_LaneKey(key), followers[i].GetPos(ai.frame)));
+                factoryVersion.set(key, routesVersion);
+            }
+        }
     }
 
     // Poll the AI's combat focus and rebuild every lane when it has moved far

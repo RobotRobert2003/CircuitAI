@@ -22,6 +22,7 @@
 #include "task/static/EnemyReclaimPolicy.h"
 #include "task/static/PatrolTask.h"
 #include "unit/FactoryData.h"
+#include "unit/RangedPolicyParse.h"
 #include "CircuitAI.h"
 #include "util/GameAttribute.h"
 #include "util/Utils.h"
@@ -563,8 +564,10 @@ void CFactoryManager::ReadConfig()
 			cdef->SetAssaultPolicy(policy);
 		}
 		if (cdef->IsAttrRanged()) {
-			// Invalid containers/types must disable this opt-in controller, not
-			// throw while parsing an otherwise usable profile.
+			// D-430: the legacy attribute path and the ranged controller's presets
+			// share one parser (unit/RangedPolicyParse.cpp). Invalid containers or
+			// types disable this opt-in controller, not throw while parsing an
+			// otherwise usable profile.
 			const Json::Value settings = behaviour["ranged"].isObject() ? behaviour["ranged"] : Json::Value(Json::objectValue);
 			RangedPolicy policy;
 			bool valid = behaviour["ranged"].isObject();
@@ -816,6 +819,7 @@ void CFactoryManager::ReadConfig()
 			else {
 				circuit->LOG("CONFIG %s: %s has invalid ranged policy; ranged disabled", cfgName.c_str(), defName.c_str());
 				cdef->DelAttribute(ATTR_TYPE(RANGED));
+				cdef->ClearRangedPolicy();
 			}
 		}
 

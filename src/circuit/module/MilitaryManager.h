@@ -36,6 +36,8 @@ class CFGuardTask;
 class CRangedWorld;
 class CAssaultMicro;
 class CBattleSquads;
+class CLeaseTask;
+class IUnitController;
 
 namespace TaskF {
 	struct SFightTask {
@@ -129,6 +131,10 @@ public:
 	IUnitTask* EnqueueEscortStrike();  // AirLiches: strikers that guard a raid (CEscortStrikeTask)
 	IUnitTask* EnqueueCargoHold(int transportId);
 	virtual CRetreatTask* EnqueueRetreat() override;
+	// D-430: the lease a unit controller (the ranged controller) holds its
+	// unit through while it acts on it directly; the builder manager has
+	// the same for commanders. Never resumes implicitly on removal.
+	CLeaseTask* EnqueueLease(IUnitController* controller, IUnitTask* previous);
 
 	/*
 	 * Pulse-weapon target policy (Juno). A pulse weapon does no damage: its
@@ -883,6 +889,17 @@ public:
 	float GetRangeUnitCountCompensatorScale();
 	IUnitTask* TryMakeRangedTask(CCircuitUnit* unit);
 	std::shared_ptr<CRangedWorld> GetRangedWorld();
+	// The unit monitor reads the world without creating it (GroupMonitor.h).
+	const CRangedWorld* PeekRangedWorld() const { return rangedWorld.get(); }
+	// Unit monitor widget feed (control/group/GroupMonitor.h): on request only.
+	std::string DescribeGroups(int minTaskMembers) const;
+	std::string DescribeUnitGroups(int unitId) const;
+	std::string DescribeMonitorCodes() const;  // D-508: the decode table of the two above
+	// D-509: the anti-air escort type this factory should start now for the
+	// battle groups, or null (CBattleGroupController::AirRequest).
+	CCircuitDef* BattleGroupAirRequest(CCircuitUnit* factory) const;
+	// D-514: the repair crew type this factory should start for a battle group, or null.
+	CCircuitDef* BattleGroupCrewRequest(CCircuitUnit* factory) const;
 	bool HasRangedUnits() const;
 	// Owner 2026-11-24: battle squads (control/group/BattleSquads.h); null before InitMilitary.
 	CBattleSquads* GetBattleSquads() const { return battleSquads.get(); }

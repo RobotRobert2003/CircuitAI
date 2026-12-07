@@ -24,8 +24,19 @@ public:
     // and with spam_radar_dots an unidentified ground radar dot). Public so the
     // military manager's spam hold uses the same rule outside the controller.
     static bool Spam(const RangedPolicy& policy,const CRangedWorld::Contact& c);
+    // D-432: read by the support controller to build its directive.
+    CRangedWorld& World() { return world; }
+    const CRangedWorld& World() const { return world; }  // D-513: the disengage rule reads the rush hold
+    const CRangedWorld::Capabilities& Caps() const { return caps; }
+    // D-433: the hazard the last cohort decision escaped from, for the
+    // retreat rule's escape test (control/unit/DisengageRule.cpp).
+    struct Danger { bool present=false, mobile=false; float speed=0.f, range=0.f; int frame=-1; };
+    const Danger& LastDanger() const { return lastDanger; }
+    float MaxRange() const;
 private:
     void SelectTarget(CCircuitUnit* unit,int id,int weapon,float damage,float score=-1.f);
+    // D-511: an identified structure out of sight and radar, and its last known position.
+    bool RememberedStructure(int enemyId,springai::AIFloat3& pos) const;
     bool Move(CCircuitUnit* unit,const springai::AIFloat3& destination,bool escape,bool urgent=false);
     // Owner 2026-12-03: walk to the true, height-adjusted firing range of a ghost out of reach.
     bool GhostApproach(CCircuitUnit* unit,const springai::AIFloat3& pos,int frame,const SGhostApproach& ghost);
@@ -94,6 +105,12 @@ private:
     bool completedMove=false;
     int moveObjective=-1, moveMode=-1;
     int pokePhase=-1; // owner 2026-10-17: -1 not poking, 1 stepping in, 0 stepping out
+    int lineOrderFrame=-1; // D-430: the line order this hull last moved under
+    bool tucking=false;    // D-432: moving to the support tuck point
+    int siegeTower=-1;     // D-507: the tower this rear hull besieges (SafeMove), -1: none
+    bool groundTarget=false; // D-511: `target` is held as a ground target at its last known position
+    Danger lastDanger;     // D-433
+    int noScreenOrderFrame=-1; // D-433: the fallback station this hull last moved under
     bool moving=false, issuing=false, released=false, cloakWanted=false, reorient=false;
     float reservedDamage=0.f;
     float heldScore=0.f; int heldScoreFrame=-1; // current target's score, the tick it last passed the candidate filters

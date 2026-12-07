@@ -37,7 +37,7 @@ class CQueryCostMap;
 class CBRepairTask;
 class CBReclaimTask;
 class CCombatTask;
-class CControlledTask;
+class CLeaseTask;
 class IUnitController;
 class CBRestoreTask;
 class CRestoreControl;
@@ -330,7 +330,7 @@ public:
 	unsigned int GetWorkerCount() const { return workers.size(); }
     IUnitTask* EnqueueCommanderGroupFollow(CCircuitUnit* leader,float radius);
     // D-388: the task a unit controller holds its unit with (formerly EnqueueCommander).
-    CControlledTask* EnqueueControlled(IUnitController* controller,IUnitTask* previous);
+    CLeaseTask* EnqueueLease(IUnitController* controller,IUnitTask* previous);
 	// Terrain restore (owner 2026-10-31): a detached task (not in buildTasks,
 	// not saved) created and assigned by CRestoreControl only.
 	CBRestoreTask* EnqueueRestore(const springai::AIFloat3& position, float radius, int reason, int maxFrames);

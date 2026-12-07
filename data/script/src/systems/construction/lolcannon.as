@@ -3418,6 +3418,67 @@ namespace LolCannon {
         return false;
     }
 
+    // The cover begins: crew members that can build none of it (the T1 air and ground
+    // crews) go back to native work instead of idling through it.
+    void ReleaseUnable()
+    {
+        array<string>@ keys = crewOf.getKeys();
+        int let = 0;
+        for (uint i = 0; i < keys.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(parseInt(keys[i]));
+            bool able = false;
+            if (u !is null && u.circuitDef !is null)
+                for (int g = 0; g < 3 && !able; ++g) able = ExtraDef(g) !is null && u.circuitDef.CanBuild(ExtraDef(g));
+            if (able) continue;
+            int64 v = -1;
+            crewOf.get(keys[i], v);
+            const int kind = int(v);
+            crewOf.delete(keys[i]);
+            if (kind >= 0 && kind <= GROUND && crewCount[kind] > 0) --crewCount[kind];
+            ++let;
+        }
+        recruitsAir.resize(0); recruitsGround.resize(0);
+        if (let > 0) GenericHelpers::LogUtil("[LolCannon] cover: " + let + " crew released that can build none of it", 1);
+    }
+
+    // The cover needs T2 constructors (All That Glitters 2026-11-07: the crew had lost
+    // its starter and 3 of 5 storage crew by then; 11-07 test: two covers ended in 1 s
+    // with no crew member able to build any of it). Every 10 s in EXTRAS our finished
+    // constructors that can build the cover (the T2 air ones, and T2 ground ones as
+    // stand-ins) are taken off their tasks, up to 1 + Storages crew able to build it.
+    void ClaimCoverCrew()
+    {
+        if (ai.frame < nextCoverClaim) return;
+        nextCoverClaim = ai.frame + 10 * SECOND;
+        const int want = 1 + Wanted(STORE);
+        int able = 0;
+        array<string>@ keys = crewOf.getKeys();
+        for (uint i = 0; i < keys.length(); ++i)
+            if (CanCover(ai.GetTeamUnit(parseInt(keys[i])))) ++able;
+        if (able >= want) return;
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        int taken = 0;
+        for (uint i = 0; i < ids.length() && able < want; ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+            if (u is null || u.circuitDef is null || u.GetBuildProgress() < 1.0f || crewOf.exists(Key(u.id))) continue;
+            const string name = u.circuitDef.GetName();
+            if (!IsT2Air(name) && T2_GROUND.find(name) < 0) continue;   // constructors only, never labs or turrets
+            if (u.task !is null && u.task.GetType() == int(Task::Type::PLAYER)) continue;   // a player's own unit
+            if (!CanCover(u) || !Claim(u, STORE, "taken off its task for the cover")) continue;
+            IUnitTask@ t = BuilderTask(u);
+            if (t !is null) aiBuilderMgr.AssignTask(u, t);
+            ++able; ++taken;
+        }
+        if (taken > 0) GenericHelpers::LogUtil("[LolCannon] cover: " + taken + " T2 constructor(s) taken for it, " + able + " of " + want + " able", 1);
+    }
+
+    bool CanCover(CCircuitUnit@ u)
+    {
+        if (u is null || u.circuitDef is null) return false;
+        for (int g = 0; g < 3; ++g) if (ExtraDef(g) !is null && u.circuitDef.CanBuild(ExtraDef(g))) return true;
+        return false;
+    }
+
     // Release every crew member but the two kinds given (and the turret crews, air
     // and T1 ground, with `turretCrews`).
     void KeepOnly(int a, int b, bool turretCrews, const string &in why)

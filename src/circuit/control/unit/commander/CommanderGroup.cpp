@@ -1,6 +1,6 @@
 #include "task/builder/CommanderGroupFollowTask.h"
 #include "task/builder/BraceTask.h"
-#include "control/core/ControlledTask.h"
+#include "control/core/LeaseTask.h"
 #include "control/core/Ownership.h"
 #include "control/kernel/CommanderGroupWork.h"
 #include "control/unit/commander/CommanderController.h"
@@ -1300,7 +1300,7 @@ void CCommanderController::GroupDroneAA(CCircuitUnit* anchor,int frame) {
         // A controller-owned commander (engagement, T3, doctrine, a tower/porc/shelling
         // keep-out) is left alone; only a withdrawal from the drones themselves yields,
         // as the military drone AA already lets a commander do (CommanderKeepOut.cpp aaJob).
-        if(dynamic_cast<CControlledTask*>(task)) {
+        if(dynamic_cast<CLeaseTask*>(task)) {
             const auto* state=Handles(unit)?states.Find(unit->GetId()):nullptr;
             if(!state || !state->keep.active || std::strcmp(state->keep.reason,"drones")!=0) return;
         }
