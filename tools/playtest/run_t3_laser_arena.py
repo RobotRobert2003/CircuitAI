@@ -58,6 +58,8 @@ def main():
     p.add_argument('--speed', type=float, default=10)
     p.add_argument('--bonus', default='50', help='handicap percent for the AI team')
     p.add_argument('--launch', action='store_true', help='launch and watch through playtest.py (default: stage only)')
+    p.add_argument('--blind', action='store_true', help='no global LOS for the AI: its heavies meet the targets on their own way '
+                   '(FIGHT orders: the engine stops them at the first weapon that reaches, the 12-07 failure)')
     a = p.parse_args()
     units_list = [u.strip() for u in a.units.split(',') if u.strip()] or UNITS
     targets = SCENARIOS[a.scenario]
@@ -94,8 +96,8 @@ def main():
     (d / 'LuaUI/Config').mkdir(parents=True, exist_ok=True)
     lua = lambda rows: '{' + ','.join('{"%s",%d,%d}' % r for r in rows) + '}'
     units = [(u, GANTRY[0] + 160 * (i % 4), GANTRY[1] + 180 * (i // 4)) for i, u in enumerate(units_list)]
-    conf = ('return {scenario="%s", placeAt=%d, unitsAt=%d, watchSec=%d, losOnAt=60, targets=%s, base=%s, units=%s, '
-            'targetDefs={%s}}\n') % (a.scenario, place_at, units_at, int(a.watch_minutes * 60), lua(targets), lua(BASE), lua(units),
+    conf = ('return {scenario="%s", placeAt=%d, unitsAt=%d, watchSec=%d, losOnAt=%s, targets=%s, base=%s, units=%s, '
+            'targetDefs={%s}}\n') % (a.scenario + ('-blind' if a.blind else ''), place_at, units_at, int(a.watch_minutes * 60), 'nil' if a.blind else '60', lua(targets), lua(BASE), lua(units),
                                      ''.join('%s=true,' % r[0] for r in {(r[0],) for r in targets}))
     (d / 'LuaUI/Config/t3_laser_arena.lua').write_text(conf)
     (d / 'scenario.json').write_text(json.dumps({'dll': a.dll, 'map': MAP, 'scenario': a.scenario, 'gantry': GANTRY,
