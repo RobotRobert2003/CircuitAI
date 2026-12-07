@@ -1301,7 +1301,20 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
     // true_reach: a cannon reaches past its flat range downhill (WeaponReach.h), so the query is widened.
     world->Nearby(here, range * (t.trueReach > 0.f ? 1.4f : 1.f) + approach + 64.f, fireNearby);
     int best = -1, bestTier = 99; float bestD = 0.f;
-    int walk = -1; float walkD = 0.f;
+    int walk = -1, walkTier = 99; float walkD = 0.f;
+    // Owner 2026-12-06 (Delta Siege Dry, AI 11: five Barrages stood 20 s with no order 540-620 elmos from
+    // idle radar-dot Thugs, reach 524): a gun with nothing in reach walks to the nearest enemy it outranges
+    // within reach + fire_approach, structure or mobile, seen or radar, unless an armed structure we can see
+    // covers the spot it would fire from. The squad's own target first.
+    auto coveredByPorc = [&](const AIFloat3& stand) {
+        for (int j : fireNearby) {
+            const auto& p = contacts[j];
+            if (p.mobile || !p.armed || p.def == nullptr) continue;
+            const float r = p.groundRange + 32.f;
+            if (stand.SqDistance2D(p.pos) <= r * r) return true;
+        }
+        return false;
+    };
     for (int i : fireNearby) {
         const auto& c = contacts[i];
         if (c.def == nullptr || c.ghost || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
@@ -1314,9 +1327,13 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
             const int tier = c.id == s.target ? 0 : CRangedWorld::CommanderContact(c) ? 5
                 : (c.armed ? (c.mobile ? 2 : 1) : (c.mobile ? 4 : 3));
             if (tier < bestTier || (tier == bestTier && d < bestD)) { best = i; bestTier = tier; bestD = d; }
-        } else if (gun && approach > 0.f && c.id == s.target && !c.mobile && c.los
-                && c.groundRange + 16.f < range && d <= reach + approach) {
-            walk = i; walkD = d;
+        } else if (gun && approach > 0.f && d <= reach + approach && (c.armed ? c.groundRange + 64.f : 0.f) < reach) {
+            const int tier = c.id == s.target ? 0 : (c.armed ? 1 : 2);
+            if (tier > walkTier || (tier == walkTier && d >= walkD)) continue;
+            const float k = std::max(0.f, reach - 24.f) / std::max(1.f, d);
+            const AIFloat3 stand(c.pos.x + (here.x - c.pos.x) * k, 0.f, c.pos.z + (here.z - c.pos.z) * k);
+            if (coveredByPorc(stand)) continue;
+            walk = i; walkD = d; walkTier = tier;
         }
     }
     const int pick = best >= 0 ? best : walk;
@@ -1329,9 +1346,9 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
         || frame - m.fireOrder >= int(t.fireHoldSeconds * FRAMES_PER_SEC);
     if (renew) {
         const int timeout = frame + int(t.fireHoldSeconds * FRAMES_PER_SEC) + FRAMES_PER_SEC;
-        if (c.mobile) {
+        if (c.mobile && !walking) {
             TRY_UNIT(ai, unit, unit->CmdStop(); unit->CmdSetTarget(enemy);)
-        } else {
+        } else {   // a structure, or any target walked to: the engine's ATTACK closes the last elmos
             unit->Attack(enemy, false, timeout, false);
         }
         if (t.log > 0.f && (m.fireTarget != c.id || m.fireApproach != walking))

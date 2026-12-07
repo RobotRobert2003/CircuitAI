@@ -27,6 +27,9 @@
 		"artillery": ["armmanni", "armmart", "armmerl", "armsnipe", "armsptk", "cormart", "corban", "corvroc", "cormort",
 			"legamcluster", "legmed", "legavroc", "legsrail", "leghrk"],
 		"utility_ahead": 110, "screen_ahead": 130, "spacing": 80, "row_width": 480, "row_depth": 72,
+		// owner 2026-12-06 (Delta Siege Dry: "artillery fires from range and retreats only on real danger"): hold and
+		// fire on anything in reach, walk the last elmos to an enemy we outrange (fire_first/fire_approach, see t1_vehicle_artillery)
+		"fire_first": 1, "fire_approach": 250, "fire_hold_seconds": 16,
 		"utility_trail": 100, "artillery_trail": 160,   // owner 2026-11-30: utility and guns trail the heavies where they stand
 		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
 		"threat_radius": 1600, "engage_radius": 2200, "static_weight": 1.5,
@@ -82,7 +85,7 @@
     // only with a clear edge (advantage_enter 1.4, momentum_caution 1) and steps back from 1.5 x its value.
     "lane_caution": {
         "range_fraction": 0.98, "screen_range_fraction": 0.98, "true_reach": 1,
-        "fire_first": 1, "fire_approach": 0, "fire_hold_seconds": 12,
+        "fire_first": 1, "fire_approach": 200, "fire_hold_seconds": 12,
         "spacing": 64, "row_width": 480, "row_depth": 64,
         "pace_step": 250, "pace_tolerance": 160, "wait_seconds": 10, "repath": 48, "period": 0.5,
         "threat_radius": 1600, "engage_radius": 1900, "seek_radius": 2000, "static_weight": 1.5,
@@ -215,6 +218,9 @@
 			"legaradk", "legajamk", "legadvaabot", "legavrad", "legavjam", "legvflak"],
 		"artillery": ["armvang", "corcat", "legelrpcmech"],
 		"utility_ahead": 140, "screen_ahead": 170, "spacing": 140, "row_width": 600, "row_depth": 140,
+		// owner 2026-12-06 (Delta Siege Dry: "artillery fires from range and retreats only on real danger"): hold and
+		// fire on anything in reach, walk the last elmos to an enemy we outrange (fire_first/fire_approach, see t1_vehicle_artillery)
+		"fire_first": 1, "fire_approach": 250, "fire_hold_seconds": 16,
 		"utility_trail": 120, "artillery_trail": 220,
 		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
 		"threat_radius": 2400, "engage_radius": 3000, "static_weight": 1.5,

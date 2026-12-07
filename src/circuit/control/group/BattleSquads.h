@@ -158,9 +158,10 @@ struct BattleSquadTemplate {
     //                      weapon reach is held where it stands and fires: an ATTACK order on a structure
     //                      (the squad's aim first), priority fire (SET_TARGET) on a mobile, and no formation
     //                      slot until nothing is in reach. Not while withdrawing or walking home. 0: off.
-    //   fire_approach      > 0: an artillery member with nothing in reach whose squad aim is a seen structure
-    //                      it outranges, within reach + fire_approach, gets one ATTACK order on it, so the
-    //                      engine walks it the last elmos into range ("stalled almost in range").
+    //   fire_approach      > 0: an artillery member with nothing in reach walks (one engine ATTACK) to the nearest
+    //                      enemy it outranges within reach + fire_approach, structure or mobile, seen or on radar,
+    //                      the squad's target first, unless a seen armed structure covers the spot it would fire
+    //                      from ("stalled almost in range"; Delta Siege Dry 12-06: Barrages idle by radar Thugs).
     //   fire_hold_seconds  the ATTACK order's timeout; a held member's order is renewed after this long.
     float fireFirst = 0.f, fireApproach = 0.f, fireHoldSeconds = 20.f;
     // Owner 2026-12-06 (AI 13 Thanatos/Arquebus and AI 8 Daedalus/Myrmidon groups spent their walk to the front
