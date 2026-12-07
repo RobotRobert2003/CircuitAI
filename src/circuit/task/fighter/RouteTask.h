@@ -73,6 +73,17 @@ public:
 	void SetLanes(int count, float spacing, float endSpread);
     void SetRowSpacing(float spacing); // opt-in rows; legacy routes use zero
 	void SetTraversal(bool preserveWaypoints, float radius, bool fightAtEnd);
+	/*
+	 * Owner 2026-12-07 (Glacial Gap, TECH flank Recluse/Termite/Arquebus): opt-in stall skip for
+	 * a waypoint route (SetTraversal preserve). The route is the lane's 64-elmo cell chain, so
+	 * some points land on our own structures (a mex, the home base); the engine then circles the
+	 * point at full speed and never fails it, and the 600 s order timeout never ends it. A unit
+	 * whose head order has not come STALL_PROGRESS closer for `seconds`, or whose move failed,
+	 * is sent on from the next waypoint instead (an alternate move, not the same point again).
+	 * A point two units skipped is left out of later dispatches. 0 = off (default).
+	 */
+	void SetStallSkip(float seconds);
+	virtual void OnUnitMoveFailed(CCircuitUnit* unit) override;
     void SetHoldPosition(bool enabled) { holdPosition = enabled; }
     void SetFormationControl(bool enabled) { formationControl = enabled; }
 	// Opt-in looping engine patrol; ordinary routes retain their traversal.
@@ -212,6 +223,16 @@ private:
     bool SetPriorityTarget(int id, bool naval);
     void IssuePriorityTarget(CCircuitUnit* unit, int id, bool naval, bool land = false);
     std::map<CCircuitUnit*, int> issuedVersion;
+    // Owner 2026-12-07: SetStallSkip state. Blocked points are keyed by position (32-elmo
+    // cell), so a lane recalculation that keeps the point keeps the knowledge.
+    struct SStall { float x = 0.f, z = 0.f, best = 0.f; int since = -1; };
+    std::map<CCircuitUnit*, SStall> stalls;
+    std::map<CCircuitUnit*, int> lastSkip;
+    std::map<std::pair<int, int>, int> blockedPoints;
+    int stallFrames = 0;
+    bool StallStep(CCircuitUnit* unit, int frame);
+    bool SkipHead(CCircuitUnit* unit, int frame, const char* why);
+    bool IsBlockedPoint(const springai::AIFloat3& p) const;
 };
 
 } // namespace circuit

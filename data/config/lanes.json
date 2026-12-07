@@ -41,6 +41,7 @@
 	"flank_enabled": true,
 	"flank_min_metal": 200,
 	"flank_site_radius": 1200,
+	"flank_stall_seconds": 12,        // a flank unit no closer to its next waypoint this long skips it (0 = off)
 	"flank_unit_armada": "armsptk",
 	"flank_unit_cortex": "cortermite",
 	"flank_unit_legion": "legsrail",
