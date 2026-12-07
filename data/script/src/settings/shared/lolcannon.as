@@ -207,6 +207,10 @@ namespace LolCannon {
     float LowIncomeMetal = 100.0f;
     float LowIncomeEnergy = 2000.0f;
     int LowIncomeSeconds = 10;
+    // owner 2026-12-06: turrets ready, no cannon order or frame, and no crew member able to build
+    // the cannon for this long - the program is given up and its crew released (0: off)
+    int NoBuilderAbandonSeconds = 120;
+    int NoBuilderRetrySeconds = 300;   // the next program no sooner than this after such an abandon
     float StarterFarElmos = 1500.0f;
     // owner 2026-12-05 (All That Glitters 11-27): a crew member with nothing to build waits at
     // the site's home side (StageBack towards home), sent there when it idles more than

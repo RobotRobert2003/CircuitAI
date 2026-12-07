@@ -3564,13 +3564,39 @@ namespace LolCannon {
         return true;
     }
 
+    // owner 2026-12-06 (Rosetta AI 8; reproduced headless on Full Metal Plate: 22/22 turrets,
+    // no T2 constructor ever joined, 10 air crew waited 7+ min): the turrets are ready, no
+    // cannon order or frame exists, and no crew member can build the cannon (the T1 air crew
+    // cannot) for NoBuilderAbandonSeconds - the program is given up and the crew released.
+    // O(crew) once a second in BUILD only.
+    int noBuilderFrom = -1;
+    bool NoBuilderAbandon()
+    {
+        if (phase != BUILD || Global::LolCannon::NoBuilderAbandonSeconds <= 0 || turretsReadyFrom < 0
+            || (gunTask !is null && !gunTask.IsDead()) || ProjectGun() !is null) { noBuilderFrom = -1; return false; }
+        CCircuitDef@ gun = Gun();
+        if (gun is null || Alive(recruitsT2) > 0) { noBuilderFrom = -1; return false; }   // a T2 constructor is on its way
+        array<string>@ keys = crewOf.getKeys();
+        for (uint k = 0; k < keys.length(); ++k) {
+            CCircuitUnit@ u = ai.GetTeamUnit(parseInt(keys[k]));
+            if (u !is null && u.circuitDef !is null && u.circuitDef.CanBuild(gun)) { noBuilderFrom = -1; return false; }
+        }
+        if (noBuilderFrom < 0) { noBuilderFrom = ai.frame; return false; }
+        const int held = (ai.frame - noBuilderFrom) / SECOND;
+        if (held < Global::LolCannon::NoBuilderAbandonSeconds) return false;
+        noBuilderFrom = -1;
+        AbandonProgram("the turrets stood " + held + " s with no crew member able to build " + gun.GetName(), "no_builder");
+        nextPlan = ai.frame + Global::LolCannon::NoBuilderRetrySeconds * SECOND;   // not straight back into the same wait
+        return true;
+    }
+
     void AbortIfLive(IUnitTask@ t)
     {
         if (t !is null && !t.IsDead()) aiBuilderMgr.AbortTask(t);
     }
 
     // The whole program given up where it stands (no new site, no walk home): see LowIncomeAbandon.
-    void AbandonProgram(const string &in why)
+    void AbandonProgram(const string &in why, const string &in tag = "low_income")
     {
         const int was = phase;
         // the crew, by id, before the lists are cleared
@@ -3579,7 +3605,7 @@ namespace LolCannon {
         for (uint k = 0; k < keys.length(); ++k) crewIds.insertLast(parseInt(keys[k]));
         GenericHelpers::LogUtil("[LolCannon] program abandoned at (" + int(site.x) + ", " + int(site.z) + "), phase " + was + ": " + why
             + "; " + crewIds.length() + " crew back to the constructor pool", 1);
-        GenericHelpers::LogUtil("[LolCannon] REPORT abandoned_low_income at=" + (ai.frame / SECOND) + "s site=" + int(site.x) + "," + int(site.z)
+        GenericHelpers::LogUtil("[LolCannon] REPORT abandoned_" + tag + " at=" + (ai.frame / SECOND) + "s site=" + int(site.x) + "," + int(site.z)
             + " phase=" + was + " crews=" + crewCount[STARTER] + "+" + crewCount[AIR] + "+" + crewCount[STORE] + "+" + crewCount[GROUND], 1);
         // crew and phase first: aborting an order below can make native re-ask a builder at once
         // (AiMakeTask -> BuilderTask), which must find no program and no crew by then
@@ -3636,6 +3662,7 @@ namespace LolCannon {
     {
         // owner 2026-12-06: income collapsed - the whole program is given up and its crew released
         if (LowIncomeAbandon()) return;
+        if (NoBuilderAbandon()) return;
         // owner 2026-11-11: a cannon killed while its strip or cover still went up is rebuilt at once
         if ((phase == STORES || phase == EXTRAS) && LostBeforeIdle()) return;
         if (phase == CLEAR) { AdvanceClear(); return; }
@@ -3662,7 +3689,7 @@ namespace LolCannon {
             // owner 2026-12-06: a lost cannon is not rebuilt while income is low (the rebuild would
             // only be abandoned again LowIncomeSeconds later)
             if (!IncomeLow() && CheckLost()) return;
-            if (!MoreCannons() || ai.frame < nextPlan) return;
+            if (!MoreCannons() || ai.frame < nextPlan || IncomeLow()) return;
             // a further cannon only while every earlier one stands (a lost one is rebuilt first, above)
             for (uint i = 0; i < doneSites.length(); ++i)
                 if (aiBuilderMgr.FindOwnNear(doneSites[i], 96.0f, Gun()) is null) return;
