@@ -46,8 +46,13 @@ the lolcannon program (lolcannon.as), TECH only:
           released. One block a game; GiveUpSeconds (1800) without it done
           releases the crew and tries a new site after RetrySeconds.
 
-Owner 2026-11-11: with the lolcannons on (LolCannon::Enabled) and
-AfterLolCannons (2) > 0, every TECH builds the block, with no roll and no
+Owner 2026-12-06: with the lolcannons on and AfterGantries (1) > 0, every TECH
+builds the block (no roll) once its first gantry stands and MetalIncomeGate (500)
+holds, before the lolcannon program's 600 gate; heavy-defence anchor as above.
+AfterLolCannons is now 0 (was 2: the block almost never came).
+
+Owner 2026-11-11 (off since 2026-12-06): with the lolcannons on (LolCannon::Enabled) and
+AfterLolCannons > 0, every TECH builds the block, with no roll and no
 metal gate, once its second lolcannon stands; the anchor is an enemy start
 neither lolcannon was sited against (the nearest our base first, the next
 after each failed search or give-up), so the block stands 50-80% of the LRPC's
@@ -96,7 +101,24 @@ namespace LrpcBlock {
     // Owner 2026-11-11: with the lolcannons on, the block follows the AfterLolCannons-th
     // lolcannon (every TECH, no roll) and is anchored on a third enemy start.
     bool FollowsLolCannons() { return Global::LolCannon::Enabled && Global::LrpcBlock::AfterLolCannons > 0; }
-    bool On() { return (Global::LrpcBlock::Enabled || FollowsLolCannons()) && Global::AISettings::Role == AiRole::TECH; }
+    // Owner 2026-12-06: with the lolcannons on, every TECH builds the block after its AfterGantries-th
+    // gantry, at MetalIncomeGate - before the lolcannon program's own gate
+    bool FollowsGantry() { return Global::LolCannon::Enabled && Global::LrpcBlock::AfterGantries > 0 && !FollowsLolCannons(); }
+    bool On() { return (Global::LrpcBlock::Enabled || FollowsLolCannons() || FollowsGantry()) && Global::AISettings::Role == AiRole::TECH; }
+
+    // Our finished gantries (land and water). O(our units); called at most every 30 s while waiting.
+    int OwnGantries()
+    {
+        const array<string> names = UnitHelpers::GetAllGantries();
+        int n = 0;
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+            if (u is null || u.circuitDef is null || u.GetBuildProgress() < 1.0f) continue;
+            if (names.find(u.circuitDef.GetName()) >= 0) ++n;
+        }
+        return n;
+    }
     int startTries = 0;              // failed site searches against the untargeted starts (rotates through them)
 
     // The enemy starts no lolcannon of ours was sited against, nearest our base first.
@@ -755,6 +777,17 @@ namespace LrpcBlock {
                     + " turrets, crew " + int(Global::LrpcBlock::CrewShare * 100.0f) + "% of our T1/T2 constructors; anchor " + anchorWhat, 1);
                 ClaimCrew();
                 return;
+            }
+            if (FollowsGantry() && gateOpenAt < 0) {
+                const int g = OwnGantries();
+                if (g < Global::LrpcBlock::AfterGantries) {
+                    nextPlan = ai.frame + 30 * SECOND;
+                    if (ai.frame >= nextGateLog) {
+                        nextGateLog = ai.frame + 120 * SECOND;
+                        GenericHelpers::LogUtil("[LrpcBlock] waiting for gantry " + Global::LrpcBlock::AfterGantries + " (" + g + " stand)", 1);
+                    }
+                    return;
+                }
             }
             const float m = Economy::GetMinMetalIncomeLast10s(), e = Economy::GetMinEnergyIncomeLast10s();
             if (!Economy::IncomeWindowReady() || m < Global::LrpcBlock::MetalIncomeGate || e < Global::LrpcBlock::MinEnergyIncome) {
