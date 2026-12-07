@@ -12,7 +12,7 @@ HEAVY LRPC BLOCK
 
 Owner, 2026-11-02: a TECH that won its roll (experimental_balanced main.as,
 60%) builds, once it makes MetalIncomeGate (500) metal/s, a tight cluster of
-Guns (6) long range plasma cannons (Basilica armbrtha, Intimidator corint,
+Guns (6) long range plasma cannons (Basilica armbrtha, Basilisk corint,
 Olympus leglrpc) within reach of the enemy heavy defences in front, between
 RangeFar (80%) and RangeNear (50%) of the cannon's range away. Modelled on
 the lolcannon program (lolcannon.as), TECH only:
