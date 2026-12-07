@@ -74,8 +74,11 @@ namespace DefensiveGroups {
     }
     // Owner 2026-12-06: a FRONT the edge lanes judged dead, or with no economy,
     // never takes a response slot (Darkside 12-05: dead team 14 kept one).
+    // TeamEconomy tracks allies only (our own team is never in it, so Alive(own) is false), and an
+    // ally never refreshed yet (Frame -1) is not known dead.
     bool DeadFront(int team) {
-        return EdgeLanes::deadFrame.exists(""+team) || !TeamEconomy::Alive(team);
+        if (EdgeLanes::deadFrame.exists(""+team)) return true;
+        return team!=ai.teamId && TeamEconomy::Frame(team)>=0 && !TeamEconomy::Alive(team);
     }
     // One responder group per AI. Roster start seats are the persistent FRONT
     // lanes; the impacted seat and its nearest living neighbour answer.
