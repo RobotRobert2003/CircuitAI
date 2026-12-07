@@ -9,9 +9,10 @@ namespace Global { namespace T3Shift {
     // together held 75% of the push's count and metal) and this AI still has at least this many living members in it.
     int BrushMinMembers = 6;
     // Well stocked, lane reserve: its metal is at least this share of its cap (Global::LaneReserve::CapShare of our
-    // mobile army metal) and it has at least this many members.
+    // mobile army metal) and it has at least this many members. Headless Forge 12-06: reserves reached their cap
+    // with 3-9 members (T2 hulls are costly) and only 1 of 12 ever held 10, so the floor is 5.
     float ReserveCapFill = 0.9f;
-    int ReserveMinMembers = 10;
+    int ReserveMinMembers = 5;
     // The shift stays on this long after neither group is well stocked (no flapping when a pass costs a few hulls).
     int ReleaseSeconds = 60;
     // While shifted, the T2 vehicle plants build only these (Jaguar armlatnk, Salamander corsala, Gladiator

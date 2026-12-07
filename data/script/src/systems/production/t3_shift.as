@@ -19,7 +19,7 @@ units and the AI moves on to T3:
                 responders mustered 75% of the push's count and metal) and
                 this AI still has BrushMinMembers living members in it.
                 Lane reserve: at ReserveCapFill of its 30%-of-army cap with
-                ReserveMinMembers members. Either one turns the shift on; it
+                ReserveMinMembers (5) members. Either one turns the shift on; it
                 turns off ReleaseSeconds after neither holds.
   T2 plants     every T2 vehicle plant of ours builds only its faction's
                 CheapT2 unit (Jaguar / Salamander / Gladiator). Utility,
