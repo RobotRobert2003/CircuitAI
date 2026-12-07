@@ -124,7 +124,8 @@ static IUnitTask* EnqueueFortifiedGeo(CEconomyManager* economy, CCircuitUnit* bu
 {
     AIFloat3 site;
     int facing = UNIT_NO_FACING;
-    const auto state = economy->CheckGeoFortify(builder, definition, spot, maxThreat, site, facing);
+    CCircuitUnit* frameUnit = nullptr;
+    const auto state = economy->CheckGeoFortify(builder, definition, spot, maxThreat, site, facing, &frameUnit);
     auto* circuit = economy->GetCircuit();
     auto* manager = circuit->GetBuilderManager();
     if (state == CEconomyManager::GeoFortify::BUSY) {
@@ -136,10 +137,7 @@ static IUnitTask* EnqueueFortifiedGeo(CEconomyManager* economy, CCircuitUnit* bu
         return nullptr;
     }
     if (state != CEconomyManager::GeoFortify::READY) return nullptr;
-    IBuilderTask* task = manager->Enqueue(TaskB::Spot(IBuilderTask::BuildType::GEO,
-        IBuilderTask::Priority::HIGH, definition, site, spot));
-    if (task != nullptr) task->SetFacing(facing);  // the facing the site test accepted
-    return task;
+    return economy->EnqueueGeoFortify(definition, spot, site, facing, frameUnit);
 }
 
 static CCircuitUnit* OwnGeoAt(CEconomyManager* economy, int spot) { return economy->OwnGeoAt(spot); }
