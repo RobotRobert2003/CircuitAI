@@ -246,6 +246,13 @@ namespace Front {
             float ReclaimNearFactoryRadius = 900.0f;
             float ReclaimEnergyRadius = 3000.0f;   // from the worker
             int ReclaimEnergyConcurrent = 3;
+            // Owner (2026-12-07, Tartar Steppe AI 14: coracv 15866 left advanced solar 30028 for other work while
+            // construction turrets stood in reach): our construction turrets join every structure this reclaim
+            // retired, with or without a constructor on it. One target per ReclaimTurretSeconds, round robin;
+            // a turret helps when the target is within its build distance + ReclaimTurretMargin.
+            bool ReclaimTurretHelp = true;
+            int ReclaimTurretSeconds = 2;
+            float ReclaimTurretMargin = 64.0f;
             // Owner (2026-11-27): the bank also passes the test: energy at ReclaimBankFill of storage or more
             float ReclaimBankFill = 0.5f;
             // Owner (2026-11-27): once a fusion stands no wind, solar, advanced solar or T1 converter is
