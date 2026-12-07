@@ -26,9 +26,11 @@
 #include "terrain/LaneSolver.h"
 #include "terrain/LanePath.h"
 #include "terrain/LaneFront.h"
+#include "util/WeaponReach.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <vector>
 #include <unordered_map>
@@ -37,10 +39,13 @@
 #include <memory>
 #include "terrain/RangedGeometry.h"
 
+namespace terrain { struct SArea; }
+
 namespace circuit {
 
 class CCircuitAI;
 class CCircuitDef;
+class CEnemyUnit;
 class CWeaponDef;
 
 class CBattleAnalysis final : public std::enable_shared_from_this<CBattleAnalysis> {
@@ -67,12 +72,73 @@ public:
 	float Height(const springai::AIFloat3& pos) const;
 	float Depth(const springai::AIFloat3& pos) const { return -Height(pos); }
 	float EffectiveRange(const CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to) const;
+	// Owner 2026-11-15: the main weapon's height-aware 2-D reach between two heights
+	// (callers that already know the heights: assault micro, porc checks).
+	float ReachAt(const CCircuitDef* cdef, float fromY, float toY) const;
+	// Owner 2026-11-24 (Starfall shot past its reach): the engine's own test, CWeapon::TestRange,
+	// measures from the weapon's aim-from piece (aimFromPos) to the target's aim point. ReachFrom
+	// takes the ground under each end plus aimHeight (the aim-from piece above the shooter's base)
+	// and targetLift (the target's aim point above its ground): a gun built higher reaches further,
+	// one below reaches less. MaxReach: the furthest it can reach from that height at all
+	// (a target at sea level), a cheap bound before the exact test.
+	float ReachFrom(const CCircuitDef* cdef, const springai::AIFloat3& from, float aimHeight,
+			const springai::AIFloat3& to, float targetLift) const;
+	float MaxReach(const CCircuitDef* cdef, const springai::AIFloat3& from, float aimHeight) const;
+	const weapon_reach::Ballistics& MainBallistics(const CCircuitDef* cdef) const;
+	// Owner 2026-11-15: the id of a seen or ghost enemy armed structure (flat range
+	// at most maxRange) whose height-aware reach plus margin covers pos, else -1.
+	// O(enemy infos); for rare site searches, not per-frame loops.
+	int EnemyStaticCovering(const springai::AIFloat3& pos, float margin, float maxRange) const;
+	std::string DescribeEnemy(int enemyId) const;   // "corpun at (x, z)", for logs
 	float MainRange(const CCircuitDef* cdef) const;   // the longest-range weapon's range
 	float InterceptorCoverage(const CCircuitDef* cdef) const;
 	float ShotEnergy(const CCircuitDef* cdef) const;   // energy one shot (salvo) takes from storage
 	float ShotReload(const CCircuitDef* cdef) const;
 	bool LineOfFire(const springai::AIFloat3& from, const springai::AIFloat3& to, float muzzle) const;
+	// Owner 2026-11-19 (lolcannon terrain blockers): the main weapon's low cannon arc from a
+	// muzzle `muzzle` elmos over the ground at `from` to the ground at `to` (the engine's
+	// low-trajectory solution from the def's projectile speed and gravity, map gravity when
+	// it has none). Only the rising half (muzzle to apex, or the target if it comes first)
+	// is tested, every `step` elmos (>= 8, the heightmap's own square). Returns 0 clear,
+	// > 0 the 2-D distance from `from` of the first sample whose ground stands above the
+	// shell, -1 no low solution (out of reach for that height), -2 not a cannon.
+	// O(apex / step) heightmap reads, early exit on the first block.
+	float CannonArcBlock(const CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to,
+		float muzzle, float step) const;
 	float HeightAbove(const springai::AIFloat3& pos, float radius) const;  // height minus the ring's mean at radius
+	// Owner 2026-11-24 (Swirly Rock: AI 8 Tzars and Daedalus kept going for a Persecutor on a
+	// high cliff their shots can't reach): predictive reachability, asked BEFORE a target is
+	// picked. OK when some stand the def can stand on (its move type on the 16-elmo slope map;
+	// in `area` when given) within `fraction` of its main weapon's height-aware reach has a clear
+	// shot to the target's aim point (target ground + targetAim): a low Cannon arc against the
+	// ground over its first 15/16 (CCannon::HaveFreeLineOfFire), a straight weapon's ray from its
+	// aim point (CWeapon::HaveFreeLineOfFire: a ground hit within the AoE of the target counts).
+	// HEIGHT = no stand reaches at that height (a shell that can't climb the cliff), TERRAIN =
+	// stands reach but every shot hits the ground (cliff lip), NOSTAND = the reaching stands are
+	// all ground it can't stand on / get to. A fixed high-trajectory main cannon (highTrajectory 1)
+	// gets the same test on its high root. Switchable cannons, another high mount, missiles,
+	// starbursts, aircraft, carriers: range only. UNKNOWN = no data or the per-frame budget is spent: treat as reachable.
+	// Owner 2026-11-24 (Swirly Rock probe: the cliff top is walkable, but only by a 6,000-elmo
+	// drive round through the enemy side): a stand counts only when the shooter's local ground
+	// reaches it, a flood fill from `from` (or the window edge on its side) inside the rings'
+	// window (CTerrainManager::GroundFlood). Cached per def, area, 32-elmo target cell and
+	// 512-elmo approach cell for 30 s; at most 3 fresh tests a frame.
+	enum class ShotReach : int { OK = 0, HEIGHT, TERRAIN, NOSTAND, UNKNOWN };
+	static const char* ShotReachName(ShotReach r);
+	ShotReach CanEverHit(CCircuitDef* cdef, terrain::SArea* area, const springai::AIFloat3& from,
+		const springai::AIFloat3& target, float targetAim, float fraction = 0.98f);
+	bool CannotEverHit(CCircuitDef* cdef, terrain::SArea* area, const springai::AIFloat3& from,
+		const springai::AIFloat3& target, float targetAim) {
+		const ShotReach r = CanEverHit(cdef, area, from, target, targetAim);
+		return (r != ShotReach::OK) && (r != ShotReach::UNKNOWN);
+	}
+	// The straight / low-arc shot test used above, from a stand's aim point to the target's
+	// aim point (absolute heights). True when clear. O(distance / 8) heightmap reads.
+	bool ShotClear(CCircuitDef* cdef, const springai::AIFloat3& from, float fromY,
+		const springai::AIFloat3& to, float toY);
+	// The same test from one stand on the ground (its height-aware reach x fraction, then the shot).
+	bool CanHitFrom(CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& target,
+		float targetAim, float fraction = 1.f);
 
 	// --- routes and chokes
 	void ClearSources() { sources.clear(); }
@@ -132,6 +198,29 @@ public:
 	float GetAirContactCost(int index) const;
     bool IsAirContactArmed(int index) const;
     float GetArmedAirCost() const;
+    // Owner 2026-12-04 (commander drops by heavy transport): deterministic
+    // suspicious-radar-dot classifier. Each Update samples every observed
+    // unidentified dot (engine error position, exact velocity): altitude above
+    // terrain/water, horizontal speed, terrain under it. A dot that is airborne
+    // (or over water/cliffs no ground unit stands on), holds a constant speed
+    // and matches a registered heavy transport's speed is a suspect; an
+    // identified enemy of a registered transport def in flight is one too.
+    // Dots seen on the ground are released; dots seen steadily faster than
+    // every registered transport are never suspects again.
+    void ClearSuspectAirDefs();
+    void AddSuspectAirDef(CCircuitDef* def);
+    void SetSuspectAirParams(bool enabled, float minAltitude, float speedTolerance,
+        float steadyTolerance, int minSamples);
+    int GetSuspectAirCount() const { return static_cast<int>(suspectAir.size()); }
+    int GetSuspectAirId(int i) const { return i >= 0 && i < int(suspectAir.size()) ? suspectAir[i].id : -1; }
+    springai::AIFloat3 GetSuspectAirPos(int i) const;
+    springai::AIFloat3 GetSuspectAirVel(int i) const;   // elmos per second
+    int GetSuspectAirDefId(int i) const;   // the matched (or identified) transport def
+    float GetSuspectAirHealth(int i) const;
+    float GetSuspectAirCost(int i) const;
+    bool IsSuspectAirIdentified(int i) const { return i >= 0 && i < int(suspectAir.size()) && suspectAir[i].identified; }
+    // 0 unknown, 1 ground (released), 2 other air, 3 suspect, 4 too fast (permanent)
+    int GetRadarDotState(int enemyId) const;
     float AmphThreat(const springai::AIFloat3& pos) const;
     void AddAirSpotterDef(CCircuitDef* def);
     void ClearAirSpotterDefs();
@@ -146,6 +235,12 @@ public:
     // D-296: economy kind flags of a ground contact (static only), O(1).
     enum ContactKind: int {K_MEX = 1, K_WIND = 2, K_NANO = 4, K_OTHER_ECO = 8};
     int GetGroundContactKind(int index) const;
+    // Owner 2026-10-27: last-known images of identified enemy structures that
+    // neither our ally team's radar nor LOS covers now (not hidden, not dead),
+    // per Update. The front radar step covers them with a commander radar.
+    int GetGhostCount() const { return static_cast<int>(ghosts.size()); }
+    springai::AIFloat3 GetGhostPos(int index) const;
+    int GetGhostDefId(int index) const;
     // D-296: observed armed-ground-weapon coverage dilated by margin, from the
     // current ground snapshot; independent of profile threat multipliers.
     // Lazily rebuilt at most once per Update publication (and per margin).
@@ -196,6 +291,7 @@ public:
     springai::AIFloat3 CorridorPoint(int corridor,float progress) const;
     bool SetFrontLane(const std::vector<springai::AIFloat3>& points,float halfWidth);
     float GetFrontLaneLength() const {return frontLanePath.Length();}
+    unsigned GetFrontLaneRevision() const {return frontLaneRevision;}
     float GetFrontLaneWidth() const {return frontLaneWidth;}
     float GetFrontLaneProgress(const springai::AIFloat3& p) const {return frontLanePath.Project({p.x,p.y,p.z}).progress;}
     float GetFrontLaneDistance(const springai::AIFloat3& p) const;
@@ -208,6 +304,7 @@ public:
     float AssessLaneAdvance(float from,float goal,bool* stale);
     bool LaneWorkAllowed(const springai::AIFloat3& site);
     float LaneCombatDistance(const springai::AIFloat3& from,float memorySeconds);
+    int LocalGroundContact(const springai::AIFloat3& from, float radius, float memorySeconds, springai::AIFloat3& position);
     bool KnownEnemyNear(const springai::AIFloat3& from,float radius,float memorySeconds);
     std::string DescribeLaneFront();
     float GetLaneHeldProgress();
@@ -322,6 +419,8 @@ private:
     struct GroundContact { springai::AIFloat3 pos; float cost; bool economy; int id; int defId;
         int kind = 0; float hazardRange = 0.f; bool inLos = false; }; // D-296: ContactKind flags; LAND reach when armed
     std::vector<GroundContact> groundContacts;
+    struct Ghost { springai::AIFloat3 pos; int defId; };
+    std::vector<Ghost> ghosts;
     std::unordered_map<int, float> airSpotterSight;
     float maxAirSpotterSight = 0.f;
 
@@ -354,6 +453,25 @@ private:
     // this conservative radius (default 700, about a T1 turret's range).
     void SetUnknownHazardRange(float range);
     std::vector<springai::AIFloat3> radarDots; // observed unidentified land contacts, per Update
+    // Suspicious radar dots (see GetSuspectAirCount).
+    struct SuspectAirDef { int defId; float speed, health, cost; };
+    struct DotSample { int frame; float x, z, alt, speed, ground, relief; };
+    struct DotTrack {
+        static constexpr int N = 8;
+        DotSample s[N];
+        int count = 0, head = 0, seen = -1, state = 0, def = -1;
+    };
+    struct SuspectAir { springai::AIFloat3 pos, vel; int id, def; bool identified; };
+    std::vector<SuspectAirDef> suspectDefs;
+    std::unordered_map<int, DotTrack> dotTracks;
+    std::unordered_map<int, int> fastDots;   // enemy id -> frame last seen
+    std::vector<SuspectAir> suspectAir;
+    bool suspectEnabled = false;
+    float suspectMinAlt = 45.f, suspectSpeedTol = 0.05f, suspectSteadyTol = 0.08f;
+    int suspectMinSamples = 4;
+    int TrackRadarDot(const CEnemyUnit* e, int frame);   // returns the dot's state
+    int MatchSuspectDef(float speed) const;
+    void PruneRadarDots(int frame);
     float unknownHazardRange = 700.f;
     // Raid routes solve on the shared per-class lane grid (no per-definition
     // terrain build). Base surface threat is cached by ThreatMap publication;
@@ -389,6 +507,15 @@ private:
         float highGroundRise, float highGroundDetour, int highGroundRoutes);
 	CWeaponDef* MainWeapon(const CCircuitDef* cdef) const;
 	mutable std::unordered_map<int, CWeaponDef*> mainWeapon;   // def id -> its longest-range weapon
+	// Owner 2026-11-24: CanEverHit's per-def shot model and its result cache
+	// HIGH_ARC: a fixed high-trajectory main cannon; PURSUIT: a trajectoryHeight missile (owner 2026-12-05)
+	enum class ShotMode : int { RANGE_ONLY = 0, ARC, HIGH_ARC, LINE, PURSUIT };
+	struct ShotModel { ShotMode mode = ShotMode::RANGE_ONLY; float aimFrom = 16.f; float aoe = 0.f; weapon_reach::Ballistics b; weapon_reach::Pursuit p; };
+	const ShotModel& MainShotModel(CCircuitDef* cdef);
+	std::unordered_map<int, ShotModel> shotModels;
+	std::unordered_map<std::uint64_t, std::pair<int, ShotReach>> shotReachCache;   // key -> (until frame, result)
+	int shotReachFrame = -1, shotReachFresh = 0, shotReachPurge = 0;
+	mutable std::unordered_map<int, weapon_reach::Ballistics> mainBallistics;   // def id -> its main weapon's range constants (immutable defs)
 
 	void EnsureGrid();
 	void BuildWater();
@@ -450,6 +577,7 @@ private:
 	std::vector<springai::AIFloat3> allyEnds, enemyEnds;
 	std::vector<SLane> lanes;
     lane::Path frontLanePath;
+    unsigned frontLaneRevision=0;
     lane::Front laneFront;
     std::vector<int> frontCombatBin; // heat-grid cell -> nearest lane bin; route-owned
     int laneFrontFrame=-1;

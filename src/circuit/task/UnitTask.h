@@ -19,6 +19,7 @@
 #include <set>
 #include <map>
 #include <memory>
+#include <cstdint>
 
 namespace springai {
 	class Unit;
@@ -45,6 +46,7 @@ protected:
 	virtual ~IUnitTask();
 public:
 	virtual void ClearRelease();
+	static std::uint64_t LiveGeneration(const IUnitTask* task);
 
 	virtual bool CanAssignTo(CCircuitUnit* unit) const;
 	virtual void AssignTo(CCircuitUnit* unit);
@@ -84,6 +86,9 @@ public:
 	virtual void Dead();
 	bool IsDead() const { return isDead; }
 	virtual bool IsEnemyReclaim() const { return false; }
+	// True when the current assignee stays on this task instead of taking
+	// next (nullptr: the manager's re-ask of a busy unit). Terrain restore.
+	virtual bool KeepsAssignee(const IUnitTask* next) const { return false; }
 	virtual bool IsExternalControlled() const { return false; }
 
 	// AS API

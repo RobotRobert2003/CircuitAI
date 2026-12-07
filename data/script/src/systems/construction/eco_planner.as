@@ -121,6 +121,16 @@ namespace EcoPlanner {
             && ReplacementFunded(aiTerrainMgr.GetLostReservationCount(def), pending,
                 aiEconomyMgr.metal.current, def.costM);
     }
+    // owner 2026-11-01: past ConvertPastMetalFullAfus finished advanced fusions a
+    // floating energy bank is converted even with the metal bank full (played:
+    // Carrot Mountains, 100k E/s wasted at min 60; converters stopped at 48 on
+    // "metal-full" from min 38 while the advanced fusions kept coming)
+    bool ConvertPastMetalFull() {
+        const int from = Global::RoleSettings::Tech::ConvertPastMetalFullAfus;
+        if (from <= 0 || !TechChain::EnergyBankFloats()) return false;
+        CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side));
+        return af !is null && af.count - aiBuilderMgr.GetUnfinishedCount(af) >= from;
+    }
     ConversionReason TechConversionAdmission(CCircuitDef@ def, CCircuitUnit@ worker) {
         if (def is null) return UNAVAILABLE;
         const bool advanced = def.GetName() == UnitHelpers::GetAdvEnergyConverterNameForSide(Global::AISettings::Side);
@@ -129,7 +139,7 @@ namespace EcoPlanner {
         // while energy is in excess: no metal-full refusal, no capacity, parallel or
         // income test for it. Availability, buildability and placement still apply.
         const bool seat = advanced && TechSurplusSeats::ConverterSeatWaived(worker);
-        if ((TechBuild::MetalFullLong() || aiEconomyMgr.isMetalFull) && !seat) return METAL_FULL;
+        if ((TechBuild::MetalFullLong() || aiEconomyMgr.isMetalFull) && !seat && !ConvertPastMetalFull()) return METAL_FULL;
         const int pending = aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::CONVERT), def)
             + aiBuilderMgr.GetUnfinishedCount(def);
         int parallel = TechChain::EnergyBankFloats() ? Global::RoleSettings::Tech::ConverterParallel : 1;
@@ -403,8 +413,9 @@ namespace EcoPlanner {
         s.turretSlot = air ? AirEconomy::t1 + AirEconomy::t2 > 0 : Layout::CanPlaceTurret();
         // Turrets only: the commander's 300 and the constructors' 90s pass
         // through; played, they hid the shortage and no turret was ever built.
-        s.buildPowerNear = aiBuilderMgr.GetStaticBuildPowerNear(air ? Global::Map::StartPos : Layout::BaseCentre(),
-            air ? Global::RoleSettings::Air::HomeEconomyRadius : Global::RoleSettings::Tech::EcoBuildPowerRadius);
+        // owner 2026-10-20: once the forward cluster asks, the weaker block's (Layout::EconomyBuildPowerNear)
+        s.buildPowerNear = air ? aiBuilderMgr.GetStaticBuildPowerNear(Global::Map::StartPos, Global::RoleSettings::Air::HomeEconomyRadius)
+            : Layout::EconomyBuildPowerNear();
         s.builderIsT2 = (u !is null && u.circuitDef !is null) ? (UnitHelpers::GetConstructorTier(u.circuitDef) >= 2) : false;
         s.mexUpPos = AIFloat3(-1.0f, 0.0f, -1.0f);
         s.mexUpsQueued = 0;
@@ -541,12 +552,12 @@ namespace EcoPlanner {
     string PickEnergy(const State@ s, string &out why, const string &in reason)
     {
         array<Option@>@ opts = EnergyOptions(s); // this owned list is filtered below
-        // D-429: mex-first is a preference, not an energy-starvation loop.
+        // D-527: energy pressure alone must not divert scarce metal from base mexes.
         // Affordable reactor relief is shared with the chain and INV-021;
         // AIR and the dedicated nuke recipe retain their own prerequisites.
         const bool energyShort = s.ePull > s.eIncome || s.eIncome < TargetEnergy(s.mIncome);
         const bool mohos = s.air ? !AirEconomy::MexesReady()
-            : TechEconomyMath::MexesBlockReactor(TechChain::MohosPending(), TechChain::NukeRush(), energyShort,
+            : TechEconomyMath::MexesBlockReactor(TechChain::MohosPending(), TechChain::NukeRush(), energyShort, TechBuild::ReactorMetalSurplus(),
                 s.mIncome, Global::RoleSettings::Tech::MinimumMetalIncomeForFUS,
                 s.eIncome, Global::RoleSettings::Tech::EcoFusionEnergyIncome);
         const string rsn = mohos ? (reason + "; mex upgrades pending, no fusion") : reason;

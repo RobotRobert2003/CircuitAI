@@ -29,7 +29,10 @@
 #include "task/fighter/RouteTask.h"
 #include "task/fighter/FerryTask.h"
 #include "task/fighter/AirWaveTask.h"
+#include "task/fighter/EscortStrikeTask.h"
+#include "task/PlayerTask.h"
 #include "unit/CircuitUnit.h"
+#include "unit/RouteLimit.h"
 #include "unit/ally/AllyTeam.h"
 #include "unit/ally/AllyUnit.h"
 #include "unit/TransportUtils.h"
@@ -41,6 +44,7 @@
 #include "util/Utils.h"
 #include "util/Performance.h"
 #include <algorithm>
+#include <climits>
 #include "util/WidgetState.h"
 
 #include "angelscript/include/angelscript.h"
@@ -60,6 +64,9 @@
 
 #include <format>
 #include <atomic>
+#include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace circuit {
 
@@ -135,6 +142,17 @@ static CScriptArray* CBattleAnalysis_GetLaneRoute(CBattleAnalysis* battle, int l
 	asIScriptEngine* engine = asGetActiveContext()->GetEngine();
 	auto* cache = static_cast<CScriptManager::STypeInfoCache*>(engine->GetUserData());
 	const auto points = battle->GetLaneRoute(lane, from, cls);
+	CScriptArray* array = CScriptArray::Create(cache->vec3Array, static_cast<asUINT>(points.size()));
+	for (asUINT i = 0; i < array->GetSize(); ++i) *static_cast<AIFloat3*>(array->At(i)) = points[i];
+	return array;
+}
+
+// 2026-11-24: a route task's waypoints, copied (spotters keep off our spam lanes). O(route size).
+static CScriptArray* CRouteTask_GetRoutePoints(const CRouteTask* task)
+{
+	asIScriptEngine* engine = asGetActiveContext()->GetEngine();
+	auto* cache = static_cast<CScriptManager::STypeInfoCache*>(engine->GetUserData());
+	const auto& points = task->GetRoute();
 	CScriptArray* array = CScriptArray::Create(cache->vec3Array, static_cast<asUINT>(points.size()));
 	for (asUINT i = 0; i < array->GetSize(); ++i) *static_cast<AIFloat3*>(array->At(i)) = points[i];
 	return array;
@@ -348,6 +366,11 @@ static CScriptArray* CCircuitAI_GetTeamIds(CCircuitAI* circuit)
 	return arr;
 }
 
+static int CTerrainManager_ReserveClearingBuilding(CTerrainManager* mgr, const CCircuitDef* def, const AIFloat3& pos, int facing, int zone)
+{
+    return mgr->ReserveClearingBuilding(const_cast<CCircuitDef*>(def), pos, facing, zone);
+}
+
 static int CTerrainManager_ReserveBuilding(CTerrainManager* terrainMgr, const CCircuitDef* cdef, const AIFloat3& pos, int facing, int ttlFrames)
 {
 	return terrainMgr->ReserveBuilding(const_cast<CCircuitDef*>(cdef), pos, facing, ttlFrames, 0);
@@ -422,6 +445,18 @@ static bool CTerrainManager_CanUpgradeTerrain(CTerrainManager* mgr, CCircuitDef*
 	    && mgr->CanBeBuiltAtSafe(def,pos);
 }
 
+// Lolcannon site clearing (owner 2026-11-24): see CTerrainManager::ClearedReserveBlock
+static std::string CTerrainManager_ClearedReserveBlock(CTerrainManager* terrainMgr, const CCircuitDef* cdef, const AIFloat3& pos,
+	int facing, const CScriptArray* own, bool allyStructuresGo, std::string& allyDefs)
+{
+	std::vector<int> ids;
+	if (own != nullptr) {
+		ids.reserve(own->GetSize());
+		for (asUINT i = 0; i < own->GetSize(); ++i) ids.push_back(*static_cast<const int*>(own->At(i)));
+	}
+	return terrainMgr->ClearedReserveBlock(const_cast<CCircuitDef*>(cdef), pos, facing, ids, allyStructuresGo, allyDefs);
+}
+
 static float CTerrainManager_BuildableFraction(CTerrainManager* terrainMgr, const CCircuitDef* cdef, const AIFloat3& centre, float halfAcross, float halfAlong, int facing)
 {
 	return terrainMgr->BuildableFraction(const_cast<CCircuitDef*>(cdef), centre, halfAcross, halfAlong, facing);
@@ -461,6 +496,55 @@ static bool CTerrainManager_PlanEconomySpine(CTerrainManager* mgr, const std::st
         points.push_back(*static_cast<const AIFloat3*>(preferences->At(i)));
     return mgr->PlanEconomySpine(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
         const_cast<CCircuitDef*>(converter), origin, facing, rows, serviceDepth, candidates, radius, clearance, reactorLimit, points, preferenceRadius);
+}
+
+static bool CTerrainManager_PlanEconomyPad(CTerrainManager* mgr, const std::string& name,
+    const CCircuitDef* nano, const CCircuitDef* reactor, const CCircuitDef* converter, const AIFloat3& origin, int facing,
+    int shapes, int converters, int layers, int minReactors, int minSupport, int candidates, float radius, float clearance,
+    const CScriptArray* preferences, float preferenceRadius)
+{
+    if (preferences == nullptr || preferences->GetSize() > 16) return false;
+    F3Vec points;
+    points.reserve(preferences->GetSize());
+    for (asUINT i = 0; i < preferences->GetSize(); ++i)
+        points.push_back(*static_cast<const AIFloat3*>(preferences->At(i)));
+    return mgr->PlanEconomyPad(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
+        const_cast<CCircuitDef*>(converter), origin, facing, shapes, converters, layers, minReactors, minSupport, candidates,
+        radius, clearance, points, preferenceRadius);
+}
+static int CTerrainManager_RestoreEconomyPad(CTerrainManager* mgr, const std::string& name,
+    const CCircuitDef* nano, const CCircuitDef* reactor, const CCircuitDef* converter, int budget)
+{
+    return mgr->RestoreEconomyPad(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
+        const_cast<CCircuitDef*>(converter), budget);
+}
+// AIR eco pad v13 (owner 2026-12-04): see CTerrainManager::PlanAirEcoPad
+static bool CTerrainManager_PlanAirEcoPad(CTerrainManager* mgr, const std::string& name, const CCircuitDef* nano,
+    const CCircuitDef* reactor, const CCircuitDef* converter, const AIFloat3& origin, int facing, int minRows, int maxRows,
+    int reactors, int converters, int candidates, float radius, float clearance, float clearCost, int reactorLead, int converterLead)
+{
+    return mgr->PlanAirEcoPad(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
+        const_cast<CCircuitDef*>(converter), origin, facing, minRows, maxRows, reactors, converters, candidates, radius,
+        clearance, clearCost, reactorLead, converterLead);
+}
+static int CTerrainManager_RestoreAirEcoPad(CTerrainManager* mgr, const std::string& name, const CCircuitDef* nano,
+    const CCircuitDef* reactor, const CCircuitDef* converter, int budget, int reactorLead, int converterLead)
+{
+    return mgr->RestoreAirEcoPad(name, const_cast<CCircuitDef*>(nano), const_cast<CCircuitDef*>(reactor),
+        const_cast<CCircuitDef*>(converter), budget, reactorLead, converterLead);
+}
+static int CTerrainManager_AirEcoPadSite(CTerrainManager* mgr, const std::string& name, int index, AIFloat3& pos, int& slot,
+    int& zone, const CCircuitDef* def)
+{
+    return mgr->AirEcoPadSite(name, index, pos, slot, zone, const_cast<CCircuitDef*>(def));
+}
+static bool CTerrainManager_IsAirPadClearableKind(CTerrainManager* mgr, const CCircuitDef* def, float clearCost)
+{
+    return mgr->IsAirPadClearableKind(const_cast<CCircuitDef*>(def), clearCost);
+}
+static int CTerrainManager_ReserveInZone(CTerrainManager* mgr, const CCircuitDef* def, const AIFloat3& pos, int facing, int zone, int group)
+{
+    return mgr->ReserveInZone(const_cast<CCircuitDef*>(def), pos, facing, zone, group);
 }
 
 static int CTerrainManager_PackNearGroup(CTerrainManager* terrainMgr, int zone, const CCircuitDef* cdef, int nanoGroup,
@@ -734,6 +818,24 @@ static int CTerrainManager_GetTerrainWidth(CTerrainManager* terrainMgr)
 	return CTerrainManager::GetTerrainWidth();
 }
 
+// Terrain restore (owner 2026-10-31): ground at game start, and the largest
+// |current - original| within radius (cached heightmap, refreshed every 10 s).
+static float CTerrainManager_GetOriginalElevation(CTerrainManager* terrainMgr, const AIFloat3& pos)
+{
+	return terrainMgr->GetOriginalElevationAt(pos.x, pos.z);
+}
+
+static float CTerrainManager_GetTerrainDamage(CTerrainManager* terrainMgr, const AIFloat3& pos, float radius)
+{
+	if (!std::isfinite(pos.x) || !std::isfinite(pos.z) || !std::isfinite(radius)) {
+		return 0.f;
+	}
+	CTerrainManager::SDamageQuery query;
+	query.threshold = std::numeric_limits<float>::max();  // the extremes only, no cell list
+	const CTerrainManager::STerrainDamage damage = terrainMgr->GetTerrainDamage(pos, std::clamp(radius, 0.f, 400.f), query);
+	return std::max(damage.dug, damage.raised);
+}
+
 static bool CTerrainManager_CanMoveTo(CTerrainManager* terrainMgr, CCircuitUnit* unit, const AIFloat3& pos)
 {
     // Area membership is a read-only terrain lookup; no path search or orders.
@@ -800,6 +902,7 @@ static bool CTerrainManager_CanReachAtSafe(CTerrainManager* mgr, CCircuitUnit* u
 
 static void CCircuitAI_GiveUnits(CCircuitAI* circuit, const CScriptArray* array, int newTeamId)
 {
+	if (array == nullptr) return;
 	std::vector<CCircuitUnit*> units;
 	units.reserve(array->GetSize());
 	for (asUINT i = 0; i < array->GetSize(); ++i) {
@@ -1065,15 +1168,28 @@ static void CCircuitUnit_SetLagRepeat(CCircuitUnit* unit, bool on)
 // D-111: a factory's route: the move orders every unit it builds leaves with.
 // The first replaces the factory's previous orders; the rest are queued behind.
 // Build orders are the factory's own queue and are untouched.
-static void CCircuitUnit_CmdFactoryRoute(CCircuitUnit* unit, const CScriptArray* route)
+static void CCircuitUnit_CmdFactoryRouteFull(CCircuitUnit* unit, const CScriptArray* route, bool full)
 {
 	if (route == nullptr) {
 		return;
 	}
-	for (asUINT i = 0; i < route->GetSize(); ++i) {
+	// Owner 2026-11-30: at most MAX_MOVE_WAYPOINTS points; the route task
+	// that takes each new unit sends the rest of its lane 2 at a time.
+	// Owner 2026-12-06 (Proving Grounds, AI 14 legvp): a T1 factory doing spam
+	// production (`full`, set by Spam:: / EdgeLanes::) is exempt: its rally
+	// carries the whole jackknife lane (end, corner, back, home), the same
+	// lane its units get from their cap-exempt route task.
+	const asUINT count = full ? route->GetSize() : std::min(route->GetSize(), asUINT(MAX_MOVE_WAYPOINTS));
+	CCircuitUnit::MoveCapBypass bypass(unit, full);
+	for (asUINT i = 0; i < count; ++i) {
 		const AIFloat3& p = *static_cast<const AIFloat3*>(route->At(i));
 		unit->CmdMoveTo(p, (i == 0) ? 0 : UNIT_COMMAND_OPTION_SHIFT_KEY);
 	}
+}
+
+static void CCircuitUnit_CmdFactoryRoute(CCircuitUnit* unit, const CScriptArray* route)
+{
+	CCircuitUnit_CmdFactoryRouteFull(unit, route, false);
 }
 
 void CInitScript::RegisterCore()
@@ -1335,6 +1451,7 @@ void CInitScript::RegisterCore()
 	r = engine->RegisterObjectMethod("CCircuitAI", "CCircuitDef@ GetCircuitDef(Id)", asMETHODPR(CCircuitAI, GetCircuitDef, (CCircuitDef::Id), CCircuitDef*), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "int GetDefCount() const", asMETHOD(CCircuitAI, GetDefCount), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "CCircuitUnit@ GetTeamUnit(Id)", asMETHOD(CCircuitAI, GetTeamUnit), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitAI", "bool IsOwnedUnit(const CCircuitUnit@) const", asMETHOD(CCircuitAI, IsOwnedUnit), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "array<Id>@ GetOwnedUnitIds() const", asFUNCTION(CCircuitAI_GetOwnedUnitIds), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CCircuitAI", "uint GetOwnedUnitRevision() const", asMETHOD(CCircuitAI, GetOwnedUnitRevision), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CCircuitAI", "void GetOwnedUnitIdsForDef(const CCircuitDef@, array<Id>& inout) const", asFUNCTION(CCircuitAI_GetOwnedUnitIdsForDef), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -1423,6 +1540,7 @@ void CInitScript::RegisterCore()
 	r = engine->RegisterObjectMethod("CCircuitDef", "bool CanTransport(const CCircuitDef@) const", asFUNCTION(CCircuitDef_CanTransport), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetSpeed() const", asMETHOD(CCircuitDef, GetSpeed), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetBuildTime() const", asMETHOD(CCircuitDef, GetBuildTime), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetTechLevel() const", asMETHOD(CCircuitDef, GetTechLevel), asCALL_THISCALL); ASSERT(r >= 0);  // customParams.techlevel, 1 when absent
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetExtractsMetal() const", asMETHOD(CCircuitDef, GetExtractsM), asCALL_THISCALL); ASSERT(r >= 0);
 	// Physical engine work/second, before JSON build_speed policy overrides.
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetBuildSpeed() const", asMETHOD(CCircuitDef, GetWorkerTime), asCALL_THISCALL); ASSERT(r >= 0);
@@ -1451,6 +1569,8 @@ void CInitScript::RegisterCore()
 	r = engine->RegisterObjectMethod("CCircuitUnit", "bool IsProductionEnabled() const", asMETHOD(CCircuitUnit, IsProductionEnabled), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectProperty("CCircuitUnit", "const CCircuitDef@ circuitDef", asOFFSET(CCircuitUnit, circuitDef)); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "const AIFloat3& GetPos(int)", asMETHODPR(CCircuitUnit, GetPos, (int), const AIFloat3&), asCALL_THISCALL); ASSERT(r >= 0);
+	// owner 2026-12-06: after CCircuitUnit is a registered type (registered earlier, the declaration is invalid and init aborts)
+	r = engine->RegisterGlobalFunction("float AiTrueReach(CCircuitUnit@, const AIFloat3& in)", asMETHOD(CInitScript, TrueReach), asCALL_THISCALL_ASGLOBAL, this); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void AddAttribute(Type)", asMETHOD(CCircuitUnit, AddAttribute), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "float GetHealthPercent()", asMETHOD(CCircuitUnit, GetHealthPercent), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "float GetBuildProgress()", asFUNCTION(CCircuitUnit_GetBuildProgress), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // D-105
@@ -1471,9 +1591,11 @@ void CInitScript::RegisterCore()
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdMoveTo(const AIFloat3& in)", asFUNCTION(CCircuitUnit_CmdMoveTo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // D-112
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdRepeat(bool)", asFUNCTION(CCircuitUnit_CmdRepeat), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // D-111
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdFactoryRoute(const array<AIFloat3>@+)", asFUNCTION(CCircuitUnit_CmdFactoryRoute), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // D-111
+	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdFactoryRoute(const array<AIFloat3>@+, bool)", asFUNCTION(CCircuitUnit_CmdFactoryRouteFull), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-06: spam factories keep the full lane
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void SetLagRepeat(bool)", asFUNCTION(CCircuitUnit_SetLagRepeat), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "bool IsLagRepeat() const", asMETHOD(CCircuitUnit, IsLagRepeat), asCALL_THISCALL); ASSERT(r >= 0);
-	r = engine->RegisterObjectProperty("CCircuitUnit", "IUnitTask@ const task", asOFFSET(CCircuitUnit, task)); ASSERT(r >= 0);
+	// Auto-handle retains only a generation-validated task; preserve unit.task syntax.
+	r = engine->RegisterObjectMethod("CCircuitUnit", "IUnitTask@+ get_task() const property", asMETHOD(CCircuitUnit, GetLiveTask), asCALL_THISCALL); ASSERT(r >= 0);
 	// RulesParams accessor on Unit
 	r = engine->RegisterObjectMethod("CCircuitUnit", "float GetRulesParam(const string& in, float) const", asFUNCTION(CCircuitUnit_GetRulesParamFloat), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "string GetRulesParam(const string& in, const string& in) const", asFUNCTION(CCircuitUnit_GetRulesParamString), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -1495,6 +1617,8 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CTerrainManager", "float SetAllyZoneRange(float)", asMETHOD(CTerrainManager, SetAllyZoneRange), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int GetTerrainWidth() const", asFUNCTION(CTerrainManager_GetTerrainWidth), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "bool CanMoveTo(CCircuitUnit@, const AIFloat3& in) const", asFUNCTION(CTerrainManager_CanMoveTo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CTerrainManager", "float GetOriginalElevation(const AIFloat3& in) const", asFUNCTION(CTerrainManager_GetOriginalElevation), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // terrain restore
+	r = engine->RegisterObjectMethod("CTerrainManager", "float GetTerrainDamage(const AIFloat3& in, float) const", asFUNCTION(CTerrainManager_GetTerrainDamage), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // terrain restore
     r = engine->RegisterObjectMethod("CTerrainManager", "bool CanTraverse(CCircuitDef@, const AIFloat3& in, const AIFloat3& in) const", asFUNCTION(CTerrainManager_CanTraverse), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "AIFloat3 FindSafeDropSpot(CCircuitUnit@, const AIFloat3& in, float radius, float surfaceThreat, float airThreat)", asFUNCTION(CTerrainManager_FindSafeDropSpot), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	// Reservations: doc/base-layout.md
@@ -1507,6 +1631,8 @@ void CInitScript::RegisterMgr()
     r = engine->RegisterObjectMethod("CTerrainManager", "bool IsAlliedSpaceFree(const CCircuitDef@, const AIFloat3& in, int facing) const", asMETHOD(CTerrainManager, IsAlliedSpaceFree), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveCoastalSupport(CCircuitUnit@, const CCircuitDef@, int zone, int group, const AIFloat3& in anchor, float radius, int budget, int maximum)", asMETHOD(CTerrainManager, ReserveCoastalSupport), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "int NextSupportSlot(CCircuitUnit@, const CCircuitDef@, int group, const AIFloat3& in seed, int budget)", asMETHOD(CTerrainManager, NextSupportSlot), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int RestoreSpineSupport(const string& in, const CCircuitDef@, int budget, int retryFrames)", asMETHOD(CTerrainManager, RestoreSpineSupport), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int NextRefilledSupportSlot(CCircuitUnit@, const CCircuitDef@, int group, int budget)", asMETHOD(CTerrainManager, NextRefilledSupportSlot), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "int PackReachable(CCircuitUnit@, const CCircuitDef@, int zone, int supportGroup, int facing, const AIFloat3& in seed, int budget)", asMETHOD(CTerrainManager, PackReachable), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int GetGroupActivationState(int) const", asMETHOD(CTerrainManager, GetGroupActivationState), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int GetGroupZone(int) const", asMETHOD(CTerrainManager, GetGroupZone), asCALL_THISCALL); ASSERT(r >= 0);
@@ -1521,6 +1647,7 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CTerrainManager", "bool CanReserveNanoBlockAt(const CCircuitDef@ nanoDef, const CCircuitDef@ facDef, const AIFloat3& in facPos, int facing, int cols, int rows, int gap)", asFUNCTION(CTerrainManager_CanReserveNanoBlockAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveNanoBlock(CCircuitUnit@ factory, const CCircuitDef@ nanoDef, int cols, int rows, int gap)", asFUNCTION(CTerrainManager_ReserveNanoBlock), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "bool CanReserveBuilding(const CCircuitDef@, const AIFloat3& in, int facing)", asFUNCTION(CTerrainManager_CanReserveBuilding), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CTerrainManager", "string ClearedReserveBlock(const CCircuitDef@, const AIFloat3& in, int facing, const array<int>@, bool, string &out)", asFUNCTION(CTerrainManager_ClearedReserveBlock), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "AIFloat3 CanonicalBuildPosition(const CCircuitDef@, const AIFloat3& in, int facing) const", asMETHOD(CTerrainManager, CanonicalBuildPosition), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "float BuildableFraction(const CCircuitDef@, const AIFloat3& in centre, float halfAcross, float halfAlong, int facing)", asFUNCTION(CTerrainManager_BuildableFraction), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void ReleaseReservation(int)", asMETHOD(CTerrainManager, ReleaseReservation), asCALL_THISCALL); ASSERT(r >= 0);
@@ -1533,6 +1660,7 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetBuildSiteReservations(bool)", asMETHOD(CTerrainManager, SetBuildSiteReservations), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryCorridorPolicy(bool, bool)", asMETHOD(CTerrainManager, SetFactoryCorridorPolicy), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryCorridorExempt(int)", asMETHOD(CTerrainManager, SetFactoryCorridorExempt), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryCorridorRequired(int, float)", asMETHOD(CTerrainManager, SetFactoryCorridorRequired), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryCorridorOptions(int, int, int, float, float, float)", asMETHOD(CTerrainManager, SetFactoryCorridorOptions), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryLane(int, const array<AIFloat3>@)", asFUNCTION(CTerrainManager_SetFactoryLane), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryLaneRoad(const array<AIFloat3>@, const CCircuitDef@)", asFUNCTION(CTerrainManager_SetFactoryLaneRoad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -1540,6 +1668,8 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CTerrainManager", "bool SetLayoutEnabled(bool)", asMETHOD(CTerrainManager, SetLayoutEnabled), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryReservationOnActivate(bool)", asMETHOD(CTerrainManager, SetFactoryReservationOnActivate), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryFlushPacking(bool)", asMETHOD(CTerrainManager, SetFactoryFlushPacking), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CTerrainManager", "void SetProtectSupportRows(bool)", asMETHOD(CTerrainManager, SetProtectSupportRows), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryFacingAdvance(float)", asMETHOD(CTerrainManager, SetFactoryFacingAdvance), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetFactoryDirectSite(bool)", asMETHOD(CTerrainManager, SetFactoryDirectSite), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "bool IsLayoutEnabled() const", asMETHOD(CTerrainManager, IsLayoutEnabled), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "bool IsLayoutConfigured() const", asMETHOD(CTerrainManager, IsLayoutConfigured), asCALL_THISCALL); ASSERT(r >= 0);
@@ -1570,6 +1700,8 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CTerrainManager", "int GetLayoutInt(const string& in, int fallback = 0) const", asMETHOD(CTerrainManager, GetLayoutInt), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "AIFloat3 GetLayoutGroupCenter(const string& in) const", asMETHOD(CTerrainManager, GetLayoutGroupCenter), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveZone(const AIFloat3& in centre, int facing, float halfAcross, float halfAlong, bool corridor)", asMETHOD(CTerrainManager, ReserveZone), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveClearingZone(const AIFloat3& in, int, float, float)", asMETHOD(CTerrainManager, ReserveClearingZone), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveClearingBuilding(const CCircuitDef@, const AIFloat3& in, int, int)", asFUNCTION(CTerrainManager_ReserveClearingBuilding), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveZoneAroundAllies(const AIFloat3& in centre, int facing, float halfAcross, float halfAlong)", asMETHOD(CTerrainManager, ReserveZoneAroundAllies), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void ReleaseZone(int)", asMETHOD(CTerrainManager, ReleaseZone), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "AIFloat3 GetZoneCorner(int, bool) const", asMETHOD(CTerrainManager, GetZoneCorner), asCALL_THISCALL); ASSERT(r >= 0);
@@ -1586,6 +1718,13 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CTerrainManager", "bool IsZoneAlly(const AIFloat3& in) const", asMETHOD(CTerrainManager, IsZoneAlly), asCALL_THISCALL); ASSERT(r >= 0);  // D-081
     r = engine->RegisterObjectMethod("CTerrainManager", "void SetLayoutPriority(int)", asMETHOD(CTerrainManager, SetLayoutPriority), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CTerrainManager", "bool PlanEconomySpine(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, const AIFloat3& in, int, int, int, int, float, float, int, const array<AIFloat3>& in, float)", asFUNCTION(CTerrainManager_PlanEconomySpine), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "bool PlanEconomyPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, const AIFloat3& in, int, int, int, int, int, int, int, float, float, const array<AIFloat3>& in, float)", asFUNCTION(CTerrainManager_PlanEconomyPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int RestoreEconomyPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, int)", asFUNCTION(CTerrainManager_RestoreEconomyPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int ReserveInZone(const CCircuitDef@, const AIFloat3& in, int, int, int)", asFUNCTION(CTerrainManager_ReserveInZone), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "bool PlanAirEcoPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, const AIFloat3& in, int, int, int, int, int, int, float, float, float, int, int)", asFUNCTION(CTerrainManager_PlanAirEcoPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int RestoreAirEcoPad(const string& in, const CCircuitDef@, const CCircuitDef@, const CCircuitDef@, int, int, int)", asFUNCTION(CTerrainManager_RestoreAirEcoPad), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "int AirEcoPadSite(const string& in, int, AIFloat3 &out, int &out, int &out, const CCircuitDef@)", asFUNCTION(CTerrainManager_AirEcoPadSite), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CTerrainManager", "bool IsAirPadClearableKind(const CCircuitDef@, float)", asFUNCTION(CTerrainManager_IsAirPadClearableKind), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void SetLayoutInt(const string& in, int)", asMETHOD(CTerrainManager, SetLayoutInt), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int PackNearGroup(int zone, const CCircuitDef@, int nanoGroup, int facing, const AIFloat3& in anchor, float maxReach, float minNanoDist, int group)", asFUNCTION(CTerrainManager_PackNearGroup), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "int PickMost(int zone, const CCircuitDef@, int nanoGroup, int facing, float reach, float flush, const AIFloat3& in seed, AIFloat3& out)", asFUNCTION(CTerrainManager_PickMost), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -1620,6 +1759,7 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CTerrainManager", "CCircuitUnit@ GetReservationUnit(int) const", asMETHOD(CTerrainManager, GetReservationUnit), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "float FlatFraction(const AIFloat3& in centre, int facing, float halfAcross, float halfAlong, float maxSlope) const", asMETHOD(CTerrainManager, FlatFraction), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "string DescribeLayout() const", asMETHOD(CTerrainManager, DescribeLayout), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CTerrainManager", "string DescribeBuildIntents(int) const", asMETHOD(CTerrainManager, DescribeBuildIntents), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CTerrainManager", "void ResetLayout()", asMETHOD(CTerrainManager, ResetLayout), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterGlobalFunction("bool AiPreferFactoryFacing(IUnitTask@, int)", asFUNCTION(IBuilderTask_PreferFactoryFacing), asCALL_CDECL); ASSERT(r >= 0);
 	r = engine->RegisterGlobalFunction("bool AiPinReservation(IUnitTask@, int)", asFUNCTION(IBuilderTask_PinReservation), asCALL_CDECL); ASSERT(r >= 0);
@@ -1675,6 +1815,10 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "float Depth(const AIFloat3& in) const", asMETHOD(CBattleAnalysis, Depth), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "float HeightAbove(const AIFloat3& in, float) const", asMETHOD(CBattleAnalysis, HeightAbove), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "float EffectiveRange(const CCircuitDef@, const AIFloat3& in, const AIFloat3& in) const", asMETHOD(CBattleAnalysis, EffectiveRange), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBattleAnalysis", "float ReachFrom(const CCircuitDef@, const AIFloat3& in, float, const AIFloat3& in, float) const", asMETHOD(CBattleAnalysis, ReachFrom), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBattleAnalysis", "float MaxReach(const CCircuitDef@, const AIFloat3& in, float) const", asMETHOD(CBattleAnalysis, MaxReach), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBattleAnalysis", "int EnemyStaticCovering(const AIFloat3& in, float, float) const", asMETHOD(CBattleAnalysis, EnemyStaticCovering), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBattleAnalysis", "string DescribeEnemy(int) const", asMETHOD(CBattleAnalysis, DescribeEnemy), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "float MainRange(const CCircuitDef@) const", asMETHOD(CBattleAnalysis, MainRange), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "float InterceptorCoverage(const CCircuitDef@) const", asMETHOD(CBattleAnalysis, InterceptorCoverage), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetAirContactCount() const", asMETHOD(CBattleAnalysis, GetAirContactCount), asCALL_THISCALL); ASSERT(r >= 0);
@@ -1688,6 +1832,9 @@ void CInitScript::RegisterMgr()
     r = engine->RegisterObjectMethod("CBattleAnalysis", "bool IsGroundContactInLos(int) const", asMETHOD(CBattleAnalysis, IsGroundContactInLos), asCALL_THISCALL); ASSERT(r >= 0);
     // D-296 scout raids: economy kind flags, observed ground hazard, raid route.
     r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetGroundContactKind(int) const", asMETHOD(CBattleAnalysis, GetGroundContactKind), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetGhostCount() const", asMETHOD(CBattleAnalysis, GetGhostCount), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "AIFloat3 GetGhostPos(int) const", asMETHOD(CBattleAnalysis, GetGhostPos), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetGhostDefId(int) const", asMETHOD(CBattleAnalysis, GetGhostDefId), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "float GroundHazard(const AIFloat3& in, float)", asMETHOD(CBattleAnalysis, GroundHazard), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "void SetUnknownHazardRange(float)", asMETHOD(CBattleAnalysis, SetUnknownHazardRange), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "array<AIFloat3>@ GetUnitRaidRoute(const CCircuitDef@, const AIFloat3& in, const AIFloat3& in, float, float, bool avoidHazards = false)", asFUNCTION(CBattleAnalysis_GetUnitRaidRoute), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -1715,6 +1862,7 @@ void CInitScript::RegisterMgr()
     r=engine->RegisterObjectMethod("CBattleAnalysis","void SetLaneFrontOptions(float, float, float, float, float)",asMETHOD(CBattleAnalysis,SetLaneFrontOptions),asCALL_THISCALL);ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBattleAnalysis","float LimitLaneAdvance(float, float)",asMETHOD(CBattleAnalysis,LimitLaneAdvance),asCALL_THISCALL);ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBattleAnalysis","float LaneCombatDistance(const AIFloat3& in, float)",asMETHOD(CBattleAnalysis,LaneCombatDistance),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBattleAnalysis","int LocalGroundContact(const AIFloat3& in, float, float, AIFloat3& out)",asMETHOD(CBattleAnalysis,LocalGroundContact),asCALL_THISCALL);ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBattleAnalysis","bool KnownEnemyNear(const AIFloat3& in, float, float)",asMETHOD(CBattleAnalysis,KnownEnemyNear),asCALL_THISCALL);ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBattleAnalysis","string DescribeLaneFront()",asMETHOD(CBattleAnalysis,DescribeLaneFront),asCALL_THISCALL);ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBattleAnalysis","float GetLaneHeldProgress()",asMETHOD(CBattleAnalysis,GetLaneHeldProgress),asCALL_THISCALL);ASSERT(r>=0);
@@ -1734,6 +1882,7 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "float ShotEnergy(const CCircuitDef@) const", asMETHOD(CBattleAnalysis, ShotEnergy), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "float ShotReload(const CCircuitDef@) const", asMETHOD(CBattleAnalysis, ShotReload), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "bool LineOfFire(const AIFloat3& in, const AIFloat3& in, float) const", asMETHOD(CBattleAnalysis, LineOfFire), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBattleAnalysis", "float CannonArcBlock(const CCircuitDef@, const AIFloat3& in, const AIFloat3& in, float, float) const", asMETHOD(CBattleAnalysis, CannonArcBlock), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "void SetHeatHalfLife(float, float)", asMETHOD(CBattleAnalysis, SetHeatHalfLife), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "void ClearSources()", asMETHOD(CBattleAnalysis, ClearSources), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "void AddSource(const AIFloat3& in)", asMETHOD(CBattleAnalysis, AddSource), asCALL_THISCALL); ASSERT(r >= 0);
@@ -1762,6 +1911,19 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CBattleAnalysis", "float AirThreat(const AIFloat3& in) const", asMETHOD(CBattleAnalysis, AirThreat), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "void AddAirSpotterDef(CCircuitDef@)", asMETHOD(CBattleAnalysis, AddAirSpotterDef), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "void ClearAirSpotterDefs()", asMETHOD(CBattleAnalysis, ClearAirSpotterDefs), asCALL_THISCALL); ASSERT(r >= 0);
+    // Owner 2026-12-04: suspicious radar dots (commander transport drops).
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "void ClearSuspectAirDefs()", asMETHOD(CBattleAnalysis, ClearSuspectAirDefs), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "void AddSuspectAirDef(CCircuitDef@)", asMETHOD(CBattleAnalysis, AddSuspectAirDef), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "void SetSuspectAirParams(bool, float, float, float, int)", asMETHOD(CBattleAnalysis, SetSuspectAirParams), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetSuspectAirCount() const", asMETHOD(CBattleAnalysis, GetSuspectAirCount), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetSuspectAirId(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirId), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "AIFloat3 GetSuspectAirPos(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirPos), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "AIFloat3 GetSuspectAirVel(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirVel), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetSuspectAirDefId(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirDefId), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "float GetSuspectAirHealth(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirHealth), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "float GetSuspectAirCost(int) const", asMETHOD(CBattleAnalysis, GetSuspectAirCost), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "bool IsSuspectAirIdentified(int) const", asMETHOD(CBattleAnalysis, IsSuspectAirIdentified), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBattleAnalysis", "int GetRadarDotState(int) const", asMETHOD(CBattleAnalysis, GetRadarDotState), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "bool InAirSpotterSight(const AIFloat3& in) const", asMETHOD(CBattleAnalysis, InAirSpotterSight), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "bool InLos(const AIFloat3& in) const", asMETHOD(CBattleAnalysis, InLos), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "float AirThreatAlong(const AIFloat3& in, const AIFloat3& in, float) const", asMETHOD(CBattleAnalysis, AirThreatAlong), asCALL_THISCALL); ASSERT(r >= 0);
@@ -1982,6 +2144,19 @@ void CInitScript::RegisterCSuperTask(asIScriptEngine* engine)
 	r = engine->RegisterObjectMethod("CSuperTask", "int GetTierAreaTier(int) const", asMETHOD(CSuperTask, GetTierAreaTier), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CSuperTask", "float GetTierAreaMetal(int) const", asMETHOD(CSuperTask, GetTierAreaMetal), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CSuperTask", "int GetTierAreaTargetId(int) const", asMETHOD(CSuperTask, GetTierAreaTargetId), asCALL_THISCALL); ASSERT(r >= 0);
+	// Likely killed (owner 2026-11-12): big death blasts read from the ground at roster structures out of sight
+	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierBlastWatch(float, float, int, int)", asMETHOD(CSuperTask, SetTierBlastWatch), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierBlastDepth(float, float)", asMETHOD(CSuperTask, SetTierBlastDepth), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierShields(int, int, int, float, bool)", asMETHOD(CSuperTask, SetTierShields), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierDwell(const CCircuitDef@, float, float)", asMETHOD(CSuperTask, SetTierDwell), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierChain(bool)", asMETHOD(CSuperTask, SetTierChain), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierCluster(const CCircuitDef@, float, int)", asMETHOD(CSuperTask, SetTierCluster), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierArc(int, float, float)", asMETHOD(CSuperTask, SetTierArc), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierReach(float, float, int, int)", asMETHOD(CSuperTask, SetTierReach), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "int GetTierAreaShields(int) const", asMETHOD(CSuperTask, GetTierAreaShields), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "int GetTierBlastSerial() const", asMETHOD(CSuperTask, GetTierBlastSerial), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "AIFloat3 GetTierBlastPos() const", asMETHOD(CSuperTask, GetTierBlastPos), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "int GetTierLikelyKilledCount() const", asMETHOD(CSuperTask, GetTierLikelyKilledCount), asCALL_THISCALL); ASSERT(r >= 0);
 }
 
 static void CRouteTask_SetRoute(CRouteTask* task, const CScriptArray* array)
@@ -2011,10 +2186,14 @@ void CInitScript::RegisterCRouteTask(asIScriptEngine* engine)
     r = engine->RegisterObjectMethod("CRouteTask", "bool SetUnitRoute(CCircuitUnit@, const array<AIFloat3>@+, float)", asFUNCTION(CRouteTask_SetUnitRoute), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CRouteTask", "int GetRouteVersion() const", asMETHOD(CRouteTask, GetRouteVersion), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CRouteTask", "uint GetRouteSize() const", asMETHOD(CRouteTask, GetRouteSize), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CRouteTask", "array<AIFloat3>@ GetRoutePoints() const", asFUNCTION(CRouteTask_GetRoutePoints), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CRouteTask", "bool IsAtEnd(CCircuitUnit@) const", asMETHOD(CRouteTask, IsAtEnd), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CRouteTask", "void SetLanes(int, float, float)", asMETHOD(CRouteTask, SetLanes), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CRouteTask", "void SetTraversal(bool, float, bool)", asMETHOD(CRouteTask, SetTraversal), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CRouteTask", "void SetPatrol(bool)", asMETHOD(CRouteTask, SetPatrol), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CRouteTask", "void SetResumeAhead(bool)", asMETHOD(CRouteTask, SetResumeAhead), asCALL_THISCALL); ASSERT(r >= 0);  // spam lanes
+	r = engine->RegisterObjectMethod("CRouteTask", "void SetMoveCapExempt(bool)", asMETHOD(CRouteTask, SetMoveCapExempt), asCALL_THISCALL); ASSERT(r >= 0);  // owner 2026-12-02: spam lanes keep full routes
+	r = engine->RegisterObjectMethod("CRouteTask", "void SetSpam(bool)", asMETHOD(CRouteTask, SetSpam), asCALL_THISCALL); ASSERT(r >= 0);  // spam lanes: the debug goal never takes these units
     r = engine->RegisterObjectMethod("CRouteTask", "void SetAirControl(bool)", asMETHOD(CRouteTask, SetAirControl), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CRouteTask", "void SetSeaControl(bool)", asMETHOD(CRouteTask, SetSeaControl), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CRouteTask", "void SetMoveCompaction(bool)", asMETHOD(CRouteTask, SetMoveCompaction), asCALL_THISCALL); ASSERT(r >= 0);
@@ -2064,22 +2243,59 @@ void CInitScript::RegisterCAirWaveTask(asIScriptEngine* engine)
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetMissionPolicy(float, float, float, float, float, float, bool)", asMETHOD(CAirWaveTask, SetMissionPolicy), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void ExcludeStrikeRegion(const AIFloat3& in, float)", asMETHOD(CAirWaveTask, ExcludeStrikeRegion), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetAssemblyPolicy(float, float, int)", asMETHOD(CAirWaveTask, SetAssemblyPolicy), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetAssemblyTimeout(int)", asMETHOD(CAirWaveTask, SetAssemblyTimeout), asCALL_THISCALL); ASSERT(r >= 0);  // owner 2026-11-12
 	r = engine->RegisterObjectMethod("CAirWaveTask", "bool PickStrikeTarget(const AIFloat3& in from, int preference, float minStaticCost, bool includeHeavy)", asMETHOD(CAirWaveTask, PickStrikeTarget), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetOperationPolicy(bool, int, const AIFloat3& in, float, float, float)", asMETHOD(CAirWaveTask, SetOperationPolicy), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetAttackHandoffPolicy(bool, float, float)", asMETHOD(CAirWaveTask, SetAttackHandoffPolicy), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetWindGridPolicy(int minimum, int depth, float link, float priority)", asMETHOD(CAirWaveTask, SetWindGridPolicy), asCALL_THISCALL); ASSERT(r >= 0);
+    // Owner 2026-12-02: wind grid shape (3 long x 2 deep) with tidal generators, and chained attacks.
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetWindGridLength(int)", asMETHOD(CAirWaveTask, SetWindGridLength), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AddWindGridDef(CCircuitDef@)", asMETHOD(CAirWaveTask, AddWindGridDef), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetChainPolicy(float radius, int passLimit, float linkScale)", asMETHOD(CAirWaveTask, SetChainPolicy), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AddChainDef(CCircuitDef@, float priority, int group)", asMETHOD(CAirWaveTask, AddChainDef), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AddChainCluster(int group, float priority, int minCount, int minLong, int minShort)", asMETHOD(CAirWaveTask, AddChainCluster), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetChainDefaultStatic(float)", asMETHOD(CAirWaveTask, SetChainDefaultStatic), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetChainFromStrikeDefs(bool)", asMETHOD(CAirWaveTask, SetChainFromStrikeDefs), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "int GetChainStrikes() const", asMETHOD(CAirWaveTask, GetChainStrikes), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void AddTargetFallback(int)", asMETHOD(CAirWaveTask, AddTargetFallback), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "bool PickOperationTarget(const AIFloat3& in, float, bool includePrimary = true)", asMETHOD(CAirWaveTask, PickOperationTarget), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void AllowStrikeDef(CCircuitDef@, float)", asMETHOD(CAirWaveTask, AllowStrikeDef), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AllowImmediateDef(CCircuitDef@, float)", asMETHOD(CAirWaveTask, AllowImmediateDef), asCALL_THISCALL); ASSERT(r >= 0);  // owner 2026-12-04
     r = engine->RegisterObjectMethod("CAirWaveTask", "void AddSearchPoint(const AIFloat3& in)", asMETHOD(CAirWaveTask, AddSearchPoint), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "int GetBomberCount() const", asMETHOD(CAirWaveTask, GetBomberCount), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "int GetTargetsDestroyed() const", asMETHOD(CAirWaveTask, GetTargetsDestroyed), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "float GetDamageDealt() const", asMETHOD(CAirWaveTask, GetDamageDealt), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "int GetReleasedCount() const", asMETHOD(CAirWaveTask, GetReleasedCount), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetImmediateKillGate(bool)", asMETHOD(CAirWaveTask, SetImmediateKillGate), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetImmediateKillPasses(float)", asMETHOD(CAirWaveTask, SetImmediateKillPasses), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetRepickPolicy(float, float, float)", asMETHOD(CAirWaveTask, SetRepickPolicy), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetRegroupPolicy(float, int, bool)", asMETHOD(CAirWaveTask, SetRegroupPolicy), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CAirWaveTask", "int GetState() const", asMETHOD(CAirWaveTask, GetState), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CAirWaveTask", "int GetMode() const", asMETHOD(CAirWaveTask, GetMode), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CAirWaveTask", "AIFloat3 GetAim() const", asFUNCTION(CAirWaveTask_GetAim), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CAirWaveTask", "int GetStrikeTargetId() const", asMETHOD(CAirWaveTask, GetStrikeTargetId), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CAirWaveTask", "float GetBearingDeg() const", asMETHOD(CAirWaveTask, GetBearingDeg), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CAirWaveTask", "int GetFormedCount() const", asMETHOD(CAirWaveTask, GetFormedCount), asCALL_THISCALL); ASSERT(r >= 0);
+}
+
+void CInitScript::RegisterCEscortStrikeTask(asIScriptEngine* engine)
+{
+	RegisterIFighterTask<CEscortStrikeTask>(engine, "CEscortStrikeTask");
+	RegisterCast<IFighterTask, CEscortStrikeTask>(engine, "IFighterTask", "CEscortStrikeTask");
+	// AirLiches (systems/air/air_liches.as): escort targets are unit ids, resolved
+	// natively at each use; the task never holds a unit handle across frames.
+	int r = engine->RegisterObjectMethod("CEscortStrikeTask", "void AddEscortTarget(int)", asMETHOD(CEscortStrikeTask, AddEscortTarget), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "void AllowStrikeDef(CCircuitDef@, float)", asMETHOD(CEscortStrikeTask, AllowStrikeDef), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "void SetStrikePolicy(float radius, int perTarget, int attackSeconds)", asMETHOD(CEscortStrikeTask, SetStrikePolicy), asCALL_THISCALL); ASSERT(r >= 0);
+	// TechCapitalRush (roles/tech/tech_capital_rush.as): no escort, scouted roster targets anywhere
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "void SetSiege(bool)", asMETHOD(CEscortStrikeTask, SetSiege), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "void SetHome(const AIFloat3& in)", asMETHOD(CEscortStrikeTask, SetHome), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "void SetFighterEscort(bool)", asMETHOD(CEscortStrikeTask, SetFighterEscort), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "int GetVipId() const", asMETHOD(CEscortStrikeTask, GetVipId), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "int GetStriking() const", asMETHOD(CEscortStrikeTask, GetStriking), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "int GetStrikesIssued() const", asMETHOD(CEscortStrikeTask, GetStrikesIssued), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "int GetShotsFired() const", asMETHOD(CEscortStrikeTask, GetShotsFired), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEscortStrikeTask", "int GetTargetsDestroyed() const", asMETHOD(CEscortStrikeTask, GetTargetsDestroyed), asCALL_THISCALL); ASSERT(r >= 0);
 }
 
 void CInitScript::RegisterUnitTasks(asIScriptEngine* engine)
@@ -2091,6 +2307,7 @@ void CInitScript::RegisterUnitTasks(asIScriptEngine* engine)
 	RegisterCRouteTask(engine);
 	RegisterCFerryTask(engine);
 	RegisterCAirWaveTask(engine);
+	RegisterCEscortStrikeTask(engine);
 }
 
 CMaskHandler::TypeMask CInitScript::AddRole(const std::string& name, int actAsRole)
@@ -2107,6 +2324,15 @@ void CInitScript::PerfBegin(int phase) const { performance::Begin(circuit, phase
 void CInitScript::PerfEnd(int phase) const { performance::End(circuit, phase); }
 void CInitScript::PerfBeginLabel(const std::string& label) const { performance::BeginLabel(circuit, label); }
 void CInitScript::PerfEndLabel() const { performance::EndLabel(circuit); }
+
+float CInitScript::TrueReach(CCircuitUnit* unit, const AIFloat3& to) const
+{
+	if (unit == nullptr) return 0.f;
+	const CCircuitDef* cdef = unit->GetCircuitDef();
+	const float flat = cdef->GetMaxRange();
+	const float real = circuit->GetBattle()->EffectiveRange(cdef, unit->GetPos(circuit->GetLastFrame()), to);
+	return (real > 0.f) ? real : flat;
+}
 
 void CInitScript::Log(const std::string& msg) const
 {

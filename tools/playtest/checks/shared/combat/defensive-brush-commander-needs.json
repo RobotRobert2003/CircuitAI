@@ -1,0 +1,110 @@
+{
+  "stop_minute": 12,
+  "expect": [
+    {
+      "key": "loaded",
+      "pattern": "\\[RangedArena\\].*loaded",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "admitted",
+      "pattern": "\\[DefensiveGroups\\] opened brush-",
+      "scope": "any",
+      "by_minute": 3
+    },
+    {
+      "key": "armbull",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=armbull",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "armlatnk",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=armlatnk",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "armseer",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=armseer",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "armjam",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=armjam",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "armyork",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=armyork",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "armmart",
+      "pattern": "\\[DefensiveGroups\\] member squad=\\d+ id=\\d+ unit=armmart",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "constructor armcv",
+      "pattern": "\\[RangedArena\\].*finished id=\\d+ team=0 unit=armcv",
+      "scope": "any",
+      "by_minute": 8
+    },
+    {
+      "key": "constructor armacv",
+      "pattern": "\\[RangedArena\\].*finished id=\\d+ team=0 unit=armacv",
+      "scope": "any",
+      "by_minute": 8
+    },
+    {
+      "key": "commander radar request",
+      "pattern": "\\[CommanderGroup\\] recruit seat=3 def=armseer",
+      "scope": "any",
+      "by_minute": 7
+    },
+    {
+      "key": "commander jammer request",
+      "pattern": "\\[CommanderGroup\\] recruit seat=4 def=armjam",
+      "scope": "any",
+      "by_minute": 7
+    },
+    {
+      "key": "commander pair retained",
+      "pattern": "\\[CommanderNeeds\\].*radar_owned=true jammer_owned=true radar_squad=-1 jammer_squad=-1",
+      "scope": "any",
+      "by_minute": 10
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Fix compilation errors",
+      "scope": "any"
+    },
+    {
+      "key": "crash",
+      "pattern": "Access violation|has crashed|Fatal:",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[RangedArena\\].*ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "invariant",
+      "pattern": "\\[INVARIANT\\]",
+      "scope": "any"
+    },
+    {
+      "key": "T1 recruitment",
+      "pattern": "\\[DefensiveGroups\\].*factory=\\d+ builds armstump",
+      "scope": "any"
+    }
+  ]
+}

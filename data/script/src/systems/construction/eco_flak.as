@@ -14,17 +14,54 @@ namespace EcoFlak {
     bool loaded = false;
     IUnitTask@ construction;
     int constructorId = -1;
+    int orderFrame = -1, orderCluster = -1, orderIndex = -1;
+    array<AIFloat3> unreachable;   // sites a builder never reached (soft, game-long)
     // One retained task handle, validated by task and unit lifetime. No owned
     // unit scan or periodic allocation; a lost builder leaves a recoverable frame.
     bool Busy() {
         if (construction is null) return false;
-        if (!construction.IsDead() && ai.GetTeamUnit(constructorId) !is null) return true;
+        if (!construction.IsDead() && ai.GetTeamUnit(constructorId) !is null) {
+            if (!Unstarted()) return true;
+            aiBuilderMgr.AbortTask(construction);   // abort before the slot is released
+            Abandon();
+            @construction = null; constructorId = -1; orderCluster = -1; orderIndex = -1;
+            return false;
+        }
         if (!construction.IsDead()) aiBuilderMgr.AbortTask(construction);
-        @construction = null; constructorId = -1;
+        @construction = null; constructorId = -1; orderCluster = -1; orderIndex = -1;
         return false;
     }
-    IUnitTask@ Claim(CCircuitUnit@ worker, IUnitTask@ task) {
-        if (task !is null) { @construction = task; constructorId = worker.id; }
+    // A new flak whose frame never began within EcoFlakStartSeconds: the
+    // builder cannot get there (Bismuth 12-04 headless: the AFUS seat's
+    // legack looped "move failed" 1,200 elmos short of a corner site for
+    // 13 min; the native task never timed out, so no AFUS from that seat).
+    bool Unstarted() {
+        if (orderCluster < 0 || orderFrame < 0) return false;
+        if (ai.frame < orderFrame + int(AiMax(30.f, Global::RoleSettings::Tech::EcoFlakStartSeconds) * SECOND)) return false;
+        IBuilderTask@ bt = cast<IBuilderTask>(construction);
+        return bt !is null && bt.target is null;
+    }
+    void Abandon() {
+        if (orderCluster < 0 || uint(orderCluster) >= clusters.length()) return;
+        Cluster@ c = clusters[orderCluster];
+        if (orderIndex < 0 || uint(orderIndex) >= c.slots.length()) return;
+        const int slot = c.slots[orderIndex];
+        GenericHelpers::LogUtil("[EcoFlak] abandon cluster="+c.zone+" slot="+slot+": builder "+constructorId
+            +" never started it in "+((ai.frame-orderFrame)/SECOND)+" s, site dropped",1);
+        if (c.sites[orderIndex].x >= 0.f) unreachable.insertLast(c.sites[orderIndex]);
+        if (slot >= 0) aiTerrainMgr.ReleasePersistentBuilding(slot);
+        c.slots[orderIndex] = -1; c.sites[orderIndex] = AIFloat3(-1.f,0.f,-1.f);
+        aiTerrainMgr.SetLayoutInt(Key(c)+"slot"+orderIndex, -1);
+        c.retry = ai.frame + 10*SECOND;
+    }
+    bool Unreachable(const AIFloat3& in p) {
+        for (uint i=0; i<unreachable.length(); ++i)
+            if (MapHelpers::SqDist(p,unreachable[i]) < 160.f*160.f) return true;
+        return false;
+    }
+    IUnitTask@ Claim(CCircuitUnit@ worker, IUnitTask@ task, int cluster = -1, int index = -1) {
+        if (task !is null) { @construction = task; constructorId = worker.id;
+            orderFrame = ai.frame; orderCluster = cluster; orderIndex = index; }
         return task;
     }
     bool AssistanceAllowed(CCircuitUnit@ worker, CCircuitUnit@ target) {
@@ -42,7 +79,8 @@ namespace EcoFlak {
         && Global::AISettings::Role == AiRole::TECH && aiTerrainMgr.IsLayoutEnabled(); }
     int Maximum() { return AiMax(0, AiMin(64, Global::RoleSettings::Tech::EcoFlakMaximum)); }
     string Key(Cluster@ c) { return ROOT + c.zone + "."; }
-    void Clear() { clusters.resize(0); bases.resize(0); tickFrame = -100000; threatFrame=-1; }
+    void Clear() { clusters.resize(0); bases.resize(0); tickFrame = -100000; threatFrame=-1;
+        orderCluster = -1; orderIndex = -1; unreachable.resize(0); }
     void Load() {
         if (loaded) return;
         loaded = true;
@@ -117,7 +155,8 @@ namespace EcoFlak {
             const float scale = AiMax(abs(x)/(hx+ring), abs(z)/(hz+ring));
             const AIFloat3 p(c.centre.x+x/scale,0.f,c.centre.z+z/scale);
             if (p.x<64.f || p.z<64.f || p.x>=AiTerrainWidth()-64.f || p.z>=AiTerrainHeight()-64.f
-                || !OutsideEconomy(p) || !Space(p,c,index) || aiBattle.IsFriendlyLane(p)
+                || !OutsideEconomy(p) || !Space(p,c,index) || Unreachable(p) || aiBattle.IsFriendlyLane(p)
+                || T3Unstick::Cleared(p,T3Unstick::HalfSize(def))   // cleared for a penned T3 (owner, 2026-10-22)
                 || !aiTerrainMgr.IsAlliedSpaceFree(def,p,0) || !aiTerrainMgr.CanReserveBuilding(def,p,0)) continue;
             c.sites[index]=p;
             return true;
@@ -220,6 +259,7 @@ namespace EcoFlak {
                 c.slots[i]=-1; c.sites[i]=AIFloat3(-1.f,0.f,-1.f);
             }
             if (c.slots[i]<0 && c.sites[i].x>=0.f && (!OutsideEconomy(c.sites[i])
+                || T3Unstick::Cleared(c.sites[i],T3Unstick::HalfSize(def))
                 || !aiTerrainMgr.CanReserveBuilding(def,c.sites[i],0))) c.sites[i]=AIFloat3(-1.f,0.f,-1.f);
             if (c.sites[i].x<0.f && !Plan(c,i,def)) continue;
             const AIFloat3 p=c.sites[i];
@@ -250,7 +290,7 @@ namespace EcoFlak {
             if (Occupied(c)>Maximum()) Invariants::Violation("INV-226",""+c.zone,"eco flak exceeds cluster cap");
             GenericHelpers::LogUtil("[EcoFlak] order cluster="+c.zone+" slot="+c.slots[i]+" desired="+c.desired
                 +" cause="+(increase?"air":"minimum-or-rebuild")+" frame="+ai.frame,1);
-            return Claim(worker, task);
+            return Claim(worker, task, selected, int(i));
         }
         c.retry=ai.frame+5*SECOND;
         return null;

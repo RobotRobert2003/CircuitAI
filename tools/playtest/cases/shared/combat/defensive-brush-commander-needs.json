@@ -1,0 +1,277 @@
+{
+  "name": "defensive-brush-commander-needs",
+  "unit": "armstump",
+  "side": "armada",
+  "role": "FRONT",
+  "description": "Real Brush Guard admission on a supplied T2 vehicle FRONT. Low commander-group policy thresholds establish a real outstanding constructor/radar/jammer demand. Its support must be produced before Brush recruits, stay in the commander group, and allow Brush production to continue.",
+  "map": "Comet Catcher Remake 1.8",
+  "map_key": "comet",
+  "starts": [
+    [
+      1000,
+      1000
+    ],
+    [
+      7200,
+      1000
+    ]
+  ],
+  "camera": [
+    2500,
+    1000,
+    2400
+  ],
+  "photos": [],
+  "enemy_destination": [
+    3150,
+    1000
+  ],
+  "hold_friendly": false,
+  "production": true,
+  "defensive_vehicle_seat": true,
+  "friendly_repair": true,
+  "command_breakdown": true,
+  "batch_spawn": true,
+  "min_spawn_spacing": 38,
+  "start_metal": 20000,
+  "groups": [
+    {
+      "unit": "armavp",
+      "team": 0,
+      "count": 1,
+      "position": [
+        900,
+        1400
+      ],
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 12,
+      "position": [
+        1400,
+        1200
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armrectr",
+      "team": 0,
+      "count": 4,
+      "position": [
+        1000,
+        1400
+      ],
+      "spacing": 75,
+      "columns": 2,
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 8,
+      "position": [
+        3150,
+        1000
+      ],
+      "spacing": 130,
+      "columns": 4,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corraid",
+      "team": 1,
+      "count": 8,
+      "position": [
+        4400,
+        1000
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 20,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corraid",
+      "team": 1,
+      "count": 16,
+      "position": [
+        4300,
+        700
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 60,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 6,
+      "position": [
+        2800,
+        800
+      ],
+      "spacing": 170,
+      "columns": 3,
+      "after_seconds": 65,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3600,
+        1000
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2600,
+        1000
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3200,
+        1000
+      ],
+      "after_seconds": 62,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2800,
+        1000
+      ],
+      "after_seconds": 85,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armbull",
+      "team": 0,
+      "count": 5,
+      "position": [
+        1200,
+        700
+      ],
+      "spacing": 90,
+      "columns": 3,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armrad",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2400,
+        1500
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armvp",
+      "team": 0,
+      "count": 1,
+      "position": [
+        900,
+        1800
+      ],
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2300,
+        1500
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2300,
+        500
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    }
+  ],
+  "completion_after_seconds": 660,
+  "checks": "defensive-brush-commander-needs",
+  "defensive_hold_free": true,
+  "assertions": {
+    "min_kills": 0,
+    "min_shooters": 0,
+    "min_damage": 0,
+    "max_losses": 20
+  },
+  "units": [
+    "armstump",
+    "armbull",
+    "armlatnk",
+    "armmart"
+  ],
+  "defensive_production": {
+    "armbull": 6,
+    "armlatnk": 10,
+    "armseer": 1,
+    "armjam": 1,
+    "armyork": 1,
+    "armmart": 1
+  },
+  "storage_scenario": "dg-brush-cmd-needs",
+  "defensive_production_probe": true,
+  "defensive_vehicle_factory": "armvp",
+  "constructor_minimum": {
+    "armcv": 2,
+    "armacv": 2
+  },
+  "defensive_opening": {
+    "unit": "armlatnk",
+    "count": 10,
+    "heavy": "armbull"
+  },
+  "trace_spam": true,
+  "fixture_coordinates": "eastward",
+  "commander_observation": true,
+  "defensive_commander_needs_probe": true,
+  "commander_policy": {
+    "commander_group_income": 0,
+    "commander_group_t2_metal": 0,
+    "commander_group_t2_energy": 0,
+    "commander_group_second_t2_metal": 100000,
+    "commander_group_second_t2_energy": 100000,
+    "commander_group_third_t2_metal": 100000,
+    "commander_group_third_t2_energy": 100000
+  }
+}

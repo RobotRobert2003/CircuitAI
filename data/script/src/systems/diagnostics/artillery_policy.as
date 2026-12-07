@@ -6,6 +6,10 @@ namespace ArtilleryPolicy {
     const string INVARIANT = "INV-069";
     dictionary celebrated;
     int lastCheckWarning = -100000;
+    // Set by a profile that lifts the veto on purpose (experimental_balanced:
+    // FRONT's forward agitators, front_agitator.as). The easy/medium/hard
+    // profiles include only this file, so it cannot read Global settings.
+    bool VetoLifted = false;
 
     // INV-069: the profile veto stays on every T1 static artillery definition
     // (D-142); D-495: only the FRONT commander group's gated tactical queue goes
@@ -13,6 +17,8 @@ namespace ArtilleryPolicy {
     // front: this AI plays FRONT (the legacy profiles have no roles: false).
     void Check(bool front = false)
     {
+        // owner 2026-11-01: experimental_balanced lifts the veto for FRONT's forward agitators (front_agitator.as)
+        if (VetoLifted) return;
         if (ai.frame - lastCheckWarning < 60 * SECOND) return;
         int framed = 0;
         for (uint i = 0; i < ForbiddenT1.length(); ++i) {

@@ -6,6 +6,7 @@
  */
 
 #include "task/fighter/SquadTask.h"
+#include "task/IdleTask.h"
 #include "map/InfluenceMap.h"
 #include "map/ThreatMap.h"
 #include "module/BuilderManager.h"
@@ -16,6 +17,8 @@
 #include "unit/action/TravelAction.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
+
+#include "Log.h"
 
 #include <cmath>
 
@@ -225,6 +228,33 @@ ISquadTask* ISquadTask::GetMergeTask()
 	return nullptr;
 }
 
+void ISquadTask::ReleaseStragglers(const std::vector<CCircuitUnit*>& stragglers, const char* why)
+{
+	// Owner 2026-11-18: a live unit is never Garbage'd from a squad (that ran
+	// UnitDestroyed + UnregisterTeamUnit, so the AI never ordered it again).
+	// It leaves the squad and its manager gives it a new task.
+	CCircuitAI* circuit = manager->GetCircuit();
+	for (CCircuitUnit* unit : stragglers) {
+		if (IsDead() || (units.find(unit) == units.end()) || !circuit->IsOwnedUnit(unit)) {
+			continue;
+		}
+		const AIFloat3& pos = unit->GetPos(circuit->GetLastFrame());
+		circuit->LOG("[INVARIANT] SQUAD: %p would have dropped live %s(%i) at (%.0f, %.0f) (%s); it gets a new task",
+				(void*)this, unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), pos.x, pos.z, why);
+		TRY_UNIT(circuit, unit,
+			unit->CmdStop();
+			unit->CmdSetMoveState(CCircuitDef::MoveType::ROAM);
+		)
+		// Leave this squad first: AssignTask(unit) alone only takes the unit off
+		// the idle list, so it stayed in this squad's units while its new task
+		// owned (and later deleted) its travel action -> ActivePath crash.
+		manager->AssignTask(unit, manager->GetIdleTask());
+		if (circuit->IsOwnedUnit(unit) && (unit->GetTask() == manager->GetIdleTask())) {
+			manager->AssignTask(unit);
+		}
+	}
+}
+
 bool ISquadTask::IsMustRegroup()
 {
 	if ((State::ENGAGE == state) || (updCount % 16 != 15)) {
@@ -271,7 +301,9 @@ bool ISquadTask::IsMustRegroup()
 		groupPos = bestPlace->GetLastPos();
 		groupFrame = frame;
 	} else if (frame >= groupFrame + FRAMES_PER_SEC * 60) {
-		// eliminate buggy units
+		// eliminate buggy units: owner 2026-11-18, never forget a live unit
+		// (Garbage unregistered it and it stood until killed); it gets a new task
+		std::vector<CCircuitUnit*> dropped;
 		const float sqMaxDist = SQUARE(std::max<float>(SQUARE_SIZE * 8 * validUnits.size(), highestRange));
 		for (CCircuitUnit* unit : units) {
 			if (unit->GetCircuitDef()->IsPlane()) {
@@ -282,17 +314,13 @@ bool ISquadTask::IsMustRegroup()
 			if ((sqDist > sqMaxDist) &&
 				((unit->GetTaskFrame() < groupFrame) || !terrainMgr->CanMoveToPos(unit->GetArea(), pos)))
 			{
-				TRY_UNIT(circuit, unit,
-					unit->CmdStop();
-					unit->CmdSetMoveState(CCircuitDef::MoveType::ROAM);
-				)
-				circuit->Garbage(unit, "stuck");
-//				circuit->GetBuilderManager()->EnqueueTask(TaskB::Reclaim(IBuilderTask::Priority::HIGH, unit));
+				dropped.push_back(unit);
 			}
 		}
 
 		validUnits.clear();
 		state = State::ROAM;
+		ReleaseStragglers(dropped, "regroup timeout");
 		return false;
 	}
 
@@ -306,22 +334,48 @@ bool ISquadTask::IsMustRegroup()
 	state = State::ROAM;
 
 	const float sqMaxDist = SQUARE(std::max<float>(SQUARE_SIZE * 8 * validUnits.size(), highestRange));
+	int spread = 0;
 	for (CCircuitUnit* unit : validUnits) {
 		const float sqDist = groupPos.SqDistance2D(unit->GetLastPos());
 		if (sqDist > sqMaxDist) {
 			state = State::REGROUP;
-			break;
+			++spread;
 		}
+	}
+	// Owner 2026-11-18 (Thors idled until nuked; "change it when we get past 3
+	// Thors"): a squad with more than quota.t3_no_regroup (default 3) T3 ground
+	// members never regroups.
+	// REGROUP sent every member to the centre of the squad (Gather) and held it
+	// there while one member was stuck, so none went to the front. Each member
+	// keeps the squad's normal path to the front at the normal order cadence
+	// instead, and the engine's pathfinding gets them round. Smaller T3 squads
+	// regroup as before.
+	int heavies = 0;
+	for (CCircuitUnit* unit : validUnits) {
+		if (unit->GetCircuitDef()->GetTechLevel() >= 3.f) {
+			++heavies;
+		}
+	}
+	if ((State::REGROUP == state) && (heavies > circuit->GetMilitaryManager()->GetT3NoRegroup())) {
+		if (frame >= noRegroupLogFrame + FRAMES_PER_SEC * 30) {
+			noRegroupLogFrame = frame;
+			circuit->LOG("SQUAD: T3 squad %p leader=%s(%i) heavies=%i skips regroup: %i/%u members beyond %.0f of (%.0f, %.0f), leader at (%.0f, %.0f)",
+					(void*)this, leader->GetCircuitDef()->GetDef()->GetName(), leader->GetId(), heavies, spread, unsigned(validUnits.size()),
+					std::sqrt(sqMaxDist), groupPos.x, groupPos.z, leadPos.x, leadPos.z);
+		}
+		state = State::ROAM;
+		validUnits.clear();
+		return false;
 	}
 
 	if (!wasRegroup && (State::REGROUP == state)) {
 		if (geom::is_equal_pos(prevGroupPos, groupPos)) {
-			TRY_UNIT(circuit, leader,
-				leader->CmdStop();
-				leader->CmdSetMoveState(CCircuitDef::MoveType::ROAM);
-			)
-			circuit->Garbage(leader, "stuck");
-//			circuit->GetBuilderManager()->EnqueueTask(TaskB::Reclaim(IBuilderTask::Priority::HIGH, leader));
+			std::vector<CCircuitUnit*> stuckLeader = {leader};
+			prevGroupPos = groupPos;
+			validUnits.clear();
+			state = State::ROAM;
+			ReleaseStragglers(stuckLeader, "regroup repeats at the same point");
+			return false;
 		}
 		prevGroupPos = groupPos;
 	}

@@ -16,6 +16,13 @@ namespace TechTransport {
 
     bool WantsCarrier(const CCircuitDef@ carrier) {
         if (Global::AISettings::Role != AiRole::TECH || carrier is null) return false;
+        // owner 2026-12-05 (Baryon Tar Lake): the T2 heavy rush (Mammoth) rolls with the spamrush plan, so the
+        // t3rush-only gate below left the pool target at 0 and every Mammoth walked ("walk-not-fly ... carriers=0").
+        // Its cargo asks for the carrier too. O(1): cached compatibility, fixed definition lookups.
+        if (TechHeavyRush::Selected()) {
+            CCircuitDef@ heavy = ai.GetCircuitDef(TechHeavyRush::UnitName());
+            if (heavy !is null && Compatible(carrier, heavy)) return true;
+        }
         if (TechPlan::Choose() != "t3rush") return false;
         const string side = Global::AISettings::Side;
         CCircuitDef@ gantry = ai.GetCircuitDef(UnitHelpers::GetLandGantryForSide(side));

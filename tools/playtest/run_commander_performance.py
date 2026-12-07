@@ -25,9 +25,16 @@ HERE=Path(__file__).resolve().parent
 def environment(path, allow_lobby=False):
     script='''$ErrorActionPreference='Stop'
 $processes=Get-CimInstance Win32_Process
+$engines=@($processes | Where-Object { $_.Name -match '^spring(-headless)?\\.exe$' })
+$active=@()
+foreach($engine in $engines) {
+ try { if(@((Get-Process -Id $engine.ProcessId).Modules | Where-Object { $_.ModuleName -eq 'SkirmishAI.dll' }).Count -gt 0) { $active += $engine.ProcessId } }
+ catch { $active += $engine.ProcessId }
+}
 [ordered]@{
  timeUtc=(Get-Date).ToUniversalTime().ToString('o')
  competing=@($processes | Where-Object { $_.Name -match '^spring(-headless)?\\.exe$' -or ($_.Name -match 'python|bash' -and $_.CommandLine -match 'build_native_snapshot.py|run_native_tests.sh') } | Select-Object ProcessId,Name,CommandLine)
+ active_ai_pids=@($active)
  load=@(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.Name -notin @('_Total','Idle') } | Sort-Object PercentProcessorTime -Descending | Select-Object -First 10 Name,IDProcess,PercentProcessorTime)
 } | ConvertTo-Json -Depth 5
 '''
@@ -38,6 +45,7 @@ $processes=Get-CimInstance Win32_Process
     # qualify timings; this never permits another match or compiler process.
     allowed=[row for row in data['competing'] if allow_lobby
         and row['Name'].lower()=='spring.exe'
+        and row['ProcessId'] not in data['active_ai_pids']
         and re.search(r'(?:^|\s)--menu(?:\s|=)',row.get('CommandLine') or '')]
     data['allowed_lobby']=allowed
     data['competing']=[row for row in data['competing'] if row not in allowed]
@@ -55,6 +63,8 @@ def main():
     parser.add_argument('--maps',default='glacial,supreme')
     parser.add_argument('--natural-minutes',type=int,default=90)
     parser.add_argument('--headless',action='store_true')
+    parser.add_argument('--engine', default='recoil_2026.07.04')
+    parser.add_argument('--game', help='Pin the game archive for both sides')
     parser.add_argument('--attribution',action='store_true',help='Additional candidate dense run with native phases enabled')
     parser.add_argument('--allow-lobby',action='store_true',help='Explicitly permit a Spring --menu lobby; retain load and qualify timings')
     selection=parser.add_mutually_exclusive_group()
@@ -91,6 +101,8 @@ def main():
         command=[sys.executable,str(HERE/('ranged_arena.py' if spec['kind']=='arena' else 'run_full_match_performance.py')),
             '--dll',str(pin/'SkirmishAI.dll'),'--data',str(pin/'data'),'--profile','experimental_balanced',
             '--minutes',str(spec['minutes']),'--speed','20','--mode','performance']
+        command += ['--engine',args.engine]
+        if args.game: command += ['--game',args.game]
         if spec['kind']=='arena':command+=['--case',spec['case']]
         else:
             command+=['--map',spec['map'],'--command-detail']

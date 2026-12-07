@@ -1,5 +1,6 @@
 #include "front_constructors.as"
 #include "defense_planner.as"
+#include "commander_group_air_aa.as"
 #include "../../helpers/math/commander_group_math.as"
 // Stable FRONT roster. Lifecycle admission/removal is O(7); no army scans.
 // Layout keys survive load; pending recruit handles cover framed production.
@@ -87,16 +88,48 @@ namespace CommanderGroup {
         if(!enabled) return;
         desired=CommanderGroupMath::DesiredT2(desired,aiEconomyMgr.metal.income,aiEconomyMgr.energy.income,
             firstM,firstE,secondM,secondE,thirdM,thirdE);
+        // owner 2026-11-23: the porc cluster seat (Front::PorcClusterSeat) is recruited once seat 0 stands and the
+        // cluster rule has work at its T2 gate, without waiting for the second/third-seat income
+        const int clusterSeat=Global::RoleSettings::Front::PorcClusterSeat;
+        if(clusterSeat>0 && clusterSeat<3 && desired<clusterSeat+1 && members[0]>=0 && FrontPorcClusterCounter::WantsSeat()) {
+            desired=clusterSeat+1;
+            GenericHelpers::LogUtil("[CommanderGroup] desired="+desired+" for the porc cluster seat "+clusterSeat,1);
+        }
         aiTerrainMgr.SetLayoutInt("front.group.desired",desired);
         if(ai.GetTeamUnit(economy) is null) economy=-1;
         aiTerrainMgr.SetLayoutInt("front.group.economy",economy);
         if(aiBuilderMgr.FrontCommanderId()<0) wantDecoy=true;
         aiTerrainMgr.SetLayoutInt("front.group.decoy",wantDecoy?1:0);
-        for(uint i=0;i<members.length();++i) {
+        for(uint i=0;i<members.length();++i)
             if(!Eligible(ai.GetTeamUnit(members[i]))) {members[i]=-1;Save(int(i));}
-            aiBuilderMgr.SetCommanderCombatOption("commander_group_member"+i,float(members[i]));
+        // owner 2026-11-12: a T2 seat drops a heavy pop-up artillery + pop-up against an enemy agitator on our porc
+        // (front_agitator_counter.as); while on that job it is published as -1 so native group work cannot take it back
+        FrontAgitatorCounter::Update();
+        // owner 2026-11-14: a seat (T2 or the T1 constructor) drops artillery behind our forward T1.5 static
+        // against an enemy T1.5 porc cluster (front_porc_cluster_counter.as); unpublished while on that job
+        // owner 2026-12-02: air-built high-ground artillery requests (all FRONT artillery callers), before the
+        // cluster update so its AirTick sees this second's answers
+        AirBuildRequest::Tick();
+        FrontPorcClusterCounter::Update();
+        for(uint i=0;i<members.length();++i)
+            aiBuilderMgr.SetCommanderCombatOption("commander_group_member"+i,
+                float((FrontAgitatorCounter::Holds(members[i]) || FrontPorcClusterCounter::Holds(members[i])
+                    || FrontPorcClusterCounter::IsDedicated(members[i]))?-1:members[i]));   // owner 2026-11-23: cluster seat never takes native group work
+        // owner 2026-11-01: the group's T1 constructor also builds forward agitators (front_agitator.as GroupPull);
+        // while it is on one, native group work must not take it back, so it is unpublished meanwhile
+        FrontAgitator::HelpReclaim();   // owner 2026-12-06: construction turrets in reach help reclaim the furthest-back agitator
+        CCircuitUnit@ con=ai.GetTeamUnit(FrontConstructors::seats[2]);
+        if(Eligible(con) && !FrontPorcClusterCounter::Holds(con.id)) {
+            IUnitTask@ agit=FrontAgitator::GroupPull(con);
+            if(agit !is null && con.task !is agit) aiBuilderMgr.AssignTask(con,agit);
         }
-        aiBuilderMgr.SetCommanderCombatOption("commander_group_unit",Eligible(ai.GetTeamUnit(FrontConstructors::seats[FrontConstructors::COMMANDER]))?float(FrontConstructors::seats[FrontConstructors::COMMANDER]):-1.f);
+        PublishUnit(false);
+        CommanderGroupAirAA::Update();   // owner 2026-11-14: bomber raids switch on the T1.5 AA row
+    }
+    void PublishUnit(bool detached) {   // native resets its group state only when the value changes
+        CCircuitUnit@ con=ai.GetTeamUnit(FrontConstructors::seats[2]);
+        const int id=(!detached && Eligible(con) && !FrontAgitator::OnOrder(con) && !FrontPorcClusterCounter::Holds(con.id))?FrontConstructors::seats[2]:-1;
+        aiBuilderMgr.SetCommanderCombatOption("commander_group_unit",float(id));
     }
     bool Owns(int id) {
         if(Global::AISettings::Role!=AiRole::FRONT) return false;
@@ -174,11 +207,25 @@ namespace CommanderGroup {
             && CommanderGroupMath::ReplacementResource(aiEconomyMgr.energy.current,decoyReserveE,
                 aiEconomyMgr.energy.income,aiEconomyMgr.energy.pull,def.costE,seconds);
     }
-    IUnitTask@ Recruit(CCircuitUnit@ factory) {
+    IUnitTask@ RecruitConstructors(CCircuitUnit@ factory) {
         Update();
         IUnitTask@ task=FrontConstructors::Recruit(factory,enabled);
         if(task !is null || !enabled) return task;
         for(int i=0;i<desired;++i) {@task=RecruitSeat(factory,i,t2);if(task !is null) return task;}
+        return null;
+    }
+    IUnitTask@ Recruit(CCircuitUnit@ factory) {
+        IUnitTask@ task=RecruitConstructors(factory);
+        if(task !is null || !enabled) return task;
+        return RecruitSupport(factory);
+    }
+    // Finite radar/jammer/decoy seats, separately callable after constructor
+    // providers and before a defensive formation takes over combat production.
+    IUnitTask@ RecruitSupport(CCircuitUnit@ factory) {
+        if(Global::AISettings::Role!=AiRole::FRONT) return null;
+        Update();
+        if(!enabled) return null;
+        IUnitTask@ task;
         if(desired>0) {
             @task=RecruitSeat(factory,3,radars);if(task !is null) return task;
             @task=RecruitSeat(factory,4,jammers);if(task !is null) return task;
@@ -188,6 +235,16 @@ namespace CommanderGroup {
     }
     IUnitTask@ Work(CCircuitUnit@ unit) {
         Update();
-        return Owns(unit.id)?aiBuilderMgr.CommanderFrontWork(unit,19,null,0.f):null;
+        if(!Owns(unit.id)) return null;
+        IUnitTask@ counter=FrontAgitatorCounter::Work(unit);   // owner 2026-11-12: the agitator counter job, then its old task
+        if(counter !is null) return counter;
+        IUnitTask@ cluster=FrontPorcClusterCounter::Work(unit);   // owner 2026-11-14: the T1.5 porc cluster counter job
+        if(cluster !is null) return cluster;
+        if(FrontConstructors::seats[2]==unit.id) {
+            IUnitTask@ agit=FrontAgitator::GroupPull(unit);
+            PublishUnit(agit !is null);
+            if(agit !is null) return agit;
+        }
+        return aiBuilderMgr.CommanderFrontWork(unit,19,null,0.f);
     }
 }

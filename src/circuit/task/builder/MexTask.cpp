@@ -8,6 +8,7 @@
 #include "task/builder/MexTask.h"
 #include "module/EconomyManager.h"
 #include "module/BuilderManager.h"
+#include "module/RestoreControl.h"
 #include "module/MilitaryManager.h"
 #include "resource/MetalManager.h"
 #include "terrain/TerrainManager.h"
@@ -54,6 +55,8 @@ CBMexTask::~CBMexTask()
 bool CBMexTask::CanAssignTo(CCircuitUnit* unit) const
 {
 	auto* economy = manager->GetCircuit()->GetEconomyManager();
+	// Owner 2026-11-02: no constructor commits to a mex under threat or enemy porc
+	if (!economy->IsMexSpotSafe(unit, geom::is_valid(buildPos) ? buildPos : position)) return false;
 	if (economy->IsMexNavigationEnabled() && (!economy->CanReachMex(unit, buildPos)
 			|| (target == nullptr && !economy->IsMexSpotAdmissible(buildPos)))) return false;  // D-387: or captured
 	// can unit build at all
@@ -120,9 +123,10 @@ void CBMexTask::Cancel()
 
 bool CBMexTask::Execute(CCircuitUnit* unit)
 {
+	CCircuitAI* circuit = manager->GetCircuit();
+	if (DropIfUnsafe(unit, "execute")) return false;
 	executors.insert(unit);
 
-	CCircuitAI* circuit = manager->GetCircuit();
 	TRY_UNIT(circuit, unit,
 		unit->CmdPriority(ClampPriority());
 	)
@@ -166,6 +170,9 @@ bool CBMexTask::Execute(CCircuitUnit* unit)
 			economyMgr->SetOpenMexSpot(spotId, true);
 		}
 	} else {
+		// Terrain restore: a cratered spot is restored on the next scan and
+		// offered again when its spot reopens (a no-op without damage there).
+		static_cast<CBuilderManager*>(manager)->GetRestoreControl()->RequestSite(buildPos, 48.f, CRestoreControl::SITE);
 		if (spotId == metal_field::SiteTagV1) { manager->AbortTask(this); return false; }
 		metalMgr->SetOpenSpot(spotId, true);
 		economyMgr->SetOpenMexSpot(spotId, true);
@@ -181,6 +188,7 @@ bool CBMexTask::Execute(CCircuitUnit* unit)
 bool CBMexTask::Reevaluate(CCircuitUnit* unit)
 {
 	CCircuitAI* circuit = manager->GetCircuit();
+	if (DropIfUnsafe(unit, "reevaluate")) return false;
 	// The ally-zone abort below dropped TECH's opening mexes mid-construction
 	// as allies' first structures were marked (D-063 follow-up); a home order
 	// is exempt.
@@ -305,11 +313,11 @@ bool CBMexTask::CheckLandBlock(CCircuitUnit* unit)
 		AIFloat3 dir = (buildPos - pos).Normalize2D();
 		const float step = unit->GetCircuitDef()->GetBuildDistance() / 4;
 		TRY_UNIT(circuit, unit,
+			// Owner 2026-11-30: 2 moves (MAX_MOVE_WAYPOINTS), same end point as the
+			// old 3; aircraft and all-terrain builders keep the 3 steps.
 			unit->CmdMoveTo(pos + dir * step);
-			for (int i = 2; i < 4; ++i) {
-				AIFloat3 newPos = pos + dir * (step * i);
-				unit->CmdMoveTo(newPos, UNIT_COMMAND_OPTION_SHIFT_KEY);
-			}
+			if (unit->IsMoveCapExempt()) unit->CmdMoveTo(pos + dir * (step * 2), UNIT_COMMAND_OPTION_SHIFT_KEY);
+			unit->CmdMoveTo(pos + dir * (step * 3), UNIT_COMMAND_OPTION_SHIFT_KEY);
 			if (!BuildAtSite(unit, UNIT_COMMAND_OPTION_SHIFT_KEY, CmdTimeout(frame))) return false;
 		);
 		return true;

@@ -36,6 +36,9 @@ namespace CoverageLanes {
     int fixedRank=-1, fixedCount=0, fixedClass=-1, fixedCorridor=-1;
     array<int> classCorridors;          // the class's corridors in lateral order at assignment
     array<AIFloat3> fixedPoints;        // the published fixed lane
+    // Owner 2026-11-30: the allied FRONT lanes from their corridor messages, kept for the
+    // battle squads (systems/combat/battle_squads.as): team id string -> array<AIFloat3>@.
+    dictionary allyLanes;
     // D-359: assistance state and the message grammar:
     //   assist|<version>|teamId|corridor|progress|helperTeam|<1 asking, 0 released>
     const string AssistPrefix="assist|";
@@ -420,6 +423,29 @@ namespace CoverageLanes {
         }
         index=int(points.length())-1;return points[points.length()-1];
     }
+    // Owner 2026-11-30: the lanes battle squads walk. Our own fixed lane (a FRONT seat) and every
+    // allied FRONT lane, by team id; LaneOf gives one oriented from our side to the nearest enemy
+    // start (a copy), null when that team has no lane. O(teams) / O(points).
+    array<int>@ LaneTeams() {
+        array<int> teams;
+        if(frontPublished && fixedPoints.length()>=2)teams.insertLast(ai.teamId);
+        array<string>@ keys=allyLanes.getKeys();
+        for(uint i=0;i<keys.length();++i)teams.insertLast(int(parseInt(keys[i])));
+        return teams;
+    }
+    array<AIFloat3>@ LaneOf(int team) {
+        array<AIFloat3> points;
+        if(team==ai.teamId){if(!frontPublished || fixedPoints.length()<2)return null;points=fixedPoints;}
+        else{array<AIFloat3>@ p=null;if(!allyLanes.get(""+team,@p) || p is null || p.length()<2)return null;points=p;}
+        const array<AIFloat3> enemies=Lanes::EnemyStarts();
+        float first=1e30f,last=1e30f;
+        for(uint i=0;i<enemies.length();++i){
+            first=AiMin(first,points[0].SqDistance2D(enemies[i]));
+            last=AiMin(last,points[points.length()-1].SqDistance2D(enemies[i]));
+        }
+        if(first<last)points.reverse();
+        return points;
+    }
     AIFloat3 CommanderPos() {
         CCircuitUnit@ c=Builder::commander;
         return c is null?AIFloat3(-1,0,-1):c.GetPos(ai.frame);
@@ -692,6 +718,8 @@ namespace CoverageLanes {
             }
         }
         aiTerrainMgr.SetFactoryLane(team,points);
+        AirRadarPickets::Corridor(team,points);   // owner 2026-11-24: AIR's lane radar pickets
+        if(points.length()>=2){array<AIFloat3>@ kept=points;allyLanes.set(""+team,@kept);}else allyLanes.delete(""+team);
         if(claim)aiEconomyMgr.SetMexCorridor(team,points,width>0.f?width:halfWidth);
         GenericHelpers::LogUtil("[CoverageLane] corridor from team "+team+" points="+points.length()+(claim?"":" (claim off)"),1);
         return true;

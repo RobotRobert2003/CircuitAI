@@ -9,6 +9,8 @@
 #include "../systems/team/ferry.as"
 #include "../systems/production/gantry_fallback.as"
 #include "../systems/production/rez_replenish.as"
+#include "../systems/production/heavy_wave.as"
+#include "../systems/production/t1_factory_lock.as"
 
 namespace Factory {
 
@@ -131,7 +133,22 @@ namespace Factory {
 		// constructor donations/recovery and spam. Checking only in the TECH
 		// delegate allowed these earlier providers to restart a retired lab.
 		if (Lifecycle::IsRetiring(u)) return null;
+        IUnitTask@ constructor = DefensiveGroups::ConstructorTask(u);
+        if (constructor !is null) return constructor;
+        IUnitTask@ defensive = DefensiveGroups::FactoryTask(u);
+        if (defensive !is null) return defensive;
+		// owner, 2026-12-01: a T2 factory stood 2 min -> T1 bot/vehicle labs build only constructors,
+		// Air Emergency defence and rez bots (t1_factory_lock.as), ahead of every other provider
+		if (T1FactoryLock::Locked(u)) return T1FactoryLock::MakeTask(u);
+        IUnitTask@ home = TechBaseResponse::Produce(u);
+        if (home !is null) return home;
 		GantryFallback::Arm(u);   // owner, 2026-10-26: T3 gantries repeat and rally to their edge lane
+		// owner, 2026-11-24: an air emergency this FRONT/TECH answers: its T3 gantries build Razorbacks/Demons/Praetorians first
+		IUnitTask@ t3emergency = AirEmergencyDefense::GantryMakeTask(u);
+		if (t3emergency !is null) return t3emergency;
+		// owner, 2026-11-29: a T2 lab owing a T3 squad's radar / jammer / flak (ours or an ally's) builds it first
+		IUnitTask@ squadUtility = SquadUtility::FactoryMakeTask(u);
+		if (squadUtility !is null) return squadUtility;
         if(Global::AISettings::Role==AiRole::TECH && FrontlineEngineering::active
             && EngineeringReplacements::BaseEmergency()) return RoleTech::Tech_FactoryAiMakeTask(u);
         if(Global::AISettings::Role==AiRole::TECH) {
@@ -139,15 +156,57 @@ namespace Factory {
             if(replacement !is null) return replacement;
         }
         if(Global::AISettings::Role==AiRole::FRONT) {
+            // owner, 2026-11-12: an allied AIR's base emergency near us: fast defense first
+            IUnitTask@ emergency=AirEmergencyDefense::FactoryMakeTask(u);
+            if(emergency !is null) return emergency;
+            // owner, 2026-11-24: enemy nukes seen -> mobile antinukes for us or an allied FRONT without the lab
+            IUnitTask@ mabm=MobileAntiNuke::FactoryMakeTask(u);
+            if(mabm !is null) return mabm;
+            // owner, 2026-11-13: the first T2 factory builds the dedicated mex upgraders first
+            IUnitTask@ mexUp=EarlyMexUpgraders::FactoryMakeTask(u);
+            if(mexUp !is null) return mexUp;
+            // owner, 2026-11-13: a Cortex FRONT owes a Legion FRONT a T2 constructor for its Catalysts
+            IUnitTask@ trade=Team::CatalystTrade::FactoryMakeTask(u);
+            if(trade !is null) return trade;
             IUnitTask@ support=FrontFactorySupport::Assist(u,true);
             if(support !is null) return support;
             IUnitTask@ front=CommanderGroup::Recruit(u);
             if(front !is null) return front;
+            // owner, 2026-11-23: one extra T1 constructor for the first T2 factory once a trigger passes (front_t2_lab_crew.as)
+            IUnitTask@ t2crew=FrontT2LabCrew::FactoryMakeTask(u);
+            if(t2crew !is null) return t2crew;
             if(FrontConstructors::OpeningPending(u)) return aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND));
         }
+		// owner, 2026-12-02: 5 free T1 vehicle artillery -> this T1 vehicle plant builds their screen and AA (t1_veh_arty_group.as)
+		IUnitTask@ artyGroup = T1VehArtyGroup::FactoryMakeTask(u);
+		if (artyGroup !is null) return artyGroup;
+		// owner, 2026-12-05/06: 3+ clustered unescorted T2 artillery (Ambassador/Negotiator/Boreas/Tremor, Arbiter/Thanatos) -> this T2 plant/lab
+		// builds one escort per launcher (2 per Tremor) plus a flak, radar and jammer (rocket_arty_escort.as)
+		IUnitTask@ rocketEscort = RocketArtyEscort::FactoryMakeTask(u);
+		if (rocketEscort !is null) return rocketEscort;
 		IUnitTask@ recovery = Team::Recovery::FactoryMakeTask(u);
 		if (recovery !is null) return recovery;
 		if (SeaFactories::Hold(u)) return aiFactoryMgr.Enqueue(TaskS::Wait(true, SECOND));
+		// owner, 2026-11-13: the first T2 factory builds the dedicated mex upgraders first (FRONT: above)
+		if (Global::AISettings::Role != AiRole::FRONT) {
+			// owner, 2026-12-03: AIR's eco pad constructor first (air_pad_crew.as)
+			IUnitTask@ padCrew = AirPadCrew::FactoryMakeTask(u);
+			if (padCrew !is null) return padCrew;
+			IUnitTask@ mexUp = EarlyMexUpgraders::FactoryMakeTask(u);
+			if (mexUp !is null) return mexUp;
+		}
+		// owner, 2026-11-17: a due gantry with no free T2 constructor gets one built (tech_gantry.as TechGantryCrew)
+		if (Global::AISettings::Role == AiRole::TECH) {
+			IUnitTask@ crew = TechGantryCrew::FactoryMakeTask(u);
+			if (crew !is null) return crew;
+			// owner, 2026-11-18: during a metal overflow the air plants build the T3 reclaim squad and the
+			// gantry guard (tech_air_squads.as)
+			IUnitTask@ squads = TechAirSquads::FactoryMakeTask(u);
+			if (squads !is null) return squads;
+		}
+		// owner, 2026-10-27: spam-lane turrets repair the lane
+		IUnitTask@ anti = AntiSpam::FactoryMakeTask(u);
+		if (anti !is null) return anti;
 		// Only AIR changes ordering: transport obligations precede optional spam and combat.
 		if (Global::AISettings::Role == AiRole::AIR || Global::AISettings::Role == AiRole::TECH) {
 			IUnitTask@ ferry = Team::Ferry::FactoryMakeTask(u);
@@ -202,6 +261,7 @@ namespace Factory {
 
 	void AiTaskRemoved(IUnitTask@ task, bool done)
 	{
+		HeavyWave::RecruitRemoved(task, done);
 		RoleConfig@ cfg = (Global::profileController is null) ? null : Global::profileController.RoleCfg;
 		if(cfg !is null && cfg.FactoryAiTaskRemovedHandler !is null)
 			cfg.FactoryAiTaskRemovedHandler(task, done);
@@ -314,6 +374,7 @@ namespace Factory {
 			// Register the factory handle
 			allFactories.set(key, @unit);
 			if (factoryList.findByRef(unit) < 0) factoryList.insertLast(unit);
+			T1FactoryLock::FactoryAdded(unit);   // the T2 timer
 			// Ensure a nano count entry exists (0 if new)
 			int tmp = 0;
 			if (!factoryNanoCounts.get(key, tmp)) {
@@ -415,7 +476,10 @@ namespace Factory {
             return;
 		GenericHelpers::LogUtil("Enter FactoryAiUnitRemoved", 4);
 		Spam::OnFactoryRemoved(unit);   // drop the factory spam route
+		IdleReclaim::UnitRemoved(unit); // a lost lab marks a wreck site
 		GantryFallback::Forget(unit);
+		HeavyWave::FactoryRemoved(unit);
+		T1FactoryLock::FactoryRemoved(unit);
 		// Clear lab references when a lab dies
 		if (Factory::primaryT1BotLab is unit){ @Factory::primaryT1BotLab = null; }
 		if (Factory::primaryT2BotLab is unit){ @Factory::primaryT2BotLab = null; }
@@ -741,6 +805,7 @@ namespace Factory {
 		if (gantry is null) return null;
 		const CCircuitDef@ facDef = gantry.circuitDef; if (facDef is null) return null;
 		CCircuitDef@ heavyDef = null;
+		int picked = -1;
 		for (uint i = 0; i < candidates.length(); ++i) {
 			CCircuitDef@ candidate = ai.GetCircuitDef(candidates[i]);
 			if (candidate is null) {
@@ -757,6 +822,7 @@ namespace Factory {
 				continue;
 			}
 			@heavyDef = candidate;
+			picked = int(i);
 			break;
 		}
 		if (heavyDef is null) {
@@ -772,9 +838,11 @@ namespace Factory {
 			);
 		}
 		lastGantryBatchUnit = heavyDef.GetName();   // read by the caller's level-1 trace
+		lastGantryBatchIndex = picked;               // position in candidates: a rotation with repeats tracks this, not the name
 		GenericHelpers::LogUtil("[FACTORY] Gantry enqueued x" + n + " '" + lastGantryBatchUnit + "' from " + facDef.GetName(), 2);
 		return last;
 	}
 	string lastGantryBatchUnit;   // the unit of the last successful EnqueueGantryBatchFrom
+	int lastGantryBatchIndex = -1; // its index in the candidates passed in
 
 }  // namespace Factory

@@ -14,6 +14,9 @@
 #include "control/kernel/ArtilleryTargeting.h"
 #include "AIFloat3.h"
 
+#include <utility>
+#include <vector>
+
 namespace circuit {
 
 class CCircuitAI;
@@ -38,6 +41,13 @@ struct ArtilleryConfig {
 	float closeUnderFire = 0.f;   // pop-up guns: drop a structure aim under fire it cannot answer
 	float closeSeconds = 6.f;     // ... and stay closed this long
 	float hitSeconds = 2.f;       // "under fire": hit within this many seconds
+	float ghostFire = 0.f;        // owner 2026-11-19: 0 never aims at a structure out of LOS and radar (a ghost image)
+	float noShotSeconds = 10.f;   // an aim with no shot fired this long is released to the engine (0: off)
+	float skipSeconds = 60.f;     // ... and that target is not aimed at again for this long
+	float counterSnipe = 1.f;     // owner 2026-11-23: enemy counter-artillery guns in reach first (0: off)
+	float midCost = 0.f;          // owner 2026-11-30: else the priciest mobile of this metal cost before the engine (0: off)
+	float outLogSeconds = 30.f;   // log heavies just out of reach while none is aimed, at most this often (0: off)
+	float outShare = 1.5f;        // ... "just out of reach": within this multiple of the gun's range
 	float log = 1.f;              // aim, release and close lines
 };
 
@@ -48,6 +58,9 @@ struct ArtilleryState : ControlledState {
 	int kind = 0;           // artillery::Kind of the aim
 	int issued = 0;         // frame of the last order
 	int closedUntil = 0;    // pop-up: no structure aim before this frame
+	int aimed = 0;          // frame the current target was first aimed at
+	int outLogged = -1;     // frame of the last "heavies out of reach" line
+	std::vector<std::pair<int, int>> skip;  // (enemy id, until frame): aims released for no shot
 };
 }
 
@@ -76,11 +89,14 @@ private:
 		const springai::AIFloat3& pos, bool mobile, int frame);
 	void Release(CCircuitUnit* unit, control::ArtilleryState& s, const char* why);
 	artillery::DefFacts Facts(const CCircuitDef* def) const;
+	const std::vector<int>* CountersFor(const CCircuitDef* def);
 
 	CCircuitAI* ai;
 	std::vector<artillery::Contact> scratch;  // reused per decision
 	std::vector<springai::AIFloat3> scratchPos;
 	std::vector<char> scratchMobile;
+	bool countersBuilt = false;   // owner 2026-11-23: counter-artillery def ids (sorted)
+	std::vector<int> t1Ids, t2Ids, counterT1, counterT2;
 };
 
 } // namespace circuit

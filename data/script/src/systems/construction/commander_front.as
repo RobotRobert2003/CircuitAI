@@ -94,6 +94,7 @@ namespace CommanderFront {
         if(name=="timed_laser") return aiBuilderMgr.CommanderFrontWork(unit,WORK_TIMED,laser,0.f);
         if(name=="timed_aa") return aiBuilderMgr.CommanderFrontWork(unit,WORK_TIMED,aa,0.f);
         if(name=="radar") return aiBuilderMgr.CommanderFrontWork(unit,WORK_RADAR,radar,0.f);
+        if(name=="radar_ghost") return FrontRadar::GhostTask(unit); // owner 2026-10-27: reach scouted enemy structures out of radar
         if(name=="factory") return aiBuilderMgr.CommanderFrontWork(unit,WORK_FACTORY,null,Global::Commander::FrontRadius);
         if(name=="base") return aiBuilderMgr.CommanderFrontWork(unit,WORK_BASE,null,0.f);
         if(unknownRungs.find(name)<0) {
@@ -110,6 +111,12 @@ namespace CommanderFront {
         IUnitTask@ energy=aiBuilderMgr.CommanderFrontWork(unit,22,solar,0.f);
         if(energy !is null) return energy;
         if(!Ready()) return null;
+        // owner 2026-10-28: a ghost radar this commander ordered is finished before other rungs
+        IUnitTask@ ghost=FrontRadar::GhostKeep(unit);
+        if(ghost !is null) return ghost;
+        // owner 2026-10-28: the most forward scouted enemy base stays under radar
+        IUnitTask@ forward=FrontRadar::ForwardTask(unit);
+        if(forward !is null) return forward;
         LoadLadder();
         // Roles choose the order, definitions and spacing.
         const string side=UnitHelpers::GetSideForUnitName(unit.circuitDef.GetName());

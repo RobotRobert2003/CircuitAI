@@ -95,6 +95,8 @@ void CAttackTask::AssignTo(CCircuitUnit* unit)
 		travelAction = new CFightAction(unit, squareSize);
 	} else {
 		travelAction = new CMoveAction(unit, squareSize);
+		// owner 2026-11-18: T3 ground units walk to the path end on the engine's pathfinding
+		travelAction->SetEnginePath((cdef->GetTechLevel() >= 3.f) && !cdef->IsPlane());
 	}
 	unit->PushTravelAct(travelAction);
 	travelAction->StateWait();
@@ -116,7 +118,7 @@ void CAttackTask::Start(CCircuitUnit* unit)
 	if ((State::REGROUP == state) || (State::ENGAGE == state)) {
 		return;
 	}
-	if (!pPath->posPath.empty()) {
+	if (!pPath->posPath.empty() && (unit->GetTravelAct() != nullptr)) {  // 2026-11-18: no travel action, no path
 		unit->GetTravelAct()->SetPath(pPath, lowestSpeed);
 	}
 }
@@ -142,6 +144,9 @@ void CAttackTask::Update()
 	 */
 	bool wasRegroup = (State::REGROUP == state);
 	bool mustRegroup = IsMustRegroup();
+	if (IsDead() || (leader == nullptr)) {  // a straggler left and the squad was aborted
+		return;
+	}
 	if (State::REGROUP == state) {
 		if (mustRegroup) {
 			CCircuitAI* circuit = manager->GetCircuit();
@@ -335,6 +340,14 @@ void CAttackTask::FindTarget()
 			}
 
 			const float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale;  // Own to Enemy distance
+			// Owner 2026-11-24 (Swirly Rock AI 8 Tzars vs a cliff-top Persecutor): a target no stand
+			// we can reach can shoot (shell can't climb that high, cliff lip in the way) is skipped
+			// before it is picked. Only tested for a candidate that would win; cached per def/cell.
+			if ((minSqDist > sqOEDist || sqOEDist < preferredMetric) && !cdef->IsAbleToFly()
+				&& circuit->GetBattle()->CannotEverHit(cdef, area, pos, ePos, (edef != nullptr) ? edef->GetHeight() * 0.5f : 16.f))
+			{
+				continue;
+			}
             // Fold preference into this existing eligibility scan: no extra
             // enemy traversal, callbacks or allocation for fortress targeting.
             if (edef != nullptr && targeting::Preferred(minimumCost, edef->GetCostM(),

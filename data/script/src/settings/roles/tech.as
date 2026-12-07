@@ -11,6 +11,24 @@ namespace Tech {
             int RushBootstrapRetrySeconds = 5;
             int RushBootstrapStallSeconds = 30;
             bool GrowthEnabled = true;
+            bool GrowthT2SeatsAfterMexUpgrade = true;   // owner 2026-11-24: AFUS + T2 converter seats open once our own mexes are T2
+            bool DefenceWorkCrewOnly = true;            // owner 2026-11-24: with a defence crew alive, only it builds Pinpointers and antinukes
+            // Owner 2026-11-30 (dedicated eco builders): the AFUS and converter seats open once TECH has a T2
+            // constructor, a finished fusion (or AFUS) and GrowthSeatMexUpgrades of its own mexes upgraded (or
+            // none left open), not at T1 energy reclaim or a full mex upgrade; their holders scale the economy
+            // only. Exclusive: no other program or rule row can take them, only the rush itself (the nuke rush's
+            // chain until the silo stands). Played: live 11-30 team 8 metal stuck at +52..75 from 10 to 22 min
+            // with 6,000 E/s, the three T2 constructors on antinuke, Pinpointers, flak. Headless 11-30: seats
+            // at the first T2 constructor (6 min, +13 metal) took the mex upgrades' constructors: too early.
+            bool GrowthSeatsAtFusion = true;
+            int GrowthSeatMexUpgrades = 4;
+            bool EcoSeatsExclusive = true;
+            int EcoSeatFloatStallSeconds = 30;           // energy floating with no converter placeable this long: the AFUS seat builds the AFUS anyway
+            int EcoSeatVacantSeconds = 20;
+            // Owner 2026-12-01 (live, AI 8 armack 31456): TECH's mex upgraders leave TECH's own T1 mexes that
+            // stand on a spot the mex-territory resolver gives to another ally (the rush chain's mex step placed
+            // them there); the ally's ground is the ally's to upgrade.
+            bool MexUpgradeSkipAllySpots = true;               // a seat open this long with no free T2 constructor: the T2 bot lab makes one
             // D-489 (owner, 2026-11-07): surplus seats. While metal floats, one T1
             // constructor at base only builds construction turrets on free economy
             // slots; while energy floats, one T2 constructor at base only builds
@@ -47,6 +65,7 @@ namespace Tech {
             bool EcoFlakEnabled = false;
             int EcoFlakMinimum = 1, EcoFlakMaximum = 15;
             float EcoFlakCooldownSeconds = 30.f, EcoFlakBaseRadius = 1000.f;
+            float EcoFlakStartSeconds = 120.f;   // new flak frame not begun by then: site dropped
             // D-306: loss recovery is asked only by idle builders, with bounded
             // native slot queries. Production refill uses the existing event path.
             bool EconomyRecoveryEnabled = true;
@@ -65,6 +84,47 @@ namespace Tech {
             bool HeavyTransportPoolEnabled = true;
             float HeavyTransportAdditionalIncomeStart = 40.0f;
             float HeavyTransportMetalPerAdditional = 100.0f;
+            float HeavyDeliveryArrivalRadius = 240.0f;
+            float HeavyDeliveryDestinationMove = 192.0f;
+            float HeavyDeliveryRouteRetrySeconds = 10.0f;
+            bool HeavyDeliveryFrontEnabled = false;
+            float HeavyDeliveryAirPadding = 192.0f;
+            float HeavyDeliveryAirThreat = 0.5f;
+            float HeavyDeliveryBlockedSeconds = 90.0f;
+            // A forward flight that ends with the cargo still this far from its
+            // front drop (blocked corridor, failed run) may fly again, after a
+            // pause and a fresh front plan, up to this many flights per cargo.
+            // Darkside 2026-12-05: one 6 s corridor block walked a Mammoth
+            // ~4,300 elmos while its heavy transport sat idle.
+            int HeavyDeliveryFlightAttempts = 3;
+            float HeavyDeliveryReflySeconds = 30.0f;
+            float HeavyDeliveryReflyDistance = 1500.0f;
+            float HeavyDeliveryFrontRadius = 128.0f;
+            // Drop probes from the fog edge back toward the lane start (each one
+            // FindSafeDropSpot); 12 was a fixed 64-elmo window that found nothing
+            // on Carrot Mountains 2026-11-01. Probes spread over the whole lane.
+            int HeavyDeliveryFrontProbes = 12;
+            // While the front planner has no drop, walk toward the recipient's
+            // delivery anchor instead of holding at the factory.
+            bool HeavyDeliveryWalkWithoutFront = false;
+            // Capital rush (owner, 2026-10-26; Strategy::CAPITAL_RUSH, roles/tech/tech_capital_rush.as):
+            // once the 10 s minimum metal income reaches CapitalRushMetalIncome and the T2 aircraft
+            // plant has its dedicated constructors (D-108), it builds only the side's capital ship and
+            // CapitalRushFightersPerShip T2 fighters for each, CapitalRushFirstBatch ships, then CapitalRushNextBatch
+            // more for every CapitalRushMetalStep of income above that. A finished batch is one wave (owner,
+            // 2026-10-27: no trades to AIR): Liches strike scouted Liche-roster targets, CapitalRushLichesPerTarget
+            // on each (ATTACK ground where it is no longer in sight), Dragons/Tyrannus go to native attack,
+            // and each ship's fighters guard it.
+            bool CapitalRushEnabled = true;
+            float CapitalRushMetalIncome = 150.0f;
+            float CapitalRushMetalStep = 100.0f;
+            int CapitalRushFirstBatch = 5;
+            int CapitalRushNextBatch = 10;
+            float CapitalRushEcoMetal = 1000.0f;   // the plan's phase 2 climbs the metal ladder to this (0 = off)
+            int CapitalRushLichesPerTarget = 5;
+            int CapitalRushFightersPerShip = 2;    // owner, 2026-10-27: twice as many T2 fighters as capital ships
+            int CapitalRushLicheOrderSeconds = 60; // a siege ATTACK is given again this often while its target exists
+            dictionary CapitalRushUnits = {{"armada", "armliche"}, {"cortex", "corcrwh"}, {"legion", "legfort"}};
             bool LocalGeothermalEnabled = true;
             float LocalGeothermalRadius = 1200.0f;
             float LocalGeothermalBudgetSeconds = 90.0f;
@@ -158,7 +218,7 @@ namespace Tech {
             float WeaponGroundFrontRadius = 1800.0f;    // short-range clusters must support that front
             int WeaponArmadaEmpCount = 1;
             int WeaponCortexTacticalCount = 1;
-            int WeaponLegionPerditionCount = 3;
+            int WeaponLegionPerditionCount = 0;   // owner 2026-11-13: Perditions only from FRONT tactical (was 3)
             float WeaponSpecialSpacing = 240.0f;
             float WeaponGeoClusterRadius = 1600.0f;
             float WeaponLaneFrontReserve = 512.0f;     // stand this far behind the selected lane's observed front
@@ -270,6 +330,10 @@ namespace Tech {
             float GantryMinimumBuilderPower = 100.0f;
             float GantryMaximumSurfaceThreat = 1.0f;
             float GantryExitProbeDistance = 320.0f;
+            float GantryNearMaxShare = 0.0f;               // owner 2026-10-17: a gantry's near pass up to this share toward the front, before the roomy search (0 = off; experimental_balanced opts in)
+            int GantryNearMinTurrets = 24;                 // its turret block holds at least this many
+            int GantryNearLateralSplit = 4;                // the near pass tries positions this many times closer across the line
+            float GantryNearExitLength = 480.0f;           // and nothing stands or is planned this far ahead of its exit
             int GantryTurretWaitSeconds = 90;
             int GantryAssistSeconds = 60;
             int GantryMaximumTaskBuilders = 2;
@@ -317,25 +381,65 @@ namespace Tech {
             string HeavyAmphCortex = "corkorg";
             string HeavyLandLegion = "legerailtank";
             string HeavyAmphLegion = "legeheatraymech";
-            // HeavyPair<Side> (owner, 2026-10-26): when set, the late gantry batches use this pair,
+            // HeavyPair<Side> (owner, 2026-10-26): when set, the late gantry batches use this list,
             // first unit first, instead of the land/amphibious pair above; with HeavyAlternate on,
-            // the batches alternate between the two. A moated start (no land route to any enemy
-            // start, StrategicSites::Moated) builds only the first unit. Empty = the terrain pair.
+            // the batches rotate through it, any length (owner, 2026-10-27: Thor, Titan, Vanguard).
+            // A moated start (no land route to any enemy start, StrategicSites::Moated) builds
+            // HeavyMoated<Side>, or only the first unit when that is empty. Empty = the terrain pair.
             array<string> HeavyPairArmada = {};
             array<string> HeavyPairCortex = {};
             array<string> HeavyPairLegion = {};
-            // D-288 (owner), step 400 since D-370: one land gantry per GantryScaleMetalStep of 10 s minimum
-            // metal income (floor(income / step), capped at GantryScaleMax). The target
-            // is a persisted high-water mark (a dip never lowers it); a new order also
-            // needs income >= (have + 1) x step x GantryScaleDropShare right now.
+            // HeavyMoated<Side> (owner, 2026-10-27): a moated start with a HeavyPair<Side> builds the
+            // first of these the gantry can build, never rotated; the later ones are only the
+            // fallback for a map cap (armthor = 0 on three water maps).
+            array<string> HeavyMoatedArmada = {};
+            array<string> HeavyMoatedCortex = {};
+            array<string> HeavyMoatedLegion = {};
+            // Gantry scale (owner, 2026-11-19; replaces D-288's floor(income / 400) and its drop share):
+            // with n land gantries standing or ordered (n >= 1), the next one is ordered at a 10 s minimum
+            // metal income of GantryScaleBaseMetal + GantryScaleExtraMetal x n: the second at 550, the
+            // third at 700, the fourth at 850. The first stays at GantryScaleFirstMetal (t3rush: ...T3Rush).
+            // At most GantryScaleMax gantries per AI (owner: 4), never above a map limit.
             bool GantryScaleEnabled = true;
-            float GantryScaleMetalStep = 400.0f;            // D-370 (owner): was 500; one gantry per 400 metal per second
-            float GantryScaleFirstMetal = 400.0f;       // owner, 2026-10-19: the first gantry at this income (not the t3rush plan, see below); 0 = the step
-            float GantryScaleFirstMetalT3Rush = 175.0f; // owner, 2026-10-22: the t3rush plan's first gantry at this 10 s minimum income; 0 = the step
-            float GantryScaleDropShare = 0.80f;
+            float GantryScaleBaseMetal = 400.0f;        // owner, 2026-11-19
+            float GantryScaleExtraMetal = 150.0f;       // owner, 2026-11-19: + this per gantry we already have
+            float GantryScaleFirstMetal = 400.0f;       // owner, 2026-10-19: the first gantry at this income (not the t3rush plan, see below); 0 = GantryScaleBaseMetal
+            float GantryScaleFirstMetalT3Rush = 175.0f; // owner, 2026-10-22: the t3rush plan's first gantry at this 10 s minimum income; 0 = GantryScaleBaseMetal
             float GantryScaleEnergyFloor = 0.0f;        // optional absolute E/s floor (0 = metal only, the owner's rule)
-            int GantryScaleMax = 6;
+            int GantryScaleMax = 4;                     // owner, 2026-11-19: 4 per AI (was 6)
             int GantryScaleGraceSeconds = 300;          // INV-199: due this long without progress (cooldown 120 s + turrets + order)
+            // Gantry crew (owner, 2026-11-17): played Plains and Passes 11-17, team 8's gantry was due 7+ min
+            // with two sites held and never ordered: every T2 constructor was held by a row above gantry.scale
+            // (converter seat, mex upgrades, engineering.front, the lolcannon crew, D-107). While a gantry is
+            // due, one T2 land constructor is the gantry's: a free one is claimed after GantryCrewClaimSeconds
+            // of due, and if none came the T2 lab builds one after GantryCrewRecruitSeconds.
+            bool GantryCrewEnabled = true;
+            int GantryCrewClaimSeconds = 60;
+            int GantryCrewRecruitSeconds = 90;
+            int GantryCrewRecruitRetrySeconds = 120;   // a recruit that never reached the crew: another after this
+            // Owner 2026-11-29 (Scylla laptop, team 8): air constructors build gantries first (TechGantryCrew).
+            bool GantryCrewPreferAir = true;           // a T2 air constructor asking while due is claimed at once
+            float GantryCrewAirSwapElmos = 600.0f;     // a land crew further than this from the site gives way to one
+            int GantryAirHelpers = 4;                  // free T2 air constructors that join the gantry order / frame
+            bool GantryCrewOverCap = true;             // the lab's crew recruit is built over the T2 constructor cap
+            // Owner 2026-11-29: TECH's dedicated mex upgraders upgrade only our own mexes (no allied phase)
+            bool MexUpgradersHelpAllies = false;
+            // Owner 2026-11-29: no reservable T3 cluster site for a due gantry: the nearest site only our own and the
+            // allied SMRTBARbs' clearable structures block is cleared first (FrontGantryClear, shared with FRONT)
+            bool GantrySiteClear = true;
+            // Gantry fill (owner, 2026-11-19; tech_gantry_fill.as): every finished TECH gantry climbs to
+            // GantryFillTurrets construction turrets within GantryFillSeconds of its finish. Played Scylla and
+            // Charybdis 11-19: the t3rush gantry stopped near 24 of a 32-slot block (the ramp topped out at the
+            // block and its orders sat behind the shared turret cap), the later gantries at 10. The cluster's
+            // block first, then blocks reserved beside the gantry, then engine-sited turrets; up to
+            // GantryFillCons T1 constructors (land or air) are requisitioned for it. 0 = off.
+            int GantryFillTurrets = 40;
+            int GantryFillSeconds = 300;              // the deadline the +2/+5 min log lines measure
+            int GantryFillCons = 10;                  // T1 constructors requisitioned at once (over all gantries)
+            int GantryFillParallel = 10;              // turret orders open at once per gantry
+            float GantryFillReach = 4000.0f;          // land constructors this near the gantry are requisitioned (air: any distance; both only while safe at the gantry)
+            float GantryFillRadius = 550.0f;          // a turret this near the gantry (and nearer it than any other factory) is its
+            int GantryFillScanSeconds = 2;            // count and requisition refresh while a gantry is short
             int FrontT3TurretsFirst = 10;                  // D-119: the gantry is ordered once this many of its turrets stand; the rest keep filling
             // T3RushTurretsMin / T3RushTurretsMax (owner, 2026-10-11, back on 2026-10-18): the t3rush gantry's cluster
             // gets a random number of turrets in [Min, Max], rolled once a game, while its gantry goes up
@@ -353,6 +457,13 @@ namespace Tech {
             array<string> T3RushCortex = { "corshiva", "corcat" };                  // Shiva + Catapult
             array<string> T3RushLegion = { "legerailtank", "legeallterrainmech" };  // Daedalus + Myrmidon
             int T3RushUnitCount = 10;
+            // Owner (2026-11-24): the t3rush units are one native battle squad (systems/production/tech_rush_squad.as,
+            // behaviour.json t3_rush): a finished T2 factory builds T3RushSquadUtilityEach radar, jammer and flak of its
+            // type; it holds T3RushSquadRallyOffset off the gantry until full (or T3RushSquadGatherSeconds), then moves out.
+            bool T3RushSquad = true;
+            int T3RushSquadUtilityEach = 2;
+            int T3RushSquadGatherSeconds = 1500;
+            float T3RushSquadRallyOffset = 300.0f;
             int FrontReclaimAtCount = 3;                    // D-114: this many land factories on the map retire the base's land factories
             float FrontBaseRadius = 1200.0f;                // D-114: a land factory within this of the base centre is the base's
             int FrontBaseReclaimSeconds = 240;              // D-114: INV-044: a base land factory still standing this long after the count is reached
@@ -381,12 +492,30 @@ namespace Tech {
             float TeamShareMetalBudget = 0.20f;             // D-106: at most this share of our metal storage is given per donation, the lowest-filled teammate first
             float TeamShareCheckSeconds = 5.0f;             // D-106: a donation at most this often (the engine's share command settles each slow update)
             float TeamShareMinAmount = 25.0f;               // D-106: smaller gifts are not sent
+            float TeamShareAiPauseAbove = 0.80f;            // owner 2026-10-24: every allied AI (us included) at or over this metal fill stops AI-to-AI donations
+            float TeamShareAiResumeBelow = 0.50f;           // owner 2026-10-24: ... until one allied AI drops under this fill
+            float TeamShareAiResumeFree = 0.25f;            // owner 2026-11-24: ... or until one allied AI has this share of OUR storage free (INV-033's test; Tartar: 3.3 min paused while team 9 had 2.9-4.5k free)
+            // Air squads (owner, 2026-11-18; systems/construction/tech_air_squads.as): while our metal bank is at
+            // AirSquadsMetalFill or more and AI-to-AI donations are paused (every allied AI full, the ping-pong guard
+            // above), the T1/T2 air plants build two reserved squads of air constructors:
+            bool AirSquadsEnabled = true;
+            float AirSquadsMetalFill = 0.90f;               // "TECH maxed on metal": bank / storage at or over this
+            // 1. a stuck T3 (T3Unstick) starts the T3 reclaim squad: its only job is the reclaims around stuck T3s,
+            //    with the T3Unstick list plus all fusion reactors (own and allied SMRTBARb), past TECH's bank gate
+            int T3SquadT1 = 20;                             // T1 air constructors
+            int T3SquadT2 = 20;                             // T2 air constructors
+            int T3SquadPerBlocker = 10;                     // squad members on one blocker's reclaim at most
+            int T3SquadMaxRounds = 10;                      // rounds per T3 while the squad is on (normal: T3Unstick::MaxRounds)
+            // 2. the gantry guard: GantryGuardPerGantry mixed T1/T2 air constructors guard (assist) each finished gantry
+            int GantryGuardPerGantry = 50;
+            float GantryGuardSeconds = 60.0f;               // guard order timeout; renewed at each ask
             float AfusFundedShare = 0.85f;                  // D-105: the advanced lab is not reclaimed when bank + income x the advanced fusion's remaining build time covers this share of its cost
             float AfusBuildTime = 330000.0f;                // D-105: the advanced fusion's buildtime (corafus 329200, armafus 312500, legafus 340000 in BAR's unitdefs)
             float AfusProjectionRadius = 600.0f;            // D-105: build power within this of the advanced fusion frame counts for its finish time
             float ReclaimOtherPowerRadius = 600.0f;         // D-105: a T2 constructor reclaims only when no other build power is within this of the target
             float LabEcoOnlineMetalIncome = 200.0f;         // D-102: the economy is online: no lab is reclaimed for its metal, T1 labs are for spam, the advanced lab is rebuilt
             int LabRebuildMinT1Cons = 3;                    // D-102: below LabEcoOnlineMetalIncome, this many T1 constructors and no lab is rebuilt
+            int RecoverAdvancedLabWaitSeconds = 60;         // D-102b: no lab, no T1 constructor: this long for a T2 constructor to begin the advanced lab, then the commander builds a T1 lab
             float SpamLabMetalStep = 100.0f;                // D-105: one more spam lab per this much metal income over LabEcoOnlineMetalIncome
             int SpamLabsMax = 6;                            // D-105: the spam labs' ceiling
             int ExpSpamLabs = 1;                            // T1 labs kept for the spam economy once its gate is open and the advanced lab stands
@@ -414,15 +543,21 @@ namespace Tech {
             int NukeRushT2Constructors = 2;                 // ordinary constructor scaling resumes when the silo stands
             int NukeRushTurrets = 5;                        // concentrated build power for fusion and silo
             int NukeRushFusionTurrets = 2;                  // start fusion while T1 workers finish the remaining support
+            // Live Proving Grounds 12-05 AI 8: no packed silo site within the 5 standing turrets' reach for
+            // 8+ min (layout reservations fill the ground there); every constructor idled, metal at 95%.
+            // After this many failed searches the silo goes to native placement beside the turrets.
+            int NukeRushSiloSiteFallbackTries = 3;
             int NukeRushEnergyStores = 2;                   // bank fusion surplus during silo construction for stockpile wind lulls
             int NukeRushStockpileBudgetSeconds = 300;       // spare-energy construction until first missile stocks; bounded recovery if silo stalls
             int NukeRushScouts = 2;                         // earn enemy-base vision before the first missile is ready
             int NukeRushScoutSeconds = 20 * 60;             // replenish cheap reconnaissance during the first-shot window
+            float NukeScoutSiloProgress = 2.0f;  /* owner 2026-11-06: off, the call is at silo completion (NukeRecon::Tick); was 0.0 */             // owner 2026-11-02: the first silo frame this far built asks AIR for the nuke scout (an extra early call; > 1 = off, only the half-stockpile call)
             // D-070: the commander's home mexes are the opening's (OpeningMexRadius / OpeningMexCap: the
             // spots within 700 of the start, at most 3 - three on Supreme Isthmus, one or none elsewhere),
             // the lab follows at once, and the constructors claim the rest within ChainMexFarRadius
             float ChainMexFarRadius = 2500.0f;
             float ChainMohoRadius = 2500.0f;                // D-100: the moho step upgrades every mex of ours within this of the start (0: the recipe's count only)
+            float ChainFusionFirstEnergyPercent = 0.10f;   // owner 2026-12-02: energy bank under this share of storage with the metal bank rising (ReactorMetalSurplus): the moho step yields to the fusion
             int ChainMaxMexes = 6;                          // D-070: mexes the chain claims in all
             // D-070: energy by the map's wind, deterministically. Expected turbine output is the average of the
             // map's min and max wind (capped at a turbine's 25). Turbines are chosen when their metal per E/s is
@@ -446,12 +581,19 @@ namespace Tech {
             float PowerCapacityBankSeconds = 60.0f;        // D-429: bounded energy-bank contribution to project power
             int PowerTurretsMax = 8;
             float PowerTurretBuildTime = 5300.0f;           // the T1 construction turret's buildtime (cornanotc, armnanotc, legnanotc: 5300 in BAR's unitdefs)
+            float LayoutNoRoomRetrySeconds = 0.0f;          // owner 2026-10-19: wait after a "no room" sweep (+1 s per miss in a row, at most 3 s; 0 = every ask; balanced 1)
             float InvariantNoRoomSeconds = 120.0f;          // D-099: INV-020's patience - the layout refusing economy structures for lack of room     // D-097: INV-019's patience
             float InvariantFrameRadius = 320.0f;            // D-076: INV-002 - build power counted within this of a frame
             float InvariantFrameSeconds = 60.0f;            // D-076: INV-002 - a frame with no build power for this long is abandoned
             float InvariantFloatPercent = 0.9f;             // D-076: INV-004 - the metal bank at this share of storage is floating
             float InvariantFloatSeconds = 60.0f;            // D-076: INV-004 - ... for this long while a structure is under construction with build power short
             bool ExpTurretCentreOut = true;                // D-077: turrets start at the box centre and grow outward as one connected cluster (NextSlotConnected); off = D-069 nearest-lab
+            bool LayoutForwardTurretsEarly = false;         // owner 2026-10-19: once the economy stands in the forward cluster, its turret slots are offered beside the main block's and the asking constructor takes the nearer (off = the forward block waits for the main block's last slot; balanced on)
+            bool LayoutForwardTurretDemand = false;         // owner 2026-10-20: the forward cluster asks for its own turrets: a dear frame there counts for power.t1, the economy's build-power target is read at the weaker block, and the weaker block's slot is taken first (off = turrets are demanded around the main block only; balanced on)
+            float LayoutForwardBuildPowerRadius = 450.0f;   // owner 2026-10-20: the forward cluster's static build power and dear frames are counted within this of its centre
+            int LayoutForwardTurretMinimum = 0;             // owner 2026-10-20: while the forward cluster's economy stands with fewer turrets than this taken there, T1 constructors (bots and aircraft) build its turrets before helping the economy (fwd.turrets; 0 = off; balanced 12)
+            int LayoutForwardTurretParallel = 3;            // owner 2026-10-20: ... at least this many of those turrets may be ordered or framed at once, whatever the turret calculation allows
+            int AfusAtOnce = 0;                             // owner 2026-10-20: advanced fusions ordered or framed at once, whoever orders them (the rush chain, the dedicated air constructor, the economy rows); the rest assist (0 = no limit; balanced 1)
             float ReclaimT1EnergyMargin = 1.25f;            // D-077: winds and solars are reclaimed once a fusion stands and energy income without them covers the pull by this
             float ReclaimAdvSolarMargin = 1.5f;             // D-077: advanced solars once income without every T1/adv source covers the pull by this; an advanced fusion reclaims all
             float ReclaimEnergyRadius = 2500.0f;            // D-077: energy structures within this of the base centre, nearest first
@@ -459,6 +601,8 @@ namespace Tech {
             float InvariantReclaimSeconds = 240.0f;         // D-077: INV-006 - T1 or advanced-solar energy standing this long after an advanced fusion is a violation
             float ReclaimTurretMargin = 48.0f;              // D-078: a turret within its build distance plus this of a reclaim target joins the reclaim at once
             float InvariantReclaimJoinSeconds = 10.0f;      // D-078: INV-008 - a turret in range of a reclaim of ours off it this long is a violation
+            // owner 2026-12-04: D-078 keeps the advanced lab until TECH's kept T2 constructors are finished, at most this long
+            float LabKeptConstructorHoldSeconds = 180.0f;
             float InvariantT2ReclaimSeconds = 15.0f;        // D-078: INV-007 - an advanced lab not retiring this long into an advanced fusion with bank room is a violation
             // D-290 (owner): one reclaim gate, TechReclaim::Allowed. A reclaim of our own structure is
             // ordered (and kept running) only while current + inflow + refund <= (storage - the target's
@@ -479,9 +623,13 @@ namespace Tech {
             float InvariantTurretIdleSeconds = 20.0f;       // D-289: INV-200 - a turret waiting this long while a producing factory it may assist stands in reach is a violation
             float ChainEnergyFloatMax = 300.0f;             // D-079: ... or the bank at EcoConvertEnergyPercent with income over the pull by this now (played: the advanced fusion ordered 15 s after the fusion at +1,291)
             float ChainEnergyFloatRise = 100.0f;            // D-079: ... or the bank above half of storage, up by this over ChainEnergyFloatSeconds, with income over the pull by ChainEnergyFloatMax (the moment a fusion completes)
+            int ConvertPastMetalFullAfus = 0;               // owner 2026-11-01 (no energy overflow after 10 AFUS): from this many finished advanced fusions a full metal bank no longer refuses converters while energy floats (0 = always refuses)
             int ConverterParallel = 3;                      // D-079: converters queued at once while energy floats (one at a time otherwise); the pull-inflated surplus is replaced by half the income while floating
             float ChainEnergyFloatSeconds = 15.0f;          // D-079: the energy bank at EcoConvertEnergyPercent of storage for this long = energy floats: no energy structure is ordered, converters first (the pull is inflated by the build in progress, so the bank is read, not the pull)
             float InvariantFloatOrderSeconds = 90.0f;        // D-079: INV-009 - an energy frame appearing after the bank has been full this long was ordered while floating
+            float BaseResponseRadius = 1200.0f; // land intrusions around the economy core, zero disables
+            float BaseResponseMemorySeconds = 15.0f; // bounded last-observed enemy contact memory
+            float BaseResponseClearSeconds = 5.0f; // clear-area confirmation before economy resumes
             float PowerAheadSeconds = 15.0f;                // D-075: the metal bank at InvariantFloatPercent of storage for this long, or risen by PowerAheadRise over it = income above spending
             float PowerAheadRise = 30.0f;                   // D-075: ... the rise over PowerAheadSeconds that counts as the bank rising
             float ExpCombatMetalIncome = 200.0f;            // D-068: under this 10 s metal income TECH's labs make no combat unit (rush bots stay capped, no scout/fast-bot batches); 0 = never
@@ -497,12 +645,21 @@ namespace Tech {
             int CompactEcoSearchBudget = 128;                // individual footprints per growth ask
             float CompactEcoTurretSpread = 128.0f;           // individual additions, up to columns * rows
             float CompactEcoRetrySeconds = 60.0f;            // failed searches only
+            int CompactEcoModuleColumns = 0;                // owner 2026-11-01 (16+ turrets in reach): compact banks are blocks of columns x rows turrets with packing ground around them; 0 = single-turret adaptive banks
+            int CompactEcoModuleRows = 0;
+            int CompactEcoModuleBanks = 12;                 // ... at most this many such banks, then single banks
+            float CompactEcoModuleHaloElmos = 288.0f;       // ... packing ground on every side of the block
+            float CompactEcoModuleTightHaloElmos = 0.0f;    // ... round 2: a second pass with this smaller halo when no module fits with the full one; 0 = none
+            float CompactEcoModuleStep = 96.0f;             // ... their site spiral's step
+            int CompactEcoModuleBudget = 300;               // ... sites scored per ask (about 900 elmos out)
             int CompactEcoPackingAttempts = 8;              // expensive building fits per search
             float LayoutForwardRetrySeconds = 30.0f;
             float LayoutForwardBlockedRetrySeconds = 300.0f;
             int CrampedSupportColumns = 2;
             int CrampedSupportRows = 1;
             int LayoutOverflowModules = 8;
+            int LayoutOverflowSupportColumns = 0;            // owner 2026-11-01 (16+ turrets in reach): the turret block behind an overflow module, columns x rows; 0 = CrampedSupportColumns/Rows
+            int LayoutOverflowSupportRows = 0;
             int LayoutOverflowRings = 8;
             float LayoutOverflowStepElmos = 128.0f;
             float LayoutOverflowRetrySeconds = 60.0f;
@@ -570,8 +727,16 @@ namespace Tech {
             int LayoutHaloCells = 18;                // D-082: the halo of packing ground on both sides and behind the turret block (288 elmos, inside a turret's 400 reach); the box is scored and its zone reserved with it
             float InvariantReachElmos = 450.0f;      // D-082: INV-014 - a packed economy structure further than this from every turret slot is a violation
             int LayoutBoxMaxExtra = 4;               // D-072: boxes grown behind the first when it is full (each with its own turret rows)
+            bool LayoutGrowAnywhere = false;         // owner 2026-10-31: once the zones, forward cluster and supported overflow have no room, a new turret box grows on a grid around the main box (last resort), so AFUS and converters keep coming until the ground runs out; needs a reachable centre for the asking builder
+            int LayoutGrowRings = 4;                 // ... grid rings searched to the sides and behind (half a box plus halo per step)
+            int LayoutGrowAheadRings = 0;            // ... rings ahead, beside the main block only (never in front of it)
+            int LayoutGrowMaxBoxes = 24;             // ... grid boxes at most (their own count, apart from LayoutBoxMaxExtra)
+            float LayoutGrowMinScore = 0.75f;        // ... ground a grid box needs (flat x buildable; the lower of this and LayoutBoxMinScore)
             int LayoutBoxShelfCells = 12;            // building depth between turret rows: 192 elmos, inside a turret's 400 reach
             int LayoutBoxNanoRows = 4;               // D-081: four turret rows per cluster (a MapConfig may override)
+            bool LayoutProtectSupportRows = true;   // Keep utility/economy packing out of holes inside nano blocks.
+            int LayoutSupportRefillBudget = 8;       // Missing footprints revalidated per retry; zero disables recovery.
+            int LayoutSupportRefillSeconds = 30;     // Slow retry, with immediate wake on opening-lab state changes.
             bool LayoutTurretBlock = true;           // D-081: the rows touch (a solid block filled across every row), the shelf for other structures behind it; off = a shelf between rows
             int LayoutBoxMinRows = 3;                // D-081: a cluster with fewer rows than this is not planned (INV-012)
             int LayoutForwardGapCells = 8;           // D-081: clear cells between the main cluster's front and the forward cluster
@@ -744,6 +909,7 @@ namespace Tech {
 
             // T2 Aircraft Plant thresholds (TECH role)
             // Mirrors AIR role defaults; scoped to TECH so roles don't cross-reference
+            float EconomyNukeAirLabMetalIncome = 80.0f; // first T2 air lab: income OR its full metal cost in storage
             float RequiredMetalIncomeForT2AircraftPlant = 100.0f;   // owner, 2026-11-07 (D-489): was 200
             float RequiredEnergyIncomeForT2AircraftPlant = 2000.0f;
 
@@ -765,8 +931,10 @@ namespace Tech {
             /******************** WORKFORCE MINIMUMS ********************/
             // Minimum desired numbers of constructor bots by tech tier
             int MinimumT1ConstructorBots = 2;
-            int MinimumT2ConstructorBots = 3;
-            int T2BotConstructorCap = 3;                    // Retained home pool; requested donations receive separate production headroom
+            // owner 2026-11-23: 3 -> 4; the T2 constructor kept after the mex upgraders is the defence crew
+            // (tech_defence_crew.as: first antinuke and Pinpointers), the next one keeps the general T2 work
+            int MinimumT2ConstructorBots = 4;
+            int T2BotConstructorCap = 4;                    // Retained home pool; requested donations receive separate production headroom
             int FastAssistBotCap = 5;                       // D-417: retained fast-assist pool (Fark, Freaker, legaceb)
             float FastAssistMetalReserve = 2000.0f;
             // D-308: compact banks need mobile support sooner; retain the hard
@@ -778,7 +946,7 @@ namespace Tech {
             // T2 constructors TECH keeps before it builds any for an ally's
             // request (played: every one it made was ferried away, and the
             // advanced lab built nothing else).
-            int DonationKeepT2Constructors = 3;
+            int DonationKeepT2Constructors = 4;             // owner 2026-11-23: 3 -> 4 (the defence crew is one of them)
 
             /******************** BUILDER CAP LIMITS ********************/
             // Hard caps for T1/T2 land builders used when computing income-based limits
@@ -861,12 +1029,66 @@ namespace Tech {
             // Regular thresholds: used for non-rush nuking policy
             float MinimumMetalIncomeForNuke = 600.0f;
             float MinimumEnergyIncomeForNuke = 10000.0f;
+            // Second nuke call (owner, 2026-10-16): a NUKE_RUSH TECH asks the silo question again from this
+            // game time on, now up to NukeLimit silos, one at a time, on the rush thresholds below. -1 = off
+            // (only the opening silo, as before); 1080 (18 min) in experimental_balanced.
+            int NukeRushSecondCallSeconds = -1;
+            float NukeRushSecondCallMetalIncome = 50.0f;
+            float NukeRushSecondCallEnergyIncome = 2000.0f;
+            // Most silos the timed second call above builds (-1 = NukeLimit); 8 in experimental_balanced
+            int NukeRushSecondCallLimit = -1;
+            // Silo per advanced fusion (owner, 2026-10-17): a NUKE_RUSH TECH adds one silo after each
+            // completed advanced fusion (want = 1 + completed AFUS, up to NukeLimit), one at a time, on the
+            // regular gates (MinimumMetalIncomeForNuke / MinimumEnergyIncomeForNuke), packed on the base
+            // layout next to the built turrets. Off here; on in experimental_balanced.
+            bool NukeRushSiloPerAfus = false;
+            // Its income gates; -1 = the regular gates (MinimumMetalIncomeForNuke / MinimumEnergyIncomeForNuke)
+            float NukeRushAfusSiloMetalIncome = -1.0f;
+            float NukeRushAfusSiloEnergyIncome = -1.0f;
             
             /******************** ANTI-NUKE THRESHOLDS ********************/
             // Minimum economy thresholds to allow building anti-nuke defenses
             // and the minimum number of anti-nuke structures to maintain
-            float MinimumMetalIncomeForAntiNuke = 80.0f;
-            float MinimumEnergyIncomeForAntiNuke = 3000.0f;
+            // First antinuke (rule defence.antinuke, experimental): eligible from
+            // 9:00 on its reserved nano pad at a natural T2 opening's income, to
+            // be armed by fourteen minutes (owner 2026-10-31). Frame to first
+            // interceptor took 2.5-4.5 min in natural openings. From 10:00 the
+            // T2 constructors sit on advanced fusions and the order came as late
+            // as 13:53. Later antinukes keep the Minimum* gates.
+            int AntiNukeAfterSeconds = 9 * 60;
+            float FirstAntiNukeMetalIncome = 20.0f;
+            float FirstAntiNukeEnergyIncome = 300.0f;
+            // Only if no interceptor is stocked by AntiNukeHoldFromSeconds: other
+            // build tasks run at BAR low priority (the antinuke's builders, reclaim
+            // and repairs stay high) until it is, at most until the second time.
+            int AntiNukeHoldFromSeconds = 11 * 60 + 30;
+            int AntiNukeBudgetUntilSeconds = 14 * 60;
+            float AntiNukeOrderRadius = 2000.0f;
+            // Owner 2026-11-23 (Smolders: the only free T2 constructor became the growth AFUS seat, antinuke
+            // ordered 19:27): the T2 constructor TECH keeps after its mex upgraders is the defence crew, for
+            // the first antinuke, extra antinukes and Pinpointers (tech_defence_crew.as); never donated.
+            // Owner 2026-11-28 (All That Glitters 11-27: at the T2 release Frontline Engineering seated the defence
+            // crew, a mex upgrader and the growth AFUS bot, found no safe route and held them on 10 s waits in base
+            // from 35:00 to the end): off, so TECH's T2 bots stay on AFUS, advanced converters, the antinuke and
+            // Pinpointers. true restores frontline_engineering.as and the engineering.front rule.
+            bool FrontlineEngineeringEnabled = false;
+            bool DefenceCrewEnabled = true;
+            bool DefenceCrewConverters = true;          // owner 2026-11-23: between jobs, advanced converters while energy floats
+            float DefenceCrewAssistRadius = 900.0f;     // idle: assist what goes up this near the antinuke pad
+            int DefenceCrewAssistSeconds = 20;          // ... for this long, then ask again
+            // Owner 2026-11-23 (Smolders headless: bank full from ~18:00, 50-70% of TECH's energy sent to allies,
+            // 0-4 converters, up to 61 T1 air constructors idle): tech_converter_assist.as
+            bool AirConverterAssist = true;             // air constructors without a dedicated role help advanced converter frames while energy floats
+            float AirConverterAssistRadius = 4000.0f;
+            int AirConverterAssistPerFrame = 8;
+            int AirConverterAssistSeconds = 30;
+            float ConverterHandoffProgress = 0.0f;      // > 0: the converter worker leaves a frame this far along (and helped) and lays down the next
+            int ConverterHandoffMinAssist = 2;          // ... air helpers sent to that frame
+            // Owner 2026-11-02: the first antinuke pad sits just outside the economy box,
+            // where at least this many of its turret slots still reach it (layout.as)
+            int AntiNukePeripheryTurrets = 3;
+            float MinimumMetalIncomeForAntiNuke = 100.0f;
+            float MinimumEnergyIncomeForAntiNuke = 2000.0f;
             int MinimumAntiNukeCount = 1;
             // Income-scaling for anti-nukes: allowed count = floor(metalIncome / MetalIncomePerAntiNuke)
             float MetalIncomePerAntiNuke = 80.0f;

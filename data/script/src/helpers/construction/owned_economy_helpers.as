@@ -35,6 +35,25 @@ namespace OwnedEconomy {
     // O(M) over the revision-maintained extractor subset, not all owned units
     // per builder. Read completion/position live; ownership changes invalidate
     // Refresh. A remembered coordinate is not evidence of an upgradeable mex.
+    // Owner 2026-12-01: a TECH mex standing on a metal spot the mex-territory resolver gives to another
+    // team (an ally) is not TECH's to upgrade. One native lookup per candidate; TECH only.
+    bool OnAllySpot(const AIFloat3& in p) {
+        if (Global::AISettings::Role != AiRole::TECH || !Global::RoleSettings::Tech::MexUpgradeSkipAllySpots) return false;
+        const int owner = aiEconomyMgr.MexSpotOwner(p);
+        return owner >= 0 && owner != ai.teamId;
+    }
+    // Owner 2026-12-01 (live AI 8): TECH's rush chain put T1 mexes on ally team 9's HOME spots at 1-2 min
+    // (native admission let them through). A spot whose resolved owner is another team under a claiming
+    // rule (home, lane, walk, race, sea, forward) is that ally's; NONE and the post-window openings
+    // (OPEN_LAND 9, OPEN_CLASS 10) stay free to anyone, and a capture (built for its owner) is allowed.
+    // Two cached native lookups; TECH only.
+    bool AllyClaimedSpot(const AIFloat3& in p) {
+        if (Global::AISettings::Role != AiRole::TECH || !Global::RoleSettings::Tech::MexUpgradeSkipAllySpots) return false;
+        const int owner = aiEconomyMgr.MexSpotOwner(p);
+        if (owner < 0 || owner == ai.teamId || aiEconomyMgr.MexCaptureOwner(p) >= 0) return false;
+        const int rule = aiEconomyMgr.MexSpotRule(p);
+        return rule != 0 && rule != 9 && rule != 10;
+    }
     CCircuitUnit@ NearestUpgradeTarget(CCircuitUnit@ worker, const CCircuitDef@ upgrade,
             const AIFloat3& in center, float radius, bool reachable = false) {
         if (worker is null || upgrade is null || radius < 0.0f || (radius == 0.f && !reachable)) return null;
@@ -47,6 +66,7 @@ namespace OwnedEconomy {
             if (unit is null || unit.GetBuildProgress() < 1.0f
                 || unit.circuitDef.GetExtractsMetal() >= upgrade.GetExtractsMetal()) continue;
             const AIFloat3 pos = unit.GetPos(ai.frame);
+            if (OnAllySpot(pos)) continue;   // owner 2026-12-01: TECH leaves its mexes on an ally's spots at T1
             const float distance = MapHelpers::SqDist(from, pos);
             if (distance >= best || (radius>0.f && MapHelpers::SqDist(center, pos) > radius * radius)) continue;
             if (reachable && !aiTerrainMgr.CanReachAtSafe(worker,pos,worker.circuitDef.GetBuildDistance())) continue;

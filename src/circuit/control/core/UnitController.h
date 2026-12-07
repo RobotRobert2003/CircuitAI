@@ -25,6 +25,7 @@
 namespace circuit {
 
 class CCircuitUnit;
+class CEnemyInfo;
 class IUnitTask;
 
 class IUnitController {
@@ -52,6 +53,8 @@ public:
 
 	virtual void Update() = 0;
 	virtual void Damaged(CCircuitUnit* /*unit*/) {}
+	// Called just before Damaged with the attacker, when it is known (null otherwise).
+	virtual void DamagedBy(CCircuitUnit* /*unit*/, CEnemyInfo* /*attacker*/) {}
 	virtual void MoveFailed(int /*unitId*/) {}
 	// D-430: the lease task's unit went idle (an order completed or was
 	// dropped). The commander ignores it; the ranged controller re-decides.

@@ -25,6 +25,7 @@
 #include <string>
 #include <deque>
 #include <functional>
+#include <vector>
 #include <tuple>
 #include <cstdint>
 #include <cmath>
@@ -174,6 +175,13 @@ public:
 	int ReserveNanoBlock(CCircuitUnit* factory, CCircuitDef* nanoDef, int cols, int rows, int gap);
 	// Dry run of ReserveBuilding: would it be accepted? No marks, no log.
 	bool CanReserveBuilding(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing);
+	// Lolcannon site clearing (owner 2026-11-24): what keeps cdef's footprint at pos from being
+	// reserved once our structures ownIds are reclaimed and (allyStructuresGo) every allied structure
+	// on it is gone; "" = nothing (the engine's own ground test is left to the real reserve, since the
+	// structures still stand). allyDefs gets "name:id" of each allied structure over it (comma list).
+	// Reclaim never frees reserved ground: layout zones, reservations and lanes are reported.
+	std::string ClearedReserveBlock(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing,
+		const std::vector<int>& ownIds, bool allyStructuresGo, std::string& allyDefs);
     springai::AIFloat3 CanonicalBuildPosition(const CCircuitDef* cdef, const springai::AIFloat3& pos, int facing) const;
     bool IsAlliedSpaceFree(const CCircuitDef* cdef, const springai::AIFloat3& pos, int facing) const;
     bool StrictReservationAllowed(int id) const;
@@ -235,6 +243,7 @@ public:
 	// The mechanism lives in CFactoryCorridors (D-451); these forward to it.
 	void SetFactoryCorridorPolicy(bool enabled, bool ownLane) { factoryCorridors.SetPolicy(enabled, ownLane); }
 	void SetFactoryCorridorExempt(int def) { factoryCorridors.SetExemptDef(def); }
+	void SetFactoryCorridorRequired(int def, float laneFraction) { factoryCorridors.SetRequiredDef(def, laneFraction); }
 	void SetFactoryCorridorOptions(int liveProbes, int backgroundProbes, int visits,
 			float goalStart, float goalEnd, float laneWaitSeconds) {
 		factoryCorridors.SetOptions({liveProbes, backgroundProbes, visits, goalStart, goalEnd, laneWaitSeconds});
@@ -258,9 +267,31 @@ public:
         CCircuitDef* converter, const springai::AIFloat3& origin, int facing,
         int maximumRows, int serviceDepth, int candidateLimit, float searchRadius, float neighbourClearance, int reactorLimit,
         const std::vector<springai::AIFloat3>& preferences, float preferenceRadius);
+    int RestoreSpineSupport(const std::string& name, const CCircuitDef* nano, int budget, int retryFrames);
+    // FRONT mini eco pad (owner 2026-12-02): blueprint search, restore of blocked blueprint slots,
+    // and a scoped reservation inside a zone (a fusion in a reactor bay).
+    bool PlanEconomyPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor, CCircuitDef* converter,
+        const springai::AIFloat3& origin, int facing, int shapes, int converters, int convLayers, int minReactors,
+        int minSupport, int candidateLimit, float searchRadius, float neighbourClearance,
+        const std::vector<springai::AIFloat3>& preferences, float preferenceRadius);
+    int RestoreEconomyPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor, CCircuitDef* converter, int budget);
+    int ReserveInZone(CCircuitDef* def, const springai::AIFloat3& pos, int facing, int zone, int group);
+    // AIR eco pad v13 (owner 2026-12-04): partial-fit pad search, its stored blueprint, restore of sites
+    // whose ground came free, and the reclaim rule for transitory or allied structures on a site.
+    bool PlanAirEcoPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor, CCircuitDef* converter,
+        const springai::AIFloat3& origin, int facing, int minRows, int maxRows, int reactors, int converters,
+        int candidateLimit, float searchRadius, float neighbourClearance, float clearCost, int reactorLead, int converterLead);
+    int AirEcoPadSite(const std::string& name, int index, springai::AIFloat3& pos, int& slot, int& zone, CCircuitDef* def);
+    int RestoreAirEcoPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor, CCircuitDef* converter, int budget,
+        int reactorLead, int converterLead);
+    bool IsAirPadClearableKind(CCircuitDef* def, float clearCost) const;
+    bool IsAirPadSiteClearable(CCircuitDef* def, const springai::AIFloat3& pos, int facing, float clearCost);
+    int NextRefilledSupportSlot(CCircuitUnit* builder, const CCircuitDef* def, int group, int budget);
 	// D-343 (SEA): as ReserveZone, but a rectangle touching a teammate's
 	// reservation is shrunk until it touches none instead of being refused.
 	// The zone never covers allied ground (INV-088).
+    int ReserveClearingZone(const springai::AIFloat3& centre, int facing, float halfAcross, float halfAlong);
+    int ReserveClearingBuilding(CCircuitDef* def, const springai::AIFloat3& pos, int facing, int zone);
 	int ReserveZoneAroundAllies(const springai::AIFloat3& centre, int facing, float halfAcross, float halfAlong);
     // Read-only world-space bounds; upper corner is exclusive, -1 if absent.
     springai::AIFloat3 GetZoneCorner(int id, bool upper) const;
@@ -330,6 +361,10 @@ public:
 	void SetFactoryReservationOnActivate(bool value) { SetLayoutPolicy(kFactoryActivateKey, factoryReservationOnActivate, value); }
 	// Flush packing: a factory stands flush against the construction turrets.
 	void SetFactoryFlushPacking(bool value) { SetLayoutPolicy(kFactoryFlushKey, factoryFlushPacking, value); }
+	void SetProtectSupportRows(bool value) {
+		if (protectSupportRows != value) ++packingRevision;
+		SetLayoutPolicy(kProtectSupportRowsKey, protectSupportRows, value);
+	}
 	// Direct site: an explicit request position is used as-is when buildable.
 	void SetFactoryDirectSite(bool value) { SetLayoutPolicy(kFactoryDirectKey, factoryDirectSite, value); }
 	bool IsFactoryReservationOnActivate() const { return factoryReservationOnActivate; }
@@ -339,6 +374,8 @@ public:
 	// lane, or the nearest enemy start before the lane exists). An invalid
 	// point (x < 0) leaves the native facing search unchanged for other roles.
 	void SetFactoryFacingGoal(const springai::AIFloat3& goal);
+	void SetFactoryFacingAdvance(float value);
+	springai::AIFloat3 GetFactoryFacingGoalAt(const springai::AIFloat3& site) const;
 	const springai::AIFloat3& GetFactoryFacingGoal() const { return factoryFacingGoal; }
 	// D-460: serve a planned slot for this def with its own facing, before a
 	// facing-filtered search can pass it over. Sets the reserved id/facing.
@@ -434,7 +471,18 @@ public:
 	// footprint covers it, and it is at least `avoidRadius` from every point in
 	// `avoid` (spots the engine already refused). -RgtVector when none.
 	springai::AIFloat3 FindDropSpot(CCircuitUnit* cargo, const springai::AIFloat3& around, float maxRadius,
-			const std::vector<springai::AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat = -1.f, float maxAirThreat = -1.f);
+			const std::vector<springai::AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat = -1.f, float maxAirThreat = -1.f,
+			bool walkOnly = false);
+	// 12-02 (constructor 21584 never left its lab pad: every spot near a TECH lab
+	// was planned ground, so the strict search found none and nothing moved it):
+	// where a ground unit on factory `factory`'s yard walks to, out the door and
+	// to the side of the exit lane. Strict first (no structure or planned ground),
+	// then walkOnly (planned ground is walkable), then the bare lane-side point
+	// when the unit's move area reaches it. -RgtVector when none.
+	springai::AIFloat3 FindYardExit(CCircuitUnit* unit, CCircuitUnit* factory, int frame);
+	// The factory whose yard (footprint plus the 6-square lane in front of the
+	// door) holds `unit`, or nullptr. Our own finished factories only.
+	CCircuitUnit* FactoryYardOf(CCircuitUnit* unit, int frame);
 	// Nearest unconsumed, unclaimed slot of a group, armed or held (a pinned
 	// task may take a held slot; NextSlot serves the armed ones only).
 	int NextSlotAny(int group, const springai::AIFloat3& anchor) const;
@@ -445,6 +493,9 @@ public:
 	int NextSlotConnected(int group, const springai::AIFloat3& centre) const;
 	// "kind:def:x:z:facing:w:d:state;..." for the widget overlay (cells of 16 elmos).
 	std::string DescribeLayout() const;
+	// Overlay only: queued build jobs that hold no reservation (state i), so the Blueprints tab
+	// shows every site a role is trying to take, not only its registry slots. Capped at maxEntries.
+	std::string DescribeBuildIntents(int maxEntries) const;
 	// Everything of the layout goes: reservations, zones, marks, the flag (a role switch).
 	void ResetLayout();
 	// Save/load of the whole layout state (CR-003); called by CBuilderManager
@@ -521,8 +572,12 @@ private:
 	bool FactoryExitUsable(const base_layout::FactoryCluster& cluster, CCircuitDef* factory);
 	static constexpr const char* kFactoryActivateKey = "policy.layout.factory_activate";
 	static constexpr const char* kFactoryFlushKey = "policy.layout.factory_flush";
+	static constexpr const char* kProtectSupportRowsKey = "policy.layout.protect_support_rows";
+	bool protectSupportRows = false;
 	static constexpr const char* kFactoryDirectKey = "policy.layout.factory_direct";
 	static constexpr const char* kFacingGoalXKey = "policy.layout.facing_goal_x";
+	static constexpr const char* kFacingAdvanceKey = "policy.layout.facing_advance";
+	float factoryFacingAdvance = 0.f;
 	static constexpr const char* kFacingGoalZKey = "policy.layout.facing_goal_z";
 	springai::AIFloat3 factoryFacingGoal{-1.f, 0.f, -1.f};  // x < 0: none
 	std::vector<std::uint8_t> resourceKeepOut;  // blocking cells, 1 = keep roads off
@@ -661,11 +716,13 @@ private:
     // All definitions, ordered by reservation ID, including group zero.
     std::map<int, std::set<int>> groupSlots;
     std::map<int, SlotCandidates> lostSlots;
+    std::map<int, SlotCandidates> refilledSlots; // group -> recovered intent, derived from persisted slot markers
     void ClearLostReservation(int id);
     void IndexReservation(int id);
     void EraseReservation(int id);
     bool CanActivateZone(int id) const;
-    std::set<int> activeLayoutZones; // derived from named ints on load; no strings on slot queries
+    std::set<int> activeLayoutZones;
+    std::set<int> clearingZones; // derived from named ints on load; no strings on slot queries
 public:
 	// D-101: the unserved slots of cdef's sets released; how many
 	int ReleaseSetSlots(CCircuitDef* cdef);
@@ -682,7 +739,7 @@ private:
 	int factoryFront = -1;                            // D-104: the facing the labs face (Layout::LabFacing)
 	void RemarkZoneCells(int2 c1, int2 c2);
 	int ReserveZoneMasked(const springai::AIFloat3& centre, int facing, float halfAcross, float halfAlong,
-		bool corridor, SBlockingMap::SM blockingMask, bool allyHoles = false);
+		bool corridor, SBlockingMap::SM blockingMask, bool allyHoles = false, bool clearing = false);
 	void OnStructureGone(CCircuitDef* cdef, const springai::AIFloat3& pos);
 	int ReserveBuildingEx(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, int ttlFrames, int group,
 			bool armed, bool anyReach, bool tenant, int zone, bool quiet, bool exitsPreflighted = false);
@@ -727,6 +784,71 @@ public:
 	std::pair<terrain::SArea*, bool> GetCurrentMapArea(CCircuitDef* cdef, const int indexSector);
 	int GetSectorIndex(const springai::AIFloat3& position) const { return terrainData->GetSectorIndex(position); }
 	bool CanMoveToPos(terrain::SArea* area, const springai::AIFloat3& destination);
+	// Owner 2026-11-23 (Pawn Retreat, AI 13 Boreas pushing into a cliff face): fine
+	// ground reach on the engine's 16-elmo slope map with the unit's own move type
+	// (the area map above is 128-elmo coarse). STEEP = the goal cell is too steep / deep
+	// for it; POCKET = a closed patch (cliff-locked plateau or pit) the unit is not in;
+	// CUT = the unit's own ground is closed off near it and the goal is outside; COARSE =
+	// another area (CanMoveToPos). Air / no move type: always OK. Cached, budgeted.
+	enum class GroundReach : int { OK = 0, STEEP, POCKET, CUT, COARSE };
+	static const char* GroundReachName(GroundReach r);
+	GroundReach CheckGroundReach(CCircuitUnit* unit, const springai::AIFloat3& from, const springai::AIFloat3& to);
+	// The goal moved to the nearest cell within radius that passes CheckGroundReach,
+	// preferring the side toward `from`; false (to unchanged) when none is found.
+	bool SnapGroundGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to, float radius);
+	// A goal a unit stalled at (order live, no progress): treated as unreachable for
+	// that move type for 60 s (96-elmo cells).
+	// Cheap guard for any ground MOVE / FIGHT / PATROL goal: only when the goal cell
+	// itself is too steep or deep for the unit, move it to the nearest cell it can
+	// stand on within radius (toward `from` on ties). No flood fill. True if moved.
+	bool SnapSteepGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to, float radius);
+	void MarkGroundGoalBad(CCircuitUnit* unit, const springai::AIFloat3& to);
+	// Owner 2026-11-27 (All That Glitters: Fatboys and Thugs sent onto cliff islands and
+	// plateau tops, then idle at the foot): every 16-elmo cell labelled with its connected
+	// "ground island" for the unit's own move type (slope / depth / height, 4-neighbour),
+	// built once per move type and refreshed every 180 s. A ground goal on another island
+	// than the unit's (cliff-locked plateau, mountain top, standable ledge in a cliff face,
+	// steep cell) moves to the nearest cell of the unit's island within radius, else to the
+	// last cell of the unit's island on the straight line toward the goal. Air / no move
+	// type / unknown: unchanged. why = "steep" or "island" when the goal is off the unit's
+	// island ("" when it is fine). O(1) when the goal is fine.
+	bool SnapIslandGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to,
+			float radius, const char*& why);
+	// 0 = not standable, 65535 = unknown (air, too many islands), else the island id.
+	std::uint16_t GroundIslandAt(const CCircuitDef* cdef, const springai::AIFloat3& pos);
+	// Owner 2026-11-24: one 16-elmo slope-map cell test with the def's own move type (steep,
+	// too deep, too high). Air / no move type / no slope map: true. O(1).
+	bool CanStandAt(const CCircuitDef* cdef, const springai::AIFloat3& pos) const;
+	// Owner 2026-11-24 (Swirly Rock: the cliff-top Persecutor's plateau is walkable, but only by a
+	// ~6,000-elmo drive round through the enemy side): flood fill on the 16-elmo slope map with the
+	// def's move type, inside the square window centre +- radius only, from `from` (or, when it is
+	// outside, from the window edge on its side). FloodReached(pos) then says whether that local
+	// ground reaches pos. False when no walkable seed is found (caller falls back). O(window cells).
+	bool GroundFlood(const CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& centre, float radius);
+	bool FloodReached(const springai::AIFloat3& pos) const;
+	bool IsGroundGoalBad(CCircuitUnit* unit, const springai::AIFloat3& to);
+private:
+	bool GroundCellOk(const terrain::SMobileType* mt, int cx, int cz) const;
+	// BFS on 16-elmo cells inside [x0,x1]x[z0,z1] from (sx,sz): 1 = (gx,gz) reached,
+	// 0 = not; touchedBorder = the search reached the window edge (ground goes on).
+	int GroundBfs(const terrain::SMobileType* mt, int sx, int sz, int x0, int z0, int x1, int z1,
+			int gx, int gz, bool& touchedBorder);
+	bool GroundReachBudget();
+	struct SGroundIslands { std::vector<std::uint16_t> label; std::vector<int> size; int builtFrame = -1; };
+	const SGroundIslands* GetGroundIslands(int mobileId);
+	std::unordered_map<int, SGroundIslands> groundIslands;
+	std::vector<int> groundIslandQueue;
+	std::unordered_map<std::uint64_t, std::pair<int, std::int8_t>> groundPocketCache;  // key -> (expire, enclosed)
+	std::unordered_map<std::uint64_t, std::pair<int, std::int8_t>> groundPairCache;    // key -> (expire, verdict)
+	std::unordered_map<std::uint64_t, int> groundBadGoals;  // key -> expire frame
+	std::vector<std::uint32_t> groundBfsMark;  // visit stamps, window-sized
+	std::vector<int> groundBfsQueue;
+	std::vector<int> floodMark, floodQueue; int floodStamp = 0, floodX0 = 0, floodZ0 = 0, floodW = 0, floodH = 0;
+	std::uint32_t groundBfsStamp = 0;
+	int groundBudgetFrame = -1;
+	int groundBudgetUsed = 0;
+	int groundPurgeFrame = -1;
+public:
 	// D-501: every sector on the straight line from `from` to `to` belongs to
 	// `area` (no obstacle on the way, so a unit walks there directly rather than
 	// round a mountain). Half-sector steps, O(length / 32) sector reads.
@@ -780,6 +902,34 @@ public:
 	bool CanReachAtSafe2(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range);
 	bool CanMobileReachAt(terrain::SArea* area, const springai::AIFloat3& destination, const float range);
 	bool CanMobileReachAtSafe(terrain::SArea* area, const springai::AIFloat3& destination, const float range, const float threat = THREAT_MIN);
+
+	// Terrain restore (owner 2026-10-31): ground against the heightmap read at
+	// game start (CTerrainData::GetOriginalHeightMap). One cell is one 8x8-elmo
+	// heightmap square. The cached heightmap is refreshed every 10 s; `live`
+	// reads the engine instead, one callback per sampled cell (completion
+	// checks only). `skip` drops cells (structure footprints) by world x, z.
+	struct SDamageQuery {
+		float threshold = 12.f;     // |current - original| that counts, elmos
+		float lavaLevel = -1e9f;    // cells below it whose original stood above it + lavaMargin count too
+		float lavaMargin = 4.f;
+		bool live = false;
+		int step = 1;               // sample every step-th cell
+		std::function<bool (float, float)> skip;
+	};
+	struct STerrainDamage {
+		float dug = 0.f;     // deepest point below the original
+		float raised = 0.f;  // highest point above the original
+		int cells = 0;       // sampled cells that count (threshold or lava)
+		int lavaCells = 0;   // of those, cells under fixable lava
+		float minX = 0.f, minZ = 0.f, maxX = 0.f, maxZ = 0.f;  // their bounding box, cell centres
+	};
+	float GetOriginalElevationAt(float x, float z) const;
+	STerrainDamage GetTerrainDamage(const springai::AIFloat3& pos, float radius, const SDamageQuery& query) const;
+	// Sector indices within radius whose worker-computed damage reaches the
+	// threshold, or that dip under the lava after being dug.
+	void FindDamagedSectors(const springai::AIFloat3& center, float radius, float threshold, float lavaLevel,
+			std::vector<int>& out) const;
+	springai::AIFloat3 GetSectorCenter(int sIndex) const { return areaData->sector[sIndex].position; }
 
 	float GetLandPercent() const { return areaData->percentLand; }
 	float GetMinLandPercent() const { return minLandPercent; }

@@ -11,6 +11,7 @@
 #include "module/MilitaryManager.h"
 #include "setup/SetupManager.h"
 #include "terrain/TerrainManager.h"
+#include "terrain/BattleAnalysis.h"
 #include "terrain/path/PathFinder.h"
 #include "terrain/path/QueryPathSingle.h"
 #include "terrain/path/QueryPathMulti.h"
@@ -96,7 +97,7 @@ void CRaidTask::Start(CCircuitUnit* unit)
 	if ((State::REGROUP == state) || (State::ENGAGE == state)) {
 		return;
 	}
-	if (!pPath->posPath.empty()) {
+	if (!pPath->posPath.empty() && (unit->GetTravelAct() != nullptr)) {  // 2026-11-18: no travel action, no path
 		unit->GetTravelAct()->SetPath(pPath);
 	}
 }
@@ -121,6 +122,9 @@ void CRaidTask::Update()
 	 */
 	bool wasRegroup = (State::REGROUP == state);
 	bool mustRegroup = IsMustRegroup();
+	if (IsDead() || (leader == nullptr)) {  // a straggler left and the squad was aborted
+		return;
+	}
 	if (State::REGROUP == state) {
 		if (mustRegroup) {
 			CCircuitAI* circuit = manager->GetCircuit();
@@ -179,6 +183,7 @@ void CRaidTask::Update()
 					}
 					unit->GetTravelAct()->StateWait();
 
+					if (unit->IsMicroBlocked()) continue;  // assault micro owns it (owner 2026-11-08)
 					TRY_UNIT(circuit, unit,
 						unit->GetUnit()->Attack(GetTarget()->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
 						unit->CmdSetTarget(GetTarget());
@@ -346,6 +351,10 @@ bool CRaidTask::FindTarget()
 		}
 
 		float sqDist = pos.SqDistance2D(ePos);
+		// Owner 2026-11-24: never pick a target no stand we can reach can shoot (cached per def/cell)
+		if (!cdef->IsAbleToFly() && circuit->GetBattle()->CannotEverHit(cdef, area, pos, ePos, (edef != nullptr) ? edef->GetHeight() * 0.5f : 16.f)) {
+			continue;
+		}
 		if ((minPower > power) && (minSqDist > sqDist)) {
 			if (enemy->IsInRadarOrLOS()) {
 				if (((targetCat & noChaseCat) == 0) && !enemy->IsBeingBuilt()) {

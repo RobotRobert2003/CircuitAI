@@ -40,6 +40,8 @@ private:
 protected:
 	ISquadTask* GetMergeTask();
 	bool IsMustRegroup();
+	// a live straggler leaves the squad and gets a new task (never Garbage'd)
+	void ReleaseStragglers(const std::vector<CCircuitUnit*>& stragglers, const char* why);
 	void ActivePath(float speed = NO_SPEED_LIMIT);
 	NSMicroPather::HitFunc GetHitTest() const;
 	void Attack(const int frame);
@@ -58,6 +60,7 @@ protected:
 	std::map<float, std::set<CCircuitUnit*>> rangeUnits;
 
 	int groupFrame;
+	int noRegroupLogFrame = -100000;  // owner 2026-11-18: T3 squads skip regroup (log throttle)
 	// Squad attack cadence is separate from IFighterTask's individual orders.
 	// cppcheck-suppress duplInheritedMember
 	int attackFrame;

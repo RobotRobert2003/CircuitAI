@@ -23,7 +23,7 @@ namespace {
 // Names in the order of the enums they label (FighterTask.h, UnitTask.h,
 // terrain/GroundCohort.h). An unknown value prints "?".
 constexpr const char* FIGHT_NAMES[] = {"rally", "guard", "defend", "scout", "raid", "attack", "bomb", "melee",
-	"arty", "aa", "ah", "support", "super", "route", "ferry", "wave", "engage"};
+	"arty", "aa", "ah", "support", "super", "route", "ferry", "wave", "goal", "engage"};
 constexpr const char* TASK_NAMES[] = {"nil", "player", "idle", "wait", "retreat", "builder", "factory", "fighter"};
 constexpr const char* MODE_NAMES[] = {"advance", "hold", "kite", "withdraw", "rush", "regroup"};
 constexpr const char* REASON_NAMES[] = {"travel", "favorable", "hold_fire", "outmatched", "unreachable", "unknown",

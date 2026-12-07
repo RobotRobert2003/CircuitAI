@@ -4,6 +4,9 @@
 #include "unit/ally/AllyTeam.h"
 #include "unit/enemy/EnemyUnit.h"
 #include "unit/enemy/EnemyManager.h"
+#include "map/MapManager.h"
+#include "UnitDef.h"
+#include <unordered_map>
 #include "spring/SpringCallback.h"
 #include "spring/SpringMap.h"
 #include "spring/SpringUnit.h"
@@ -12,6 +15,7 @@
 #include "WeaponMount.h"
 #include "Log.h"
 #include "unit/CircuitWDef.h"
+#include "unit/RangedPolicy.h"
 #include "unit/CircuitUnit.h"
 #include "util/Utils.h"
 #include <algorithm>
@@ -51,6 +55,12 @@ static double Elapsed(CostClock::time_point start) {
 // Contact shortlist size and value-grid cell, as before D-462.
 static constexpr size_t OBJECTIVE_COUNT = 16;
 static constexpr float CLUSTER_CELL = 128.f;
+// Owner 2026-11-06: a radar dot keeps the identity it had in LOS this long
+// (the pre-D-462 history entry's lifetime).
+static constexpr int SEEN_DEF_FRAMES = 60 * FRAMES_PER_SEC;
+static constexpr int STILL_DOT_FRAMES = 20 * FRAMES_PER_SEC;     // owner 2026-11-23
+static constexpr int INHERIT_DOT_FRAMES = 3 * FRAMES_PER_SEC;
+static constexpr int STATIC_SEEN_FRAMES = 15 * 60 * FRAMES_PER_SEC;
 
 const bool CRangedObservation::verify = std::getenv("CIRCUIT_VERIFY_RANGED_SHARED") != nullptr;
 
@@ -62,7 +72,7 @@ CRangedObservation::CRangedObservation(CAllyTeam* allyTeam, CCircuitAI* reader)
 {
 	const float width=float(reader->GetMap()->GetWidth()*SQUARE_SIZE);
 	const float height=float(reader->GetMap()->GetHeight()*SQUARE_SIZE);
-	enemies.Configure(width,height); staticHazards.Configure(width,height);
+	enemies.Configure(width,height); staticHazards.Configure(width,height); ghostHazards.Configure(width,height);
 	clusterValues.Configure(int(width/CLUSTER_CELL)+1,int(height/CLUSTER_CELL)+1);
 	friendCells.Configure(width,height);
 	seen.resize(MAX_UNITS);
@@ -119,6 +129,7 @@ void CRangedObservation::AcquireContacts(CCircuitAI* ai)
 	}
 	performance::Scope measured(ai,performance::RANGED_ENEMIES);
 	BuildContacts(ai,contacts,objectives,enemies,staticHazards,clusterValues,bounds);
+	BuildGhosts(ai);
 	contactFrame=now; contactRevision=revision; contactEpoch=epoch; ++contactGeneration;
 }
 
@@ -130,6 +141,16 @@ void CRangedObservation::BuildContacts(CCircuitAI* ai, std::vector<Contact>& out
 {
 	out.clear(); outObjectives.clear(); outClusters.Clear(); outEnemies.Clear(); outStatic.Clear();
 	outBounds=ContactBounds{};
+	const int now=ai->GetLastFrame();
+	if(now-seenDefsPruned>=SEEN_DEF_FRAMES) {
+		seenDefsPruned=now;
+		for(auto it=seenDefs.begin();it!=seenDefs.end();) it=(now-it->second.frame>SEEN_DEF_FRAMES) ? seenDefs.erase(it) : std::next(it);
+	}
+	if(now-stillPruned>=FRAMES_PER_SEC*10) {
+		stillPruned=now;
+		for(auto it=stillDots.begin();it!=stillDots.end();) it=(now-it->second.seen>FRAMES_PER_SEC*5) ? stillDots.erase(it) : std::next(it);
+		for(auto it=staticSeen.begin();it!=staticSeen.end();) it=(now-it->second.frame>STATIC_SEEN_FRAMES) ? staticSeen.erase(it) : std::next(it);
+	}
 	// Profile threat suppression must not erase an actual weapon's coverage.
 	// Respect true fog, neutral/dying contacts and BAR's explicit ignoredByAI.
 	for (const auto& [id,e]:ai->GetEnemyManager()->GetEnemyUnits()) {
@@ -147,19 +168,56 @@ void CRangedObservation::BuildContacts(CCircuitAI* ai, std::vector<Contact>& out
 			// Unidentified radar contacts can support low-priority blind fire,
 			// but never invented precision identities, HP or threat estimates.
 			c.pos.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(c.pos.x,c.pos.z);
+			c.airDot=e->GetPos().y>c.pos.y+60.f; // radar height error is small; aircraft fly higher
+			{ const auto seenIt=seenDefs.find(id); if(seenIt!=seenDefs.end() && now-seenIt->second.frame<=SEEN_DEF_FRAMES) c.seenDef=seenIt->second.def; }
 			c.mobile=true;
 			// D-294: the engine reports a radar dot's velocity (UpdateInRadarData);
 			// a shooter uses it to tell a slow or stationary dot (blind shot
 			// allowed) from one too fast for its shell. Zero until sampled.
 			c.velocity=e->GetVel()*30.f;
-			outEnemies.Add(P(c.pos),int(out.size())); outObjectives.push_back(int(out.size()));
-			out.push_back(c); continue;
+			// Owner 2026-11-23 (radar-only arena: the Bertha was never identified and
+			// survivors wandered). A ground dot within 24 of where it was first seen,
+			// for STILL_DOT_FRAMES, is a still dot. A still dot standing where a
+			// structure was seen (live or ghost, within 48) takes that structure's
+			// identity: hazard, heavy porc and top target rules then apply to it.
+			if(!c.airDot) {
+				auto& s=stillDots[id];
+				if(s.since<0 || s.pos.SqDistance2D(c.pos)>24.f*24.f) { s.pos=c.pos; s.since=now; }
+				s.seen=now;
+				if(now-s.since>=STILL_DOT_FRAMES) c.stillDot=true;
+				if(now-s.since>=INHERIT_DOT_FRAMES) {
+					const int cx=int(c.pos.x/64.f), cz=int(c.pos.z/64.f);
+					CCircuitDef* inherit=nullptr; float best=48.f*48.f;
+					for(int dx=-1;dx<=1;++dx) for(int dz=-1;dz<=1;++dz) {
+						const auto it=staticSeen.find((long long)(cx+dx)*100000+(cz+dz));
+						if(it==staticSeen.end()) continue;
+						const float d2=it->second.pos.SqDistance2D(c.pos);
+						if(d2<best) { best=d2; inherit=it->second.def; }
+					}
+					if(inherit!=nullptr) { c.def=inherit; c.inherited=true; c.stillDot=false; }
+				}
+			}
+			if(!c.def) {
+				outEnemies.Add(P(c.pos),int(out.size())); outObjectives.push_back(int(out.size()));
+				out.push_back(c); continue;
+			}
 		}
-		c.velocity=e->GetVel()*30.f; c.health=std::max(1.f,e->GetHealth());
-		c.radius=e->GetRadius(); c.cost=e->GetCost(); c.los=e->IsInLOS();
+		c.velocity=e->GetVel()*30.f;
+		if(c.inherited) {
+			// No LOS data: the definition's full health and cost, the dot's own radius.
+			c.health=std::max(1.f,c.def->GetHealth()); c.radius=std::max(16.f,e->GetRadius()); c.cost=c.def->GetCostM(); c.los=false;
+		} else {
+			c.health=std::max(1.f,e->GetHealth());
+			c.radius=e->GetRadius(); c.cost=e->GetCost(); c.los=e->IsInLOS();
+		}
+		if(c.los) seenDefs[id]={c.def,now};
+		if(!c.inherited && !c.def->IsMobile() && !c.def->IsAbleToFly()) {
+			auto& s=staticSeen[(long long)int(c.pos.x/64.f)*100000+int(c.pos.z/64.f)];
+			s.def=c.def; s.pos=c.pos; s.frame=now;
+		}
 		c.mobile=c.def->IsMobile();
-		c.armed=c.def->HasSurfToLand() && !e->IsBeingBuilt() && !e->IsDisarmed() && !e->IsParalyzed();
-		if(e->IsIgnore()) {
+		c.armed=c.def->HasSurfToLand() && (c.inherited || (!e->IsBeingBuilt() && !e->IsDisarmed() && !e->IsParalyzed()));
+		if(e->IsIgnore() && !c.inherited) {
 			// The legacy enemy cache intentionally stops health/velocity
 			// updates for profile-ignored contacts. Refresh only observable
 			// fields here, without changing the global cache or other roles.
@@ -205,6 +263,65 @@ void CRangedObservation::BuildContacts(CCircuitAI* ai, std::vector<Contact>& out
 	// Fixed shortlist: O(E log 16), rather than sorting every enemy per frame.
 	std::partial_sort(outObjectives.begin(),outObjectives.begin()+std::min(OBJECTIVE_COUNT,outObjectives.size()),outObjectives.end(),rank);
 	if (outObjectives.size()>OBJECTIVE_COUNT) outObjectives.resize(OBJECTIVE_COUNT);
+}
+
+// Owner 2026-11-02: ghost porc. An identified armed structure out of radar
+// and LOS whose spot has not been seen empty (the map manager sets HIDDEN
+// then; same rule as BattleAnalysis' ghost images). Last-known state only:
+// no engine reads. Moved here from CRangedWorld::Refresh at the D-462 merge.
+void CRangedObservation::BuildGhosts(CCircuitAI* ai)
+{
+	ghosts.clear(); ghostHazards.Clear(); largestGhostHazard=0.f;
+	// Owner 2026-11-21 (Swirly Rock Daedalus idle): a structure cannot move, so a
+	// ghost whose spot lies inside our radar coverage with no blip there is gone
+	// (killed out of LOS: artillery, nuke, lolcannon). It stood ~1,300 from AI 13's
+	// gantry and halted every march leg there for minutes. Kept when the spot is
+	// within a known enemy jammer's radius + 128 (a jammed live tower) or the
+	// definition is stealthy. Jammer radius per def is read once and cached.
+	static std::unordered_map<int,float> jamRadius;
+	std::vector<std::pair<AIFloat3,float>> jammers;
+	for (const auto& [jid,je]:ai->GetEnemyManager()->GetEnemyUnits()) {
+		if (!je) continue;
+		CCircuitDef* jd=je->GetCircuitDef();
+		if (!jd || (je->GetData().losStatus & (SEnemyData::DEAD|SEnemyData::DYING))) continue;
+		auto it=jamRadius.find(jd->GetId());
+		if (it==jamRadius.end()) it=jamRadius.emplace(jd->GetId(),float(jd->GetDef()->GetJammerRadius())).first;
+		if (it->second>0.f && std::isfinite(je->GetPos().x)) jammers.emplace_back(je->GetPos(),it->second);
+	}
+	CMapManager* mapMgr=ai->GetMapManager();
+	int staleRadar=0;
+	for (const auto& [id,e]:ai->GetEnemyManager()->GetEnemyUnits()) {
+		if (!e || e->IsInRadarOrLOS()) continue;
+		const auto& g=e->GetData();
+		CCircuitDef* gd=e->GetCircuitDef();
+		if (!gd || gd->IsMobile() || gd->IsAbleToFly() || gd->IsRoleSuper() || !gd->HasSurfToLand()
+			|| (g.losStatus & (SEnemyData::DEAD|SEnemyData::DYING|SEnemyData::NEUTRAL|SEnemyData::HIDDEN))
+			|| (e->IsIgnore() && !gd->IsIgnore()) || e->IsBeingBuilt()
+			|| !std::isfinite(e->GetPos().x) || !std::isfinite(e->GetPos().z)) continue;
+		if (mapMgr!=nullptr && !gd->IsStealth() && mapMgr->IsInRadar(e->GetPos())
+			&& std::none_of(jammers.begin(),jammers.end(),[&](const auto& j){ return j.first.SqDistance2D(e->GetPos())<SQUARE(j.second+128.f); })) {
+			++staleRadar; continue;
+		}
+		Contact c; c.id=id; c.def=gd; c.pos=e->GetPos(); c.ghost=true;
+		c.health=std::max(1.f,e->GetHealth()); c.radius=e->GetRadius(); c.cost=e->GetCost();
+		c.armed=true; c.groundRange=gd->GetMaxRange(CCircuitDef::RangeType::LAND);
+		// Ghosts past the longest configurable ghost reach are never read.
+		if (!(c.groundRange>0.f) || c.groundRange>ranged_policy_defaults::GHOST_PORC_MAX_RANGE) continue;
+		const auto& meta=MetadataFor(gd);
+		c.armor=meta.armor; c.explosionRadius=meta.explosionRadius; c.tech=meta.tech;
+		c.hazardRadius=std::max(c.groundRange+c.radius,c.explosionRadius);
+		if (!std::isfinite(c.hazardRadius) || !std::isfinite(c.cost) || c.cost<0.f) continue;
+		largestGhostHazard=std::max(largestGhostHazard,c.hazardRadius);
+		ghostHazards.Add(P(c.pos),int(ghosts.size()));
+		ghosts.push_back(c);
+		{ auto& s=staticSeen[(long long)int(c.pos.x/64.f)*100000+int(c.pos.z/64.f)]; s.def=gd; s.pos=c.pos; s.frame=ai->GetLastFrame(); }   // owner 2026-11-23
+	}
+	static const bool trace=std::getenv("CIRCUIT_RANGED_TRACE")!=nullptr;
+	static int lastStaleLog=-100000;
+	if (trace && staleRadar>0 && ai->GetLastFrame()>=lastStaleLog+300) {
+		lastStaleLog=ai->GetLastFrame();
+		ai->LOG("RANGEDTRACE: ghosts kept=%u dropped_in_radar=%d jammers=%u",unsigned(ghosts.size()),staleRadar,unsigned(jammers.size()));
+	}
 }
 
 void CRangedObservation::VerifyContacts(CCircuitAI* ai)

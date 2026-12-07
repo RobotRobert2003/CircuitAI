@@ -2,6 +2,8 @@
 #include "../../helpers/construction/economy_helpers.as"
 #include "../../systems/air/air_reclaim.as"
 namespace AirBuild {
+    const float FloatingEnergyStorageFraction = 0.85f;
+
     IUnitTask@ starterReclaimTask;
     // One retained native task, committed only after successful enqueue. Removed
     // releases it; dead/completed tasks never reserve funds or block assistance.
@@ -10,6 +12,7 @@ namespace AirBuild {
     array<IUnitTask@> pendingOwnership;
     dictionary trace;
     dictionary nanoTrace;
+    dictionary labAssistTrace;
     dictionary guardLeases;
     dictionary guardLeaseFrames;
     dictionary commanderFactoryGuards;
@@ -161,6 +164,10 @@ namespace AirBuild {
                 // dies. Such links are tombstones, not newly available work.
                 if (pending[i] is null || pending[i].IsDead()) continue;
                 if (projects.findByRef(pending[i]) >= 0) continue;
+                if (AirSightAA::Ours(pending[i])) continue;   // owner 2026-11-24: a builder's AA interrupt order (air_sight_aa.as)
+                // owner 2026-12-02: a FRONT ally's high-ground gun (air_artillery.as); cancelling it here killed every
+                // air-built gun 1-3 s after the ack (mescaline 12-01, "never placed")
+                if (AirArtillery::Ours(pending[i])) continue;
                 IBuilderTask@ t = cast<IBuilderTask>(pending[i]);
                 if (t !is null && t.target is null) {
                     GenericHelpers::LogUtil("[AIR][Claim] cancel unowned native order " + (t.buildDef is null ? "?" : t.buildDef.GetName()), 1);
@@ -229,6 +236,30 @@ namespace AirBuild {
             AirWorkforce::usageE + AirWorkforce::admittedUsageE, LabCommitments(true, target),
             def.costE * fraction, def.GetBuildTime() * fraction, power,
             Global::RoleSettings::Air::FirstLabFundingSeconds, Global::RoleSettings::Air::FirstLabIncomeShare);
+    }
+    // The bank already covers what the funded first lab still needs: extra build
+    // power only spends it sooner. The forecast above counts ongoing aircraft
+    // production as permanent usage, so it rejects helpers even with a full bank.
+    bool LabBankCovered(IBuilderTask@ lab)
+    {
+        if (!Global::RoleSettings::Air::FirstLabBankAssist || lab is null || lab.buildDef is null) return false;
+        const float left = lab.target is null ? 1.0f : AiMax(0.0f, 1.0f - lab.target.GetBuildProgress());
+        const float bankM = TeamEconomy::OwnMetal(TeamEconomy::CURRENT) - Global::RoleSettings::Air::WorkforceReserveMetal;
+        const float bankE = TeamEconomy::OwnEnergy(TeamEconomy::CURRENT) - Global::RoleSettings::Air::WorkforceReserveEnergy;
+        const bool energyOk = bankE >= left * lab.buildDef.costE
+            || (aiEconomyMgr.energy.storage > 0.0f && AirEconomy::bankE >= aiEconomyMgr.energy.storage * FloatingEnergyStorageFraction); // floating energy
+        return bankM >= left * lab.buildDef.costM && energyOk;
+    }
+    void LabAssistLog(CCircuitUnit@ u, IBuilderTask@ lab, const string &in reason)
+    {
+        const string key = "" + u.id;
+        if (labAssistTrace.exists(key) || lab is null || lab.buildDef is null) return;
+        labAssistTrace.set(key, int64(ai.frame));
+        const float left = lab.target is null ? 1.0f : AiMax(0.0f, 1.0f - lab.target.GetBuildProgress());
+        GenericHelpers::LogUtil("[AIR][LabAssist] builder=" + u.id
+            + " bankM=" + int(TeamEconomy::OwnMetal(TeamEconomy::CURRENT)) + " leftM=" + int(left * lab.buildDef.costM)
+            + " bankE=" + int(TeamEconomy::OwnEnergy(TeamEconomy::CURRENT)) + " leftE=" + int(left * lab.buildDef.costE)
+            + " reason=" + reason, 1);
     }
     bool FirstLabFunded(CCircuitUnit@ worker, CCircuitDef@ def)
     {
@@ -321,6 +352,11 @@ namespace AirBuild {
         // native reachability/ownership checks reject unavailable allied spots.
         IUnitTask@ task = aiEconomyMgr.EnqueueMexWithin(worker, Global::Map::StartPos,
             Global::RoleSettings::Air::HomeMexRadius, 0, true);
+        // BankFunding: past an exhausted small home, take the nearest spot within FarMexRadius.
+        if (task is null && Global::RoleSettings::Air::BankFunding
+            && AirEconomy::MexCount() < Global::RoleSettings::Air::HomeMexMinimum
+            && aiEconomyMgr.GetMexTaskCountWithin(Global::Map::StartPos, Global::RoleSettings::Air::FarMexRadius) < 1)
+            @task = aiEconomyMgr.EnqueueMexWithin(worker, Global::Map::StartPos, Global::RoleSettings::Air::FarMexRadius, 0, true);
         IBuilderTask@ build = cast<IBuilderTask>(task);
         if (build is null || build.buildDef is null) return task;
         // Inspect the actual native-selected extractor, including content/mod
@@ -339,9 +375,16 @@ namespace AirBuild {
     {
         return d !is null && (aiBuilderMgr.GetUnfinishedCount(d) > 0 || aiBuilderMgr.GetQueuedBuildCount(int(type), d) > 0);
     }
+    int padWaitLog = -100000;
     IUnitTask@ Record(IUnitTask@ t, const string &in rule, CCircuitUnit@ u)
     {
         if (t is null) return null;
+        // Diagnostic (owner 2026-12-02): what a T2 constructor does while the pad waits for its first fusion.
+        if (AirEconomy::SavingForFirstFusion() && UnitHelpers::GetConstructorTier(u.circuitDef) >= 2
+            && rule.findFirst("pad.") != 0 && ai.frame - padWaitLog >= 20 * SECOND) {
+            padWaitLog = ai.frame;
+            GenericHelpers::LogUtil("[AIR][PadWait] T2 " + u.circuitDef.GetName() + " " + u.id + " took " + rule, 1);
+        }
         AirWorkforce::Assign(u, t);
         IBuilderTask@ previous = cast<IBuilderTask>(u.task);
         if (EconomyAircraft(u) && previous !is null && previous.GetBuildType() == int(Task::BuildType::GUARD))
@@ -380,7 +423,8 @@ namespace AirBuild {
                 AirEconomy::bankM,aiEconomyMgr.metal.storage,lab.costM))
                 Invariants::Violation("INV-118","AIR","transition storage admitted without a full undersized pre-T2 bank");
         }
-        if (rule == "mex.expand" && build !is null && !AirHome::Within(build.GetBuildPos(), Global::RoleSettings::Air::HomeMexRadius))
+        if (rule == "mex.expand" && build !is null && !AirHome::Within(build.GetBuildPos(), Global::RoleSettings::Air::HomeMexRadius)
+            && !(Global::RoleSettings::Air::BankFunding && AirHome::Within(build.GetBuildPos(), Global::RoleSettings::Air::FarMexRadius)))
             Invariants::Violation("INV-092", "AIR", "new mex expansion ordered outside home area");
         if (build !is null && build.buildDef !is null && build.target is null
             && build.GetBuildType() == int(Task::BuildType::DEFENCE)
@@ -470,9 +514,10 @@ namespace AirBuild {
                 // this search, keeping it O(P), not O(P^2), with no stale cache.
                 if (!labChecked) {
                     const float already = AirWorkforce::Assigned(t.target, u);
-                    labAffordable = already <= 0 || LabBudget(t.buildDef,
-                        already + u.circuitDef.GetBuildSpeed(),
-                        AiMax(0.0f, 1.0f - t.target.GetBuildProgress()), t.target);
+                    if (already <= 0) labAffordable = true;
+                    else if (LabBankCovered(lab)) { labAffordable = true; LabAssistLog(u, lab, "bank"); }
+                    else if (LabBudget(t.buildDef, already + u.circuitDef.GetBuildSpeed(),
+                        AiMax(0.0f, 1.0f - t.target.GetBuildProgress()), t.target)) { labAffordable = true; LabAssistLog(u, lab, "forecast"); }
                     labChecked = true;
                 }
                 if (!labAffordable) continue;
@@ -640,6 +685,47 @@ namespace AirBuild {
         }
         return null;
     }
+    int firstLabTraceFrame = -100000;
+    void FirstLabTrace(const string &in why)
+    {
+        if (ai.frame - firstLabTraceFrame < 30 * SECOND) return;
+        firstLabTraceFrame = ai.frame;
+        GenericHelpers::LogUtil("[AIR][FirstLab] waiting: " + why, 1);
+    }
+    // Owner 2026-10-27: FirstLabPreNanos complete turrets on the first T2 plant's own
+    // support pins before the plant is ordered, so they help finish it. While short,
+    // out pre orders the next turret or helps a turret frame; the plant waits.
+    bool FirstLabTurretsReady(CCircuitUnit@ u, AirLayout::Bay@ bay, IUnitTask@ &out pre)
+    {
+        @pre = null;
+        const int wanted = Global::RoleSettings::Air::FirstLabPreNanos;
+        if (wanted <= 0) return true;
+        int ordered = 0, complete = 0;
+        for (uint s = 0; s < bay.nanos.length(); ++s) {
+            const int state = aiTerrainMgr.GetReservationState(bay.nanos[s]);
+            if (state == 3) ++complete;
+            if (state >= 1 && state <= 3) ++ordered;
+        }
+        if (complete >= wanted) return true;
+        CCircuitDef@ nano = ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(Global::AISettings::Side));
+        if (ordered < wanted && Can(u, nano)) {
+            for (uint s = 0; s < bay.nanos.length() && pre is null; ++s) {
+                const int slot = bay.nanos[s];
+                if (aiTerrainMgr.GetReservationState(slot) != 0
+                    || !aiTerrainMgr.CanReachAt(u, aiTerrainMgr.GetReservationPos(slot), u.circuitDef.GetBuildDistance())) continue;
+                @pre = AirLayout::Pinned(Task::BuildType::NANO, Task::Priority::HIGH, nano, slot);
+            }
+            if (pre !is null) {
+                AirWorkforce::Admit(nano);
+                GenericHelpers::LogUtil("[AIR][FirstLab] turret " + (ordered + 1) + "/" + wanted + " ordered on "
+                    + bay.key + " by " + u.id + " (" + complete + " complete)", 1);
+                return false;
+            }
+        }
+        @pre = Assist(u, false, nano);
+        FirstLabTrace("turrets " + complete + "/" + wanted + " complete, " + ordered + " ordered");
+        return false;
+    }
     IUnitTask@ Factory(CCircuitUnit@ u, bool advanced)
     {
         const string name = advanced ? UnitHelpers::GetT2AirPlantForSide(Global::AISettings::Side) : UnitHelpers::GetT1AirPlantForSide(Global::AISettings::Side);
@@ -682,6 +768,12 @@ namespace AirBuild {
                 if (count >= wanted || !AirMath::PlantBanked(AirEconomy::bankM, d.costM, Global::RoleSettings::Air::PlantBankFraction)) return null;
             }
             if (count == 0) { firstLabAttemptFrame = ai.frame; firstLabAttemptBuilder = u.id; }
+            // Owner 2026-10-27: no first T2 air plant before the T1 crew (AirProduction recruits it).
+            if (count == 0 && AirEconomy::t2 == 0
+                && AirEconomy::CompletedConstructors() < Global::RoleSettings::Air::FirstLabMinT1Constructors) {
+                FirstLabTrace("crew " + AirEconomy::CompletedConstructors() + "/" + Global::RoleSettings::Air::FirstLabMinT1Constructors);
+                return null;
+            }
             // D-368: the last order is in flight, or died without a frame (played: the engine
             // refused one pinned site and the rule re-ordered it every eight frames)
             if (count <= plantOrderCount) {
@@ -704,6 +796,7 @@ namespace AirBuild {
             ++candidates;
             if (advanced && BayBlocked(candidate)) { ++skippedBlocked; continue; }   // D-368
             @candidate = AirLayout::Activate(candidate);
+            if (candidate is null && AirLayout::held) return null;   // waiting for an ally to clear it (owner, 2026-10-17)
             if (candidate is null || aiTerrainMgr.GetReservationState(candidate.slot) != 0) { ++skippedTaken; continue; }
             if (advanced && !BaySiteOpen(candidate, d)) { ++skippedSite; continue; }   // D-368
             // Match native factory access admission before allocating work.
@@ -734,6 +827,12 @@ namespace AirBuild {
             if (AirMath::BayTurretsOwed(BayTurrets(bay, false), 0, Global::RoleSettings::Air::FirstPlantBayTurrets) > 0)
                 return DeclinePlant(count, "its bay's turrets: " + BayTurrets(bay, false) + " standing, " + BayTurrets(bay, true) + " framed or standing, none placeable by this builder");
         }
+        // Ours (owner 2026-10-27, e5dd1f24): off since the 2026-11-01 merge, Cent's bay turrets
+        // first (D-365/D-368) above do this; FirstLabPreNanos > 0 turns it back on
+        if (advanced && count == 0 && AirEconomy::t2 == 0 && Global::RoleSettings::Air::FirstLabPreNanos > 0) {
+            IUnitTask@ pre = null;
+            if (!FirstLabTurretsReady(u, bay, pre)) return pre;
+        }
         if (advanced) GenericHelpers::LogUtil("[AIR][LabGate] M10=" + int(Economy::GetMinMetalIncomeLast10s())
             + " window=" + Economy::IncomeWindowReady() + " bank=" + int(aiEconomyMgr.metal.current)
             + " cost=" + int(d.costM) + " plant=" + (count + 1) + " reason=" + (AirEconomy::BankedLab(d) ? "bank" : AirEconomy::Transition(d) ? "income" : "funded-first"), 1);
@@ -751,7 +850,10 @@ namespace AirBuild {
     }
     bool RequiresMexes(CCircuitDef@ d)
     {
-        return !MetalEconomy::Active() && IsReactor(d);
+        // Owner 2026-12-02 (Glitters v4): the pad's reactors do not wait for every mex to be
+        // upgraded; this cancel rule killed the early first fusion 34 times in 3 minutes.
+        if (Global::RoleSettings::Air::EcoPadFirstFusionEarly && AirEcoLayout::PadActive()) return false;
+        return !MetalEconomy::Active() && IsReactor(d) && !AirEconomy::BankRich();
     }
     // D-365: the first plant's own bay turrets. `framed` counts frames as well as
     // finished turrets. O(bay slots), twenty at most, only on a first-plant ask.
@@ -877,7 +979,7 @@ namespace AirBuild {
         // converter is the only sink, and the owner's 8v8 had 8,455 of 8,459 energy at
         // +1,954 over a pull of 1,033 with every mex upgraded and twelve converters.
         if (AirEconomy::recovery || (AirEconomy::MexesReady() && !AirEconomy::EnergyFloating())
-            || AirEconomy::bankE < aiEconomyMgr.energy.storage * 0.75f) return null;
+            || AirEconomy::bankE < aiEconomyMgr.energy.storage * 0.75f || AirThinHome::T1ConvertersRetired()) return null;
         CCircuitDef@ d = ai.GetCircuitDef(UnitHelpers::GetEnergyConverterNameForSide(UnitHelpers::GetSideForUnitName(u.circuitDef.GetName())));
         if (!Can(u, d)) return null;
         const int queued = aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::CONVERT), d);
@@ -889,7 +991,7 @@ namespace AirBuild {
                 Global::RoleSettings::Air::ConverterEnergyReserve, Global::RoleSettings::Air::ConverterDraw),
             d.count + queued, AirEconomy::energy, Global::RoleSettings::Air::ConverterDraw);
         if (!ProductionMath::ConverterMayQueue(target, d.count + queued, queued,
-                Global::RoleSettings::Air::ConverterParallel)) return null;
+                AirThinHome::ConverterParallel())) return null;
         return AirLayout::Place(u, d, Task::BuildType::CONVERT, Task::Priority::NORMAL);
     }
     bool IsReactor(const CCircuitDef@ d)
@@ -951,6 +1053,29 @@ namespace AirBuild {
             + Global::RoleSettings::Air::FirstFusionTargetSeconds + "s", 1);
         return t;
     }
+    // Owner 2026-12-02: while the first fusion rises (no completed reactor yet), no more
+    // advanced solars; the builders that would have built them help the fusion instead.
+    // Null-safe: the frame is re-read by id each ask (it can finish, die or be reclaimed
+    // between asks), and a dead or non-building worker gets no order.
+    CCircuitUnit@ FirstFusionFrame()
+    {
+        if (AirEconomy::HasReactor()) return null;
+        CCircuitDef@ fusion = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(Global::AISettings::Side));
+        if (fusion is null) return null;
+        CCircuitUnit@ frame = aiBuilderMgr.FindUnfinishedNear(Global::Map::StartPos, Global::RoleSettings::Air::HomeEconomyRadius, fusion);
+        if (frame is null || ai.GetTeamUnit(frame.id) is null || frame.circuitDef is null
+            || frame.GetBuildProgress() >= 1.0f || Lifecycle::IsRetiring(frame)) return null;
+        return frame;
+    }
+    bool FirstFusionUnderway() { return !AirEconomy::HasReactor() && (ReactorPending() || FirstFusionFrame() !is null); }
+    IUnitTask@ AssistFirstFusion(CCircuitUnit@ u)
+    {
+        if (!Global::RoleSettings::Air::FirstFusionHoldsAdvSolar || u is null || u.circuitDef is null
+            || ai.GetTeamUnit(u.id) is null || !u.circuitDef.IsMobile() || AirEconomy::recovery) return null;
+        CCircuitUnit@ frame = FirstFusionFrame();
+        if (frame is null || !aiTerrainMgr.CanReachAt(u, frame.GetPos(ai.frame), u.circuitDef.GetBuildDistance())) return null;
+        return aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, frame, 20 * SECOND));
+    }
     IUnitTask@ Energy(CCircuitUnit@ u, bool emergency, float walkRadius = 0.0f)
     {
         int pending = aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::ENERGY), null);
@@ -976,14 +1101,19 @@ namespace AirBuild {
             }
         }
         const bool mexesReady = AirEconomy::MexesReady();
+        // Owner 2026-12-02: no advanced solar while the first fusion is under way.
+        const bool holdAdvSolar = Global::RoleSettings::Air::FirstFusionHoldsAdvSolar && FirstFusionUnderway();
+        // BankFunding: a rich bank pays for the first fusion (also during recovery) even
+        // while own mex income is low or the mex upgrades are still pending.
+        const bool bank = AirEconomy::BankRich();
         if (!emergency && t2 && mexesReady && reactorIncome && AirEconomy::metal >= 80.0f && AirEconomy::bankM > 5000.0f) names.insertLast(advancedFusion);
-        if (!emergency && t2 && mexesReady && AirEconomy::metal >= 30.0f && AirEconomy::bankM > 500.0f) names.insertLast(fusion);
+        if ((!emergency || bank) && t2 && (mexesReady || bank) && (AirEconomy::metal >= 30.0f || bank) && AirEconomy::bankM > 500.0f) names.insertLast(fusion);
         const float wind = (ai.GetWindMin() + ai.GetWindMax()) * 0.5f;
         const string advSolar = UnitHelpers::GetAdvSolarNameForSide(side);
-        if (!emergency && AirEconomy::metal >= 15.0f && AirEconomy::bankE >= 1800.0f && AirEconomy::Count(advSolar) < 6)
+        if ((!emergency || bank) && (AirEconomy::metal >= 15.0f || bank) && AirEconomy::bankE >= Global::RoleSettings::Air::AdvancedSolarMinimumBankEnergy && AirEconomy::Count(advSolar) < 6 && !holdAdvSolar)
             names.insertLast(advSolar);
         if (wind > Global::RoleSettings::Air::GoodWindMinimumEnergy && (!emergency || ai.GetWindMin() > 4.0f)) names.insertLast(UnitHelpers::GetWindNameForSide(side));
-        if (!emergency && AirEconomy::metal > 15.0f && AirEconomy::bankE > 1500.0f) names.insertLast(UnitHelpers::GetAdvSolarNameForSide(side));
+        if (!emergency && !holdAdvSolar && AirEconomy::metal > 15.0f && AirEconomy::bankE >= Global::RoleSettings::Air::AdvancedSolarMinimumBankEnergy) names.insertLast(advSolar);
         names.insertLast(UnitHelpers::GetSolarNameForSide(side));
         names.insertLast(UnitHelpers::GetTidalNameForSide(side));
         for (uint i = 0; i < names.length(); ++i) {
@@ -1022,6 +1152,57 @@ namespace AirBuild {
         if (task !is null) return task;
         return Assist(u, false, ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(Global::AISettings::Side)));
     }
+    // AirThinHome: one support turret at a time for a reactor under construction.
+    IUnitTask@ ThinHomeReactorSupport(CCircuitUnit@ u)
+    {
+        CCircuitDef@ d = ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(Global::AISettings::Side));
+        if (d is null || !Can(u, d) || AirEconomy::recovery) return null;
+        for (uint i = 0; i < projects.length(); ++i) {
+            IBuilderTask@ task = cast<IBuilderTask>(projects[i]);
+            if (task is null || task.IsDead() || task.target !is null || task.GetBuildType() != int(Task::BuildType::NANO)) continue;
+            if (AirEcoLayout::Owns(task.GetBuildPos())) return null;
+        }
+        return AirEcoLayout::Nano(u, d, true);
+    }
+    // AirThinHome (owner 2026-11-13): an advanced converter is ordered BEFORE the T1
+    // converters it replaces are reclaimed. Each order credits its draw; each T1
+    // reclaim spends the T1 draw, so metal income never drops in between.
+    IUnitTask@ ThinHomeConverterReplace(CCircuitUnit@ u)
+    {
+        if (!AirThinHome::T1ConvertersRetired() || AirEconomy::recovery) return null;
+        const string side = Global::AISettings::Side;
+        CCircuitDef@ t1 = ai.GetCircuitDef(UnitHelpers::GetEnergyConverterNameForSide(side));
+        CCircuitDef@ adv = ai.GetCircuitDef(UnitHelpers::GetAdvEnergyConverterNameForSide(side));
+        if (t1 is null || adv is null || t1.count == 0 || !Can(u, adv)) return null;
+        if (AirThinHome::replaceCredit >= Global::RoleSettings::Air::ConverterDraw) return null;
+        if (aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::CONVERT), adv) + aiBuilderMgr.GetUnfinishedCount(adv) >= 2) return null;
+        if (aiEconomyMgr.metal.current < adv.costM * 0.5f) return null;
+        IUnitTask@ t = AirLayout::Place(u, adv, Task::BuildType::CONVERT, Task::Priority::HIGH);
+        if (t !is null) {
+            AirThinHome::replaceCredit += AiMax(500.0f, aiEconomyMgr.GetEnergyUse(adv)); // armmmkr draws 600
+            GenericHelpers::LogUtil("[AIR][ThinHome] advanced converter ordered to replace T1 converters (" + t1.count
+                + " left, credit " + int(AirThinHome::replaceCredit) + " E)", 1);
+        }
+        return t;
+    }
+    // Owner 2026-11-13: past the first fusion, overflowing energy becomes advanced
+    // converters. Headless Glitters: the shared growth chooser picked one advanced
+    // converter in ten minutes while the Legion AIR gave 500 E/s (19% of its energy)
+    // to allies at a 97% full bank. Bank at FloatingEnergyFraction with income over pull.
+    IUnitTask@ OverflowAdvConverter(CCircuitUnit@ u)
+    {
+        if (!AirThinHome::T1ConvertersRetired() || AirEconomy::recovery || !AirEconomy::EnergyFloating()
+            || AirEconomy::MetalFloating()) return null;
+        CCircuitDef@ adv = ai.GetCircuitDef(UnitHelpers::GetAdvEnergyConverterNameForSide(Global::AISettings::Side));
+        if (adv is null || !Can(u, adv)) return null;
+        if (aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::CONVERT), adv) + aiBuilderMgr.GetUnfinishedCount(adv)
+            >= Global::RoleSettings::Air::OverflowConverterParallel) return null;
+        IUnitTask@ t = AirLayout::Place(u, adv, Task::BuildType::CONVERT, Task::Priority::HIGH);
+        if (t !is null)
+            GenericHelpers::LogUtil("[AIR][Overflow] advanced converter: energy bank " + int(AirEconomy::bankE) + "/"
+                + int(aiEconomyMgr.energy.storage) + " income " + int(AirEconomy::energy) + " pull " + int(aiEconomyMgr.energy.pull), 1);
+        return t;
+    }
     IUnitTask@ Nano(CCircuitUnit@ u, bool openingOnly = false, bool productionOnly = false)
     {
         CCircuitDef@ d = ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(Global::AISettings::Side));
@@ -1035,11 +1216,12 @@ namespace AirBuild {
         }
         const bool openingSupport = AirEconomy::OpeningSupportNeeded();
         if (openingOnly && !openingSupport) return null;
-        if (!Can(u, d) || AirEconomy::recovery) return null;
+        // With BankFunding, recovery only stops T1 support; T2 lab bays are checked per bay below.
+        if (!Can(u, d) || (AirEconomy::recovery && !(AirEconomy::KeepT2Support() && AirEconomy::t2 > 0))) return null;
         if (BuildPowerMath::Batch(AirWorkforce::constructionPower, d.GetBuildTime(),
             Global::RoleSettings::Air::WorkforceSupportSeconds, AirWorkforce::pendingSupport,
             Global::RoleSettings::Air::WorkforceSupportBatchMax) <= 0) return null;
-        if (!openingOnly && !productionOnly) {
+        if (!openingOnly && !productionOnly && !AirEconomy::recovery) {
             IUnitTask@ local = AirEcoLayout::Nano(u, d);
             if (local !is null) { AirWorkforce::Admit(d, true, true); return local; }
         }
@@ -1061,7 +1243,9 @@ namespace AirBuild {
             const uint b = (first + offset) % AirLayout::bays.length();
             if (b >= AirEconomy::nanoCount.length()) continue;
             if (productionOnly && !UnitHelpers::IsT2AircraftPlant(AirLayout::bays[b].defName)) continue;
-            if ((openingOnly || AirEconomy::energy < 250.0f) && (!UnitHelpers::IsT1AircraftPlant(AirLayout::bays[b].defName)
+            const bool keepT2 = !openingOnly && AirEconomy::KeepT2Support() && UnitHelpers::IsT2AircraftPlant(AirLayout::bays[b].defName);
+            if (AirEconomy::recovery && !keepT2) continue;
+            if (!keepT2 && (openingOnly || AirEconomy::energy < 250.0f) && (!UnitHelpers::IsT1AircraftPlant(AirLayout::bays[b].defName)
                 || SupportCommitted(b) >= AirEconomy::OpeningNanoTarget())) continue;
             if (AirLayout::bays[b].factoryId < 0 || SupportCommitted(b) >= AirEconomy::NanoTarget(b)) continue;
             float work = 0, cm = 0, ce = 0;

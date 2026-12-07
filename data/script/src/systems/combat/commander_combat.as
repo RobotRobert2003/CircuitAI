@@ -59,6 +59,9 @@ namespace CommanderCombat {
             Option("commander_group_combat_distance",1000.f);
             Option("commander_group_combat_memory",30.f);
             Option("commander_group_radius",600.f);
+            Option("commander_group_rebase_gap",0.f);
+            Option("commander_group_rebase_behind",300.f);
+            Option("commander_group_rebase_seconds",10.f);
             Option("enabled",Global::Commander::Enabled?1.f:0.f);
             Option("advance",front?1.f:0.f);
             aiBuilderMgr.SetCommanderCombatOption("front_duty",(role==int(AiRole::FRONT) && front)?1.f:0.f);
@@ -91,7 +94,8 @@ namespace CommanderCombat {
             Option("cloak_energy_retreat",0.f);
             Option("cloak_retreat_distance",600.f);
             Option("cloak_energy_release",0.f); // D-472: 0 keeps the D-373 latch
-            Option("health_retreat",.4f);
+            Option("health_retreat",.3f);
+            Option("health_recover",.7f); // owner 2026-11-01: retreat under 30% until 70%
             Option("decoys",1.f);
             Option("decoy_bait",1.f);
             Option("decoy_health_retreat",.9f);
@@ -105,6 +109,23 @@ namespace CommanderCombat {
             Option("commander_group_sensor_defense_band",3.f);
             Option("commander_group_jammer_outage",60.f);
             Option("commander_group_jammer_income",25.f);
+            // owner 2026-11-03: the probe Juno (commander.json commander_group_juno_*); native keeps it off until set.
+            Option("commander_group_juno_probe",1.f);
+            Option("commander_group_juno_metal",45.f);
+            Option("commander_group_juno_energy",1200.f);
+            Option("commander_group_juno_seconds",10.f);
+            Option("commander_group_juno_porc_range",1900.f);
+            Option("commander_group_juno_behind",250.f);
+            Option("commander_group_juno_hold_seconds",180.f);
+            Option("commander_group_juno_max",2.f);
+            // owner 2026-12-02: group light AA against several attacking drones (commander.json commander_group_drone_*).
+            Option("commander_group_drone_aa",1.f);
+            Option("commander_group_drone_min",3.f);
+            Option("commander_group_drone_radius",900.f);
+            Option("commander_group_drone_seconds",8.f);
+            Option("commander_group_drone_max",2.f);
+            Option("commander_group_drone_cooldown",20.f);
+            Option("commander_group_drone_reach",1200.f);
             Option("commander_group_defence_metal",50.f);
             Option("commander_group_defence_energy",1000.f);
             Option("commander_group_budget_seconds",30.f);
@@ -210,9 +231,56 @@ namespace CommanderCombat {
                     if(gun !is null) aiBuilderMgr.SetCommanderCombatOption(key,float(gun.id));
                 }
             }
+            // Owner 2026-11-30 (CommanderPad.cpp): pad caps (0: off), the T2 heavy porc ahead of a
+            // standing T2 special launcher, and T2 seats rebuilding the front's T2 jammers.
+            Option("commander_group_pad_radius",500.f);
+            Option("commander_group_pad_artillery_max",0.f);
+            Option("commander_group_pad_hlt_max",0.f);
+            Option("commander_group_pad_nano_max",0.f);
+            // owner 2026-11-30: a finished defence's build chain (build_chain*.json "defence") adds no nano turret
+            // while defence_chain_nano_max of that nano of ours stand within defence_chain_nano_radius (0: off). Every role.
+            aiBuilderMgr.SetDefenceChainNanoCap(int(aiSetupMgr.ConfigFloat("commander/combat/defence_chain_nano_max",0.f)),
+                aiSetupMgr.ConfigFloat("commander/combat/defence_chain_nano_radius",500.f));
+            Option("commander_group_high_ground",0.f);          // owner 2026-11-30: group artillery onto nearby higher ground
+            Option("commander_group_high_ground_radius",300.f);
+            Option("commander_group_high_ground_gain",24.f);
+            Option("commander_group_high_ground_forward",64.f);
+            Option("commander_group_high_ground_air",0.f);      // owner 2026-12-02: unreachable high ground by AIR air constructors
+            Option("commander_group_high_ground_air_pending_seconds",290.f);
+            Option("commander_group_high_ground_air_serve_seconds",1200.f);
+            Option("commander_group_high_ground_air_retry_seconds",600.f);
+            Option("commander_group_high_ground_air_forward",300.f);   // owner 2026-12-04: air-only plateau ahead
+            Option("commander_group_high_ground_air_prefer",64.f);     // ... beats a ground spot this much lower
+            Option("commander_group_high_ground_far_radius",550.f);    // owner 2026-12-04: adjacent plateau past the radius
+            Option("commander_group_high_ground_far_gain",64.f);
+            Option("commander_group_launcher_heavy",0.f);
+            Option("commander_group_launcher_heavy_ahead",260.f);
+            Option("commander_group_launcher_heavy_radius",350.f);
+            Option("commander_group_launcher_heavy_search",1400.f);
+            Option("commander_group_launcher_heavy_bank",.5f);
+            Option("commander_group_jammer_rebuild",0.f);
+            Option("commander_group_jammer_rebuild_target",.6f);
+            Option("commander_group_jammer_rebuild_behind",1000.f);
+            Option("commander_group_jammer_rebuild_ahead",300.f);
+            Option("commander_group_jammer_rebuild_seconds",5.f);
+            Option("commander_group_jammer_rebuild_energy",500.f);
+            {
+                const array<string> keys={"commander_group_pad_hlt_definition","commander_group_pad_nano_definition","commander_group_launcher_definition",
+                    "commander_group_launcher_heavy_definition"};
+                // Overwatch, Warden, Cacophony; T1/T2 construction turrets; Paralyzer, Catalyst, Perdition; Pulsar, Bulwark, Bastion
+                const array<string> defaults={"armhlt,corhlt,legmg","armnanotc,cornanotc,legnanotc,armnanotct2,cornanotct2,legnanotct2","armemp,cortron,legperdition","armanni,cordoom,legbastion"};
+                for(uint k=0;k<keys.length();++k) {
+                    aiBuilderMgr.SetCommanderCombatOption(keys[k],-1.f);
+                    array<string>@ names=aiSetupMgr.ConfigString("commander/combat/"+keys[k]+"s",defaults[k]).split(",");
+                    for(uint i=0;i<names.length();++i) {
+                        CCircuitDef@ def=ai.GetCircuitDef(names[i]);
+                        if(def !is null) aiBuilderMgr.SetCommanderCombatOption(keys[k],float(def.id));
+                    }
+                }
+            }
             aiBuilderMgr.SetCommanderCombatOption("commander_group_tactical_definition",-1.f);
             array<string>@ tacticalNames=aiSetupMgr.ConfigString("commander/combat/commander_group_tactical_definitions",
-                "armemp,cortron,legperdition").split(",");
+                "armemp,cortron").split(",");   // owner 2026-11-13: Perditions only from FRONT tactical
             for(uint i=0;i<tacticalNames.length();++i) {
                 CCircuitDef@ launcher=ai.GetCircuitDef(tacticalNames[i]);
                 if(launcher !is null) aiBuilderMgr.SetCommanderCombatOption("commander_group_tactical_definition",float(launcher.id));
@@ -222,6 +290,13 @@ namespace CommanderCombat {
             Option("front_work_behind",400.f);
             Option("jam_safe",0.f);
             Option("jam_heavy_cost",900.f);
+            // Owner 2026-11-25: FRONT commanders stay inside live friendly jammer cover.
+            Option("jam_leash",0.f);
+            Option("jam_leash_margin",64.f);
+            Option("jam_leash_search",3000.f);
+            Option("jam_leash_mobile_lead",128.f);
+            Option("jam_leash_hold",0.f);          // owner 2026-11-25: jammer died -> hold behind our furthest lane porc
+            Option("jam_leash_hold_behind",300.f);
             Option("front_push_screen",0.f);
             Option("front_push_until_seconds",0.f);
             Option("front_push_home_riot",0.f);
@@ -239,6 +314,7 @@ namespace CommanderCombat {
             Option("front_recovery",Global::Commander::FrontRecovery?1.f:0.f);
             Option("front_repair_combat",0.f);
             Option("front_solar_income",0.f);
+            Option("front_solar_max_income",0.f);
             Option("front_solar_storage",.2f);
             Option("front_solar_radius",300.f);
             Option("artillery_local_max",0.f);        // D-492: the group holds artillery back past this many near its commander (0: off)
@@ -249,9 +325,10 @@ namespace CommanderCombat {
             Option("front_assist_close_seconds",0.f); // D-493: assist offers stay closed this long after a break
             Option("front_mex_seconds",Global::Commander::FrontMexSeconds);
             Option("front_stall_seconds",Global::Commander::FrontStallSeconds);
-            Option("front_detour_seconds",0.f);
-            Option("move_resend_seconds",0.f);
-            Option("t3_decline_gate",0.f);
+            Option("front_detour_seconds",Global::Commander::FrontDetourSeconds);
+            Option("t3_decline_gate",Global::Commander::T3DeclineGate);
+            Option("move_resend_seconds",Global::Commander::MoveResendSeconds);
+            Option("fallback_goal_hold_seconds",Global::Commander::FallbackGoalHoldSeconds);
             Option("t3_immediate_shot",0.f);
             Option("t3_position_seconds",0.f);
             Option("t3_intercept",Global::Commander::T3Intercept);

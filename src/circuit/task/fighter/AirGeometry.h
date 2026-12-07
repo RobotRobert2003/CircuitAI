@@ -2,17 +2,18 @@
 #define CIRCUIT_AIR_GEOMETRY_H
 #include <algorithm>
 #include <cmath>
+#include <vector>
 namespace circuit::air_geometry {
 struct Slot { float lateral; float behind; };
 // Target classes are mechanism; script supplies their order. Unidentified,
 // hidden and submerged contacts are rejected by the caller before this filter.
 inline bool OperationTargetClass(int preference, bool mobile, bool flying,
-        bool attacker, bool earlyEconomy, bool allowed, int primaryPreference = -1)
+        bool attacker, bool earlyEconomy, bool allowed, int primaryPreference = -1, bool commander = false)
 {
     if (flying) return false;
     // Falling back must not retry a primary target with weaker admission gates.
     if (primaryPreference >= 0 && preference != primaryPreference
-        && OperationTargetClass(primaryPreference, mobile, flying, attacker, earlyEconomy, allowed)) return false;
+        && OperationTargetClass(primaryPreference, mobile, flying, attacker, earlyEconomy, allowed, -1, commander)) return false;
     switch (preference) {
         case 0: return !mobile;
         case 2: return !mobile && earlyEconomy;
@@ -21,8 +22,28 @@ inline bool OperationTargetClass(int preference, bool mobile, bool flying,
         case 5: return !mobile && allowed;
         case 6: case 7: return mobile && allowed;
         case 8: return mobile;
+        case 9: return mobile && commander;  // owner 2026-12-04: enemy commanders (T2 waves)
         default: return false;
     }
+}
+// Owner 2026-11-23: a finished enemy structure outranks one still under
+// construction (a fusion/AFUS frame is cheap to lose and quickly restarted).
+// Strike tiers are 20x apart, so 1/30 drops an unfinished structure just below
+// the finished defs of the next tier down: a finished fusion leads an
+// unfinished AFUS, which still leads every converter. Build state is the last
+// one seen in LOS. Mobiles are never scaled.
+constexpr float UNFINISHED_STRIKE_SCALE = 1.f / 30.f;
+inline float UnfinishedStrikeScale(bool beingBuilt, bool stationary)
+{
+    return beingBuilt && stationary ? UNFINISHED_STRIKE_SCALE : 1.f;
+}
+// Owner 2026-11-25 (fix D): passes = health * margin / pack pass damage. Up to maxPasses the score is
+// divided by 1 + penalty * (ceil(passes) - 1); past it, multiplied by overScale. Never zero: a preference.
+inline float RepickPassScale(float passes, float maxPasses, float penalty, float overScale)
+{
+    if (!std::isfinite(passes) || passes <= 0.f || maxPasses <= 0.f) return 1.f;
+    if (passes > maxPasses) return std::max(overScale, 1e-4f);
+    return 1.f / (1.f + std::max(0.f, penalty) * std::max(0.f, std::ceil(passes) - 1.f));
 }
 inline bool PreferDistrictTarget(bool committed, bool local, bool bestLocal, float score, float bestScore)
 {
@@ -40,6 +61,37 @@ inline bool ImmediateStrikeCandidate(float priority, float minimum, bool visible
 {
     return minimum > 0.f && priority >= minimum && visible && stationary
         && radius > 0.f && distanceSq >= 0.f && distanceSq <= radius * radius;
+}
+// A wind grid is a priority chain-reaction target: enough touching winds and
+// at least `depth` winds deep both ways (owner 2026-11-01: 3+ rows; a double
+// row is an ordinary target, level with mexes). Winds touch at 48 elmos; the
+// 10% slack absorbs rounding of build positions.
+// Owner 2026-12-02: `length` (0 = depth) is the winds needed the long way, so
+// a 3-long by 2-deep block (length 3, depth 2) qualifies.
+inline bool WindGridQualifies(int count, float spanX, float spanZ, int minimum, int depth, int length = 0)
+{
+    if (minimum <= 0 || depth <= 0 || count < minimum || !std::isfinite(spanX) || !std::isfinite(spanZ)) return false;
+    const int along = std::max(depth, length);
+    return std::min(spanX, spanZ) >= float(depth - 1) * 48.f * .9f
+        && std::max(spanX, spanZ) >= float(along - 1) * 48.f * .9f;
+}
+// Owner 2026-12-02 (chained bomber attacks): a cluster qualifies with enough
+// members spanning at least minLong x minShort footprints either way round.
+inline bool ChainClusterQualifies(int count, int columns, int rows, int minCount, int minLong, int minShort)
+{
+    if (count < std::max(1, minCount) || columns <= 0 || rows <= 0) return false;
+    return std::max(columns, rows) >= minLong && std::min(columns, rows) >= minShort;
+}
+// Distinct footprint lines along one axis: sorted coordinates split where the
+// gap exceeds half a footprint. Sorts `values` in place.
+inline int DistinctLines(std::vector<float>& values, float pitch)
+{
+    if (values.empty()) return 0;
+    std::sort(values.begin(), values.end());
+    int lines = 1;
+    const float gap = std::max(1.f, pitch * .5f);
+    for (size_t i = 1; i < values.size(); ++i) if (values[i] - values[i - 1] > gap) ++lines;
+    return lines;
 }
 // Short cohort legs bound how far faster escorts can run ahead. A leg is
 // longer than the arrival disc, so successive arrivals require real progress.

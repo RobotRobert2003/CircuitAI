@@ -284,11 +284,18 @@ namespace Donation {
         if (UnitHelpers::GetAllT2BotConstructors().find(unit.circuitDef.GetName())<0) return;
         if (ordered > 0) --ordered;
         if(EngineeringReplacements::Claim(unit)) return;
+        if (TechGantryCrew::ClaimOnBuilt(unit)) return;   // owner, 2026-11-17: built for the due gantry, never donated
         if (_OwnT2Constructors() <= Global::RoleSettings::Tech::DonationKeepT2Constructors) {
+            // owner, 2026-11-23: the kept T2 constructor after the mex upgraders is the antinuke/Pinpointer crew
+            if (TechDefenceCrew::ClaimOnBuilt(unit)) return;
+            // owner 2026-11-30: then a vacant eco seat. After the antinuke crew: headless 11-30 Carrot
+            // (nuke batch) the seats took the crew's constructor, no antinuke was ordered, the base fell.
+            if (TechGrowth::ClaimOnBuilt(unit)) return;
             GenericHelpers::LogUtil("[Team][Donation] T2 constructor " + unit.circuitDef.GetName() + "("
                 + unit.id + ") is ours: TECH keeps its first " + Global::RoleSettings::Tech::DonationKeepT2Constructors, 1);
             return;
         }
+        if (TechGrowth::ClaimOnBuilt(unit)) return;   // owner 2026-11-30: a vacant eco seat before any donation
         if (pendingRequests.length() == 0) {
             GenericHelpers::LogUtil("[Team][Donation] T2 constructor " + unit.circuitDef.GetName() + "("
                 + unit.id + ") is ours: no request pending", 1);

@@ -25,11 +25,14 @@
 #include "../../systems/diagnostics/invariants.as"
 #include "tech_build.as"
 #include "tech_rules.as"
+#include "tech_gantry_front.as"
 #include "tech_chain.as"
 #include "tech_plan.as"
 #include "tech_heavy_rush.as"
+#include "tech_capital_rush.as"
 #include "../../systems/production/tech_air_foundry.as"
 #include "tech_transport.as"
+#include "../../systems/combat/tech_base_response.as"
 
 namespace RoleTech
 {
@@ -227,6 +230,7 @@ namespace RoleTech
 			GenericHelpers::LogUtil("[TECH][Build] experimental build system on: direct range "
 				+ int(aiBuilderMgr.experimentalDirectRange) + ", search radius " + int(aiBuilderMgr.experimentalSearchRadius), 1);
             TechHeavyRush::Init();
+            TechCapitalRush::Init();
 			TechChain::Init();   // D-070: the rush chain, after the opening so it can take the opening over
 			TechPlan::Init();    // D-080: what follows the objective
 			@Global::energyAllowed = @TechBuild::EnergyAllowed;   // D-077: no T1 energy in the fusion era, whoever orders it
@@ -343,6 +347,7 @@ namespace RoleTech
 			if (!d.IsAvailable(ai.frame)) continue;
 			IUnitTask@ t = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, d, gantry.GetPos(ai.frame), 64.f));
 			if (t is null) continue;
+			if (g_t3RushOrdered == 0) TechRushSquad::Begin(gantry, pair, total);   // owner 2026-11-24: the opening is one battle squad
 			g_t3RushNext = int((i + 1) % pair.length());
 			++g_t3RushEach[i];
 			if (TechHeavyChoice::IsMarauderClass(pair[i])) TechHeavyChoice::rushAdmitUntil = ai.frame + 180 * SECOND;   // INV-198: the opening's own
@@ -591,6 +596,11 @@ namespace RoleTech
 	{
 		GenericHelpers::LogUtil("[TECH] Enter Tech_MainUpdate", 4);
 		Tech_UpdateNukeFirstStrike();
+        TechBaseResponse::Tick();
+        NukeRecon::Tick();   // TECH's first silo calls the allied AIR nuke scout wave
+        TechGantryFill::Tick();   // owner 2026-11-19: every finished gantry fills to 40 turrets
+        TechGantryFront::Tick();  // owner 2026-11-27: the reserved ground in front of an activated gantry is cleared early
+        FrontGantryClear::Tick(); // owner 2026-11-29: a due gantry with no cluster site clears one (front_gantry_clear.as)
 	}
 
 	// Release the first-strike override once the silo has had time to fire, so its
@@ -610,9 +620,13 @@ namespace RoleTech
 	// to the closest allies (Team::Donation::OnCombatBotBuilt, D-041).
 	void Tech_MilitaryAiUnitAdded(CCircuitUnit @unit, Unit::UseAs usage)
 	{
-		Invariants::OnUnitAdded(unit);   // D-076: INV-001
+        const bool defender = TechBaseResponse::OnFinished(unit);
+        NukeRecon::Finished(unit);
+		Invariants::OnUnitAdded(unit);   // includes retirement audit for emergency products
+        if (defender) return;
         if (FrontlineEngineering::IsFiendProduct(unit)) return; // local combat support, not factory donation quota
         if (TechHeavyRush::OnFinished(unit)) return;
+        if (TechCapitalRush::OnFinished(unit)) return;   // held for its wave, never donated
         // D-158: keep the amphibious wave together; constructor donations are separate.
         if (!AmphibiousOps::Active() || unit is null || AmphibiousOps::Kind(unit.circuitDef)<0)
             Team::Donation::OnCombatBotBuilt(unit);
@@ -667,7 +681,9 @@ namespace RoleTech
 		TechBuild::Tick();
 		TechPinpointers::Tick();   // D-492: Pinpointers while the team has artillery and none
 		TechChain::Tick();
+        TechChain::AntiNukeBudget();
         TechHeavyRush::Tick();
+        TechCapitalRush::Tick();
         TechGantry::SampleIncome();
         TechHeavyChoice::Tick();   // D-287: the late latch, O(1), stops once latched
         TechGantryScale::Tick();   // D-288: gantry target/cap/due, O(tier-3 clusters)
@@ -835,6 +851,12 @@ namespace RoleTech
 				/*ei*/ energyIncome,
 				/*metalIncomePerPlant*/ Global::RoleSettings::Tech::RequiredMetalIncomeForT2AircraftPlant,
 				/*energyIncomePerPlant*/ Global::RoleSettings::Tech::RequiredEnergyIncomeForT2AircraftPlant);
+
+            // The first Economy/Nuke T2 air lab uses its own OR gate; the normal
+            // income/energy cap still controls other plans and additional labs.
+            if ((TechPlan::plan == "eco" || TechPlan::plan == "nuke")
+                && TechChain::AirLabFunded(Global::RoleSettings::Tech::EconomyNukeAirLabMetalIncome))
+                allowedT2Air = AiMax(allowedT2Air, 1);
 
 			// D-489 (owner, 2026-11-07): the T1 aircraft lab follows the first
 			// advanced fusion, or an aircraft-lab step the chain has reached
@@ -1119,6 +1141,9 @@ namespace RoleTech
 			if (t3rush !is null) return t3rush;
             IUnitTask@ amphib = AmphibiousOps::Produce(u, botLabGate);
             if (amphib !is null) return amphib;
+            // owner 2026-11-16: a heavy wave roll's units back to back, outside the rotation
+            IUnitTask@ wave = HeavyWave::Produce(u, side);
+            if (wave !is null) return wave;
 			// owner, 2026-10-26: with a HeavyPair<Side> set the pair alternates from the
 			// gantry's first unit (after the t3rush units on that plan), whatever the income;
 			// one unit per ask (owner, 2026-10-27), so it goes Sol, Astraeus, Sol ... not five of each
@@ -1179,6 +1204,21 @@ namespace RoleTech
 			}
 		}
 
+		// Owner 2026-11-30: an AFUS/converter seat open for EcoSeatVacantSeconds with no free T2
+		// constructor: the T2 bot lab makes one for it, whatever the bank and the cap
+		if (UnitHelpers::IsT2BotLab(facDef.GetName()) && TechGrowth::SeatVacantLong())
+		{
+			array<string> t2Bots = UnitHelpers::GetT2BotConstructors(side);
+			CCircuitDef @ack = t2Bots.length() > 0 ? ai.GetCircuitDef(t2Bots[0]) : null;
+			if (ack !is null)
+			{
+				if (ack.maxThisUnit <= ack.count) ack.maxThisUnit = ack.count + 1;
+				TechGrowth::vacantSince = ai.frame;   // one order per wait period
+				GenericHelpers::LogUtil("[TECH][Factory] " + facDef.GetName() + ": a T2 constructor for a vacant eco seat", 1);
+				return aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::BUILDPOWER, Task::Priority::HIGH, ack, pos, 64.f));
+			}
+		}
+
 		// D-108 (owner's rule): a dedicated air role with no builder to take it is
 		// filled first, whatever the bank and the cap
 		if (facDef.GetName() == UnitHelpers::GetT2AirPlantForSide(side) && TechBuild::AirRoleVacant())
@@ -1192,6 +1232,9 @@ namespace RoleTech
 			}
 		}
 
+        // owner, 2026-10-26: the capital rush's batch is all the T2 aircraft plant builds while it is owed
+        IUnitTask@ capital = TechCapitalRush::Produce(u, side);
+        if (capital !is null) return capital;
         IUnitTask@ heavyRush = TechHeavyRush::Produce(u);
         if (heavyRush !is null) return heavyRush;
 
@@ -1414,7 +1457,8 @@ namespace RoleTech
 			{
 				const bool landLocked = Global::Map::LandLocked;
 				string unitName;
-				if (landLocked)
+				// Owner (2026-10-16): with NoTelchines a Legion land-locked start takes the ground bot instead
+				if (landLocked && !(Global::Military::NoTelchines && UnitHelpers::GetAmphibiousT2BotForSide(side) == "legamph"))
 				{
 					// Amphibious choices per side
 					unitName = UnitHelpers::GetAmphibiousT2BotForSide(side);
@@ -1603,6 +1647,7 @@ namespace RoleTech
 	void Tech_FactoryAiUnitRemoved(CCircuitUnit @unit, Unit::UseAs usage)
 	{
 		GenericHelpers::LogUtil("[TECH] Enter Tech_FactoryAiUnitRemoved", 4);
+        TechBaseResponse::Removed(unit);
 		Lifecycle::Forget(unit);   // D-076
 		// Lab tracking is now centralized in Factory::AiUnitRemoved
 	}
@@ -1993,6 +2038,7 @@ namespace RoleTech
 		GenericHelpers::LogUtil("[TECH] Enter Tech_BuilderAiTaskRemoved", 4);
 		if (task is null)
 			return;
+		TechGantryFill::TaskRemoved(task, done);
 
 		IBuilderTask @builderTask = cast<IBuilderTask>(task);
 		if (builderTask !is null)
@@ -2159,6 +2205,10 @@ namespace RoleTech
 	// Steps 1-2. Also SUPPORT's turret assist (support_build.as) and rule turret.assist.
 	IUnitTask @Tech_TurretAssist(CCircuitUnit @u, bool factorySide = false)
 	{
+        if (Global::AISettings::Role == AiRole::TECH) {
+            CCircuitUnit@ anti = Layout::AntiNukeFrameInReach(u);
+            if (anti !is null) return Tech_TurretRepair(anti, factorySide, Task::Priority::HIGH);
+        }
 		if (u is null || u.circuitDef is null) return null;
 		IUnitTask@ economy=EconomyCluster::Assist(u,factorySide);
 		if(economy !is null) return economy;
@@ -2863,6 +2913,73 @@ namespace RoleTech
 		return Tech_T1BotConstructor_AiMakeTask(u, metalIncome, energyIncome, defaultTask);
 	}
 
+	int afusSiloLockFrame = 0;      // one AFUS silo order per 10 s
+	int afusSiloGateLogFrame = 0;   // throttles the AFUS silo gate log (30 s)
+	// Silo per advanced fusion (owner, 2026-10-17): a nuke rush wants 1 + completed AFUS silos, up to
+	// NukeLimit, one at a time, on the regular silo gates, packed on the base layout. Asked by the
+	// nuke.afus rule row (tech_rules.as) before the economy rows, and by the legacy T2 rung.
+	IUnitTask @Tech_AfusSilo(CCircuitUnit @u, float metalIncome, float energyIncome)
+	{
+		if (!Global::RoleSettings::Tech::NukeRushSiloPerAfus
+			|| !Global::RoleSettings::Tech::HasStrategy(Strategy::NUKE_RUSH))
+			return null;
+		// One at a time: the task-added counter lags a fresh enqueue, so the builder
+		// manager's own queue and a short lock also count (two T2 workers asked within
+		// 8 frames and both queued silo 2 in the All That Glitters test)
+		if (ai.frame < afusSiloLockFrame)
+			return null;
+		const int nukeTotal = EconomyHelpers::GetNukeSiloCount();
+		CCircuitDef @siloDef = ai.GetCircuitDef(TechChain::DefFor("silo"));
+		const int nukeQueued = AiMax(Builder::NukeSiloQueuedCount, siloDef is null ? 0
+			: aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::BIG_GUN), siloDef));
+		if (nukeQueued > 0 || nukeTotal < 1)
+			return null;
+		int afusDone = 0;
+		array<string> afusNames = UnitHelpers::GetAllAdvancedFusionReactors();
+		for (uint i = 0; i < afusNames.length(); ++i)
+		{
+			CCircuitDef @d = ai.GetCircuitDef(afusNames[i]);
+			if (d !is null)
+				afusDone += d.count - aiBuilderMgr.GetUnfinishedCount(d);
+		}
+		const int wantSilos = AiMin(Global::RoleSettings::Tech::NukeLimit, 1 + afusDone);
+		if (nukeTotal >= wantSilos)
+			return null;
+		const float reqMi = Global::RoleSettings::Tech::NukeRushAfusSiloMetalIncome >= 0.0f
+			? Global::RoleSettings::Tech::NukeRushAfusSiloMetalIncome : Global::RoleSettings::Tech::MinimumMetalIncomeForNuke;
+		const float reqEi = Global::RoleSettings::Tech::NukeRushAfusSiloEnergyIncome >= 0.0f
+			? Global::RoleSettings::Tech::NukeRushAfusSiloEnergyIncome : Global::RoleSettings::Tech::MinimumEnergyIncomeForNuke;
+		if (!EconomyHelpers::ShouldBuildNuclearSilo(
+				/*mi*/ metalIncome,
+				/*ei*/ energyIncome,
+				/*queued*/ nukeQueued,
+				/*total*/ nukeTotal,
+				/*rushCount*/ wantSilos,
+				/*reqMiRush*/ reqMi,
+				/*reqEiRush*/ reqEi,
+				/*reqMiReg*/ reqMi,
+				/*reqEiReg*/ reqEi))
+		{
+			if (ai.frame >= afusSiloGateLogFrame)
+			{
+				afusSiloGateLogFrame = ai.frame + 30 * SECOND;
+				GenericHelpers::LogUtil("[TECH][NukeRush] AFUS silo waits on the gates: income " + int(metalIncome) + "/"
+					+ int(reqMi) + " metal, " + int(energyIncome) + "/"
+					+ int(reqEi) + " energy (" + nukeTotal + " silos, "
+					+ afusDone + " completed AFUS)", 1);
+			}
+			return null;
+		}
+		IUnitTask @t = TechChain::PackedSilo();
+		if (t is null)
+			@t = Builder::EnqueueNukeSilo(UnitHelpers::GetSideForUnitName(u.circuitDef.GetName()), Layout::BaseCentre(), SQUARE_SIZE * 32, SECOND * 300);
+		if (t !is null)
+			afusSiloLockFrame = ai.frame + 10 * SECOND;
+		if (t !is null)
+			GenericHelpers::LogUtil("[TECH][NukeRush] AFUS silo: silo " + (nukeTotal + 1) + " for " + afusDone
+				+ " completed AFUS (limit " + Global::RoleSettings::Tech::NukeLimit + ")", 1);
+		return t;
+	}
 	IUnitTask @Tech_T2BotConstructor_AiMakeTask(CCircuitUnit @u, bool isEnergyFull, float metalIncome, float energyIncome, float metalCurrent, bool isEnergyLessThan90Percent, IUnitTask @defaultTask)
 	{
 		{
@@ -2943,12 +3060,45 @@ namespace RoleTech
 				return tNuke;
 		}
 
+		// Silo per advanced fusion (owner, 2026-10-17): see Tech_AfusSilo; also the nuke.afus rule row
+		IUnitTask @tAfusSiloRung = Tech_AfusSilo(u, metalIncome, energyIncome);
+		if (tAfusSiloRung !is null)
+			return tAfusSiloRung;
+
+		// Second nuke call (owner, 2026-10-16): a nuke rush asks again after NukeRushSecondCallSeconds,
+		// now up to NukeRushSecondCallLimit (else NukeLimit) silos, one at a time (none while one is queued)
+		const int secondCallLimit = Global::RoleSettings::Tech::NukeRushSecondCallLimit >= 0
+			? AiMin(Global::RoleSettings::Tech::NukeRushSecondCallLimit, Global::RoleSettings::Tech::NukeLimit)
+			: Global::RoleSettings::Tech::NukeLimit;
+		if (Global::RoleSettings::Tech::NukeRushSecondCallSeconds >= 0
+			&& Global::RoleSettings::Tech::HasStrategy(Strategy::NUKE_RUSH)
+			&& ai.frame >= Global::RoleSettings::Tech::NukeRushSecondCallSeconds * SECOND
+			&& nukeQueued <= 0 && nukeTotal >= 1
+			&& EconomyHelpers::ShouldRushNuke(
+				/*mi*/ metalIncome,
+				/*ei*/ energyIncome,
+				/*queued*/ nukeQueued,
+				/*total*/ nukeTotal,
+				/*rushCount*/ secondCallLimit,
+				/*reqMi*/ Global::RoleSettings::Tech::NukeRushSecondCallMetalIncome,
+				/*reqEi*/ Global::RoleSettings::Tech::NukeRushSecondCallEnergyIncome))
+		{
+			GenericHelpers::LogUtil("[TECH][NukeRush] second call: silo " + (nukeTotal + 1) + " of " + secondCallLimit, 1);
+			IUnitTask @tNuke2 = TechChain::PackedSilo();
+			if (tNuke2 is null)
+				@tNuke2 = Builder::EnqueueNukeSilo(unitSide, anchor, SQUARE_SIZE * 32, SECOND * 300);
+			if (tNuke2 !is null)
+				return tNuke2;
+		}
+
 		// Anti-nuke decision: ensure at least target number based on income-scaled allowance and minimum
 		int antiNukeTotal = EconomyHelpers::GetAntiNukeCount();
 		int allowedAnti = EconomyHelpers::AllowedAntiNukesFromIncome(
 			/*metalIncome*/ metalIncome,
 			/*per*/ Global::RoleSettings::Tech::MetalIncomePerAntiNuke);
-		if (EconomyHelpers::ShouldBuildAntiNuke(
+		if ((!Global::RoleSettings::Tech::ExperimentalBuild || antiNukeTotal > 0)
+            && ai.frame >= Global::RoleSettings::Tech::AntiNukeAfterSeconds * SECOND
+            && EconomyHelpers::ShouldBuildAntiNuke(
 				/*mi*/ metalIncome,
 				/*ei*/ energyIncome,
 				/*current*/ antiNukeTotal,

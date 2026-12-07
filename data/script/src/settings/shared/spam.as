@@ -21,6 +21,17 @@ namespace Spam {
         float MinEnergyIncome = 1500.0f;
         // ... and either falling under this fraction of its threshold deactivates
         float ReleaseFraction = 0.7f;
+        // owner, 2026-10-25: the gate holds this long before spam turns on
+        // (played: Mescaline TECH turned on at +65 from wind-turbine reclaim,
+        // real income +40 to +50; its new lab made 6 units and stood idle)
+        float ActivateHoldSeconds = 60.0f;
+        // owner, 2026-10-25: while spam is paused, a TECH spam lab keeps making
+        // its unit one at a time from a bank over PausedMinMetalBank; idle
+        // PausedIdleRetireSeconds, it is retired and builders within
+        // PausedReclaimRadius reclaim it (its cluster rebuilds it once spam is on)
+        float PausedMinMetalBank = 1000.0f;
+        float PausedIdleRetireSeconds = 180.0f;
+        float PausedReclaimRadius = 2000.0f;
         // Destination lies this far past the focus along our line of approach
         float BehindEnemyDistance = 2500.0f;
         // Sideways offset between the lanes of different factories
@@ -53,14 +64,45 @@ namespace Spam {
         float EdgeFirstShare = 0.33f;
         float EdgeSecondShare = 0.67f;
         float EdgeMargin = 200.0f;
-        // owner, 2026-10-17: start once a T2 factory stands and 65 metal income held 10 s
+        // owner, 2026-10-17: start once a T2 factory stands and 65 metal income held 10 s (owner 2026-11-16: 60)
         bool EdgeNeedsT2Factory = true;
-        float EdgeMinMetalIncome = 65.0f;    // build and spam from this sustained income
+        float EdgeMinMetalIncome = 60.0f;    // build and spam from this sustained income
         float EdgeMinEnergyIncome = 500.0f;  // ... and this (ReleaseFraction pauses it)
         bool EdgeVehicleLab = false;         // false: a T1 bot lab; true: a T1 vehicle plant
         int EdgeUnitLanes = 3;               // a narrow band along the edge
         float EdgeUnitLaneSpacing = 96.0f;
-        float EdgeReleaseRadius = 400.0f;    // within this of the far corner a unit leaves the lane for normal attacks
+        // owner, 2026-11-01: when a lane's FRONT dies its lane goes to the next FRONT
+        // nearest that edge (EdgeLanes::Succession), which builds the lab, its turrets
+        // and the edge porc once it holds EdgeMinMetalIncome; then the third, and so on.
+        // A FRONT counts as dead from EdgeDeadAfterMinutes on, latched, when either
+        //   lost  its commander is gone, its 10 s minimum metal income has stayed
+        //         under EdgeDeadMetalIncome for EdgeDeadHoldSeconds and it owns fewer
+        //         than EdgeDeadMexes mexes (T1 + T2), or
+        //   starved  it owns no mex and its income has stayed under
+        //         EdgeStarvedMetalIncome for EdgeStarvedHoldSeconds, commander or not,
+        // or when its whole team is gone (no metal income for 30 s). Picked from the
+        // 16 Sector 318C / Carrot Mountains games 2026-10-28..11-01: the right edge
+        // FRONT fit it in 13, at 10-17 min (two at 24-27); no FRONT that fit it ever
+        // got back to 40 income. "Fewer than 5 mexes" also fit two FRONTs that came
+        // back to 68 and 126 income; "after having had 40 for 2 minutes" missed the
+        // Sector right FRONTs, which never reached 40.
+        bool EdgeHandoffEnabled = true;
+        int EdgeDeadAfterMinutes = 10;
+        float EdgeDeadMetalIncome = 40.0f;
+        int EdgeDeadHoldSeconds = 120;
+        int EdgeDeadMexes = 3;
+        float EdgeStarvedMetalIncome = 20.0f;
+        int EdgeStarvedHoldSeconds = 240;
+        // owner, 2026-10-20: every spam lane releases its units at its end, as the edge lanes do (off here)
+        bool LaneReleaseAtEnd = false;
+        // owner, 2026-10-24: a spam unit (edge lanes included) is handed back to normal
+        // attacks only within this of its own final move order (CRouteTask::IsAtEnd: its
+        // lane's last point, lane offset included); until then it keeps its move queue.
+        // Also the route task's arrival radius, so an idle unit further out re-issues.
+        float LaneEndRadius = 150.0f;
+        // Owner 2026-12-02: spam and edge lane units get the whole lane in one queued
+        // order (exempt from the 2-waypoint cap). false = 2 points at a time, topped up.
+        bool FullLaneOrders = true;
         // owner, 2026-10-24: every spam lane (edge lanes, FRONT and TECH pumps) gets one
         // more last point, the enemy team's back corner across the map from where the
         // lane ended, so the run is an L. A lane ending within CornerMiddleShare of the
@@ -85,6 +127,12 @@ namespace Spam {
         // RimBridgeReach of its last one (an unreachable corner, the rim either side
         // pulled in close together). A long sea or cliff run stays a stop.
         int RimBridgeSamples = 8;
+    // owner, 2026-11-12 (Proving Grounds): a lane's end whose back-rim walk reaches no
+    // further than RimMinSweep from it is a cut-off piece of the back edge (no jackknife,
+    // no return); its samples are left out and the next end tried, at most RimEndTries
+    // ends; the longest walk wins when none reaches that far. 1 = the old single end.
+    float RimMinSweep = 1200.0f;
+    int RimEndTries = 4;
         float RimBridgeReach = 1600.0f;
         // owner, 2026-10-26: after the jackknife to the back edge's far corner, every
         // lane (edge lanes, gantries, FRONT and TECH pumps) runs back along the same

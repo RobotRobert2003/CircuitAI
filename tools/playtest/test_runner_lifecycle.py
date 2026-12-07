@@ -293,11 +293,11 @@ class PerformanceEnvironmentTests(unittest.TestCase):
             self.assertFalse(record['complete'])
             self.assertFalse(record['checks_pass'])
 
-    def inventory(self, processes, allow=False):
+    def inventory(self, processes, allow=False, active=()):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'environment.json'
             response=subprocess.CompletedProcess(['powershell'],0,
-                json.dumps({'competing':processes,'load':[]}), '')
+                json.dumps({'competing':processes,'load':[],'active_ai_pids':list(active)}), '')
             with patch.object(run_commander_performance.subprocess,'run',return_value=response):
                 return run_commander_performance.environment(path,allow)
 
@@ -306,17 +306,21 @@ class PerformanceEnvironmentTests(unittest.TestCase):
             self.inventory([{'Name':'spring.exe','CommandLine':'spring.exe --menu rapid://game'}])
 
     def test_explicit_lobby_exception_retains_qualification(self):
-        lobby={'Name':'spring.exe','CommandLine':'spring.exe --menu rapid://game'}
+        lobby={'Name':'spring.exe','ProcessId':10,'CommandLine':'spring.exe --menu rapid://game'}
         data=self.inventory([lobby],True)
         self.assertEqual(data['allowed_lobby'],[lobby])
         self.assertFalse(data['uncontended'])
         self.assertEqual(data['competing'],[])
 
     def test_lobby_exception_does_not_admit_matches_or_builds(self):
-        for process in ({'Name':'spring.exe','CommandLine':'spring.exe --isolation script.txt'},
+        for process in ({'Name':'spring.exe','ProcessId':10,'CommandLine':'spring.exe --isolation script.txt'},
                         {'Name':'python.exe','CommandLine':'build_native_snapshot.py --menu'}):
             with self.subTest(process=process),self.assertRaises(RuntimeError):
                 self.inventory([process],True)
+
+    def test_menu_process_with_loaded_ai_is_still_a_match(self):
+        lobby={'Name':'spring.exe','ProcessId':10,'CommandLine':'spring.exe --menu rapid://game'}
+        with self.assertRaises(RuntimeError): self.inventory([lobby],True,active=[10])
 
     def test_empty_inventory_is_uncontended(self):
         self.assertTrue(self.inventory([],True)['uncontended'])

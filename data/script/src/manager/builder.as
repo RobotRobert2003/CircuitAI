@@ -18,8 +18,14 @@
 #include "../systems/construction/layout.as"
 #include "../systems/construction/front_energy.as"
 #include "../systems/construction/forward_geothermal.as"
+#include "../systems/construction/silo_antinukes.as"
 #include "../systems/team/sea_assist.as"
+#include "../systems/construction/idle_reclaim.as"
 #include "../systems/construction/lolcannon.as"
+#include "../systems/construction/early_mex_upgraders.as"
+#include "../systems/construction/tech_air_squads.as"
+#include "../systems/construction/tech_gantry_fill.as"
+#include "../systems/construction/lrpc_block.as"
 
 namespace Builder {
 	// CCircuitUnit is registered as asOBJ_NOCOUNT (see InitScript.cpp).
@@ -497,6 +503,31 @@ namespace Builder {
 	// (doc/angelscript-references.md), so these handles are safe to hold across
 	// callbacks; they are released in AiTaskRemoved.
 	IUnitTask@ FusionBuildTask = null;
+	// Owner 2026-11-19/20: a queued Fusion order nobody is building (native, build chain), for a role rule
+	// that finds "a Fusion is already queued". Asked from native each time (FindQueuedTask: live, unstaffed,
+	// assignable, reachable); no task handles are kept (a kept handle outlived its task and crashed the AI)
+	bool IsOnFusion(CCircuitUnit@ u)
+	{
+		if (u is null || u.task is null || u.task.IsDead()) return false;
+		IBuilderTask@ bt = cast<IBuilderTask>(u.task);
+		if (bt is null || bt.buildDef is null || Task::BuildType(bt.GetBuildType()) != Task::BuildType::ENERGY) return false;
+		array<string> f = UnitHelpers::GetAllFusionReactors();
+		const string n = bt.buildDef.GetName();
+		for (uint i = 0; i < f.length(); ++i) if (f[i] == n) return true;
+		return false;
+	}
+	IUnitTask@ UnstaffedFusionTask(CCircuitUnit@ u)
+	{
+		if (u is null || u.circuitDef is null) return null;
+		IUnitTask@ t = aiBuilderMgr.FindQueuedTask(u, int(Task::BuildType::ENERGY));
+		if (t is null) return null;
+		IBuilderTask@ bt = cast<IBuilderTask>(t);
+		if (bt is null || bt.buildDef is null) return null;
+		array<string> f = UnitHelpers::GetAllFusionReactors();
+		const string n = bt.buildDef.GetName();
+		for (uint i = 0; i < f.length(); ++i) if (f[i] == n) return t;
+		return null;
+	}
 	IUnitTask@ AdvancedFusionBuildTask = null;
 	// The most recent T1 energy structure this script queued (solar, advanced
 	// solar, converter). While it is under construction, spare constructors
@@ -1234,6 +1265,7 @@ namespace Builder {
 
 	IUnitTask@ EnqueueLRPCHeavy(const string &in unitSide, const AIFloat3 &in anchor, float shake, int timeoutFrames, Task::Priority prio = Task::Priority::NOW)
 	{
+		if (LolCannon::Enabled()) return null;   // owner, 2026-10-21: only the lolcannon program builds one
 		string name = UnitHelpers::GetLRPCHeavyNameForSide(unitSide);
 		GenericHelpers::LogUtil("[BUILDER] Enqueue Heavy LRPC '" + name + "'", 2);
 		return _EnqueueGenericByName(Task::BuildType::BIG_GUN, name, anchor, shake, timeoutFrames, prio);
@@ -1993,34 +2025,149 @@ namespace Builder {
 	}
 
 	IUnitTask@ AiMakeTask(CCircuitUnit@ u) {
+        IUnitTask@ defensive = DefensiveGroups::BuilderTask(u);
+        if (defensive !is null) return defensive;
 		// Ferry gifts belong to logistics before shared spam/track providers.
 		// Returning the hold lets native transfer only this worker; never abort
 		// its old shared construction task to park a donated constructor.
 		if (Team::Ferry::IsGift(u.id)) return Team::Ferry::GiftTask(u);
+		// owner 2026-12-06: a penned-in builder being airlifted keeps its hold until the drop
+		if (Team::TrappedLift::IsCargo(u.id)) return Team::TrappedLift::CargoTask(u);
 		if (Team::Recovery::IsGift(u.id))
 			return aiBuilderMgr.Enqueue(TaskB::Wait(2 * SECOND));
+		// owner, 2026-12-05: an AIR's air constructor traded to this FRONT for a high-ground gun stays on that gun
+		// until it stands (air_build_request.as CrewWork; one pass over a handful of requests, none when empty)
+		if (Global::AISettings::Role == AiRole::FRONT) { IUnitTask@ ab = AirBuildRequest::CrewWork(u); if (ab !is null) return ab; }
+		// owner, 2026-11-18: crew released from a lolcannon site abandoned for its casualties fly home first
+		{ IUnitTask@ ev = LolCannon::EvacWork(u); if (ev !is null) return ev; }
+		// owner, 2026-11-24: a builder that sees enemy air drops one AA turret, then resumes (air_sight_aa.as)
+		{ IUnitTask@ aa = AirSightAA::Work(u); if (aa !is null) return aa; }
+		// owner 2026-11-30: TECH's dedicated eco builders (AFUS and converter seats, D-108 air roles) go
+		// straight to TECH's rule table, which limits them to their own rows (and the rush's chain).
+		// No program below (mex upgraders, crews, squads, pools, clearing) sees them. After the AA drop
+		// above: headless 12-01, candidate bases fell to 5-7 bomber raids at 22-30 min (AFUS chain).
+		// Two ID comparisons per ask.
+		if (TechGrowth::Exclusive(u)) return TechBuild::MakeTask(u);
+		// owner, 2026-11-15: antinukes against scouted enemy silos come first (silo_antinukes.as). Played (v5):
+		// asked from Front_BuilderAiMakeTask they came after the seat work, mex upgraders and radars, so
+		// FRONT's T2 constructors never reached them and recruits were taken back.
+		{ IUnitTask@ an = SiloAntiNukes::Keep(u); if (an !is null) return an; }
+		if (Global::AISettings::Role == AiRole::FRONT) { IUnitTask@ an = SiloAntiNukes::FrontWork(u); if (an !is null) return an; }
+		// owner, 2026-11-13: the dedicated T2 mex upgraders work only on our T1 mexes (early_mex_upgraders.as)
+		EarlyMexUpgraders::Tick();
+		// owner, 2026-12-03: AIR's eco pad keeps one T2 constructor of its own (air_pad_crew.as)
+		{
+			bool keepPad = false;
+			IUnitTask@ pad = AirPadCrew::Work(u, keepPad);
+			if (pad !is null) return pad;
+			if (keepPad) return null;
+		}
+		{
+			bool keepUp = false;
+			IUnitTask@ up = EarlyMexUpgraders::Work(u, keepUp);
+			if (keepUp) return null;
+			if (up !is null) return up;
+		}
+        // owner, 2026-11-18: TECH maxed on metal with AI-to-AI donations paused: the T3 reclaim squad and the
+        // gantry guard (tech_air_squads.as); their members never reach the rows below
+        // owner, 2026-11-19: a T1 constructor requisitioned to fill a finished gantry to its 40 turrets keeps
+        // that work (tech_gantry_fill.as); none left: null and it goes on below as usual
+        // owner, 2026-11-23: TECH's own extra T2 constructor for the first antinuke and Pinpointers (tech_defence_crew.as)
+        if (Global::AISettings::Role == AiRole::TECH) {
+            IUnitTask@ pace = TechConverterAssist::Pace(u);   // owner, 2026-11-23: converter worker hands helped frames on
+            if (pace !is null) return pace;
+            IUnitTask@ dc = TechDefenceCrew::Work(u);
+            if (dc !is null) return dc;
+        }
+        if (Global::AISettings::Role == AiRole::TECH) {
+            IUnitTask@ fill = TechGantryFill::Work(u);
+            if (fill !is null) return fill;
+        }
+        if (Global::AISettings::Role == AiRole::TECH) {
+            bool keepSquad = false;
+            IUnitTask@ sq = TechAirSquads::Work(u, keepSquad);
+            if (keepSquad) return u.task;   // null would let native swap the member off its task
+            if (sq !is null) return sq;
+        }
+        // owner, 2026-11-17: a due gantry keeps one T2 land constructor of its own (tech_gantry.as TechGantryCrew);
+        // played Plains and Passes 11-17, every T2 constructor was held by a row above gantry.scale for 7+ min
+        if (Global::AISettings::Role == AiRole::TECH) {
+            IUnitTask@ crew = TechGantryCrew::Work(u);
+            if (crew !is null) return crew;
+        }
         IUnitTask@ foundry = TechAirFoundry::Work(u);
         if (foundry !is null) return foundry;
         ForwardGeo::Update(); // D-488: judges the vents once; withdraws them on a role change
         // FRONT ownership precedes generic edge/spam/economy providers and
         // tracking gates. Otherwise they can bypass the role's front ladder.
         if(Global::AISettings::Role==AiRole::FRONT) {
+            // owner, 2026-11-12: a commander-group T2 on the agitator counter job keeps it (front_agitator_counter.as);
+            // first, so no other FRONT rung re-asks it away (losing its only unit kills the order)
+            if (FrontAgitatorCounter::Owns(u)) return u.task;
+            if (FrontPorcClusterCounter::Owns(u)) return u.task;   // owner 2026-11-14: T1.5 porc cluster counter job
+            // owner 2026-11-30: a constructor on a mini eco pad order (AFUS, T2 converter, turret) keeps it (front_eco_pad.as)
+            if (FrontEcoPad::Keep(u)) return u.task;
+            // owner, 2026-11-23: the dedicated T1 constructor's only job is the first T2 factory (front_t2_lab_crew.as);
+            // null once released, and it goes on below as any other constructor
+            if (FrontT2LabCrew::Owns(u)) { IUnitTask@ t2lab = FrontT2LabCrew::Work(u); if (t2lab !is null) return t2lab; }
+            // owner, 2026-11-12: a T1 constructor requisitioned for gantry caretakers keeps that work,
+            // seat or not (front_gantry_nanos.as); none left: null and it goes on below as usual
+            IUnitTask@ caretaker=FrontGantryNanos::Work(u);
+            if(caretaker !is null) return caretaker;
+            // owner, 2026-11-30: a T2 factory frame nobody works on gets one idle FRONT constructor (front_t2_lab_crew.as)
+            IUnitTask@ frameHelp=FrontT2LabCrew::HelpFrame(u);
+            if(frameHelp !is null) return frameHelp;
+            // Delivery at the first mex is useful only if later providers do
+            // not immediately send the economy constructor to a distant vent.
+            // Keep combat-group seats and external/retreat ownership intact.
+            if (u.circuitDef !is null && !u.circuitDef.IsAbleToFly()
+                && UnitHelpers::GetConstructorTier(u.circuitDef) == 2 && !CommanderGroup::Owns(u.id)
+                && !IsOnFusion(u) && !FrontTactical::Owns(u) && !FrontAgitator::OnOrder(u) && !SiloAntiNukes::Owns(u)
+                && (u.task is null || (!u.task.IsExternalControlled() && !u.task.IsEnemyReclaim()
+                    && u.task.GetType() != int(Task::Type::PLAYER) && u.task.GetType() != int(Task::Type::RETREAT)))) {
+                IUnitTask@ upgrade = aiEconomyMgr.EnqueueLocalMexUpgrade(u, Global::RoleSettings::Front::LocalMexUpgradeRadius);
+                if (upgrade !is null) return upgrade;
+            }
             IUnitTask@ support=FrontFactorySupport::Assist(u,false);
             if(support !is null) return support;
             FrontEnergy::Update(); // before any group/base/default provider can enqueue energy
+            // owner, 2026-11-04: a FRONT that lost its base rebuilds it first - every T1 constructor of any
+            // seat retakes the start mexes, builds wind/solar and restarts the factory (front_recovery.as Rebuild);
+            // before the seat work, whose base-seat fallback patrolled home and repaired a Recluse (AI 16)
+            if (FrontConstructors::Eligible(u) && (u.task is null || !(u.task.IsExternalControlled()
+                || u.task.GetType() == int(Task::Type::PLAYER) || u.task.GetType() == int(Task::Type::RETREAT)))) {
+                IUnitTask@ rebuild = FrontRecovery::Rebuild(u);
+                if (rebuild !is null) return rebuild;
+            }
+            // owner, 2026-11-02: a constructor on a tactical launcher order (or its frame repair) keeps it (front_tactical.as)
+            if (FrontTactical::Owns(u)) return u.task;
+            // owner, 2026-11-13: a Cortex T2 constructor traded to a Legion FRONT builds only Catalysts while wanted
+            IUnitTask@ traded = FrontTactical::TradedWork(u);
+            if (traded !is null) return traded;
+              if (FrontAgitator::OnOrder(u)) return u.task; // all four artillery steps keep their crew
             if(CommanderGroup::Owns(u.id)) return CommanderGroup::Work(u);
             if (FrontConstructors::Eligible(u)) {
                 if (u.task !is null && (u.task.IsExternalControlled() || u.task.IsEnemyReclaim()
                     || u.task.GetType() == int(Task::Type::PLAYER) || u.task.GetType() == int(Task::Type::RETREAT))) return u.task;
+                // owner, 2026-11-02: the T1 seats (not the commander group's) help a tactical launcher order (front_tactical.as)
+                IUnitTask@ tacticalHelp = FrontTactical::AssistPull(u);
+                if (tacticalHelp !is null) return tacticalHelp;
                 // D-486: floating metal fills the reserved factory turret slots first.
                 IUnitTask@ fill = FrontConstructors::FillWork(u);
                 if (fill !is null) return fill;
+                // owner 2026-11-30: the mini eco pad's turrets (front_eco_pad.as; not the commander / expansion seat)
+                IUnitTask@ padTurret = FrontEcoPad::SeatTurret(u);
+                if (padTurret !is null) return padTurret;
                 // D-488: a T2 constructor puts the fortified geo on forward vents.
                 IUnitTask@ geo = ForwardGeo::Work(u);
                 if (geo !is null) return geo;
                 if (FrontConstructors::Seat(u.id) == FrontConstructors::ENERGY) return FrontConstructors::EnergyWork(u);
                 if (FrontConstructors::Seat(u.id) == FrontConstructors::CONVERTER) return FrontConstructors::ConverterWork(u);   // D-463
                 if (FrontConstructors::IsBase(u.id)) return FrontConstructors::BaseWork(u);
+                // owner, 2026-11-01: the expansion seat builds the edge lane's lab and turrets
+                // once the lane is funded; a FRONT with only its three seated T1 constructors
+                // never asked EdgeLanes, so a funded lane (first holder or heir) stayed unbuilt
+                if (FrontConstructors::Seat(u.id) == FrontConstructors::EXPANSION) { IUnitTask@ edge = EdgeLanes::BuilderTask(u); if (edge !is null) return edge; }
                 if (FrontConstructors::Seat(u.id) != FrontConstructors::COMMANDER) return aiBuilderMgr.DefaultMakeTask(u);
             }
             IUnitTask@ opening=FrontConstructors::CommanderOpening(u);
@@ -2043,8 +2190,16 @@ namespace Builder {
 				return null;
 			}
 		}
+		// owner, 2026-10-27: a FRONT T2 constructor walking to its mex upgrade stays on it (no ping-pong
+		// between the upgrade and an assist; front_mex_upgrade.as Keep)
+		if (FrontMexUp::Keep(u)) return null;
+		// owner, 2026-11-01: the builder of the FRONT eco ladder's fusion order stays on it
+		// (front_eco_ladder.as Keep)
+		if (FrontEcoLadder::Keep(u)) return null;
 		// owner, 2026-10-21: the lolcannon crew builds only the lolcannon program
 		{ IUnitTask@ lc = LolCannon::BuilderTask(u); if (lc !is null) return lc; }
+		// owner, 2026-11-02: the TECH heavy LRPC block crew builds only its block
+		{ IUnitTask@ lb = LrpcBlock::BuilderTask(u); if (lb !is null) return lb; }
 		// New gating via BuilderTaskTrack: grace window, then gate if added, else allow; hard timeout clears
 		BuilderTaskTrack@ tr = GetTrackForBuilder(u);
 		if (tr !is null) {
@@ -2065,9 +2220,17 @@ namespace Builder {
 		}
 
 		RoleConfig@ cfg = (Global::profileController is null) ? null : Global::profileController.RoleCfg;
-		@t = ForwardGeo::Work(u); // D-488: FRONT and AIR fortify forward vents first
+		@t = Team::PinpointerPool::BuilderTask(u); // shared pinpointer pool (owner, 2026-10-16), off unless the profile sets a size
+		if (t is null) @t = ForwardGeo::Work(u); // D-488: FRONT and AIR fortify forward vents first
 		if (t is null) @t = SeaCoast::Build(u); // SEA-only lost-water recovery precedes discretionary spam.
+		if (t is null) @t = T3Unstick::BuilderTask(u); // preserve pending-all T3 recovery
+		if (t is null) @t = FrontGantryClear::BuilderTask(u); // owner, 2026-11-18: clear a FRONT gantry site of our rear porc / eco
+		if (t is null) @t = Team::AllyClear::BuilderTask(u); // owner, 2026-10-17: reclaim allied buildings given to us
+		if (t is null) @t = AntiSpam::BuilderTask(u); // owner, 2026-10-27: the FRONT nearest an enemy spam lane holds it
 		if (t is null) @t = EdgeLanes::BuilderTask(u); // owner, 2026-10-17: two FRONTs build the edge lane labs
+		if (t is null) @t = EdgePorc::BuilderTask(u); // owner, 2026-10-19: ... and their edge's forward porc
+		if (t is null && !UnitHelpers::IsCommander(u.circuitDef) && Global::AISettings::Role != AiRole::AIR && Global::AISettings::Role != AiRole::TECH) @t = FrontRadar::ForwardTask(u); // owner, 2026-10-28: the forward enemy base stays under radar
+		if (t is null) @t = FrontRadar::BuilderTask(u); // owner, 2026-10-27: long-range radars just behind the front
 		if (t is null) @t = RezReplenish::BuilderTask(u); // owner, 2026-10-28: the rez lab once Spam pumps the first bot lab
 		if (t is null) @t = Spam::BuilderMakeTask(u);
 		if (t is null && MetalEconomy::Active() && !SeaLayout::Active() && Global::AISettings::Role != AiRole::AIR && Global::AISettings::Role != AiRole::TECH
@@ -2080,6 +2243,7 @@ namespace Builder {
 			@t = aiBuilderMgr.DefaultMakeTask(u);
 			if (SeaLayout::Enabled()) @t = SeaBuild::LayoutTask(u,t);
 		}
+		@t = IdleReclaim::Offer(u, t); // owner, 2026-10-20: an idle T1 vehicle con reclaims a safe wreck site
 
 		// Record tracking for this builder if any (best-effort owner): grace ~3s, timeout ~45s
 		if (t !is null) {
@@ -2097,6 +2261,8 @@ namespace Builder {
 	void AiTaskAdded(IUnitTask@ task)
 	{
 		LolCannon::TaskAdded(task);   // owner, 2026-10-21: a lolcannon outside its program is aborted
+		T3Unstick::TaskAdded(task);   // the engine's self-reclaim of a stuck T3 is aborted (owner, 2026-10-20)
+		FrontT2LabCrew::TaskAdded(task);   // owner, 2026-11-23: any live T2 factory order (front_t2_lab_crew.as)
 		if (Global::AISettings::Role == AiRole::FRONT) FrontLayout::Prepare(task);
 		if (Global::AISettings::Role == AiRole::TECH && Global::RoleSettings::Tech::ExperimentalBuild)
 			Invariants::ConstructionAdmitted(task);
@@ -2264,6 +2430,8 @@ namespace Builder {
 
 	void AiTaskRemoved(IUnitTask@ task, bool done)
 	{
+		FrontT2LabCrew::TaskRemoved(task, done);   // owner, 2026-11-23: drops the crew's order handles
+		AirSightAA::TaskRemoved(task, done);       // owner, 2026-11-24: AA interrupt order ended, resume marked
 		TechBuild::ReactorTaskRemoved(task);
 		SeaEconomy::Removed(task);
 		MetalEconomy::Removed(task, done);
@@ -2432,12 +2600,14 @@ namespace Builder {
 		if (unit is null) return;
 
 		if (Team::Recovery::OnUnitAdded(unit)) return;
+		Team::TrappedLift::BuilderAdded(unit);   // owner 2026-12-06: watched for getting penned in
 		LolCannon::UnitAdded(unit);   // owner, 2026-10-21: the lolcannon crew is claimed as it comes out
 
 		// Role-independent, like the mex bookkeeping in AiTaskAdded: SEA counts
 		// its construction ships here, TACTICAL unlocks its shipyard caps the
 		// moment it owns one. Each branch checks its own AiRole.
 		Team::SeaAssist::OnUnitAdded(unit);
+		Team::CatalystTrade::OnUnitAdded(unit);   // owner, 2026-11-13: the constructor a Cortex FRONT owes a Legion FRONT
 
 		const CCircuitDef@ cdef = unit.circuitDef;
 		// Construction turrets are the layout's biggest reservation and the one
@@ -2464,6 +2634,7 @@ namespace Builder {
 			return;
 		}
 
+        if (usage == Unit::UseAs::BUILDER && FrontT2LabCrew::OnAdded(unit)) return;   // owner 2026-11-23: no seat while on the T2 job
         if (usage == Unit::UseAs::BUILDER && FrontConstructors::OnAdded(unit)) return;
 
 		// Handle constructor-specific registration
@@ -2822,8 +2993,15 @@ namespace Builder {
 		if (unit is null) return;
 
 		Team::SeaAssist::OnUnitRemoved(unit);
+		Team::TrappedLift::BuilderRemoved(unit);
+		IdleReclaim::UnitRemoved(unit); // a lost unit marks a wreck site
 		LolCannon::UnitRemoved(unit);
+		LrpcBlock::UnitRemoved(unit);
+		EarlyMexUpgraders::UnitRemoved(unit);
+		AirPadCrew::UnitRemoved(unit);
+		TechAirSquads::UnitRemoved(unit);
         FrontConstructors::OnRemoved(unit);
+        FrontT2LabCrew::OnRemoved(unit);
         CommanderGroup::OnRemoved(unit);
 
 		// Ensure any per-builder task mapping is cleared for this unit

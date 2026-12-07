@@ -11,6 +11,7 @@
 #include "unit/CircuitUnit.h"
 #include "unit/ally/AllyTeam.h"
 #include "unit/enemy/EnemyUnit.h"
+#include "terrain/BattleAnalysis.h"
 #include "spring/SpringUnit.h"
 #include "CircuitAI.h"
 #include "AISCommands.h"
@@ -44,13 +45,20 @@ const control::CConfigTable<ArtilleryConfig>& ArtilleryTable()
 		Lever<&AC::closeUnderFire>("close_under_fire", 0, 1),
 		Lever<&AC::closeSeconds>("close_seconds", 0, 60),
 		Lever<&AC::hitSeconds>("hit_seconds", .1f, 10),
+		Lever<&AC::ghostFire>("ghost_fire", 0, 1),
+		Lever<&AC::noShotSeconds>("no_shot_seconds", 0, 120),
+		Lever<&AC::skipSeconds>("skip_seconds", 0, 600),
+		Lever<&AC::counterSnipe>("counter_snipe", 0, 1),
+		Lever<&AC::midCost>("mid_cost", 0, 100000),
+		Lever<&AC::outLogSeconds>("out_log_seconds", 0, 600),
+		Lever<&AC::outShare>("out_share", 1, 4),
 		Lever<&AC::log>("log", 0, 1),
 	});
 	return table;
 }
 const char* KindName(Kind kind)
 {
-	return kind == Kind::Support ? "support" : kind == Kind::Heavy ? "heavy" : kind == Kind::Static ? "static" : "none";
+	return kind == Kind::Counter ? "counter" : kind == Kind::Support ? "support" : kind == Kind::Heavy ? "heavy" : kind == Kind::Static ? "static" : kind == Kind::Mid ? "mid" : "none";
 }
 }
 
@@ -92,6 +100,31 @@ void CArtilleryController::OnPresetAssigned(int defId, int preset)
 		auto* unit = ai->GetTeamUnit(entry.id);
 		if (unit != nullptr && unit->GetCircuitDef()->GetId() == defId) entry.value->preset = preset;
 	}
+}
+
+/*
+ * Owner 2026-11-23: counter-artillery sniping. Our T1 guns (Gauntlet, Agitator,
+ * Amputator) give enemy T1 guns the top priority; our T2 guns (Rattlesnake,
+ * Persecutor, Eviscerator) enemy T1 and T2 guns. Def ids resolved once, sorted.
+ */
+const std::vector<int>* CArtilleryController::CountersFor(const CCircuitDef* def)
+{
+	if (!countersBuilt) {
+		countersBuilt = true;
+		static const char* t1[] = {"armguard", "corpun", "legcluster"};
+		static const char* t2[] = {"armamb", "cortoast", "legacluster"};
+		auto add = [&](std::vector<int>& v, const char* name) {
+			const CCircuitDef* d = ai->GetCircuitDef(name);
+			if (d != nullptr) v.push_back(d->GetId());
+		};
+		for (const char* n : t1) { add(t1Ids, n); add(counterT1, n); add(counterT2, n); }
+		for (const char* n : t2) { add(t2Ids, n); add(counterT2, n); }
+		for (auto* v : {&t1Ids, &t2Ids, &counterT1, &counterT2}) std::sort(v->begin(), v->end());
+	}
+	const int id = def->GetId();
+	if (std::binary_search(t1Ids.begin(), t1Ids.end(), id)) return &counterT1;
+	if (std::binary_search(t2Ids.begin(), t2Ids.end(), id)) return &counterT2;
+	return nullptr;
 }
 
 artillery::DefFacts CArtilleryController::Facts(const CCircuitDef* def) const
@@ -137,20 +170,61 @@ void CArtilleryController::Decide(CCircuitUnit* unit, control::ArtilleryState& s
 	const float range = unit->GetCircuitDef()->GetMaxRange();
 	const float rangeSq = range * range;
 	const bool popup = cfg->closeUnderFire > 0.f;
+	// Owner 2026-11-19 (Ascendancy, AI 11 Agitator): an aim that fires nothing
+	// (line of fire blocked by terrain or our own turret) held the gun for
+	// minutes, the forced order keeping the engine from any target it can hit.
+	// No shot for no_shot_seconds: release it and leave that target alone for
+	// skip_seconds. The shot frame is the EVENT_WEAPON_FIRED frame (any weapon).
+	s.skip.erase(std::remove_if(s.skip.begin(), s.skip.end(),
+		[frame](const std::pair<int, int>& k) { return k.second <= frame; }), s.skip.end());
+	if (s.target >= 0 && cfg->noShotSeconds > 0.f) {
+		const int lastShot = std::max(s.aimed, unit->GetFireFrame());
+		if (frame - lastShot > int(cfg->noShotSeconds * FRAMES_PER_SEC)) {
+			s.skip.emplace_back(s.target, frame + int(cfg->skipSeconds * FRAMES_PER_SEC));
+			Release(unit, s, "no shot fired: target skipped");
+			return;  // the engine targets until the next decision
+		}
+	}
+	const auto skipped = [&s](int id) {
+		return std::any_of(s.skip.begin(), s.skip.end(), [id](const std::pair<int, int>& k) { return k.first == id; });
+	};
 	scratch.clear(); scratchPos.clear(); scratchMobile.clear();
+	const std::vector<int>* counters = CountersFor(unit->GetCircuitDef());
 	bool threatInReach = false, threatOutOfReach = false;
-	snapshot.Query({at.x, at.z}, std::max(range, popup ? range * 2.f : range), [&](const CCombatSnapshot::Entry& e) {
+	// Owner 2026-11-30: heavies just out of reach are counted for the log line below.
+	const bool outLog = cfg->log > 0.f && cfg->outLogSeconds > 0.f;
+	const float outer = outLog ? range * std::max(1.f, cfg->outShare) : range;
+	int outCount = 0, outNearestId = -1;
+	float outNearestSq = 0.f;
+	snapshot.Query({at.x, at.z}, std::max(outer, popup ? range * 2.f : range), [&](const CCombatSnapshot::Entry& e) {
 		const float dx = e.pos.x - at.x, dz = e.pos.z - at.z;
 		const float distSq = dx * dx + dz * dz;
 		// Who can hit this gun (pop-up rule): within its own published range of us.
 		if (popup && distSq <= e.landRange * e.landRange) (distSq <= rangeSq ? threatInReach : threatOutOfReach) = true;
-		if (distSq > rangeSq || e.defId < 0) return;
+		if (distSq > outer * outer || e.defId < 0) return;
 		const CCircuitDef* def = ai->GetCircuitDefSafe(e.defId);
 		if (def == nullptr) return;
 		const artillery::DefFacts facts = Facts(def);
-		if (facts.mobile && !(e.los || e.radar)) return;  // a remembered mobile position is stale
-		const artillery::Contact c{e.id, artillery::Classify(facts, cfg->heavyCost), facts.range, distSq};
-		if (!artillery::InReach(c, range, cfg->heavyShare)) return;
+		// A remembered mobile position is stale; a remembered structure is a ghost image,
+		// fired on only with ghost_fire (owner 2026-11-19: these guns never fire at ghosts).
+		if ((facts.mobile || cfg->ghostFire <= 0.f) && !(e.los || e.radar)) return;
+		if (!s.skip.empty() && skipped(e.id)) return;
+		artillery::Contact c{e.id, artillery::Classify(facts, cfg->heavyCost, cfg->midCost), facts.range, distSq, facts.costM};
+		const auto countOut = [&]() {
+			if (!outLog || c.kind != Kind::Heavy) return;
+			if (outNearestId < 0 || distSq < outNearestSq) { outNearestId = e.id; outNearestSq = distSq; }
+			++outCount;
+		};
+		if (distSq > rangeSq) { countOut(); return; }
+		// Owner 2026-11-23: an enemy counter-artillery gun (our tier's list) or an
+		// enemy commander in height-aware reach: second only to construction turrets.
+		if (counters != nullptr && cfg->counterSnipe > 0.f && c.kind != Kind::Support
+			&& (std::binary_search(counters->begin(), counters->end(), e.defId) || def->IsEnemyRoleAny(CCircuitDef::COMM))) {
+			const AIFloat3 to(e.pos.x, e.elevation, e.pos.z);
+			const float reach = ai->GetBattle()->EffectiveRange(unit->GetCircuitDef(), at, to);
+			if (distSq <= reach * reach) c.kind = Kind::Counter;
+		}
+		if (!artillery::InReach(c, range, cfg->heavyShare)) { countOut(); return; }
 		scratch.push_back(c);
 		scratchPos.push_back(AIFloat3(e.pos.x, e.elevation, e.pos.z));
 		scratchMobile.push_back(facts.mobile ? 1 : 0);
@@ -176,6 +250,16 @@ void CArtilleryController::Decide(CCircuitUnit* unit, control::ArtilleryState& s
 	}
 
 	const int chosen = artillery::Choose(s.target, scratch);
+	if (outCount > 0 && (chosen < 0 || int(scratch[chosen].kind) < int(Kind::Heavy))
+		&& (s.outLogged < 0 || frame - s.outLogged >= int(cfg->outLogSeconds * FRAMES_PER_SEC)))
+	{
+		s.outLogged = frame;
+		CEnemyInfo* nearInfo = ai->GetEnemyInfo(outNearestId);
+		const CCircuitDef* nearDef = nearInfo != nullptr ? nearInfo->GetCircuitDef() : nullptr;
+		ai->LOG("[Artillery] heavy out of reach unit=%i heavies=%i nearest=%i def=%s dist=%.0f range=%.0f share=%.2f doing=%s",
+			unit->GetId(), outCount, outNearestId, nearDef != nullptr ? nearDef->GetDef()->GetName() : "?",
+			std::sqrt(outNearestSq), range, cfg->heavyShare, chosen < 0 ? "engine" : KindName(scratch[chosen].kind));
+	}
 	if (chosen < 0) {
 		if (s.target >= 0) Release(unit, s, "none in reach: engine targeting");
 		return;
@@ -197,17 +281,22 @@ void CArtilleryController::Order(CCircuitUnit* unit, control::ArtilleryState& s,
 	if (targetId == s.target && frame < s.issued + int(cfg->reissueSeconds * FRAMES_PER_SEC)) return;
 	const int timeout = frame + int(cfg->orderSeconds * FRAMES_PER_SEC);
 	CEnemyInfo* enemy = ai->GetEnemyInfo(targetId);
-	// A structure by its location (ghosts included); a mobile unit by unit while seen.
-	if (mobile && enemy != nullptr && enemy->IsInRadarOrLOS()) {
+	// Any target in LOS or radar by unit (owner 2026-11-19: a ground order on a
+	// visible structure kept BAR's smart-trajectory helper from its high-arc
+	// fallback); only a ghost (ghost_fire) by its location.
+	(void)mobile;
+	if (enemy != nullptr && enemy->IsInRadarOrLOS()) {
 		TRY_UNIT(ai, unit, unit->GetUnit()->Attack(enemy->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);)
 	} else {
 		TRY_UNIT(ai, unit, unit->CmdAttackGround(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);)
 	}
 	if (targetId != s.target && cfg->log > 0.f) {
 		const CCircuitDef* def = enemy != nullptr ? enemy->GetCircuitDef() : nullptr;
-		ai->LOG("[Artillery] aim unit=%i target=%i def=%s kind=%s at=%.0f,%.0f preset=%s", unit->GetId(), targetId,
-			def != nullptr ? def->GetDef()->GetName() : "?", KindName(kind), pos.x, pos.z, PresetName(s.preset).c_str());
+		const char* seen = enemy == nullptr ? "?" : enemy->IsInLOS() ? "los" : enemy->IsInRadarOrLOS() ? "radar" : "ghost";
+		ai->LOG("[Artillery] aim unit=%i target=%i def=%s kind=%s at=%.0f,%.0f seen=%s preset=%s", unit->GetId(), targetId,
+			def != nullptr ? def->GetDef()->GetName() : "?", KindName(kind), pos.x, pos.z, seen, PresetName(s.preset).c_str());
 	}
+	if (targetId != s.target) s.aimed = frame;
 	s.target = targetId; s.kind = int(kind); s.issued = frame;
 }
 

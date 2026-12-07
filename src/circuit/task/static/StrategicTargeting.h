@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <vector>
 
 // Engine-free target/claim rules. Callers supply all policy thresholds.
@@ -16,6 +17,61 @@ inline int SensorClass(bool jammer, bool radar, bool mobile, bool advanced)
     return jammer ? (advanced ? 0 : 1) : (advanced ? 2 : 3);
 }
 inline bool NuclearTarget(bool mobile, bool known, bool structuresOnly) { return known && (!structuresOnly || !mobile); }
+// Probing shot (owner 2026-11-03): ghost images of enemy structures that lie
+// inside our radar coverage, out of LOS, yet show no radar signature - no
+// contact (identified or a bare dot) within clearRadius - are probably under a
+// jammer. ProbeClusters groups them: each cluster is the ghosts within radius
+// of its centre, best (most ghosts, then most metal) first, members removed
+// before the next is picked. O(G*G) on the few dozen filtered ghosts; the
+// contact check is a hash grid, O(C + 9 G).
+struct Ghost { Point pos; float metal; };
+struct ProbeCluster { Point center; int count = 0; float metal = 0.f; std::vector<Point> members; };
+inline std::vector<Ghost> UnsignedGhosts(const std::vector<Ghost>& ghosts, const std::vector<Point>& contacts, float clearRadius)
+{
+    if (clearRadius <= 0.f || contacts.empty()) return ghosts;
+    const float cell = clearRadius;
+    auto key = [](int cx, int cz) { return (static_cast<long long>(cx) << 32) ^ static_cast<unsigned>(cz); };
+    std::unordered_map<long long, std::vector<Point>> grid;
+    for (const Point& c : contacts) grid[key(int(std::floor(c.x / cell)), int(std::floor(c.z / cell)))].push_back(c);
+    std::vector<Ghost> out;
+    for (const Ghost& g : ghosts) {
+        const int cx = int(std::floor(g.pos.x / cell)), cz = int(std::floor(g.pos.z / cell));
+        bool signed_ = false;
+        for (int dx = -1; dx <= 1 && !signed_; ++dx) for (int dz = -1; dz <= 1 && !signed_; ++dz) {
+            auto it = grid.find(key(cx + dx, cz + dz));
+            if (it == grid.end()) continue;
+            for (const Point& c : it->second) if (DistanceSq(c, g.pos) <= clearRadius * clearRadius) { signed_ = true; break; }
+        }
+        if (!signed_) out.push_back(g);
+    }
+    return out;
+}
+inline std::vector<ProbeCluster> ProbeClusters(std::vector<Ghost> ghosts, float radius, int minCount, int maxClusters = 8)
+{
+    std::vector<ProbeCluster> out;
+    const float sq = radius * radius;
+    minCount = std::max(1, minCount);
+    while (int(out.size()) < maxClusters && int(ghosts.size()) >= minCount) {
+        ProbeCluster best;
+        for (const Ghost& seed : ghosts) {
+            float sx = 0.f, sz = 0.f; int n = 0;
+            for (const Ghost& g : ghosts) if (DistanceSq(g.pos, seed.pos) <= sq) { sx += g.pos.x; sz += g.pos.z; ++n; }
+            const Point c{sx / float(n), sz / float(n)};
+            ProbeCluster cand; cand.center = c;
+            for (const Ghost& g : ghosts) if (DistanceSq(g.pos, c) <= sq) { ++cand.count; cand.metal += g.metal; }
+            if (cand.count > best.count || (cand.count == best.count && cand.metal > best.metal)) best = cand;
+        }
+        if (best.count < minCount) break;
+        std::vector<Ghost> rest;
+        for (const Ghost& g : ghosts) {
+            if (DistanceSq(g.pos, best.center) <= sq) best.members.push_back(g.pos);
+            else rest.push_back(g);
+        }
+        out.push_back(best);
+        ghosts.swap(rest);
+    }
+    return out;
+}
 struct Claim { int owner, expires; Point pos; float radius; bool pending; };
 class Ledger {
 public:
@@ -43,6 +99,73 @@ public:
     }
 private:
     std::vector<Claim> claims;
+};
+// Mobile antinuke memory (owner 2026-11-24). A mobile interceptor (Umbrella,
+// Saviour, Hera, antinuke ships and carriers) that drops out of radar and LOS
+// still covers the ground it was last seen on. Every sighting drops a spot, or
+// refreshes the unit's own spot within `merge` of it, so a parked one keeps a
+// single spot and a patrolling one a chain of spots along its route, each
+// refreshed as it passes again. A spot counts as cover for memoryFrames after
+// its last sighting, until our LOS sees the spot without the unit, or the
+// unit dies. Engine-free; capped per unit and in total.
+class MobileAntiMemory {
+public:
+    struct Spot { int id; Point pos; float radius; int first, seen; };
+    // A sighting of unit id at p (coverage radius). Returns true for a new spot.
+    bool Observe(int id, Point p, float radius, float merge, int frame)
+    {
+        if (!Valid(p) || radius <= 0.f) return false;
+        Spot* best = nullptr;
+        float bestSq = merge * merge;
+        int count = 0;
+        for (Spot& s : spots) {
+            if (s.id != id) continue;
+            ++count;
+            const float d = DistanceSq(s.pos, p);
+            if (d <= bestSq) { bestSq = d; best = &s; }
+        }
+        if (best != nullptr) { best->seen = frame; best->radius = radius; return false; }
+        if (count >= PER_UNIT) EraseOldest([id](const Spot& s) { return s.id == id; });
+        if (spots.size() >= TOTAL) EraseOldest([](const Spot&) { return true; });
+        spots.push_back({id, p, radius, frame, frame});
+        return true;
+    }
+    // Spots last seen before frame - memoryFrames go. fn(const Spot&) for each.
+    template<class F> void Expire(int frame, int memoryFrames, F&& fn)
+    {
+        EraseIf([&](const Spot& s) { return frame - s.seen > memoryFrames; }, fn);
+    }
+    // The unit is gone (destroyed, or no longer an enemy record).
+    template<class F> void Forget(int id, F&& fn) { EraseIf([id](const Spot& s) { return s.id == id; }, fn); }
+    // Scouted without the unit: pred(const Spot&) true drops it. fn(const Spot&) for each.
+    template<class P, class F> void Clear(P&& pred, F&& fn) { EraseIf(pred, fn); }
+    // fn(const Spot&) for the unit's spots seen at or after `since`.
+    template<class F> void ForEach(int id, int since, F&& fn) const
+    {
+        for (const Spot& s : spots) if (s.id == id && s.seen >= since) fn(s);
+    }
+    int Count(int id) const { return int(std::count_if(spots.begin(), spots.end(), [id](const Spot& s) { return s.id == id; })); }
+    const std::vector<Spot>& Spots() const { return spots; }
+    bool Empty() const { return spots.empty(); }
+    static constexpr int PER_UNIT = 12;
+    static constexpr size_t TOTAL = 256;
+private:
+    template<class P> void EraseOldest(P&& pred)
+    {
+        auto oldest = spots.end();
+        for (auto it = spots.begin(); it != spots.end(); ++it) {
+            if (pred(*it) && (oldest == spots.end() || it->seen < oldest->seen)) oldest = it;
+        }
+        if (oldest != spots.end()) spots.erase(oldest);
+    }
+    template<class P, class F> void EraseIf(P&& pred, F&& fn)
+    {
+        for (size_t i = 0; i < spots.size();) {
+            if (pred(spots[i])) { fn(spots[i]); spots.erase(spots.begin() + i); }
+            else ++i;
+        }
+    }
+    std::vector<Spot> spots;
 };
 // Nuke outcome (owner 2026-11-06). The engine adds experience to the silo for
 // every point of damage its missile deals (BAR modrules experienceMult; the
@@ -118,10 +241,9 @@ private:
     std::vector<Mark> marks;
 };
 // Overnuke (owner 2026-10-28): with enough silos every one of them fires at
-// one target until `goal` launches have gone at it (the caller rolls the
-// launches), or no target is left there, then the next. Every `scoutEvery`
-// launches it counts a scout request; finished targets go to `done` so none is
-// picked again.
+// one target until `goal` launches have gone at it (the caller rolls 17-30),
+// or no target is left there, then the next. Every `scoutEvery` launches it
+// counts a scout request; finished targets go to `done` so none is picked again.
 // Salvo (owner 2026-10-30): a target begun with stock=true holds every silo
 // that reaches it until together they have stocked the roll (SalvoGate), then
 // Release() opens fire and every silo fires as fast as its reload allows.
@@ -143,6 +265,14 @@ public:
     {
         pos = p; radius = std::max(0.f, r); goal = std::max(1, roll); fired = 0;
         stocking = stock; since = frame; ++begun; untilEmpty = false;
+    }
+    // Front nukerush (owner 2026-11-04): the ally team's first overnuke rolls
+    // firstMin..firstMax launches instead of the policy's roll; 0 = off.
+    void SetFirstRoll(int lo, int hi) { firstMin = std::max(0, lo); firstMax = std::max(firstMin, hi); }
+    bool FirstRoll(int& lo, int& hi) const
+    {
+        if ((begun > 0) || (firstMax <= 0)) return false;
+        lo = std::max(1, firstMin); hi = std::max(lo, firstMax); return true;
     }
     int Begun() const { return begun; }
     bool Stocking() const { return Active() && stocking; }
@@ -189,7 +319,7 @@ public:
 private:
     Point pos{-1.f, -1.f};
     float radius = 0.f;
-    int goal = 0, fired = 0, scouts = 0, begun = 0;
+    int goal = 0, fired = 0, scouts = 0, begun = 0, firstMin = 0, firstMax = 0;
     bool stocking = false, untilEmpty = false;
     int since = 0;  // frame the target began, for the stock timeout
     Ledger done;

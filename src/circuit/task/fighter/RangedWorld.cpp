@@ -1,4 +1,8 @@
 #include "task/fighter/RangedWorld.h"
+#include "unit/RangedPolicy.h"
+#include "unit/CircuitDef.h"
+#include <cstdio>
+#include "util/WeaponReach.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
 #include "Log.h"
@@ -44,12 +48,20 @@ bool CRangedWorld::PeerSeesCommander(const Contact& contact,CCircuitDef* def,con
     });
     return seen;
 }
+bool CRangedWorld::Called(int contact,const AIFloat3& shooter) const
+{
+    const auto& info=circuit->GetMilitaryManager()->GetArtySnipeInfo();
+    if((info.callRadius<=0.f)&&(info.callFirstRadius<=0.f)) return false;
+    return circuit->GetAllyTeam()->ArtyCallers(contact,shooter.x,shooter.z,info.callRadius,info.callFirstRadius,circuit->GetLastFrame(),FRAMES_PER_SEC*10)>0;
+}
 CRangedWorld::CRangedWorld(CCircuitAI* circuit)
     : circuit(circuit), observation(circuit->GetAllyTeam()->GetRangedObservation(circuit)),
       contacts(observation->Contacts()), objectives(observation->Objectives()),
       enemies(observation->Enemies()), staticHazards(observation->StaticHazards()),
       clusterValues(observation->ClusterValues()), friends(observation->Friends()),
-      allies(observation->AlliesIndex()), history(MAX_UNITS,HISTORY_FRAMES)
+      allies(observation->AlliesIndex()),
+      ghosts(observation->Ghosts()), ghostHazards(observation->GhostHazards()),
+      history(MAX_UNITS,HISTORY_FRAMES)
 {
     const float width=float(circuit->GetMap()->GetWidth()*SQUARE_SIZE);
     const float height=float(circuit->GetMap()->GetHeight()*SQUARE_SIZE);
@@ -82,6 +94,7 @@ const CRangedWorld::Capabilities& CRangedWorld::CapabilitiesFor(CCircuitDef* def
         w.def=circuit->GetWeaponDef(wd->GetWeaponDefId());
         const std::unique_ptr<springai::Damage> damage(wd->GetDamage());
         if (damage) w.damage=damage->GetTypes();
+        if(params.find("carried_unit")!=params.end()) c.droneRange=std::max(c.droneRange,wd->GetRange());
         const bool carrier=def->GetRangedPolicy().mode==RangedPolicy::Mode::CARRIER;
         if (!carrier && (w.fake || w.damage.empty() || w.damage[0]<=0.f || wd->IsParalyzer())) continue;
         w.index=raw->GetWeaponMountId(); w.category=raw->GetOnlyTargetCategory();
@@ -91,6 +104,11 @@ const CRangedWorld::Capabilities& CRangedWorld::CapabilitiesFor(CCircuitDef* def
         w.burst=std::max(wd->GetBeamTime(),wd->GetSalvoDelay()*std::max(0,wd->GetSalvoSize()-1));
         w.alphaScale=float(std::max(1,wd->GetSalvoSize())*std::max(1,wd->GetProjectilesPerShot()));
         w.splash=wd->GetAreaOfEffect(); w.heightMod=wd->GetHeightMod(); w.cylinder=wd->GetCylinderTargetting();
+        // Engine Weapon::GetLeadVec can predict anywhere from boost to
+        //2-boost times actual velocity. Cache definition metadata once, not
+        // live weapon state or hidden enemy data in the formation loop.
+        w.leadScale=2.f-std::clamp(wd->GetPredictBoost(),0.f,1.f);
+        w.targetMoveError=std::max(0.f,wd->GetTargetMoveError());
         const std::string weaponType=wd->GetType();
         w.ballistic=weaponType=="Cannon";
         w.instant=weaponType=="BeamLaser" || weaponType=="LightningCannon" || weaponType=="Melee";
@@ -107,6 +125,14 @@ const CRangedWorld::Capabilities& CRangedWorld::CapabilitiesFor(CCircuitDef* def
             && !(def->GetRangedPolicy().lowTrajectory && w.ballistic && wd->GetHighTrajectory()==2);
         w.speed=wd->GetProjectileSpeed();
         w.gravity=wd->GetMyGravity()>0.f ? wd->GetMyGravity() : -circuit->GetMap()->GetGravity();
+        w.heightBoost=wd->GetHeightBoostFactor();
+        w.starburst=weaponType=="StarburstLauncher";
+        if(weaponType=="MissileLauncher" && wd->GetTrajectoryHeight()>0.f) {
+            w.pursuit.height=wd->GetTrajectoryHeight(); w.pursuit.maxSpeed=w.speed;
+            w.pursuit.startSpeed=wd->GetStartVelocity(); w.pursuit.accel=wd->GetWeaponAcceleration();
+            w.pursuit.aoe=wd->GetAreaOfEffect();
+        }
+        w.highFixed=w.ballistic && w.high && wd->GetHighTrajectory()==1;
         c.weapons.push_back(std::move(w));
     }
     return c;
@@ -127,6 +153,7 @@ void CRangedWorld::Refresh()
     largestRange=bounds.largestRange; largestStaticRange=bounds.largestStaticRange;
     largestCohortHazard=bounds.largestCohortHazard;
     nonnegativeHazardCosts=bounds.nonnegativeHazardCosts; finiteStaticHazards=bounds.finiteStaticHazards;
+    largestGhostHazard=observation->LargestGhostHazard(); // owner 2026-11-02 ghost porc
     observation->BindFriends(circuit);
     largestFriendRadius=0.f; // slots only; friends' radius comes from the observation per query
     ObserveHistory(now);
@@ -377,7 +404,96 @@ void CRangedWorld::Nearby(const AIFloat3& pos,float radius,std::vector<int>& res
         if(contacts[i].pos.SqDistance2D(pos)<=radius*radius) result.push_back(i);
     });
 }
-bool CRangedWorld::Safe(const AIFloat3& from,const AIFloat3& to,float margin,bool escaping,float press) const
+bool CRangedWorld::KiteIgnored(const Contact& c) const
+{
+    if(c.ghost) return false;
+    if(c.def==nullptr) {
+        // Never-identified ground dot, moving beyond radar jiggle.
+        if(!(kiteDotSpeed>0.f) || c.airDot || c.seenDef!=nullptr) return false;
+        return c.velocity.x*c.velocity.x+c.velocity.z*c.velocity.z>kiteDotSpeed*kiteDotSpeed;
+    }
+    return kiteMinTech>0.f && c.mobile && c.tech<kiteMinTech && !c.def->IsEnemyRoleAny(CCircuitDef::COMM);
+}
+bool CRangedWorld::PorcHazardIgnored(const Contact& c) const
+{
+    // A structure (live or ghost, identified) outside the hull's porc_hazards list is no hazard.
+    // Unidentified dots and blind-hit origins (no def) keep their hazard; mobiles are unchanged.
+    const RangedPolicy* p=porcFilter;
+    if(p==nullptr || !p->porcHazardList) return false;
+    if(porcExempt>=0 && c.id==porcExempt) return true;   // the group's assault target
+    // ... and every heavy porc of its cluster (within 1200 of it): a Bastion beside the Persecutor
+    // being assaulted otherwise still keeps the group out of range (arena 2026-11-23).
+    if(porcExempt>=0 && c.def!=nullptr && p->heavyPorcDefs.count(c.def->GetId())>0
+        && c.pos.SqDistance2D(porcExemptPos)<=1200.f*1200.f) return true;
+    if(c.def==nullptr) return false;
+    if(c.mobile && !c.ghost) return false;
+    return p->porcHazardDefs.count(c.def->GetId())==0;
+}
+bool CRangedWorld::AssaultJoin(int porc,int unit,int frame,int minGroup,int maxWaitFrames,int& waiting)
+{
+    // Owner 2026-11-23: bounded registry (stale observation->assaults dropped after 60 s, members after 3 s).
+    for(auto it=observation->assaults.begin();it!=observation->assaults.end();) {
+        if(frame-it->second.last>FRAMES_PER_SEC*60) it=observation->assaults.erase(it); else ++it;
+    }
+    CRangedObservation::Assault& a=observation->assaults[porc];
+    if(a.first<0) a.first=frame;
+    a.last=frame;
+    a.waiting[unit]=frame;
+    for(auto it=a.waiting.begin();it!=a.waiting.end();) {
+        if(frame-it->second>FRAMES_PER_SEC*3) it=a.waiting.erase(it); else ++it;
+    }
+    waiting=int(a.waiting.size());
+    if(a.go<0 && (waiting>=minGroup || frame-a.first>=maxWaitFrames)) {
+        a.go=frame;
+        circuit->LOG("RANGED: assault go porc=%d waiting=%d after=%.0fs",porc,waiting,float(frame-a.first)/FRAMES_PER_SEC);
+    }
+    return a.go>=0;
+}
+float CRangedWorld::GuardMetal(int porc,const AIFloat3& at,float radius) const
+{
+    std::vector<int> found;  // not "near": a Windows header macro
+    Nearby(at,radius,found);
+    float total=0.f;
+    for(int i:found) {
+        const auto& c=contacts[i];
+        if(c.id==porc || c.def==nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y<-20.f) continue;
+        if(c.pos.SqDistance2D(at)>radius*radius) continue;
+        const float health=c.def->GetHealth()>0.f ? std::clamp(c.health/c.def->GetHealth(),0.f,1.f) : 1.f;
+        total+=c.cost*health;
+    }
+    for(const auto& g:ghosts) {
+        if(g.id==porc || g.def==nullptr || !g.armed || g.pos.SqDistance2D(at)>radius*radius) continue;
+        total+=g.cost;
+    }
+    return total;
+}
+float CRangedWorld::AssaultMetal(const AIFloat3& at,float radius) const
+{
+    float total=0.f;
+    for(const auto& [id,slot]:slots) {
+        if(slot.pos.SqDistance2D(at)>radius*radius) continue;
+        CCircuitUnit* u=circuit->GetTeamUnit(id);
+        if(u==nullptr || u->IsDead() || !u->GetCircuitDef()->GetRangedPolicy().outrangeAssault) continue;
+        total+=u->GetCircuitDef()->GetCostM()*std::clamp(u->GetHealthPercent(),0.f,1.f);
+    }
+    return total;
+}
+bool CRangedWorld::CommanderContact(const Contact& c)
+{
+    return !c.ghost && c.mobile && c.def!=nullptr && c.def->IsEnemyRoleAny(CCircuitDef::COMM);
+}
+bool CRangedWorld::SpamHazardIgnored(const Contact& c) const
+{
+    // Identified mobile spam of the hull's roster (the controller's Spam rule for identified contacts),
+    // or a dot last seen as such. Never a ghost (structure) or a commander.
+    const RangedPolicy* p=spamFilter;
+    if(p==nullptr || c.ghost) return false;
+    const CCircuitDef* d=c.def!=nullptr ? c.def : c.seenDef;
+    if(d==nullptr || !d->IsMobile() || d->IsEnemyRoleAny(CCircuitDef::COMM)) return false;
+    if(c.def!=nullptr && !c.mobile) return false;
+    return (p->spamMaxCost>0.f && d->GetCostM()<=p->spamMaxCost) || p->spamDefs.count(d->GetId())>0;
+}
+bool CRangedWorld::Safe(const AIFloat3& from,const AIFloat3& to,float margin,bool escaping,float press,float ghostRange) const
 {
     const AIFloat3 center=(from+to)*.5f;
     // Only static hazards can reject this predicate. Preserve the old bounds
@@ -386,7 +502,7 @@ bool CRangedWorld::Safe(const AIFloat3& from,const AIFloat3& to,float margin,boo
     const float query=(margin>=0.f && finiteStaticHazards?largestStaticRange:largestRange)+margin+std::sqrt(from.SqDistance2D(to))*.5f;
     const bool safe=!staticHazards.Any(P(center),query,[&](int i) {
         const auto& c=contacts[i];
-        const float hazard=HazardFor(c,press);
+        const float hazard=Hz(c,press);
         if(!(hazard>0.f)) return false;
         const float radius=hazard+margin;
         if(escaping) return !ranged::SafeSegment(P(from),P(to),P(c.pos),radius);
@@ -398,25 +514,131 @@ bool CRangedWorld::Safe(const AIFloat3& from,const AIFloat3& to,float margin,boo
         // the old expensive query and checks static-bound reduction in-engine.
         bool legacy=true;
         enemies.Query(P(center),largestRange+margin+std::sqrt(from.SqDistance2D(to))*.5f,[&](int i) {
-            const auto& c=contacts[i]; if(!legacy || HazardFor(c,press)<=0.f || c.mobile) return;
-            const float radius=HazardFor(c,press)+margin;
+            const auto& c=contacts[i]; if(!legacy || Hz(c,press)<=0.f || c.mobile) return;
+            const float radius=Hz(c,press)+margin;
             legacy=escaping ? ranged::SafeSegment(P(from),P(to),P(c.pos),radius)
                 : ranged::SegmentDistanceSq(P(c.pos),P(from),P(to))>=radius*radius;
         });
         if(legacy!=safe) circuit->LOG("[INVARIANT] INV-161 ranged safety query differs from legacy predicate");
     }
-    return safe;
+    return safe && !GhostBlocks(from,to,margin,escaping,press,ghostRange);
 }
-float CRangedWorld::Danger(const AIFloat3& pos,float margin,float press) const
+bool CRangedWorld::GhostBlocks(const AIFloat3& from,const AIFloat3& to,float margin,bool escaping,float press,float ghostRange) const
+{
+    if(!(ghostRange>0.f) || ghosts.empty()) return false;
+    const AIFloat3 center=(from+to)*.5f;
+    return ghostHazards.Any(P(center),largestGhostHazard+std::max(0.f,margin)+std::sqrt(from.SqDistance2D(to))*.5f,[&](int i) {
+        const auto& c=ghosts[i];
+        if(c.groundRange>ghostRange) return false;
+        const float hazard=Hz(c,press);
+        if(!(hazard>0.f)) return false;
+        const float radius=hazard+margin;
+        if(escaping) return !ranged::SafeSegment(P(from),P(to),P(c.pos),radius);
+        return !(ranged::SegmentDistanceSq(P(c.pos),P(from),P(to))>=radius*radius);
+    });
+}
+// Owner 2026-11-07 (Sector 318C): an unseen heavy laser tower hit Thugs
+// whose sight is shorter than its reach. Bounded: at most 32 live hazards per
+// AI, merged when a new origin lies within 128 of an old one; expired on read.
+void CRangedWorld::AddBlindHit(const AIFloat3& origin,float reach,int until)
+{
+    if(!(reach>0.f) || !std::isfinite(origin.x) || !std::isfinite(origin.z)) return;
+    const int now=circuit->GetLastFrame();
+    for(size_t i=0;i<blindHits.size();) {
+        if(blindUntil[i]<=now) { blindHits[i]=blindHits.back(); blindHits.pop_back(); blindUntil[i]=blindUntil.back(); blindUntil.pop_back(); continue; }
+        if(blindHits[i].pos.SqDistance2D(origin)<128.f*128.f) {
+            blindHits[i].hazardRadius=std::max(blindHits[i].hazardRadius,reach);
+            blindHits[i].groundRange=blindHits[i].hazardRadius;
+            blindUntil[i]=std::max(blindUntil[i],until); return;
+        }
+        ++i;
+    }
+    if(blindHits.size()>=32) return;
+    Contact c; c.id=-1; c.def=nullptr; c.pos=origin; c.armed=true; c.mobile=false; c.ghost=true;
+    c.groundRange=reach; c.hazardRadius=reach; c.cost=0.f;
+    blindHits.push_back(c); blindUntil.push_back(until);
+}
+const CRangedWorld::Contact* CRangedWorld::BlindDanger(const AIFloat3& pos,float margin,float& penetration)
+{
+    const int now=circuit->GetLastFrame();
+    const Contact* deepest=nullptr; penetration=0.f;
+    for(size_t i=0;i<blindHits.size();++i) {
+        if(blindUntil[i]<=now) continue;
+        const float depth=blindHits[i].hazardRadius+margin-std::sqrt(pos.SqDistance2D(blindHits[i].pos));
+        if(depth>penetration) { penetration=depth; deepest=&blindHits[i]; }
+    }
+    return deepest;
+}
+bool CRangedWorld::BlindCovers(const AIFloat3& from,const AIFloat3& to,float margin,bool escaping)
+{
+    const int now=circuit->GetLastFrame();
+    for(size_t i=0;i<blindHits.size();++i) {
+        if(blindUntil[i]<=now) continue;
+        const float r=blindHits[i].hazardRadius+margin;
+        if(escaping ? !ranged::SafeSegment(P(from),P(to),P(blindHits[i].pos),r)
+            : ranged::SegmentDistanceSq(P(blindHits[i].pos),P(from),P(to))<r*r) return true;
+    }
+    return false;
+}
+void CRangedWorld::NearbyGhosts(const AIFloat3& pos,float margin,float ghostRange,float press,std::vector<int>& result) const
+{
+    result.clear();
+    if(!(ghostRange>0.f) || ghosts.empty()) return;
+    ghostHazards.Query(P(pos),largestGhostHazard+std::max(0.f,margin),[&](int i) {
+        const auto& c=ghosts[i];
+        if(c.groundRange>ghostRange) return;
+        const float hazard=Hz(c,press);
+        if(hazard>0.f && pos.SqDistance2D(c.pos)<std::pow(hazard+margin,2.f)) result.push_back(i);
+    });
+}
+float CRangedWorld::Danger(const AIFloat3& pos,float margin,float press,float ghostRange,float staticMargin) const
 {
     float danger=0.f;
-    enemies.Query(P(pos),largestRange+margin,[&](int i) {
-        const auto& c=contacts[i]; const float hazard=HazardFor(c,press); if(hazard<=0.f) return;
-        if(pos.SqDistance2D(c.pos)<std::pow(hazard+margin,2.f)) danger+=c.cost;
+    const float fixedMargin=staticMargin<0.f?margin:staticMargin;
+    const float queryMargin=std::max(margin,fixedMargin);
+    enemies.Query(P(pos),largestRange+queryMargin,[&](int i) {
+        const auto& c=contacts[i]; const float hazard=Hz(c,press); if(hazard<=0.f) return;
+        const float m=c.mobile?margin:fixedMargin;
+        if(pos.SqDistance2D(c.pos)<std::pow(hazard+m,2.f)) danger+=c.cost;
+    });
+    if(ghostRange>0.f && !ghosts.empty()) ghostHazards.Query(P(pos),largestGhostHazard+std::max(0.f,fixedMargin),[&](int i) {
+        const auto& c=ghosts[i]; if(c.groundRange>ghostRange) return;
+        const float hazard=Hz(c,press); if(hazard<=0.f) return;
+        if(pos.SqDistance2D(c.pos)<std::pow(hazard+fixedMargin,2.f)) danger+=c.cost;
     });
     return danger;
 }
-int CRangedWorld::DangerSign(const AIFloat3& pos,float margin,float press) const
+std::string CRangedWorld::ExplainLeg(const AIFloat3& from,const AIFloat3& to,float margin,float press,float ghostRange,float staticMargin) const
+{
+    // Trace only: segment test as Safe (statics + ghosts, non-escaping) and point test as DangerSign at 'to'.
+    std::string out; int n=0;
+    const float fixedMargin=staticMargin<0.f?margin:staticMargin;
+    const auto add=[&](const Contact& c,const char* why,float hz,float m,float dist) {
+        if(n>=4) return; ++n;
+        char buf[200];
+        snprintf(buf,sizeof(buf)," [%s %s id=%d %s%s hz=%.0f m=%.0f dist=%.0f at=%.0f,%.0f]",why,
+            c.def?c.def->GetDef()->GetName():"dot",c.id,c.ghost?"ghost":(c.mobile?"mobile":"static"),c.los?"":" nolos",hz,m,dist,c.pos.x,c.pos.z);
+        out+=buf;
+    };
+    const auto scan=[&](const std::vector<Contact>& list,bool ghostList) {
+        for(const auto& c:list) {
+            if(ghostList && c.groundRange>ghostRange) continue;
+            const float hz=Hz(c,press); if(!(hz>0.f)) continue;
+            if(!c.mobile || c.ghost) {
+                const float r=hz+margin;
+                const float d2=ranged::SegmentDistanceSq(P(c.pos),P(from),P(to));
+                if(d2<r*r) add(c,"leg",hz,margin,std::sqrt(d2));
+            }
+            const float m=(c.mobile && !c.ghost)?margin:fixedMargin;
+            const float pd2=to.SqDistance2D(c.pos);
+            if(c.cost>0.f && pd2<std::pow(hz+m,2.f)) add(c,"point",hz,m,std::sqrt(pd2));
+        }
+    };
+    scan(contacts,false);
+    if(ghostRange>0.f) scan(ghosts,true);
+    return out.empty()?std::string(" [none]"):out;
+}
+int CRangedWorld::DangerSign(const AIFloat3& pos,float margin,float press,float ghostRange,float staticMargin) const
 {
     // Callers ask ==0 or >0, not a magnitude. Nonnegative finite contributions
     // permit existence short-circuiting without changing either comparison.
@@ -424,15 +646,24 @@ int CRangedWorld::DangerSign(const AIFloat3& pos,float margin,float press) const
     // represents NaN, for which both original comparisons are false.
     int result;
     if(!nonnegativeHazardCosts) {
-        const float value=Danger(pos,margin,press);
+        const float value=Danger(pos,margin,press,ghostRange,staticMargin);
         result=value>0.f?1:value==0.f?0:-1;
-    } else result=enemies.Any(P(pos),largestRange+margin,[&](int i) {
-        const auto& c=contacts[i]; const float hazard=HazardFor(c,press);
-        return hazard>0.f && c.cost>0.f
-            && pos.SqDistance2D(c.pos)<std::pow(hazard+margin,2.f);
-    }) ? 1 : 0;
+    } else {
+        const float fixedMargin=staticMargin<0.f?margin:staticMargin;
+        const auto hit=[&](const Contact& c) {
+            const float hazard=Hz(c,press);
+            const float m=(c.mobile && !c.ghost)?margin:fixedMargin;
+            return hazard>0.f && c.cost>0.f
+                && pos.SqDistance2D(c.pos)<std::pow(hazard+m,2.f);
+        };
+        result=enemies.Any(P(pos),largestRange+std::max(margin,fixedMargin),[&](int i) { return hit(contacts[i]); }) ? 1 : 0;
+        // Ghost costs are filtered finite and nonnegative at Refresh.
+        if(result==0 && ghostRange>0.f && !ghosts.empty()
+            && ghostHazards.Any(P(pos),largestGhostHazard+std::max(0.f,fixedMargin),[&](int i) {
+                return ghosts[i].groundRange<=ghostRange && hit(ghosts[i]); })) result=1;
+    }
     if(verifyRangedQueries) {
-        const float value=Danger(pos,margin,press);
+        const float value=Danger(pos,margin,press,ghostRange,staticMargin);
         const int expected=value>0.f?1:value==0.f?0:-1;
         if(result!=expected) circuit->LOG("[INVARIANT] INV-161 ranged danger sign differs from ordered sum");
     }
@@ -548,30 +779,92 @@ bool CRangedWorld::FriendlyLine(const Weapon& w,int id,const AIFloat3& from,cons
 }
 float CRangedWorld::Range(const Weapon& w,const AIFloat3& from,const AIFloat3& to) const
 {
-    const float h=(to.y-from.y)*w.heightMod;
-    if(w.cylinder>0.f) return std::fabs(h)<w.cylinder*w.range ? w.range : 0.f;
-    // Conservative uphill correction; do not assume bonus downhill reach.
-    // The engine remains authoritative for actual firing reach and aim.
-    return w.ballistic ? std::max(0.f,w.range-std::max(0.f,h)) : std::sqrt(std::max(0.f,w.range*w.range-h*h));
+    // Owner 2026-11-12: a static_exact_reach hull (Barrage) measures the height
+    // difference to the ground under the target, not to its mid point: a 90-tall
+    // Twin Guard cut the Barrage ring from 530 to 507, inside Beamer reach.
+    const float toY=exactStatic ? std::min(to.y,circuit->GetTerrainManager()->GetAreaData()->GetElevationAt(to.x,to.z)) : to.y;
+    // Owner 2026-11-15 (Kolmogorov: Fatboys and Myrmidons misjudged hills): the
+    // engine's own reach (util/WeaponReach.h: TestRange + Cannon GetStaticRange2D),
+    // shorter firing uphill, longer from a hilltop. The old ballistic estimate,
+    // range minus the rise, never granted the downhill boost and under-cut uphill.
+    weapon_reach::Ballistics b;
+    b.range=w.range; b.heightMod=w.heightMod; b.cylinder=w.cylinder;
+    if(w.ballistic) { b.kind=weapon_reach::Kind::CANNON; b.speed=w.speed; b.gravity=w.gravity; b.heightBoost=w.heightBoost; }
+    else if(w.starburst) b.kind=weapon_reach::Kind::STARBURST;
+    return weapon_reach::Reach2D(b,from.y,toY);
+}
+float CRangedWorld::StandoffRange(const Weapon& w,const AIFloat3& to,const AIFloat3& dir,float fraction) const
+{
+    const auto* area=circuit->GetTerrainManager()->GetAreaData();
+    auto standAt=[&](float r) {
+        AIFloat3 p(to.x+dir.x*r,0.f,to.z+dir.z*r);
+        CTerrainManager::CorrectPosition(p);
+        p.y=area->GetElevationAt(p.x,p.z);
+        return p;
+    };
+    // Fixed point of r = Range(stand(r), to) * fraction from the flat guess; the
+    // reach changes slowly with r, so two or three steps settle within 8 elmos.
+    float r=w.range*fraction;
+    for(int i=0;i<3;++i) {
+        const float next=Range(w,standAt(r),to)*fraction;
+        if(std::fabs(next-r)<8.f) return std::min(r,next);
+        r=next;
+        if(r<=0.f) break;
+    }
+    if(r>0.f) {
+        // not settled: never stand where the last test says the shot falls short
+        r=std::min(r,Range(w,standAt(r),to)*fraction);
+        if(r>0.f) return r;
+    }
+    // Kolmogorov 2026-11-15 replay: a target on a plateau 300+ above is out of a
+    // Fatboy's reach from any foot of the slope (the shell cannot climb that high).
+    // Walk the ring inwards: the first radius whose own stand reaches is taken,
+    // which puts the stand up on the plateau. At most 5 more elevation reads.
+    static constexpr float steps[]={.85f,.7f,.55f,.4f,.25f};
+    for(const float k:steps) {
+        const float q=w.range*fraction*k;
+        if(Range(w,standAt(q),to)*fraction>=q) return q;
+    }
+    return 0.f;
 }
 bool CRangedWorld::Trajectory(const Weapon& w,const AIFloat3& from,const AIFloat3& to) const
 {
-    if(w.fake || w.high) return true; // starburst/carrier requires actual firing fixture
+    if(w.fake) return true; // carrier requires actual firing fixture
+    const auto* area=circuit->GetTerrainManager()->GetAreaData();
+    // Owner 2026-12-05 (Darkside 34:00, a Catapult held T1 targets behind a small cliff and
+    // never fired): a trajectoryHeight missile was "high", so always clear. Test its pursuit
+    // curve as the engine does; a close target falls back to the straight ray below.
+    bool line=false;
+    if(w.pursuit.height>0.f) {
+        const auto shot=weapon_reach::PursuitClear(w.pursuit,from.x,from.y+24.f,from.z,to.x,to.y+16.f,to.z,
+            [area](float x,float z){ return area->GetElevationAt(x,z); });
+        if(shot!=weapon_reach::PursuitShot::LINE) return shot==weapon_reach::PursuitShot::CLEAR;
+        line=true;
+    }
+    if(w.high && !w.highFixed && !line) return true; // starburst, switchable arcs: range only
     const float distance=std::sqrt(from.SqDistance2D(to));
-    const int steps=std::max(1,int(distance/32.f));
+    // Owner 2026-11-24 (cliff-top Persecutor: the engine refused shots this called clear): 16-elmo
+    // samples (32 stepped over cliff lips); as the engine, a cannon's last 1/16 is not tested and a
+    // straight shot stopped by the ground within its AoE of the target still lands.
+    const int steps=std::max(1,int(distance/16.f));
+    const int last=w.ballistic ? std::max(1,int(steps*.9375f)) : steps;
     float tangent=0.f;
     if(w.ballistic && w.speed>0.f && w.gravity>0.f) {
         const float v2=w.speed*w.speed;
         const float disc=v2*v2-w.gravity*(w.gravity*distance*distance+2.f*(to.y-from.y)*v2);
         if(disc<0.f) return false;
-        tangent=(v2-std::sqrt(disc))/std::max(1.f,w.gravity*distance);
+        // a fixed highTrajectory=1 cannon takes the high root (CCannon::CalcWantedDir)
+        tangent=((w.highFixed ? v2+std::sqrt(disc) : v2-std::sqrt(disc)))/std::max(1.f,w.gravity*distance);
     }
-    const auto* area=circuit->GetTerrainManager()->GetAreaData();
-    for(int i=1;i<steps;++i) {
+    for(int i=1;i<last;++i) {
         const float t=float(i)/steps, x=distance*t;
         const float y=w.ballistic && w.speed>0.f ? from.y+24.f+x*tangent-w.gravity*x*x*(1.f+tangent*tangent)/(2.f*w.speed*w.speed)
             : from.y+24.f+(to.y-from.y)*t;
-        if(area->GetElevationAt(from.x+(to.x-from.x)*t,from.z+(to.z-from.z)*t)>y) return false;
+        if(area->GetElevationAt(from.x+(to.x-from.x)*t,from.z+(to.z-from.z)*t)>y) {
+            if(w.ballistic) return false;
+            const float rest=distance-x, dy=to.y-y;
+            return rest*rest+dy*dy<=std::max(64.f,w.splash*w.splash);
+        }
     }
     return true;
 }

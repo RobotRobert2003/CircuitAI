@@ -20,6 +20,19 @@ namespace Invariants {
     bool inv50Done = false;   // D-120
     bool inv51Done = false;   // D-121
     // INV-189 (heavy delivery arrival) retired with the donation path, D-457.
+    // Event-time check only: heavy combat gifts remain TECH-owned through travel.
+    // Re-resolve the anchor at handover, including a commander lost mid-flight.
+    bool HeavyDeliveryArrival(CCircuitUnit@ unit, int recipient, int carrierId) {
+        const AIFloat3 anchor = TechHeavyDelivery::ArrivalAnchor(unit is null ? -1 : unit.id,recipient);
+        const float radius = TechHeavyDelivery::ArrivalRadius();
+        const bool valid = unit !is null && carrierId < 0 && Team::IsAlly(recipient)
+            && recipient != ai.teamId && anchor.x >= 0.0f && anchor.z >= 0.0f
+            && anchor.x < AiTerrainWidth() && anchor.z < AiTerrainHeight()
+            && MapHelpers::SqDist(unit.GetPos(ai.frame), anchor) <= radius * radius;
+        if (!valid) Violation("INV-189", unit is null ? "missing" : "" + unit.id,
+            "heavy delivery attempted outside authorized arrival area or before carrier release");
+        return valid;
+    }
     dictionary inv53Idle;     // D-123: air constructor id -> samples in a row it did nothing
     dictionary turretBlockedSince;   // D-289: INV-200 - waiting turret id -> first check with an assistable factory in reach
     void Violation(const string &in id, const string &in key, const string &in msg)
@@ -74,7 +87,7 @@ namespace Invariants {
         // The finite heavy batch has its own admission budget. Exempt only
         // verified production provenance, not every heavy unit or whole role.
         const bool heavyBatch = TechHeavyRush::IsBatchProduction(u);
-        if (!builder && !coastal && !pressure && !nukeRecon && !heavyBatch && !FrontlineEngineering::IsFiendProduct(u)
+        if (!builder && !coastal && !pressure && !nukeRecon && !heavyBatch && !TechBaseResponse::defenders.exists("" + u.id) && !FrontlineEngineering::IsFiendProduct(u)
             && !TechGantry::IsAdmittedProduction(u) && mi < TechPlan::CombatGate())
             Violation("INV-010", u.circuitDef.GetName(), "combat unit " + u.circuitDef.GetName() + " " + u.id + " produced at +" + int(mi) + " metal under the gate " + int(TechPlan::CombatGate()));
     }
@@ -97,10 +110,10 @@ namespace Invariants {
             const float mi = Economy::GetMinMetalIncomeLast10s();
             const float ei = Economy::GetMinEnergyIncomeLast10s();
             if (TechEconomyMath::MexesBlockReactor(true, false,
-                aiEconomyMgr.energy.pull > ei || ei < EcoPlanner::TargetEnergy(mi), mi,
+                aiEconomyMgr.energy.pull > ei || ei < EcoPlanner::TargetEnergy(mi), TechBuild::ReactorMetalSurplus(), mi,
                 Global::RoleSettings::Tech::MinimumMetalIncomeForFUS, ei,
                 Global::RoleSettings::Tech::EcoFusionEnergyIncome))
-                Violation("INV-021", "fusion", "fusion admitted before mex upgrades without affordable energy relief");
+                Violation("INV-021", "fusion", "fusion admitted before mex upgrades without sustained metal surplus for energy relief");
         }
         const bool energy = name == UnitHelpers::GetWindNameForSide(side)
             || name == UnitHelpers::GetSolarNameForSide(side) || name == UnitHelpers::GetAdvSolarNameForSide(side)
@@ -453,7 +466,7 @@ namespace Invariants {
             const float mStor = aiEconomyMgr.metal.storage;
             const bool high = mStor > 0.0f && aiEconomyMgr.metal.current > Global::RoleSettings::Tech::T2ConstructorBankShare * mStor
                 && Factory::primaryT2BotLab !is null && !Lifecycle::IsRetiring(Factory::primaryT2BotLab)
-                && t2Cons < wanted;
+                && t2Cons < wanted && !TechBaseResponse::Emergency();
             if (!high || t2Cons > t2ConsAtHigh) { t2ConsHighSince = high ? ai.frame : -1; t2ConsAtHigh = t2Cons; }
             else if (t2ConsHighSince < 0) { t2ConsHighSince = ai.frame; t2ConsAtHigh = t2Cons; }
             else if (ai.frame - t2ConsHighSince >= 60 * SECOND) {

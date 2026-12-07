@@ -344,6 +344,8 @@ namespace RoleAir {
 
         Air_ApplyStartLimits();
         AirWaves::Init();
+        AirLiches::Init();
+        AirBomberTargets::Init();
 
         // Log all strategic objectives with distance from start
         ObjectiveHelpers::LogAllObjectivesFromStart(AiRole::AIR, "AIR");
@@ -406,6 +408,8 @@ namespace RoleAir {
         // T2 bomber waves: launch when the hold reaches the target, size the next wave
         if (AiPerfEnabled) AiPerfBeginLabel("air-waves");
         AirWaves::Update();
+        AirLiches::Update(); // Liche runs: in-flight target hierarchy
+        AirBomberTargets::Update(); // T2 bomber waves: the same hierarchy over economy targets
         if (AiPerfEnabled) AiPerfEndLabel();
         //LogUtil("Air update logic executed", 5);
     }
@@ -577,6 +581,8 @@ namespace RoleAir {
                 && energyIncome >= Global::RoleSettings::Air::SecondT2AirConstructorEnergyIncome) {
                 minT2Cons = maxT2Cons;
             }
+            // owner 2026-12-01: T2 air constructors lent to a FRONT's high-ground artillery (AirArtillery) are replaced at once
+            minT2Cons += AirArtillery::LentT2();
             if (minT2Cons > 0) {
                 array<string> t2AirCons; t2AirCons = { "armaca", "coraca", "legaca" };
                 int haveT2Cons = UnitDefHelpers::SumUnitDefCounts(t2AirCons);
@@ -705,6 +711,12 @@ namespace RoleAir {
     // wave escorts/bombers. Other aircraft retain their native task selection.
     IUnitTask@ Air_MilitaryAiMakeTask(CCircuitUnit@ u)
     {
+        IUnitTask@ picketTask = AirRadarPickets::TaskFor(u);   // owner 2026-11-24: lane radar pickets
+        if (picketTask !is null) return picketTask;
+        IUnitTask@ infiltrateTask = AirEdgeInfiltrate::TaskFor(u);   // owner 2026-12-05: pre-nuke edge scouts
+        if (infiltrateTask !is null) return infiltrateTask;
+        IUnitTask@ edgeTask = AirEdgeWatch::TaskFor(u);   // owner 2026-12-04: edge watch scouts
+        if (edgeTask !is null) return edgeTask;
         IUnitTask@ defenceTask = AirBaseResponse::TaskFor(u);
         if (defenceTask !is null) { AirScoutSweep::Exclude(u); return defenceTask; }
         IUnitTask@ sweepTask = AirScoutSweep::TaskFor(u);
@@ -718,6 +730,8 @@ namespace RoleAir {
         if (navalTask !is null) return navalTask;
         IUnitTask@ homeTask = AirProduction::HomeTask(u);
         if (homeTask !is null) return homeTask;
+        IUnitTask@ licheTask = AirLiches::MakeTask(u);
+        if (licheTask !is null) return licheTask;
         IUnitTask@ raidTask = AirRaids::MakeTask(u);
         if (raidTask !is null) return raidTask;
         IUnitTask@ waveTask = AirWaves::MakeTask(u);
@@ -728,7 +742,11 @@ namespace RoleAir {
     void Air_MilitaryAiUnitRemoved(CCircuitUnit@ unit, Unit::UseAs usage)
     {
         AirProduction::Removed(unit);
+        AirRadarPickets::Removed(unit);
+        AirEdgeWatch::Removed(unit);
+        AirEdgeInfiltrate::Removed(unit);
         AirWaves::OnUnitRemoved(unit);
+        AirLiches::Removed(unit);
     }
 
     void Air_MilitaryAiTaskRemoved(IUnitTask@ task, bool done)

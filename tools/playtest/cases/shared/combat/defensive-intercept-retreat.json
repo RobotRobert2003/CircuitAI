@@ -1,0 +1,181 @@
+{
+  "name": "defensive-intercept-retreat",
+  "unit": "armstump",
+  "side": "armada",
+  "role": "FRONT",
+  "description": "A commander accompanies a successful inward push, then backs beyond the 40% boundary. The response must release only after an observer confirms that same commander crossed the boundary. A close energy victim establishes the real loss alarm before retreat; the reserve starts farther back so this fixture measures a physical escape across the boundary rather than the kill scenario. Positive commander identity may be maintained on radar during admission; the escape check must not depend on a circling scout providing continuous LOS. The forward site uses the vehicle-reachable part of the field; the earlier2800 site could not be reached within the admission radius. The reserve is lateral to this path to allow a living commander to escape.",
+  "map": "Comet Catcher Remake 1.8",
+  "map_key": "comet",
+  "starts": [
+    [
+      1000,
+      1000
+    ],
+    [
+      7200,
+      1000
+    ]
+  ],
+  "camera": [
+    2700,
+    1000,
+    2400
+  ],
+  "photos": [],
+  "enemy_destination": [
+    1900,
+    1000
+  ],
+  "hold_friendly": false,
+  "command_breakdown": true,
+  "batch_spawn": true,
+  "min_spawn_spacing": 38,
+  "groups": [
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 24,
+      "position": [
+        1600,
+        3600
+      ],
+      "spacing": 75,
+      "columns": 6,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 4,
+      "position": [
+        2550,
+        1000
+      ],
+      "spacing": 140,
+      "columns": 4,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armfav",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2600,
+        1000
+      ],
+      "after_seconds": 15,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corcom",
+      "team": 1,
+      "count": 1,
+      "position": [
+        2294,
+        1000
+      ],
+      "after_seconds": 18,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corak",
+      "team": 1,
+      "count": 16,
+      "position": [
+        2500,
+        1000
+      ],
+      "spacing": 100,
+      "columns": 4,
+      "after_seconds": 18,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2600,
+        1000
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armrad",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2400,
+        1500
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3600,
+        1000
+      ],
+      "after_seconds": 12
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2294,
+        1150
+      ],
+      "after_seconds": 10
+    }
+  ],
+  "completion_after_seconds": 210,
+  "checks": "defensive-intercept-retreat",
+  "commander_all_teams": true,
+  "commander_override_all_teams": true,
+  "commander_observation": true,
+  "height_probe": [
+    [
+      2400,
+      500,
+      3400,
+      1500,
+      10
+    ]
+  ],
+  "commander_overrides": {
+    "cloak_posture": 0,
+    "front_cloak_income": 1000000,
+    "fallback_metal": 20000,
+    "health_retreat": 0
+  },
+  "assertions": {
+    "min_kills": 0,
+    "min_shooters": 0,
+    "min_damage": 0,
+    "max_losses": 24
+  },
+  "storage_scenario": "dg-intercept-retreat",
+  "fixture_coordinates": "eastward",
+  "enemy_commander_route": {
+    "approach": [
+      2294,
+      1000
+    ],
+    "retreat": [
+      4200,
+      1000
+    ],
+    "retreat_seconds": 28
+  },
+  "observation_frames": 1,
+  "defensive_priority_observation": true,
+  "defensive_hold_free": true,
+  "defensive_admission_trace": true
+}

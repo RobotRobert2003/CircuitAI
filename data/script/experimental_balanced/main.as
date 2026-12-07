@@ -6,14 +6,20 @@
 
 namespace Main {
 
-	// Weighted strategy configuration for HARD difficulty.
-	// Values are likelihoods in [0.0, 1.0] for enabling a given strategy.
-	// Adjust these to tune how often a strategy is chosen at game start.
+	// One roll (owner, 2026-10-30): exactly one rush, T3 35%, heavy T2 25%, nuke 25%, capital 10%; the 5% left is "none".
+	// Roll 2, on its own, adds the spam rush at Tech_Spam_Rush (85%); SingleRoll true would skip it.
+	// History: two rolls from 2026-10-17 (nuke 25%, T3 35%, heavy 25%, none 15%; spam 85%), T3 100% from 2026-10-26,
+	// T3 35% / heavy 25% / nuke 25% / capital 10% / none 5% from 2026-10-27 evening, T3 80% / nuke 10% / heavy 5% / capital 5% from 2026-10-28.
 	namespace StrategyWeights {
-		float Tech_Spam_Rush = 0.85f;   // 85% chance
-		float Tech_T3_RUSH = 0.35f;   // 35% chance
-		float Tech_NUKE_RUSH = 0.25f; // 25% chance
-		float Tech_T2_RUSH = 0.25f; // Independent finite heavy rush; TECH keeps the heavies (D-449)
+		bool SingleRoll = false;      // owner, 2026-10-27: the separate spam roll stays on
+		float Tech_NUKE_RUSH = 0.25f; // owner, 2026-10-30 (was 0.10)
+		float Tech_T3_RUSH = 0.35f;   // owner, 2026-10-30 (was 0.80)
+		float Tech_T2_RUSH = 0.25f;   // owner, 2026-10-30 (was 0.05): the finite heavy-delivery rush (TechHeavyRush)
+		float Tech_CAPITAL_RUSH = 0.10f; // owner, 2026-10-30 (was 0.05): T2-plant capital ships with fighter escorts (TechCapitalRush)
+		float Tech_Spam_Rush = 0.85f; // roll 2
+		// roll 3, on its own (owner, 2026-11-02): the heavy LRPC block at 500 metal/s
+		// (settings/shared/lrpc_block.as, systems/construction/lrpc_block.as)
+		float Tech_LRPC_BLOCK = 0.60f;
 	}
 
 	// Decide a boolean from a probability using AiDice with two weights: off vs on.
@@ -32,29 +38,107 @@ namespace Main {
 		// Start fresh (no strategies), then enable per dice outcome
 		Global::RoleSettings::Tech::StrategyMask = 0;
 
-		if (DecideEnabled(StrategyWeights::Tech_Spam_Rush)) {
+		// Roll 1: one main rush, mutually exclusive (any weight left below 1.0 is "none")
+		const float wNuke = AiMax(0.0f, StrategyWeights::Tech_NUKE_RUSH);
+		const float wT3 = AiMax(0.0f, StrategyWeights::Tech_T3_RUSH);
+		const float wT2 = AiMax(0.0f, StrategyWeights::Tech_T2_RUSH);
+		const float wCapital = AiMax(0.0f, StrategyWeights::Tech_CAPITAL_RUSH);
+		array<float>@ w = array<float>(5);
+		w[0] = wNuke;
+		w[1] = wT3;
+		w[2] = wT2;
+		w[3] = wCapital;
+		w[4] = AiMax(0.0f, 1.0f - wNuke - wT3 - wT2 - wCapital);
+		const int pick = AiDice(w);
+		if (pick == 0) Global::RoleSettings::Tech::EnableStrategy(Strategy::NUKE_RUSH);
+		else if (pick == 1) Global::RoleSettings::Tech::EnableStrategy(Strategy::T3_RUSH);
+		else if (pick == 2) Global::RoleSettings::Tech::EnableStrategy(Strategy::T2_RUSH);
+		else if (pick == 3) Global::RoleSettings::Tech::EnableStrategy(Strategy::CAPITAL_RUSH);
+
+		// Roll 2: the spam rush, on its own (none with the single roll)
+		const bool spam = !StrategyWeights::SingleRoll && DecideEnabled(StrategyWeights::Tech_Spam_Rush);
+		if (spam) {
 			Global::RoleSettings::Tech::EnableStrategy(Strategy::SPAM_RUSH);
 		}
-		if (DecideEnabled(StrategyWeights::Tech_T3_RUSH)) {
-			Global::RoleSettings::Tech::EnableStrategy(Strategy::T3_RUSH);
-		}
-		if (DecideEnabled(StrategyWeights::Tech_NUKE_RUSH)) {
-			Global::RoleSettings::Tech::EnableStrategy(Strategy::NUKE_RUSH);
-		}
 
-		// Append the new draw: preserve the order of the three established rolls.
-		if (DecideEnabled(StrategyWeights::Tech_T2_RUSH)) {
-			Global::RoleSettings::Tech::EnableStrategy(Strategy::T2_RUSH);
-		}
+		// Roll 3: the heavy LRPC block, on its own (owner, 2026-11-02); drawn last so
+		// rolls 1 and 2 keep their draws. Only a TECH builds it.
+		Global::LrpcBlock::Enabled = DecideEnabled(StrategyWeights::Tech_LRPC_BLOCK);
 
 		GenericHelpers::LogUtil(
 			"[Strategy] (EXPERIMENTAL BALANCED) Decided: Tech mask=" + Global::RoleSettings::Tech::StrategyMask +
-			" (" + StrategyUtil::NamesFromMask(Global::RoleSettings::Tech::StrategyMask) + ")",
-			2);
+			" (" + StrategyUtil::NamesFromMask(Global::RoleSettings::Tech::StrategyMask) + "); roll 1: "
+			+ (pick == 0 ? "NUKE_RUSH" : pick == 1 ? "T3_RUSH" : pick == 2 ? "T2_RUSH (heavy rush)" : pick == 3 ? "CAPITAL_RUSH" : "none")
+			+ (StrategyWeights::SingleRoll ? " (single roll)" : ", roll 2: spam rush " + (spam ? "on" : "off"))
+			+ ", roll 3: heavy LRPC block " + (Global::LrpcBlock::Enabled ? "on" : "off"),
+			1);
 	}
 
 	void AiMain()
 	{
+        ThugFireAtWill::Enabled = true;
+        // Missing working-copy policy. Existing pending-all overrides retain precedence.
+        Global::RoleSettings::Air::BankFunding = true; // AIR: bank funds energy/cons/T2 turrets; far mexes past a small home (owner 2026-10-17)
+        Global::RoleSettings::Air::FirstLabBankAssist = false; // off 2026-11-01 (@Barscrewl): Cent's floating support runs alone for the A/B; true brings ours back
+        Global::GremlinEcoFire::Enabled = true; // Gremlins scout, firing only at enemy economy (owner 2026-10-19)
+        Global::StealthScout::Enabled = true;   // owner 2026-11-16: spy bots + Gremlins scout stale enemy-side sectors, hold fire
+        Global::RoleSettings::Tech::LayoutNoRoomRetrySeconds = 1.0f; // owner 2026-10-19: no-room sweep backoff 1-3 s
+        Global::RoleSettings::Air::EcoSlotRetrySeconds = 2.0f;      // owner 2026-10-19: one AIR reactor order per slot per 2 s
+        Global::RoleSettings::Air::T2HeavyAirIncomeThreshold = 175.0f;
+        // owner 2026-11-08: a nuke rush TECH builds 1 silo - no second call (was 18 min, up to 8) and
+        // no silo per AFUS (was 1 + AFUS, up to NukeLimit); the FRONT silo grid was removed 2026-11-18 (restore from 040a722e7)
+        Global::RoleSettings::Tech::NukeRushSecondCallSeconds = -1;
+        Global::RoleSettings::Tech::NukeRushSiloPerAfus = false;
+        Global::RoleSettings::Tech::NukeLimit = 15;
+        Global::RoleSettings::Tech::HeavyAlternate = true; // owner 2026-10-22: late heavy batches alternate Thor / Titan (land and amphibious)
+        // owner 2026-10-26: after the t3rush units, every TECH gantry alternates these pairs, first unit first, on every map
+        Global::RoleSettings::Tech::HeavyPairArmada = array<string> = {"armbanth", "armthor", "armbanth", "armvang"}; // owner 2026-11-07: Titan, Thor, Titan, Vanguard on repeat
+        Global::RoleSettings::Tech::HeavyMoatedArmada = array<string> = {"armbanth"};                 // owner 2026-10-27: moated: only Titans (Thors cannot cross the water)
+        Global::RoleSettings::Tech::HeavyPairCortex = array<string> = {"corkorg", "corcat"};           // Juggernaut, Catapult
+        Global::RoleSettings::Tech::HeavyPairLegion = array<string> = {"legeheatraymech", "legelrpcmech"}; // Sol Invictus, Astraeus
+        Global::RoleSettings::Tech::NukeRushAfusSiloMetalIncome = 50.0f;
+        Global::RoleSettings::Tech::NukeRushAfusSiloEnergyIncome = 2000.0f;
+        Global::Military::NoTelchines = true;
+        // owner 2026-11-27 (Glitters, AI 14's T1 eco boxed AI 13's T3 in): once the first fusion stands FRONT
+        // reclaims its winds, solars, advanced solars and T1 converters (those on an ally's factory path first)
+        // and orders no more; the eco ladder stays off (was off 2026-11-08: smrt-test's eco scaling)
+        Global::RoleSettings::Front::ReclaimT1EnergyAfterFusion = true;
+        Global::RoleSettings::Front::NoT1EcoAfterFusion = true;
+        Global::RoleSettings::Front::ReclaimT1EnergyMargin = 1.0f;
+        Global::RoleSettings::Front::ReclaimAdvSolarMargin = 1.0f;
+        Global::RoleSettings::Front::ReclaimEnergyConcurrent = 6;
+        Global::RoleSettings::Front::AllyPaths = true;
+        Global::RoleSettings::Front::EcoLadder = false;          // owner 2026-11-08: our FRONT eco ladder off, smrt-test's eco scaling
+        Global::RoleSettings::Front::EcoPad = true;              // owner 2026-11-30: mini TECH eco pad after the second fusion (front_eco_pad.as)
+        Global::RoleSettings::Front::MexUpgradeFirst = false;    // owner 2026-11-08: our FRONT mex-upgrade pull off
+        Global::RoleSettings::Front::DirectGantry = true;        // owner 2026-11-09: T2 constructors order the gantry at 125 M / 5000 E for 10 s (native picker never chose one on smrt-test's eco)
+        Global::RoleSettings::Front::EcoLadderGantryMetalIncome = 225.0f;   // owner, 2026-10-25 (175 from 2026-10-18)
+        Global::RoleSettings::Front::EcoLadderGantryAfterAdvFusions = 1;
+        Global::RoleSettings::Front::EcoLadderLaterAdvFusionAtStart = true;
+        Global::RoleSettings::Front::EcoLadderFusionEquivalents = true; // owner 2026-10-31: geos and rezzed fusions of any faction count as fusions
+        Global::RoleSettings::Front::OverflowConverters = false; // owner 2026-11-08: off (was 2026-10-31 converter blocks); the per-minute [FRONT][Overflow] log stays on // owner 2026-10-31: energy overflow into T2 converter blocks (front_overflow.as)
+        Global::RoleSettings::Front::OverflowSeconds = 10;          // 2026-10-31 arm C: headless A/B (20 s, 3 at once) left 1,000-7,000 E/s over
+        Global::RoleSettings::Front::OverflowParallel = 6;
+        Global::RoleSettings::Front::OverflowFullBankParallel = 2;
+        Global::RoleSettings::Front::OverflowPullSeconds = 5;
+        Global::RoleSettings::Front::OverflowExtraT2Seconds = 20;
+        Global::RoleSettings::Front::T2FactoryNanos = 6; // owner 2026-10-25: a T2 lab's turrets from its frame (front_factory_nanos.as)
+        Global::RoleSettings::Front::T2FactoryNanosMax = 14; // owner 2026-10-25: up to 14 as the metal bank nears overflow
+    Global::RoleSettings::Front::GantryCaretakersMin = 10; // owner 2026-11-12: 10-14 turrets on a gantry, T1 constructors requisitioned (front_gantry_nanos.as)
+    Global::RoleSettings::Front::GantryCaretakersMax = 14;
+        Global::RoleSettings::Front::LabCorridor = true; // owner 2026-10-30: every T2 lab keeps a corridor to the enemy base, mexes only (front_lab_porc.as)
+        Global::RoleSettings::Front::LabPorc = true;     // owner 2026-10-30: T2 labs beyond 900 from our start get 2 pop-ups, a heavy plasma and a T2 flak
+        Global::RoleSettings::Front::Agitator = true;    // owner 2026-11-01: forward agitator at a front mex / porc 40%+ toward the enemy after the bank hit 50% (front_agitator.as)
+        Global::RoleSettings::Front::SpecialPorc = true; // owner 2026-11-01: Rattlesnake / Persecutor / Eviscerator there too while bank > 50%, 10 s min income > 100, a T2 lab stands
+        Global::RoleSettings::Front::Tactical = true;    // owner 2026-11-02: Paralyzer / Catalyst / Perdition just inside range of clustered enemy Pulsars / Bulwarks / Bastions near our mexes / porc (front_tactical.as)
+        Global::RoleSettings::Front::Recovery = true; // owner 2026-10-19: after losing the base, T1 eco and retake the mexes first (front_recovery.as)
+        Global::RoleSettings::Front::TimeTriggerForFirstT2LabMinMetalIncome = 20.0f; // 22-min T2 lab/plant trigger needs +20 metal (AI 11 ordered legavp at +3 after losing its base)
+        Global::Team::PinpointerPoolSize = 3;
+        Global::Spam::EdgePorcEnabled = true;
+        Global::AntiSpam::Enabled = true;  // owner 2026-10-27: hold enemy spam lanes (systems/combat/anti_spam.as)
+        Global::FrontRadar::Enabled = true; // owner 2026-10-27: long-range radars just behind the front (systems/combat/front_radar.as)
+        Global::FrontRadar::GhostEnabled = true; // owner 2026-10-27: the FRONT commander radars scouted enemy structures out of radar
+        Global::Spam::LaneReleaseAtEnd = true;
 		Global::RoleSettings::MexOwnershipEnabled = true;
 		// Also initialize before setupMap (and when reconstructing a saved game).
 		aiEconomyMgr.SetMexOwnership(true, Global::RoleSettings::MexOwnershipSeconds);
@@ -63,15 +147,48 @@ namespace Main {
 		Global::RoleSettings::MexClaim::TheatresEnabled = true;
 		Team::MexClaim::Setup();
 		Global::RoleSettings::Air::FundFirstLab = true;
+		// AIR Armada (owner, 2026-10-17): Liches from 150 metal/s (10 s minimum), launched with each bomber wave,
+		// own tiered targets: shields, Pulsar class, anti-nukes/silos, geo, gantries, T2 factories
+		// (src/settings/roles/air.as LichesEnabled, off there; systems/air/air_liches.as)
+		Global::RoleSettings::Air::LichesEnabled = true;
+		// AIR (owner, 2026-10-21): T2 bombers pick tiered economy targets the Liche way (advanced fusion, fusion,
+		// T2 converter, advanced geo, factory); the Liches guard the raid's bombers (owner, 2026-10-24)
+		// (src/settings/roles/air.as BomberTiersEnabled, off there; systems/air/air_strike_tiers.as)
+		Global::RoleSettings::Air::BomberTiersEnabled = true;
         Global::Commander::AfusDefenceRadius = Global::Commander::BaseRadius;
         Global::Commander::FrontRecovery = true;
+        Global::RoleSettings::Sea::FleetRerouteSeconds = 3; // owner 2026-10-19: SEA cohort chasing one target re-routes at most every 3 s
+        Global::RoleSettings::Sea::FleetReroutesPerTick = 8;     // and at most 8 such re-routes per tick (Glacial Gap lag)
         Global::Commander::FrontMexSeconds = 1.f;
         Global::RoleSettings::Tech::EcoFlakEnabled = true;
         Global::LolCannon::Enabled = true; // Ragnarok/Calamity/Starfall only via the gated FRONT/TECH program (owner 2026-10-21)
+        Global::RoleSettings::Tech::LayoutForwardTurretsEarly = true; // owner 2026-10-19: the forward turret block fills once the economy moves into it
+        Global::RoleSettings::Tech::LayoutForwardTurretDemand = true; // owner 2026-10-20: the forward cluster's advanced fusions and converters order its turrets (second round)
+        Global::RoleSettings::Tech::AfusAtOnce = 1;                   // owner 2026-10-20: one advanced fusion at a time, whoever orders it
+        Global::RoleSettings::Tech::LayoutGrowAnywhere = true;        // owner 2026-10-31: no AFUS/converter stop while buildable ground is left
+        Global::RoleSettings::Tech::LayoutGrowRings = 8;
+        Global::RoleSettings::Tech::LayoutGrowAheadRings = 4;
+        Global::RoleSettings::Tech::LayoutGrowMinScore = 0.6f;
+        Global::RoleSettings::Tech::LayoutGrowMaxBoxes = 36;
+        // owner 2026-11-01: 16+ turrets in reach of every advanced fusion and
+        // converter, 10-20 AFUS on cramped maps, no energy overflow past 10 AFUS
+        Global::RoleSettings::Tech::LayoutOverflowSupportColumns = 4;
+        Global::RoleSettings::Tech::LayoutOverflowSupportRows = 4;
+        Global::RoleSettings::Tech::CompactEcoModuleColumns = 4;
+        Global::RoleSettings::Tech::CompactEcoModuleRows = 4;
+        Global::RoleSettings::Tech::ConvertPastMetalFullAfus = 10;
+        Global::RoleSettings::Tech::CompactEcoModuleTightHaloElmos = 160.0f; // round 2: Coastlines Dry fit one module with a 288 halo
+        Global::RoleSettings::Tech::CompactEcoModuleBudget = 400;
+        Global::RoleSettings::Tech::LayoutOverflowRings = 12;               // round 2: Carrot Mountains' 8-ring sweep blocked after 3 blocks
+        Global::RoleSettings::Tech::LayoutForwardTurretMinimum = 12;  // owner 2026-10-20: T1 constructors put 12 turrets in the forward cluster before helping its economy
 		GenericHelpers::LogUtil("Running AiMain()", 1);
 
         // The opening Tick must search for gaps and raid just like later scouts.
         Global::ScoutRaid::KeepNativeScouts = 0;
+        Global::RoleSettings::Tech::HeavyDeliveryFrontEnabled = true;
+        Global::RoleSettings::Tech::HeavyDeliveryBlockedSeconds = 5.0f;
+        Global::RoleSettings::Tech::HeavyDeliveryFrontProbes = 40;        // owner 2026-11-01: Carrot Incinerators held ~2 min with no front drop
+        Global::RoleSettings::Tech::HeavyDeliveryWalkWithoutFront = true; // walk toward the recipient meanwhile, never hold at the factory
 
 		// Air-factory gate. Native CEnemyManager::IsAirValid() tests
 		//     GetEnemyThreat(AA) <= maxAAThreat
@@ -104,11 +221,19 @@ namespace Main {
 		// Example of user-assigned custom attributes
 		array<string> names = {Factory::armalab, Factory::coralab, Factory::armavp, Factory::coravp,
 			Factory::armaap, Factory::coraap, Factory::armasy, Factory::corasy};
-		for (uint i = 0; i < names.length(); ++i)
-			Factory::userData[ai.GetCircuitDef(names[i]).id].attr |= Factory::Attr::T2;
+		// A def is null when its faction is not loaded (Legion off: leggant), so skip it;
+		// one null here used to abort AiMain before ApplyProfileSettings (owner 2026-11-12).
+		for (uint i = 0; i < names.length(); ++i) {
+			CCircuitDef@ fdef = ai.GetCircuitDef(names[i]);
+			if (fdef !is null)
+				Factory::userData[fdef.id].attr |= Factory::Attr::T2;
+		}
 		names = {Factory::armshltx, Factory::corgant, Factory::leggant};
-		for (uint i = 0; i < names.length(); ++i)
-			Factory::userData[ai.GetCircuitDef(names[i]).id].attr |= Factory::Attr::T3;
+		for (uint i = 0; i < names.length(); ++i) {
+			CCircuitDef@ fdef = ai.GetCircuitDef(names[i]);
+			if (fdef !is null)
+				Factory::userData[fdef.id].attr |= Factory::Attr::T3;
+		}
 
 		ApplyProfileSettings();
 	}
@@ -121,14 +246,19 @@ namespace Main {
     void AiUnitDestroyed(CCircuitUnit@ unit)
     {
         ArtilleryPolicy::Removed(unit);
+        LolCannon::Destroyed(unit);   // owner 2026-11-15: losses round a lolcannon site abandon it
     }
 
 	void AiUpdate()  // SlowUpdate, every 30 frames with initial offset of skirmishAIId
 	{
-		ArtilleryPolicy::Check(Global::AISettings::Role == AiRole::FRONT);  // D-495
+		ArtilleryPolicy::VetoLifted = Global::RoleSettings::Front::Agitator;
+		ArtilleryPolicy::Check(Global::AISettings::Role == AiRole::FRONT);  // D-495; returns at once while VetoLifted
         Lanes::Poll(); // complete async surveys for every role before consumers run
         AmphibiousOps::Tick();
         ScoutRaid::Tick(); // D-296: no-op unless the profile JSON enables scout raids
+        StealthScout::Tick(); // owner 2026-11-16: stealth land scouts + the ally last-seen map
+        GremlinEcoFire::Tick(); // Gremlins scout, firing only at enemy economy in reach
+        ThugFireAtWill::Tick(); // preserve the working-copy fire-state fallback after task changes
 		Commands::DrawTick();   // the widget's map drawing, paced under the server's flood guard
 		// Update cached enemy threat information roughly every 10 seconds (300 frames).
 		//if ((ai.frame % (10 * SECOND)) == 0) {
@@ -136,17 +266,36 @@ namespace Main {
 		Military::UpdateEnemyCostCache();
         Aggression::Update();
         CommanderCombat::Update();
+        FrontWaveEscort::Update();   // T2 tank wave escorts follow their wave (no-op without a wave)
+        FrontArtySquad::Update();   // T2 artillery squads follow their lead (no-op without a squad)
+        HeavyWave::Update();        // owner 2026-11-24: a held T3 wave launches as a battle squad (no-op otherwise)
+        T1VehArtyGroup::Update();   // owner 2026-12-02: a gathered T1 vehicle artillery group moves out
+        RocketArtyEscort::Update(); // owner 2026-12-05: a gathered rocket artillery escort moves out to its launchers
+        TechRushSquad::Update();    // owner 2026-11-24: the t3rush opening's squad moves out once full
+        BattleSquads::Update();     // owner 2026-11-24: lane goals of the launched battle squads
+        DefensiveGroups::Tick();
+        LaneReserve::Tick();        // owner 2026-12-06: lane reserve behind the furthest front porc (systems/combat/lane_reserve.as)
+        SquadUtility::Update();     // owner 2026-11-29: T3 squad radar / jammer / flak orders and ally gifts
+        PorcFrontLine::Tick();  // owner 2026-11-18: our porc front line for site clearing (systems/world/porc_front_line.as)
+        Team::AllyPaths::Tick(); // owner 2026-11-27: publish our T2 lab / gantry exit paths to the allies (systems/team/ally_paths.as)
+        T3Unstick::Tick();      // free T3 units penned in by our T1 porc, eco and construction turrets
+        AirSightAA::Update();   // owner 2026-11-24: builders that see enemy air drop one AA turret (systems/construction/air_sight_aa.as)
         BattleGroupSize::Update();  // D-501: battle group size target from the army
 
 		if (Global::profileController !is null) {
 			Global::profileController.MainUpdate();
 		}
 		Team::Roster::Update();  // announce ourselves to allied BARb instances until the roster is complete
+		OvernukeRecon::Tick();      // owner, 2026-10-28: AIR scouts the overnuke target every 10 launches
+		NukeLaunchRecon::Tick();    // owner, 2026-10-31: AIR learns each nuke spot, scouts every 3rd below overnuke
 		Spam::Update();          // economy-gated spam: activation, focus rotation
+		FrontRadar::Update();    // owner, 2026-10-27: long-range radars at the front (census, allies' list)
+		AntiSpam::Update();      // owner, 2026-10-27: spot enemy spam lanes and hold them
 		Team::Ferry::Update();   // transport ferry: hand-over on arrival, run polling
 		Team::SeaAssist::Update();  // SEA seeds a TACTICAL ally with a construction ship
 		Team::Donation::Update();   // a teammate without T2 asks TECH for a constructor
 		RezReplenish::Update();     // rez bot stat lines; replenishment state and sharing (owner, 2026-10-26)
+		T1FactoryLock::Update();    // owner, 2026-12-01: T1 labs after the T2 timer (on/off and stat lines)
 		Team::CheckOrphaned();   // recover lost mobile constructors through TECH
 	}
 
@@ -165,6 +314,14 @@ namespace Main {
 	//Use this to modify global.as and apply difficulty/profile settings
 	void ApplyProfileSettings()
 	{
+        // Ally clear message protocol (owner, 2026-10-17; src/systems/team/ally_clear.as), used here by T3 unstick
+        Global::Team::AllyClearEnabled = true;
+        // T3 unstick (owner, 2026-10-20): a T3 that stops moving while ordered out is freed by reclaiming the T1 porc,
+        // T1 eco, T1 construction turrets, T2 flak and T2 pop-up artillery around it (src/settings/shared/t3_unstick.as, off there)
+        Global::T3Unstick::Enabled = true;
+        // Gantry front clear (owner, 2026-11-27): TECH clears the reserved ground in front of an activated gantry of our own and
+        // allied SMRTBARbs' structures before its T3s need T3 unstick (src/roles/tech/tech_gantry_front.as, off there)
+        Global::GantryFrontClear::Enabled = true;
         Global::RoleSettings::Tech::EarlyGantryEnabled = true;
         // Gantry turrets (owner, 2026-10-26; tested 2026-10-27 in 69 headless 8v8 games): every builder and
         // turret builds the gantry block's turret frames first, the block opens at 80% of the gantry's income gate, and
@@ -172,20 +329,52 @@ namespace Main {
         Global::RoleSettings::Tech::GantryNanoFirst = true;
         Global::RoleSettings::Tech::GantryNanoPrebuildShare = 0.8f;
         Global::RoleSettings::Tech::GantryNanoExtraAirCons = 4;
-        Global::RoleSettings::Tech::HeavyAlternate = true; // owner 2026-10-22: late heavy batches alternate Thor / Titan (land and amphibious)
-        // owner 2026-10-26: after the t3rush units, every TECH gantry alternates these pairs, first unit first, on every map
-        Global::RoleSettings::Tech::HeavyPairArmada = array<string> = {"armbanth", "armthor"};         // Titan, Thor
-        Global::RoleSettings::Tech::HeavyPairCortex = array<string> = {"corkorg", "corcat"};           // Juggernaut, Catapult
-        Global::RoleSettings::Tech::HeavyPairLegion = array<string> = {"legeheatraymech", "legelrpcmech"}; // Sol Invictus, Astraeus
+        Global::RoleSettings::Front::EcoLadderGantryNanoFirst = true;
         // TECH t3rush gantry turrets (owner, 2026-10-18): a random 14-20 construction turrets while the gantry goes up,
         // then a slower climb to 40 over the 5 minutes after it stands (src/settings/roles/tech.as T3RushTurrets*, off there)
         Global::RoleSettings::Tech::T3RushTurretsMin = 14;
         Global::RoleSettings::Tech::T3RushTurretsMax = 20;
         Global::RoleSettings::Tech::T3RushTurretsRampSeconds = 300;
         Global::RoleSettings::Tech::T3RushTurretsRampTo = 40;
+        // TECH gantry (owner, 2026-10-17): the nearest spot up to 40% toward the front first, cramped allowed,
+        // 24+ turrets, exit clear 480 ahead and leading to the front (src/settings/roles/tech.as GantryNearMaxShare, 0 there)
+        Global::RoleSettings::Tech::GantryNearMaxShare = 0.4f;
+        // Cent's six-raider opener finished by a constructor (smrt-test f443620e) replaces the tank opener; ours was 0.5f
         Global::RoleSettings::Front::VehicleTankOpenerChance = 0.0f;
+        // FRONT vehicles (owner, 2026-10-19): every 3 min from the opener to the first T2 factory, 50% for 5-8
+        // medium tanks held at the plant until the last is out (src/settings/roles/front.as VehicleTankMass*, off there)
+        Global::RoleSettings::Front::VehicleTankMassChance = 0.4f;
+        // owner, 2026-11-12: 40% for 5-8, 10% for 9-12 (was 50% for 5-8)
+        Global::RoleSettings::Front::VehicleTankMassBigChance = 0.1f;
+        // ... and a T2 vehicle plant all game: every 3 min, 35% for 5-8 Bull/Tiger/Prometheus sent as one attack squad
+        // with a jammer, radar and flak vehicle built first, kept at the wave's safe centre (owner, 2026-10-19/20)
+        Global::RoleSettings::Front::VehicleT2TankMassChance = 0.3f;
+        // owner, 2026-11-12: 30% for 5-8, 5% for 9-12 (was 35% for 5-8); the 15% artillery squad is unchanged
+        Global::RoleSettings::Front::VehicleT2TankMassBigChance = 0.05f;
+        Global::RoleSettings::Front::VehicleT2WaveEscorts = true;
+        // ... and 15% for a faction artillery squad instead (owner, 2026-10-20; systems/production/front_arty_squad.as)
+        Global::RoleSettings::Front::VehicleT2ArtySquadChance = 0.15f;
+        // ... and a T2 bot lab all game: every 3 min, 50% for a heavy or (half the time) artillery bot squad with a
+        // radar, two jammer and a flak bot, moving together behind its longest-ranged unit (owner, 2026-10-31)
+        Global::RoleSettings::Front::T2BotSquadChance = 0.5f;
+        // owner, 2026-11-12: Armada and Legion heavy 25% -> 20% heavy + 5% superheavy (5-6 Fatboys / 5 Incinerators);
+        // a fifth of their heavy rolls. Cortex keeps 25% heavy (5 Mammoths)
+        Global::RoleSettings::Front::T2BotSquadSuperShare = 0.2f;
+        // FRONT bot labs (owner, 2026-10-19): every 3 min from the opener wave to the first T2 factory, 50% for 10-15
+        // Pawns/Grunts or 15-20 Goblins held at the lab until the last is out, then one attack wave (BotWave*, off in src)
+        Global::RoleSettings::Front::BotWaveChance = 0.4f;
+        // owner, 2026-11-12: 40% for 10-15, 10% for 16-21 (was 50% for 10-15)
+        Global::RoleSettings::Front::BotWaveBigChance = 0.1f;
+        // ... and T1 vehicle plants the same: every 3 min, 50% for 10-15 Blitz/Incisor/Alaris as one attack wave; Legion bot
+        // waves are 10-15 Phobos, no Goblins (owner, 2026-11-07; VehicleRaiderWave*, off in src)
+        Global::RoleSettings::Front::VehicleRaiderWaveChance = 0.4f;
+        // owner, 2026-11-12: 40% for 10-15, 10% for 16-21 (was 50% for 10-15)
+        Global::RoleSettings::Front::VehicleRaiderWaveBigChance = 0.1f;
         // D-471 (owner, 2026-11-04): Cortex vehicles open Rascal scout, then ten Incisors.
         Global::RoleSettings::Front::VehicleTankOpenerChanceCortex = 1.0f;
+        // Owner (2026-11-08): Armada vehicle plants hold the ten opener Blitzes at the plant and send them as one
+        // raid (11-01 lobby games did this by chance; native raid squads now trickle out). src/settings/roles/front.as
+        Global::RoleSettings::Front::VehicleOpenerHoldArmada = true;
 		// FRONT (owner, 2026-10-17): two FRONTs each build a spam lab for an edge lane, left and right
 		// (src/settings/shared/spam.as EdgeLanesEnabled, off there; systems/combat/edge_lanes.as)
 		Global::Spam::EdgeLanesEnabled = true;

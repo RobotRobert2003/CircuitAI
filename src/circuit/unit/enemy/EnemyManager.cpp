@@ -166,6 +166,20 @@ void CEnemyManager::UpdateEnemyDatas(CQuadField& quadField)
 			}
 		}
 
+		// Owner 2026-12-04 (Bismuth Persecutor): a structure seen being built is unfinished for
+		// 20 s from that sighting; out of LOS after that it is assumed finished (armed, full
+		// health, threat restored) for every routine. O(1) per staggered update.
+		if (enemy->BuildGraceOver(circuit->GetLastFrame())) {
+			const int seen = enemy->GetBuildSeenFrame();
+			enemy->AssumeBuilt();
+			circuit->GetThreatMap()->SetEnemyUnitThreat(enemy);
+			if (enemy->GetCircuitDef() != nullptr) {
+				circuit->LOG("ENEMY: build grace over %s %i seen building %.0f s ago, assumed finished",
+					enemy->GetCircuitDef()->GetDef()->GetName(), enemy->GetId(),
+					float(circuit->GetLastFrame() - seen) / FRAMES_PER_SEC);
+			}
+		}
+
 		if (enemy->IsInRadarOrLOS()) {
 			const AIFloat3& pos = enemy->GetUnit()->GetPos();
 			if (CTerrainData::IsNotInBounds(pos)) {  // NOTE: Unit id validation. No EnemyDestroyed sometimes apparently
@@ -180,7 +194,7 @@ void CEnemyManager::UpdateEnemyDatas(CQuadField& quadField)
 			if (enemy->IsInLOS()) {
 				// NOTE: batch-reading hack
 //				batchUpdate.push_back(enemy);
-				enemy->UpdateInLosData();  // heavy on engine calls
+				enemy->UpdateInLosData(circuit->GetLastFrame());  // heavy on engine calls
 			}
 		}
 
@@ -195,7 +209,7 @@ void CEnemyManager::UpdateEnemyDatas(CQuadField& quadField)
 //	}
 //
 //	for (CEnemyUnit* enemy : batchUpdate) {
-//		enemy->UpdateInLosData();  // heavy on engine calls
+//		enemy->UpdateInLosData(circuit->GetLastFrame());  // heavy on engine calls
 //	}
 //	batchUpdate.clear();
 //
@@ -588,9 +602,10 @@ void CEnemyManager::KMeansIteration()
 					}
 				}
 
-				// position i is closest to the mean at closestIndex
+				// position i is closest to the mean at closestIndex; with no
+				// means (newK == 0) there is nothing to count against.
 				unitsClosestMeanID[i++] = closestIndex;
-				numUnitsAssignedToMean[closestIndex]++;
+				if (closestIndex >= 0) numUnitsAssignedToMean[closestIndex]++;
 			}
 		}
 	}

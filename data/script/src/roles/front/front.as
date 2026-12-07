@@ -11,8 +11,29 @@
 #include "../../global.as"
 #include "../../types/terrain.as"
 #include "../../systems/production/front_opener.as"
+#include "../../systems/production/front_tank_mass.as"
+#include "../../systems/production/front_wave_escort.as"
+#include "../../systems/production/front_arty_squad.as"
+#include "../../systems/production/front_gantry.as"
 #include "../../systems/combat/land_siege.as"
 #include "../../systems/construction/front_geothermal.as"
+#include "../../systems/construction/front_reclaim.as"
+#include "../../systems/construction/front_eco_ladder.as"
+#include "../../systems/construction/front_recovery.as"
+#include "../../systems/construction/front_mex_upgrade.as"
+#include "../../systems/construction/front_overflow.as"
+#include "../../systems/construction/front_eco_pad.as"
+#include "../../systems/construction/front_factory_nanos.as"
+#include "../../systems/construction/front_gantry_nanos.as"
+#include "../../systems/construction/front_gantry_clear.as"
+#include "../../systems/construction/front_lab_porc.as"
+#include "../../systems/construction/front_agitator.as"
+#include "../../systems/construction/front_tactical.as"
+#include "../../systems/construction/front_agitator_counter.as"
+#include "../../systems/construction/front_porc_cluster_counter.as"
+// FRONT silo grid (mass nukes) removed 2026-11-18, to be refactored into another situation; restore front_silo_grid.as from 040a722e7
+#include "../../systems/construction/silo_antinukes.as"
+#include "../../systems/construction/front_long_aa.as"
 #include "../../systems/construction/front_layout.as"
 #include "../../systems/production/front_factory_support.as"
 #include "../../systems/construction/commander_front.as"
@@ -21,6 +42,14 @@
 #include "../../manager/economy.as"
 
 namespace RoleFront {
+    const float MapCenterFraction = 0.5f;
+    const float NanoSearchAdvanceStep = 600.0f;
+    const float NanoSearchAngleStep = 0.7854f;
+    const float NanoSearchRingSpacing = 96.0f;
+    const float GantryFailedSiteRadius = 500.0f;
+    const float GantrySearchAngleStep = 0.5236f;
+    const float GantrySearchRingSpacing = 128.0f;
+
 
     /******************************************************************************
 
@@ -30,6 +59,17 @@ namespace RoleFront {
 
     void Front_Init() {
         FrontGeothermal::Reset();
+        FrontFactoryNanos::Reset();
+        FrontGantryNanos::Reset();
+        FrontLabPorc::Reset();
+        FrontAgitator::Reset();
+        FrontTactical::Reset();
+        FrontAgitatorCounter::Reset();
+        FrontPorcClusterCounter::Reset();
+        AirBuildRequest::Reset();   // owner 2026-12-02: air-built high-ground artillery requests
+        FrontLongAA::Reset();
+        // owner 2026-11-27: no wind / solar / advanced solar / T1 converter while a fusion stands, whoever orders it
+        if (Global::RoleSettings::Front::NoT1EcoAfterFusion) @Global::energyAllowed = @FrontReclaim::EnergyAllowed;
         GenericHelpers::LogUtil("Front role initialization logic executed", 2);
 
         // Apply FRONT role settings
@@ -193,6 +233,10 @@ namespace RoleFront {
 
     void Front_MainUpdate() {
         FrontConstructors::Watch();   // D-465: stale geothermal orders of the energy seat, every second
+        FrontGantryNanos::Tick();     // owner 2026-11-12: gantry caretakers, T1 constructors requisitioned (front_gantry_nanos.as)
+        FrontGantryClear::Tick();     // owner 2026-11-18: a gantry site cleared of our rear porc / eco (front_gantry_clear.as)
+        FrontT2LabCrew::Tick();       // owner 2026-11-23: first T2 factory crew release + [FRONT][T2Lab] gate line
+        FrontEcoPad::Tick();          // owner 2026-11-30: mini TECH eco pad after the second fusion; native AFUS orders moved onto it
         // Delay dynamic quota adjustments until 5 minutes into the game to avoid
         // early-game oscillations while armies and caches are still forming.
         if (ai.frame < FRONT_DYNAMIC_QUOTA_DELAY_FRAMES) {
@@ -213,6 +257,13 @@ namespace RoleFront {
         float metalIncome = Economy::GetMinMetalIncomeLast10s();
         float energyIncome = Economy::GetMinEnergyIncomeLast10s();
         Front_IncomeLimits(metalIncome, energyIncome);
+        FrontRecovery::Update(metalIncome);
+        FrontMexUp::Update(); // owner, 2026-10-22: T2 helpers move to open mex upgrades
+        FrontAgitator::Sample(); // owner, 2026-11-01: bank at 50% in the last 2 min gates forward agitators
+        FrontTactical::Update(); // owner, 2026-11-02: T1 constructors pulled to help an open tactical launcher order (front_tactical.as)
+        MobileAntiNuke::Update(); // owner, 2026-11-24: mobile antinukes cover our artillery, never past our furthest porc (mobile_antinuke.as)
+        Team::CatalystTrade::Update(); // owner, 2026-11-13: Legion FRONT trades for a Cortex T2 constructor to build Catalysts (catalyst_trade.as)
+        FrontOverflow::Update(); // owner, 2026-10-31: energy overflow into T2 converter blocks; per-minute overflow log
         FrontLayout::CheckFirstFactory();   // D-494: INV-267
 
         // One-time switch for T1 combat units to 'raider' role when metal income > 250
@@ -268,6 +319,7 @@ namespace RoleFront {
         // Lock to the first T1 land factory encountered
         if (g_frontScoutRushFactoryId == -1) {
             g_frontScoutRushFactoryId = u.id;
+            FrontTankMass::SetMain(factoryName);   // owner: tank masses / bot waves only from this factory type
             GenericHelpers::LogUtil("[FRONT] ScoutRush locked to factory id=" + g_frontScoutRushFactoryId + " (" + factoryName + ")", 2);
         }
         if (u.id != g_frontScoutRushFactoryId) return null; // only the locked factory performs the rush
@@ -375,9 +427,17 @@ namespace RoleFront {
     // - T2 Vehicle Plant: maintain at least MinT2VehicleConstructorCount T2 vehicle constructors
     IUnitTask@ Front_FactoryAiMakeTask(CCircuitUnit@ u)
     {
-        if (u is null) return aiFactoryMgr.DefaultMakeTask(u);
+        return Front_FactoryTask(u,false);
+    }
+    IUnitTask@ Front_ConstructionTask(CCircuitUnit@ u)
+    {
+        return Front_FactoryTask(u,true);
+    }
+    IUnitTask@ Front_FactoryTask(CCircuitUnit@ u,bool constructorsOnly)
+    {
+        if (u is null) return constructorsOnly ? null : aiFactoryMgr.DefaultMakeTask(u);
         const CCircuitDef@ facDef = u.circuitDef;
-        if (facDef is null) return aiFactoryMgr.DefaultMakeTask(u);
+        if (facDef is null) return constructorsOnly ? null : aiFactoryMgr.DefaultMakeTask(u);
 
         string factoryName = facDef.GetName();
         string side = UnitHelpers::GetSideForUnitName(factoryName);
@@ -385,30 +445,88 @@ namespace RoleFront {
         // T1 Bot Lab enforcement
         if (UnitHelpers::IsT1BotLab(factoryName)) {
             array<string> botConstructorNames = UnitHelpers::GetT1BotConstructors(side);
+            // Merge 2026-11-01: Cent's FrontConstructors seats replace the minimum-constructor rule;
+            // only our base-loss recovery (FrontRecovery) still asks for T1 constructors here.
+            if (botConstructorNames.length() > 0) {
+                string botConstructorName = botConstructorNames[0];
+                int existingBotConstructors = UnitDefHelpers::GetUnitDefCount(botConstructorName);
+                if (existingBotConstructors < FrontRecovery::MinT1Constructors()) {
+                    CCircuitDef@ ctorDef = ai.GetCircuitDef(botConstructorName);
+                    if (ctorDef !is null && ctorDef.IsAvailable(ai.frame)) {
+                        const AIFloat3 pos = u.GetPos(ai.frame);
+                        return aiFactoryMgr.Enqueue(
+                            TaskS::Recruit(Task::RecruitType::BUILDPOWER, Task::Priority::HIGH, ctorDef, pos, 64.f)
+                        );
+                    }
+                }
+            }
+
             // After constructor enforcement, try one-time scout rush for T1 bot lab
-            IUnitTask@ rushTask = Front_TryScoutRush(u, factoryName, side);
-            if (rushTask !is null) return rushTask;
+            if (!constructorsOnly) {
+                IUnitTask@ rushTask = Front_TryScoutRush(u, factoryName, side);
+                if (rushTask !is null) return rushTask;
 
             // After scout rush, try one-time T1 raider opener for T1 bot lab
-            IUnitTask@ raiderTask = Front_TryT1RaiderOpener(u, factoryName, side);
-            if (raiderTask !is null) return raiderTask;
+                IUnitTask@ raiderTask = Front_TryT1RaiderOpener(u, factoryName, side);
+                if (raiderTask !is null) return raiderTask;
+            }
             IUnitTask@ postRaidConstructor = Front_TryPostRaidConstructor(u, botConstructorNames);
             if (postRaidConstructor !is null) return postRaidConstructor;
+
+            // Owner (2026-10-19): until a T2 factory stands, a roll every few minutes for a held bot wave
+            if (!constructorsOnly) {
+                IUnitTask@ botWave = FrontTankMass::Try(u, factoryName, side, g_frontRaiderOpenerDone || FrontOpener::WasQueued("batch"));
+                if (botWave !is null) return botWave;
+            }
         }
 
         // T1 Vehicle Plant enforcement
         if (UnitHelpers::IsT1VehicleLab(factoryName)) {
             array<string> vehicleConstructorNames = UnitHelpers::GetT1VehicleConstructors(side);
+            // Merge 2026-11-01: Cent's FrontConstructors seats replace the minimum-constructor rule;
+            // only our base-loss recovery (FrontRecovery) still asks for T1 constructors here.
+            if (vehicleConstructorNames.length() > 0) {
+                string vehicleConstructorName = vehicleConstructorNames[0];
+                int existingVehicleConstructors = UnitDefHelpers::GetUnitDefCount(vehicleConstructorName);
+                if (existingVehicleConstructors < FrontRecovery::MinT1Constructors()) {
+                    CCircuitDef@ vdef = ai.GetCircuitDef(vehicleConstructorName);
+                    if (vdef !is null && vdef.IsAvailable(ai.frame)) {
+                        const AIFloat3 pos2 = u.GetPos(ai.frame);
+                        return aiFactoryMgr.Enqueue(
+                            TaskS::Recruit(Task::RecruitType::BUILDPOWER, Task::Priority::HIGH, vdef, pos2, 64.f)
+                        );
+                    }
+                }
+            }
+
             // After constructor enforcement, try one-time scout rush for T1 vehicle plant
-            IUnitTask@ rushTask2 = Front_TryScoutRush(u, factoryName, side);
-            if (rushTask2 !is null) return rushTask2;
+            if (!constructorsOnly) {
+                IUnitTask@ rushTask2 = Front_TryScoutRush(u, factoryName, side);
+                if (rushTask2 !is null) return rushTask2;
 
             // After scout rush, try one-time T1 raider opener for T1 vehicle plant
-            IUnitTask@ raiderTask2 = Front_TryT1RaiderOpener(u, factoryName, side);
-            if (raiderTask2 !is null) return raiderTask2;
+                IUnitTask@ raiderTask2 = Front_TryT1RaiderOpener(u, factoryName, side);
+                if (raiderTask2 !is null) return raiderTask2;
+            }
             IUnitTask@ postRaidConstructor2 = Front_TryPostRaidConstructor(u, vehicleConstructorNames);
             if (postRaidConstructor2 !is null) return postRaidConstructor2;
+
+            // Owner (2026-10-19): until a T2 factory stands, a roll every few minutes for a held medium tank mass
+            if (!constructorsOnly) {
+                IUnitTask@ massTask = FrontTankMass::Try(u, factoryName, side, g_frontRaiderOpenerDone || FrontOpener::WasQueued("batch"));
+                if (massTask !is null) return massTask;
+            }
         }
+
+        // Owner (2026-11-01): a FRONT gantry builds TECH's late heavies, one per ask (native gave it only waits)
+        if (!constructorsOnly) {
+            IUnitTask@ heavy = FrontGantry::Produce(u, side);
+            if (heavy !is null) return heavy;
+        }
+
+        // Owner (2026-10-31): extra T2 constructors (and assist bots) for converter blocks and mex upgrades
+        IUnitTask@ extraBuilder = FrontOverflow::Recruit(u, factoryName, side);
+        if (extraBuilder !is null) return extraBuilder;
 
         // T2 Bot Lab enforcement (Front-specific minimum T2 bot constructors)
         if (UnitHelpers::IsT2BotLab(factoryName)) {
@@ -426,6 +544,12 @@ namespace RoleFront {
                     }
                 }
             }
+        }
+
+        // Owner (2026-10-31): while a T2 bot lab stands, a roll every few minutes for a held heavy or artillery bot squad
+        if (!constructorsOnly && UnitHelpers::IsT2BotLab(factoryName) && !EdgeLanes::IsEdgeLab(u) && !Spam::routeByFactory.exists("" + u.id)) {
+            IUnitTask@ botSquad = FrontArtySquad::BotRoll(u, side);
+            if (botSquad !is null) return botSquad;
         }
 
         // T2 Vehicle Plant enforcement (Front-specific minimum T2 vehicle constructors)
@@ -446,14 +570,56 @@ namespace RoleFront {
             }
         }
 
-        IUnitTask@ siege = LandSiege::Produce(u);
-        if (siege !is null) return siege;
+        // Owner (2026-10-19): a T2 vehicle plant rolls every few minutes for a held Bull/Tiger/Prometheus mass
+        if (!constructorsOnly && UnitHelpers::IsT2VehicleLab(factoryName)) {
+            IUnitTask@ massT2 = FrontTankMass::Try(u, factoryName, side, true);
+            if (massT2 !is null) return massT2;
+        }
+
+        if (!constructorsOnly) {
+            IUnitTask@ siege = LandSiege::Produce(u);
+            if (siege !is null) return siege;
+        }
 
         // Fall back to default when no rule triggers
-        return aiFactoryMgr.DefaultMakeTask(u);
+        return constructorsOnly ? null : aiFactoryMgr.DefaultMakeTask(u);
+    }
+
+    // Owner 2026-11-30 (Hades Ponds, team 11): an unfinished legavp frame went away, native's
+    // ReplaceLostFactory found no factory with an available builder (legcv at its cap) and asked
+    // isStart+isReset; the opening re-roll named legvp (limit 1, standing, so unavailable) and native's
+    // fallback, sorted by ally-team factory count first, picked leghp (0 of that kind on the team).
+    // While one of our ground labs stands nothing is replaced here: the T2 crew (front_t2_lab_crew.as)
+    // rebuilds the lost T2 lab as the same kind, at FRONT's own site. With no ground lab left, the
+    // opening factory comes back if it can.
+    string Front_ResetFactory() {
+        const int ground = UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT1BotLabs())
+            + UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT1VehicleLabs())
+            + UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2BotLabs())
+            + UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2VehicleLabs());
+        if (ground > 0) {
+            GenericHelpers::LogUtil("[FRONT][Reset] " + ground + " ground lab(s) stand: no replacement factory (T2 crew rebuilds "
+                + (FrontT2LabCrew::lastLab.length() > 0 ? FrontT2LabCrew::lastLab : "nothing") + ")", 1);
+            return "none";
+        }
+        const string opening = Global::AISettings::StartFactory;
+        CCircuitDef@ def = opening.length() > 0 ? ai.GetCircuitDef(opening) : null;
+        if (def !is null && def.IsAvailable(ai.frame)) {
+            GenericHelpers::LogUtil("[FRONT][Reset] no ground lab left: rebuild opening " + opening, 1);
+            return opening;
+        }
+        return "";   // the weighted re-roll below
     }
 
     string Front_SelectFactoryHandler(const AIFloat3& in pos, bool isStart, bool isReset) {
+        if (isStart && isReset) {
+            const string reset = Front_ResetFactory();
+            if (reset == "none") return reset;
+            if (reset.length() > 0) {
+                FrontLayout::Plan(reset, Global::AISettings::Side);
+                return reset;
+            }
+        }
         if(isStart) {
             if(Global::Map::NearestMapStartPosition !is null) {
                 const string selected=FactoryHelpers::SelectStartFactoryForRole(Global::AISettings::Role, Global::AISettings::Side);
@@ -525,6 +691,22 @@ namespace RoleFront {
             assistRequired = false;
             return false;
         }
+        // Owner 2026-11-24 (Baryon: teams 10/11 built a second T1 vehicle plant
+        // at ~6 min): native's factory switch skips the income check, so it
+        // re-picked the same T1 plant once the army passed 1.2 x its cost. A
+        // FRONT keeps one T1 ground factory; the rez lab has its own rule, and
+        // a lost lab (count 0) can still be replaced here.
+        if (facDef !is null) {
+            const string n = facDef.GetName();
+            const bool isGroundT1 = UnitHelpers::GetAllT1BotLabs().find(n) >= 0
+                || UnitHelpers::GetAllT1VehicleLabs().find(n) >= 0;
+            if (isGroundT1
+                && UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT1BotLabs())
+                 + UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT1VehicleLabs()) > 0) {
+                assistRequired = false;
+                return false;
+            }
+        }
         const bool isOK = (armyCost > Global::RoleSettings::Front::SwitchFactoryCostMultiplier * facDef.costM * float(factoryCount)) || (metalCurrent > facDef.costM);
         assistRequired = !isOK;
         return isOK;
@@ -541,7 +723,9 @@ namespace RoleFront {
     ******************************************************************************/
     
     IUnitTask@ Front_MilitaryAiMakeTask(CCircuitUnit@ unit) {
-        IUnitTask@ task = FrontOpener::MilitaryTask(unit);
+        IUnitTask@ task = FrontArtySquad::MilitaryTask(unit);   // owner: T2 artillery squads move with their lead
+        if (task is null) @task = FrontWaveEscort::MilitaryTask(unit);   // owner: T2 wave escorts follow their wave
+        if (task is null) @task = FrontOpener::MilitaryTask(unit);
         return task is null ? aiMilitaryMgr.DefaultMakeTask(unit) : task;
     }
 
@@ -551,6 +735,7 @@ namespace RoleFront {
     void Front_MilitaryAiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage) {
         if (unit is null) return;
         FrontOpener::Admit(unit);
+        if (!FrontArtySquad::UnitAdded(unit)) FrontWaveEscort::UnitAdded(unit);
         
         // Only apply to the first N units
         if (g_frontScoutAssignmentCount >= Global::RoleSettings::Front::ScoutAssignmentLimit) return;
@@ -565,6 +750,23 @@ namespace RoleFront {
         }
     }
 
+    void Front_MilitaryAiUnitRemoved(CCircuitUnit@ unit, Unit::UseAs usage) {
+        FrontOpener::UnitRemoved(unit, usage);
+        FrontWaveEscort::UnitRemoved(unit);
+        FrontArtySquad::UnitRemoved(unit);
+    }
+
+    void Front_FactoryAiTaskRemoved(IUnitTask@ task, bool done) {
+        FrontOpener::RecruitRemoved(task, done);
+        FrontWaveEscort::RecruitRemoved(task, done);
+    }
+
+    void Front_MilitaryAiTaskRemoved(IUnitTask@ task, bool done) {
+        FrontOpener::TaskRemoved(task, done);
+        FrontWaveEscort::TaskRemoved(task);
+        FrontArtySquad::TaskRemoved(task);
+    }
+
     /******************************************************************************
 
     BUILDER HOOKS
@@ -574,6 +776,10 @@ namespace RoleFront {
     IUnitTask@ Front_BuilderAiMakeTask(CCircuitUnit@ builder) {
         GenericHelpers::LogUtil("[Front_BuilderAiMakeTask] called for builder", 3);
         if (builder is null) return null; // Defensive check
+        // Owner 2026-11-09: native re-asks a busy builder and swaps it onto whatever a rung returns; the gantry
+        // order's constructor was swapped off within 0.1-30 s and the order died unframed (front-gantry125-runs g2)
+        if (g_frontLadderGantryTask !is null && !g_frontLadderGantryTask.IsDead() && builder.task is g_frontLadderGantryTask)
+            return g_frontLadderGantryTask;
 
         if(UnitHelpers::IsCommander(builder.circuitDef)) {
             IUnitTask@ startFactory=Front_StartFactoryTakeover(builder);
@@ -582,10 +788,58 @@ namespace RoleFront {
             if(frontWork !is null) return frontWork;
         }
 
+        // Owner (2026-11-14): T1.5 AA by a free T1 constructor when the commander group did not start one after a bomber raid (urgent: ahead of every other rung)
+        IUnitTask@ raidAA=CommanderGroupAirAA::Work(builder);
+        if (raidAA !is null) return raidAA;
+
+        // Owner (2026-10-19): after losing the base, retake the mexes first (Front::Recovery)
+        IUnitTask@ recovery=FrontRecovery::Work(builder);
+        if (recovery !is null) return recovery;
+        // Owner (2026-10-16, 2026-11-27): after the first fusion, winds, solars, advanced solars and T1 converters
+        // come down, those on an ally's factory path first, then those round our factories (front_reclaim.as)
+        IUnitTask@ reclaim=FrontReclaim::Work(builder);
+        if (reclaim !is null) return reclaim;
+        // Owner (2026-10-25): a T2 lab's turrets from the moment it is framed (front_factory_nanos.as)
+        IUnitTask@ labNano=FrontFactoryNanos::Work(builder);
+        if (labNano !is null) return labNano;
+        // Owner (2026-12-03): until a fusion stands, the pad's fusion order comes before the porc, agitator,
+        // tactical and long-range AA rungs below (front_eco_pad.as FirstFusion)
+        IUnitTask@ padFusion=FrontEcoPad::FirstFusion(builder);
+        if (padFusion !is null) return padFusion;
+        // Owner (2026-10-30): T2 lab corridors to the enemy base; forward labs' own porc (front_lab_porc.as)
+        IUnitTask@ labPorc=FrontLabPorc::Work(builder);
+        if (labPorc !is null) return labPorc;
+        // Owner (2026-11-01): forward agitators and T2 pop-up artillery at our front mex / porc (front_agitator.as)
+        IUnitTask@ agitator=FrontAgitator::Work(builder);
+        if (agitator !is null) return agitator;
+        // Owner (2026-11-02): Paralyzer / Catalyst / Perdition just inside range of clustered enemy heavy turrets (front_tactical.as)
+        IUnitTask@ tactical=FrontTactical::Work(builder);
+        if (tactical !is null) return tactical;
+        // Owner (2026-11-12): Mercury / Screamer / Xyston once the 10 s minimum metal income reaches 100 (front_long_aa.as)
+        IUnitTask@ longAA=FrontLongAA::Work(builder);
+        if (longAA !is null) return longAA;
         // Select explicit geo work before asking native to enqueue another
         // energy task. Overriding an already-created task would leak work.
         IUnitTask@ geothermal=FrontGeothermal::Work(builder);
         if (geothermal !is null) return geothermal;
+        // Owner (2026-11-30): the mini eco pad's turrets beside its AFUS / converters (front_eco_pad.as)
+        IUnitTask@ padTurret=FrontEcoPad::Turret(builder);
+        if (padTurret !is null) return padTurret;
+        // Owner (2026-12-02): the pad orders its own fusions and four AFUS (front_eco_pad.as Drive)
+        IUnitTask@ padDrive=FrontEcoPad::Drive(builder);
+        if (padDrive !is null) return padDrive;
+        // Owner (2026-10-16): fusion, second fusion, advanced fusion, second advanced fusion, gantry
+        // Owner (2026-10-31): an overflowing energy bank goes into T2 converter blocks (mexes first)
+        IUnitTask@ overflow=FrontOverflow::Work(builder);
+        if (overflow !is null) return overflow;
+        IUnitTask@ ladderGantry=Front_TryLadderGantry(builder);
+        if (ladderGantry !is null) return ladderGantry;
+        IUnitTask@ ladder=FrontEcoLadder::Work(builder);
+        if (ladder !is null) return ladder;
+        // FRONT silo grid (35 min, up to 8 silos) removed (owner 2026-11-18); restore FrontSiloGrid::Work here from 040a722e7
+        // Owner (2026-10-22): T2 constructors upgrade our T1 mexes before native assist/help work
+        IUnitTask@ mexUp=FrontMexUp::Work(builder);
+        if (mexUp !is null) return mexUp;
         // Pre-create and cache a single default task instance; never recreate.
         IUnitTask@ defaultTask = Builder::MakeDefaultTaskWithLog(builder.id, "FRONT");
 
@@ -603,11 +857,21 @@ namespace RoleFront {
                 IUnitTask@ factory = Front_StartFactoryBeforeFarMex(builder, defaultBuilderTask);
                 if (factory !is null) { aiBuilderMgr.AbortTask(defaultTask); return factory; }
             }
+            // Owner (2026-11-30): native's AFUS goes on the mini eco pad's AFUS bays (front_eco_pad.as)
+            if (dbt == Task::BuildType::ENERGY) {
+                IUnitTask@ padReactor = FrontEcoPad::TidyReactor(builder, defaultBuilderTask);
+                if (padReactor !is null) return padReactor;
+            }
             if (dbt == Task::BuildType::MEX || dbt == Task::BuildType::MEXUP ||
                 dbt == Task::BuildType::GEO || dbt == Task::BuildType::GEOUP ||
                 dbt == Task::BuildType::ENERGY) {
                 GenericHelpers::LogUtil("[FRONT] defaultTask is MEX/MEXUP/GEO/GEOUP/ENERGY; returning early", 3);
                 return defaultTask;
+            }
+            // Owner (2026-11-13): native's T2 converter fill-in goes into tidy gap-free blocks (front_overflow.as)
+            if (dbt == Task::BuildType::CONVERT) {
+                IUnitTask@ tidy = FrontOverflow::TidyNative(builder, defaultBuilderTask);
+                if (tidy !is null) return tidy;
             }
 
             // If the default task is a radar but we're low on stored energy (<90% of storage)
@@ -661,7 +925,10 @@ namespace RoleFront {
             float energyIncome = Economy::GetMinEnergyIncomeLast10s();
             float metalCurrent = aiEconomyMgr.metal.current;
             bool isEnergyLessThan90Percent = aiEconomyMgr.energy.current < aiEconomyMgr.energy.storage * Global::RoleSettings::Front::EnergyStorageLowPercent;
-            if (builder is Builder::primaryT2BotConstructor || builder is Builder::secondaryT2BotConstructor || builder is Builder::freelanceT2BotConstructor) {
+            // Owner (2026-11-19): vehicle T2 constructors follow the same fusion rule as bots (All That Glitters:
+            // an Armada vehicle FRONT built 1 fusion in 30 min on a 22k metal bank; armacv never reached this rule)
+            if (builder is Builder::primaryT2BotConstructor || builder is Builder::secondaryT2BotConstructor || builder is Builder::freelanceT2BotConstructor
+             || builder is Builder::primaryT2VehConstructor || builder is Builder::secondaryT2VehConstructor || builder is Builder::freelanceT2VehConstructor) {
                 return Front_T2Constructor_AiMakeTask(builder, defaultTask, isEnergyFull, metalIncome, energyIncome, metalCurrent, isEnergyLessThan90Percent);
             }
         }
@@ -798,10 +1065,23 @@ namespace RoleFront {
 
     void Front_BuilderAiTaskAdded(IUnitTask@ task) {
         GenericHelpers::LogUtil("[Front_BuilderAiTaskAdded] called for task", 3);
+        FrontOverflow::NoteNative(task);   // owner 2026-11-13: native T2 converters into tidy blocks
+        FrontEcoPad::NoteNative(task);     // owner 2026-11-30: native AFUS orders onto the mini eco pad
     }
 
     void Front_BuilderAiTaskRemoved(IUnitTask@ task, bool done) {
-
+        FrontFactoryNanos::TaskRemoved(task, done);
+        FrontGantryNanos::TaskRemoved(task, done);
+        FrontLabPorc::TaskRemoved(task, done);
+        FrontAgitator::TaskRemoved(task, done);
+        FrontTactical::TaskRemoved(task, done);
+        FrontAgitatorCounter::TaskRemoved(task, done);
+        FrontPorcClusterCounter::TaskRemoved(task, done);
+        FrontLongAA::TaskRemoved(task, done);
+        CommanderGroupAirAA::TaskRemoved(task, done);
+        FrontOverflow::TaskRemoved(task, done);
+        FrontEcoPad::TaskRemoved(task, done);
+        Front_GantryTaskRemoved(task);
     }
 
     /******************************************************************************
@@ -818,11 +1098,13 @@ namespace RoleFront {
         Front_IncomeLabLimits(metalIncome);
         Front_IncomeBuilderLimits(metalIncome);
         Front_IncomeNanoLimits(energyIncome);
+        FrontEcoLadder::ApplyCaps();   // Front::EcoLadder: the native eco follows the ladder's stage
 
         //Always apply map limits, regardless of how eco changes labs limits
         dictionary mapLimits = Global::Map::Config.UnitLimits;
         UnitHelpers::ApplyUnitLimits(mapLimits);
         FrontEnergy::Update(true); // map caps must not reopen an unaffordable AFUS
+        FrontReclaim::ApplyCaps(); // owner 2026-11-27: after the map caps: no T1 eco while a fusion stands
     }
 
     void Front_IncomeLabLimits(float metalIncome) {
@@ -842,14 +1124,256 @@ namespace RoleFront {
 
         // Gantries
         array<string> gantries = UnitHelpers::GetAllGantries();
-        int gantryCap = (metalIncome >= Global::RoleSettings::Front::MetalIncomeForGantry) ? 1 : 0;
+        // Front::EcoLadder: no native gantry; the ladder raises the allowance. Played (h25):
+        // native gantries at stage 3, and a native order that never framed blocking the ladder's
+        // Front::DirectGantry: Front_TryLadderGantry orders it, so no native gantry either
+        int gantryCap = (!FrontEcoLadder::On() && !Global::RoleSettings::Front::DirectGantry && metalIncome >= Global::RoleSettings::Front::MetalIncomeForGantry) ? 1 : 0;
+        if (g_frontGantryAllowance > gantryCap) gantryCap = g_frontGantryAllowance;   // never below what the ladder raised
         UnitHelpers::BatchApplyUnitCaps(gantries, gantryCap);
+    }
+
+    /******************************************************************************
+
+    ECO LADDER GANTRY (Global::RoleSettings::Front::EcoLadder*)
+
+    ******************************************************************************/
+
+    int g_frontGantryAllowance = 0;
+    // Our T2 factories and gantries that stand finished, with their turret counts
+    void Front_SpendFactories(array<CCircuitUnit@>@ found, array<int>@ nanos) {
+        array<string>@ keys = Factory::allFactories.getKeys();
+        for (uint i = 0; i < keys.length(); ++i) {
+            CCircuitUnit@ f = null;
+            if (!Factory::allFactories.get(keys[i], @f) || f is null || f.circuitDef is null || f.GetBuildProgress() < 1.0f) continue;
+            const string n = f.circuitDef.GetName();
+            if (!UnitHelpers::IsT2BotLab(n) && !UnitHelpers::IsT2VehicleLab(n) && !UnitHelpers::IsLandGantry(n)) continue;
+            found.insertLast(f); nanos.insertLast(Factory::_GetNanoCount(f));
+        }
+    }
+
+    // A site the engine accepts for a gantry: around each finished T2 factory of ours, then at
+    // 600/1200/1800 from the start toward the map centre, spiralling out 96 a ring.
+    // (played: the native EnqueueLandGantry tried only near the preferred factory spot: "no site at all")
+    bool Front_GantrySite(CCircuitDef@ gantry, AIFloat3 &out site) {
+        array<AIFloat3> anchors;
+        array<CCircuitUnit@> facs; array<int> nanos;
+        Front_SpendFactories(facs, nanos);
+        for (uint i = 0; i < facs.length(); ++i) anchors.insertLast(facs[i].GetPos(ai.frame));
+        const AIFloat3 start = Global::Map::StartPos;
+        const AIFloat3 centre(float(aiTerrainMgr.GetTerrainWidth()) * MapCenterFraction, 0.0f, float(aiTerrainMgr.GetTerrainHeight()) * MapCenterFraction);
+        const float d = sqrt(MapHelpers::SqDist(start, centre));
+        for (int k = 1; k <= 3 && d > 1.0f; ++k) {
+            const float f = AiMin(float(k) * NanoSearchAdvanceStep, d) / d;
+            anchors.insertLast(AIFloat3(start.x + (centre.x - start.x) * f, 0.0f, start.z + (centre.z - start.z) * f));
+        }
+        const int facing = LayoutHelpers::FacingToward(start, centre);
+        for (uint a = 0; a < anchors.length(); ++a) {
+            for (int ring = 1; ring <= 8; ++ring) {
+                for (int k = 0; k < 8; ++k) {
+                    const float ang = NanoSearchAngleStep * float(k);
+                    AIFloat3 p(anchors[a].x + cos(ang) * NanoSearchRingSpacing * float(ring), 0.0f, anchors[a].z + sin(ang) * NanoSearchRingSpacing * float(ring));
+                    if (p.x < 200.0f || p.z < 200.0f || p.x > float(aiTerrainMgr.GetTerrainWidth()) - 200.0f || p.z > float(aiTerrainMgr.GetTerrainHeight()) - 200.0f) continue;
+                    if (!aiTerrainMgr.CanReserveBuilding(gantry, p, facing)) continue;
+                    site = p;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Owner (2026-10-16): the eco ladder's last step (FrontEcoLadder::S_GANTRY, two advanced fusions
+    // standing): one land gantry, held until metal income reaches Front::EcoLadderGantryMetalIncome
+    // (150). Sited round our T2 factories, then round the eco anchor and the
+    // start, then engine-sited round the eco anchor. Played (h25, All That Glitters +75): "no gantry
+    // site", then a native gantry order that never framed held it silently for 10 minutes; every hold
+    // is logged now, and another order without a frame is waited on for 90 s only.
+    IUnitTask@ g_frontLadderGantryTask = null;
+    bool g_frontGantryCorridorOff = false;
+    void Front_GantryTaskRemoved(IUnitTask@ task) {
+        if (!g_frontGantryCorridorOff || task !is g_frontLadderGantryTask) return;
+        g_frontGantryCorridorOff = false;
+        aiTerrainMgr.SetFactoryCorridorPolicy(LayoutHelpers::CorridorsForRole(Global::AISettings::Role), Global::AISettings::Role == AiRole::FRONT);
+        GenericHelpers::LogUtil("[FRONT][Eco] gantry order ended (" + (task.GetUnits().length() > 0 ? "staffed" : "no builder") + "); factory corridors restored", 1);
+    }
+    int g_frontLadderGantryRetry = -1;
+    int g_frontLadderGantryLog = -100000;
+    int g_frontStaleGantrySince = -1;   // first frame Builder counted a land gantry order with no frame of it
+    int g_frontLadderGantryTry = 0;     // engine-sited orders so far; each retry takes the next anchor
+    AIFloat3 g_frontLadderGantrySite;   // where the open order was placed
+    array<AIFloat3> g_frontFailedGantrySites;   // orders that died there with no frame
+    // Played (h27, Scylla +75, corner start): five engine-sited orders round the corner died, and the next
+    // one went back to the same spots; a spot within 500 of a dead order is skipped now
+    bool Front_GantrySiteFailed(const AIFloat3 &in p) {
+        for (uint i = 0; i < g_frontFailedGantrySites.length(); ++i)
+            if (MapHelpers::SqDist(p, g_frontFailedGantrySites[i]) < GantryFailedSiteRadius * GantryFailedSiteRadius) return true;
+        return false;
+    }
+    // Engine-sited anchors, one per retry: the start, then 600, 1200, 1800 and 2400 toward the centre, skipping
+    // any near a dead order. Played (h26, All That Glitters +75): the eco anchor alone sat on the map edge and
+    // every order died there within 7 s, four times; (h27, Scylla +75) the preferred factory spot in a corner
+    // start died too, so it is no longer tried.
+    // Owner (2026-10-17): FrontEcoLadder::GantryAnchors (behind and beside the start) instead of steps toward
+    // the centre; played (p17c, All That Glitters +75) the steps toward the centre were on the front line.
+    AIFloat3 Front_LadderGantryFallback(int k) {
+        array<AIFloat3>@ a = FrontEcoLadder::GantryAnchors();
+        const int n = int(a.length());
+        for (int j = 0; j < n; ++j) {
+            const AIFloat3 p = a[(k + j) % n];
+            if (!Front_GantrySiteFailed(p)) return p;
+        }
+        return a[k % n];   // all dead: go round again
+    }
+    // Logged at most once a minute: why the ladder's gantry is not ordered (played h25: silent for 10 min)
+    IUnitTask@ Front_LadderGantryHeld(const string &in why) {
+        if (ai.frame - g_frontLadderGantryLog >= 60 * SECOND) {
+            g_frontLadderGantryLog = ai.frame;
+            GenericHelpers::LogUtil("[FRONT][Eco] gantry held: " + why, 1);
+        }
+        return null;
+    }
+    // A site for the ladder's gantry: rings of 128 out to 2048 round FrontEcoLadder::GantryAnchors (behind
+    // and beside the start; owner, 2026-10-17: no longer round the T2 factories first, which stand forward).
+    // Played (h25, All That Glitters): "no gantry site" near the T2 factories.
+    bool Front_LadderGantrySite(CCircuitDef@ gantry, AIFloat3 &out site) {
+        const AIFloat3 start = Global::Map::StartPos;
+        const AIFloat3 centre(float(aiTerrainMgr.GetTerrainWidth()) * MapCenterFraction, 0.0f, float(aiTerrainMgr.GetTerrainHeight()) * MapCenterFraction);
+        const int facing = LayoutHelpers::FacingToward(start, centre);
+        array<AIFloat3>@ anchors = FrontEcoLadder::GantryAnchors();
+        for (uint a = 0; a < anchors.length(); ++a) {
+            for (int ring = 1; ring <= 16; ++ring) {
+                for (int k = 0; k < 12; ++k) {
+                    const float ang = GantrySearchAngleStep * float(k);
+                    AIFloat3 p(anchors[a].x + cos(ang) * GantrySearchRingSpacing * float(ring), 0.0f, anchors[a].z + sin(ang) * GantrySearchRingSpacing * float(ring));
+                    if (p.x < 200.0f || p.z < 200.0f || p.x > float(aiTerrainMgr.GetTerrainWidth()) - 200.0f || p.z > float(aiTerrainMgr.GetTerrainHeight()) - 200.0f) continue;
+                    if (Front_GantrySiteFailed(p) || !aiTerrainMgr.CanReserveBuilding(gantry, p, facing)) continue;
+                    site = p;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    // The gantry's metal income: the ladder's (Front::EcoLadderGantryMetalIncome) or, without the ladder,
+    // Front::MetalIncomeForGantry (owner, 2026-10-25: 225 in every profile)
+    float Front_GantryMetalIncome() {
+        return FrontEcoLadder::On() ? Global::RoleSettings::Front::EcoLadderGantryMetalIncome : Global::RoleSettings::Front::MetalIncomeForGantry;
+    }
+    // Owner (2026-10-25): every FRONT orders its gantry once metal income passes the gate. With the ladder,
+    // at its gantry step, or before it once income is there (a FRONT at +225 whose advanced fusion never
+    // stood waited for good); without it (Front::DirectGantry), the same order by our T2 constructors in place
+    // of the native factory switch, which wanted the gantry's cost in the bank or 1.2x it per factory in army
+    // Owner 2026-11-24: a bank that already pays for the gantry waives the income gate (Tartar: team 13
+    // sat on 9-10k metal and a full energy bank for 7 min while "metal income +73..133 of 125")
+    bool Front_GantryBankPaid(CCircuitDef@ gantry) {
+        const float k = Global::RoleSettings::Front::GantryBankMetalCosts;
+        if (k <= 0.0f || gantry is null) return false;
+        const float es = aiEconomyMgr.energy.storage;
+        return aiEconomyMgr.metal.current >= k * gantry.costM
+            && es > 0.0f && aiEconomyMgr.energy.current >= Global::RoleSettings::Front::GantryBankEnergyFill * es;
+    }
+    IUnitTask@ Front_TryLadderGantry(CCircuitUnit@ u) {
+        if (!FrontEcoLadder::IsLadderT2(u)) return null;
+        const string side = Global::AISettings::Side;
+        CCircuitDef@ gantry = ai.GetCircuitDef(UnitHelpers::GetLandGantryForSide(side));
+        if (gantry is null || !u.circuitDef.CanBuild(gantry)) return null;
+        const bool bankPaid = Front_GantryBankPaid(gantry);
+        if (FrontEcoLadder::On()) {
+            const int stage = FrontEcoLadder::Stage();
+            if (stage > FrontEcoLadder::S_GANTRY) return null;
+            if (stage < FrontEcoLadder::S_GANTRY && !bankPaid && Economy::GetMinMetalIncomeLast10s() < Front_GantryMetalIncome()) return null;
+        } else if (!Global::RoleSettings::Front::DirectGantry) return null;
+        const int ours = UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllGantries());   // standing and framed
+        if (ours > 0) return null;
+        if (g_frontLadderGantryTask !is null) {
+            if (!g_frontLadderGantryTask.IsDead()) return null;
+            // the order died with no frame: that spot is not tried again
+            @g_frontLadderGantryTask = null;
+            g_frontFailedGantrySites.insertLast(g_frontLadderGantrySite);
+            // native gantries are off while the ladder is on, so a queued gantry with nothing framed is our dead
+            // order. Played (h27, Scylla +75): the counter stayed up after the order died and the ladder then held
+            // on "another gantry order is queued with no frame" for the rest of the game
+            if (aiBuilderMgr.GetUnfinishedCount(gantry) == 0) { Builder::LandGantryQueuedCount = 0; g_frontStaleGantrySince = -1; }
+            g_frontLadderGantryRetry = ai.frame + 30 * SECOND;
+            GenericHelpers::LogUtil("[FRONT][Eco] gantry order died with no frame at " + int(g_frontLadderGantrySite.x) + "," + int(g_frontLadderGantrySite.z)
+                + " (" + g_frontFailedGantrySites.length() + " dead spots); retry in 30 s at the next site", 1);
+            return null;
+        }
+        // Another order (native or a stale counter) with no frame: wait 90 s for it, then order our own
+        if ((Builder::LandGantryQueuedCount + Builder::WaterGantryQueuedCount) > 0) {
+            if (g_frontStaleGantrySince < 0) g_frontStaleGantrySince = ai.frame;
+            if (ai.frame - g_frontStaleGantrySince < 90 * SECOND)
+                return Front_LadderGantryHeld("another gantry order is queued with no frame (" + ((ai.frame - g_frontStaleGantrySince) / SECOND) + " of 90 s)");
+        } else g_frontStaleGantrySince = -1;
+        if (ai.frame < g_frontLadderGantryRetry) return null;
+        const float mi = Economy::GetMinMetalIncomeLast10s();
+        const float ei = Economy::GetMinEnergyIncomeLast10s();   // owner 2026-11-09: energy held for 10 s too
+        if (!bankPaid && (mi < Front_GantryMetalIncome() || ei < Global::RoleSettings::Front::EnergyIncomeForGantry))
+            return Front_LadderGantryHeld("metal income +" + int(mi) + " of " + int(Front_GantryMetalIncome())
+                + ", energy income +" + int(ei) + " of " + int(Global::RoleSettings::Front::EnergyIncomeForGantry) + " (10 s min)"
+                + " | advanced fusions " + FrontEcoLadder::AdvFusions() + "/" + FrontEcoLadder::AdvFusionsTotal());
+        if (g_frontGantryAllowance < 1) g_frontGantryAllowance = 1;
+        UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllGantries(), g_frontGantryAllowance);
+        dictionary mapLimits = Global::Map::Config.UnitLimits;   // map limits win
+        UnitHelpers::ApplyUnitLimits(mapLimits);
+        if (!gantry.IsAvailable(ai.frame))
+            return Front_LadderGantryHeld(gantry.GetName() + " unavailable (count " + gantry.count + ", cap " + gantry.maxThisUnit + ")");
+        AIFloat3 site;
+        // owner 2026-11-18: a site cleared of our rear porc / eco (front_gantry_clear.as) comes first once ready
+        int clearFacing = 0;
+        const int clearing = FrontGantryClear::Pending(gantry, site, clearFacing);
+        if (clearing == 1) {
+            IUnitTask@ rt = FrontGantryClear::BuilderTask(u);
+            if (rt !is null) return rt;
+            return Front_LadderGantryHeld("clearing a gantry site at " + int(site.x) + "," + int(site.z));
+        }
+        const bool cleared = clearing == 2;
+        bool sited = cleared || Front_LadderGantrySite(gantry, site);
+        if (!sited && Global::Map::HasStart) {
+            // no reservable footprint round the anchors: the nearest site only our rear porc / eco blocks is cleared first
+            const AIFloat3 centre(float(aiTerrainMgr.GetTerrainWidth()) * MapCenterFraction, 0.0f, float(aiTerrainMgr.GetTerrainHeight()) * MapCenterFraction);
+            if (FrontGantryClear::Try(gantry, LayoutHelpers::FacingToward(Global::Map::StartPos, centre))) {
+                IUnitTask@ rt = FrontGantryClear::BuilderTask(u);
+                if (rt !is null) return rt;
+                return Front_LadderGantryHeld("clearing a gantry site");
+            }
+        }
+        float shake = SQUARE_SIZE * 4;
+        if (!sited) {
+            // no reservable footprint found: the engine places it itself, round the next fallback anchor
+            site = Front_LadderGantryFallback(g_frontLadderGantryTry++);
+            shake = SQUARE_SIZE * 48;
+        }
+        IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::NOW, gantry, site, gantry, shake, false, true, 600 * SECOND));
+        if (t is null) {
+            if (cleared) FrontGantryClear::OrderFailed();
+            g_frontLadderGantryRetry = ai.frame + 60 * SECOND;
+            GenericHelpers::LogUtil("[FRONT][Eco] gantry could not be ordered at " + int(site.x) + "," + int(site.z) + (sited ? "" : " (engine-sited, try " + g_frontLadderGantryTry + ")") + "; retry in 60 s", 1);
+            return null;
+        }
+        // Owner 2026-11-09: native's unlogged auto-aborts (Reevaluate's income-drop abort of a >1000-metal build
+        // with the bank empty, the safe-reach check on the walk) killed every order 0.1-3 s after it was given
+        // (headless front-gantry125-runs, Carrot Mountains); the order's 600 s timeout still ends it
+        IBuilderTask@ gbt = cast<IBuilderTask>(t);
+        if (gbt !is null) gbt.canAutoAbort = false;
+        // Owner 2026-11-09: every unframed death was native "CBFactoryTask: no site for <gantry> at all" (radius
+        // 1600, canBuildHere=1) after [FactoryCorridor] probes (front-gantry125-runs g2/g3: 9 of 11 orders); the
+        // factory corridor is lifted while our gantry order is open and restored when the order ends
+        aiTerrainMgr.SetFactoryCorridorPolicy(false, true);
+        g_frontGantryCorridorOff = true;
+        Builder::MarkGantryEnqueued();
+        @g_frontLadderGantryTask = t; g_frontLadderGantrySite = site;
+        if (cleared) FrontGantryClear::Ordered(t);
+        GenericHelpers::LogUtil("[FRONT][Eco] gantry " + gantry.GetName() + " ordered at " + int(site.x) + "," + int(site.z) + (cleared ? " (cleared site)" : sited ? " (reserved site)" : " (engine-sited, try " + g_frontLadderGantryTry + ")")
+            + " | M +" + int(mi) + " E +" + int(ei) + " bank " + int(aiEconomyMgr.metal.current) + " by " + u.circuitDef.GetName() + " " + u.id, 1);
+        return t;
     }
 
     void Front_IncomeBuilderLimits(float metalIncome) {
         // Determine cap: 35 metal income per lab (e.g., 70 -> 2 labs)
         int t1BuilderCap = 5 * int(metalIncome / Global::RoleSettings::Front::MetalIncomePerT1Builder);
         if (t1BuilderCap < Global::RoleSettings::Front::MinBuilderCap) t1BuilderCap = Global::RoleSettings::Front::MinBuilderCap;
+        t1BuilderCap += FrontT2LabCrew::ExtraCap();   // owner 2026-11-23: room for the T2 factory crew
 
         string side = Global::AISettings::Side;
         
@@ -876,6 +1400,8 @@ namespace RoleFront {
         if (energyIncome > Global::RoleSettings::Front::NanoEnergyIncomeThresholdForMax) {
             nanoCap = Global::RoleSettings::Front::NanoMaxCount;
         }
+        nanoCap = FrontFactoryNanos::Cap(nanoCap);   // the T2 labs' turrets still to be framed
+        nanoCap = FrontGantryNanos::Cap(nanoCap);    // ... and the gantries' caretakers
         // D-486: while metal floats, fill mode may add FillWorkers turrets past
         // the energy cap (played: the cap, energy income / 150, held a FRONT AI
         // at +58 metal/s to its turrets, and every fill ask was refused).
@@ -930,6 +1456,9 @@ namespace RoleFront {
     IUnitTask@ Front_T1Constructor_AiMakeTask(CCircuitUnit@ u, IUnitTask@ defaultTask, float metalIncome, float energyIncome, bool isEnergyStalling, bool isEnergyFull) {
         // Econ snapshot is passed by caller (min over last 10s for incomes)
 
+        // Recovering (Front::Recovery): no T2 lab/plant, second T1 factory or nano until income is back
+        if (FrontRecovery::Active()) return defaultTask;
+
         AIFloat3 conLocation = u.GetPos(ai.frame);
         string unitSide = UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
 
@@ -945,7 +1474,8 @@ namespace RoleFront {
             //  3) stored metal >= T2 bot lab cost
             if (t2LabCount < 1) {
                 const float incomeTrigger = Global::RoleSettings::Front::MinimumMetalIncomeForFirstT2Lab;
-                const bool timeTriggerMet = (ai.frame >= (Global::RoleSettings::Front::TimeTriggerForFirstT2LabSeconds * SECOND));
+                const bool timeTriggerMet = (ai.frame >= (Global::RoleSettings::Front::TimeTriggerForFirstT2LabSeconds * SECOND))
+                    && (metalIncome >= Global::RoleSettings::Front::TimeTriggerForFirstT2LabMinMetalIncome);
                 const bool incomeTriggerMet = (metalIncome >= incomeTrigger);
                 // Resolve T2 lab cost for stored-metal trigger
                 bool storedMetalTriggerMet = false;
@@ -1005,7 +1535,8 @@ namespace RoleFront {
             // Fast-track: if we have zero T2 vehicle labs and ANY trigger is met, build a T2 Vehicle Plant now.
             if (t2VehLabCount < 1) {
                 const float incomeTrigger = Global::RoleSettings::Front::MinimumMetalIncomeForFirstT2VehiclePlant;
-                const bool timeTriggerMet = (ai.frame >= (Global::RoleSettings::Front::TimeTriggerForFirstT2LabSeconds * SECOND));
+                const bool timeTriggerMet = (ai.frame >= (Global::RoleSettings::Front::TimeTriggerForFirstT2LabSeconds * SECOND))
+                    && (metalIncome >= Global::RoleSettings::Front::TimeTriggerForFirstT2LabMinMetalIncome);
                 const bool incomeTriggerMet = (metalIncome >= incomeTrigger);
                 
                 // Resolve T2 vehicle lab cost for stored-metal trigger
@@ -1048,22 +1579,37 @@ namespace RoleFront {
         return support is null ? defaultTask : support;
     }
 
+    int g_frontPrimaryT2Asked = -100000;          // last frame the primary T2 constructor reached the fusion rule
+    const int FrontFusionWorkerWaitSeconds = 30;   // after that, another T2 constructor runs the rule
+    int g_frontFusionTookId = -1;                  // last builder put on a queued fusion, and when
+    int g_frontFusionTookFrame = -100000;
+    dictionary g_frontFusionRest;                  // builder id -> frame its takeover rest ends
+
     IUnitTask@ Front_T2Constructor_AiMakeTask(CCircuitUnit@ u, IUnitTask@ defaultTask, bool isEnergyFull, float metalIncome, float energyIncome, float metalCurrent, bool isEnergyLessThan90Percent) {
         // Normal fusion stays eligible until both FRONT AFUS income floors clear.
         // Native default energy selection observes the same availability gate.
 
         string unitSide = UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
 
-        // Freelance T2 constructors just do default tasks
-        if (u is Builder::freelanceT2BotConstructor) {
+        const bool isPrimary = (u is Builder::primaryT2BotConstructor || u is Builder::primaryT2VehConstructor);
+        // Owner 2026-11-20: the primary may never come here (All That Smolders: AI 15's primary was its dedicated
+        // mex upgrader and the secondary sat in the commander group, so no fusion all game on a 10k metal bank).
+        // Once the primary has not asked for 30 s, any other T2 constructor that does ask runs the same rule.
+        if (isPrimary) g_frontPrimaryT2Asked = ai.frame;
+        const bool fusionWorker = isPrimary || ai.frame - g_frontPrimaryT2Asked > FrontFusionWorkerWaitSeconds * SECOND;
+        // Owner 2026-11-20: native re-asks a busy builder; a constructor already on a fusion stays on it
+        // (headless: answering with the default task swapped it off every second, and the next ask took the
+        // same unstaffed order again, 100+ takeovers per game, the fusion never finished)
+        if (!FrontEcoLadder::On() && Builder::IsOnFusion(u)) return u.task;
+        const bool freelance = (u is Builder::freelanceT2BotConstructor || u is Builder::freelanceT2VehConstructor);
+        // Freelance T2 constructors just do default tasks (unless standing in for the primary)
+        if (freelance && !fusionWorker) {
             return defaultTask;
         }
 
-        const bool isPrimary = (u is Builder::primaryT2BotConstructor || u is Builder::primaryT2VehConstructor);
-
         AIFloat3 anchor = Global::Map::StartPos;
 
-        if (isPrimary) {
+        if (fusionWorker && !FrontEcoLadder::On()) {   // Front::EcoLadder owns the reactors when on
             // Fusion Reactor
             if (FrontEnergyMath::NormalAllowed(
                 /*mi*/ metalIncome,
@@ -1075,7 +1621,30 @@ namespace RoleFront {
                 /*advancedAllowed*/ FrontEnergy::AdvancedAllowed(metalIncome, energyIncome)
             )) {
                 IUnitTask@ tFus2 = Builder::EnqueueFUS(unitSide, anchor, SQUARE_SIZE * 32, SECOND * 300);
-                if (tFus2 !is null) return tFus2;
+                if (tFus2 !is null) {
+                    GenericHelpers::LogUtil("[FRONT][Fusion] ordered by " + u.circuitDef.GetName() + " " + u.id + (isPrimary ? " (primary)" : " (stand-in, primary away)")
+                        + " | M +" + int(metalIncome) + " E +" + int(energyIncome) + " bank " + int(aiEconomyMgr.energy.current) + "/" + int(aiEconomyMgr.energy.storage), 1);
+                    return tFus2;
+                }
+                // Owner 2026-11-19: a fusion already queued (native, build chain) that nobody builds blocked
+                // EnqueueFUS all game; the constructor running the rule takes that order instead
+                // Owner 2026-11-20: a takeover that does not hold (the builder is back asking within 10 s, off the
+                // fusion: dropped by porc reach, an unreachable site, another program) rests that builder 60 s
+                // (headless: one legack re-took the same order 21 times in a minute)
+                int64 restUntil = -1;
+                const string uk = "" + u.id;
+                if (g_frontFusionRest.exists(uk)) g_frontFusionRest.get(uk, restUntil);
+                IUnitTask@ queuedFus = (ai.frame < restUntil) ? null : Builder::UnstaffedFusionTask(u);
+                if (queuedFus !is null) {
+                    if (g_frontFusionTookId == u.id && ai.frame - g_frontFusionTookFrame < 10 * SECOND) {
+                        g_frontFusionRest.set(uk, int64(ai.frame + 60 * SECOND));
+                        GenericHelpers::LogUtil("[FRONT][Fusion] " + u.circuitDef.GetName() + " " + u.id + " did not stay on the queued fusion; rests 60 s", 1);
+                        return defaultTask;
+                    }
+                    g_frontFusionTookId = u.id; g_frontFusionTookFrame = ai.frame;
+                    GenericHelpers::LogUtil("[FRONT][Fusion] queued fusion had nobody on it: " + u.circuitDef.GetName() + " " + u.id + " takes it | M +" + int(metalIncome) + " E +" + int(energyIncome), 1);
+                    return queuedFus;
+                }
             }
         } 
 
@@ -1124,10 +1693,10 @@ namespace RoleFront {
         @cfg.SelectFactoryHandler = cast<SelectFactoryDelegate@>(@Front_SelectFactoryHandler);
         @cfg.FactoryAiUnitAdded = cast<AiUnitAddedDelegate@>(@Front_FactoryAiUnitAdded);
         @cfg.FactoryAiUnitRemoved = cast<AiUnitRemovedDelegate@>(@Front_FactoryAiUnitRemoved);
-        @cfg.FactoryAiTaskRemovedHandler = cast<AiTaskRemovedDelegate@>(@FrontOpener::RecruitRemoved);
+        @cfg.FactoryAiTaskRemovedHandler = cast<AiTaskRemovedDelegate@>(@Front_FactoryAiTaskRemoved);
         @cfg.MilitaryAiMakeTaskHandler = cast<AiMakeTaskDelegate@>(@Front_MilitaryAiMakeTask);
-        @cfg.MilitaryAiUnitRemoved = cast<AiUnitRemovedDelegate@>(@FrontOpener::UnitRemoved);
-        @cfg.MilitaryAiTaskRemovedHandler = cast<AiTaskRemovedDelegate@>(@FrontOpener::TaskRemoved);
+        @cfg.MilitaryAiUnitRemoved = cast<AiUnitRemovedDelegate@>(@Front_MilitaryAiUnitRemoved);
+        @cfg.MilitaryAiTaskRemovedHandler = cast<AiTaskRemovedDelegate@>(@Front_MilitaryAiTaskRemoved);
 
         @cfg.MilitaryAiUnitAdded = cast<AiUnitAddedDelegate@>(@Front_MilitaryAiUnitAdded);
 

@@ -1,6 +1,8 @@
 #include "air_build.as"
 #include "../../systems/air/air_defence.as"
+#include "../../systems/construction/silo_antinukes.as"
 #include "../../systems/air/air_growth.as"
+#include "../../systems/air/air_pad_crew.as"
 
 // Ordered, total dispatcher. Each action rechecks mutable claims before enqueue.
 namespace AirRules {
@@ -28,6 +30,12 @@ namespace AirRules {
             @t = AirBuild::Assist(u, true);
             if (t !is null) return AirBuild::Record(t, "recovery.assist", u);
         }
+        // Owner 2026-12-02: the pad's first fusion as soon as a T2 constructor exists, ahead of
+        // support, resumes, a banked second plant and the mex upgrades (ordering only; helpers
+        // come from pad.reactor). Played (Hera v1): a 4,200 bank bought the second plant at
+        // 19.9 and the fusion came at 22.5; (Hera v6b) T2 cons from 11.9, fusion ordered 16.5.
+        @t = AirGrowth::PadFirstFusion(u);
+        if (t !is null) return AirBuild::Record(t, "pad.fusion.first", u);
         @t = AirBuild::FloatingSupport(u);
         if (t !is null) return AirBuild::Record(t, "overflow.production.support", u);
         @t = AirBuild::Resume(u);
@@ -38,6 +46,13 @@ namespace AirRules {
         // plant's bay, not only the first
         @t = AirBuild::PendingBayTurrets(u);
         if (t !is null) return AirBuild::Record(t, "transition.turrets", u);
+        @t = AirDefence::MakeTask(u, true);
+        if (t !is null) return AirBuild::Record(t, "defence.antinuke", u);
+        // Owner 2026-11-15: one more antinuke per scouted enemy silo beyond the first, at the base periphery
+        if (!AirEconomy::recovery)
+            @t = SiloAntiNukes::PeripheryWork(u, AirEconomy::metal, AirEconomy::energy, Global::RoleSettings::Air::AntiNukeMetalIncome,
+                Global::RoleSettings::Air::AntiNukeEnergyIncome, Global::SiloAntiNukes::AirPeripheryMaxRadius, Global::SiloAntiNukes::AirCoreRadius);
+        if (t !is null) return AirBuild::Record(t, "defence.antinuke.extra", u);
         // Home spots precede the starter. Recovery never repeats a paid opening.
         if (AirEconomy::t1 + AirEconomy::t2 == 0 && aiTerrainMgr.GetLayoutInt("air.starter.retired",0) == 0) {
             // maxSpots limits native search candidates, not owned extractors.
@@ -54,6 +69,8 @@ namespace AirRules {
         }
         @t = AirBuild::Factory(u, false);
         if (t !is null) return AirBuild::Record(t, Team::Ferry::requestPending ? "transport.plant" : "opening.plant", u);
+        @t = AirDefence::OpeningAA(u);
+        if (t !is null) return AirBuild::Record(t, "opening.aa", u);
         if (!AirEconomy::recovery && AirEconomy::OpeningSupportNeeded()) {
             @t = AirBuild::Nano(u, true);
             if (t !is null) return AirBuild::Record(t, "opening.support", u);
@@ -79,8 +96,20 @@ namespace AirRules {
             @t=AirBuild::Utility(u,UnitHelpers::GetMetalStorageNameForSide(side),Task::BuildType::STORE,4);
             if (t !is null) return AirBuild::Record(t,"transition.storage",u);
         }
+        // Owner 2026-11-30 (half pad): the pad's reactor chain and its turrets come before
+        // reclaim, converters and the shared chooser.
+        @t = AirGrowth::PadReactor(u);
+        if (t !is null) return AirBuild::Record(t, "pad.reactor", u);
+        @t = AirEcoLayout::PadSupport(u);
+        if (t !is null) return AirBuild::Record(t, "pad.support", u);
         @t = AirReclaim::MakeTask(u);
         if (t !is null) return AirBuild::Record(t, "energy.reclaim", u);
+        if (!commander) { // AirThinHome: the replacement goes ahead of support and shared growth
+            @t = AirBuild::ThinHomeConverterReplace(u);
+            if (t !is null) return AirBuild::Record(t, "thinhome.converter.replace", u);
+            @t = AirBuild::OverflowAdvConverter(u);
+            if (t !is null) return AirBuild::Record(t, "overflow.advconv", u);
+        }
         // First access precedes discretionary shared economy/its assists.
         // Later factories retain the twenty-turret gate and capacity policy.
         if (AirEconomy::t2 == 0) {
@@ -120,6 +149,10 @@ namespace AirRules {
             @t = AirBuild::Factory(u, true);
             if (t !is null) return AirBuild::Record(t, "production.ladder", u);
         }
+        if (!commander && AirThinHome::Active()) {
+            @t = AirBuild::ThinHomeReactorSupport(u);
+            if (t !is null) return AirBuild::Record(t, "thinhome.reactor.support", u);
+        }
         @t = AirGrowth::MakeTask(u);
         if (t !is null) return t;
         @t = AirBuild::FirstFusion(u);
@@ -143,6 +176,15 @@ namespace AirRules {
         if (expand && !commander && AirEconomy::metal < 80.0f && aiEconomyMgr.GetMexTaskCountWithin(Global::Map::StartPos, Global::RoleSettings::Air::HomeMexRadius) < 1) {
             @t = aiEconomyMgr.EnqueueMexWithin(u, Global::Map::StartPos, Global::RoleSettings::Air::HomeMexRadius, 0, true);
             if (t !is null) return AirBuild::Record(t, "mex.expand", u);
+        }
+        // BankFunding: a home with fewer than HomeMexMinimum spots (e.g. Moonshine Run: 3) is
+        // exhausted early; reach out to FarMexRadius, one claim at a time, even while preparing fusion.
+        if (Global::RoleSettings::Air::BankFunding && !commander && AirEconomy::metal < 80.0f
+            && AirEconomy::MexCount() < Global::RoleSettings::Air::HomeMexMinimum
+            && aiEconomyMgr.GetMexTaskCountWithin(Global::Map::StartPos, Global::RoleSettings::Air::HomeMexRadius) < 1
+            && aiEconomyMgr.GetMexTaskCountWithin(Global::Map::StartPos, Global::RoleSettings::Air::FarMexRadius) < 1) {
+            @t = aiEconomyMgr.EnqueueMexWithin(u, Global::Map::StartPos, Global::RoleSettings::Air::FarMexRadius, 0, true);
+            if (t !is null) return AirBuild::Record(t, "mex.expand.far", u);
         }
         // D-352: a race-won spot the team owns (a summit, an island) beyond the
         // home radius, nearest value first; skipped while the enemy's earliest
@@ -169,6 +211,10 @@ namespace AirRules {
             @t = AirBuild::Utility(u, UnitHelpers::GetEnergyStorageNameForSide(side), Task::BuildType::STORE, 1);
             if (t !is null) return AirBuild::Record(t, "storage.buffer", u);
         }
+        // Owner 2026-12-02: while the first fusion rises, the builders that would grow T1
+        // energy (advanced solars) help the fusion instead.
+        @t = AirBuild::AssistFirstFusion(u);
+        if (t !is null) return AirBuild::Record(t, "fusion.first.assist", u);
         // Production demand is a floor, plus energy for the next stage of T1 growth.
         const float targetE = AiMax(160.0f, AiMax(AirEconomy::metal * 45.0f, AirEconomy::demandE * 1.3f));
         if (!AirEconomy::TechGrowth() && (AirEconomy::energy < targetE || AirEconomy::recovery)) {

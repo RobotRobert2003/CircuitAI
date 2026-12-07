@@ -11,6 +11,8 @@
 #include "util/GameAttribute.h"
 #include "util/Utils.h"
 
+#include <cstring>
+
 #include "spring/SpringCallback.h"
 
 #include "WeaponMount.h"
@@ -18,6 +20,7 @@
 #include "Damage.h"
 #include "Shield.h"
 #include "MoveData.h"
+
 #include "Map.h"
 #include "Log.h"
 
@@ -259,13 +262,18 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 		jumpRange = (it != customParams.end()) ? utils::string_to_float(it->second) : 400.0f;
 	}
 
+	// Owner 2026-11-02: commanders withdraw from drone fire. BAR tags its
+	// drones customparams.drone = 1; the older is_drone key is kept too.
+	it = customParams.find("drone");
+	isDrone = (it != customParams.end()) && (utils::string_to_int(it->second) == 1);
+	it = customParams.find("is_drone");
+	isDrone = isDrone || ((it != customParams.end()) && (utils::string_to_int(it->second) == 1));
 	it = customParams.find("is_drone");
 	if ((it != customParams.end()) && (utils::string_to_int(it->second) == 1)) {
 		category |= circuit->GetBadCategory();
 		costM *= 0.1f;  // avoid threat metal
 	}
 
-	// Artillery T1 exemption / priority_min_tech: BAR customparams.techlevel, 1 when absent.
 	it = customParams.find("techlevel");
 	techLevel = (it != customParams.end()) ? utils::string_to_float(it->second) : 1.f;
 

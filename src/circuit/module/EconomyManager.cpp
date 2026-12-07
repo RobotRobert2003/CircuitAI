@@ -18,6 +18,8 @@
 #include "resource/EnergyGrid.h"
 #include "task/builder/FactoryTask.h"
 #include "task/builder/MexTask.h"
+#include "task/builder/ReclaimTask.h"
+#include "map/ThreatMap.h"
 #include "terrain/TerrainManager.h"
 #include "CircuitAI.h"
 #include "util/GameAttribute.h"
@@ -101,7 +103,8 @@ CEconomyManager::~CEconomyManager()
 	delete energyRes;
 	delete economy;
 
-	delete factoryTask;
+	// Shared task lifetime: release our reference, never delete (script handles)
+	if (factoryTask != nullptr) factoryTask->Release();
 }
 
 void CEconomyManager::InitHandlers()
@@ -224,6 +227,7 @@ void CEconomyManager::InitHandlers()
 					// Force commander level 0 to morph
 					CCircuitUnit* unit = this->circuit->GetTeamUnit(unitId);
 					if ((unit != nullptr)
+						&& (unit->GetTask() != nullptr)
 						&& (unit->GetTask()->GetType() != IUnitTask::Type::PLAYER))
 					{
 						const std::map<std::string, std::string>& customParams = unit->GetCircuitDef()->GetDef()->GetCustomParams();
@@ -434,6 +438,43 @@ void CEconomyManager::ReadConfig(float& outMinEInc)
 	ecoFactor = (circuit->GetAllyTeam()->GetSize() - 1.0f) * ecoStep + 1.0f;
 	metalMod = (1.f - econ.get("excess", -1.f).asFloat());
 	numMexUp = econ.get("mex_up", 2).asUInt();
+	{	// Mex safety (owner 2026-11-02): economy.mex_safety {enabled, porc_margin, porc_max_range, threat}
+		const Json::Value& ms = econ["mex_safety"];
+		mexSafety.enabled = ms.get("enabled", true).asBool();
+		mexSafety.porcMargin = std::max(0.f, ms.get("porc_margin", 96.f).asFloat());
+		mexSafety.porcMaxRange = std::max(0.f, ms.get("porc_max_range", 1800.f).asFloat());
+		mexSafety.threat = std::max(0.f, ms.get("threat", THREAT_MIN).asFloat());
+	}
+	{	// Construction vehicle porc safety (owner 2026-11-04): economy.con_porc_safety {enabled, units}
+		const Json::Value& cs = econ["con_porc_safety"];
+		conPorcSafety.enabled = cs.get("enabled", true).asBool();
+		const Json::Value& units = cs["units"];
+		if (units.isArray()) {
+			for (const Json::Value& name : units) {
+				if (name.isString()) conPorcSafety.units.insert(name.asString());
+			}
+		} else {
+			// T1 and T2 construction vehicles, amphibious ones included; owner
+			// 2026-11-18 (Stronghold): every land T2 con, bots and Legion's
+			// field and heavy cons too (wrecks in enemy porc feed its reclaim and rez)
+			conPorcSafety.units = {"armcv", "corcv", "legcv", "armbeaver", "cormuskrat", "legotter",
+				"armacv", "coracv", "legacv", "legafcv", "leghacv",
+				"armack", "corack", "legack", "leghack", "armfark", "corfast", "armconsul"};
+		}
+	}
+	{	// Rez bot porc keep-out (owner 2026-11-15): economy.rez_porc_keepout {enabled, range_fraction, units}
+		const Json::Value& rk = econ["rez_porc_keepout"];
+		rezPorcKeepout.enabled = rk.get("enabled", true).asBool();
+		rezPorcKeepout.fraction = std::max(0.f, rk.get("range_fraction", .9f).asFloat());
+		const Json::Value& units = rk["units"];
+		if (units.isArray()) {
+			for (const Json::Value& name : units) {
+				if (name.isString()) rezPorcKeepout.units.insert(name.asString());
+			}
+		} else {
+			rezPorcKeepout.units = {"armrectr", "cornecro", "legrezbot"};
+		}
+	}
 
 	{
 		const Json::Value& bd = econ["build_delay"];
@@ -1004,6 +1045,10 @@ bool CEconomyManager::IsOwnSpot(const springai::AIFloat3& pos)
 		if (r == nullptr) return true;
 		const int ownTeam = circuit->GetTeamId();
 		if (r->owner < 0 || r->owner == ownTeam) return true;
+		// Owner 2026-10-30: the post-window openings release the spot to any
+		// ally. Their nearest-start owner kept a TECH home spot nobody built
+		// shut to the FRONTs beside it all game (Entrenched Plains, AIs 8-11).
+		if (r->rule == int(mex_territory::Rule::OPEN_LAND) || r->rule == int(mex_territory::Rule::OPEN_CLASS)) return true;
 		if (!mexResolvedLandWindow || !mexResolvedTheatreWindow) {
 			for (IBuilderTask* task : circuit->GetBuilderManager()->GetTasks(IBuilderTask::BuildType::MEX)) {
 				if (task != nullptr && !task->IsDead() && task->GetPosition().SqDistance2D(pos) < SQUARE(64.f)) return true;
@@ -1049,6 +1094,13 @@ int CEconomyManager::MexOwnerTeam(const springai::AIFloat3& pos)
 		}
 		if (indexed) mexOwners[index] = owner;
 		return owner < 0 ? MEX_OWNER_NONE : owner;
+	}
+	// Owner 2026-10-20: when the opening window ends every open spot is
+	// released to any ally. The D-072 split below would keep a rear start's
+	// forward commander off the spots in front of it for the whole game; the
+	// ally-zone veto still keeps builders out of an ally's base.
+	if (mexNavigationEnabled) {
+		return true;
 	}
 	// D-072: the spot is ours when no ally's start position is nearer to it
 	// than our own (a Voronoi split of the map by start positions). The owner
@@ -1695,10 +1747,11 @@ IBuilderTask* CEconomyManager::UpdateMetalTasks(const AIFloat3& position, CCircu
 			CMetalData::PointPredicate predicate = [this, &spots, map, &mexDefs, terrainMgr, unit, &mexDef](int index) {
 				const AIFloat3& pos = spots[index].position;
 				// D-327: the walking-distance ownership replaces the ally-zone veto only
-				// while its opening window runs; afterwards the zone veto and the Voronoi split hold
+				// while its opening window runs; afterwards the zone veto holds, except
+				// with mex navigation, where an open spot is free to any ally (owner 2026-10-30)
 				if (IsAllyOpenMexSpot(index)
-					&& ((IsMexOwnershipActive() ? IsOwnSpot(pos) : (!terrainMgr->IsZoneAlly(pos) && (!mexNavigationEnabled || IsOwnSpot(pos))))
-						|| MexCaptureOwner(pos) >= 0)  // D-387: an ally's spot, built for that ally
+					&& ((mexNavigationEnabled ? IsOwnSpot(pos) : !terrainMgr->IsZoneAlly(pos))
+						|| MexCaptureOwner(pos) >= 0)  // D-387 (Cent): an ally's spot, built for that ally
 					&& CanReachMex(unit, pos))  // hostile environment
 				{
 					for (CCircuitDef* mDef : mexDefs) {
@@ -1786,18 +1839,53 @@ IBuilderTask* CEconomyManager::UpdateReclaimTasks(const AIFloat3& position, CCir
 	AIFloat3 pos;
 	float cost = .0f;
 	float minSqDist = std::numeric_limits<float>::max();
+	const bool porcGuarded = IsPorcGuarded(unit);
+	const AIFloat3 unitPos = unit->GetPos(circuit->GetLastFrame());
+	// Map metal for a rez bot: switched on, and only while metal has room.
+	const bool rezMapMetal = isResurrect && builderMgr->IsRezMapMetal() && !IsMetalFull();
+	const float rezMapMetalMin = builderMgr->GetRezMapMetalMin();
+	CThreatMap* threatMap = circuit->GetThreatMap();
+	threatMap->SetThreatType(unit);
+	bool bestMapMetal = false;
 	for (Feature* feature : features) {
 		AIFloat3 featPos = feature->GetPosition();
 		CTerrainManager::CorrectPosition(featPos);  // Impulsed flying feature
+		if (position.SqDistance2D(featPos) >= minSqDist) {
+			continue;  // only a nearer feature can win: skip the reach and def checks
+		}
 		if (!terrainMgr->CanReachAtSafe2(unit, featPos, unit->GetCircuitDef()->GetBuildDistance())) {
 			continue;
 		}
+		// Owner 2026-11-04 / 2026-11-15: no wreck in porc reach for a construction
+		// vehicle, none inside (or past) a 90% keep-out for a rez bot - the
+		// nearest such wreck would be offered again and again and never taken.
+		if (porcGuarded && ((EnemyPorcClearance(unit, featPos) < 0.f) || IsPorcPathBlocked(unit, unitPos, featPos))) {
+			continue;
+		}
 		FeatureDef* featDef;
+		bool isMapMetal = false;
 		if (isResurrect) {
 			if (!clb->Feature_IsResurrectable(feature->GetFeatureId())) {
-				continue;
+				// Owner 2026-11-20: a rez bot used to skip every feature it could not
+				// resurrect, so rocks were never its job and an early rez bot with
+				// no wreck near guarded a factory. Map metal now ranks with wrecks
+				// (nearest wins), only on ground the threat map shows free.
+				if (!rezMapMetal) {
+					continue;
+				}
+				featDef = feature->GetDef();
+				if (!featDef->IsReclaimable()) {
+					delete featDef;
+					continue;
+				}
+				if (threatMap->GetThreatAt(featPos) > THREAT_MIN) {
+					delete featDef;
+					continue;
+				}
+				isMapMetal = true;
+			} else {
+				featDef = feature->GetDef();
 			}
-			featDef = feature->GetDef();
 		} else {
 			featDef = feature->GetDef();
 			if (!featDef->IsReclaimable()) {
@@ -1807,7 +1895,7 @@ IBuilderTask* CEconomyManager::UpdateReclaimTasks(const AIFloat3& position, CCir
 		}
 		float reclaimValue = featDef->GetContainedResource(metalRes)/* * feature->GetReclaimLeft()*/;
 		delete featDef;
-		if (reclaimValue < 1.0f) {
+		if (reclaimValue < (isMapMetal ? rezMapMetalMin : 1.0f)) {
 			continue;
 		}
 		float sqDist = position.SqDistance2D(featPos);
@@ -1815,6 +1903,7 @@ IBuilderTask* CEconomyManager::UpdateReclaimTasks(const AIFloat3& position, CCir
 			pos = featPos;
 			cost = reclaimValue;
 			minSqDist = sqDist;
+			bestMapMetal = isMapMetal;
 		}
 	}
 	utils::free_clear(features);
@@ -1826,7 +1915,20 @@ IBuilderTask* CEconomyManager::UpdateReclaimTasks(const AIFloat3& position, CCir
 			return task;
 		}
 		task = builderMgr->GetResurrectTask(pos, 8.0f/*unit->GetCircuitDef()->GetBuildDistance()*/);
-		if (isResurrect) {
+		if (bestMapMetal) {
+			// Rock (or heap): a HIGH reclaim like a wreck task, rez bots only, so
+			// constructors are not pulled off their build plan to chase rocks.
+			if (task == nullptr) {
+				task = builderMgr->Enqueue(TaskB::Reclaim(IBuilderTask::Priority::HIGH, pos, cost, FRAMES_PER_SEC * 300, 8.0f));
+				if (task != nullptr) {
+					static_cast<CBReclaimTask*>(task)->SetRezOnly(true);
+					circuit->LOG("REZ: %s(%i) map metal %.0f at (%.0f, %.0f)",
+							unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), cost, pos.x, pos.z);
+				}
+			} else {
+				task = nullptr;
+			}
+		} else if (isResurrect) {
 			if (task == nullptr) {
 				task = builderMgr->Enqueue(TaskB::Resurrect(IBuilderTask::Priority::HIGH, pos, cost, FRAMES_PER_SEC * 300,
 										   8.0f/*unit->GetCircuitDef()->GetBuildDistance()*/));
@@ -2005,6 +2107,7 @@ IBuilderTask* CEconomyManager::UpdateGeoTasks(const AIFloat3& position, CCircuit
 		const float distSq = geos[i].SqDistance2D(position);
 		if (IsOpenGeoSpot(i) && (minDistSq > distSq)
 			&& !terrainMgr->IsZoneAlly(geos[i]) && terrainMgr->CanBeBuiltAtSafe(geoDef, geos[i])
+			&& IsMexSpotSafe(unit, geos[i])  // owner 2026-11-04: no geo under threat or enemy porc (null unit: task-time checks)
 			&& map->IsPossibleToBuildAt(geoDef->GetDef(), geos[i], UNIT_NO_FACING))  // lazy check for allies
 		{
 			minDistSq = distSq;
@@ -2197,8 +2300,19 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
 		factoryTask = nullptr;
 		return task;
 	} else {
-		delete factoryTask;
+		// Tartar Steppe 2026-12-05 (SCRIPT CRASH in FrontT2LabCrew::Live): the
+		// dormant pick was already published to script by Enqueue's TaskAdded,
+		// and scripts keep counted handles to it. A raw delete freed it under
+		// those handles (no TaskRemoved either), so the next IsDead/Release on
+		// the handle ran on freed memory. Abort pairs TaskAdded with TaskRemoved
+		// (Cancel also drops the planned-factory count AddFactory took); then
+		// only our own reference goes, and a script handle keeps a dead task.
+		IBuilderTask* dropped = factoryTask;
 		factoryTask = nullptr;
+		circuit->LOG("[TaskLifetime] event=factory-pick-drop def=%s refs=%i",
+				(dropped->GetBuildDef() != nullptr) ? dropped->GetBuildDef()->GetDef()->GetName() : "?", dropped->GetRefCount());
+		builderMgr->AbortTask(dropped);
+		dropped->ClearRelease();
 	}
 
 	return nullptr;
@@ -2344,7 +2458,8 @@ void CEconomyManager::StartFactoryJob()
 	if ((factoryMgr->GetFactoryCount() == 0) && circuit->GetBuilderManager()->GetTasks(IBuilderTask::BuildType::FACTORY).empty()) {
 		CCircuitUnit* comm = circuit->GetSetupManager()->GetCommander();
 		const AIFloat3 pos = (comm != nullptr) ? comm->GetPos(circuit->GetLastFrame()) : AIFloat3(-RgtVector);
-		if (!factoryMgr->IsSwitchTime() && (comm != nullptr) && (comm->GetTask()->GetType() == IUnitTask::Type::BUILDER)) {
+		if (!factoryMgr->IsSwitchTime() && (comm != nullptr) && (comm->GetTask() != nullptr)
+			&& (comm->GetTask()->GetType() == IUnitTask::Type::BUILDER)) {
 			IBuilderTask* taskB = static_cast<IBuilderTask*>(comm->GetTask());
 			const float maxDist = comm->GetCircuitDef()->GetBuildDistance() + comm->GetCircuitDef()->GetSpeed() * startMexTravel;
 			if (taskB->GetPosition().SqDistance2D(pos) > SQUARE(maxDist)) {
@@ -2415,7 +2530,7 @@ CBFactoryTask* CEconomyManager::PickNextFactory(const AIFloat3& position, bool i
 
 void CEconomyManager::AddMorphee(CCircuitUnit* unit)
 {
-	if (!unit->IsUpgradable() || (unit->GetTask()->GetType() == IUnitTask::Type::NIL)) {
+	if (!unit->IsUpgradable() || (unit->GetTask() == nullptr) || (unit->GetTask()->GetType() == IUnitTask::Type::NIL)) {
 		return;
 	}
 	morphees.insert(unit);
@@ -2444,7 +2559,7 @@ void CEconomyManager::UpdateMorph()
 	auto it = morphees.begin();
 	while (it != morphees.end()) {
 		CCircuitUnit* unit = *it;
-		if ((unit->GetTask()->GetType() == IUnitTask::Type::PLAYER) ||
+		if ((unit->GetTask() == nullptr) || (unit->GetTask()->GetType() == IUnitTask::Type::PLAYER) ||
 			(unit->GetUnit()->GetHealth() < unit->GetUnit()->GetMaxHealth() * 0.8f))
 		{
 			++it;

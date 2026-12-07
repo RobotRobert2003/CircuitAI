@@ -1,0 +1,54 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {
+      "key": "loaded",
+      "pattern": "\\[RangedArena\\].*loaded",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "admitted",
+      "pattern": "\\[DefensiveGroups\\] opened comm-(?P<target>\\d+) squad=\\d+ members=[1-9]",
+      "scope": "any",
+      "by_minute": 2
+    },
+    {
+      "key": "launched",
+      "pattern": "\\[DefensiveGroups\\] comm-(?P<target>\\d+) launched together",
+      "scope": "any",
+      "by_minute": 3,
+      "same_as": "admitted"
+    },
+    {
+      "key": "held behind static cover",
+      "pattern": "DEFENSE: intercept squad=\\d+ target=(?P<target>\\d+) contact=1 cover=1",
+      "scope": "any",
+      "by_minute": 3,
+      "same_as": "admitted",
+      "after_key": "launched"
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Fix compilation errors",
+      "scope": "any"
+    },
+    {
+      "key": "crash",
+      "pattern": "Access violation|has crashed|Fatal:",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[RangedArena\\].*ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "invariant",
+      "pattern": "\\[INVARIANT\\]",
+      "scope": "any"
+    }
+  ]
+}

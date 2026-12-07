@@ -220,6 +220,27 @@ def stage_opponent(d, dll, data):
     log("staged opponent %s/%s from %s" % (OPPONENT_SHORT, OPPONENT_VERSION, dll))
 
 
+def disable_chat_widget(d):
+    """Headless only: switch BAR's Chat widget off in this write dir's LuaUI/Config/BYAR.lua.
+    Chat stores every console line and trims them only while drawing; spring-headless never
+    draws, so with the AI's log lines LuaUI grew ~4 KB per line until it ran out of memory
+    (2026-12-01 A/B: 282 MB vs 41 MB after 20 game minutes, luamem-ab/RESULTS.md)."""
+    cfg = d / "LuaUI" / "Config" / "BYAR.lua"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    if not cfg.exists():
+        cfg.write_text("return {\n\tallowUserWidgets = true,\n\tdata = {},\n\torder = {\n\t\tChat = 0,\n\t},\n}\n",
+                       encoding="utf-8")
+        return
+    text = cfg.read_text(encoding="utf-8", errors="replace")
+    new, n = re.subn(r"(?m)^(\s*)Chat = -?\d+,", r"\g<1>Chat = 0,", text)
+    if n == 0:
+        new, n = re.subn(r"(?m)^(\s*)order = \{", lambda m: m.group(1) + "order = {\n" + m.group(1) + "\tChat = 0,", text, count=1)
+    if n == 0:
+        new = re.sub(r"^(\s*return \{)", lambda m: m.group(1) + "\n\torder = {\n\t\tChat = 0,\n\t},", text, count=1)
+    if new != text:
+        cfg.write_text(new, encoding="utf-8")
+
+
 def stage(args):
     stage_started = time.monotonic()
     if not str(args.dir).strip():
@@ -242,7 +263,11 @@ def stage(args):
     shutil.copy2(dll_src, ai_dst / "SkirmishAI.dll")
     dbg = dll_src.with_suffix(".dbg")
     if dbg.exists():
-        stage_symbols(dbg, ai_dst / "SkirmishAI.dbg")
+        local_pool = os.environ.get("CIRCUIT_LOCAL_SYMBOL_POOL")
+        if local_pool:
+            stage_symbols(dbg, ai_dst / "SkirmishAI.dbg", pool=Path(local_pool))
+        else:
+            stage_symbols(dbg, ai_dst / "SkirmishAI.dbg")
 
     data_src = Path(args.data) if args.data else REPO / "data"
     for sub in ("config", "script"):
@@ -373,6 +398,9 @@ def stage(args):
         (wdir / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         log("staged widget %s" % src.name)
 
+    if getattr(args, "headless", False):
+        disable_chat_widget(d)
+        log("Chat widget off (headless: it never trims its stored lines)")
     (d / "screenshots").mkdir(exist_ok=True)
     manifest = {
         "staged": dt.datetime.now().isoformat(timespec="seconds"),
@@ -442,7 +470,12 @@ COLOURS = ["0.2 0.6 1.0", "1.0 0.5 0.1", "0.3 0.9 0.3", "0.9 0.3 0.9", "0.9 0.9 
 
 def write_script(args, d):
     top, mod = read_prod_script()
-    game = args.game or top.get("gametype") or latest_game_version()
+    # owner, 2026-10-26: the newest byar:test before the lobby script's gametype. data\_script.txt
+    # is only rewritten when the lobby hosts a game; a stale one (test-31450) crashed the armcom
+    # script ("piece not found: hatcosmeticpoint") and every Armada AI built nothing for 30 minutes.
+    latest = latest_game_version()
+    game = args.game or latest or top.get("gametype")
+    log("game: %s (%s)" % (game, "--game" if args.game else "newest byar:test" if latest else "lobby script"))
     if not game:
         die("no game version: pass --game 'Beyond All Reason test-...'")
     map_name = args.map or top.get("mapname") or "Supreme Isthmus v1.7"
@@ -492,7 +525,7 @@ def write_script(args, d):
         x, z, role = spots[si]
         L += ["\t[TEAM%d]" % t, "\t{", "\t\tAllyTeam=%d;" % ally, "\t\tTeamLeader=0;",
               "\t\tSide=%s;" % side, "\t\tRgbColor=%s;" % COLOURS[t % len(COLOURS)],
-              "\t\tStartPosX=%d;" % int(x), "\t\tStartPosZ=%d;" % int(z), "\t\tHandicap=%d;" % (int(args.bonus) if (t == 0 and args.bonus) else 0), "\t}"]
+              "\t\tStartPosX=%d;" % int(x), "\t\tStartPosZ=%d;" % int(z), "\t\tHandicap=%d;" % (int(args.bonus_all) if getattr(args, "bonus_all", None) else (int(args.bonus) if (t == 0 and args.bonus) else 0)), "\t}"]
         # --prod-ai names an installed opponent (e.g. stock BARb) that keeps its
         # own default options: the test build's AI options are not passed to it.
         prod_ai = getattr(args, "prod_ai", None)
@@ -557,7 +590,8 @@ def launch(args):
     (d / 'playtest-stop.txt').unlink(missing_ok=True)
     log("launch: " + " ".join(cmd))
     proc = subprocess.Popen(cmd, cwd=str(eng), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+                            creationflags=(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) |
+                                (getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) if os.environ.get("BAR_PLAYTEST_LOW_PRIORITY") == "1" else 0)))
     handle = None
     try:
         handle = engine_process.EngineProcess(proc.pid)
@@ -985,7 +1019,7 @@ def add_stage_args(p):
 def add_script_args(p):
     p.add_argument("--map", help="map name as the lobby shows it (default: the last lobby script's)")
     p.add_argument("--map-file", help="the AI map file with the StartSpot table (default: derived from the map name)")
-    p.add_argument("--game", help="game archive name (default: the last lobby script's, else the newest byar:test)")
+    p.add_argument("--game", help="game archive name (default: the newest byar:test, else the last lobby script's)")
     p.add_argument("--roles", default="all", help="roles to field on both sides, e.g. TECH,FRONT; 'all' = every spot")
     p.add_argument("--isolated", action="store_true", help="only team 0, no opposing AI; forces deathmode=neverend for economy timelines")
     p.add_argument("--isolated-allies", action="store_true", help="with --isolated, retain selected allied roles for donation-dependent strategies")
@@ -1003,6 +1037,7 @@ def add_script_args(p):
     p.add_argument("--ai-option", action="append", help="key=value in every test AI's [OPTIONS], e.g. profile=experimental_hard")
     p.add_argument("--engine", help="engine folder name under the install's engine/ (default: the one the lobby used last)")
     p.add_argument("--bonus", default=None, help="handicap percent for team 0 only (e.g. 50); benchmarks run at 0")
+    p.add_argument("--bonus-all", default=None, help="handicap percent for every AI team, both sides alike (e.g. 55)")
     p.add_argument("--extra-widget", action="append", help="an extra LuaUI widget to stage into the playtest write dir (repeatable)")
     p.add_argument("--lean-render", action="store_true", help="reduce graphics memory in this isolated write directory")
     p.add_argument("--headless", action="store_true", help="spring-headless.exe: no window; widgets, speed and [Playtest] lines still work; screenshots are blank 187-byte PNGs")

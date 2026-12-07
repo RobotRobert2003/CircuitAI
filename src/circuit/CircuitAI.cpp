@@ -7,6 +7,7 @@
 
 #include "task/static/SuperTask.h"  // D-124
 #include "task/fighter/AirWaveTask.h"
+#include "task/fighter/EscortStrikeTask.h"
 #include "CircuitAI.h"
 #include "scheduler/Scheduler.h"
 #include "script/ScriptManager.h"
@@ -25,12 +26,14 @@
 #include "control/unit/commander/CommanderController.h"
 #include "module/FactoryManager.h"
 #include "module/EconomyManager.h"
+#include "control/group/BattleSquads.h"
 #include "module/MilitaryManager.h"
 #include "resource/MetalManager.h"
 #include "terrain/TerrainManager.h"
 #include "terrain/BattleAnalysis.h"
 #include "terrain/path/PathFinder.h"
 #include "task/PlayerTask.h"
+#include "task/IdleTask.h"
 #include "unit/CircuitUnit.h"
 #include "unit/enemy/EnemyUnit.h"
 #include "util/GameAttribute.h"
@@ -214,7 +217,9 @@ void CCircuitAI::MobileSlave(int newTeamId)
 	economy->SendUnits(migrants, newTeamId);
 	// NOTE: How to check actually sent units? see note above why it matters.
 	for (CCircuitUnit* unit : clean) {
+		givingUnit = true;
 		UnitDestroyed(unit, nullptr);
+		givingUnit = false;
 		UnregisterTeamUnit(unit);
 	}
 	allyTeam->ForceUpdateFriendlyUnits();
@@ -393,6 +398,8 @@ int CCircuitAI::HandleGameEvent(int topic, const void* data)
 				CCircuitUnit* attacker = GetTeamUnit(evt->attacker);
 				CAirWaveTask* wave = attacker == nullptr ? nullptr : dynamic_cast<CAirWaveTask*>(attacker->GetTask());
 				if (wave != nullptr) wave->OnDamageDealt(attacker, evt->weaponDefId);
+				CEscortStrikeTask* escort = attacker == nullptr ? nullptr : dynamic_cast<CEscortStrikeTask*>(attacker->GetTask());
+				if (escort != nullptr) escort->OnWeaponFired(attacker, evt->weaponDefId);
 			}
 			CEnemyInfo* enemy = GetEnemyInfo(evt->enemy);
 			ret = (enemy != nullptr) ? this->EnemyDamaged(enemy) : ERROR_ENEMY_DAMAGED;
@@ -403,6 +410,9 @@ int CCircuitAI::HandleGameEvent(int topic, const void* data)
 			struct SEnemyDestroyedEvent* evt = (struct SEnemyDestroyedEvent*)data;
 			CEnemyInfo* enemy = GetEnemyInfo(evt->enemy);
 			if (enemy != nullptr) {
+				// Owner 2026-11-24: a kill by a battle squad member books to its trade ledger.
+				if (evt->attacker >= 0 && militaryManager != nullptr && militaryManager->GetBattleSquads() != nullptr)
+					militaryManager->GetBattleSquads()->EnemyKilled(evt->attacker, enemy->GetCost(), lastFrame);
 				// D-512: a kill by a battle group member books its metal to the group.
 				if (battleGroupController != nullptr && evt->attacker >= 0)
 					battleGroupController->RecordKill(evt->attacker, enemy->GetCost(), lastFrame);
@@ -425,6 +435,8 @@ int CCircuitAI::HandleGameEvent(int topic, const void* data)
                 if (controllers) controllers->WeaponFired(evt->unitId,evt->weaponDefId);
 				CAirWaveTask* wave = dynamic_cast<CAirWaveTask*>(unit->GetTask());
                 if (wave != nullptr) wave->OnWeaponFired(unit, evt->weaponDefId);
+				CEscortStrikeTask* escort = dynamic_cast<CEscortStrikeTask*>(unit->GetTask());
+				if (escort != nullptr) escort->OnWeaponFired(unit, evt->weaponDefId);
 				CSuperTask* firingTask = dynamic_cast<CSuperTask*>(unit->GetTask());
 				if (firingTask != nullptr) {
 					const AIFloat3 aim = firingTask->GetAimPos();
@@ -652,6 +664,8 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
 		return ERROR_INIT;
 	}
 	setupManager->ReadConfig();
+	// "log_level" at the config root: 1 default, 2 adds the verbose traces (util/LogLevel.h).
+	loglevel::Current() = setupManager->GetConfig().get("log_level", loglevel::DEFAULT_LEVEL).asInt();
 //	if (!setupManager->PickCommander()) {
 //		Release(RELEASE_COMMANDER);
 //		return ERROR_INIT;
@@ -865,6 +879,7 @@ int CCircuitAI::Release(int reason)
 		delete kv.second;
 	}
 	teamUnits.clear();
+	ownedUnits.clear();
 	garbage.clear();
 	for (CCircuitUnit* unit : graveyard) {  // D-111
 		delete unit;
@@ -1230,7 +1245,9 @@ int CCircuitAI::UnitFinished(CCircuitUnit* unit)
 	{
 		economy->SendUnits({unit->GetUnit()}, allyTeam->GetLeaderId());
 		if (unit->GetTask() != nullptr) {  // NOTE: Won't send nanoframes but UnregisterTeamUnit may be already called.
+			givingUnit = true;
 			UnitDestroyed(unit, nullptr);
+			givingUnit = false;
 		}
 		// BAR on SendUnits invokes EVENT_UNIT_CAPTURED, no need for:
 		UnregisterTeamUnit(unit);
@@ -1265,11 +1282,12 @@ int CCircuitAI::UnitFinished(CCircuitUnit* unit)
 		module->UnitFinished(unit);
 	}
 
-	if (!unit->IsDead()  // AiUnitAdded script can give away unit by now
-		&& (unit->GetTask()->GetType() != IUnitTask::Type::NIL)
+	IUnitTask* finishedTask = unit->IsDead() ? nullptr : unit->GetTask();
+	if ((finishedTask != nullptr)  // AiUnitAdded script can give away unit by now
+		&& (finishedTask->GetType() != IUnitTask::Type::NIL)
 		&& (unit->GetUnit()->GetRulesParamFloat("resurrected", 0.f) != 0.f))
 	{
-		unit->GetTask()->GetManager()->Resurrected(unit);
+		finishedTask->GetManager()->Resurrected(unit);
 	}
 
 	// FIXME: Experimental. Remove?
@@ -1282,11 +1300,24 @@ int CCircuitAI::UnitFinished(CCircuitUnit* unit)
 
 int CCircuitAI::UnitIdle(CCircuitUnit* unit)
 {
-	if (unit->IsStuck()) {
+	if (unit->IsDead() || unit->IsStuck()) {
 		return 0;  // signaling: OK
 	}
 
+	const auto id = unit->GetId();
 	for (auto& module : modules) {
+		// A previous handler may transfer/reassign the unit. Validate before
+		// calling any manager, including Builder before Factory's own guard.
+		if (GetTeamUnit(id) != unit || unit->IsDead()) return 0;
+		IUnitTask* task = unit->GetLiveTask();
+		if (task == nullptr) {
+			LOG("[TaskLifetime] event=unit-idle unit=%i raw=%p frame=%i", unit->GetId(),
+				static_cast<void*>(unit->GetTask()), lastFrame);
+			if (unit->GetManager() != nullptr) unit->GetManager()->GetIdleTask()->AssignTo(unit);
+			return 0;
+		}
+		if (task->IsDead()) return 0; // removal hooks have not finished Stop yet
+		auto retained = RetainReference(task);
 		module->UnitIdle(unit);
 	}
 
@@ -1306,8 +1337,11 @@ int CCircuitAI::UnitMoveFailed(CCircuitUnit* unit)
 		)
 //		Garbage(unit, "stuck");
 		GetBuilderManager()->Enqueue(TaskB::Reclaim(IBuilderTask::Priority::NORMAL, unit));
-	} else if (unit->GetTask()->GetType() != IUnitTask::Type::NIL) {
-		unit->GetTask()->OnUnitMoveFailed(unit);
+	} else {
+		IUnitTask* task = unit->GetTask();
+		if ((task != nullptr) && (task->GetType() != IUnitTask::Type::NIL)) {
+			task->OnUnitMoveFailed(unit);
+		}
 	}
 
 	return 0;  // signaling: OK
@@ -1316,7 +1350,12 @@ int CCircuitAI::UnitMoveFailed(CCircuitUnit* unit)
 int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int weaponId, AIFloat3 dir)
 {
 	unit->SetDamagedFrame(lastFrame);
+	damageAttackerId = attackerId;
+	damageWeaponId = weaponId; damageDir = dir;
 	CEnemyInfo* attacker = GetEnemyInfo(attackerId);
+    if (militaryManager && militaryManager->GetBattleSquads()) {
+        militaryManager->GetBattleSquads()->PressureHit(unit, attacker, false);
+    }
 	if (battle != nullptr) {
 		battle->OnOwnDamaged(unit->GetPos(lastFrame));  // D-126: combat heat
 	}
@@ -1338,6 +1377,9 @@ int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int we
 
 int CCircuitAI::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
+    if (militaryManager && militaryManager->GetBattleSquads()) {
+        militaryManager->GetBattleSquads()->PressureHit(unit, attacker, true);
+    }
 	// Mobile losses must not mutate the shared layout revision.
 	if (!unit->GetCircuitDef()->IsMobile()) terrainManager->ForgetBuildStructure(unit->GetId());
 	unit->MarkDestroying();
@@ -1393,6 +1435,7 @@ int CCircuitAI::UnitGiven(ICoreUnit::Id unitId, int oldTeamId, int newTeamId)
 		}
 	)
 	for (auto& module : modules) {
+		if (!IsOwnedUnit(unit)) break; // an earlier hook may donate it again
 		module->UnitGiven(unit, oldTeamId, newTeamId);
 	}
 
@@ -1436,7 +1479,10 @@ int CCircuitAI::EnemyEnterLOS(CEnemyInfo* enemy)
 	}
 	for (int fId : friendlies) {
 		CCircuitUnit* unit = GetTeamUnit(fId);
-		if ((unit != nullptr) && (unit->GetTask()->GetType() != IUnitTask::Type::NIL)) {
+		// 2026-10-22 crash (frame 91940, after a [TurretReclaim] interrupt): a team unit with no task
+		// handler (task == nullptr) or an expired task sat next to a sudden threat. Live task only.
+		IUnitTask* task = (unit != nullptr) ? unit->GetTask() : nullptr;
+		if ((task != nullptr) && (task->GetType() != IUnitTask::Type::NIL)) {
 			unit->ForceUpdate(lastFrame + THREAT_UPDATE_RATE);
 		}
 	}
@@ -1476,6 +1522,9 @@ int CCircuitAI::EnemyDamaged(CEnemyInfo* enemy)
 
 int CCircuitAI::EnemyDestroyed(CEnemyInfo* enemy)
 {
+    if (militaryManager && militaryManager->GetBattleSquads()) {
+        militaryManager->GetBattleSquads()->PressureDead(enemy->GetId());
+    }
 	if (battle != nullptr) {
 		battle->OnEnemyLost(enemy->GetPos(), enemy->GetCost());  // D-126
 	}
@@ -1489,11 +1538,12 @@ int CCircuitAI::EnemyDestroyed(CEnemyInfo* enemy)
 int CCircuitAI::PlayerCommand(const std::vector<CCircuitUnit*>& units)
 {
 	for (CCircuitUnit* unit : units) {
-		if ((unit != nullptr)
-			&& (unit->GetTask()->GetType() != IUnitTask::Type::NIL)  // ignore orders to nanoframes
-			&& (unit->GetTask()->GetType() != IUnitTask::Type::PLAYER))
+		IUnitTask* task = (unit != nullptr) ? unit->GetTask() : nullptr;
+		if ((task != nullptr)
+			&& (task->GetType() != IUnitTask::Type::NIL)  // ignore orders to nanoframes
+			&& (task->GetType() != IUnitTask::Type::PLAYER))
 		{
-			unit->GetTask()->GetManager()->AssignPlayerTask(unit);
+			task->GetManager()->AssignPlayerTask(unit);
 		}
 	}
 
@@ -1660,6 +1710,7 @@ CCircuitUnit* CCircuitAI::RegisterTeamUnit(ICoreUnit::Id unitId, Unit* u)
 	unit->SetArea(area);
 
 	teamUnits[unitId] = unit;
+	ownedUnits.insert(unit);
     ownedDefinitions.Insert(cdef->GetId(), unitId);
     ++ownedUnitRevision;
     if (controllers) controllers->UnitAdded(unit);
@@ -1675,6 +1726,7 @@ CCircuitUnit* CCircuitAI::RegisterTeamUnit(ICoreUnit::Id unitId, Unit* u)
 
 void CCircuitAI::UnregisterTeamUnit(CCircuitUnit* unit)
 {
+	if (ownedUnits.erase(unit) == 0) return; // duplicate/stale transfer cleanup
     if (controllers) controllers->UnitRemoved(unit->GetId());
     builderManager->ForgetUnfinishedCount(unit);
 	teamUnits.erase(unit->GetId());
@@ -1709,16 +1761,29 @@ void CCircuitAI::DeleteTeamUnit(CCircuitUnit* unit)
 
 void CCircuitAI::GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId)
 {
-	// NOTE: See notes in MobileSlave or other economy->SendUnits places
+	if (newTeamId == teamId || newTeamId < 0) return;
 	std::vector<Unit*> migrants;
 	migrants.reserve(units.size());
 	for (CCircuitUnit* unit : units) {
-		migrants.push_back(unit->GetUnit());
-		// Units only marked for deletion, should be safe
+		if (!IsOwnedUnit(unit)) continue;
+		Unit* migrant = unit->GetUnit();
+		const bool wasGiving = givingUnit;  // hooks can donate recursively
+		givingUnit = true;
 		UnitDestroyed(unit, nullptr);
+		givingUnit = wasGiving;
+		// Hooks can recursively donate another offered unit. Registration alone
+		// is checked here: this unit is intentionally marked destroying already.
+		if (ownedUnits.find(unit) == ownedUnits.end()) continue;
 		UnregisterTeamUnit(unit);
+		migrants.push_back(migrant);
 	}
-	economy->SendUnits(migrants, newTeamId);
+	if (!migrants.empty()) economy->SendUnits(migrants, newTeamId);
+}
+
+bool CCircuitAI::IsOwnedUnit(const CCircuitUnit* unit) const
+{
+	return ownedUnits.find(unit) != ownedUnits.end()
+		&& !unit->IsDead() && !unit->IsDestroying() && unit->GetCircuitDef() != nullptr;
 }
 
 bool CCircuitAI::GiveUnitIfAccepted(CCircuitUnit* unit, int newTeamId)
@@ -1729,7 +1794,10 @@ bool CCircuitAI::GiveUnitIfAccepted(CCircuitUnit* unit, int newTeamId)
 	// capture event arrives later, after unregistration, as for GiveUnits.
 	if (unit == nullptr || unit->IsDead() || newTeamId == teamId) return false;
 	if (economy->SendUnits({unit->GetUnit()}, newTeamId) <= 0) return false;
+	const bool wasGiving = givingUnit;
+	givingUnit = true;
 	UnitDestroyed(unit, nullptr);
+	givingUnit = wasGiving;
 	UnregisterTeamUnit(unit);
 	return true;
 }
@@ -1864,13 +1932,17 @@ bool CCircuitAI::UnitControl(CCircuitUnit* unit, bool isEnable)
 	if ((unit == nullptr)/* || (unit->GetTask()->GetType() == IUnitTask::Type::NIL)*/) {
 		return false;
 	}
+	IUnitTask* task = unit->GetTask();
+	if (task == nullptr) {
+		return false;  // no handler (or an expired task): nothing to hand over
+	}
 	if (isEnable) {
-		if (unit->GetTask()->GetType() != IUnitTask::Type::PLAYER) {
+		if (task->GetType() != IUnitTask::Type::PLAYER) {
 			return false;
 		}
-		unit->GetTask()->RemoveAssignee(unit);
+		task->RemoveAssignee(unit);
 	} else {
-		ITaskModule* mgr = unit->GetTask()->GetManager();
+		ITaskModule* mgr = task->GetManager();
 		mgr->AssignTask(unit, new CPlayerTask(mgr));
 	}
 	return true;
@@ -1892,7 +1964,8 @@ void CCircuitAI::UpdateActions()
 			actionUnits.pop_back();
 			DeleteTeamUnit(unit);
 		} else {
-			if (unit->GetTask()->GetType() != IUnitTask::Type::PLAYER) {
+			IUnitTask* task = unit->GetTask();
+			if ((task != nullptr) && (task->GetType() != IUnitTask::Type::PLAYER)) {
 				unit->Update(this);
 				--n;
 			}

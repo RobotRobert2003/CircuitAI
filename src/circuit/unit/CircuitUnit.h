@@ -121,6 +121,14 @@ public:
 	// last product while the AI's next order is delayed (RecruitTask::ExecuteLagRepeat)
 	bool IsLagRepeat() const { return lagRepeat; }
 	void SetLagRepeat(bool value) { lagRepeat = value; }
+	// Owner 2026-11-30 (mass mode, MAX_MOVE_WAYPOINTS): the rest of a script
+	// one-shot route (CmdOrderOnce) beyond the 2 points sent; the player task
+	// sends the next 2 when the unit idles. Cleared once sent out.
+	std::vector<springai::AIFloat3> orderRoute;
+	bool orderFight = false;
+	// Owner 2026-11-30: aircraft and all-terrain units (movedef maxSlope > 0.8,
+	// as MexOwnership's field classes) keep their full routes: no 2-waypoint cap.
+	bool IsMoveCapExempt() const;
 	void SetProducerId(int value, int frame) { producerId = value; productionFrame = frame; }
 
 	void SetAllowedToJump(bool value) { isAllowedToJump = value; }
@@ -130,6 +138,13 @@ public:
 	bool IsStuck() const { return isStuck; }
 
 	void ForceUpdate(int frame);
+	// Owner 2026-11-08: assault micro (AssaultMicro.cpp) owns this hull's
+	// movement until microUntil; task and script movement orders are dropped
+	// meanwhile (the micro forces a task update when it lets go).
+	void SetMicroUntil(int frame) { microUntil = frame; }
+	int GetMicroUntil() const { return microUntil; }
+	void SetMicroIssuing(bool value) { microIssuing = value; }
+	bool IsMicroBlocked() const;
 	bool IsForceUpdate(int frame);
 
 	void SetIsDead() { isDead = true; }
@@ -178,6 +193,9 @@ public:
 	void CmdWantedSpeed(float speed = NO_SPEED_LIMIT);
 	void CmdStop(short options = 0, int timeout = INT_MAX);
 	void CmdSetTarget(CEnemyInfo* enemy);
+	// Owner 2026-11-24: priority target by enemy id (spam hold: best non-spam in range); no min-cost gate.
+	void CmdPriorityTarget(int enemyId);
+	int GetPriorityTarget() const { return priorityTarget; }
 	void ClearPriorityTarget();
 	// BAR SET_TARGET on behalf of a task. Held back, but remembered, while a
 	// commander target owns the unit's priority list; restored on its release.
@@ -195,7 +213,7 @@ public:
 	int GetCommanderTarget() const { return commanderTarget; }
 	// A task's ATTACK on anything but the locked commander is withheld.
 	bool IsCommanderLocked(const CEnemyInfo* enemy) const;
-	void CmdCloak(bool state);
+	void CmdCloak(bool state, bool force = false);  // force: skip the same-state resend filter
 	void CmdFireAtRadar(bool state);
 	void CmdFindPad(int timeout = INT_MAX);
 	void CmdManualFire(short options = 0, int timeout = INT_MAX);
@@ -224,6 +242,7 @@ public:
 	void CmdReclaimUnit(CAllyUnit* toReclaim, short options = 0, int timeout = INT_MAX);
 	void CmdReclaimInArea(const springai::AIFloat3& pos, float radius, short options = 0, int timeout = INT_MAX);
 	void CmdResurrectInArea(const springai::AIFloat3& pos, float radius, short options = 0, int timeout = INT_MAX);
+	void CmdRestoreArea(const springai::AIFloat3& pos, float radius, short options = 0, int timeout = INT_MAX);  // terrain restore (CMD_RESTORE)
 	void CmdSetFireState(CCircuitDef::FireT state);
 	void TrySetFireState(CCircuitDef::FireT state);  // safe CmdSetFireState
     void TrySetIdleMode(int mode); // 0 fly, 1 land; aircraft only
@@ -278,6 +297,31 @@ private:
 
 	CDGunAction* dgunAct;
     int requestedFire=CCircuitDef::FireType::OPEN, requestedMove=CCircuitDef::MoveType::MANEUVRE;
+    // Owner 2026-10-24: the last fire/move/cloak state we actually sent, and
+    // when. The same value is not resent within STATE_RESEND_FRAMES (commander
+    // hand-overs resent all three every ~2 s, Darkside 2026-10-23).
+    int sentFire=-1, sentMove=-1, sentCloak=-1;
+    int sentFireFrame=-100000, sentMoveFrame=-100000, sentCloakFrame=-100000;
+    bool RepeatState(int& sent, int& sentFrame, int value);
+    int commMoveFrame=-100000; // owner 2026-10-24: last new commander MOVE
+    // Owner 2026-12-02: the 2-waypoint catch-all counts the orders this unit was
+    // sent since its last queue replace in the SAME frame: the engine queue is
+    // stale until the server echoes them (MoveQueueFull, NoteMoveOrder).
+    int moveReplaceFrame=-1, movesSinceReplace=0;
+    bool moveCapBypass=false;  // a cap-exempt owner (spam lane) is issuing
+public:
+    bool MoveQueueFull(short options) const;
+    void NoteMoveOrder(short options);
+    // RAII: while alive, the unit's queued moves skip the 2-waypoint catch-all.
+    struct MoveCapBypass {
+        CCircuitUnit* u; bool prev;
+        MoveCapBypass(CCircuitUnit* unit, bool on) : u(unit), prev(unit->moveCapBypass) { if (on) u->moveCapBypass = true; }
+        ~MoveCapBypass() { u->moveCapBypass = prev; }
+        MoveCapBypass(const MoveCapBypass&) = delete;
+        MoveCapBypass& operator=(const MoveCapBypass&) = delete;
+    };
+private:
+    int microUntil=-1; bool microIssuing=false; // owner 2026-11-08: assault micro gate
 	ITravelAction* travelAct;
 
 	int moveFails;

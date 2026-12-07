@@ -11,13 +11,19 @@
 #include "module/TaskModule.h"
 #include "setup/DefenceData.h"
 #include "task/fighter/FighterTask.h"
+#include "task/static/DebugStrike.h"
+#include "task/static/StrategicTargeting.h"
 #include "unit/CircuitDef.h"
+#include "unit/CoreUnit.h"
 #include "util/AvailList.h"
 
 #include <vector>
+#include <memory>
+#include <cmath>
 #include <string>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <array>
 #include <type_traits>
 
@@ -25,8 +31,11 @@ namespace circuit {
 
 class IMainJob;
 class CBDefenceTask;
+class IBuilderTask;
 class CFGuardTask;
 class CRangedWorld;
+class CAssaultMicro;
+class CBattleSquads;
 class CLeaseTask;
 class IUnitController;
 
@@ -119,6 +128,7 @@ public:
 	IFighterTask* EnqueueGather(const TaskF::SFightTask& ti, const springai::AIFloat3& pos, int deadline);
 	bool SetGatherPower(IUnitTask* task, float power);
 	IUnitTask* EnqueueExternalControl(const std::string& ownerRule);
+	IUnitTask* EnqueueEscortStrike();  // AirLiches: strikers that guard a raid (CEscortStrikeTask)
 	IUnitTask* EnqueueCargoHold(int transportId);
 	virtual CRetreatTask* EnqueueRetreat() override;
 	// D-430: the lease a unit controller (the ranged controller) holds its
@@ -166,8 +176,30 @@ public:
 		float holeRadius = 500.f;        // a probe with no contact inside this is a hole
 		float holeMinEnemyInfl = 0.05f;  // only where we believe the enemy operates
 		int holeProbes = 8;              // probe directions per known contact
+		/*
+		 * Probing shot (owner 2026-11-03). Ghost images of enemy structures
+		 * inside our radar coverage, out of LOS, with no radar signature
+		 * (no contact within probeClearRadius), are probably jammed. A cluster
+		 * of probeMinGhosts or more is aimed at its centre, after every known
+		 * radar/jammer and before the radar-hole inference. A spot probed once
+		 * is not probed again for probeRepeatFrames (ally team).
+		 */
+		bool probe = true;
+		int probeMinGhosts = 3;
+		float probeRadius = 700.f;       // cluster radius: the pulse's blast radius
+		float probeClearRadius = 400.f;  // a contact this close is the image's signature
+		int probeRepeatFrames = 600 * FRAMES_PER_SEC;
+		int probeRefreshFrames = 5 * FRAMES_PER_SEC;
 	};
 	const SPulseInfo& GetPulseInfo() const { return pulseInfo; }
+	// Jammed-ghost clusters, best first; recomputed at most every probeRefreshFrames.
+	const std::vector<strategic::ProbeCluster>& GetProbeClusters();
+	// The commander group's probe Juno (owner 2026-11-03): its build site and
+	// the aim its first pulse goes to. A new Juno within 400 of a live order's
+	// site takes it once (TakeProbeOrder), with the aim refreshed to the
+	// nearest current cluster centre within probeRadius.
+	void AddProbeOrder(const springai::AIFloat3& site, const springai::AIFloat3& aim, int expires);
+	bool TakeProbeOrder(const springai::AIFloat3& junoPos, springai::AIFloat3& aim);
 
 	/*
 	 * EMP-weapon target policy. A paralyzer deals no health damage: whether a
@@ -188,6 +220,9 @@ public:
 		int mobileMaxAge = 0;        // frames a mobile's last known position stays usable
 		int minTargets = 1;
 		bool structuresFirst = true;  // only structures get an uncapped stun
+		// Static shield generators rank right after the anti-nuke, above every
+		// other structure: stunned, a shield drops the bubble over its porc.
+		bool shieldsSecond = true;
 		// Only structures at or above this cost keep their rank above mobiles;
 		// cheaper ones compete with mobiles on cost. "Large statics first, then
 		// the most expensive thing in range" - a 1 020-metal wall should not
@@ -246,7 +281,9 @@ public:
 		int fullFireCount = 2;          // at this many stocked, the floor is minFraction now
 		// Regional stockpiled launchers (Perdition, Catalyst) aim by unit scan,
 		// CSuperTask::SelectLauncherTarget, not by enemy-group centroid.
-		int launcherMobileMaxAge = 900;       // frames a mobile's last known position stays usable
+		int launcherMobileMaxAge = 0;         // frames a mobile's last known position stays usable (0: tracked now only)
+		float launcherMaxDrift = 0.5f;        // a mobile may move at most this x AoE between order and impact
+		int launcherRecheckFrames = 30;       // a stocked launcher with an open order re-checks its aim this often
 		int launcherMinTargets = 1;           // raise to require a clump inside the blast
 		bool launcherStructuresFirst = false; // rank any structure above any mobile
 	};
@@ -255,9 +292,9 @@ public:
 		bool structuresOnly = true;
 		int repeatFrames = 300 * FRAMES_PER_SEC;
 		float repeatRadius = 0.f; // zero uses the loaded blast radius
-		// Overnuke (owner 2026-10-28): from overnukeSilos finished silos up (every
-		// allied BARb's), all of them fire at one target for a roll of
-		// overnukeMin..overnukeMax launches; overnukeScoutEvery counts scout requests.
+		// Overnuke (owner 2026-10-28): from overnukeSilos finished silos up, all
+		// of them fire at one target for a roll of overnukeMin..overnukeMax
+		// launches; every overnukeScoutEvery launches AIR scouts the area.
 		int overnukeSilos = 3;  // 0 = off
 		int overnukeMin = 10;
 		int overnukeMax = 25;
@@ -288,14 +325,14 @@ public:
 		// point multiplies the aim point's metal value by a factor (owner 2026-11-03):
 		// value x max(antinukeFloor, factor ^ covering), e.g. 0.70, 0.49, 0.343.
 		float antinukeFactorOrdinary = 0.70f;  // an ordinary shot
-		float antinukeFactorOvernuke = 0.85f;  // an overnuke target (the salvo is meant to saturate)
-		float antinukeFloor = 0.05f;
-		float coveredMargin = 64.f;  // added to each coverage radius
-		// value each target by what the blast's falloff and the chain of death blasts kill (CSuperTask::ChainKill)
+		// value each target by what the blast's falloff does to it (CSuperTask::ChainKill)
 		bool blastKill = true;
 		// blast distance is measured to the target's collision volume (CollisionVolumes.h); a def missing
 		// from that table: centre distance - def radius x this (0.86: the best single fit, 2026-11-02)
 		float volumeFactor = 0.86f;
+		float antinukeFactorOvernuke = 0.85f;  // an overnuke target (the salvo is meant to saturate)
+		float antinukeFloor = 0.05f;
+		float coveredMargin = 64.f;  // added to each coverage radius
 		// Nuke outcome (owner 2026-11-06, strategic::StrikeLedger): a launch whose silo
 		// gains experience within strikeWindowFrames landed; ghosts in its blast plus
 		// chain reach, last seen before it, are worth strikeFactor of their metal until
@@ -305,8 +342,56 @@ public:
 		int strikeWindowFrames = 60 * FRAMES_PER_SEC;
 		float interceptPresumeRadius = 2000.f;  // 0 = off
 		int interceptPresumeFrames = 600 * FRAMES_PER_SEC;
+		// Mobile antinuke memory (owner 2026-11-24, CAllyTeam::UpdateMobileAntis): a scouted
+		// mobile interceptor out of radar and LOS still covers the spots it was seen on for
+		// mobileAntiMemoryFrames after its last sighting there (0 = off: only while in sight),
+		// until our LOS sees a spot without it. One in sight covers its position plus the spots
+		// it passed within mobileAntiPatrolFrames (a patrol route). Sightings within
+		// coverage x mobileAntiMerge of a spot refresh it instead of adding one.
+		int mobileAntiMemoryFrames = 360 * FRAMES_PER_SEC;
+		int mobileAntiPatrolFrames = 120 * FRAMES_PER_SEC;
+		float mobileAntiMerge = 0.30f;
 	};
 	const SNuclearInfo& GetNuclearInfo() const { return nuclearInfo; }
+	strategic::Overnuke& GetOvernuke();  // the ally team's (CAllyTeam::GetOvernuke)
+	// Script reads: a new scout request is a rise in GetOvernukeScouts()
+	// Only the AI whose launch raised the ally team's scout count asks AIR: one package.
+	int GetOvernukeScouts() const { return overnukeScouts; }
+	void NoteOvernukeScout() { ++overnukeScouts; }
+	// Front nukerush (owner 2026-11-03): a rise in GetOvernukeRounds() is a new
+	// overnuke target begun by one of our silos - the first is the trigger
+	// (3+ silos across the allies), every later one follows a finished salvo
+	// while the next stocks; the script asks AIR for a scout package each time.
+	int GetOvernukeRounds() const { return overnukeRounds; }
+	void NoteOvernukeRound() { ++overnukeRounds; }
+	// One draw per key for the ally team (CAllyTeam::TeamRoll).
+	bool AllyTeamRoll(const std::string& key, float chance);
+	// The ally team's first overnuke rolls lo..hi launches (strategic::Overnuke::SetFirstRoll).
+	void SetOvernukeFirstRoll(int lo, int hi);
+	springai::AIFloat3 GetOvernukePos() const;
+	float GetOvernukeRadius() const;
+	// Nuke rush scouting (owner 2026-10-28): the latest aim point the nuclear
+	// scan chose and its blast radius; x < 0 before the first one
+	void SetNuclearAim(const springai::AIFloat3& pos, float radius) { nuclearAim = pos; nuclearAimRadius = radius; }
+	springai::AIFloat3 GetNuclearAim() const { return nuclearAim; }
+	float GetNuclearAimRadius() const { return nuclearAimRadius; }
+	// Debug strikes (owner 2026-10-31, debug-widget-test): the widget's debug
+	// window, through the script (barb|debug). weapon: debug::NUKE, LOL or GOAL;
+	// mode: debug::Mode OFF, POS (x, z) or TEAM (team). False when malformed.
+	bool SetDebugStrike(int weapon, int mode, float x, float z, int team);
+	// A team strike on the team that player plays (engine GetPlayerTeam); false
+	// for an unknown player, a spectator or a player of our own team.
+	bool SetDebugStrikePlayer(int weapon, int player);
+	// debug::GOAL (owner 2026-11-01): the army's move goal, the same commands
+	debug::Strike& GetDebugStrike(int weapon) { return debugStrikes[debug::ValidWeapon(weapon) ? weapon : debug::NUKE]; }
+	// The widget's status line for one weapon (debug::Describe)
+	std::string GetDebugStrikeState(int weapon) const;
+	// Nuke launch scouting (owner 2026-10-31): every launch of ours counts and keeps
+	// where it went, so the script can tell AIR and ask scouts at the latest spot
+	void NoteNuclearLaunch(const springai::AIFloat3& pos, float radius) { ++nuclearLaunches; nuclearLaunchPos = pos; nuclearLaunchRadius = radius; }
+	int GetNuclearLaunches() const { return nuclearLaunches; }
+	springai::AIFloat3 GetNuclearLaunchPos() const { return nuclearLaunchPos; }
+	float GetNuclearLaunchRadius() const { return nuclearLaunchRadius; }
 
 	/*
 	 * Mobile sensor escort policy. Mobile radar and jammer units carry the
@@ -365,6 +450,9 @@ public:
 		// targets after commanders, when moving at most `heavy_speed_fraction`
 		// of their own top speed. Value: that speed limit, (elmos/frame)^2.
 		std::unordered_map<CCircuitDef::Id, float> heavyMaxSqSpeed;
+		// Owner 2026-11-24: "porc_first" (Pulsar, Bulwark, Bastion) in range come right
+		// after commanders and before the heavy units.
+		std::unordered_set<CCircuitDef::Id> porcFirstDefs;
 		// Owner 2026-11-02: "ghost_units" fire on a ghost image of enemy porc
 		// (armed structure out of radar and LOS, spot not seen empty) already
 		// in weapon range, with nothing else to shoot, once they have not fired
@@ -392,6 +480,95 @@ public:
 	// and whether a wreck of it was seen at its ghost spot (ArtilleryTask).
 	std::unordered_map<int, std::pair<int, bool>>& GetWreckCache() { return wreckCache; }
 	/*
+	 * Owner 2026-11-03: tactical launcher priority ("launcher_priority").
+	 * Listed super weapons (Paralyzer armemp, Catalyst cortron, Perdition
+	 * legperdition) shoot, before their ordinary pick:
+	 *   rank 0 (primary): static shields and the "primary" defs (Pulsar,
+	 *          Bulwark, Bastion);
+	 *   rank 1: enemy commanders moving at most commander_max_speed
+	 *          (a paralyzer skips this: commanders cannot be stunned);
+	 *   rank 2: the "tertiary" defs (Persecutor, Rattlesnake, Eviscerator) and
+	 *          tech level 3 enemies that are static or move at most
+	 *          t3_max_speed.
+	 * A priority target is aimed at its own position and is not held to the
+	 * stockpile floor. "sync_units" (Catalyst, Perdition): with two or more of
+	 * them reaching the same primary target, each holds until all have a
+	 * stocked missile, then all fire at that target on the same frame
+	 * (after sync_max_wait_seconds a stocked one fires alone). See
+	 * CSuperTask::SyncLaunch.
+	 */
+	struct SLauncherPrioInfo {
+		bool isEnabled = false;
+		std::unordered_set<CCircuitDef::Id> defs;
+		std::unordered_set<CCircuitDef::Id> primary;
+		bool primaryShields = true;
+		float commMaxSqSpeed = 0.f;  // (elmos/frame)^2; < 0: no commander rank
+		std::unordered_set<CCircuitDef::Id> tertiary;
+		std::unordered_set<CCircuitDef::Id> t3Defs;
+		float t3MaxSqSpeed = 0.f;    // (elmos/frame)^2
+		std::unordered_set<CCircuitDef::Id> syncDefs;
+		// Owner 2026-11-24: these launchers (anti-porc Perdition) shoot the
+		// construction turrets that can reach a primary (heavy porc) structure
+		// before the structure itself. A turret counts when the porc is within its
+		// build distance + nanoPorcMargin.
+		std::unordered_set<CCircuitDef::Id> nanoFirstDefs;
+		float nanoPorcMargin = 64.f;
+		// Owner 2026-11-24: these launchers (Perdition) rank shields above every
+		// other primary target (below the construction turrets, owner 2026-11-25).
+		std::unordered_set<CCircuitDef::Id> shieldFirstDefs;
+		// Owner 2026-11-30: these launchers (Perdition) rank slow commanders right
+		// after the shields, above Pulsar/Bulwark/Bastion and the other primary targets.
+		std::unordered_set<CCircuitDef::Id> commFirstDefs;
+		int syncMaxWaitFrames = 0;   // 0: wait for ever
+		int syncRecheckFrames = 30;
+		// Owner 2026-11-03 (same impact): a mixed volley (Catalyst + Perdition)
+		// is timed so every shot lands on the same frame. Per def, from headless
+		// measurements: order-to-launch delay and launch-to-impact flight, both
+		// in frames, by distance (piecewise linear); delayReady is the delay
+		// when the def fired within readyFrames (its turret is still open).
+		struct STiming {
+			std::vector<std::pair<float, float>> delay, flight;
+			float delayReady = -1.f;
+			int readyFrames = 0;
+		};
+		std::unordered_map<CCircuitDef::Id, STiming> timing;
+		int syncSettleFrames = 9 * 30;  // a member aimed or fired this recently is still open: its next delay is unpredictable
+		int syncPendingMaxFrames = 20 * 30;  // a timed order older than this is dropped
+		static float Interp(const std::vector<std::pair<float, float>>& t, float x) {
+			if (t.empty()) return 0.f;
+			if (t.size() == 1) return t[0].second;
+			unsigned i = 1;
+			while ((i + 1 < t.size()) && (x > t[i].first)) ++i;
+			const auto& a = t[i - 1];
+			const auto& b = t[i];
+			const float span = b.first - a.first;
+			return (std::abs(span) < 1e-3f) ? a.second : a.second + (b.second - a.second) * (x - a.first) / span;
+		}
+	};
+	const SLauncherPrioInfo& GetLauncherPrioInfo() const { return launcherPrioInfo; }
+	// Same-impact volleys: a shot ordered later than the volley's first, so
+	// that it lands with it. UpdateSyncOrders gives the order on `frame`.
+	struct SSyncOrder {
+		ICoreUnit::Id unitId;
+		springai::AIFloat3 pos;
+		int frame;
+		int volley;
+		float total;    // this shot's predicted delay + flight, frames
+		int created;
+		float delay;    // this shot's order-to-launch delay predicted at the volley, frames
+	};
+	int NewSyncVolley() { return ++syncVolleySerial; }
+	void AddSyncOrder(const SSyncOrder& o) { syncOrders.push_back(o); }
+	// The volley's first shot left: its impact frame is now known, so the
+	// orders still waiting are re-timed to it.
+	void SyncAnchorLaunched(int volley, int impactFrame);
+	// Learned correction of a def's predicted delay (actual - predicted, frames).
+	float GetSyncDelayBias(CCircuitDef::Id id) const {
+		auto it = syncDelayBias.find(id);
+		return (it == syncDelayBias.end()) ? 0.f : it->second;
+	}
+	void NoteSyncDelay(CCircuitDef::Id id, float residual);
+	/*
 	 * Owner 2026-11-03: artillery snipe ("artillery_snipe"). Listed long-range
 	 * rocket artillery (Thanatos, Arbiter, Boreas, Negotiator, Ambassador) that
 	 * comes near a known outranging pop-up artillery structure (Persecutor,
@@ -407,7 +584,23 @@ public:
 		bool isEnabled = false;
 		std::unordered_set<CCircuitDef::Id> defs;     // the artillery that snipes
 		std::unordered_set<CCircuitDef::Id> threats;  // what it snipes
-		std::unordered_map<CCircuitDef::Id, int> threatRank;  // position in "threats": earlier goes first
+		std::unordered_map<CCircuitDef::Id, int> threatRank;  // fallback tier ("fallback_tiers", else position in "threats"): lower goes first
+		float syncHoldBand = 150.f;  // synced volley: wait this far outside own range (owner 2026-11-24)
+		// 2026-11-30 (SD-129, two Pulsars): an outranged double heavy is hit in waves from a hold
+		// ring outside its reach. A wave fires with syncWaveMin (at most the group, at least 3) at
+		// the ring and none else within syncWaveBand of it, or 3+ after syncWaveWaitFrames / a hit;
+		// a launcher at the ring joins a fight with syncJoinEngaged released launchers in range.
+		int syncWaveMin = 6;
+		float syncWaveBand = 500.f;
+		int syncWaveWaitFrames = 20 * 30;
+		int syncJoinEngaged = 2;
+		// Owner 2026-11-24 23:38Z: "join me in attacking this target". A launcher on a snipe (stage 2+)
+		// calls every artillery within this radius of it onto its threat (see ArtySnipeStep / FindTarget).
+		float callRadius = 400.f;       // owner 2026-11-30: a launcher that joined a snipe calls within this
+		float callFirstRadius = 750.f;  // owner 2026-11-30: the launcher that started the snipe calls within this
+		// A double heavy (or a threat an allied group is on) starts a snipe from this far (was recruit_radius,
+		// 2026-11-23 Smolders: 6 Ambassadors idle 1640-1730 from a Pulsar outside the 1500 trigger).
+		float startRadius = 2000.f;
 		// Owner 2026-11-03 01:36Z: Pulsar, Bulwark, Bastion. No prep porc: attacked
 		// from snipe_range_fraction (seen: until dead, at most visible_max_volleys;
 		// ghost: "volleys", then "volleys" more if seen alive).
@@ -423,9 +616,14 @@ public:
 		// Owner 2026-11-04 05:45Z: blind volleys per unit at a ghost that is not a
 		// heavy (threats + direct threats get `volleys`).
 		int ghostVolleysOther = 1;
+		// owner 2026-11-25: ghost_mid (Gauntlet, Agitator, Amputator) get ghost_volleys_mid blind volleys
+		// from the snipe launchers (Ambassador, Negotiator, Boreas)
+		std::unordered_set<CCircuitDef::Id> ghostMid;
+		int ghostVolleysMid = 2;
 		bool spamRetreat = true;           // 2026-11-06: Ambassador/Negotiator/Boreas back off from spam
 		float spamRetreatDistance = 500.f;
 		int spamRetreatQuietFrames = 120;  // 4 s
+		int volleyRetreatWaitFrames = 6 * 30;  // 2026-11-19: hit going in on a double heavy: retreat after its volley, at most this long after the hit
 		// Owner 2026-11-08: no Approach99 / old path-query FIGHT while a known
 		// target (LOS, identified or unidentified radar, slow) or a ghost
 		// structure still owed its blind volleys is in weapon range.
@@ -451,6 +649,11 @@ public:
 		// reach is beyond their snipe spot (0: everyone closes in).
 		float closeMinRange = 1290.f;
 		int groupSettleFrames = 10 * 30;
+		// Smolders 2026-11-13: 11 Boreas stood 5+ min at a Toaster's hold point
+		// because two members had a far-side hold spot and never arrived, and
+		// recruits kept joining. With min_group (3 for double heavy) gathered and
+		// settled this long after the group's first arrival, go without the rest.
+		int groupGoFrames = 30 * 30;
 		// Owner 2026-11-03 20:53Z: double heavy = the aimed heavy's weapon-range
 		// half-disc (facing the group's hold point) and another heavy's share
 		// more than this fraction of the smaller one; then go in only with 3+.
@@ -473,6 +676,8 @@ public:
 		int lastCall = -1;
 		int nextScan = -1;      // stage 0: threat scans at most every 0.5 s per unit
 		int recruitScan = -1;   // stage 2 gathering: recruitment scans at most every 0.5 s
+		int callScan = -1;      // owner 2026-11-24: join-a-call scan at most every 0.5 s
+		int callLogged = -1;    // owner 2026-11-24: last called threat logged by FindTarget
 		int lockId = -1;        // owner 2026-11-04 16:58Z: locked target (enemy id), -1 none
 		int lockOrderUntil = -1;  // next re-issue of the lock's attack / step-in order
 		int lockLastHold = -1;  // last frame the lock drove the unit (resume log after a pause)
@@ -485,6 +690,8 @@ public:
 		int pickTarget = -1;    // 2026-11-06: last default live pick (T1 exemption drop)
 		int rangeTarget = -1;   // 2026-11-06: last route range micro target (T1 exemption drop)
 		bool retreating = false;  // 2026-11-06: spam retreat
+		bool retreatPending = false;  // 2026-11-19: hit going in on a double heavy: retreat after the volley ...
+		int retreatPendingFrame = -1; // ... the hit frame (3 s cap)
 		springai::AIFloat3 retreatPoint;
 		int retreatDamage = -1;   // last spam damage frame
 		int retreatAimed = -1;    // last re-aim frame
@@ -494,11 +701,18 @@ public:
 		int approachTarget = -1;  // APPROACH99 target and order
 		int approachOrderUntil = -1;
 		springai::AIFloat3 approachSpot;
+		// Owner 2026-11-23 (Pawn Retreat): targets with no reachable approach spot, skipped
+		// until the frame (id, until); and the stall guard (order live, no progress).
+		std::vector<std::pair<int, int>> approachSkip;
+		springai::AIFloat3 approachStallPos;
+		int approachStallFrame = -1;
 		int holdLogKey = -1;      // 2026-11-08 hold before move: last logged reason (target id) ...
 		int holdLogFrame = -1;    // ... and when (one line per change or per 10 s)
 		int skipLogFrame = -1;    // ghost-skip reason lines, at most one per 10 s per unit
 		bool moveHeld = false;    // holding: the move / FIGHT under way was stopped once
 		bool recruited = false; // joined by recruitment (does not recruit in turn)
+		int areaWaitFor = -1;   // 2026-11-19: double heavy last logged as waiting for 3 in the area ...
+		int areaWaitLog = -1;   // ... and when (one line per threat or per 10 s)
 		int hvUntil = -1;       // shooting a commander / heavy unit: volleys not counted
 		int nextHvScan = -1;    // priority target scans at most every 0.5 s while none
 		bool go = false;        // stage 2: left the gathering spot (or no need to gather)
@@ -519,6 +733,7 @@ public:
 		int dhLoggedFor = -1;   // threat whose double-heavy share was last logged
 		bool atHold = false;    // stage 2: waiting at the gathering spot
 		int holdSince = -1;
+		int gatherStart = -1;   // stage 2: first arrival at the hold for this threat (not reset by leaving it)
 		bool hasSnipeSpot = false;  // stage 2: a checked snipe spot (outside other threats, safe walk)
 		springai::AIFloat3 snipeSpot;
 		int spotFor = -1;            // stage 2: threat the snipe / hold spots were chosen for
@@ -612,6 +827,15 @@ public:
 	void UpdateDefenceTasks();
 	void UpdateSensorGuards();
 	void UpdateCommanderSnipe();
+	// Owner 2026-11-06: a fire-at-will ranged hull with a spam rule (Astraeus)
+	// outside its ranged controller (retreat, script routes) holds fire while
+	// spam is in reach, else keeps its default fire state.
+	void UpdateSpamFireHold();
+	void UpdateAssaultMicro();
+	// Debug goal: takes the military non-spam units in reach into one
+	// CDebugGoalTask while it is on, ends the task when it is off
+	void UpdateDebugGoal();
+	bool IsDebugGoalCandidate(CCircuitUnit* unit) const;
 	/*
 	 * Where this AI is currently fighting: the leader position of the strongest
 	 * ATTACK squad, or the enemy centroid when we have no attack squad, or an
@@ -622,6 +846,15 @@ public:
 	 */
 	springai::AIFloat3 GetCombatFocusPos() const;
 	float GetMinAttackers() const { return minAttackers; }
+	int GetT3NoRegroup() const { return t3NoRegroup; }
+	// Owner 2026-11-23: profile allowlist of structures that are porc (empty: every armed static is)
+	// Owner 2026-11-24: one ranking from the existing high-value lists (no hard-coded units):
+	// commanders > artillery_commander heavy_units > heavy role / T3 mobiles > artillery_snipe
+	// threats + direct_threats (heavy porc) > ranged_defaults top_targets (LRPC, tactical launchers)
+	// > the shooter's priority_min_tech targets > structures > the rest; cost breaks ties.
+	float HighValueScore(const CCircuitDef* shooter, const CCircuitDef* e, float cost, bool mobile) const;
+	bool IsTopTarget(const CCircuitDef* d) const { return d != nullptr && rangedTopDefs.count(d->GetId()) > 0; }
+	bool IsListedPorc(const CCircuitDef* d) const { return rangedPorcDefs.empty() || (d != nullptr && rangedPorcDefs.count(d->GetId()) > 0); }
 	float GetAttackWaitSeconds() const { return attackWaitSeconds; }
 	float GetAttackScale() const { return attackScale; }
 	void UpdateDefence();
@@ -668,9 +901,38 @@ public:
 	// D-514: the repair crew type this factory should start for a battle group, or null.
 	CCircuitDef* BattleGroupCrewRequest(CCircuitUnit* factory) const;
 	bool HasRangedUnits() const;
+	// Owner 2026-11-24: battle squads (control/group/BattleSquads.h); null before InitMilitary.
+	CBattleSquads* GetBattleSquads() const { return battleSquads.get(); }
+
+	// Owner 2026-11-23: native dodge for cloaked stealth scouts / spotters.
+	// Script registers a unit (radius > 0) or removes it (radius <= 0); every
+	// stealthDodgeInterval frames a registered unit with a visible enemy ground
+	// unit inside its radius gets one MOVE away. Script reads the frame the
+	// dodge holds until and leaves the unit alone till then.
+	void SetStealthDodge(CCircuitUnit* unit, float radius);
+	int GetStealthDodgeUntil(CCircuitUnit* unit) const;
+	void SetStealthDodgeParams(float step, int holdFrames, float staticRadius);
+	int GetStealthDodgeCount() const { return stealthDodgeCount; }
+	// where the last dodge's strongest contact stood (-1,0,-1 when none)
+	springai::AIFloat3 GetStealthDodgeFrom(CCircuitUnit* unit) const;
 
 private:
 	std::shared_ptr<CRangedWorld> rangedWorld;
+	std::shared_ptr<CAssaultMicro> assaultMicro;  // owner 2026-11-08
+	struct SStealthDodge {
+		float radius = 0.f;
+		int until = 0;           // dodge holds until this frame
+		int lastCmd = -1000;
+		springai::AIFloat3 dir;  // last dodge direction (unit length)
+		springai::AIFloat3 from = springai::AIFloat3(-1.f, 0.f, -1.f);
+	};
+	std::unordered_map<ICoreUnit::Id, SStealthDodge> stealthDodge;
+	float stealthDodgeStep = 240.f;
+	int stealthDodgeHold = 45;
+	float stealthDodgeStatic = 110.f;
+	int stealthDodgeCount = 0;
+	void UpdateStealthDodge();
+	std::unique_ptr<CBattleSquads> battleSquads;  // owner 2026-11-24
     float aggressionDelta=0.f, automaticAggression=0.f;
     IUnitTask* MakeTask(CCircuitUnit* unit) override;
     void UpdateExternalControl();
@@ -740,6 +1002,9 @@ private:
 	} raid;
 	unsigned int maxScouts = 0;
 	float minAttackers = 0.f;
+	int t3NoRegroup = 3;
+	std::set<int> rangedPorcDefs;
+	std::set<int> rangedTopDefs;   // owner 2026-11-24: ranged_defaults.top_targets
 	/*
 	 * Attack-wave policy, script-set through quota.attackWait / quota.attackScale.
 	 * attackScale > 0 switches a DEFEND squad's promotion bar from the map-wide
@@ -764,14 +1029,32 @@ private:
 	} threatRangeScaling;
 
 	SPulseInfo pulseInfo;
+	std::vector<strategic::ProbeCluster> probeClusters;
+	int probeNextFrame = 0;
+	struct SProbeOrder { springai::AIFloat3 site, aim; int expires; };
+	std::vector<SProbeOrder> probeOrders;
 	SEmpInfo empInfo;
 	SBomberInfo bomberInfo;
 	SStockInfo stockInfo;
 	SNuclearInfo nuclearInfo;
+	int overnukeScouts = 0;
+	int overnukeRounds = 0;
+	springai::AIFloat3 nuclearAim = springai::AIFloat3(-1.f, 0.f, -1.f);
+	float nuclearAimRadius = 0.f;
+	std::array<debug::Strike, debug::_WEAPONS_> debugStrikes;
+	IUnitTask* debugGoalTask = nullptr;  // owned reference (AssignOwnedReference)
+	int nuclearLaunches = 0;
+	springai::AIFloat3 nuclearLaunchPos = springai::AIFloat3(-1.f, 0.f, -1.f);
+	float nuclearLaunchRadius = 0.f;
 	SSensorInfo sensorInfo;
 	SCommSnipeInfo commSnipeInfo;
 	std::unordered_map<int, std::pair<int, bool>> wreckCache;
 	SArtyCommInfo artyCommInfo;
+	SLauncherPrioInfo launcherPrioInfo;
+	std::vector<SSyncOrder> syncOrders;
+	int syncVolleySerial = 0;
+	std::unordered_map<CCircuitDef::Id, float> syncDelayBias;
+	void UpdateSyncOrders();
 	SArtySnipeInfo artySnipeInfo;
 	std::unordered_map<int, SArtySnipeState> artySnipeStates;
 	std::unordered_map<uint64_t, std::pair<float, int>> artySnipeOverlaps;
@@ -802,6 +1085,116 @@ private:
 
 	std::shared_ptr<IMainJob> defend;
 	std::vector<std::pair<springai::AIFloat3, BuildVector>> buildDefence;  // pos: defences
+
+	/*
+	 * Drone AA (owner 2026-11-04): when enemy drones (customparams.drone = 1,
+	 * e.g. a Legion Hive's) hit one of our structures, the nearest builders,
+	 * commanders included, build up to `count` light AA towers next to it,
+	 * outside known enemy gun porc reach (seen or ghost; mex safety list) and
+	 * preferably outside the drone carrier's own reach. Event driven: work
+	 * happens only on a drone hit, at most once per `interval` per AI.
+	 * Config: behaviour root "drone_aa" {enabled, count, units, interval,
+	 * pull_radius, cover_margin, carrier_margin, timeout, swarm_count,
+	 * swarm_seconds, swarm_radius, heavy_count, heavy_min_range, long_income,
+	 * long_bank, long_units, hard_units}.
+	 */
+public:
+	bool IsDroneAATask(const IUnitTask* task) const { return (task != nullptr) && (droneAATasks.count(task) > 0); }
+	void DroneAATaskGone(const IUnitTask* task) { droneAATasks.erase(task); }  // also covers T1.5 tasks
+	// Owner 2026-12-02: commander-group drone AA (CommanderGroup.cpp GroupDroneAA).
+	// Distinct drones that hit our units within `window` frames and `radius` of `at`:
+	// O(remembered drone hits), bounded (droneAAHits).
+	int DroneAAHitsNear(const springai::AIFloat3& at, float radius, int window) const;
+	// One light AA (behaviour "drone_aa" units, the worker's faction) near `at` for
+	// `worker`, by the drone AA site rules (outside gun porc, outside carrier reach
+	// first), registered as a drone AA task (kept builder, ground-threat retreat).
+	// nullptr when `want` light AA already cover `at` (`why` says what stopped it).
+	IBuilderTask* DroneAAGroupOrder(CCircuitUnit* worker, const springai::AIFloat3& at, int want, int* covered, const char** why);
+	bool DroneAAFreeBuilder(CCircuitUnit* w, CCircuitDef* def) const;
+	bool DroneAAGroupCanBuild(CCircuitUnit* w) const;  // free for some available light drone AA def
+private:
+	void ReadDroneAAConfig();
+	void DroneAAStrike(CCircuitUnit* unit, CEnemyInfo* attacker);
+	bool IsCarrierDef(CCircuitDef* cdef, float* reach);
+	// Owner 2026-11-08: a dead T1.5 site bans a semicircle facing the drones;
+	// the re-order goes behind it at once, held while ground enemies threaten.
+	void DroneAAUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker);
+	void UpdateDroneAA();  // 1 s job; returns at once with nothing pending
+	bool DroneAADirection(const springai::AIFloat3& from, springai::AIFloat3& dir);
+	bool DroneAAInZone(const springai::AIFloat3& p) const;
+	bool DroneAAGroundThreat(const springai::AIFloat3& pos, springai::AIFloat3* enemyPos);
+	bool DroneAASiteOk(CCircuitDef* def, const springai::AIFloat3& p);
+	bool IsDroneAAHeavyDef(const CCircuitDef* def) const;
+	void DroneAARetreat(CCircuitUnit* unit, const springai::AIFloat3& enemyPos, int frame);
+	struct SDroneAACarrier { springai::AIFloat3 pos; float reach; };
+	struct SDroneAASite { springai::AIFloat3 pos; float score; bool inCarrier; float gunClear; };
+	void DroneAACarriers(std::vector<SDroneAACarrier>& out);
+	int DroneAACovered(const springai::AIFloat3& at, float cover, int tier);
+	void DroneAAPickSites(CCircuitDef* aaDef, const springai::AIFloat3& at, float cover, int tier, int need,
+		const std::vector<SDroneAACarrier>& carriers, std::vector<SDroneAASite>& chosen);
+	struct SDroneAA {
+		bool enabled = true;
+		int count = 2;
+		std::vector<std::string> units;  // light AA per side, first buildable wins
+		int interval = 2 * FRAMES_PER_SEC;
+		float pullRadius = 1600.f;
+		float coverMargin = 150.f;  // a tower stands within its AA range minus this of the hit structure
+		float carrierMargin = 96.f;
+		int timeout = 90 * FRAMES_PER_SEC;
+		// T1.5 AA once more than swarmCount drones attack at once (owner 2026-11-07)
+		int swarmCount = 6;
+		int swarmWindow = 6 * FRAMES_PER_SEC;
+		float swarmRadius = 1500.f;
+		int heavyCount = 1;
+		float heavyMinRange = 900.f;  // existing static AA this far-reaching counts as T1.5 cover
+		float longIncome = 25.f;
+		float longBank = 900.f;
+		std::vector<std::string> longUnits;  // long-range T1.5 AA
+		std::vector<std::string> hardUnits;  // bomb-resistant T1.5 AA
+		// Owner 2026-11-08: dead T1.5 site memory and immediate re-order
+		float zoneRadius = 200.f;        // banned front semicircle (sides included) around a dead T1.5
+		int zoneTime = 300 * FRAMES_PER_SEC;
+		float backStep = 64.f;           // re-order site: zoneRadius behind, then this much further per step
+		int backSteps = 10;
+		int reorderTime = 180 * FRAMES_PER_SEC;  // a pending re-order gives up after this
+		int droneMemory = 30 * FRAMES_PER_SEC;   // a T1.5 death counts when drones hit us this recently nearby
+		float threatMargin = 150.f;      // a ground enemy holds a spot within its land range + this
+		float threatScan = 900.f;
+		int retreatTime = 15 * FRAMES_PER_SEC;
+		float anchorRadius = 500.f;      // a drone hit on a mobile unit counts for our structure this near
+		float carrierScan = 4000.f;
+	} droneAA;
+	struct SDroneAAZone { springai::AIFloat3 pos; springai::AIFloat3 dir; int frame; };
+	std::vector<SDroneAAZone> droneAAZones;  // bounded (32), pruned after zoneTime
+	// Only positions, ids and frames: no unit or task pointers survive a frame here.
+	struct SDroneAAPending { springai::AIFloat3 pos; springai::AIFloat3 dir; int defId; bool behind; int expire; int nextTry; int nextLog; };
+	std::vector<SDroneAAPending> droneAAPending;  // bounded (16)
+	std::unordered_map<int, int> droneAARetreat;  // builder unit id -> frame its retreat ends
+	int droneAANext = 0;
+	int droneAALogFrame = -1000;
+	std::unordered_map<const IUnitTask*, int> droneAATasks;  // task -> tier (0 light, 1 T1.5)
+	std::unordered_map<int, std::pair<int, springai::AIFloat3>> droneAAHits;  // drone id -> last hit on us (frame, position)
+	std::unordered_map<int, float> carrierReach;  // def id -> drone reach, < 0 when not a carrier
+
+	/*
+	 * Air attacker ledger (owner 2026-11-30, T3 heavy fighter escort). Script
+	 * registers (victim def, attacker def) pairs with AirAttackWatch; every hit
+	 * by a visible attacker of a watched def on one of our units of a watched
+	 * def is kept as attacker id -> last frame. AirAttackers counts the distinct
+	 * attackers since a frame, AirAttackLast gives the newest hit (-1 = none).
+	 * Bounded: per victim at most 32 attackers, entries older than 60 s are
+	 * pruned on each hit; a victim's entry goes when it dies. O(1) per hit for
+	 * unwatched units (two set lookups).
+	 */
+public:
+	void AirAttackWatch(CCircuitDef* victim, CCircuitDef* attacker);
+	int AirAttackers(ICoreUnit::Id unitId, int sinceFrame) const;
+	int AirAttackLast(ICoreUnit::Id unitId) const;
+private:
+	void AirAttackHit(CCircuitUnit* unit, CEnemyInfo* attacker);
+	std::unordered_set<CCircuitDef::Id> airAtkVictimDefs;
+	std::unordered_set<CCircuitDef::Id> airAtkAttackerDefs;
+	std::unordered_map<ICoreUnit::Id, std::unordered_map<ICoreUnit::Id, int>> airAtkHits;  // victim -> attacker -> frame
 };
 
 } // namespace circuit

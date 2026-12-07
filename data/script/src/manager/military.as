@@ -4,10 +4,21 @@
 #include "../systems/combat/porc_policy.as"
 #include "../systems/combat/spam.as"
 #include "../systems/combat/scout_raid.as"
+#include "../systems/combat/stealth_scout.as"
+#include "../systems/combat/t3_unstick.as"
+#include "../systems/combat/gremlin_eco_fire.as"
+#include "../systems/combat/thug_fire_at_will.as"
 #include "../systems/team/ferry.as"
 #include "../systems/amphibious/amphibious_ops.as"
 #include "../systems/world/coverage_lanes.as"
 #include "../systems/construction/commander_group.as"
+#include "../systems/production/heavy_wave.as"
+#include "../systems/combat/battle_squads.as"
+#include "../systems/production/tech_rush_squad.as"
+#include "../systems/production/squad_utility.as"
+#include "../systems/production/t1_veh_arty_group.as"
+#include "../systems/production/rocket_arty_escort.as"
+#include "../systems/combat/lane_reserve.as"
 
 namespace Military {
 
@@ -104,7 +115,15 @@ namespace Military {
 
 	IUnitTask@ AiMakeTask(CCircuitUnit@ u)
 	{
+        IUnitTask@ reservedDefense=DefensiveGroups::RecruitTask(u);
+        if (reservedDefense !is null) return reservedDefense;
         if(u !is null && CommanderGroup::Owns(u.id)) return CommanderGroup::Work(u);
+        IUnitTask@ defensive = DefensiveGroups::MilitaryTask(u);
+        if (defensive !is null) return defensive;
+        IUnitTask@ mabm = MobileAntiNuke::MilitaryMakeTask(u);   // owner, 2026-11-24: FRONT mobile antinukes cover our artillery behind our porc
+        if (mabm !is null) return mabm;
+        IUnitTask@ emergency = AirEmergencyDefense::MilitaryMakeTask(u);   // owner, 2026-11-12: FRONT air-emergency squads
+        if (emergency !is null) return emergency;
 		// A transport is never spam and never subject to a role's military
 		// policy: it exists to carry, and the only task that carries is the
 		// native CFerryTask that DefaultMakeTask hands a TRANS-role unit.
@@ -133,15 +152,30 @@ namespace Military {
 			return st;
 		}
 
-		IUnitTask@ t = LolCannonScouts::MilitaryTask(u);   // TECH with no AIR: its lolcannon scouts fly to the strike area
+        // Owner 2026-11-24: a battle squad member keeps its squad's route: before TECH's home
+        // response and the native ranged task, so no other owner pulls it away each second
+        // owner 2026-11-29: a T3 squad's radar, jammer or flak (ours or given by an ally) joins its squad first
+        IUnitTask@ squadTask = SquadUtility::MilitaryTask(u);
+        if (squadTask !is null) return squadTask;
+        @squadTask = BattleSquads::MilitaryTask(u);
+        if (squadTask !is null) return squadTask;
+        IUnitTask@ home = TechBaseResponse::TaskFor(u);
+        if (home !is null) return home;
+		IUnitTask@ t = HeavyWave::MilitaryTask(u);   // owner 2026-11-16: a held heavy wave waits at its gantry
 		if (t !is null) return t;
-		@t = TechHeavyRush::MilitaryTask(u);
+		@t = LolCannonScouts::MilitaryTask(u);   // TECH with no AIR: its lolcannon scouts fly to the strike area
+		if (t !is null) return t;
+		@t = TechCapitalRush::MilitaryTask(u);   // a capital bomber waits at home for its wave
+		if (t !is null) return t;
+		@t = TechHeavyDelivery::MilitaryTask(u);   // owner 2026-11-06: our heavy delivery to a FRONT kept over D-457
         if (t !is null) return t;
         @t = AmphibiousOps::MilitaryTask(u);
         if (t !is null) return t;
         @t = TechFlank::MilitaryTask(u);
 		if (t !is null) return t;
 		@t = Spam::MilitaryMakeTask(u);   // spam units join their factory's route
+		if (t !is null) return t;
+		@t = StealthScout::MilitaryMakeTask(u);   // owner 2026-11-16: spy bots and Gremlins scout stale enemy-side sectors
 		if (t !is null) return t;
 		@t = ScoutRaid::MilitaryMakeTask(u);   // D-296: non-spam land scouts raid the backline
 		if (t !is null) return t;
@@ -171,7 +205,9 @@ namespace Military {
 	void AiTaskRemoved(IUnitTask@ task, bool done)
 	{
 		Spam::OnTaskRemoved(task);
+		HeavyWave::TaskRemoved(task, done);
 		ScoutRaid::TaskRemoved(task);
+		StealthScout::TaskRemoved(task);
 		TechFlank::TaskRemoved(task);
         AmphibiousOps::TaskRemoved(task);
 		RoleConfig@ cfg = (Global::profileController is null) ? null : Global::profileController.RoleCfg;
@@ -182,8 +218,23 @@ namespace Military {
 
 	void AiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
+        if (DefensiveGroups::RecruitTask(unit) !is null) return;
         if(CommanderGroup::OnAdded(unit)) return;
 		Team::Ferry::OnUnitAdded(unit);   // claim a transport, ours or a gift
+		T3Unstick::UnitAdded(unit);       // watch T3 units for getting penned in (owner 2026-10-20)
+		GremlinEcoFire::UnitAdded(unit);  // Gremlins fire only at enemy economy
+		ThugFireAtWill::UnitAdded(unit);  // Thugs and Maces always fire at will (owner 2026-10-19)
+		HeavyWave::UnitAdded(unit);       // owner 2026-11-16: counts our gantry heavies, admits held wave members
+		T1VehArtyGroup::UnitAdded(unit);  // owner 2026-12-02: T1 vehicle artillery index + group recruits
+		RocketArtyEscort::UnitAdded(unit);   // owner 2026-12-05: Ambassador/Negotiator/Boreas index + escort tanks
+		TechRushSquad::UnitAdded(unit);   // owner 2026-11-24: the t3rush opening's battle squad
+		SquadUtility::UnitAdded(unit);    // owner 2026-11-29: T3 squad radar / jammer / flak (and the ones we build for an ally)
+		AirEmergencyDefense::UnitAdded(unit);   // owner 2026-11-24: TECH heavy T3s an air emergency can send
+        DefensiveGroups::UnitAdded(unit);
+        LaneReserve::UnitAdded(unit);     // owner 2026-12-06: judged a few seconds later for the lane reserve
+        if (DefensiveGroups::Owns(unit.id)) return; // later production owners cannot consume this recruit
+		HeavyAirEscort::UnitAdded(unit);        // owner 2026-11-30: T3 heavies that can call AIR fighters
+		MobileAntiNuke::UnitAdded(unit);        // owner 2026-11-24: the FRONT mobile antinuke we ordered (ours or an ally's)
 
 		// Delegate to role-specific handler if registered
 		RoleConfig@ cfg = (Global::profileController is null) ? null : Global::profileController.RoleCfg;
@@ -194,12 +245,24 @@ namespace Military {
 
 	void AiUnitRemoved(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
+        TechBaseResponse::Removed(unit);
         CommanderGroup::OnRemoved(unit);
-        TechHeavyRush::Removed(unit);
+        TechHeavyDelivery::Removed(unit);
+        HeavyWave::UnitRemoved(unit);
+        T1VehArtyGroup::UnitRemoved(unit);
+        RocketArtyEscort::UnitRemoved(unit);
+        TechRushSquad::UnitRemoved(unit);
+        TechCapitalRush::Removed(unit);
 		Team::Ferry::OnUnitRemoved(unit);
+		IdleReclaim::UnitRemoved(unit); // a lost unit marks a wreck site
 		TechFlank::UnitRemoved(unit);
         AmphibiousOps::UnitRemoved(unit);
         ScoutRaid::UnitRemoved(unit);
+        StealthScout::UnitRemoved(unit);
+        AirEmergencyDefense::UnitRemoved(unit);
+        DefensiveGroups::UnitRemoved(unit);
+        LaneReserve::UnitRemoved(unit);
+        HeavyAirEscort::UnitRemoved(unit);
 
 		// Delegate to role-specific handler if registered
 		RoleConfig@ cfg = (Global::profileController is null) ? null : Global::profileController.RoleCfg;
@@ -210,11 +273,24 @@ namespace Military {
 
 	void AiLoad(IStream& istream)
 	{
+        DefensiveGroups::Load();
+        TechBaseResponse::Reset();
         AmphibiousOps::Reset(); // ephemeral routes are rebuilt through Military::AiMakeTask
         AmphibiousOps::lastTick = -100000; // a loaded frame may precede the last live update
         FrontOpener::Load(); // retire ephemeral opener task ownership after reload
+        HeavyWave::Load(); // held heavies back to ordinary military policy
+        BattleSquads::Load(); // owner 2026-11-24: native squads keep their last lane goal
+        T1VehArtyGroup::Load();
+        RocketArtyEscort::Load();
+        LaneReserve::Load();   // owner 2026-12-06: a new reserve opens with the next recruit
+        TechRushSquad::Load();
+        SquadUtility::Load();
+        FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy
+        FrontArtySquad::Load(); // T2 artillery squads too
         ScoutRaid::Reset(); // raid routes are rebuilt through Military::AiMakeTask
         ScoutRaid::lastTick = -100000;
+        StealthScout::Reset();
+        StealthScout::lastTick = -100000;
 	}
 
 	void AiSave(OStream& ostream)

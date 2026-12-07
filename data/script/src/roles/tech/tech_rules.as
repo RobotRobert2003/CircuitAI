@@ -9,6 +9,9 @@
 #include "../../helpers/spatial/map_helpers.as"
 #include "../../manager/builder.as"
 #include "../../manager/factory.as"
+#include "../../systems/construction/silo_antinukes.as"
+#include "../../systems/construction/tech_defence_crew.as"
+#include "../../systems/construction/tech_converter_assist.as"
 #include "../../systems/construction/layout.as"
 #include "../../systems/construction/eco_planner.as"
 #include "../../systems/combat/spam.as"
@@ -43,8 +46,9 @@ The T1 bot lab, as an example of the reasoning the table has to carry
 
   lab.t1.opening   at game start, a throwaway at the commander, to be
                    reclaimed the moment the advanced lab begins
-  lab.t1.recover   every constructor lost and no lab of any tier standing
-                   or ordered: the commander rebuilds one to get builders
+  lab.t1.recover   no lab of any tier standing and nobody free to build the
+                   advanced lab (D-102b): the commander rebuilds one to get
+                   builders
   fwd.t1           D-109: the spam labs go forward (the spam cluster), built
                    by the released T1 land constructors, one per +100 metal
   never            for a T1 front - TECH does not fight T1 lane battles -
@@ -169,11 +173,13 @@ namespace TechRules {
     bool NoT1Lab(Ctx@ c)          { return c.t1Labs == 0 && aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY), ai.GetCircuitDef(UnitHelpers::GetT1BotLabForSide(Global::AISettings::Side))) == 0; }
     bool NoLabAtAll(Ctx@ c)       { return c.t1Labs == 0 && c.t2Labs == 0 && !c.intoT2; }
     bool NoConstructors(Ctx@ c)   { return c.constructors == 0; }
+    bool RecoverT1Lab(Ctx@ c)     { return TechBuild::RecoverT1Lab(); }   // D-102b
 
     bool EcoOnline(Ctx@ c)        { return TechBuild::EcoOnline(); }   // D-102
 
-    bool NotMetalFull(Ctx@ c)     { return !TechBuild::MetalFullLong(); }   // D-105: converters make metal; a full bank wastes it
-    bool DearFrameUp(Ctx@ c)      { return aiBuilderMgr.CountUnfinishedNear(Layout::BaseCentre(), Global::RoleSettings::Tech::EcoBuildPowerRadius, Global::RoleSettings::Tech::ChainParallelCostM, null) > 0; }   // D-105
+    bool NotMetalFull(Ctx@ c)     { return !TechBuild::MetalFullLong() || EcoPlanner::ConvertPastMetalFull(); }   // D-105: converters make metal; a full bank wastes it
+    bool DearFrameUp(Ctx@ c)      { return aiBuilderMgr.CountUnfinishedNear(Layout::BaseCentre(), Global::RoleSettings::Tech::EcoBuildPowerRadius, Global::RoleSettings::Tech::ChainParallelCostM, null) > 0
+                                           || (Layout::ForwardDemandOpen() && Layout::ForwardDearFrames() > 0); }   // D-105; owner 2026-10-20: the forward cluster's too
     bool TurretRoom(Ctx@ c)       { return !Layout::TurretsCapped() && Layout::CanPlaceTurret(); }   // D-105
     bool MetalFloodedLong(Ctx@ c) { return TechBuild::MetalFullLong(); }   // D-105
    // D-102: the advanced lab again once the economy is online
@@ -219,6 +225,7 @@ namespace TechRules {
     bool FirstTurretStands(Ctx@ c){ return aiBuilderMgr.GetStaticBuildPowerNear(Layout::BaseCentre(), Global::RoleSettings::Tech::EcoBuildPowerRadius) > 0.0f; }
 
     bool BaseFactoryToGo(Ctx@ c)  { return TechFactories::BaseLandFactory() !is null; }   // D-114
+    bool SpamLabToGo(Ctx@ c)      { return Spam::RetiredPump() !is null; }             // owner, 2026-10-25
     bool FrontClusterOpen(Ctx@ c) { return TechFactories::OpenAbove(2) || TechFactories::RefillWanted(1, 3); }   // D-114
     bool LandCon(Ctx@ c)          { return TechForward::IsLand(c.u); }        // D-109: a bot, not an air constructor
     bool T1LandReleased(Ctx@ c)   { return TechForward::T1Released(); }       // D-109
@@ -261,6 +268,7 @@ namespace TechRules {
     IUnitTask@ DoFlankFactory(Ctx@ c) { return TechFlank::Work(c.u); }
     IUnitTask@ DoAirFlexible(Ctx@ c)    { return TechBuild::AirFlexible(c.u); }    // D-107
     IUnitTask@ DoBaseFactoryReclaim(Ctx@ c) { return TechFactories::ReclaimBaseFactory(c.u); }   // D-114
+    IUnitTask@ DoSpamLabReclaim(Ctx@ c)     { return TechFactories::ReclaimSpamLab(c.u); }       // owner, 2026-10-25
     IUnitTask@ DoFrontCluster(Ctx@ c)       { return TechFactories::OpenWork(c.u); }            // D-114
     IUnitTask@ DoHarbourSea(Ctx@ c)     { return TechHarbour::SeaTask(c.u); }       // D-121
     IUnitTask@ DoHarbourYard(Ctx@ c)    { return TechHarbour::LandTask(c.u); }      // D-121
@@ -293,6 +301,8 @@ namespace TechRules {
     IUnitTask@ DoT1Turret(Ctx@ c) {
         return NeedsProjectPower(c) ? Layout::NanoTask(c.u, Task::Priority::HIGH) : null;
     }
+    bool ForwardTurretsShort(Ctx@ c)    { return Layout::ForwardTurretsShort(); }   // owner 2026-10-20
+    IUnitTask@ DoForwardTurrets(Ctx@ c) { return Layout::ForwardNanoTask(c.u); }   // owner 2026-10-20
     // D-105, D-289: a turret with nothing high-priority in reach assists the
     // nearest producing factory in reach (the fallback, no longer only a metal sink)
     IUnitTask@ DoTurretFactory(Ctx@ c)
@@ -319,7 +329,59 @@ namespace TechRules {
         return TechBuild::AssistAfus(c.u);
     }
     IUnitTask@ DoRecovery(Ctx@ c)       { return TechBuild::RecoverEconomy(c.u); }
+    IUnitTask@ DoAirConvertAssist(Ctx@ c) { return TechConverterAssist::Work(c.u); }
     IUnitTask@ DoEcoFlak(Ctx@ c)        { return EcoFlak::Work(c.u); }
+    // Owner 2026-11-24 (Baryon Tar Lake): the AFUS and converter seats never leave for Pinpointers or
+    // antinukes, and while the defence crew lives it alone builds them (one T2 constructor each job)
+    bool DefenceWorkBarred(CCircuitUnit@ u)
+    {
+        if ((TechGrowth::Dedicated(u) || TechBuild::IsDedicatedAirCon(u)) && !TechGrowth::AntiNukeOwed()) return true;
+        if (!Global::RoleSettings::Tech::DefenceWorkCrewOnly || TechDefenceCrew::crewId < 0 || TechDefenceCrew::Owns(u.id)) return false;
+        return ai.GetTeamUnit(TechDefenceCrew::crewId) !is null;
+    }
+    IUnitTask@ DoAntiNuke(Ctx@ c) { return DefenceWorkBarred(c.u) ? null : FirstAntiNuke(c.u, c.mi, c.ei, false); }
+    // The first antinuke for constructor u: assist its frame, else order it. anyDistance (the defence crew,
+    // owner 2026-11-23) skips the first-minute AntiNukeOrderRadius gate.
+    IUnitTask@ FirstAntiNuke(CCircuitUnit@ u, float mi, float ei, bool anyDistance)
+    {
+        // Its unfinished frame takes every free T2 constructor that can reach
+        // it, ahead of new growth: the bigger build-power share wins the metal
+        // or energy it stalls on, so the interceptor is stocked by fourteen.
+        CCircuitUnit@ frame = Layout::AntiNukeFrame();
+        if (frame !is null) {
+            if (!aiTerrainMgr.CanReachAt(u, frame.GetPos(ai.frame), u.circuitDef.GetBuildDistance())) return null;
+            return RoleTech::Tech_TurretRepair(frame, false, Task::Priority::HIGH);
+        }
+        if (ai.frame < Global::RoleSettings::Tech::AntiNukeAfterSeconds * SECOND
+            || mi < Global::RoleSettings::Tech::FirstAntiNukeMetalIncome
+            || ei < Global::RoleSettings::Tech::FirstAntiNukeEnergyIncome) return null;
+        CCircuitDef@ d = ai.GetCircuitDef(UnitHelpers::GetAntiNukeNameForSide(Global::AISettings::Side));
+        if (d is null || !u.circuitDef.CanBuild(d) || !d.IsAvailable(ai.frame)
+            || EconomyHelpers::GetAntiNukeCount() > 0
+            || aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::DEFENCE), d) > 0) return null;
+        const int slot = Layout::ReserveAntiNuke();
+        if (slot < 0 || aiTerrainMgr.GetReservationState(slot) != 0) return null;
+        const AIFloat3 p = aiTerrainMgr.GetReservationPos(slot);
+        if (!aiTerrainMgr.CanReachAt(u, p, u.circuitDef.GetBuildDistance())) return null;
+        // A far constructor walks for a minute: for the first minute only one
+        // within AntiNukeOrderRadius of the pad takes the order.
+        const float near = Global::RoleSettings::Tech::AntiNukeOrderRadius;
+        if (!anyDistance && ai.frame < (Global::RoleSettings::Tech::AntiNukeAfterSeconds + 60) * SECOND
+            && MapHelpers::SqDist(u.GetPos(ai.frame), p) > near * near) return null;
+        IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::HIGH,
+            d, p, 0.0f, true, 300 * SECOND));
+        if (t !is null && !AiPinReservation(t, slot)) { aiBuilderMgr.AbortTask(t); return null; }
+        if (t !is null) GenericHelpers::LogUtil("[TECH][AntiNuke] ordered income=" + mi + "/" + ei + " slot=" + slot, 1);
+        return t;
+    }
+    // Owner 2026-11-15: after the first antinuke, one more per scouted enemy silo at the base periphery.
+    IUnitTask@ DoAntiNukeExtra(Ctx@ c)
+    {
+        if (DefenceWorkBarred(c.u)) return null;
+        return SiloAntiNukes::PeripheryWork(c.u, c.mi, c.ei, Global::RoleSettings::Tech::FirstAntiNukeMetalIncome,
+            Global::RoleSettings::Tech::FirstAntiNukeEnergyIncome, Global::SiloAntiNukes::TechPeripheryMaxRadius,
+            Global::SiloAntiNukes::TechCoreRadius);
+    }
     IUnitTask@ DoCompactSupport(Ctx@ c) { return c.draining ? null : CompactEco::SupportTask(c.u); }
     IUnitTask@ DoLocalGeo(Ctx@ c) {
         // Keep the committed silo/first-stockpile budget intact. Geothermal
@@ -357,7 +419,7 @@ namespace TechRules {
     bool ReactorRelief(Ctx@ c) {
         if (TechChain::NukeRush() || !c.eco.builderIsT2 || c.eco.energyBuilding) return false;
         return !TechEconomyMath::MexesBlockReactor(true, false,
-            c.eco.ePull > c.ei || c.ei < c.energyTarget, c.mi,
+            c.eco.ePull > c.ei || c.ei < c.energyTarget, TechBuild::ReactorMetalSurplus(), c.mi,
             Global::RoleSettings::Tech::MinimumMetalIncomeForFUS, c.ei,
             Global::RoleSettings::Tech::EcoFusionEnergyIncome)
             && TechChain::MohosPending();
@@ -389,7 +451,7 @@ namespace TechRules {
     IUnitTask@ DoRushBootstrap(Ctx@ c) { return RushBootstrap::TravelTask(c.u); }
     IUnitTask@ DoClusterBatch(Ctx@ c) { return EconomyCluster::BatchWork(c.u); }
     IUnitTask@ DoSeatTurret(Ctx@ c) { return TechSurplusSeats::TurretWork(c.u); }        // D-489
-    IUnitTask@ DoPinpointer(Ctx@ c) { return TechPinpointers::Work(c.u); }               // D-492
+    IUnitTask@ DoPinpointer(Ctx@ c) { return DefenceWorkBarred(c.u) ? null : TechPinpointers::Work(c.u); }               // D-492
     IUnitTask@ DoSeatConverter(Ctx@ c) { return TechSurplusSeats::ConverterWork(c.u); }  // D-489
     IUnitTask@ DoConverter(Ctx@ c)
     {
@@ -448,6 +510,16 @@ namespace TechRules {
             return aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, c.building, 60 * SECOND));
         return null;
     }
+    IUnitTask@ DoRefillTurret(Ctx@ c)
+    {
+        Layout::RefreshSpineSupport();
+        CCircuitDef@ nano = Layout::nano;
+        if (!Layout::HasSpine() || nano is null || !c.d.CanBuild(nano)
+            || aiEconomyMgr.metal.current < nano.costM) return null;
+        const int slot = aiTerrainMgr.NextRefilledSupportSlot(c.u,nano,Layout::nanoGroup,8);
+        return slot < 0 ? null : Layout::NanoTask(c.u,Task::Priority::HIGH,-1,slot);
+    }
+
     IUnitTask@ DoTurret(Ctx@ c)
     {
         string why;
@@ -481,6 +553,7 @@ namespace TechRules {
             if (EcoPlanner::Affordable(opts[i], c.eco)) return ByKey(c, opts[i].key);
         return null;
     }
+    IUnitTask@ DoNukeAfus(Ctx@ c)       { return RoleTech::Tech_AfusSilo(c.u, c.mi, c.ei); }
     IUnitTask@ DoLegacy(Ctx@ c)
     {
         if (c.who == COMMANDER) return RoleTech::Tech_Commander_AiMakeTask(c.u, null, c.mi);
@@ -533,33 +606,43 @@ namespace TechRules {
         table.insertLast(Rule("land.recall",       CONSTRUCTORS, W0(), @DoLandRecall,   "D-109: a tier whose air constructors went down: its land constructors drop a forward job for the eco rows"));
         table.insertLast(Rule("weapons.super",     CONSTRUCTORS, W0(), @DoWeaponsSuper, "D-126 (owner): a super cannon framed or startable: every air constructor builds it"));
         table.insertLast(Rule("keep.current",      MOBILE,       W0(), @DoKeepCurrent,  "the construction the builder is on, when native re-asks"));
+        table.insertLast(Rule("lab.t1.recover",    COMMANDER,    W2(@OpeningDone, @RecoverT1Lab), @DoStartFactory, "every lab lost and nobody free can build the advanced lab (no T1 constructor, no T2 constructor outside the mex upgraders): the commander rebuilds a T1 lab before any other job (D-102b)"));
         table.insertLast(Rule("rush.bootstrap", CON_T1, W0(), @DoRushBootstrap, "retain one safe support-bootstrap journey without claiming a building"));
         table.insertLast(Rule("seat.turret",       CON_T1,       W0(), @DoSeatTurret,   "D-489 (owner): metal floats past the T2 lab: one T1 constructor at base builds only construction turrets on free economy slots"));
+        table.insertLast(Rule("defence.antinuke", CON_T2, W0(), @DoAntiNuke, "first antinuke from 9:00 at sustained +20 metal/+300 energy, on its reserved pad on the economy box periphery (2026-11-02); free T2 constructors assist its frame; armed by fourteen minutes; ahead of Pinpointers, the converter seat and growth (owner 2026-11-23, Smolders: the growth AFUS seat kept the only T2 constructor)"));
         table.insertLast(Rule("pinpointer",        CON_T2,       W0(), @DoPinpointer,   "D-492 (owner): the team has artillery and no Pinpointer: three on the layout"));
         table.insertLast(Rule("seat.converter",    CON_T2,       W0(), @DoSeatConverter, "D-489 (owner): energy floats: one T2 constructor at base builds only advanced energy converters, metal-full admission waived"));
         table.insertLast(Rule("eco.cluster.batch", CON_T1, W0(), @DoClusterBatch, "funded local economy cluster: up to ten distinct turret projects, nearby T1 aircraft only"));
         table.insertLast(Rule("eco.growth", CONSTRUCTORS, W0(), @DoGrowth, "T1 energy retirement: one turret, AFUS and converter worker; air takes over without aborting construction"));
+        table.insertLast(Rule("defence.antinuke.extra", CON_T2, W0(), @DoAntiNukeExtra, "owner 2026-11-15: one more antinuke per scouted enemy silo beyond the first, on a base periphery pad (never off the map, still covering the core)"));
         table.insertLast(Rule("mex.upgrade", CON_T2, W0(), @DoMexUpgrade, "reachable owned mex upgrades before discretionary assistance"));
         table.insertLast(Rule("eco.support", CONSTRUCTORS, W0(), @DoEconomySupport, "build support for an admitted economy site before its reactor or converter"));
+        table.insertLast(Rule("air.convert.assist", CONSTRUCTORS, W0(), @DoAirConvertAssist, "owner 2026-11-23: while energy floats, air constructors without a dedicated role help the nearest advanced converter frame (at most AirConverterAssistPerFrame each)"));
         table.insertLast(Rule("air.reactor", CONSTRUCTORS, W0(), @DoAirReactor, "idle air constructors prioritize the shared advanced fusion while energy is short; a floating bank yields to conversion and bounded build power"));
+        // owner 2026-11-28: Frontline Engineering off for TECH (FrontlineEngineeringEnabled); the row stays out
+        // so released T2 bots keep their AFUS/converter/antinuke/Pinpointer work
+        if (Global::RoleSettings::Tech::FrontlineEngineeringEnabled)
         table.insertLast(Rule("engineering.front", MOBILE, W1(@T2LandReleased), @DoEngineering, "Released T2 bots and fast assistants reinforce the least-progressed reachable FRONT lane"));
         table.insertLast(Rule("eco.recover",       MOBILE,       W0(), @DoRecovery, "D-306: restore safe lost layout capacity before discretionary growth"));
         table.insertLast(Rule("eco.flak", CON_T2, W0(), @DoEcoFlak, "D-321: perimeter flak minimum, air response and replacement; shared cooldown and per-cluster cap"));
+        table.insertLast(Rule("nuke.afus",         CON_T2,       W0(), @DoNukeAfus,     "owner 2026-10-17: a nuke rush adds a silo after each completed advanced fusion (1 + AFUS, NukeLimit), one at a time, on the regular silo gates, packed on the base layout"));
         if (Global::Map::Config.TechCompactEconomy)
             table.insertLast(Rule("eco.compact.support", CON_T1, W0(), @DoCompactSupport, "D-307: one local turret for an active compact economy bank"));
         table.insertLast(Rule("gantry.nanos", MOBILE, W0(), @DoGantryNanos, "owner 2026-10-26 (GantryNanoFirst, off unless the profile sets it): the open gantry cluster is short of its planned turrets: help its turret frame furthest along, or order the next turret"));
         table.insertLast(Rule("gantry.support", CON_T1, W0(), @DoGantrySupport, "D-281: capable constructors carry an admitted gantry turret assignment before discretionary forward work"));
+        table.insertLast(Rule("fwd.turrets",       CON_T1,       W1(@ForwardTurretsShort), @DoForwardTurrets, "owner 2026-10-20: the forward cluster's economy stands with fewer than LayoutForwardTurretMinimum turrets: T1 constructors (bots and aircraft) build its next turret before helping the economy"));
         table.insertLast(Rule("air.dedicated",     CON_T2,       W0(), @DoAirDedicated, "D-107: the first two T2 air constructors: one only advanced energy converters, the other only advanced fusions, always"));
-        table.insertLast(Rule("gantry.scale",      CON_T2,       W1(@GantryScaleDue), @DoGantryScale, "D-288 (owner): one gantry per GantryScaleMetalStep of 10 s minimum metal income: opens and feeds the front T3 cluster; lab.front and gantry.support also finish it"));
+        table.insertLast(Rule("gantry.scale",      CON_T2,       W1(@GantryScaleDue), @DoGantryScale, "owner 2026-11-19: the next gantry at 400 + 150 x gantries we have (10 s minimum metal income), at most 4: opens and feeds the front T3 cluster; lab.front and gantry.support also finish it"));
         table.insertLast(Rule("flank.factory",     CONSTRUCTORS, W0(), @DoFlankFactory, "D-136: from +200 metal a separate T2 lab feeds an accessible specialist land flank"));
         table.insertLast(Rule("air.flex",          CON_T2,       W0(), @DoAirFlexible,  "D-107: the other T2 air constructors: advanced converters while energy overflows, the advanced fusion going up when the converters cannot stay on"));
         table.insertLast(Rule("defence.fortify", CONSTRUCTORS, W0(), @DoDefence, "D-152: lane walls after base build power, or T2 resource protection, within the fortification budget"));
-        table.insertLast(Rule("weapons.cluster",   CONSTRUCTORS, W0(), @DoWeaponsCluster, "D-126: from +200 metal, within the weapon budget: the highest-priority weapon cluster's next slot (kill zone, air defence, artillery, long range, coast, the super cannon's escort)"));
+        table.insertLast(Rule("weapons.cluster",   CONSTRUCTORS, W0(), @DoWeaponsCluster, "D-126: from +200 metal, within the weapon budget: the highest-priority weapon cluster's next slot (air defence, artillery, long range, the super cannon's escort; kill zone and coast TEMPORARILY OFF 2026-11-18: they denied land build spots)"));
         table.insertLast(Rule("fwd.t1",            CON_T1,       W2(@LandCon, @T1LandReleased), @DoForwardT1,   "D-109: more than 5 T1 air constructors: T1 land constructors build the spam cluster forward (labs, their turrets, AA, pads)"));
         table.insertLast(Rule("opening.mex",       COMMANDER,    W1(@OpeningPending), @DoOpening,      "the nearest OpeningMexCap mexes within OpeningMexRadius"));
         table.insertLast(Rule("lab.t1.reclaim",    MOBILE,       W1(@IntoT2), @DoReclaimT1Lab, "the advanced lab is under way: every builder in range reclaims the T1 lab"));
         table.insertLast(Rule("lab.t2.reclaim",     MOBILE,       W1(@T2LabRetiring), @DoReclaimT2Lab, "D-078: the advanced lab is retiring (an advanced fusion is under construction, the bank has room): every builder reclaims it, turrets in range join"));
         table.insertLast(Rule("lab.base.reclaim",   MOBILE,       W1(@BaseFactoryToGo), @DoBaseFactoryReclaim, "D-114: with 3 land factories on the map the base's land factories are retired and reclaimed; their ground goes back to the economy"));
+        table.insertLast(Rule("lab.spam.reclaim",   MOBILE,       W1(@SpamLabToGo), @DoSpamLabReclaim, "owner, 2026-10-25: spam is paused and a spam lab stood idle PausedIdleRetireSeconds: builders within PausedReclaimRadius reclaim it"));
         table.insertLast(Rule("lab.front",          CONSTRUCTORS, W1(@FrontClusterOpen), @DoFrontCluster, "D-114: a front cluster's lost turret; an open T2 or T3 front factory cluster: its turrets, help on one going up, then its factory"));
         table.insertLast(Rule("energy.reclaim",     MOBILE,       W2(@EnergyReclaimable, @NotStalling), @DoEnergyReclaim, "D-077: a fusion stands and energy income without the T1 sources covers the pull by ReclaimT1EnergyMargin: reclaim solars nearest the base centre; winds wait for a completed AFUS; advanced solars at ReclaimAdvSolarMargin; an advanced fusion permits all tiers"));
         // D-105 (owner's rule): T1 constructors add build power before assisting a
@@ -568,15 +651,15 @@ namespace TechRules {
         table.insertLast(Rule("energy.convert.float", MOBILE,     W4(@EnergyFloatsBank, @NotStalling, @NoDearOrderPending, @NotMetalFull), @DoConverter,    "D-079: before the chain - energy floats (TechChain::EnergyFloats): a converter, whatever the chain is doing"));
         table.insertLast(Rule("power.turret",      MOBILE,       W4(@MetalAhead, @StructureBuilding, @NotStalling, @NoDearOrderPending), @DoPowerTurret, "D-075: metal income above spending while a structure is under construction: a turret, Layout::TurretsAllowed at a time (D-097), else assist the turret going up"));
         table.insertLast(Rule("energy.geo",        MOBILE,       W0(), @DoLocalGeo, "safe local geothermal before discretionary reactors"));
-        table.insertLast(Rule("energy.reactor.relief", MOBILE, W1(@ReactorRelief), @DoEnergy, "D-429: affordable reactor relieves the mex-upgrade energy bottleneck"));
+        table.insertLast(Rule("energy.reactor.relief", MOBILE, W1(@ReactorRelief), @DoEnergy, "D-527: reactor relief requires sustained metal surplus during mex upgrades"));
         table.insertLast(Rule("chain.next",        MOBILE,       W1(@ChainActive), @DoChain,      "the rush chain (D-070): the first unmet target - assist its frame, wait for its order, or order it"));
         table.insertLast(Rule("lab.t1.opening",    MOBILE,       W3(@OpeningDone, @NotIntoT2, @NoT1Lab), @DoStartFactory, "the throwaway first lab at the commander; a constructor uses the pair's slot"));
-        table.insertLast(Rule("lab.t1.recover",    COMMANDER,    W3(@OpeningDone, @NoConstructors, @NoLabAtAll), @DoStartFactory, "every constructor and every lab lost: the commander rebuilds a T1 lab"));
         table.insertLast(Rule("mex.expand",        CONSTRUCTORS, W2(@OpeningDone, @MetalBottleneck), @DoExpandMex,    "the nearest open spot within EcoMexExpandRadius while metal is the bottleneck"));
         table.insertLast(Rule("energy.draining",   MOBILE,       W2(@Draining, @EnergyIdle), @DoEnergy,       "the base is stalling: cheapest energy per E/s, a fusion in the fusion era"));
         table.insertLast(Rule("energy.assist",     MOBILE,       W3(@Draining, @EnergyBusy, @EnergyAssistable), @DoAssistEnergy, "stalling and one is going up within EcoAssistRadius: assist it"));
         table.insertLast(Rule("lab.t2",            CONSTRUCTORS, W2(@OpeningDone, @NoAfusYetOrAgain), @DoT2Lab,        "the advanced lab the moment +18 metal / 250 energy clear (PickT2Lab); again once the economy is online and none stands (D-102)"));
         table.insertLast(Rule("energy.convert",    MOBILE,       W3(@ConverterWanted, @NotStalling, @NotMetalFull), @DoConverter,    "energy floating, a surplus of twice a converter's draw, or energy income past EcoEnergyRatioHigh x metal: a converter"));
+        table.insertLast(Rule("turret.refill", MOBILE, W3(@IntoT2, @NotStalling, @NoDearOrderPending), @DoRefillTurret, "restore affordable missing spine nanos before growing build power"));
         table.insertLast(Rule("turret.build",      MOBILE,       W0(), @DoTurret,       "static build power under EcoBuildPowerPerMetal x metal, or metal floating: a turret on its slot; else assist the one going up"));
         table.insertLast(Rule("energy.short",      MOBILE,       W3(@EnergyShort, @EnergyIdle, @EnergyForMe), @DoEnergy,       "below the energy target and nothing going up: cheapest energy per E/s"));
         table.insertLast(Rule("energy.assist2",    MOBILE,       W3(@EnergyShort, @EnergyBusy, @EnergyAssistable), @DoAssistEnergy, "below target and one is going up within EcoAssistRadius: assist it"));
@@ -649,9 +732,12 @@ namespace TechRules {
         }
         bool openingWorker = MetalEconomy::Active() && MetalEconomy::OpeningWorker(u);
         const bool nukeRush = TechChain::NukeRush();
+        // owner 2026-11-30: a dedicated eco builder takes only its own rows (and the nuke rush's chain)
+        const bool ecoExclusive = TechGrowth::Exclusive(u);
         for (uint i = 0; i < table.length(); ++i) {
             Rule@ r = table[i];
             if (dedicatedEconomy && r.key == "weapons.super") continue;
+            if (ecoExclusive && !TechGrowth::SeatRow(r.key, nukeRush)) continue;
             // D-229: a first-shot investment has a fixed upgrade/build-power
             // budget. Once its silo stands this gate disappears; the shared
             // economic policy and its placement sequence are unchanged.
@@ -660,10 +746,14 @@ namespace TechRules {
                 if (r.key == "eco.recover" || r.key == "eco.compact.support") continue;
                 if (r.key == "defence.fortify" || r.key == "mex.upgrade" || r.key == "mex.expand"
                     || r.key == "energy.reclaim" || r.key == "lab.t2" || r.key == "defence.base"
-                    || r.key == "power.t1" || r.key == "power.turret" || r.key == "turret.build"
+                    || r.key == "power.t1" || r.key == "fwd.turrets" || r.key == "power.turret" || r.key == "turret.build" || r.key == "turret.refill"
                     || r.key == "weapons.super" || r.key == "weapons.cluster" || r.key == "flank.factory"
                     || r.key == "air.dedicated" || r.key == "air.flex" || r.key == "fwd.t1" || r.key == "fwd.t2.defend"
                     || r.key == "energy.convert.float" || r.key == "energy.float" || r.key == "storage.metal") continue;
+                // D-489's surplus seats and D-492's Pinpointers came after this list (11-07):
+                // until the silo stands the chain's NukeRushTurrets are the turrets, and the
+                // T2 constructors and energy go to the fusion and silo
+                if (r.key == "seat.turret" || r.key == "seat.converter" || r.key == "pinpointer") continue;
             }
             if (MetalEconomy::Active()) {
                 // Keep lab reclaim/rebuild precedence, then protect the two

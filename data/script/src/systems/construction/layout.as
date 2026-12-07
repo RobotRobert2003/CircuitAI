@@ -11,6 +11,7 @@
 #include "../../helpers/spatial/layout_helpers.as"
 #include "../presentation/widget_link.as"
 #include "compact_eco.as"
+#include "../team/ally_clear.as"
 
 /******************************************************************************
 
@@ -197,9 +198,21 @@ namespace Layout {
         CCircuitDef@ lab = ai.GetCircuitDef(UnitHelpers::GetT2BotLabForSide(side));
         if (lab !is null) {
             const array<int>@ facings = LabFacings();
-            for (uint i = 0; i < facings.length() && labSlot < 0; ++i)
-                labSlot = aiTerrainMgr.PackNearGroupMost(boxZone, lab, nanoGroup, facings[i],
-                    Global::RoleSettings::Tech::ExpLabBuildPowerReach, Global::RoleSettings::Tech::LayoutLabFlushElmos, 0, HomeCentre());
+            const float reach = Global::RoleSettings::Tech::ExpLabBuildPowerReach;
+            // a site no turret slot reaches is kept only when no facing has one
+            // (played, Forge cortex: the first facing's site had 0 slots in reach,
+            // the lab stood 352 elmos from its nearest turret: INV-016/017/029)
+            for (uint i = 0; i < facings.length(); ++i) {
+                const int id = aiTerrainMgr.PackNearGroupMost(boxZone, lab, nanoGroup, facings[i],
+                    reach, Global::RoleSettings::Tech::LayoutLabFlushElmos, 0, HomeCentre());
+                if (id < 0) continue;
+                if (aiTerrainMgr.CountGroupSlotsWithin(nanoGroup, aiTerrainMgr.GetReservationPos(id), reach) > 0) {
+                    if (labSlot >= 0) aiTerrainMgr.ReleaseReservation(labSlot);
+                    labSlot = id;
+                    break;
+                }
+                if (labSlot < 0) labSlot = id; else aiTerrainMgr.ReleaseReservation(id);
+            }
             aiTerrainMgr.SetLayoutInt(BOX + ".lab_slot", labSlot);
         }
         // The lab gets first choice near opening builders; reserve the fusion
@@ -343,6 +356,7 @@ namespace Layout {
     int overflowSupportSearchFrame = -100000;
     array<int> extraZones;      // D-072: boxes grown behind the first when it was full
     int labSlot = -1;           // D-085: the advanced lab's footprint, reserved at the seed side of the block when the box is planned
+    int labPinFailedSlot = -1;  // D-102b: the advanced lab slot a pin failed on (headless 11-23: after a raid, slot 189 refused every order for 10 minutes)
     int fwdZone = 0;            // D-081: the forward cluster's zone, its own turret group
     int fwdGroup = 0;
     AIFloat3 fwdCentre = AIFloat3(-1.0f, 0.0f, -1.0f);
@@ -358,6 +372,154 @@ namespace Layout {
 
     CCircuitDef@ nano;
 
+    // One reusable pad, reserved before economy packing. Native zone slots
+    // retain their footprint through task failure, completion and destruction.
+    // Failed terrain searches retry at most once per ten seconds per AI.
+    int antiNukeSearchAfter = 0;
+    CCircuitUnit@ AntiNukeFrame()
+    {
+        CCircuitUnit@ frame = aiTerrainMgr.GetReservationUnit(aiTerrainMgr.GetLayoutInt("tech.antinuke.slot", -1));
+        return frame is null || frame.GetBuildProgress() >= 1.0f ? null : frame;
+    }
+    CCircuitUnit@ AntiNukeFrameInReach(CCircuitUnit@ u)
+    {
+        CCircuitUnit@ frame = AntiNukeFrame();
+        if (frame is null) return null;
+        const float reach = u.circuitDef.GetBuildDistance();
+        return MapHelpers::SqDist(u.GetPos(ai.frame), frame.GetPos(ai.frame)) <= reach * reach ? frame : null;
+    }
+    int ReserveAntiNuke()
+    {
+        int slot = aiTerrainMgr.GetLayoutInt("tech.antinuke.slot", -1);
+        const int state = aiTerrainMgr.GetReservationState(slot);
+        if (state >= 0 && state != 4) return slot;
+        if (ai.frame < antiNukeSearchAfter || nano is null) return -1;
+        antiNukeSearchAfter = ai.frame + 10 * SECOND;
+        if (state == 4) {
+            if (aiTerrainMgr.GetLayoutInt("tech.antinuke.private", 0) != 0) aiTerrainMgr.ReleasePersistentBuilding(slot);
+            else aiTerrainMgr.ReleaseReservation(slot);
+        }
+        CCircuitDef@ d = ai.GetCircuitDef(UnitHelpers::GetAntiNukeNameForSide(Global::AISettings::Side));
+        if (d is null) return -1;
+        // Owner 2026-11-02 (merge of Cent's tight TECH economy block): the pad
+        // stands on the box's periphery, outside every economy zone, on the
+        // side away from the enemy and still in reach of the edge turrets. The
+        // old in-box pack is kept only for a box without Cent's spine.
+        slot = HasBox() ? ReserveAntiNukePeriphery(d) : -1;
+        bool periphery = slot >= 0;
+        if (slot < 0 && !HasSpine() && nanoGroup > 0)
+            slot = aiTerrainMgr.PackNearGroup(aiTerrainMgr.GetGroupZone(nanoGroup), d,
+                nanoGroup, facing, BaseCentre(), nano.GetBuildDistance() - 16.0f, 0.0f, 0);
+        for (uint i = 0; i < CompactEco::groups.length() && slot < 0; ++i)
+            slot = aiTerrainMgr.PackNearGroup(CompactEco::zones[i], d, CompactEco::groups[i],
+                facing, BaseCentre(), nano.GetBuildDistance() - 16.0f, 0.0f, 0);
+        // Cramped/no-box layouts have no packable group. One owned-unit scan
+        // per failed retry finds the nearest real nano, then at most 72 sites.
+        // A successful persistent pad makes later calls constant-time again.
+        if (slot < 0 && !HasBox() && CompactEco::groups.length() == 0) {
+            CCircuitUnit@ support = null;
+            float best = 1.0e20f;
+            array<Id>@ ids = ai.GetOwnedUnitIds();
+            for (uint i = 0; i < ids.length(); ++i) {
+                CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+                if (u is null || !UnitHelpers::IsT1Nano(u.circuitDef.GetName())) continue;
+                const float distance = MapHelpers::SqDist(u.GetPos(ai.frame), BaseCentre());
+                if (distance < best) { best = distance; @support = u; }
+            }
+            if (support !is null) {
+                const AIFloat3 at = support.GetPos(ai.frame);
+                const float reach = support.circuitDef.GetBuildDistance() - 16.0f;
+                for (int ring = 1; ring <= 3 && slot < 0; ++ring) {
+                    const float radius = reach * float(ring) / 4.0f;
+                    for (int k = 0; k < 24 && slot < 0; ++k) {
+                        const float angle = 6.2831853f * float(k) / 24.0f;
+                        const AIFloat3 p(at.x + cos(angle) * radius, 0.0f, at.z + sin(angle) * radius);
+                        if (!aiTerrainMgr.IsZoneAlly(p)) slot = aiTerrainMgr.ReservePersistentBuilding(d, p, facing);
+                    }
+                }
+                if (slot >= 0) aiTerrainMgr.SetLayoutInt("tech.antinuke.private", 1);
+            }
+        } else if (slot >= 0) aiTerrainMgr.SetLayoutInt("tech.antinuke.private", periphery ? 1 : 0);
+        aiTerrainMgr.SetLayoutInt("tech.antinuke.slot", slot);
+        if (slot >= 0) {
+            const AIFloat3 p = aiTerrainMgr.GetReservationPos(slot);
+            GenericHelpers::LogUtil("[TECH][AntiNuke] reserved slot=" + slot + " at=" + int(p.x) + "," + int(p.z), 1);
+        }
+        return slot;
+    }
+
+    // The antinuke pad's peripheral site: a ring just outside the box (and
+    // outside every other economy zone), searched from the side facing away
+    // from the enemy starts. First pass: at least AntiNukePeripheryTurrets
+    // turret slots of the box within a turret's reach, so the frame is still
+    // assisted; second pass: any free ground up to a turret reach further out.
+    // At most 2 x 17 x 4 placement probes, once per ten seconds until found.
+    AIFloat3 antiNukeRear = AIFloat3(0.0f, 0.0f, 0.0f);
+    bool OutsideEconomyZones(const AIFloat3& in p, float margin)
+    {
+        array<int> zones;
+        for (int i = 0; i < ZoneCount(); ++i) zones.insertLast(ZoneAt(i));
+        for (uint i = 0; i < gridZones.length(); ++i) zones.insertLast(gridZones[i]);
+        for (uint i = 0; i < CompactEco::zones.length(); ++i) zones.insertLast(CompactEco::zones[i]);
+        if (fwdZone > 0) zones.insertLast(fwdZone);
+        for (uint i = 0; i < overflowSupportGroups.length(); ++i) zones.insertLast(aiTerrainMgr.GetGroupZone(overflowSupportGroups[i]));
+        for (uint i = 0; i < zones.length(); ++i) {
+            if (zones[i] <= 0) continue;
+            const AIFloat3 low = aiTerrainMgr.GetZoneCorner(zones[i], false), high = aiTerrainMgr.GetZoneCorner(zones[i], true);
+            if (low.x < 0.0f) continue;
+            if (p.x > low.x - margin && p.x < high.x + margin && p.z > low.z - margin && p.z < high.z + margin) return false;
+        }
+        return true;
+    }
+    int ReserveAntiNukePeriphery(CCircuitDef@ d)
+    {
+        if (d is null || nano is null || boxZone <= 0) return -1;
+        const AIFloat3 low = aiTerrainMgr.GetZoneCorner(boxZone, false), high = aiTerrainMgr.GetZoneCorner(boxZone, true);
+        if (low.x < 0.0f) return -1;
+        const AIFloat3 centre = (low + high) * 0.5f;
+        if (antiNukeRear.x == 0.0f && antiNukeRear.z == 0.0f) {
+            array<AIFloat3> enemies = Lanes::EnemyStarts();
+            AIFloat3 toward(0.0f, 0.0f, 0.0f);
+            for (uint i = 0; i < enemies.length(); ++i) {
+                const float dx = enemies[i].x - centre.x, dz = enemies[i].z - centre.z;
+                const float len = sqrt(dx * dx + dz * dz);
+                if (len > 1.0f) { toward.x += dx / len; toward.z += dz / len; }
+            }
+            const float len = sqrt(toward.x * toward.x + toward.z * toward.z);
+            antiNukeRear = len > 0.01f ? AIFloat3(-toward.x / len, 0.0f, -toward.z / len) : AIFloat3(0.0f, 0.0f, 1.0f);
+        }
+        const float half = 0.5f * float(AiMax(d.GetFootprintX(), d.GetFootprintZ())) * SQUARE_SIZE;
+        const float reach = nano.GetBuildDistance();
+        const float hx = (high.x - low.x) * 0.5f, hz = (high.z - low.z) * 0.5f;
+        const float rear = atan2(antiNukeRear.z, antiNukeRear.x);
+        const int need = Global::RoleSettings::Tech::AntiNukePeripheryTurrets;
+        for (int pass = 0; pass < 2; ++pass) {
+            // the rear half first, alternating either side of straight back
+            for (int k = 0; k <= 16; ++k) {
+                const int step = (k + 1) / 2 * ((k % 2 == 1) ? 1 : -1);
+                const float angle = rear + float(step) * 6.2831853f / 32.0f;
+                const float x = cos(angle), z = sin(angle);
+                for (int ring = 0; ring < 4; ++ring) {
+                    const float gap = half + 24.0f + float(ring) * (pass == 0 ? 48.0f : reach * 0.33f);
+                    const float scale = AiMax(abs(x) / (hx + gap), abs(z) / (hz + gap));
+                    const AIFloat3 p(centre.x + x / scale, 0.0f, centre.z + z / scale);
+                    if (p.x < 64.0f || p.z < 64.0f || p.x >= AiTerrainWidth() - 64.0f || p.z >= AiTerrainHeight() - 64.0f) continue;
+                    if (!OutsideEconomyZones(p, half + 8.0f) || aiBattle.IsFriendlyLane(p)
+                        || T3Unstick::Cleared(p, T3Unstick::HalfSize(d))) continue;
+                    if (pass == 0 && aiTerrainMgr.CountGroupSlotsWithin(nanoGroup, p, reach - half) < need) continue;
+                    if (!aiTerrainMgr.IsAlliedSpaceFree(d, p, facing)) continue;
+                    const int id = aiTerrainMgr.ReservePersistentBuilding(d, p, facing);
+                    if (id < 0) continue;
+                    GenericHelpers::LogUtil("[TECH][AntiNuke] periphery pad " + int(gap) + " outside the economy box, "
+                        + aiTerrainMgr.CountGroupSlotsWithin(nanoGroup, p, reach - half) + " turret slots in reach"
+                        + (pass == 0 ? "" : " (no turret-reach site free)"), 1);
+                    return id;
+                }
+            }
+        }
+        return -1;
+    }
+
     bool HasComplex()
     {
         return planned && !fallback && aiTerrainMgr.IsLayoutEnabled();
@@ -370,6 +532,7 @@ namespace Layout {
 
     bool Enable(bool on)
     {
+        aiTerrainMgr.SetProtectSupportRows(on && Global::RoleSettings::Tech::LayoutProtectSupportRows);
         const bool enabled = aiTerrainMgr.SetLayoutEnabled(on);
         GenericHelpers::LogUtil("[Layout] " + (enabled ? "on" : "off") + " for this AI"
             + (on && !enabled ? " (JSON gate is closed)" : ""), 1);
@@ -385,6 +548,8 @@ namespace Layout {
         spineFusionSlot = -1; spineFusionDef = -1;
         spineOpeningSlot = -1;
         CompactEco::Clear();
+        antiNukeSearchAfter = 0;
+        antiNukeRear = AIFloat3(0.0f, 0.0f, 0.0f);
         economyOverflowNeeded=false;
         @economySupportTask=null;
         planned = false;
@@ -400,6 +565,7 @@ namespace Layout {
         factoryCentre = AIFloat3(-1.0f, 0.0f, -1.0f);
         @nano = null;
         extraZones.resize(0);
+        gridZones.resize(0);
         lastBoxCentre = AIFloat3(-1.0f, 0.0f, -1.0f);
         lastBoxDepth = 0;
     }
@@ -475,6 +641,9 @@ namespace Layout {
         extraZones.resize(0);
         const int extra = aiTerrainMgr.GetLayoutInt(BOX + ".extra_count", 0);
         for (int i = 0; i < extra; ++i) extraZones.insertLast(aiTerrainMgr.GetLayoutInt(BOX + ".extra" + i, 0));
+        gridZones.resize(0);
+        const int grid = aiTerrainMgr.GetLayoutInt(BOX + ".grid_count", 0);
+        for (int i = 0; i < grid; ++i) gridZones.insertLast(aiTerrainMgr.GetLayoutInt(BOX + ".grid" + i, 0));
         lastBoxCentre = AIFloat3(float(aiTerrainMgr.GetLayoutInt(BOX + ".last_x", int(boxCentre.x))), 0.0f,
             float(aiTerrainMgr.GetLayoutInt(BOX + ".last_z", int(boxCentre.z))));
         lastBoxDepth = aiTerrainMgr.GetLayoutInt(BOX + ".last_depth", boxDepth);
@@ -684,6 +853,7 @@ namespace Layout {
         }
         if (!AiPinReservation(t, slot)) {
             GenericHelpers::LogUtil("[Layout] could not pin the advanced lab to slot " + slot, 1);
+            if (slot == labSlot) labPinFailedSlot = slot;   // D-102b: the next order repacks the footprint
             // Abort only this task; a failed claim may be owned by another task.
             aiBuilderMgr.AbortTask(t);
             return null;
@@ -854,6 +1024,7 @@ namespace Layout {
                     }
                 }
                 PlanForwardBox();   // D-081: at least one cluster forward in clear space
+                ReserveAntiNuke();
                 return slots > 0;
             }
         }
@@ -925,6 +1096,108 @@ namespace Layout {
         return false;
     }
 
+    // owner 2026-10-31 (TECH keeps building AFUS and converters until the
+    // ground runs out): played, the box stalled once behind and both sides
+    // were taken ("advanced fusion set held ahead: no room") with open ground
+    // left. With LayoutGrowAnywhere the full box grows on a grid around the
+    // main box in half-box steps, sides and behind, and ahead only beside the
+    // main block (never in front of the factory pair), nearest good ground
+    // first. Each box lays its own turret rows, so everything stays in a
+    // turret's reach. Cost: at most (2R+1)(R+A+1) candidates x 3 sizes, only
+    // while the box is full, once a minute per AI.
+    // Played round 4: growing at the first "box full" (min 15-21) put turret
+    // blocks 2-3k away while the base still had overflow room; converters and
+    // metal trailed the unpatched AI. The grid is now the LAST resort, called
+    // by Place after the zones, the forward cluster and the supported overflow
+    // all failed, so until then the base plays exactly as before. Grid boxes
+    // are not factory zones: PackFactoryFlush walks every factory zone, and
+    // played its cost rose with each box (21 ms to 58 ms).
+    CCircuitUnit@ growBuilder = null;   // the builder asking, set by Place / NanoTask
+    int gridFailFrame = -100000;
+    array<int> gridZones;
+    bool IsGridZone(int zone) { return gridZones.find(zone) >= 0; }
+    bool overflowExhausted = false;   // a full supported-overflow sweep found nothing
+    bool OverflowSpent() { return overflowExhausted || overflowSupportGroups.length() >= uint(Global::RoleSettings::Tech::LayoutOverflowModules); }
+    bool GrowAnywhere()
+    {
+        if (!Global::RoleSettings::Tech::LayoutGrowAnywhere || growBuilder is null || boxCentre.x < 0.0f || nano is null) return false;
+        if (int(gridZones.length()) >= Global::RoleSettings::Tech::LayoutGrowMaxBoxes) return false;
+        if (ai.frame - gridFailFrame < 60 * SECOND) return false;
+        int offMap = 0, lowGround = 0, unreachable = 0, zoneFailed = 0, noRows = 0;
+        float bestSeen = 0.0f;
+        const AIFloat3 fwd = Fwd(facing);
+        const AIFloat3 sideVec = Side(facing);
+        const float cell = SQUARE_SIZE * 2;
+        const int halo = Global::RoleSettings::Tech::LayoutHaloCells;
+        // played round 2 (Entrenched Plains, base on the west edge): full-size
+        // steps put 168 of 180 candidates off the map, and the best one left
+        // scored 65% against the box's 75%. Half-box steps, smaller boxes, a
+        // lower bar and ground beside (not in front of) the main block.
+        const float minScore = AiMin(Global::RoleSettings::Tech::LayoutBoxMinScore, Global::RoleSettings::Tech::LayoutGrowMinScore);
+        const int rings = AiMax(1, Global::RoleSettings::Tech::LayoutGrowRings);
+        const int ahead = AiMax(0, Global::RoleSettings::Tech::LayoutGrowAheadRings);
+        const float reach = growBuilder.circuitDef.GetBuildDistance();
+        const AIFloat3 firstFront = boxCentre + fwd * (float(boxDepth) * 0.5f * cell);
+        for (uint d = 0; d < 3; ++d) {
+            const int across = (d == 2) ? AiMin(boxAcross, Global::RoleSettings::Tech::LayoutBoxMinAcrossCells) : boxAcross;
+            const int depth = (d == 0) ? Global::RoleSettings::Tech::LayoutBoxDepthCells : Global::RoleSettings::Tech::LayoutBoxMinDepthCells;
+            const float stepAcross = float(across + halo) * 0.5f * cell;
+            const float stepAlong = float(depth + halo) * 0.5f * cell;
+            const float clearAhead = (float(boxAcross) + float(across)) * 0.5f * cell;   // ahead only beside the main block, never in front of it
+            float bestHalo = -1.0f; float bestDist = 1.0e9f; float best = -1.0f;
+            AIFloat3 bestCentre; AIFloat3 bestFront; bool found = false;
+            for (int j = ahead; j >= -rings; --j) {
+                for (int i = -rings; i <= rings; ++i) {
+                    if (i == 0 && j == 0) continue;
+                    if (j > 0 && float(i < 0 ? -i : i) * stepAcross < clearAhead) continue;
+                    const AIFloat3 front = firstFront + sideVec * (float(i) * stepAcross) + fwd * (float(j) * stepAlong);
+                    const AIFloat3 centre = front - fwd * (float(depth) * 0.5f * cell);
+                    if (centre.x < 0.0f || centre.z < 0.0f || centre.x >= float(AiTerrainWidth()) || centre.z >= float(AiTerrainHeight())) { ++offMap; continue; }
+                    const float score = BoxScore(centre, across, depth);
+                    if (score > bestSeen) bestSeen = score;
+                    if (score < minScore) { ++lowGround; continue; }
+                    // nearest ground that clears the bar wins (played round 3: the
+                    // halo rule picked boxes 2-3.5k from home, an AFUS there took
+                    // 10 min and AfusAtOnce held every other one behind it)
+                    const float dist = sqrt(MapHelpers::SqDist(centre, HomeCentre()));
+                    if (dist > bestDist) continue;
+                    const float h = HaloScore(centre, across, depth);
+                    if (dist == bestDist && h <= bestHalo) continue;
+                    if (!aiTerrainMgr.CanReachAt(growBuilder, centre, reach)) { ++unreachable; continue; }
+                    best = score; bestHalo = h; bestDist = dist; bestCentre = centre; bestFront = front; found = true;
+                }
+            }
+            if (!found) continue;
+            const int zone = aiTerrainMgr.ReserveZone(HaloCentre(bestCentre), facing, HaloHalfAcross(across), HaloHalfAlong(depth), false);
+            if (zone == 0) { ++zoneFailed; continue; }
+            int laidGroup = 0;
+            const int previousSlots = nanoGroup > 0 ? aiTerrainMgr.GetGroupCount(nanoGroup, false) : 0;
+            const int rows = LayRows(zone, bestFront, across, depth, nanoGroup, laidGroup);
+            if (laidGroup <= 0 || aiTerrainMgr.GetGroupCount(laidGroup, false) <= previousSlots) {
+                aiTerrainMgr.ReleaseZone(zone);
+                ++noRows;
+                continue;
+            }
+            nanoGroup = laidGroup;
+            extraZones.insertLast(zone);
+            gridZones.insertLast(zone);
+            aiTerrainMgr.SetLayoutInt(BOX + ".extra_count", int(extraZones.length()));
+            aiTerrainMgr.SetLayoutInt(BOX + ".extra" + (extraZones.length() - 1), zone);
+            aiTerrainMgr.SetLayoutInt(BOX + ".grid_count", int(gridZones.length()));
+            aiTerrainMgr.SetLayoutInt(BOX + ".grid" + (gridZones.length() - 1), zone);
+            aiTerrainMgr.SetLayoutInt(BOX + ".nano_group", nanoGroup);
+            GenericHelpers::LogUtil("[Layout] turret box full: grown on the grid by " + across + "x" + depth + " cells at ("
+                + int(bestCentre.x) + ", " + int(bestCentre.z) + "), ground " + int(best * 100.0f) + "%, " + int(bestDist)
+                + " from home: zone " + zone + ", " + rows + " turret rows (box " + (extraZones.length() + 1) + ")", 1);
+            return true;
+        }
+        gridFailFrame = ai.frame;
+        GenericHelpers::LogUtil("[Layout] grid growth found no box: best ground " + int(bestSeen * 100.0f) + "% (need " + int(minScore * 100.0f)
+            + "%), rejected off map " + offMap + ", low ground " + lowGround + ", unreachable " + unreachable + ", zone " + zoneFailed
+            + ", no rows " + noRows + "; retried in a minute", 1);
+        return false;
+    }
+
     // D-081 (owner's rule): at least one cluster forward of the main one, in
     // clear space, its turret rows in their own group so it fills after the
     // main block and can be given up. An ally taking its ground (native's
@@ -958,6 +1231,13 @@ namespace Layout {
             float best = -1.0f; int bestIdx = -1; AIFloat3 bestCentre;
             for (uint i = 0; i < fronts.length(); ++i) {
                 const AIFloat3 centre = fronts[i] + fwd * (float(depth) * 0.5f * cell);
+                // owner, 2026-10-26: a box that runs past the map edge (Starwatcher P1 faces the top
+                // edge) is skipped before any terrain query; the native ally-zone lookup read outside
+                // its grid there (access violation)
+                const bool alongZ = facing == 0 || facing == 2;
+                const float halfX = float(alongZ ? across : depth) * 0.5f * cell, halfZ = float(alongZ ? depth : across) * 0.5f * cell;
+                if (centre.x - halfX < 0.0f || centre.z - halfZ < 0.0f
+                    || centre.x + halfX >= float(AiTerrainWidth()) || centre.z + halfZ >= float(AiTerrainHeight())) continue;
                 if (aiTerrainMgr.IsZoneAlly(centre)) continue;   // an ally's ground
                 const float score = BoxScore(centre, across, depth);
                 if (score >= minScore && score > best) { best = score; bestIdx = int(i); bestCentre = centre; }
@@ -1011,17 +1291,182 @@ namespace Layout {
         // Its existing holes are not new obstructions. A structure taking the
         // reserved cells triggers relocation; any claimed economy/nano locks it.
         if (aiTerrainMgr.IsZoneClear(fwdZone)) return;
+        // owner 2026-10-20: an allied SMRTBARb's T1 porc/eco/turrets or T2 radar/jammer
+        // there is handed over and reclaimed before the cluster moves on
+        if (AllyClearZone("tech.eco.fwd", fwdCentre, boxAcross, fwdDepth)) return;
         GenericHelpers::LogUtil("[Layout] forward cluster at (" + int(fwdCentre.x) + ", " + int(fwdCentre.z) + ") physically blocked before activation: recalculating", 1);
         if (fwdGroup > 0) aiTerrainMgr.ReleaseGroup(fwdGroup);
         aiTerrainMgr.ReleaseZone(fwdZone);
         fwdZone = 0; fwdGroup = 0; ++fwdReplans; fwdTryFrame = -100000;
+        fwdEcoStands = false;
         aiTerrainMgr.SetLayoutInt(BOX + ".fwd_zone", 0);
         aiTerrainMgr.SetLayoutInt(BOX + ".fwd_group", 0);
         aiTerrainMgr.SetLayoutInt(BOX + ".fwd_replans", fwdReplans);
         PlanForwardBox();
     }
     bool ForwardPlanned() { return fwdZone != 0; }
+
+    // Owner 2026-10-20 (live White Fire Remake: an allied SMRTBARb's units stood in
+    // TECH's economy and were never asked about; only blocked factory sites asked):
+    // the economy ground - the turret box, the box last grown behind it and the
+    // forward cluster - is asked about too. Team::AllyClear::Hold sends one request
+    // per area per AllyClearRetrySeconds; the allies give their T1 porc, T1 eco,
+    // T1 construction turrets and T2 radars/jammers standing there, our builders
+    // reclaim them (AllyClear::BuilderTask)
+    bool AllyClearZone(const string &in key, const AIFloat3 &in centre, int acrossCells, int depthCells)
+    {
+        if (centre.x < 0.0f || acrossCells <= 0 || depthCells <= 0) return false;
+        const float across = float(acrossCells) * SQUARE_SIZE;   // half the extent, elmos (a cell is 2 squares)
+        const float along = float(depthCells) * SQUARE_SIZE;
+        const bool turned = (facing & 1) == 1;
+        return Team::AllyClear::Hold(key, centre, turned ? along : across, turned ? across : along);
+    }
+    int allyClearEcoFrame = -100000;
+    void AllyClearEco()
+    {
+        if (!Global::Team::AllyClearEnabled || !Global::Team::AllyClearEcoAsk || !HasBox()) return;
+        if (ai.frame - allyClearEcoFrame < 10 * SECOND) return;   // Hold keeps its own retry; this spares the scan
+        allyClearEcoFrame = ai.frame;
+        AllyClearZone("tech.eco.box", boxCentre, boxAcross, boxDepth);
+        if (extraZones.length() > 0 && MapHelpers::SqDist(lastBoxCentre, boxCentre) > 1.0f)
+            AllyClearZone("tech.eco.box.last", lastBoxCentre, boxAcross, lastBoxDepth);
+        if (fwdZone != 0) AllyClearZone("tech.eco.fwd", fwdCentre, boxAcross, fwdDepth);
+    }
+    // The forward cluster's turrets compete with the main block's once anything
+    // of ours is reserved and claimed, building or standing in its zone (CheckForward
+    // latches tech.box.fwd_started), not only after the main block's last slot
+    bool ForwardTurretsOpen()
+    {
+        return Global::RoleSettings::Tech::LayoutForwardTurretsEarly && fwdZone != 0
+            && aiTerrainMgr.GetLayoutInt(BOX + ".fwd_started", 0) != 0
+            && (!Global::RoleSettings::Tech::LayoutForwardTurretDemand || ForwardEconomyStands());
+    }
+    // Owner 2026-10-20 (headless: fwd_started latched at 0:10 on a lab reservation at the
+    // box's edge, and 11 of 12 TECH teams built forward turrets minutes before any
+    // economy went there; one built 73, all lost, with none ever): the forward cluster
+    // asks for turrets only once one of our fusions, advanced fusions or advanced
+    // converters is framed or stands in it. Latched; a re-planned cluster starts again
+    bool fwdEcoStands = false;
+    int fwdEcoCheckFrame = -100000;
+    bool ForwardEconomyStands()
+    {
+        if (fwdZone == 0) return false;
+        if (fwdEcoStands) return true;
+        if (ai.frame - fwdEcoCheckFrame < 5 * SECOND) return false;
+        fwdEcoCheckFrame = ai.frame;
+        const string side = Global::AISettings::Side;
+        const string afus = UnitHelpers::GetAdvFusionNameForSide(side);
+        const string fus = UnitHelpers::GetFusionNameForSide(side);
+        const string conv = UnitHelpers::GetAdvEnergyConverterNameForSide(side);
+        const float r = Global::RoleSettings::Tech::LayoutForwardBuildPowerRadius;
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+            if (u is null || u.circuitDef is null) continue;
+            const string name = u.circuitDef.GetName();
+            if (name != afus && name != fus && name != conv) continue;
+            if (MapHelpers::SqDist(u.GetPos(ai.frame), fwdCentre) > r * r) continue;
+            fwdEcoStands = true;
+            GenericHelpers::LogUtil("[Layout] forward cluster's economy: " + name + " " + u.id + " there; its turrets are asked for", 1);
+            return true;
+        }
+        return false;
+    }
     bool ForwardGivenUp() { return fwdReplans >= Global::RoleSettings::Tech::LayoutForwardTries; }
+
+    // Owner 2026-10-20 (live t2rush on All That Glitters: the second advanced fusion
+    // and its converters went up in the forward cluster and no turret was ordered after
+    // 14:35; power.t1, the turret calculation and the economy's build-power target all
+    // read the main block only, which already stood): the forward cluster's own demand
+    int ForwardDearFrames()
+    {
+        if (fwdZone == 0) return 0;
+        return aiBuilderMgr.CountUnfinishedNear(fwdCentre, Global::RoleSettings::Tech::LayoutForwardBuildPowerRadius,
+            Global::RoleSettings::Tech::ChainParallelCostM, nano);
+    }
+    bool ForwardDemandOpen()
+    {
+        if (!Global::RoleSettings::Tech::LayoutForwardTurretDemand || fwdZone == 0 || fwdGroup <= 0) return false;
+        if (aiTerrainMgr.GetGroupCount(fwdGroup, true) == 0) return false;
+        return ForwardEconomyStands();
+    }
+    float ForwardBuildPower()
+    {
+        return aiBuilderMgr.GetStaticBuildPowerNear(fwdCentre, Global::RoleSettings::Tech::LayoutForwardBuildPowerRadius);
+    }
+    float MainBuildPower()
+    {
+        return aiBuilderMgr.GetStaticBuildPowerNear(BaseCentre(), Global::RoleSettings::Tech::EcoBuildPowerRadius);
+    }
+    // the forward cluster asks and stands with less static build power than the main block
+    bool ForwardWeaker()
+    {
+        return ForwardDemandOpen() && ForwardBuildPower() < MainBuildPower();
+    }
+    // the economy's static build power (EcoPlanner): the weaker block's once the forward cluster asks
+    float EconomyBuildPowerNear()
+    {
+        const float main = MainBuildPower();
+        if (!ForwardDemandOpen()) return main;
+        const float fwd = ForwardBuildPower();
+        return (fwd < main) ? fwd : main;
+    }
+
+    // Owner 2026-10-20 (several games: the T1 constructors helped the forward cluster's
+    // advanced fusions and converters up while its turret bank stayed empty): until
+    // LayoutForwardTurretMinimum of its slots are taken, a T1 constructor's first job
+    // there is the next forward turret (fwd.turrets)
+    int ForwardTurretsTaken()
+    {
+        if (fwdGroup <= 0) return 0;
+        return aiTerrainMgr.GetGroupCount(fwdGroup, false) - aiTerrainMgr.GetGroupCount(fwdGroup, true);
+    }
+    bool ForwardTurretsShort()
+    {
+        const int minimum = Global::RoleSettings::Tech::LayoutForwardTurretMinimum;
+        if (minimum <= 0 || nano is null || !ForwardDemandOpen()) return false;
+        if (aiEconomyMgr.metal.current < nano.costM) return false;   // the bank pays the next one
+        return ForwardTurretsTaken() < minimum;
+    }
+    bool forceForwardSlot = false;   // AdmitNanoTask: the forward cluster's slot only
+    IUnitTask@ ForwardNanoTask(CCircuitUnit@ unit)
+    {
+        string why;
+        int budget = TurretsAllowed(why);
+        if (budget < Global::RoleSettings::Tech::LayoutForwardTurretParallel) budget = Global::RoleSettings::Tech::LayoutForwardTurretParallel;
+        forceForwardSlot = true;
+        IUnitTask@ t = NanoTask(unit, Task::Priority::HIGH, budget);
+        forceForwardSlot = false;
+        if (t !is null) {
+            GenericHelpers::LogUtil("[Layout] forward turret " + ForwardTurretsTaken() + " of " + Global::RoleSettings::Tech::LayoutForwardTurretMinimum
+                + " before the economy there, by " + unit.circuitDef.GetName() + " " + unit.id, 1);
+            return t;
+        }
+        // no new one may start: help a forward turret frame rather than the economy
+        CCircuitUnit@ frame = aiBuilderMgr.FindUnfinishedNear(fwdCentre, Global::RoleSettings::Tech::LayoutForwardBuildPowerRadius, nano);
+        if (frame is null || !unit.circuitDef.IsMobile()) return null;
+        return aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, frame, 60 * SECOND));
+    }
+
+    // Owner 2026-10-20 (live: the rush chain ordered an advanced fusion at 17:04 and the
+    // dedicated air constructor framed a second at 17:13; the reactor gate knew only the
+    // economy rows' own order): AfusAtOnce advanced fusions ordered or framed, whoever asks
+    int afusLimitLog = -100000;
+    bool AfusAtLimit(const CCircuitDef@ def)
+    {
+        const int limit = Global::RoleSettings::Tech::AfusAtOnce;
+        if (limit <= 0 || def is null || def.GetName() != UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side)) return false;
+        CCircuitDef@ af = ai.GetCircuitDef(def.GetName());
+        if (af is null) return false;
+        const int framed = aiBuilderMgr.GetUnfinishedCount(af);
+        const int queued = aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::ENERGY), af);
+        if (framed + queued < limit) return false;
+        if (ai.frame - afusLimitLog > 30 * SECOND) {
+            afusLimitLog = ai.frame;
+            GenericHelpers::LogUtil("[Layout] advanced fusion refused: " + framed + " framed, " + queued + " ordered, " + limit + " at once; assist it", 1);
+        }
+        return true;
+    }
 
     // Every box zone, the first first: the older box fills before the newer
     int ZoneCount() { return HasBox() ? 1 + int(extraZones.length()) : 0; }
@@ -1072,6 +1517,7 @@ namespace Layout {
     void Update(float metalIncome, bool t2LabStands, int t2ConstructorCount)
     {
         LayoutHelpers::CheckAlliedPlacements();
+        ReserveAntiNuke();
         if (!planned && aiTerrainMgr.IsLayoutEnabled()) {
             Adopt(Global::AISettings::Side);
         } else if (planned) {
@@ -1101,6 +1547,7 @@ namespace Layout {
     // or a box slot? The planner asks before it names a turret.
     bool CanPlaceTurret()
     {
+        RefreshSpineSupport();
         if (CompactEco::Active()) return true; // admission only; placement checks reach and capacity
         if (fallback && aiTerrainMgr.IsLayoutEnabled()) return true;   // D-121: cramped ground: CrampedNanoTask decides how many
         if (!HasComplex()) return false;
@@ -1185,8 +1632,11 @@ namespace Layout {
         // Conservative center distance uses this faction's actual nano reach.
         return nano !is null && aiBuilderMgr.GetStaticBuildPowerNear(position,nano.GetBuildDistance())>0.0f;
     }
+    // Round 5: an economy site's first turret is not held back by the turret
+    // cap (played: Carrot Mountains, overflow AFUS sites reserved at 47-49 min
+    // waited for it to min 60); one such order at a time.
     void PrepareEconomySupport(const AIFloat3& in position, CCircuitUnit@ builder = null) {
-        if(nano is null || !nano.IsAvailable(ai.frame) || TurretsCapped()
+        if(nano is null || !nano.IsAvailable(ai.frame)
             || (economySupportTask !is null && !economySupportTask.IsDead())) return;
         CCircuitUnit@ worker = builder !is null && builder.circuitDef.CanBuild(nano) ? builder : CrampedWalker(nano);
         if (worker is null) return;
@@ -1267,7 +1717,7 @@ namespace Layout {
     void RegisterFactoryZones()
     {
         aiTerrainMgr.ClearFactoryZones();
-        for (int i = 0; i < ZoneCount(); ++i) aiTerrainMgr.AddFactoryZone(ZoneAt(i), nanoGroup);
+        for (int i = 0; i < ZoneCount(); ++i) if (!IsGridZone(ZoneAt(i))) aiTerrainMgr.AddFactoryZone(ZoneAt(i), nanoGroup);
         if (fwdZone != 0 && fwdGroup > 0) aiTerrainMgr.AddFactoryZone(fwdZone, fwdGroup);
         aiTerrainMgr.SetFactoryFront(LabFacing());
     }
@@ -1320,8 +1770,45 @@ namespace Layout {
                 if (forward >= 0) return forward;
             }
         }
+        // Round 2 (played: Carrot Mountains, "no layout site for armaap" 1,625
+        // times from min 24 once the box was full: no T2 air plant, no
+        // dedicated AFUS constructor, 10 AFUS from min 38 to 60): the
+        // overflow blocks' and grid boxes' ground, then for an air plant
+        // (no exit lane) the nearest free site on the overflow rings.
+        for (uint index = 0; index < overflowSupportGroups.length(); ++index) {
+            const int group = overflowSupportGroups[index];
+            const int id = aiTerrainMgr.PackNearGroup(aiTerrainMgr.GetGroupZone(group), def, group, LabFacing(), TurretSeed(), 0.0f, 0.0f, 0);
+            if (id >= 0) { LogFactorySite(def, id, "an overflow block's ground"); return id; }
+        }
+        for (uint index = 0; index < gridZones.length(); ++index) {
+            const int id = aiTerrainMgr.PackNearGroup(gridZones[index], def, nanoGroup, LabFacing(), TurretSeed(), 0.0f, 0.0f, 0);
+            if (id >= 0) { LogFactorySite(def, id, "a grid box"); return id; }
+        }
+        const string name = def.GetName();
+        const bool airPlant = name.length() > 2 && name.substr(name.length() - 2) == "ap";
+        if (airPlant) {
+            const AIFloat3 home = BaseCentre();
+            const int direction = LabFacing();
+            for (int ring = 1; ring <= Global::RoleSettings::Tech::LayoutOverflowRings; ++ring) {
+                for (int step = 0; step < 8 * ring; ++step) {
+                    const float angle = 6.2831853f * float(step) / float(8 * ring);
+                    const float radius = float(ring) * Global::RoleSettings::Tech::LayoutOverflowStepElmos;
+                    const AIFloat3 position = home + AIFloat3(cos(angle) * radius, 0.0f, sin(angle) * radius);
+                    if (position.x < 0 || position.z < 0 || position.x >= AiTerrainWidth() || position.z >= AiTerrainHeight()) continue;
+                    if (!aiTerrainMgr.CanReserveBuilding(def, position, direction)) continue;
+                    const int id = aiTerrainMgr.ReserveBuilding(def, position, direction, 0);
+                    if (id >= 0) { LogFactorySite(def, id, "the nearest free ground (box full)"); return id; }
+                }
+            }
+        }
         GenericHelpers::LogUtil("[Layout] no layout site for " + def.GetName() + " although a turret stands", 1);
         return -1;
+    }
+
+    void LogFactorySite(CCircuitDef@ def, int id, const string &in where)
+    {
+        const AIFloat3 p = aiTerrainMgr.GetReservationPos(id);
+        GenericHelpers::LogUtil("[Layout] " + def.GetName() + " on " + where + " at (" + int(p.x) + ", " + int(p.z) + ")", 1);
     }
 
     // D-121: where cramped-ground structures gather: the advanced lab, else the
@@ -1482,6 +1969,11 @@ namespace Layout {
     int noRoomSince = -1;     // D-099: INV-020
     int noRoomLog = -100000;
     string noRoomDef = "";
+    // Owner 2026-10-19: a structure that found no room waits before the full
+    // sweep runs again: LayoutNoRoomRetrySeconds, +1 s per miss in a row, at
+    // most 3 s (Entrenched Plains: 330 armafus sweeps a minute, 82 sites each).
+    dictionary noRoomUntil;   // def name -> frame the next sweep may run
+    dictionary noRoomMisses;  // def name -> misses in a row
 
     // A whole rectangular bank can be impossible on an island even when a
     // small reactor/support module fits. Search a fixed number of sites only
@@ -1506,8 +1998,10 @@ namespace Layout {
                 if (!aiTerrainMgr.CanReserveBuilding(definition, position, direction)) continue;
                 const int slot = aiTerrainMgr.ReserveBuilding(definition, position, direction, 0);
                 if (slot < 0) continue;
+                const bool block = Global::RoleSettings::Tech::LayoutOverflowSupportColumns > 0 && Global::RoleSettings::Tech::LayoutOverflowSupportRows > 0;
                 const int support = aiTerrainMgr.ReserveNanoBlockAt(nano, definition, position, direction,
-                    Global::RoleSettings::Tech::CrampedSupportColumns, Global::RoleSettings::Tech::CrampedSupportRows, 0);
+                    block ? Global::RoleSettings::Tech::LayoutOverflowSupportColumns : Global::RoleSettings::Tech::CrampedSupportColumns,
+                    block ? Global::RoleSettings::Tech::LayoutOverflowSupportRows : Global::RoleSettings::Tech::CrampedSupportRows, 0);
                 if (support <= 0 || aiTerrainMgr.CountGroupSlotsWithin(support, position, nano.GetBuildDistance()) == 0) {
                     if (support > 0) { const int zone = aiTerrainMgr.GetGroupZone(support); aiTerrainMgr.ReleaseGroup(support); if (zone > 0) aiTerrainMgr.ReleaseZone(zone); }
                     aiTerrainMgr.ReleaseReservation(slot);
@@ -1516,12 +2010,32 @@ namespace Layout {
                 aiTerrainMgr.SetLayoutInt(BOX + ".overflow_group" + overflowSupportGroups.length(), support);
                 overflowSupportGroups.insertLast(support);
                 aiTerrainMgr.SetLayoutInt(BOX + ".overflow_count", int(overflowSupportGroups.length()));
-                GenericHelpers::LogUtil("[Layout] supported overflow " + definition.GetName() + " slot=" + slot + " support=" + support, 1);
+                GenericHelpers::LogUtil("[Layout] supported overflow " + definition.GetName() + " slot=" + slot + " support=" + support
+                    + " (" + aiTerrainMgr.GetGroupCount(support, false) + " turret slots, " + aiTerrainMgr.CountGroupSlotsWithin(support, position, nano.GetBuildDistance())
+                    + " in reach) at (" + int(position.x) + ", " + int(position.z) + ")", 1);
                 return slot;
             }
         }
         GenericHelpers::LogUtil("[Layout] supported overflow search blocked for " + definition.GetName(), 1);
+        overflowExhausted = true;
         return -1;
+    }
+
+    // Converters may take new ground (an overflow block or a grid box) when
+    // no advanced fusion asked for a site in the last minute, the next AFUS
+    // site is already held, or the AFUS found no ground at all (overflow
+    // spent and the grid failed within the last minute or is at its cap).
+    int afusNoRoomFrame = -100000;
+    bool ConvMayOpenGround()
+    {
+        CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side));
+        if (af is null) return true;
+        int asked = -100000;
+        if (!setAsk.get(af.GetName(), asked) || ai.frame - asked > 60 * SECOND) return true;
+        if (aiTerrainMgr.NextSetSlot(af) >= 0) return true;
+        const bool gridDone = !Global::RoleSettings::Tech::LayoutGrowAnywhere || int(gridZones.length()) >= Global::RoleSettings::Tech::LayoutGrowMaxBoxes
+            || ai.frame - gridFailFrame < 60 * SECOND;
+        return OverflowSpent() && gridDone && ai.frame - afusNoRoomFrame < 120 * SECOND;
     }
 
     bool OverflowSupports(const AIFloat3 &in position)
@@ -1568,7 +2082,10 @@ namespace Layout {
     IUnitTask@ Place(Task::BuildType type, Task::Priority priority, CCircuitDef@ def, int timeout, CCircuitUnit@ builder = null)
     {
         if (AiPerfEnabled) AiPerfBegin(4);
+        CCircuitUnit@ previousGrowBuilder = growBuilder;
+        @growBuilder = builder;
         IUnitTask@ result = PlaceMeasured(type, priority, def, timeout, builder);
+        @growBuilder = previousGrowBuilder;
         if (AiPerfEnabled) AiPerfEnd(4);
         return result;
     }
@@ -1585,18 +2102,43 @@ namespace Layout {
         // perimeter while valid zone-owned space remains (nuke wind buffer).
         // Definition counts are O(1); unfinished count uses the existing queue.
         if (nano !is null && nano.count > aiBuilderMgr.GetUnfinishedCount(nano)) return null;
+        // Played (Ice Scream 2026-11-04, corner start): the spine zone covered
+        // every footprint within the opening radius, native's unpinned search
+        // refused them all and the nuke rush re-ordered its first solar every
+        // 1.6 s for 24 minutes. An order that vanished unframed with nothing of
+        // its kind built since is a miss; after OpeningEnergyMaxMisses the
+        // district's pinned packer below places the opening energy instead.
+        if (openingGiveUp) return null;
+        const int built = def.count;
+        if (openingAskFrame >= 0 && openingDef == def.id && built == openingCount
+            && aiBuilderMgr.GetUnfinishedCount(def) == 0 && aiBuilderMgr.GetQueuedBuildCount(int(type), def) == 0) {
+            if (++openingMisses >= OpeningEnergyMaxMisses) {
+                openingGiveUp = true;
+                GenericHelpers::LogUtil("[Layout][Spine] opening " + name + ": " + openingMisses
+                    + " orders dropped unframed (no free ground within " + int(Global::RoleSettings::Tech::LayoutOpeningEnergyRadius)
+                    + " of the start); packing opening energy in the district", 1);
+                return null;
+            }
+        } else if (built != openingCount || aiBuilderMgr.GetUnfinishedCount(def) > 0) {
+            openingMisses = 0;
+        }
+        openingAskFrame = ai.frame; openingDef = def.id; openingCount = built;
         // Use a fixed opening anchor: centering each new order on its builder
         // lets a chain of windmills drift beyond the rush's local-worker gate.
         // Native ordinary placement still checks held slots and allied plans.
         return aiBuilderMgr.Enqueue(TaskB::Common(type, priority, def, Global::Map::StartPos,
             Global::RoleSettings::Tech::LayoutOpeningEnergyRadius, true, timeout));
     }
+    const int OpeningEnergyMaxMisses = 3;
+    bool openingGiveUp = false;
+    int openingMisses = 0, openingAskFrame = -1, openingDef = -1, openingCount = -1;
 
     IUnitTask@ PlaceMeasured(Task::BuildType type, Task::Priority priority, CCircuitDef@ def, int timeout, CCircuitUnit@ builder)
     {
         if (def is null) return null;
         if(!TechBuild::CanStartAfus(def)) return null;
         if (Global::AISettings::Role == AiRole::TECH) {
+            if (AfusAtLimit(def)) return null;   // owner 2026-10-20: one advanced fusion at a time
             IUnitTask@ replacement = ReplaceLost(type, def, builder);
             if (replacement !is null) return replacement;
             // The replacement-only income exemption cannot spill into expansion
@@ -1635,6 +2177,9 @@ namespace Layout {
                 float(Global::RoleSettings::Tech::LayoutFallbackShakeCells) * SQUARE_SIZE * 2, true, timeout));
         }
         if (!HasSpine()) CheckForward(true);
+        AllyClearEco();   // owner 2026-10-20
+        int noRoomAt = 0;
+        if (noRoomUntil.get(def.GetName(), noRoomAt) && ai.frame < noRoomAt) return null;
         const int spineGroup = SpineGroup(def);
         int id = spineGroup > 0 ? aiTerrainMgr.NextSlotConnected(spineGroup, TurretSeed()) : -1;
         if (HasSpine() && def.id == spineFusionDef && aiTerrainMgr.GetReservationState(spineFusionSlot) == 0
@@ -1688,9 +2233,29 @@ namespace Layout {
             const int group = overflowSupportGroups[index];
             id = aiTerrainMgr.PackNearGroup(aiTerrainMgr.GetGroupZone(group), def, group, facing, anchor, 0.0f, MinNanoDist(def), 0);
         }
-        if (id < 0) id = ReserveSupportedOverflow(def, builder);
+        // owner 2026-11-01 (10-20 AFUS on cramped maps): played, the 4x4
+        // overflow blocks all went to converters, which ask far more often,
+        // and Carrot Mountains stopped at 11 AFUS (24 before). New ground is
+        // the advanced fusions' first; converters pack only around turrets
+        // already laid until the next AFUS site is held or none is left.
+        const bool newGround = setSize <= 0 || def.GetName() != UnitHelpers::GetAdvEnergyConverterNameForSide(Global::AISettings::Side) || ConvMayOpenGround();
+        if (id < 0 && newGround) id = ReserveSupportedOverflow(def, builder);
+        // last resort: a new turret box on the grid, then this structure in it
+        if (id < 0 && newGround && OverflowSpent() && GrowAnywhere()) {
+            const int zone = ZoneAt(ZoneCount() - 1);
+            if (setSize > 0) id = aiTerrainMgr.PackSet(zone, def, nanoGroup, facing, anchor, setSize, true, Global::RoleSettings::Tech::LayoutSetMaximumTurretGapCells);
+            if (id < 0) id = aiTerrainMgr.PackNearGroup(zone, def, nanoGroup, facing, anchor, 0.0f, MinNanoDist(def), 0);
+        }
         if (id < 0) {
+            if (def.GetName() == UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side)) afusNoRoomFrame = ai.frame;
             if (noRoomSince < 0) noRoomSince = ai.frame;
+            const float retry = Global::RoleSettings::Tech::LayoutNoRoomRetrySeconds;
+            if (retry > 0.0f) {
+                int misses = 0;
+                noRoomMisses.get(def.GetName(), misses);
+                noRoomUntil.set(def.GetName(), ai.frame + int(AiMin(3.0f, retry + float(misses)) * SECOND));
+                noRoomMisses.set(def.GetName(), misses + 1);
+            }
             // said once per def every 30 s (played: 4,139 lines in 20 minutes)
             if (def.GetName() != noRoomDef || ai.frame - noRoomLog > 30 * SECOND) {
                 noRoomDef = def.GetName(); noRoomLog = ai.frame;
@@ -1703,6 +2268,7 @@ namespace Layout {
             return null;
         }
         noRoomSince = -1;
+        noRoomMisses.set(def.GetName(), 0);
         if (!SupportSites::Usable(builder,id)) {
             // Recheck terrain/occupancy as well as reach BEFORE arranging support:
             // a once-valid slot must not strand a worker on an unusable reactor
@@ -2015,17 +2581,23 @@ namespace Layout {
         const int previousBudget = activeTurretAdmissionBudget;
         string why;
         activeTurretAdmissionBudget = parallelBudget >= 0 ? parallelBudget : TurretsAllowed(why);
+        CCircuitUnit@ previousGrowBuilder = growBuilder;
+        @growBuilder = unit;
         IUnitTask@ result;
-        if (preferredSlot < 0 && HasBox() && aiTerrainMgr.GetGroupCount(nanoGroup,true) < Global::RoleSettings::Tech::CoastalSupportLandThreshold)
+        // fwd.turrets (forceForwardSlot) asks for the forward cluster's slot only
+        const bool coastal = !forceForwardSlot && preferredSlot < 0;
+        if (coastal && HasBox() && aiTerrainMgr.GetGroupCount(nanoGroup,true) < Global::RoleSettings::Tech::CoastalSupportLandThreshold)
             @result = CoastalNanoTask(unit,priority);
         if (result is null) @result = AdmitNanoTask(unit, priority, activeTurretAdmissionBudget, preferredSlot);
-        if (result is null && preferredSlot < 0) @result = CoastalNanoTask(unit,priority);
+        if (result is null && coastal) @result = CoastalNanoTask(unit,priority);
+        @growBuilder = previousGrowBuilder;
         activeTurretAdmissionBudget = previousBudget;
         return result;
     }
 
     IUnitTask@ AdmitNanoTask(CCircuitUnit@ unit, Task::Priority priority, int parallelBudget, int preferredSlot = -1)
     {
+        RefreshSpineSupport();
         const bool crampedLayout = fallback && aiTerrainMgr.IsLayoutEnabled();
         if ((!HasComplex() && !crampedLayout) || unit is null || unit.circuitDef is null || nano is null) return null;
         if (!unit.circuitDef.CanBuild(nano)) return null;
@@ -2058,7 +2630,10 @@ namespace Layout {
         }
         if (CompactEco::Active()) return CompactEco::NanoTask(unit, priority);
         if (crampedLayout) return CrampedNanoTask(unit, priority);
-        for (uint index = 0; index < overflowSupportGroups.length(); ++index) {
+        // Fill recovered interior intent before extending into overflow groups.
+        const int refill = forceForwardSlot ? -1 : aiTerrainMgr.NextRefilledSupportSlot(unit,nano,nanoGroup,8);
+        if (refill >= 0) return EnqueueNanoSlot(unit,priority,refill);
+        for (uint index = 0; !forceForwardSlot && index < overflowSupportGroups.length(); ++index) {
             const int slot = aiTerrainMgr.NextSupportSlot(unit,nano,overflowSupportGroups[index],unit.GetPos(ai.frame),8);
             if (slot < 0) continue;
             if (!EconomyCluster::NanoAdmission(slot)) continue;
@@ -2073,7 +2648,7 @@ namespace Layout {
         // throwaway (played: the first turrets and the turbines packed there, 700
         // elmos from the block); with the block at the home mexes every turret
         // goes into the block
-        if (!Global::RoleSettings::Tech::LayoutBoxAtStart && aiTerrainMgr.GetFactoryNanoAvailable() > 0) {
+        if (!forceForwardSlot && !Global::RoleSettings::Tech::LayoutBoxAtStart && aiTerrainMgr.GetFactoryNanoAvailable() > 0) {
             IUnitTask@ t = aiBuilderMgr.EnqueueFactoryNano(
                 TaskB::Common(Task::BuildType::NANO, priority, nano, Global::Map::StartPos, 0.0f, true, 120 * SECOND), unit);
             if (t !is null) return t;
@@ -2084,7 +2659,24 @@ namespace Layout {
         if (aiTerrainMgr.GetGroupCount(nanoGroup, true) == 0 && !fwdFree && !GrowBox()) return null;   // D-072: more rows behind
         // D-069: the slot nearest a standing lab, whichever lab that is, so
         // every turret reaches a lab; the pair's centre only when no lab stands.
-        int id = PreferredLandSupportSlot(unit);
+        int id = forceForwardSlot ? -1 : PreferredLandSupportSlot(unit);
+        // Owner 2026-10-19/20 (forward cluster, ported onto Cent's safe-reach
+        // slots in the 2026-11-02 merge): once the economy stands there, the
+        // asking constructor takes the nearer block's next slot; while the
+        // forward cluster has less static build power than the main block, its
+        // slot whatever the distance. fwd.turrets: the forward slot or none.
+        if (fwdGroup > 0 && (forceForwardSlot || ForwardTurretsOpen() || ForwardDemandOpen())) {
+            const AIFloat3 at = unit.GetPos(ai.frame);
+            const int fid = aiTerrainMgr.NextSupportSlot(unit,nano,fwdGroup,fwdCentre,8);
+            const bool weaker = ForwardWeaker();
+            if (forceForwardSlot) id = fid;
+            else if (fid >= 0 && (id < 0 || weaker || MapHelpers::SqDist(aiTerrainMgr.GetReservationPos(fid), at)
+                < MapHelpers::SqDist(aiTerrainMgr.GetReservationPos(id), at))) {
+                if (id >= 0) GenericHelpers::LogUtil("[Layout] turret slot " + fid + " in the forward cluster: "
+                    + (weaker ? "the weaker block" : "nearer") + " for " + unit.circuitDef.GetName() + " " + unit.id, weaker ? 1 : 2);
+                id = fid;
+            }
+        }
         // A full primary block must not strand an already reserved secondary block.
         if (id < 0 && fwdGroup > 0 && (economyOverflowNeeded || aiTerrainMgr.GetGroupCount(nanoGroup, true) == 0))
             id = aiTerrainMgr.NextSupportSlot(unit,nano,fwdGroup,fwdCentre,8);
@@ -2102,6 +2694,13 @@ namespace Layout {
         if (!AiPinReservation(task,id)) {aiBuilderMgr.AbortTask(task);return null;}
         EconomyCluster::NanoAdmitted(id);
         return task;
+    }
+
+    void RefreshSpineSupport()
+    {
+        if (HasSpine() && nano !is null)
+            aiTerrainMgr.RestoreSpineSupport(SPINE,nano,Global::RoleSettings::Tech::LayoutSupportRefillBudget,
+                Global::RoleSettings::Tech::LayoutSupportRefillSeconds * SECOND);
     }
 
     int PreferredLandSupportSlot(CCircuitUnit@ unit)
@@ -2147,16 +2746,27 @@ namespace Layout {
         if (!t2.IsAvailable(ai.frame)) return null;
         if (!Builder::IsT2BotFactoryOffCooldown()) return null;
         if (builder !is null && HasBox() && labSlot >= 0
-            && !aiTerrainMgr.CanReachAtSafe(builder,aiTerrainMgr.GetReservationPos(labSlot),builder.circuitDef.GetBuildDistance())) {
+            && (labSlot == labPinFailedSlot
+                || !aiTerrainMgr.CanReachAtSafe(builder,aiTerrainMgr.GetReservationPos(labSlot),builder.circuitDef.GetBuildDistance()))) {
             const array<int>@ faces = LabFacings();
+            // the reachable footprint most turret slots reach; one no slot reaches
+            // only when no facing has better (the lab stays flush to the block)
+            const float reach = Global::RoleSettings::Tech::ExpLabBuildPowerReach;
+            int best = -1, bestSlots = -1;
             for (uint i=0;i<faces.length();++i) {
                 const int replacement=aiTerrainMgr.PackReachable(builder,t2,boxZone,nanoGroup,faces[i],HomeCentre(),16);
                 if(replacement<0) continue;
-                aiTerrainMgr.ReleaseReservation(labSlot);
-                labSlot=replacement; aiTerrainMgr.SetLayoutInt(BOX+".lab_slot",labSlot);
-                return OrderLabOn(t2,labSlot,timeout,false,"on reachable land at",builder);
+                const int n = aiTerrainMgr.CountGroupSlotsWithin(nanoGroup, aiTerrainMgr.GetReservationPos(replacement), reach);
+                if (n <= bestSlots) { aiTerrainMgr.ReleaseReservation(replacement); continue; }
+                if (best >= 0) aiTerrainMgr.ReleaseReservation(best);
+                best = replacement; bestSlots = n;
             }
-            return null;
+            if (best < 0) return null;
+            if (labSlot == labPinFailedSlot) GenericHelpers::LogUtil("[Layout] advanced lab slot " + labSlot + " refused its pin: repacked to " + best + " (D-102b)", 1);
+            labPinFailedSlot = -1;
+            aiTerrainMgr.ReleaseReservation(labSlot);
+            labSlot=best; aiTerrainMgr.SetLayoutInt(BOX+".lab_slot",labSlot);
+            return OrderLabOn(t2,labSlot,timeout,false,"on reachable land (" + bestSlots + " turret slots within " + int(reach) + ") at",builder);
         }
         // D-121: no planned pair (cramped ground): the nearest footprint to the T1
         // lab, any facing (played: the pair's slot is -1 there and every order aborted)
@@ -2220,6 +2830,18 @@ namespace Layout {
                     aiTerrainMgr.SetLayoutInt(BOX + ".lab_slot", labSlot);
                     break;
                 }
+            }
+        }
+        // the planned footprint no turret slot reaches is given up for the ranked
+        // search below (played, Forge cortex spine lab: 0 slots within reach)
+        if (labSlot >= 0 && nanoGroup > 0) {
+            const AIFloat3 lp = aiTerrainMgr.GetReservationPos(labSlot);
+            if (lp.x >= 0.0f && aiTerrainMgr.CountGroupSlotsWithin(nanoGroup, lp, reach) <= 0) {
+                GenericHelpers::LogUtil("[Layout] advanced lab's planned slot (" + int(lp.x) + ", " + int(lp.z)
+                    + ") has no turret slot within " + int(reach) + ": released for the turret layout", 1);
+                aiTerrainMgr.ReleaseReservation(labSlot);
+                labSlot = -1;
+                aiTerrainMgr.SetLayoutInt(BOX + ".lab_slot", -1);
             }
         }
         if (labSlot >= 0 && aiTerrainMgr.GetReservationPos(labSlot).x >= 0.0f)

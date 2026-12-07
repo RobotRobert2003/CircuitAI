@@ -146,8 +146,13 @@ namespace TechBuild {
         const bool big = (name == UnitHelpers::GetFusionNameForSide(side)) || (name == UnitHelpers::GetAdvFusionNameForSide(side));
         if (!t1 && !adv && !big) return true;
         // D-079: no energy structure of any tier while energy floats; the
-        // surplus is converted and the AI chases metal
-        if (TechChain::EnergyFloats()) return false;
+        // surplus is converted and the AI chases metal. Not for the AFUS with
+        // the metal bank full: converters add nothing then (Bismuth 12-04
+        // headless: the AFUS seat waited "energy not allowed" for 12 min
+        // with metal 90-100 %; same spirit as the chain's D-105)
+        const bool afusName = name == UnitHelpers::GetAdvFusionNameForSide(side);
+        if (TechChain::EnergyFloats() && !(afusName
+            && TechEconomyMath::MetalBankFull(aiEconomyMgr.metal.current, aiEconomyMgr.metal.storage))) return false;
         if (big) return true;
         CCircuitDef@ fus = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(side));
         const bool fusionUp = (fus !is null && fus.count - aiBuilderMgr.GetUnfinishedCount(fus) > 0) || IntoAfus();
@@ -175,6 +180,14 @@ namespace TechBuild {
     bool MetalFullLong() { return metalFullSince >= 0 && ai.frame - metalFullSince >= int(Global::RoleSettings::Tech::PowerAheadSeconds) * SECOND; }
     bool MetalRising() { return metalBank.length() >= 2 && metalBank[metalBank.length() - 1] - metalBank[0] >= Global::RoleSettings::Tech::PowerAheadRise; }
     bool MetalAhead() { return MetalFullLong() || MetalRising(); }
+    // D-527: reuse the once-a-second bank history, with no new scans, samples or orders.
+    // Constant-time admission; unlike MetalRising, require the complete configured window.
+    bool ReactorMetalSurplus() {
+        return TechEconomyMath::SustainedMetalSurplus(MetalFullLong(), metalBank.length(),
+            uint(Global::RoleSettings::Tech::PowerAheadSeconds) + 1,
+            metalBank.length() > 0 ? metalBank[0] : 0.f, aiEconomyMgr.metal.current,
+            Global::RoleSettings::Tech::PowerAheadRise);
+    }
     string MetalAheadWhy()
     {
         if (MetalFullLong()) return "bank full for " + int((ai.frame - metalFullSince) / SECOND) + " s";
@@ -223,13 +236,35 @@ namespace TechBuild {
 
     IUnitTask@ StartFactory(CCircuitUnit@ u)
     {
-        if (!RoleTech::Opening::complete || IntoT2()) return null;
-        if (!T1LabAllowed()) return null;   // D-102 (played: the chain's lab step reordered the T1 lab once the advanced lab was reclaimed)
+        if (!RoleTech::Opening::complete) return null;
+        // D-102b: the rebuild after a raid is not held by a stale advanced-lab order nobody can take
+        const bool recover = RecoverT1Lab();
+        if (!recover) {
+            if (IntoT2()) return null;
+            if (!T1LabAllowed()) return null;   // D-102 (played: the chain's lab step reordered the T1 lab once the advanced lab was reclaimed)
+        }
         const string side = Global::AISettings::Side;
         CCircuitDef@ lab = ai.GetCircuitDef(UnitHelpers::GetT1BotLabForSide(side));
         if (lab is null || !u.circuitDef.CanBuild(lab)) return null;
-        if (lab.count > 0 || aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY), lab) > 0) return null;
-        if (Layout::HasSpine()) {
+        if (lab.count > 0) return null;
+        if (aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY), lab) > 0) {
+            if (!recover) return null;
+            // D-102b: native's replacement-lab order (ResetFactory) is queued but unstaffed
+            // (headless 11-23: it sat 300 s while the commander did chain work): take it,
+            // when it is at home; a queued spam lab far forward is not the rebuild
+            // (headless 11-23: the commander took one five times and it never stood)
+            IBuilderTask@ q = cast<IBuilderTask>(aiBuilderMgr.FindQueuedTask(u, int(Task::BuildType::FACTORY)));
+            const float home = 2.0f * Global::RoleSettings::Tech::ExpCommanderHomeRadius;   // the base and its lab clusters
+            if (q !is null && q.buildDef !is null && q.buildDef.GetName() == lab.GetName()
+                && MapHelpers::SqDist(q.GetBuildPos(), Global::Map::StartPos) <= home * home) {
+                GenericHelpers::LogUtil("[TECH][Build] recover: the commander takes the queued T1 lab order at home (D-102b)", 1);
+                return q;
+            }
+            if (aiBuilderMgr.GetUnfinishedCount(lab) > 0) return null;
+        }
+        // D-102b: a raided base's opening slot can hold the old lab's wreck or the raiders;
+        // the layout (or the commander's ring) places the replacement
+        if (Layout::HasSpine() && !recover) {
             // The opening site predates the campus. Pin it explicitly: the
             // generic fallback may select a different, distant lab reservation.
             IUnitTask@ opening = EnqueueOpeningFactory(lab, Layout::spineOpeningSlot);
@@ -237,7 +272,7 @@ namespace TechBuild {
         }
         // D-101 (owner's rule): only with no construction turret standing may the
         // lab go anywhere; with one, the layout places it
-        if (Layout::TurretsStand()) {
+        if (Layout::TurretsStand() || recover) {
             const int id = Layout::ReserveFactorySite(lab);
             if (id >= 0) {
                 const AIFloat3 p = aiTerrainMgr.GetReservationPos(id);
@@ -249,13 +284,15 @@ namespace TechBuild {
                     aiBuilderMgr.AbortTask(t);
                     return null;
                 }
+                if (recover) GenericHelpers::LogUtil("[TECH][Build] recover: T1 lab ordered at (" + int(p.x) + ", " + int(p.z) + ") by "
+                    + u.circuitDef.GetName() + " " + u.id + " (D-102b)", 1);
                 return t;
             }
         }
         // D-120: with no planned pair (Layout::fallback: cramped ground) the lab
         // goes here too: the slot path below needs a planned slot and failed on
         // every try (played: Tundra Continents, no lab in 30 minutes)
-        if (UnitHelpers::IsCommander(u.circuitDef) && (Layout::HasComplex() || Layout::fallback)) {
+        if (UnitHelpers::IsCommander(u.circuitDef) && (Layout::HasComplex() || Layout::fallback || recover)) {
             const AIFloat3 at = u.GetPos(ai.frame);
             const float step = SQUARE_SIZE * 2;
             // D-120: cramped ground: the nearest footprint may be further out
@@ -370,8 +407,58 @@ namespace TechBuild {
     // D-102 (owner's rule): a T1 lab after the first: always for a restart (no
     // constructor of any tier left); else only with an advanced lab standing, and
     // with fewer than LabRebuildMinT1Cons T1 constructors or the economy online
+    // D-102b (owner 2026-11-23, Proving Grounds: a commander drop killed the advanced
+    // lab and every T1 constructor; the only T2 constructor was the mex upgrader's, the
+    // commander cannot build an advanced lab, and the base idled 25 minutes on a full
+    // bank): T2 bot constructors not dedicated to mex upgrades
+    int FreeT2BotCons()
+    {
+        const array<string> names = UnitHelpers::GetAllT2BotConstructors();
+        int n = UnitDefHelpers::SumUnitDefCounts(names);
+        for (uint i = 0; i < EarlyMexUpgraders::claimed.length(); ++i) {
+            CCircuitUnit@ c = ai.GetTeamUnit(EarlyMexUpgraders::claimed[i]);
+            if (c !is null && c.circuitDef !is null && names.find(c.circuitDef.GetName()) >= 0) --n;
+        }
+        // owner 2026-11-23: the antinuke/Pinpointer crew never takes the advanced lab either
+        CCircuitUnit@ crew = ai.GetTeamUnit(TechDefenceCrew::crewId);
+        if (crew !is null && crew.circuitDef !is null && names.find(crew.circuitDef.GetName()) >= 0) --n;
+        return AiMax(0, n);
+    }
+    // D-102b: no lab of any tier stands or is going up, and nobody free can build the
+    // advanced lab (no T1 constructor, no free T2 constructor): the commander builds a
+    // T1 bot lab and the eco ladder starts again from there
+    // D-102b: with no T1 constructor left, T2 constructors held by other jobs (the
+    // nuke chain, crews, a gift) may never take the advanced lab (headless 11-23: two
+    // armacks, no lab for 10 minutes): after RecoverAdvancedLabWaitSeconds without an
+    // advanced lab frame the T1 lab is built anyway
+    int recoverWaitSince = -1;
+    // D-102b-1 (owner 2026-11-23, Hera Planum): the game start looks like a raided base
+    // (commander only, no lab, no constructor), so the opening took the recovery path:
+    // the planned opening slot was skipped and no lab stood for 12 minutes. Recovery
+    // only counts once this AI has had a lab (standing or a frame) at least once.
+    bool hadLab = false;
+    bool RecoverT1Lab()
+    {
+        const string side = Global::AISettings::Side;
+        CCircuitDef@ t1 = ai.GetCircuitDef(UnitHelpers::GetT1BotLabForSide(side));
+        CCircuitDef@ t2 = ai.GetCircuitDef(UnitHelpers::GetT2BotLabForSide(side));
+        if ((t1 !is null && (t1.count > 0 || aiBuilderMgr.GetUnfinishedCount(t1) > 0))
+            || (t2 !is null && (t2.count > 0 || aiBuilderMgr.GetUnfinishedCount(t2) > 0))) {
+            hadLab = true;
+            recoverWaitSince = -1;
+            return false;
+        }
+        if (!hadLab || T1Cons() > 0) {
+            recoverWaitSince = -1;
+            return false;
+        }
+        if (FreeT2BotCons() == 0) return true;
+        if (recoverWaitSince < 0) recoverWaitSince = ai.frame;
+        return ai.frame - recoverWaitSince >= Global::RoleSettings::Tech::RecoverAdvancedLabWaitSeconds * SECOND;
+    }
     bool T1LabAllowed()
     {
+        if (RecoverT1Lab()) return true;   // D-102b
         if (!WasIntoT2()) return true;
         const int cons = T1Cons() + UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2BotConstructors());
         if (cons == 0) return true;
@@ -390,6 +477,11 @@ namespace TechBuild {
             GenericHelpers::LogUtil("[TECH][Build] last factory gone: no lab rebuilt (" + T1Cons() + " T1 constructors, +"
                 + int(Economy::GetMinMetalIncomeLast10s()) + " metal under " + int(Global::RoleSettings::Tech::LabEcoOnlineMetalIncome) + ") (D-102)", 1);
             return "";
+        }
+        if (RecoverT1Lab()) {
+            GenericHelpers::LogUtil("[TECH][Build] last factory gone: no T1 constructor, " + FreeT2BotCons()
+                + " T2 constructors outside the mex upgraders and no advanced lab begun: a T1 bot lab, then the eco ladder again (D-102b)", 1);
+            return UnitHelpers::GetT1BotLabForSide(side);
         }
         CCircuitDef@ t2 = ai.GetCircuitDef(UnitHelpers::GetT2BotLabForSide(side));
         if (t2 !is null && t2.IsAvailable(ai.frame) && TechFlank::NormalLabCount() == 0) {
@@ -429,10 +521,27 @@ namespace TechBuild {
         GenericHelpers::LogUtil("[TECH][Air] " + id + " drops " + bt.buildDef.GetName() + " for its role (D-108)", 1);
         aiBuilderMgr.AbortTask(u.task);
     }
+    // Held by another program that steers it outright (owner 2026-11-24: a dedicated builder taken away
+    // leaves its role vacant, so the T2 air plant makes a new one at once, as many times as needed;
+    // Bismuth Valley 11-24 team 8: the lolcannon storage crew took both and no AFUS followed for minutes)
+    bool TakenAway(int id)
+    {
+        return LolCannon::IsCrew(id) || LrpcBlock::IsCrew(id) || TechGantryCrew::crewId == id || TechAirSquads::Owns(id)
+            || TechDefenceCrew::Owns(id) || EarlyMexUpgraders::IsClaimed(id);
+    }
+    int airRoleReplaced = 0;
     void RefillAirRoles()
     {
         if (airConvId >= 0 && ai.GetTeamUnit(airConvId) is null) { airConvId = -1; GenericHelpers::LogUtil("[TECH][Air] the converter builder is gone (D-108)", 1); }
         if (airAfusId >= 0 && ai.GetTeamUnit(airAfusId) is null) { airAfusId = -1; GenericHelpers::LogUtil("[TECH][Air] the advanced fusion builder is gone (D-108)", 1); }
+        if (airConvId >= 0 && TakenAway(airConvId)) {
+            GenericHelpers::LogUtil("[TECH][Air] the converter builder " + airConvId + " was taken by another program: role vacant, replacement #" + (++airRoleReplaced) + " (D-108)", 1);
+            airConvId = -1;
+        }
+        if (airAfusId >= 0 && TakenAway(airAfusId)) {
+            GenericHelpers::LogUtil("[TECH][Air] the advanced fusion builder " + airAfusId + " was taken by another program: role vacant, replacement #" + (++airRoleReplaced) + " (D-108)", 1);
+            airAfusId = -1;
+        }
         if (airConvId >= 0 && airAfusId >= 0) return;
         array<string>@ keys = airConsSeen.getKeys();
         for (uint i = 0; keys !is null && i < keys.length(); ++i) {
@@ -440,6 +549,7 @@ namespace TechBuild {
             CCircuitUnit@ cand = ai.GetTeamUnit(id);
             if (cand is null) { airConsSeen.delete(keys[i]); continue; }
             if (id == airConvId || id == airAfusId) continue;
+            if (TakenAway(id)) continue;   // Bismuth 11-24: role went to a storage-crew legaca
             // the advanced fusions first: the role that stalled the economy (D-108)
             if (airAfusId < 0) { airAfusId = id; GenericHelpers::LogUtil("[TECH][Air] " + id + " takes over the advanced fusions (D-108)", 1); DropOtherJob(id, 2); }
             else if (airConvId < 0) { airConvId = id; GenericHelpers::LogUtil("[TECH][Air] " + id + " takes over the converters (D-108)", 1); DropOtherJob(id, 1); }
@@ -464,6 +574,7 @@ namespace TechBuild {
         RefillAirRoles();
         if (u.id == airConvId) return 1;
         if (u.id == airAfusId) return 2;
+        if (TakenAway(u.id)) return 0;
         if (airConvId < 0) {
             airConvId = u.id;
             GenericHelpers::LogUtil("[TECH][Air] " + u.circuitDef.GetName() + " " + u.id + " is dedicated to advanced energy converters (D-107)", 1);
@@ -630,7 +741,9 @@ namespace TechBuild {
         // productive construction; an idle reactor worker can restore/assist
         // conversion while surplus energy can support it. Failed placement
         // releases the shared gate, avoiding a permanent converter/AFUS wait.
-        if (role == 2 && Global::AISettings::Role == AiRole::TECH && TechChain::EnergyBankFloats()) {
+        // Owner 2026-12-04: not with a full metal bank (it already funds the next AFUS)
+        if (role == 2 && Global::AISettings::Role == AiRole::TECH && TechChain::EnergyBankFloats()
+            && !TechEconomyMath::MetalBankFull(aiEconomyMgr.metal.current, aiEconomyMgr.metal.storage)) {
             const string converterName = UnitHelpers::GetAdvEnergyConverterNameForSide(side);
             LiftCapForRole(converterName);
             IUnitTask@ conversion = BuildByLayout(u, converterName, Task::BuildType::CONVERT);
@@ -698,11 +811,13 @@ namespace TechBuild {
         TechReclaim::Tick();   // D-290: pause a script reclaim whose refund stopped fitting the bank
         RefillAirRoles();                                  // D-108
         TechGrowth::Tick();
+        TechConverterAssist::PaceTick();   // owner 2026-11-23: converter frame hand-off (off unless ConverterHandoffProgress > 0)
         if (airConvId >= 0) LiftCapForRole(UnitHelpers::GetAdvEnergyConverterNameForSide(Global::AISettings::Side));   // D-108
         if (airAfusId >= 0) LiftCapForRole(UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side));           // D-108
         if (airAfusId >= 0) Layout::HoldAfusSetAhead();    // D-108
         TechForward::Tick();   // D-109
-        FrontlineEngineering::Tick(TechForward::T2Released());
+        // owner 2026-11-28: Frontline Engineering off for TECH (FrontlineEngineeringEnabled)
+        FrontlineEngineering::Tick(Global::RoleSettings::Tech::FrontlineEngineeringEnabled && TechForward::T2Released());
         // D-076: the T1 lab retires the moment the advanced lab is under way.
         // One state, read by every actor: production stops (Lifecycle::Retire
         // stops the unit, the factory rows return nothing), guards and the
@@ -716,7 +831,7 @@ namespace TechBuild {
         }
         CCircuitUnit@ tlab = Factory::primaryT1BotLab;
         // D-102: not once the economy is online (reclaiming a lab for metal is pointless late)
-        if (tlab !is null && tlab.id == throwawayLabId && !Lifecycle::IsRetiring(tlab) && !EcoOnline()) {
+        if (tlab !is null && tlab.id == throwawayLabId && !Lifecycle::IsRetiring(tlab) && !EcoOnline() && !TechBaseResponse::Emergency()) {
             if (tlab.task !is null && (tlab.task.GetType() == int(Task::Type::FACTORY)
                 || tlab.task.GetType() == int(Task::Type::WAIT))) aiFactoryMgr.AbortTask(tlab.task); // never abort a shared idle state
             Lifecycle::Retire(tlab, "the advanced lab is under way; the throwaway T1 lab is reclaimed (D-066)");
@@ -749,9 +864,10 @@ namespace TechBuild {
                 heavyKeptLoggedFor = t2.id;
                 GenericHelpers::LogUtil("[TECH][Build] nuke opening keeps the advanced lab " + t2.id + ": the heavy-rush batch is pending (D-290)", 1);
             }
-            const bool due = (t2 !is null) && !EcoOnline() && !protectedLab
+            const bool dueNow = (t2 !is null) && !EcoOnline() && !protectedLab && !TechBaseResponse::Emergency()
                 && ((AfusUnderWay() && !funded) || rushRelease)
                 && TechReclaim::Fits(t2, fitsWhy);
+            const bool due = dueNow && (rushRelease || Lifecycle::IsRetiring(t2) || !LabOwesConstructors(t2));
             if (due && !Lifecycle::IsRetiring(t2)) {
                 if (!rushRelease) fusionRetirementFunded.set("" + t2.id, funded);
                 if (t2.task !is null && (t2.task.GetType() == int(Task::Type::FACTORY)
@@ -791,6 +907,50 @@ namespace TechBuild {
             aiTerrainMgr.ReleaseZone(t2LabExitZone);
             t2LabExitZone = 0;
         }
+    }
+
+    // Owner 2026-12-04 (Bismuth Valley, team 8 Legion): D-078 retired the advanced lab at 14:08, six
+    // seconds after it began TECH's third T2 constructor (the antinuke/Pinpointer crew); no lab came
+    // back, TECH stayed on two (both mex upgraders, then growth seats) and the Pinpointers waited from
+    // 18:10 to 22:38. The lab now retires once TECH has its kept T2 constructors finished
+    // (MinimumT2ConstructorBots), or LabKeptConstructorHoldSeconds after it first fell due.
+    // One owned-unit pass per tick, only while the lab is otherwise due (bounded by the hold).
+    int labHoldFor = -1;
+    int labHoldSince = -1;
+    bool labHoldLogged = false;
+    int FinishedT2BotConstructors()
+    {
+        array<string> names = UnitHelpers::GetAllT2BotConstructors();
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        int n = 0;
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ x = ai.GetTeamUnit(ids[i]);
+            if (x is null || x.circuitDef is null || x.GetBuildProgress() < 1.0f) continue;
+            if (names.find(x.circuitDef.GetName()) >= 0) ++n;
+        }
+        return n;
+    }
+    bool LabOwesConstructors(CCircuitUnit@ lab)
+    {
+        if (lab is null || Global::AISettings::Role != AiRole::TECH || !TechDefenceCrew::On()) return false;
+        if (labHoldFor != lab.id) { labHoldFor = lab.id; labHoldSince = ai.frame; labHoldLogged = false; }
+        const int want = Global::RoleSettings::Tech::MinimumT2ConstructorBots;
+        const int have = FinishedT2BotConstructors();
+        if (have >= want) return false;
+        if (ai.frame - labHoldSince >= int(Global::RoleSettings::Tech::LabKeptConstructorHoldSeconds * SECOND)) {
+            if (labHoldLogged) {
+                labHoldLogged = false;
+                GenericHelpers::LogUtil("[TECH][Build] advanced lab " + lab.id + ": the kept-constructor hold is over at "
+                    + have + " of " + want + " T2 constructors (D-078)", 1);
+            }
+            return false;
+        }
+        if (!labHoldLogged) {
+            labHoldLogged = true;
+            GenericHelpers::LogUtil("[TECH][Build] advanced lab " + lab.id + " stays until TECH has its T2 constructors: "
+                + have + " of " + want + " (D-078)", 1);
+        }
+        return true;
     }
 
     // The T1 bot lab is reclaimed the moment the advanced lab's frame exists
@@ -854,16 +1014,53 @@ namespace TechBuild {
     // reach within EcoMexExpandRadius, outside allied ground, while metal
     // income is the bottleneck. The commander never expands after the opening.
     int lastNoSpotLog = -100000;
+    // Spots whose mex order was stale (an ally's mex stands there), skipped
+    // for a minute. Played (owner's game 2026-10-23, team 9): an ally upgraded
+    // its mex to T2, native kept reopening the spot, and every builder took
+    // the same unbuildable order in turn for 2.5 minutes, the T2 constructor
+    // dropping its moho upgrade for it.
+    array<AIFloat3> staleMexSpots;
+    array<int> staleMexUntil;
 
     IUnitTask@ ExpandMex(CCircuitUnit@ u, float metalIncome)
     {
         if (metalIncome >= Global::RoleSettings::Tech::EcoMexExpandUntilIncome) return null;
+        for (int i = int(staleMexSpots.length()) - 1; i >= 0; --i) {
+            if (ai.frame < staleMexUntil[i]) continue;
+            staleMexSpots.removeAt(i);
+            staleMexUntil.removeAt(i);
+        }
         // Cap 0: every spot inside the radius is considered, nearest the
         // builder first, until an open one is found. Played with cap 1 the
         // call looked at the single nearest spot, found it taken, and the base
         // sat on two mexes all game.
-        IUnitTask@ t = aiEconomyMgr.EnqueueMexWithin(u, u.GetPos(ai.frame),
-            Global::RoleSettings::Tech::EcoMexExpandRadius, 0, true);
+        array<AIFloat3> excluded = staleMexSpots;
+        IUnitTask@ t = null;
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            @t = aiEconomyMgr.EnqueueMexAvoiding(u, u.GetPos(ai.frame),
+                Global::RoleSettings::Tech::EcoMexExpandRadius, true, excluded);
+            if (t is null) break;
+            {   // owner 2026-12-01: never an ally's claimed spot
+                IBuilderTask@ order = cast<IBuilderTask>(t);
+                if (order !is null && OwnedEconomy::AllyClaimedSpot(order.GetBuildPos())) {
+                    excluded.insertLast(order.GetBuildPos());
+                    if (order.target is null && order.GetUnits().length() == 0) aiBuilderMgr.AbortTask(t);
+                    @t = null;
+                    continue;
+                }
+            }
+            if (aiEconomyMgr.IsMexTaskUsable(t)) break;
+            IBuilderTask@ stale = cast<IBuilderTask>(t);
+            if (stale is null) break;
+            const AIFloat3 at = stale.GetBuildPos();
+            GenericHelpers::LogUtil("[TECH][Build] stale mex order at (" + int(at.x) + ", " + int(at.z)
+                + ") skipped for 60 s (a mex already stands there)", 1);
+            excluded.insertLast(at);
+            staleMexSpots.insertLast(at);
+            staleMexUntil.insertLast(ai.frame + 60 * SECOND);
+            if (stale.target is null && stale.GetUnits().length() == 0) aiBuilderMgr.AbortTask(t);
+            @t = null;
+        }
         if (t !is null) {
             IBuilderTask@ order = cast<IBuilderTask>(t);
             AIFloat3 at = u.GetPos(ai.frame);

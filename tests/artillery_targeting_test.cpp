@@ -73,6 +73,32 @@ static void HigherKindPreempts()
 	Check(AimChangeAllowed(false, Kind::Static, Kind::Static), "INV-265: after the first is gone it is");
 }
 
+static void HeavyAcrossTheWholeRange()
+{
+	// Owner 2026-11-30: heavy_share 1.0, a Banisher at 800 and a Sharpshooter at 900 count for an Eviscerator.
+	Check(InReach({1, Kind::Heavy, 800, 800.f * 800.f}, 1380, 1.f), "a Banisher at 800 is in reach at share 1");
+	Check(InReach({1, Kind::Heavy, 900, 1370.f * 1370.f}, 1380, 1.f), "a heavy at 1370 is in reach at share 1");
+	Check(!InReach({1, Kind::Heavy, 900, 1400.f * 1400.f}, 1380, 1.f), "a heavy beyond the range is not");
+	const std::vector<Contact> c = {{1, Kind::Heavy, 800, 800.f * 800.f}, {2, Kind::Heavy, 900, 900.f * 900.f}, {3, Kind::Mid, 0, 100, 400}};
+	Check(c[Choose(-1, c)].id == 2, "the longer-range heavy (Sharpshooter 900) before the Banisher (800)");
+}
+
+static void MidBeforeEngine()
+{
+	Check(Classify(Tank(350), 600, 300) == Kind::Mid, "a mobile of 300-599 metal is mid");
+	Check(Classify(Tank(250), 600, 300) == Kind::None, "cheaper is spam");
+	Check(Classify(Tank(350), 600, 0) == Kind::None, "mid_cost 0: no mid");
+	Check(Classify(Tank(900), 600, 300) == Kind::Heavy, "heavy stays heavy");
+	Check(Classify(Turret(400), 600, 300) == Kind::Static, "a turret stays static");
+	const std::vector<Contact> m = {{1, Kind::Mid, 400, 100, 320}, {2, Kind::Mid, 400, 900, 550}};
+	Check(m[Choose(-1, m)].id == 2, "the more expensive mid first, however far");
+	const std::vector<Contact> s = {{1, Kind::Mid, 400, 100, 550}, {2, Kind::Static, 400, 900, 300}};
+	Check(s[Choose(-1, s)].id == 2, "a static before a mid");
+	const std::vector<Contact> h = {{1, Kind::Mid, 400, 100, 550}, {2, Kind::Heavy, 800, 900, 1000}};
+	Check(h[Choose(1, h)].id == 2, "a heavy preempts a mid aim");
+	Check(CloseUnderFire(Kind::Mid, false), "a mid aim is dropped when a pop-up closes");
+}
+
 static void NoneReleasesToEngine()
 {
 	Check(Choose(7, {}) == -1, "nothing in reach: release to engine targeting");
@@ -96,15 +122,32 @@ static void PopupClosesUnderFire()
 	Check(!CloseUnderFire(Kind::Heavy, false), "a heavy aim keeps the gun open");
 }
 
+static void CounterBeforeEverything()
+{
+	// Owner 2026-11-23: support > counter (enemy artillery gun or commander, marked by the controller) > heavy > static.
+	const std::vector<Contact> c = {{3, Kind::Support, 0, 100}, {5, Kind::Counter, 1245, 900000}, {2, Kind::Heavy, 400, 50}, {6, Kind::Static, 1600, 10}};
+	Check(c[Choose(-1, c)].id == 3, "a construction turret stays first");
+	const std::vector<Contact> n = {{5, Kind::Counter, 1245, 900000}, {2, Kind::Heavy, 400, 50}, {6, Kind::Static, 1600, 10}};
+	Check(n[Choose(-1, n)].id == 5, "a counter gun or commander is aimed before heavy and static");
+	Check(n[Choose(2, n)].id == 5, "a counter gun preempts a heavy aim");
+	Check(c[Choose(5, c)].id == 3, "support preempts a counter aim");
+	Check(AimChangeAllowed(true, Kind::Heavy, Kind::Counter), "INV-265: heavy to counter is lawful");
+	Check(InReach({5, Kind::Counter, 1245, 1300.f * 1300.f}, 1380, .5f), "a counter gun counts at full range");
+	Check(!CloseUnderFire(Kind::Counter, false), "a counter aim keeps a pop-up open");
+}
+
 int main()
 {
 	SupportBeforeEverything();
+	CounterBeforeEverything();
 	HeavyOnlyWithinHalfRange();
 	SpamNeverChosen();
 	LongestRangeStaticFirst();
 	StaticKeptUntilDead();
 	HigherKindPreempts();
 	NoneReleasesToEngine();
+	HeavyAcrossTheWholeRange();
+	MidBeforeEngine();
 	CrowdingHoldsTheBlock();
 	PopupClosesUnderFire();
 	if (failures > 0) { std::printf("artillery_targeting_test: %d failure(s)\n", failures); return 1; }

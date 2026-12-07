@@ -1,0 +1,60 @@
+{
+  "stop_minute": 10,
+  "expect": [
+    {
+      "key": "loaded",
+      "pattern": "\\[RangedArena\\].*loaded",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "admitted",
+      "pattern": "\\[DefensiveGroups\\] opened brush-",
+      "scope": "any",
+      "by_minute": 3
+    },
+    {
+      "key": "launched",
+      "pattern": "\\[DefensiveGroups\\] brush-.*launched together",
+      "scope": "any",
+      "by_minute": 6,
+      "after_key": "admitted"
+    },
+    {
+      "key": "swipe",
+      "pattern": "DEFENSE: squad=\\d+ phase=1->2",
+      "scope": "any",
+      "by_minute": 7,
+      "after_key": "launched"
+    },
+    {
+      "key": "repair",
+      "pattern": "DEFENSE: swipe returned squad=",
+      "scope": "any",
+      "by_minute": 9,
+      "after_key": "swipe"
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Fix compilation errors",
+      "scope": "any"
+    },
+    {
+      "key": "crash",
+      "pattern": "Access violation|has crashed|Fatal:",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[RangedArena\\].*ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "invariant",
+      "pattern": "\\[INVARIANT\\]",
+      "scope": "any"
+    }
+  ]
+}

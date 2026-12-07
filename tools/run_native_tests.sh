@@ -38,7 +38,13 @@ OUT="${TMPDIR:-${TEMP:-/tmp}}/circuit-native-tests"
 mkdir -p "$OUT"
 
 # The C++ tests, each a single translation unit, plus the extra sources a few need.
-tests=(owned_definition_index_test movement_destination_test factory_corridor_test factory_district_geometry_test build_travel_budget_test performance_helpers_test defense_planner_test commander_group_work_test commander_fallback_test field_corridor_helpers_test lane_front_test control_core_test commander_posture_test mex_navigation_test mex_territory_test transport_definition_test commander_combat_test commander_jammer_coverage_test fog_proximity_test callback_buffer_test resurrection_claim_test reservation_claim_test task_reference_test dormant_task_chain_test economy_index_test route_command_test reservation_candidates_test construction_recovery_test guard_command_test target_preference_test layout_ranking_test base_layout_geometry_test economy_spine_test coastal_support_test allied_reservations_test local_reservations_test lane_solver_test lane_raster_test strategic_targeting_test terrain_route_test air_geometry_test metal_field_test enemy_reclaim_policy_test naval_geometry_test air_safety_test widget_state_test ranged_geometry_test ground_cohort_test local_rush_test water_survey_test field_analysis_test constructor_brace_test artillery_targeting_test artillery_t1_gate_test commander_task_origin_test tier_targeting_test ranged_policy_test battle_group_test job_queue_test double_buffer_test support_station_test group_layout_test group_composition_test group_cohesion_test disengage_test action_why_test air_defence_test rush_response_test trade_momentum_test rush_hold_test repair_crew_test)
+tests=(movement_destination_test factory_corridor_test factory_district_geometry_test build_travel_budget_test performance_helpers_test defense_planner_test commander_group_work_test commander_fallback_test field_corridor_helpers_test lane_front_test control_core_test commander_posture_test mex_navigation_test mex_territory_test transport_definition_test commander_combat_test commander_jammer_coverage_test fog_proximity_test callback_buffer_test resurrection_claim_test reservation_claim_test task_reference_test dormant_task_chain_test economy_index_test route_command_test reservation_candidates_test construction_recovery_test guard_command_test target_preference_test layout_ranking_test base_layout_geometry_test economy_spine_test coastal_support_test allied_reservations_test local_reservations_test lane_solver_test lane_raster_test strategic_targeting_test terrain_route_test air_geometry_test metal_field_test enemy_reclaim_policy_test naval_geometry_test air_safety_test widget_state_test ranged_geometry_test ground_cohort_test local_rush_test water_survey_test field_analysis_test constructor_brace_test artillery_targeting_test artillery_t1_gate_test commander_task_origin_test tier_targeting_test battle_group_test group_layout_test group_composition_test trade_momentum_test squad_formation_test defensive_group_test)
+tests+=(task_lifetime_test escort_strike_test debug_strike_test)
+tests+=(job_queue_test double_buffer_test)
+tests+=(owned_definition_index_test)
+tests+=(clearing_corridor_test)
+tests+=(air_pad_test)
+tests+=(ranged_policy_test support_station_test group_cohesion_test disengage_test action_why_test air_defence_test rush_response_test rush_hold_test repair_crew_test)  # smrt-test-sea battle groups (#49, #66)
 extra_sources() {
 	case "$1" in
 		lane_solver_test|terrain_route_test) echo "src/circuit/terrain/LaneSolver.cpp" ;;
@@ -88,6 +94,7 @@ as_suites=(
 	"data/script/src/helpers/math/front_energy_math.as tests/front_energy_math_tests.as"
 	"data/script/src/helpers/math/transport_math.as tests/transport_math_tests.as"
 	"data/script/src/helpers/math/scout_raid_math.as tests/scout_raid_math_tests.as"
+	"data/script/src/helpers/math/lolcannon_math.as tests/lolcannon_math_tests.as"
 	"data/script/src/helpers/common/collection_helpers.as tests/collection_helpers_tests.as --dictionary"
 )
 
@@ -119,12 +126,14 @@ fi
 commands=()
 if [ "$ONLY" != as ]; then
 	"$PY" "$REPO/tools/knowledge/extract_reservation_lifecycle.py" --out "$OUT/reservation_lifecycle_bodies.inc" || exit 1
+	"$PY" "$REPO/tools/knowledge/extract_clearing_corridor.py" --out "$OUT/clearing_corridor_body.inc" || exit 1
 	tests+=(reservation_lifecycle_test)
 	tests+=(multi_queue_test)
 	for t in "${tests[@]}"; do
 		extra=""
 		[ "$t" = multi_queue_test ] && extra=" -I$SRC/tests/stubs"
 		[ "$t" = reservation_lifecycle_test ] && extra=" -I$BIN"
+		[ "$t" = clearing_corridor_test ] && extra=" -I$BIN"
 		for e in $(extra_sources "$t"); do extra="$extra $SRC/$e"; done
 		commands+=("$CXXBIN -std=c++20 -O1 -Wall -Wextra $LINK -I$SRC/src -I$SRC/src/circuit -I$SRC/src/lib $SRC/tests/$t.cpp$extra -o $BIN/$t$EXT")
 	done

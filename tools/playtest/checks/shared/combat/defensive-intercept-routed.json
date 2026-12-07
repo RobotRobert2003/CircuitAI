@@ -1,0 +1,68 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {
+      "key": "loaded",
+      "pattern": "\\[RangedArena\\].*loaded",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "ordinary routed army admitted",
+      "pattern": "\\[DefensiveGroups\\] admitted ordinary route id=\\d+",
+      "scope": "any",
+      "by_minute": 2
+    },
+    {
+      "key": "admitted",
+      "pattern": "\\[DefensiveGroups\\] opened comm-(?P<target>\\d+) squad=\\d+ members=[1-9]",
+      "scope": "any",
+      "by_minute": 2
+    },
+    {
+      "key": "launched",
+      "pattern": "\\[DefensiveGroups\\] comm-\\d+ launched together",
+      "scope": "any",
+      "by_minute": 3,
+      "after_key": "admitted"
+    },
+    {
+      "key": "commander killed",
+      "pattern": "\\[RangedArena\\].*death id=(?P<target>\\d+) team=1 unit=corcom",
+      "scope": "any",
+      "by_minute": 4,
+      "after_key": "launched",
+      "same_as": "admitted"
+    },
+    {
+      "key": "released after commander",
+      "pattern": "\\[DefensiveGroups\\] released comm-(?P<target>\\d+)",
+      "scope": "any",
+      "by_minute": 4,
+      "after_key": "commander killed",
+      "same_as": "admitted"
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Fix compilation errors",
+      "scope": "any"
+    },
+    {
+      "key": "crash",
+      "pattern": "Access violation|has crashed|Fatal:",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[RangedArena\\].*ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "invariant",
+      "pattern": "\\[INVARIANT\\]",
+      "scope": "any"
+    }
+  ]
+}

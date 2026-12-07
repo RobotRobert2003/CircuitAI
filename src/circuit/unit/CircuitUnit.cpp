@@ -18,6 +18,7 @@
 #include "spring/CustomCommand.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
+#include "unit/RouteLimit.h"
 #include "task/UnitTask.h"
 #include "task/fighter/FighterTask.h"
 #include <cstdlib>
@@ -105,7 +106,7 @@ CCircuitUnit::~CCircuitUnit()
 {
 	// The script-visible task property must remain valid for the full unit
 	// lifetime, including after its manager removes a dead task from its list.
-	AssignOwnedReference(task, static_cast<IUnitTask*>(nullptr));
+	SetOwnedTask(nullptr);
 	delete command;
 	delete dgun;
 	delete weapon;
@@ -116,9 +117,15 @@ void CCircuitUnit::SetTask(IUnitTask* task)
 {
 	// Acquire before releasing: assignment to the same task is legal. Task
 	// assignee sets borrow units, so this strong edge introduces no cycle.
-	AssignOwnedReference(this->task, task);
+	if (!SetOwnedTask(task)) {
+		manager->GetCircuit()->LOG("[TaskLifetime] unit=%i refused unregistered task=%p", id, static_cast<void*>(task));
+		return;
+	}
 	SetTaskFrame(manager->GetCircuit()->GetLastFrame());
 	taskState = ETaskState::NONE;
+	// Retreat, player control, idle or a script task: the assault micro lets go
+	// so the new owner's first orders go through (it re-takes fighters only).
+	if (task == nullptr || task->GetType() != IUnitTask::Type::FIGHTER) microUntil = -1;
 }
 
 void CCircuitUnit::ClearAct()
@@ -156,6 +163,12 @@ void CCircuitUnit::ForceUpdate(int frame)
 	if (execFrame < 0) {
 		execFrame = frame;
 	}
+}
+
+bool CCircuitUnit::IsMicroBlocked() const
+{
+	if (microUntil < 0 || microIssuing || manager == nullptr) return false;
+	return manager->GetCircuit()->GetLastFrame() < microUntil;
 }
 
 bool CCircuitUnit::IsForceUpdate(int frame)
@@ -297,8 +310,78 @@ void CCircuitUnit::CmdRemove(std::vector<float>&& params, short options)
 	SendCustomCommand(unit->GetSkirmishAIId(), id, CMD_REMOVE, params, options);
 }
 
+// Owner 2026-11-23 (Pawn Retreat): a ground MOVE / FIGHT / PATROL goal on a cell the
+// unit cannot stand on (cliff face, steep slope, too deep) moves to the nearest cell
+// it can, within 160 elmo. O(1) when the goal is fine. One log line per AI per 10 s.
+static AIFloat3 GroundGoal(CCircuitUnit* u, ITaskModule* manager, const AIFloat3& pos)
+{
+	if ((manager == nullptr) || u->GetCircuitDef()->IsAbleToFly()) return pos;
+	CCircuitAI* circuit = manager->GetCircuit();
+	AIFloat3 goal = pos;
+	const int frame = circuit->GetLastFrame();
+	const AIFloat3 here = u->GetPos(frame);
+	// Owner 2026-11-27 (All That Glitters): the steep-only snap put Fatboys and Thugs on
+	// standable ledges in cliff faces and on cliff-locked plateaus they could never walk
+	// to; they stopped at the foot and idled. The goal now has to be on the unit's own
+	// ground island (TerrainManager::SnapIslandGoal); the steep-only snap stays as the
+	// fallback when the islands are unknown.
+	const char* why = "";
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	if (!terrainMgr->SnapIslandGoal(u, here, goal, 480.f, why)) {
+		if (why[0] != 0) return pos;  // off the unit's island and no cell of it found: unchanged
+		goal = pos;
+		why = "steep";
+		if (!terrainMgr->SnapSteepGoal(u, here, goal, 160.f)) return pos;
+	}
+	static std::map<int, int> logged;
+	int& last = logged[circuit->GetSkirmishAIId()];
+	if (frame - last >= FRAMES_PER_SEC * 10) {
+		last = frame;
+		circuit->LOG("[ReachSnap] %s %i goal (%.0f, %.0f) %s, sent to (%.0f, %.0f)",
+				u->GetCircuitDef()->GetDef()->GetName(), u->GetId(), pos.x, pos.z,
+				(why[0] == 'i') ? "on another ground island" : "not standable", goal.x, goal.z);
+	}
+	return goal;
+}
+
+// Owner 2026-11-30: never queue a 3rd movement order (MAX_MOVE_WAYPOINTS). A
+// non-queued order replaces the list; a SHIFT one is dropped when the unit
+// already holds 2 of its own MOVE/FIGHT/PATROL (engine-internal legs aside).
+bool CCircuitUnit::IsMoveCapExempt() const
+{
+	if (circuitDef == nullptr) return false;
+	if (circuitDef->IsAbleToFly()) return true;
+	if (manager == nullptr) return false;
+	const auto* mt = manager->GetCircuit()->GetTerrainManager()->GetMobileTypeById(circuitDef->GetMobileId());
+	return mt != nullptr && !mt->canHover && mt->maxElevation >= 0.f && mt->maxSlope > 0.8f;
+}
+
+bool CCircuitUnit::MoveQueueFull(short options) const
+{
+	if (!(options & UNIT_COMMAND_OPTION_SHIFT_KEY) || manager == nullptr) return false;
+	if (moveCapBypass || IsMoveCapExempt()) return false;
+	// Owner 2026-12-02: after a replace in this frame the engine still shows the
+	// old queue (orders come back from the server later), so count what was sent.
+	if (manager->GetCircuit()->GetLastFrame() == moveReplaceFrame) return movesSinceReplace >= int(MAX_MOVE_WAYPOINTS);
+	return manager->GetCircuit()->GetUnitAPI()->CountMoveOrders(id) >= int(MAX_MOVE_WAYPOINTS);
+}
+
+void CCircuitUnit::NoteMoveOrder(short options)
+{
+	if (manager == nullptr) return;
+	const int now = manager->GetCircuit()->GetLastFrame();
+	if (!(options & UNIT_COMMAND_OPTION_SHIFT_KEY)) {
+		moveReplaceFrame = now;
+		movesSinceReplace = 1;
+	} else if (now == moveReplaceFrame) {
+		++movesSinceReplace;
+	}
+}
+
 void CCircuitUnit::CmdMoveTo(const AIFloat3& pos, short options, int timeout)
 {
+	if (IsMicroBlocked()) return;
+	if (MoveQueueFull(options)) return;
 	assert(geom::is_in_map(pos));
     // Optional provenance for command storms outside RouteTask too. IDs only,
     // bounded by AI/unit IDs for this process; no allocation/query in normal
@@ -318,7 +401,19 @@ void CCircuitUnit::CmdMoveTo(const AIFloat3& pos, short options, int timeout)
                 now,id,circuitDef->GetDef()->GetName(),int(task->GetType()),fighter,sample.count,here.x,here.z,pos.x,pos.z,int(options),timeout);
         }
     }
-	unit->MoveTo(pos, options, timeout);
+	// Owner 2026-10-24: a commander gets at most one new (non-queued) MOVE per
+	// second from any owner, idle or not (a STOP before the MOVE empties the
+	// queue, so an idle exemption let 11-28 frame gaps through). The owner
+	// re-asks on its next tick; a dropped order sends nothing.
+	if (circuitDef->IsRoleComm() && !(options & UNIT_COMMAND_OPTION_SHIFT_KEY) && manager != nullptr) {
+		const int now = manager->GetCircuit()->GetLastFrame();
+		// +6 frames: the server records orders up to ~3 frames late, and the
+		// replay showed 27-frame gaps with a bare 30-frame floor.
+		if (now - commMoveFrame < FRAMES_PER_SEC + 6) return;
+		commMoveFrame = now;
+	}
+	NoteMoveOrder(options);
+	unit->MoveTo(GroundGoal(this, manager, pos), options, timeout);
 //	unit->ExecuteCustomCommand(CMD_RAW_MOVE, {pos.x, pos.y, pos.z}, options, timeout);
 }
 
@@ -330,14 +425,20 @@ void CCircuitUnit::CmdJumpTo(const AIFloat3& pos, short options, int timeout)
 
 void CCircuitUnit::CmdFightTo(const AIFloat3& pos, short options, int timeout)
 {
+	if (IsMicroBlocked()) return;
+	if (MoveQueueFull(options)) return;
 	assert(geom::is_in_map(pos));
-	unit->Fight(pos, options, timeout);
+	NoteMoveOrder(options);
+	unit->Fight(GroundGoal(this, manager, pos), options, timeout);
 }
 
 void CCircuitUnit::CmdPatrolTo(const AIFloat3& pos, short options, int timeout)
 {
+	if (IsMicroBlocked()) return;
+	if (MoveQueueFull(options)) return;
 	assert(geom::is_in_map(pos));
-	unit->PatrolTo(pos, options, timeout);
+	NoteMoveOrder(options);
+	unit->PatrolTo(GroundGoal(this, manager, pos), options, timeout);
 }
 
 void CCircuitUnit::CmdStationaryGroundTarget(const AIFloat3& pos)
@@ -350,6 +451,7 @@ void CCircuitUnit::CmdStationaryGroundTarget(const AIFloat3& pos)
 
 void CCircuitUnit::CmdAttackGround(const AIFloat3& pos, short options, int timeout)
 {
+	if (IsMicroBlocked()) return;
 	assert(geom::is_in_map(pos));
 	float params[] = {pos.x, pos.y, pos.z};
 	SendCustomCommand(unit->GetSkirmishAIId(), id, CMD_ATTACK_GROUND, params, options, timeout);
@@ -364,6 +466,7 @@ void CCircuitUnit::CmdWantedSpeed(float speed)
 
 void CCircuitUnit::CmdStop(short options, int timeout)
 {
+	if (IsMicroBlocked()) return;
 	unit->Stop(options, timeout);
 	priorityTarget = -1; // BAR STOP cancels the priority list; allow a new intent.
 	taskTarget = -1;
@@ -372,6 +475,14 @@ void CCircuitUnit::CmdStop(short options, int timeout)
 		float params[] = {float(commanderTarget)};
 		SendCustomCommand(unit->GetSkirmishAIId(), id, CMD_UNIT_SET_TARGET, params);
 	}
+}
+
+void CCircuitUnit::CmdPriorityTarget(int enemyId)
+{
+    if (enemyId == priorityTarget || enemyId < 0) return;
+    ClearPriorityTarget();
+    SendTaskTarget(enemyId);
+    priorityTarget = enemyId;
 }
 
 void CCircuitUnit::CmdSetTarget(CEnemyInfo* enemy)
@@ -465,8 +576,9 @@ void CCircuitUnit::SetCommanderTarget(int commId, int frame)
     }
 }
 
-void CCircuitUnit::CmdCloak(bool state)
+void CCircuitUnit::CmdCloak(bool state, bool force)
 {
+	if (RepeatState(sentCloak, sentCloakFrame, state ? 1 : 0) && !force) return;
 	float params[] = {state ? 1.f : 0.f};
 	SendCustomCommand(unit->GetSkirmishAIId(), id, CMD_WANT_CLOAK, params);  // personal
 //	unit->ExecuteCustomCommand(CMD_CLOAK_SHIELD, {state ? 1.f : 0.f});  // area
@@ -644,11 +756,38 @@ void CCircuitUnit::CmdResurrectInArea(const AIFloat3& pos, float radius, short o
 	unit->ResurrectInArea(pos, radius, options, timeout);
 }
 
+void CCircuitUnit::CmdRestoreArea(const AIFloat3& pos, float radius, short options, int timeout)
+{
+	unit->RestoreArea(pos, radius, options, timeout);
+}
+
+bool CCircuitUnit::RepeatState(int& sent, int& sentFrame, int value)
+{
+	// True when this exact value was sent within the last 10 s: skip it. A
+	// value we never sent (including the engine's default) always goes out.
+	static constexpr int STATE_RESEND_FRAMES = FRAMES_PER_SEC * 10;
+	if (manager == nullptr) return false;
+	const int frame = manager->GetCircuit()->GetLastFrame();
+	if (sent == value && frame - sentFrame < STATE_RESEND_FRAMES) return true;
+	sent = value; sentFrame = frame;
+	return false;
+}
+
 void CCircuitUnit::CmdSetFireState(CCircuitDef::FireT state)
 {
     if (IsSlowMissileLauncher(circuitDef->GetDef()->GetName())) state = CCircuitDef::FireType::HOLD;
-	unit->SetFireState(state);
+    // Owner 2026-11-23: an always-open-fire def is never put on hold or return fire by any task
+    // (spam hold, retreat, artillery/anti-heavy tasks, mass mode, scripts): it stays at fire at will.
+    if (circuitDef->IsAlwaysOpenFire() && state < CCircuitDef::FireType::OPEN) state = CCircuitDef::FireType::OPEN;
     requestedFire=state;
+	// A def whose profile fire state is fire-at-neutral (3: FRONT T1, T2 direct
+	// fire, SEA/TACTICAL T1) keeps it whenever a task opens fire, so walls stay
+	// a lowest-priority engine target during micro; requestedFire stays OPEN.
+	if ((state == CCircuitDef::FireType::OPEN) && (circuitDef->GetFireState() == CCircuitDef::FireType::NEUTRAL)) {
+		state = CCircuitDef::FireType::NEUTRAL;
+	}
+	if (RepeatState(sentFire, sentFireFrame, state)) return;
+	unit->SetFireState(state);
 }
 
 void CCircuitUnit::TrySetFireState(CCircuitDef::FireT state)
@@ -661,8 +800,9 @@ void CCircuitUnit::TrySetFireState(CCircuitDef::FireT state)
 
 void CCircuitUnit::CmdSetMoveState(CCircuitDef::MoveT state)
 {
-	unit->SetMoveState(state);
     requestedMove=state;
+	if (RepeatState(sentMove, sentMoveFrame, state)) return;
+	unit->SetMoveState(state);
 }
 
 void CCircuitUnit::TrySetMoveState(CCircuitDef::MoveT state)
@@ -675,6 +815,7 @@ void CCircuitUnit::TrySetMoveState(CCircuitDef::MoveT state)
 
 bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout)
 {
+	if (IsMicroBlocked()) return true;
 	if (circuitDef->GetStandoff() <= 0.f || enemy == nullptr || enemy->IsHidden()
 			|| !enemy->IsInRadarOrLOS()) return false;
 	CCircuitAI* circuit = manager->GetCircuit();
@@ -719,6 +860,7 @@ void CCircuitUnit::TrySetIdleMode(int mode)
 
 void CCircuitUnit::Attack(CEnemyInfo* enemy, bool isGround, int timeout, bool queueFight)
 {
+	if (IsMicroBlocked()) return;
 	if (KeepWeaponRange(enemy, timeout)) return;
 	target = enemy;
 	TRY_UNIT(manager->GetCircuit(), this,
@@ -760,6 +902,7 @@ void CCircuitUnit::Attack(CEnemyInfo* enemy, bool isGround, int timeout, bool qu
 
 void CCircuitUnit::Attack(const AIFloat3& pos, CEnemyInfo* enemy, bool isGround, bool isStatic, int timeout)
 {
+	if (IsMicroBlocked()) return;
 	if (KeepWeaponRange(enemy, timeout)) return;
 	TRY_UNIT(manager->GetCircuit(), this,
 		if (circuitDef->IsAttrMelee()) {
@@ -790,6 +933,7 @@ void CCircuitUnit::Attack(const AIFloat3& pos, CEnemyInfo* enemy, bool isGround,
 
 void CCircuitUnit::Attack(const AIFloat3& position, CEnemyInfo* enemy, int tile, bool isGround, bool isStatic, int timeout)
 {
+	if (IsMicroBlocked()) return;
 	target = enemy;
 	targetTile = tile;
 	Attack(position, enemy, isGround, isStatic, timeout);
@@ -797,6 +941,7 @@ void CCircuitUnit::Attack(const AIFloat3& position, CEnemyInfo* enemy, int tile,
 
 void CCircuitUnit::Guard(CCircuitUnit* target, int timeout)
 {
+	if (IsMicroBlocked()) return;
 	TRY_UNIT(manager->GetCircuit(), this,
 //		unit->ExecuteCustomCommand(CMD_ORBIT, {(float)target->GetId(), 300.0f}, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
 		unit->Guard(target->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
@@ -806,6 +951,7 @@ void CCircuitUnit::Guard(CCircuitUnit* target, int timeout)
 
 void CCircuitUnit::Gather(const AIFloat3& groupPos, int timeout)
 {
+	if (IsMicroBlocked()) return;
 //	const AIFloat3& pos = geom::get_radial_pos(groupPos, SQUARE_SIZE * 8);
 	TRY_UNIT(manager->GetCircuit(), this,
 		CmdMoveTo(groupPos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);

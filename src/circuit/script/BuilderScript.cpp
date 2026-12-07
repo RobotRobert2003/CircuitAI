@@ -8,6 +8,7 @@
 #include "script/BuilderScript.h"
 #include "script/ScriptManager.h"
 #include "module/BuilderManager.h"
+#include "terrain/HighGround.h"
 #include "util/ExtAS.h"
 #include "angelscript/include/angelscript.h"
 
@@ -18,6 +19,45 @@ using namespace springai;
 static void ConstructSResourceVal(SResource* mem, float m, float e)
 {
 	new(mem) SResource{m, e};
+}
+
+// Owner 2026-11-30: static artillery onto nearby higher ground (terrain/HighGround.h)
+static AIFloat3 CBuilderManager_HighGroundSite(CBuilderManager* mgr, CCircuitDef* def, const AIFloat3& pos, CCircuitUnit* builder,
+	const AIFloat3& forward, float radius, float minGain, float maxForward)
+{
+	return HighGroundSite(mgr->GetCircuit(), def, pos, builder, forward, radius, minGain, maxForward);
+}
+
+// Owner 2026-12-01: the highest candidate no ground standing spot of the builder reaches, when no ground
+// candidate exists (x < 0 otherwise): for an air-constructor fallback
+static AIFloat3 CBuilderManager_HighGroundAirSite(CBuilderManager* mgr, CCircuitDef* def, const AIFloat3& pos, CCircuitUnit* builder,
+	const AIFloat3& forward, float radius, float minGain, float maxForward)
+{
+	AIFloat3 air(-1.f, 0.f, -1.f);
+	const AIFloat3 ground = HighGroundSite(mgr->GetCircuit(), def, pos, builder, forward, radius, minGain, maxForward, &air);
+	if (ground.x != pos.x || ground.z != pos.z) return AIFloat3(-1.f, 0.f, -1.f);
+	return air;
+}
+
+// Owner 2026-12-04: the same two with air-only high ground up to airForward ahead, preferred over a ground spot
+// it stands airPrefer above (airPrefer < 0: the old behaviour); see terrain/HighGround.h
+static AIFloat3 CBuilderManager_HighGroundSiteAir(CBuilderManager* mgr, CCircuitDef* def, const AIFloat3& pos, CCircuitUnit* builder,
+	const AIFloat3& forward, float radius, float minGain, float maxForward, float airForward, float airPrefer,
+	float farRadius, float farGain)
+{
+	return HighGroundSite(mgr->GetCircuit(), def, pos, builder, forward, radius, minGain, maxForward, nullptr, airForward, airPrefer,
+		farRadius, farGain);
+}
+
+static AIFloat3 CBuilderManager_HighGroundAirSitePrefer(CBuilderManager* mgr, CCircuitDef* def, const AIFloat3& pos, CCircuitUnit* builder,
+	const AIFloat3& forward, float radius, float minGain, float maxForward, float airForward, float airPrefer,
+	float farRadius, float farGain)
+{
+	AIFloat3 air(-1.f, 0.f, -1.f);
+	const AIFloat3 ground = HighGroundSite(mgr->GetCircuit(), def, pos, builder, forward, radius, minGain, maxForward, &air,
+		airForward, airPrefer, farRadius, farGain);
+	if (ground.x != pos.x || ground.z != pos.z) return AIFloat3(-1.f, 0.f, -1.f);
+	return air;
 }
 
 static IUnitTask* CBuilderManager_FindQueuedTask(CBuilderManager* mgr, CCircuitUnit* builder, int type)
@@ -77,6 +117,7 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterGlobalProperty("CBuilderManager aiBuilderMgr", manager); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "void ClearBuildRadii()", asMETHOD(CBuilderManager, ClearBuildRadii), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "void SetBuildRadius(const CCircuitDef@, const AIFloat3& in, float)", asMETHOD(CBuilderManager, SetBuildRadius), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "void SetDefenceChainNanoCap(int, float)", asMETHOD(CBuilderManager, SetDefenceChainNanoCap), asCALL_THISCALL); ASSERT(r >= 0);  // owner 2026-11-30
 	// D-290: script-owned reclaim protection (TECH: energy storage); empty by default
 	r = engine->RegisterObjectMethod("CBuilderManager", "void SetReclaimProtected(const CCircuitDef@, bool)", asMETHOD(CBuilderManager, SetReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "bool IsReclaimProtected(const CCircuitDef@) const", asMETHOD(CBuilderManager, IsReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
@@ -85,6 +126,7 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindRecoveryTask(CCircuitUnit@, int, float, const CCircuitDef@, int groupLimit = 1, bool highestValue = false, float combatClearance = 0)", asMETHOD(CBuilderManager, FindRecoveryTask), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ DefaultMakeTask(CCircuitUnit@)", asMETHOD(CBuilderManager, DefaultMakeTask), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "void AbortTask(IUnitTask@)", asMETHODPR(CBuilderManager, AbortTask, (IUnitTask*), void), asCALL_THISCALL); ASSERT(r >= 0);  // D-108: a builder handed a dedicated role drops its other job
+	r = engine->RegisterObjectMethod("CBuilderManager", "bool RequestRestore(const AIFloat3& in, float)", asMETHOD(CBuilderManager, RequestRestore), asCALL_THISCALL); ASSERT(r >= 0);  // terrain restore: restore this site on the next scan if it is damaged
 	r = engine->RegisterObjectMethod("CBuilderManager", "void AssignTask(CCircuitUnit@, IUnitTask@)", asMETHODPR(CBuilderManager, AssignTask, (CCircuitUnit*, IUnitTask*), void), asCALL_THISCALL); ASSERT(r >= 0);  // D-112: one unit onto a task (it leaves its old task, which carries on without it)
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ Enqueue(const SBuildTask& in)", asMETHODPR(CBuilderManager, Enqueue, (const TaskB::SBuildTask&), IBuilderTask*), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ EnqueueLayout(const SBuildTask& in, const string& in, CCircuitUnit@)", asMETHOD(CBuilderManager, EnqueueLayout), asCALL_THISCALL); ASSERT(r >= 0);
@@ -93,6 +135,7 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ Enqueue(const SServBTask& in)", asMETHODPR(CBuilderManager, Enqueue, (const TaskB::SServBTask&), IUnitTask*), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindMatchingGuard(CCircuitUnit@, const SServBTask& in)", asMETHOD(CBuilderManager, FindMatchingGuard), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ EnqueueRetreat()", asMETHOD(CBuilderManager, EnqueueRetreat), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ EnqueueGroupFollow(int, float, bool, const AIFloat3& in)", asMETHOD(CBuilderManager, EnqueueGroupFollow), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "uint GetWorkerCount() const", asMETHOD(CBuilderManager, GetWorkerCount), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "float GetBuildPowerNear(const AIFloat3& in, float) const", asMETHOD(CBuilderManager, GetBuildPowerNear), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "float GetStaticBuildPowerNear(const AIFloat3& in, float) const", asMETHOD(CBuilderManager, GetStaticBuildPowerNear), asCALL_THISCALL); ASSERT(r >= 0);
@@ -114,6 +157,9 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterObjectMethod("CBuilderManager", "int TurretsOnReclaim(int, float, bool, bool preserveReclaimPriority = false)", asMETHOD(CBuilderManager, TurretsOnReclaim), asCALL_THISCALL); ASSERT(r >= 0);  // D-078
 	r = engine->RegisterObjectProperty("CBuilderManager", "float experimentalDirectRange", asOFFSET(CBuilderManager, experimentalDirectRange)); ASSERT(r >= 0);
 	r = engine->RegisterObjectProperty("CBuilderManager", "float experimentalSearchRadius", asOFFSET(CBuilderManager, experimentalSearchRadius)); ASSERT(r >= 0);
+	r = engine->RegisterObjectProperty("CBuilderManager", "int approachRepeatSeconds", asOFFSET(CBuilderManager, approachRepeatSeconds)); ASSERT(r >= 0);
+	r = engine->RegisterObjectProperty("CBuilderManager", "float approachRepeatRadius", asOFFSET(CBuilderManager, approachRepeatRadius)); ASSERT(r >= 0);
+	r = engine->RegisterObjectProperty("CBuilderManager", "int approachBudgetPer10s", asOFFSET(CBuilderManager, approachBudgetPer10s)); ASSERT(r >= 0);
     r=engine->RegisterObjectMethod("CBuilderManager","bool SetCommanderCombatOption(const string &in, float)",asMETHOD(CBuilderManager,SetCommanderCombatOption),asCALL_THISCALL); ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","bool SetDefenseRule(int, const string &in, float)",asMETHOD(CBuilderManager,SetDefenseRule),asCALL_THISCALL); ASSERT(r>=0);
     // These return manager-owned tasks. Auto-handles add a script reference;
@@ -128,8 +174,21 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
     r=engine->RegisterObjectMethod("CBuilderManager","int GetCommanderOperation() const",asMETHOD(CBuilderManager,GetCommanderOperation),asCALL_THISCALL); ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","string DescribeCommanderFront(int) const",asMETHOD(CBuilderManager,DescribeCommanderFront),asCALL_THISCALL); ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","int FrontCommanderId() const",asMETHOD(CBuilderManager,FrontCommanderId),asCALL_THISCALL);ASSERT(r>=0);
+    // owner 2026-12-02: the commander group's air-only high-ground asks
+    r=engine->RegisterObjectMethod("CBuilderManager","int CommanderAirAskCount() const",asMETHOD(CBuilderManager,CommanderAirAskCount),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","int CommanderAirAskKey(int) const",asMETHOD(CBuilderManager,CommanderAirAskKey),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","int CommanderAirAskTier(int) const",asMETHOD(CBuilderManager,CommanderAirAskTier),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","AIFloat3 CommanderAirAskSite(int) const",asMETHOD(CBuilderManager,CommanderAirAskSite),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","void CommanderAirAsksClear()",asMETHOD(CBuilderManager,CommanderAirAsksClear),asCALL_THISCALL);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","void CommanderAirResult(int, bool)",asMETHOD(CBuilderManager,CommanderAirResult),asCALL_THISCALL);ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBuilderManager","IUnitTask@+ CommanderFrontWork(CCircuitUnit@, int, CCircuitDef@, float)",asMETHOD(CBuilderManager,CommanderFrontWork),asCALL_THISCALL); ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","bool CommanderFrontAdopt(CCircuitUnit@, IUnitTask@, float)",asMETHOD(CBuilderManager,CommanderFrontAdopt),asCALL_THISCALL); ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBuilderManager","bool CommanderKeepOutWalk(CCircuitUnit@, const AIFloat3& in) const",asMETHOD(CBuilderManager,CommanderKeepOutWalk),asCALL_THISCALL); ASSERT(r>=0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindQueuedTask(CCircuitUnit@, int type)", asFUNCTION(CBuilderManager_FindQueuedTask), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float)", asFUNCTION(CBuilderManager_HighGroundSite), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-11-30
+	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundAirSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float)", asFUNCTION(CBuilderManager_HighGroundAirSite), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-01
+	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float, float, float, float, float)", asFUNCTION(CBuilderManager_HighGroundSiteAir), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-04
+	r = engine->RegisterObjectMethod("CBuilderManager", "AIFloat3 HighGroundAirSite(CCircuitDef@, const AIFloat3& in, CCircuitUnit@, const AIFloat3& in, float, float, float, float, float, float, float)", asFUNCTION(CBuilderManager_HighGroundAirSitePrefer), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // owner 2026-12-04
 
 }
 

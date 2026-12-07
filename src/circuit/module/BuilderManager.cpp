@@ -39,6 +39,7 @@
 #include "task/builder/MexTask.h"
 #include "task/builder/MexUpTask.h"
 #include "task/builder/TerraformTask.h"
+#include "task/builder/RestoreTask.h"
 #include "task/builder/RepairTask.h"
 #include "task/builder/ReclaimTask.h"
 #include "task/builder/ResurrectTask.h"
@@ -51,6 +52,7 @@
 #include "control/core/LeaseTask.h"
 #include "control/core/ControllerRegistry.h"
 #include "control/unit/commander/CommanderController.h"
+#include "module/RestoreControl.h"
 #include "task/builder/BuildChain.h"
 #include "CircuitAI.h"
 #include "unit/ally/AllyTeam.h"
@@ -87,6 +89,7 @@ CBuilderManager::CBuilderManager(CCircuitAI* circuit)
 		, dangerHysteresis(MAX_TRAVEL_SEC * FRAMES_PER_SEC)
 {
 	circuit->GetScheduler()->RunOnInit(CScheduler::GameJob(&CBuilderManager::InitBuilder, this));
+	restoreControl = std::make_unique<CRestoreControl>(circuit);
 
 	buildTasks.resize(static_cast<IBuilderTask::BT>(IBuilderTask::BuildType::_SIZE_));
 
@@ -158,7 +161,8 @@ void CBuilderManager::InitHandlers()
 		//        Can cause idle builder, but Watchdog should catch it eventually.
 		//        Unfortunately can't use EVENT_COMMAND_FINISHED because there is no unique commandId like unitId
 		if (this->circuit->GetLastFrame() > unit->GetTaskFrame()/* + FRAMES_PER_SEC*/) {
-			unit->GetTask()->OnUnitIdle(unit);
+			IUnitTask* task = unit->GetTask();  // 2026-10-22: no handler or expired task -> skip
+			if (task != nullptr) task->OnUnitIdle(unit);
 		}
 	};
 	auto workerDamagedHandler = [this](CCircuitUnit* unit, CEnemyInfo* attacker) {
@@ -169,14 +173,18 @@ void CBuilderManager::InitHandlers()
 			const AIFloat3 at = (attacker != nullptr) ? attacker->GetPos() : AIFloat3();
 			BraceTrigger(unit, (attacker != nullptr) ? &at : nullptr, "damaged");
 		}
-		unit->GetTask()->OnUnitDamaged(unit, attacker);
+		IUnitTask* task = unit->GetTask();  // 2026-10-22: no handler or expired task -> skip
+		if (task != nullptr) task->OnUnitDamaged(unit, attacker);
 	};
 	auto workerDestroyedHandler = [this](CCircuitUnit* unit, CEnemyInfo* attacker) {
 		IUnitTask* task = unit->GetTask();
-		task->OnUnitDestroyed(unit, attacker);  // can change task
-		unit->GetTask()->RemoveAssignee(unit);  // Remove unit from IdleTask
+		if (task != nullptr) {  // 2026-10-22: a missing/expired task still gets the bookkeeping below
+			task->OnUnitDestroyed(unit, attacker);  // can change task
+			IUnitTask* live = unit->GetTask();
+			if (live != nullptr) live->RemoveAssignee(unit);  // Remove unit from IdleTask
+		}
 
-		if (task->GetType() == IUnitTask::Type::NIL) {
+		if ((task != nullptr) && (task->GetType() == IUnitTask::Type::NIL)) {
 			return;
 		}
 		--buildAreas[unit->GetArea()][unit->GetCircuitDef()];
@@ -218,10 +226,13 @@ void CBuilderManager::InitHandlers()
 	};
 	auto rezzDestroyedHandler = [this](CCircuitUnit* unit, CEnemyInfo* attacker) {
 		IUnitTask* task = unit->GetTask();
-		task->OnUnitDestroyed(unit, attacker);  // can change task
-		unit->GetTask()->RemoveAssignee(unit);  // Remove unit from IdleTask
+		if (task != nullptr) {
+			task->OnUnitDestroyed(unit, attacker);  // can change task
+			IUnitTask* live = unit->GetTask();
+			if (live != nullptr) live->RemoveAssignee(unit);  // Remove unit from IdleTask
+		}
 
-		if (task->GetType() == IUnitTask::Type::NIL) {
+		if ((task != nullptr) && (task->GetType() == IUnitTask::Type::NIL)) {
 			return;
 		}
 		CMilitaryManager* militaryMgr = this->circuit->GetMilitaryManager();
@@ -246,6 +257,8 @@ void CBuilderManager::InitHandlers()
 		int frame = this->circuit->GetLastFrame();
 		int facing = unit->GetUnit()->GetBuildingFacing();
 		this->circuit->GetTerrainManager()->DelBlocker(unit->GetCircuitDef(), unit->GetPos(frame), facing, true);
+		// owner 2026-11-12: a big death blast (an advanced fusion) opens a crater zone
+		restoreControl->StructureLost(unit->GetCircuitDef(), unit->GetPos(frame));
 	};
 
 	/*
@@ -297,6 +310,26 @@ void CBuilderManager::InitHandlers()
 	const float builderRet = (float)rand() / RAND_MAX * (maxRet - minRet) + minRet;
 	const float retMod = retreat.get((unsigned)2, 1.0f).asFloat();
 	const float goalBuildMod = root["economy"].get("build_mod", 320.f).asFloat();
+	rezPorcRange = root["economy"].get("rez_porc_range", 1000.f).asFloat();
+	rezPorcMargin = root["economy"].get("rez_porc_margin", 64.f).asFloat();
+	rezWallRadius = root["economy"].get("rez_wall_radius", 1500.f).asFloat();
+	commanderReclaimWalls = root["economy"].get("commander_reclaim_walls", true).asBool();
+	rezMapMetal = root["economy"].get("rez_map_metal", true).asBool();
+	rezMapMetalMin = std::max(1.f, root["economy"].get("rez_map_metal_min", 1.f).asFloat());
+	{
+		const Json::Value& walls = root["economy"]["rez_reclaim_walls"];
+		std::vector<std::string> names;
+		if (walls.isArray()) {
+			for (const Json::Value& w : walls) names.push_back(w.asString());
+		} else {
+			names = {"armdrag", "cordrag", "legdrag", "armfort", "corfort", "legforti",
+					 "armfdrag", "corfdrag", "legfdrag"};
+		}
+		for (const std::string& name : names) {
+			CCircuitDef* wallDef = circuit->GetCircuitDef(name.c_str());
+			if (wallDef != nullptr) rezWallDefs.insert(wallDef);
+		}
+	}
 
 	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
 	for (CCircuitDef& cdef : circuit->GetCircuitDefs()) {
@@ -357,6 +390,7 @@ void CBuilderManager::ReadConfig()
 		terraDef = circuit->GetEconomyManager()->GetSideInfo().defaultDef;
 	}
 	goalExecTime = econ.get("goal_exec", 16.f).asFloat();
+	restoreControl->ReadConfig(root);
 
 	const Json::Value& cond = root["porcupine"]["superweapon"]["condition"];
 	super.minIncome = cond.get((unsigned)0, 50.f).asFloat();
@@ -501,6 +535,9 @@ void CBuilderManager::InitBuilder()
 		scheduler->RunJobEvery(CScheduler::GameJob(&CBuilderManager::Watchdog, this),
 								FRAMES_PER_SEC * 5,
 								circuit->GetSkirmishAIId() * WATCHDOG_COUNT + 10);
+		// Terrain restore: one scan per interval, a no-op when restore.enable is off
+		scheduler->RunJobEvery(CScheduler::GameJob(&CRestoreControl::Scan, restoreControl.get()),
+								restoreControl->GetScanInterval(), offset + 5);
 	};
 
 	circuit->GetSetupManager()->ExecOnFindStart(subinit);
@@ -671,7 +708,7 @@ int CBuilderManager::UnitIdle(CCircuitUnit* unit)
 
 int CBuilderManager::UnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
-    if(circuit->GetControllers()) circuit->GetControllers()->Damaged(unit);  // D-388
+    if(circuit->GetControllers()) circuit->GetControllers()->Damaged(unit, attacker);  // D-388
 	auto search = damagedHandler.find(unit->GetCircuitDef()->GetId());
 	if (search != damagedHandler.end()) {
 		search->second(unit, attacker);
@@ -690,7 +727,9 @@ int CBuilderManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	std::vector<CCircuitUnit*> braceBuilders;
 	const bool braceKnown = (attacker != nullptr);
 	const AIFloat3 braceAt = braceKnown ? attacker->GetPos() : AIFloat3();
-	if (brace.enabled && (braceKnown || !IsReclaimUnit(unit))) {
+	// Carrot 12-02: a frame handed to an ally (GantryFront, team donation) is
+	// not lost; its five builders each built a Beamer on the spot.
+	if (brace.enabled && !circuit->IsGivingUnit() && (braceKnown || !IsReclaimUnit(unit))) {
 		auto lost = unfinishedUnits.find(unit);
 		if (lost != unfinishedUnits.end()) {
 			braceBuilders.assign(lost->second->GetAssignees().begin(), lost->second->GetAssignees().end());
@@ -704,6 +743,7 @@ int CBuilderManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	// (FindUnfinishedFor, FindUnfinishedNear, CountUnfinishedNear,
 	// GetUnfinishedCount) dereference it, and the unit is freed after this event
 	EraseUnfinishedUnit(unit);
+	approachMemo.erase(unit->GetId());
 	auto itre = repairUnits.find(unit->GetId());
 	if (itre != repairUnits.end()) {
 		AbortTask(itre->second);
@@ -717,10 +757,15 @@ int CBuilderManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	if (search != destroyedHandler.end()) {
 		search->second(unit, attacker);
 	}
+	// One defence per lost frame (Carrot 12-02: 5 assisting builders, 5 Beamers):
+	// the first builder that braces with a defence builds it, the rest step back.
+	bool braceDefended = false;
 	for (CCircuitUnit* builder : braceBuilders) {
 		// Still ours and alive: the frame's death cannot free its builders.
 		if ((builder != nullptr) && !builder->IsDead()) {
-			BraceTrigger(builder, braceKnown ? &braceAt : nullptr, "frame_lost");
+			if (BraceTrigger(builder, braceKnown ? &braceAt : nullptr, "frame_lost", !braceDefended)) {
+				braceDefended = true;
+			}
 		}
 	}
 
@@ -738,6 +783,17 @@ int CBuilderManager::UnitCaptured(CCircuitUnit* unit, int oldTeamId, int newTeam
 	}
 	EraseUnfinishedUnit(unit);
 	braceUnits.erase(unit->GetId());
+	// Owner 2026-11-24 (lolcannon site clearing): a structure we hand to an ally (AllyClear, GeoRelease)
+	// is not lost to us: its layout slot is freed, not restored as a lost slot to rebuild (which shared
+	// it again as a planned slot over the very ground the ally clears), and its allied structure record
+	// goes (UnitDestroyed's ForgetBuildStructure never ran for a given unit: the stale record kept the
+	// ground blocked for every teammate after the new owner reclaimed it). IModule::UnitCaptured then
+	// runs UnitDestroyed, whose DelBlocker erases the recycled slot.
+	if (!unit->GetCircuitDef()->IsMobile() && (circuit->GetTeamId() == oldTeamId)) {
+		CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+		terrainMgr->MarkSlotRecycled(unit->GetCircuitDef(), unit->GetPos(circuit->GetLastFrame()));
+		terrainMgr->ForgetBuildStructure(unit->GetId());
+	}
 	return IModule::UnitCaptured(unit, oldTeamId, newTeamId);
 }
 
@@ -751,6 +807,12 @@ int CBuilderManager::UnitCaptured(CCircuitUnit* unit, int oldTeamId, int newTeam
 namespace {
 // A retreat point counts as reachable when the builder can get this close (elmos).
 constexpr float BRACE_REACH_RANGE = 32.f;
+// Owner 2026-11-18: how far past a known enemy porc's reach (range +
+// porc_margin) a builder hit inside it walks, and how close it must get.
+constexpr float BRACE_PORC_EXTRA = 150.f;
+constexpr float BRACE_PORC_REACH = 96.f;
+// How long an ordered brace site counts for the area cap before its frame exists.
+constexpr int BRACE_SITE_MEMORY = 30 * FRAMES_PER_SEC;
 }
 
 // Mobile, ground: not an aircraft, a ship or a submarine. Hovercraft and
@@ -786,6 +848,8 @@ void CBuilderManager::ReadBraceConfig(const Json::Value& root)
 	};
 	readDefs(cfg["t2"], brace.t2);
 	readDefs(cfg["t1"], brace.t1);
+	brace.areaCap = std::max(0, cfg.get("area_cap", 0).asInt());
+	brace.areaRadius = std::max(0.f, cfg.get("area_radius", brace.areaRadius).asFloat());
 	if (brace.enabled && (brace.timeout <= 0)) {
 		circuit->LOG("CONFIG brace: enabled without a timeout; disabled");
 		brace.enabled = false;
@@ -817,18 +881,52 @@ CCircuitDef* CBuilderManager::BraceDefence(CCircuitUnit* unit) const
 	return nullptr;
 }
 
-void CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, const char* reason)
+int CBuilderManager::CountBraceGuns(const AIFloat3& site, int frame)
+{
+	const float sqR = brace.areaRadius * brace.areaRadius;
+	int count = 0;
+	for (auto& kv : circuit->GetTeamUnits()) {
+		CCircuitUnit* u = kv.second;
+		if ((u == nullptr) || u->IsDead()) {
+			continue;
+		}
+		CCircuitDef* d = u->GetCircuitDef();
+		if ((std::find(brace.t1.begin(), brace.t1.end(), d) == brace.t1.end())
+			&& (std::find(brace.t2.begin(), brace.t2.end(), d) == brace.t2.end()))
+		{
+			continue;
+		}
+		if (site.SqDistance2D(u->GetPos(frame)) <= sqR) {
+			++count;
+		}
+	}
+	braceSites.erase(std::remove_if(braceSites.begin(), braceSites.end(),
+			[frame](const std::pair<AIFloat3, int>& s) { return frame - s.second > BRACE_SITE_MEMORY; }),
+			braceSites.end());
+	for (const auto& s : braceSites) {
+		if (site.SqDistance2D(s.first) <= sqR) {
+			++count;
+		}
+	}
+	return count;
+}
+
+bool CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, const char* reason, bool allowDefence)
 {
 	if (!brace.enabled || (unit == nullptr) || unit->IsDead() || !IsBraceBuilder(unit->GetCircuitDef())) {
-		return;
+		return false;
 	}
 	IUnitTask* task = unit->GetTask();
 	// Never taken from: a player order, Lua or external control, an enemy
 	// reclaim, a unit still being built (NIL), a morph.
 	if ((task == nullptr) || (task->GetType() == IUnitTask::Type::PLAYER) || (task->GetType() == IUnitTask::Type::NIL)
-		|| task->IsExternalControlled() || task->IsEnemyReclaim() || unit->IsMorphing())
+		|| task->IsExternalControlled() || task->IsEnemyReclaim() || unit->IsMorphing()
+		// Owner 2026-12-02: a drone AA tower is already the answer to the drones;
+		// ground threats on it are UpdateDroneAA's retreat. Round 6 fixture: a brace
+		// took the commander 3 frames after its tower order and the tower died unbuilt.
+		|| circuit->GetMilitaryManager()->IsDroneAATask(task))
 	{
-		return;
+		return false;
 	}
 	const int frame = circuit->GetLastFrame();
 	SBraceUnit& state = braceUnits[unit->GetId()];
@@ -843,7 +941,7 @@ void CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, c
 	gate.lastStart = state.lastStart;
 	gate.cooldown = brace.cooldown;
 	if (!brace::Starts(gate)) {
-		return;
+		return false;
 	}
 	CCommanderController* commander = circuit->GetCommanderController();
 	if ((commander != nullptr) && commander->Handles(unit)) {
@@ -853,12 +951,14 @@ void CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, c
 		state.pendingFrame = frame;
 		state.hasThreat = (threat != nullptr);
 		state.threat = (threat != nullptr) ? *threat : AIFloat3();
-		return;
+		return false;
 	}
 	if (dynamic_cast<CLeaseTask*>(task) != nullptr) {
-		return;  // another unit controller owns it (D-388)
+		return false;  // another unit controller owns it (D-388)
 	}
-	StartBrace(unit, threat != nullptr, (threat != nullptr) ? *threat : AIFloat3(), reason);
+	bool defended = false;
+	StartBrace(unit, threat != nullptr, (threat != nullptr) ? *threat : AIFloat3(), reason, allowDefence, &defended);
+	return defended;
 }
 
 bool CBuilderManager::TakeCommanderBrace(CCircuitUnit* unit)
@@ -879,6 +979,7 @@ bool CBuilderManager::TakeCommanderBrace(CCircuitUnit* unit)
 	const bool fresh = (frame - state.pendingFrame <= brace.commanderWindow);
 	state.pendingFrame = -1;
 	if (!fresh || (task == nullptr) || task->IsEnemyReclaim() || unit->IsMorphing()
+		|| circuit->GetMilitaryManager()->IsDroneAATask(task)  // owner 2026-12-02, as BraceTrigger
 		|| (unit->GetHealthPercent() <= BraceHold(unit->GetCircuitDef())))
 	{
 		return false;  // stale, or the retreat threshold was crossed meanwhile
@@ -886,29 +987,49 @@ bool CBuilderManager::TakeCommanderBrace(CCircuitUnit* unit)
 	return StartBrace(unit, state.hasThreat, state.threat, "commander") != nullptr;
 }
 
-IBuilderTask* CBuilderManager::StartBrace(CCircuitUnit* unit, bool hasThreat, const AIFloat3& threat, const char* reason)
+IBuilderTask* CBuilderManager::StartBrace(CCircuitUnit* unit, bool hasThreat, const AIFloat3& threat, const char* reason,
+		bool allowDefence, bool* defended)
 {
 	const int frame = circuit->GetLastFrame();
 	const AIFloat3 pos = unit->GetPos(frame);
 	const AIFloat3& base = circuit->GetSetupManager()->GetBasePos();
 	const brace::Point toward = brace::ThreatDirection({pos.x, pos.z}, hasThreat, {threat.x, threat.z}, {base.x, base.z});
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	CEconomyManager* economyMgr = circuit->GetEconomyManager();
+	const bool porcAware = !unit->GetCircuitDef()->IsRoleComm();  // commanders: their controller's keep-out
+
+	// Owner 2026-11-18 (Stronghold, T2 cons 11379 30978 17443 of AI 14): a
+	// builder hit inside the reach of a known enemy armed structure (seen, or a
+	// ghost not seen empty) was stepped back 100 and built a turret there,
+	// still in a Beamer's and an Annihilator's reach, and died: its wreck fed
+	// the enemy. It now walks out past every such reach and builds nothing.
+	AIFloat3 escape;
+	bool porcEscape = false;
+	if (porcAware && economyMgr->PorcEscapePoint(nullptr, pos, BRACE_PORC_EXTRA, escape)) {
+		escape.y = circuit->GetMap()->GetElevationAt(escape.x, escape.z);
+		porcEscape = terrainMgr->CanReachAt(unit, escape, BRACE_PORC_REACH);
+	}
 
 	// Step back; when straight back is blocked, 45 then 90 degrees to a side.
 	// None reachable: brace where it stands.
-	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
 	AIFloat3 retreat = pos;
-	for (int i = 0; i < brace::RETREAT_CANDIDATES; ++i) {
-		const brace::Point p = brace::RetreatPoint({pos.x, pos.z}, toward, brace.retreatDistance, i);
-		AIFloat3 at(p.x, 0.f, p.z);
-		CTerrainManager::CorrectPosition(at);
-		at.y = circuit->GetMap()->GetElevationAt(at.x, at.z);
-		if (terrainMgr->CanReachAt(unit, at, BRACE_REACH_RANGE)) {
-			retreat = at;
-			break;
+	if (porcEscape) {
+		retreat = escape;
+	} else {
+		for (int i = 0; i < brace::RETREAT_CANDIDATES; ++i) {
+			const brace::Point p = brace::RetreatPoint({pos.x, pos.z}, toward, brace.retreatDistance, i);
+			AIFloat3 at(p.x, 0.f, p.z);
+			CTerrainManager::CorrectPosition(at);
+			at.y = circuit->GetMap()->GetElevationAt(at.x, at.z);
+			if (terrainMgr->CanReachAt(unit, at, BRACE_REACH_RANGE)) {
+				retreat = at;
+				break;
+			}
 		}
 	}
 
-	CCircuitDef* def = BraceDefence(unit);
+	CCircuitDef* def = (porcEscape || !allowDefence) ? nullptr : BraceDefence(unit);
+	const char* skip = !allowDefence ? " shared_frame=1" : "";
 	AIFloat3 site = retreat;
 	if (def != nullptr) {
 		CCircuitDef* cdef = unit->GetCircuitDef();
@@ -918,6 +1039,21 @@ IBuilderTask* CBuilderManager::StartBrace(CCircuitUnit* unit, bool hasThreat, co
 		site = AIFloat3(s.x, 0.f, s.z);
 		CTerrainManager::CorrectPosition(site);
 		site.y = circuit->GetMap()->GetElevationAt(site.x, site.z);
+		// Never a turret inside known enemy porc reach: it dies unbuilt and the
+		// builder stays in range to build it (retreat only then).
+		if (porcAware && (economyMgr->EnemyPorcClearance(site) < 0.f)) {
+			def = nullptr;
+			site = retreat;
+		}
+	}
+	int areaGuns = -1;
+	if ((def != nullptr) && (brace.areaCap > 0)) {
+		areaGuns = CountBraceGuns(site, frame);
+		if (areaGuns >= brace.areaCap) {
+			def = nullptr;
+			site = retreat;
+			skip = " area_full=1";
+		}
 	}
 
 	CBBraceTask* task = new CBBraceTask(this, def, retreat, site, BraceHold(unit->GetCircuitDef()), brace.timeout);
@@ -929,9 +1065,16 @@ IBuilderTask* CBuilderManager::StartBrace(CCircuitUnit* unit, bool hasThreat, co
 		return nullptr;
 	}
 	braceUnits[unit->GetId()].lastStart = frame;
-	circuit->LOG("[Brace] unit=%i %s reason=%s threat=%i at=%.0f,%.0f back=%.0f,%.0f site=%.0f,%.0f defence=%s",
-			unit->GetId(), unit->GetCircuitDef()->GetDef()->GetName(), reason, hasThreat ? 1 : 0,
-			pos.x, pos.z, retreat.x, retreat.z, site.x, site.z, (def != nullptr) ? def->GetDef()->GetName() : "none");
+	if (def != nullptr) {
+		braceSites.emplace_back(site, frame);
+	}
+	if (defended != nullptr) {
+		*defended = (def != nullptr);
+	}
+	circuit->LOG("[Brace] team=%i unit=%i %s reason=%s threat=%i at=%.0f,%.0f back=%.0f,%.0f site=%.0f,%.0f defence=%s%s%s area=%i",
+			circuit->GetTeamId(), unit->GetId(), unit->GetCircuitDef()->GetDef()->GetName(), reason, hasThreat ? 1 : 0,
+			pos.x, pos.z, retreat.x, retreat.z, site.x, site.z, (def != nullptr) ? def->GetDef()->GetName() : "none",
+			porcEscape ? " porc_escape=1" : "", skip, areaGuns);
 	return task;
 }
 
@@ -1306,6 +1449,8 @@ IBuilderTask* CBuilderManager::EnqueueReserved(const TaskB::SBuildTask& ti, int 
 
 IBuilderTask* CBuilderManager::EnqueueBuild(const TaskB::SBuildTask& ti, int reservation)
 {
+	if (ti.type == IBuilderTask::BuildType::RECLAIM && ti.ref.target != nullptr
+		&& !circuit->IsOwnedUnit(ti.ref.target)) return nullptr;
 	// Positional requests from older role helpers still enter the field claim
 	// lifecycle. They may never fall back to nearest synthetic spot ownership.
 	if (circuit->GetEconomyManager()->IsMetalMap()
@@ -1416,7 +1561,7 @@ IBuilderTask* CBuilderManager::EnqueueBuild(const TaskB::SBuildTask& ti, int res
 		case IBuilderTask::BuildType::RECLAIM: {
 			if (ti.ref.target != nullptr) {
 				auto it = reclaimUnits.find(ti.ref.target);
-				if ((it != reclaimUnits.end()) && (it->second != nullptr)) {  // TODO: Rework RegisterReclaim() that puts nullptr into reclaimUnits
+				if ((it != reclaimUnits.end()) && (IUnitTask::LiveGeneration(it->second) != 0) && !it->second->IsDead()) {  // TODO: Rework RegisterReclaim() that puts nullptr into reclaimUnits
 					return it->second;
 				}
 				CCircuitUnit* own = circuit->GetTeamUnit(ti.ref.target->GetId());
@@ -1578,7 +1723,17 @@ float CBuilderManager::GetCommanderEnergyDeficit() const { return circuit->GetCo
 int CBuilderManager::GetCommanderOperation() const { return circuit->GetCommanderController()->GetOperation(); }
 std::string CBuilderManager::DescribeCommanderFront(int id) const { return circuit->GetCommanderController()->DescribeFront(id); }
 IUnitTask* CBuilderManager::CommanderFrontWork(CCircuitUnit* unit,int kind,CCircuitDef* def,float radius) {
-    return circuit->GetCommanderController()->FrontWork(unit,kind,def,radius);
+    auto* commander=circuit->GetCommanderController();
+    IUnitTask* task=commander->FrontWork(unit,kind,def,radius);
+    // Owner 2026-11-25: the script's front ladder gets no site outside jammer cover (jam_leash).
+    if(auto* build=dynamic_cast<IBuilderTask*>(task); build && commander->JamLeashBlocks(unit,build->GetPosition())) return nullptr;
+    return task;
+}
+bool CBuilderManager::CommanderFrontAdopt(CCircuitUnit* unit,IUnitTask* task,float reach) {
+    return circuit->GetCommanderController()->AdoptFrontWork(unit,task,reach);
+}
+bool CBuilderManager::CommanderKeepOutWalk(CCircuitUnit* unit,const AIFloat3& site) const {
+    return circuit->GetCommanderController()->KeepOutWalkBlocks(unit,site);
 }
 
 IUnitTask* CBuilderManager::Enqueue(const TaskB::SServBTask& ti)
@@ -1607,6 +1762,20 @@ IUnitTask* CBuilderManager::Enqueue(const TaskB::SServBTask& ti)
 	return task;
 }
 
+CBRestoreTask* CBuilderManager::EnqueueRestore(const AIFloat3& position, float radius, int reason, int maxFrames)
+{
+	CBRestoreTask* task = new CBRestoreTask(this, IBuilderTask::Priority::HIGH, position, radius, reason, maxFrames);
+	updateTasks.push_back(task);
+	lastEnqueued = task;
+	TaskAdded(task);
+	return task;
+}
+
+bool CBuilderManager::RequestRestore(const AIFloat3& position, float radius)
+{
+	return restoreControl->RequestSite(position, radius, CRestoreControl::SCRIPT);
+}
+
 CRetreatTask* CBuilderManager::EnqueueRetreat()
 {
 	CRetreatTask* task = new CRetreatTask(this);
@@ -1619,15 +1788,17 @@ CRetreatTask* CBuilderManager::EnqueueRetreat()
 void CBuilderManager::AssignTask(CCircuitUnit* unit, IUnitTask* task)
 {
 	// INV-262 (D-490): a FRONT commander's own construction is never replaced by
-	// another construction, assist or guard (a brace is a safety reaction).
-	// Cost: commanders only; two casts and the controller's O(1) test.
+	// another construction, assist or guard (a brace is a safety reaction; so is a
+	// drone AA tower, owner 2026-12-02: the commander drops light AA under drones).
+	// Cost: commanders only; two casts, the controller's and the drone AA O(1) tests.
 	if ((unit != nullptr) && (task != nullptr) && unit->GetCircuitDef()->IsRoleComm()) {
 		IUnitTask* old = unit->GetTask();
 		auto* next = dynamic_cast<IBuilderTask*>(task);
 		auto* controller = circuit->GetCommanderController();
 		if ((old != nullptr) && (old != task) && (next != nullptr) && (dynamic_cast<CBBraceTask*>(task) == nullptr)
 			&& ((next->GetBuildType() <= IBuilderTask::BuildType::REPAIR) || (next->GetBuildType() == IBuilderTask::BuildType::GUARD))
-			&& (controller != nullptr) && controller->KeepsOwnConstruction(unit, old))
+			&& (controller != nullptr) && controller->KeepsOwnConstruction(unit, old)
+			&& !circuit->GetMilitaryManager()->IsDroneAATask(task))
 		{
 			auto* oldBuild = static_cast<IBuilderTask*>(old);
 			circuit->LOG("[INVARIANT] INV-262 commander %i own construction %s swapped for build type %i",
@@ -1647,6 +1818,7 @@ void CBuilderManager::AssignTask(CCircuitUnit* unit)
 void CBuilderManager::DequeueTask(IUnitTask* task, bool done)
 {
     circuit->GetCommanderController()->TaskFinished(task,done);
+	if (circuit->GetMilitaryManager() != nullptr) circuit->GetMilitaryManager()->DroneAATaskGone(task);  // drone AA keeps no pointer past dequeue
 	switch (task->GetType()) {
 		case IUnitTask::Type::BUILDER: {
 			IBuilderTask* taskB = static_cast<IBuilderTask*>(task);
@@ -1741,22 +1913,28 @@ int CBuilderManager::TurretsOnReclaim(int targetId, float margin, bool apply, bo
 	const auto t0 = std::chrono::steady_clock::now();
 	struct SAtExit { CCircuitAI* c; std::chrono::steady_clock::time_point t0; ~SAtExit() { const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); if (ms > 20.0) c->LOG("SLOW: TurretsOnReclaim took %.0f ms", ms); } } atExit{circuit, t0};
 	CCircuitUnit* target = circuit->GetTeamUnit(targetId);
-	if ((target == nullptr) || target->IsDead()) {
+	if (!circuit->IsOwnedUnit(target)) {
 		return -1;
 	}
 	if (IsReclaimProtected(target->GetCircuitDef())) {
 		return 0;  // D-290: never reclaimed, so no turret is pulled onto it
 	}
 	const int frame = circuit->GetLastFrame();
-	const AIFloat3& tpos = target->GetPos(frame);
+	const AIFloat3 tpos = target->GetPos(frame);
 	const auto requested = reclaimUnits.find(target);
-	const auto requestedPriority = (requested != reclaimUnits.end() && requested->second != nullptr)
+	const auto requestedPriority = (requested != reclaimUnits.end() && IUnitTask::LiveGeneration(requested->second) != 0 && !requested->second->IsDead())
 		? requested->second->GetPriority() : IUnitTask::Priority::HIGH;
 	IBuilderTask* join = nullptr;
+	auto retainedJoin = RetainReference(join);
+	// Script callbacks during task handoff can mutate teamUnits. Snapshot in
+	// existing traversal order; O(U) scratch only for this explicit local query.
+	std::vector<CCircuitUnit*> candidates;
+	candidates.reserve(circuit->GetTeamUnits().size());
+	for (const auto& kv : circuit->GetTeamUnits()) candidates.push_back(kv.second);
 	int off = 0;
-	for (const auto& kv : circuit->GetTeamUnits()) {
-		CCircuitUnit* u = kv.second;
-		if ((u == nullptr) || u->IsDead() || (u == target)) {
+	for (CCircuitUnit* u : candidates) {
+		if (!circuit->IsOwnedUnit(target)) break;
+		if (!circuit->IsOwnedUnit(u) || (u == target)) {
 			continue;
 		}
 		CCircuitDef* cdef = u->GetCircuitDef();
@@ -1768,7 +1946,9 @@ int CBuilderManager::TurretsOnReclaim(int targetId, float margin, bool apply, bo
 		if (u->GetPos(frame).SqDistance2D(tpos) > reach * reach) {
 			continue;
 		}
-		IUnitTask* t = u->GetTask();
+		auto retainedTask = RetainReference(u->GetLiveTask());
+		IUnitTask* t = retainedTask.get();
+		if (t == nullptr || t->IsDead()) continue;
 		if ((t != nullptr) && (t->GetType() == IUnitTask::Type::PLAYER)) {
 			continue;
 		}
@@ -1788,7 +1968,7 @@ int CBuilderManager::TurretsOnReclaim(int targetId, float margin, bool apply, bo
 			// This adds no scan or command and leaves legacy callers unchanged.
 			if (preserveReclaimPriority && !bt->IsDead()
 					&& bt->GetBuildType() == IBuilderTask::BuildType::RECLAIM
-					&& bt->GetTarget() != nullptr && !bt->GetTarget()->IsDead()
+					&& circuit->IsOwnedUnit(bt->GetTarget())
 					&& bt->GetPriority() >= requestedPriority) continue;
 		}
 		++off;
@@ -1799,11 +1979,14 @@ int CBuilderManager::TurretsOnReclaim(int targetId, float margin, bool apply, bo
 			// Enqueue before detaching the turret: a refused reclaim (D-290)
 			// must leave it on its current task, not stranded with none.
 			join = Enqueue(TaskB::Reclaim(IBuilderTask::Priority::HIGH, target, FRAMES_PER_SEC * 300));
-			if (join == nullptr) {
+			if (join == nullptr || IUnitTask::LiveGeneration(join) == 0 || join->IsDead()) {
 				--off;
 				break;
 			}
+			retainedJoin = RetainReference(join);
 		}
+		if (!circuit->IsOwnedUnit(target) || !circuit->IsOwnedUnit(u)
+			|| u->GetLiveTask() != t || join->IsDead()) { --off; continue; }
 		if (t != nullptr) {
 			ITaskModule* previousManager = t->GetManager();
 			t->RemoveAssignee(u);
@@ -1813,13 +1996,17 @@ int CBuilderManager::TurretsOnReclaim(int targetId, float margin, bool apply, bo
 			// next update overwrite this assignment and retain stale unit pointers.
 			// Match the existing enemy-reclaim ownership handoff, with O(1) owners
 			// and no extra engine commands.
+			if (!circuit->IsOwnedUnit(u) || !circuit->IsOwnedUnit(target) || join->IsDead()) { --off; continue; }
 			if (previousManager != this) previousManager->GetIdleTask()->RemoveAssignee(u);
 		}
 		join->AssignTo(u);
+		if (!circuit->IsOwnedUnit(u) || !circuit->IsOwnedUnit(target)
+			|| u->GetLiveTask() != join || join->IsDead()) { --off; continue; }
 		join->Start(u);
-		static_cast<CBuilderScript*>(script)->TaskAssigned(u);
+		if (circuit->IsOwnedUnit(u) && u->GetLiveTask() == join && !join->IsDead())
+			static_cast<CBuilderScript*>(script)->TaskAssigned(u);
 	}
-	if (apply && (off > 0)) {
+	if (apply && (off > 0) && circuit->IsOwnedUnit(target)) {
 		circuit->LOG("EXP: turrets: %i join the reclaim of %s(%i)", off, target->GetCircuitDef()->GetDef()->GetName(), targetId);
 	}
 	return off;
@@ -1835,6 +2022,48 @@ void CBuilderManager::FallbackTask(CCircuitUnit* unit)
 	task->AssignTo(unit);
 	task->Start(unit);
 	static_cast<CBuilderScript*>(script)->TaskAssigned(unit);
+}
+
+void CBuilderManager::LeaveTask(CCircuitUnit* unit)
+{
+	if (!circuit->IsOwnedUnit(unit) || (unit->GetTask() == nullptr) || unit->GetTask()->IsDead()) return;
+	const int frame = circuit->GetLastFrame();
+	IUnitTask* task = Enqueue(TaskB::Patrol(IBuilderTask::Priority::LOW, unit->GetPos(frame), FRAMES_PER_SEC * 5));
+	if (task == nullptr) return;
+	AssignTask(unit, task);  // ITaskModule::AssignTask: removes it from the old task, guards dead tasks
+	if ((unit->GetTask() != task) && !task->IsDead() && task->GetAssignees().empty()) AbortTask(task);
+}
+
+bool CBuilderManager::TakeApproachMove(CCircuitUnit* unit, const AIFloat3& point, bool& keepWalk)
+{
+	keepWalk = false;
+	const int frame = circuit->GetLastFrame();
+	auto memo = approachMemo.find(unit->GetId());
+	if ((approachRepeatSeconds > 0) && (memo != approachMemo.end())
+		&& (frame - memo->second.frame < approachRepeatSeconds * FRAMES_PER_SEC)
+		&& (memo->second.point.SqDistance2D(point) < SQUARE(approachRepeatRadius))
+		&& circuit->GetCallback()->Unit_HasCommands(unit->GetId()))
+	{
+		keepWalk = true;  // already walking there: no new MOVE
+		++approachKept;
+		return false;
+	}
+	while (!approachFrames.empty() && (frame - approachFrames.front() >= FRAMES_PER_SEC * 10)) {
+		approachFrames.pop_front();
+	}
+	if ((approachBudgetPer10s > 0) && (int(approachFrames.size()) >= approachBudgetPer10s)) {
+		++approachOverBudget;
+		if (frame - approachThrottleLogFrame >= FRAMES_PER_SEC * 10) {
+			circuit->LOG("EXP: approach throttle: %i MOVEs in the last 10 s (budget %i); kept %i walks, %i over budget since the last line",
+					int(approachFrames.size()), approachBudgetPer10s, approachKept, approachOverBudget);
+			approachThrottleLogFrame = frame;
+			approachKept = approachOverBudget = 0;
+		}
+		return false;
+	}
+	approachFrames.push_back(frame);
+	approachMemo[unit->GetId()] = SApproachMemo{frame, point};
+	return true;
 }
 
 bool CBuilderManager::IsBuilderInArea(CCircuitDef* buildDef, const AIFloat3& position) const
@@ -2118,7 +2347,7 @@ IBuilderTask* CBuilderManager::MakeEnergizerTask(CCircuitUnit* unit, const CQuer
 	for (const std::pair<IBuilderTask::BuildType, float>& pair : prioTasks) {
 		const float maxSqTaskDist = std::max(maxSqBaseDist, pair.second);
 		for (const IBuilderTask* candidate : GetTasks(pair.first)) {
-			if (!candidate->CanAssignTo(unit)) {
+			if (!candidate->CanAssignTo(unit) || candidate->IsPorcBlocked(unit)) {
 				continue;
 			}
 
@@ -2188,7 +2417,7 @@ IBuilderTask* CBuilderManager::MakeEnergizerTask(CCircuitUnit* unit, const CQuer
 	}
 
 	if ((task == nullptr) &&
-		((unit->GetTask()->GetType() != IUnitTask::Type::BUILDER) || (static_cast<IBuilderTask*>(unit->GetTask())->GetBuildType() != IBuilderTask::BuildType::GUARD)))
+		((unit->GetTask() == nullptr) || (unit->GetTask()->GetType() != IUnitTask::Type::BUILDER) || (static_cast<IBuilderTask*>(unit->GetTask())->GetBuildType() != IBuilderTask::BuildType::GUARD)))
 	{
 		CCircuitUnit* vip = circuit->GetFactoryManager()->GetClosestFactory(pos);
 		if (vip != nullptr) {
@@ -2274,6 +2503,72 @@ bool CBuilderManager::ReceiveResurrectionClaim(const char* message)
     if (claim.Decode(parameters, count, callback->Unit_Maximum()))
         relayedResurrections[unitId] = {claim, team, frame + 3 * FRAMES_PER_SEC};
     return true;
+}
+
+bool CBuilderManager::IsUnderEnemyShortPorc(const AIFloat3& pos) const
+{
+    if (rezPorcRange <= 0.f || !geom::is_valid(pos)) return false;
+    // Ghosts count: an enemy structure stays in the enemy infos at its last
+    // seen spot until that spot is seen empty (then it is hidden/dead).
+    for (const auto& kv : circuit->GetEnemyInfos()) {
+        const CEnemyInfo* enemy = kv.second;
+        const CCircuitDef* edef = enemy->GetCircuitDef();
+        if (edef == nullptr || edef->IsMobile() || enemy->IsHidden() || enemy->IsBeingBuilt()) continue;
+        const float range = edef->GetMaxRange(CCircuitDef::RangeType::LAND);
+        if (range <= 0.f || range > rezPorcRange) continue;
+        if (pos.SqDistance2D(enemy->GetPos()) <= SQUARE(range + rezPorcMargin)) return true;
+    }
+    return false;
+}
+
+IBuilderTask* CBuilderManager::FindEnemyWallReclaim(CCircuitUnit* unit)
+{
+    if (unit == nullptr || rezWallRadius <= 0.f || rezWallDefs.empty()
+        || !unit->GetCircuitDef()->IsAbleToReclaim()) return nullptr;
+    const int frame = circuit->GetLastFrame();
+    const AIFloat3 pos = unit->GetPos(frame);
+    CThreatMap* threatMap = circuit->GetThreatMap();
+    threatMap->SetThreatType(unit);
+    CTerrainManager* terrain = circuit->GetTerrainManager();
+    const float reach = unit->GetCircuitDef()->GetBuildDistance();
+    // Nearest first; threat and porc checks before the reach test (a path query).
+    std::vector<std::pair<float, CEnemyInfo*>> candidates;
+    for (const auto& kv : circuit->GetEnemyInfos()) {
+        CEnemyInfo* enemy = kv.second;
+        CCircuitDef* edef = enemy->GetCircuitDef();
+        if (edef == nullptr || enemy->IsHidden() || rezWallDefs.count(edef) == 0) continue;
+        const float d = pos.SqDistance2D(enemy->GetPos());
+        if (d > SQUARE(rezWallRadius)) continue;
+        candidates.emplace_back(d, enemy);
+    }
+    std::sort(candidates.begin(), candidates.end(),
+        [](const std::pair<float, CEnemyInfo*>& a, const std::pair<float, CEnemyInfo*>& b) {
+            return a.first < b.first || (a.first == b.first && a.second->GetId() < b.second->GetId());
+        });
+    int pathTests = 0;
+    for (const auto& c : candidates) {
+        CEnemyInfo* enemy = c.second;
+        AIFloat3 at = enemy->GetPos();
+        CTerrainManager::CorrectPosition(at);
+        if (threatMap->GetThreatAt(at) > THREAT_MIN) continue;
+        if (++pathTests > 6) break;  // bound porc scans and path queries per call
+        if (IsUnderEnemyShortPorc(at)) continue;
+        // Already claimed by a reclaim task: join it.
+        for (IBuilderTask* t : GetTasks(IBuilderTask::BuildType::RECLAIM)) {
+            CBReclaimTask* rt = static_cast<CBReclaimTask*>(t);
+            if (!rt->IsDead() && rt->GetEnemyWallId() == enemy->GetId()) return rt;
+        }
+        if (!terrain->CanReachAtSafe2(unit, at, reach)) continue;
+        IBuilderTask* task = Enqueue(TaskB::Reclaim(IBuilderTask::Priority::HIGH, at, enemy->GetCost(),
+                                                    FRAMES_PER_SEC * 120, 8.f, false));
+        if (task == nullptr) return nullptr;
+        static_cast<CBReclaimTask*>(task)->SetEnemyWall(enemy->GetId());
+        circuit->LOG("REZ: %s(%i) offers enemy wall %s(%i) at (%.0f, %.0f)",
+                unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(),
+                enemy->GetCircuitDef()->GetDef()->GetName(), enemy->GetId(), at.x, at.z);
+        return task;
+    }
+    return nullptr;
 }
 
 IBuilderTask* CBuilderManager::FindRecoveryTask(CCircuitUnit* unit, int mode, float radius, const CCircuitDef* preferred,
@@ -2402,6 +2697,11 @@ IBuilderTask* CBuilderManager::FindRecoveryTask(CCircuitUnit* unit, int mode, fl
             && (groupLimit == 1 || !matching->recoveryControlled || matching->IsDead()
                 || matching->GetAssignees().size() >= static_cast<size_t>(groupLimit))) continue;
         if (!terrain->CanReachAtSafe2(unit, f.pos, reach)) continue;
+        {   // Owner 2026-11-15: rez bot keep-out (no-op for other units)
+            CEconomyManager* economyMgr = circuit->GetEconomyManager();
+            if (economyMgr->IsPorcGuarded(unit) && ((economyMgr->EnemyPorcClearance(unit, f.pos) < 0.f)
+                || economyMgr->IsPorcPathBlocked(unit, pos, f.pos))) continue;
+        }
         if (continuing) {
             old->recoveryControlled = true; // re-adopt a restored native task after load
             return old;
@@ -2494,7 +2794,7 @@ IBuilderTask* CBuilderManager::MakeCommTask(CCircuitUnit* unit, const CQueryCost
 
 	for (const std::set<IBuilderTask*>& tasks : buildTasks) {
 		for (const IBuilderTask* candidate : tasks) {
-			if (!candidate->CanAssignTo(unit)
+			if (!candidate->CanAssignTo(unit) || candidate->IsPorcBlocked(unit)
 				|| (isNotReady
 					&& (candidate->GetBuildDef() != nullptr)
 					&& (candidate->GetPriority() != IBuilderTask::Priority::NOW)))
@@ -2572,7 +2872,7 @@ IBuilderTask* CBuilderManager::MakeCommTask(CCircuitUnit* unit, const CQueryCost
 	}
 
 	if ((task == nullptr) &&
-		((unit->GetTask()->GetType() != IUnitTask::Type::BUILDER) || (static_cast<IBuilderTask*>(unit->GetTask())->GetBuildType() != IBuilderTask::BuildType::GUARD)))
+		((unit->GetTask() == nullptr) || (unit->GetTask()->GetType() != IUnitTask::Type::BUILDER) || (static_cast<IBuilderTask*>(unit->GetTask())->GetBuildType() != IBuilderTask::BuildType::GUARD)))
 	{
 		CCircuitUnit* vip = circuit->GetFactoryManager()->GetClosestFactory(pos);
 		if (vip != nullptr) {
@@ -2598,6 +2898,19 @@ IBuilderTask* CBuilderManager::MakeBuilderTask(CCircuitUnit* unit, const CQueryC
 	task = economyMgr->CheckMobileAssistRequired(pos, unit);
 	if (task != nullptr) {
 		return const_cast<IBuilderTask*>(task);
+	}
+	// Owner rule: enemy dragon's teeth are one more rez bot job of equal rank
+	// with wrecks (resurrect or reclaim). The nearest safe wall is offered as a
+	// HIGH task - the same priority as wreck tasks - and the pick below chooses
+	// among all of them by threat-aware path cost.
+	if (unit->GetCircuitDef()->IsAbleToResurrect()) {
+		FindEnemyWallReclaim(unit);
+		// Owner 2026-11-20: the nearest safe wreck or map metal (rock) is offered
+		// the same way, as a HIGH task, every time a rez bot looks for work.
+		// Before, the offer came only from the end of MakeEconomyTasks (cut off
+		// by any mex/energy task first) and from the idle fallback below, which
+		// runs only while metal is in excess - so early rez bots got none.
+		economyMgr->UpdateReclaimTasks(pos, unit, true);
 	}
 
 	// FIXME: MakeEconomyTasks doesn't check CanAssignTo() and may create task irrelevant for unit
@@ -2633,7 +2946,7 @@ IBuilderTask* CBuilderManager::MakeBuilderTask(CCircuitUnit* unit, const CQueryC
 	float metric = std::numeric_limits<float>::max();
 	for (const std::set<IBuilderTask*>& tasks : buildTasks) {
 		for (const IBuilderTask* candidate : tasks) {
-			if (!candidate->CanAssignTo(unit)
+			if (!candidate->CanAssignTo(unit) || candidate->IsPorcBlocked(unit)
 				|| (isNotReady
 					&& (candidate->GetPriority() != IBuilderTask::Priority::NOW)
 					&& (candidate->GetBuildDef() != nullptr)
@@ -2704,6 +3017,14 @@ IBuilderTask* CBuilderManager::MakeBuilderTask(CCircuitUnit* unit, const CQueryC
 
 	if (task == nullptr) {
 		if ((unit->GetTask() != idleTask) || isNotReady) {
+			// Owner 2026-11-20: an idle rez bot with nothing near looks map-wide
+			// for a safe wreck or map metal even while metal is not in excess.
+			if ((unit->GetTask() == idleTask) && cdef->IsAbleToResurrect()) {
+				IBuilderTask* wide = economyMgr->UpdateReclaimTasks(pos, unit, false);
+				if ((wide != nullptr) && wide->CanAssignTo(unit)) {
+					return wide;
+				}
+			}
 			return nullptr;  // current task is in danger or unreachable
 		}
 		task = CreateBuilderTask(pos, unit);
@@ -2850,7 +3171,7 @@ void CBuilderManager::Watchdog()
                 task->GetLastTouched(), task->GetTimeout(), int(task->IsLayoutOwned()), task->GetReservationId(),
                 task->GetBuildPowerM(), p.x, p.z);
             for (auto* owner : task->GetAssignees()) circuit->LOG("BUILD_QUEUE: owner=%d current=%d matches=%d commands=%d",
-                owner->GetId(), int(owner->GetTask()->GetType()), int(owner->GetTask()==task), int(circuit->GetCallback()->Unit_HasCommands(owner->GetId())));
+                owner->GetId(), int(owner->GetTask() != nullptr ? owner->GetTask()->GetType() : IUnitTask::Type::NIL), int(owner->GetTask()==task), int(circuit->GetCallback()->Unit_HasCommands(owner->GetId())));
             for (auto* worker : workers) if (worker->GetCircuitDef()->CanBuild(task->GetBuildDef())) {
                 circuit->LOG("BUILD_QUEUE: candidate=%d can=%d reachable=%d", worker->GetId(), int(task->CanAssignTo(worker)),
                     int(!geom::is_valid(p) || circuit->GetTerrainManager()->CanReachAtSafe(worker,p,worker->GetCircuitDef()->GetBuildDistance())));
@@ -2888,6 +3209,9 @@ void CBuilderManager::Watchdog()
 			continue;
 		}
 		IUnitTask* task = worker->GetTask();
+		if (task == nullptr) {  // 2026-10-22: no handler or expired task: skip
+			continue;
+		}
 		bool isLost = !circuit->GetCallback()->Unit_HasCommands(worker->GetId());
 		if (!isLost && (task->GetType() == IUnitTask::Type::BUILDER)) {
 			IBuilderTask* taskB = static_cast<IBuilderTask*>(task);
@@ -3127,3 +3451,10 @@ void CBuilderManager::Log()
 } // namespace circuit
 
 int circuit::CBuilderManager::FrontCommanderId() const { return circuit->GetCommanderController()->FrontCommanderId(); }
+// Owner 2026-12-02: commander group air-only high-ground asks, drained by script (AirBuildRequest)
+int circuit::CBuilderManager::CommanderAirAskCount() const { return circuit->GetCommanderController()->CommanderAirAskCount(); }
+int circuit::CBuilderManager::CommanderAirAskKey(int i) const { return circuit->GetCommanderController()->CommanderAirAskKey(i); }
+int circuit::CBuilderManager::CommanderAirAskTier(int i) const { return circuit->GetCommanderController()->CommanderAirAskTier(i); }
+springai::AIFloat3 circuit::CBuilderManager::CommanderAirAskSite(int i) const { return circuit->GetCommanderController()->CommanderAirAskSite(i); }
+void circuit::CBuilderManager::CommanderAirAsksClear() { circuit->GetCommanderController()->CommanderAirAsksClear(); }
+void circuit::CBuilderManager::CommanderAirResult(int key,bool built) { circuit->GetCommanderController()->CommanderAirResult(key,built); }

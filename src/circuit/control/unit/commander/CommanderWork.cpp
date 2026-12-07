@@ -492,9 +492,13 @@ IUnitTask* CCommanderController::LaneMexWork(CCircuitUnit* unit,State& s,CCircui
     // push anchor (screen rule, front_distance, lane limit, enemy-group
     // stand-off, threat), so the commander does not creep mex by mex into an
     // enemy it would not walk toward (hold arena, b01: both commanders met).
-    const auto accept=LaneMexAccept(ai,unit,battle,width,own-(cfg->front.mexLos>0?radius:cfg->front.mexBehind),
+    // Owner 2026-11-25: lane spots outside jammer cover are refused (jam_leash).
+    const auto laneAccept=LaneMexAccept(ai,unit,battle,width,own-(cfg->front.mexLos>0?radius:cfg->front.mexBehind),
         std::min(own+(cfg->front.mexLos>0?radius:cfg->front.mexAhead),LaneMexAheadLimit(unit,s,frame,own)),
         cfg->front.mexCaptureEnemy>0,cfg->front.threat,cfg->front.mexEnemyHome,cfg->front.mexLos>0);
+    const std::function<bool(const AIFloat3&)> accept=[this,unit,laneAccept](const AIFloat3& p) {
+        return !JamLeashBlocks(unit,p) && laneAccept(p);
+    };
     // D-482: a spot the engine refuses is skipped for commander_group_seat_skip_seconds
     // (the seat sweep's lever). The mex task falls back to patrol on such a spot
     // and reopens it; the owner's geo-b25 game overflowed the stack there.
@@ -526,7 +530,7 @@ IUnitTask* CCommanderController::LaneMexWork(CCircuitUnit* unit,State& s,CCircui
         const bool capture=cfg->front.mexCaptureEnemy>0;
         const float threat=cfg->front.threat;
         const auto adopted=[this,unit,economy,capture,threat](const AIFloat3& p) {
-            if(!economy->IsAdoptedLaneSpot(p)) return false;
+            if(!economy->IsAdoptedLaneSpot(p) || JamLeashBlocks(unit,p)) return false;
             if(ai->GetCallback()->GetEnemyUnitIdsIn(p,64.f,false).empty()) return true;
             return capture && ai->GetThreatMap()->GetThreatAt(unit,p)<=threat;
         };
@@ -559,9 +563,13 @@ bool CCommanderController::LaneMexAvailable(CCircuitUnit* unit,State& s,int fram
     const float width=battle->GetFrontLaneWidth()+reach;
     const float own=battle->GetFrontLaneProgress(pos);
     const float radius=cfg->front.mexLos>0?unit->GetCircuitDef()->GetLosRadius():std::max(cfg->front.mexBehind,cfg->front.mexAhead)+width;
-    const auto accept=LaneMexAccept(ai,unit,battle,width,own-(cfg->front.mexLos>0?radius:cfg->front.mexBehind),
+    // Owner 2026-11-25: lane spots outside jammer cover are refused (jam_leash).
+    const auto laneAccept=LaneMexAccept(ai,unit,battle,width,own-(cfg->front.mexLos>0?radius:cfg->front.mexBehind),
         std::min(own+(cfg->front.mexLos>0?radius:cfg->front.mexAhead),LaneMexAheadLimit(unit,s,frame,own)),
         cfg->front.mexCaptureEnemy>0,cfg->front.threat,cfg->front.mexEnemyHome,cfg->front.mexLos>0);
+    const std::function<bool(const AIFloat3&)> accept=[this,unit,laneAccept](const AIFloat3& p) {
+        return !JamLeashBlocks(unit,p) && laneAccept(p);
+    };
     return ai->GetEconomyManager()->CountOpenMexWithin(unit,pos,radius,true,accept)>0;
 }
 }

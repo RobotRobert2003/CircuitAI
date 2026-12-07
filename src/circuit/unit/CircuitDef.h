@@ -11,6 +11,7 @@
 #include "terrain/TerrainData.h"
 #include "util/MaskHandler.h"
 #include "unit/RangedPolicy.h"
+#include "unit/AssaultPolicy.h"
 
 #include "UnitDef.h"
 
@@ -103,7 +104,7 @@ public:
 	using AttrT = std::underlying_type<AttrType>::type;
 	using AttrM = std::underlying_type<AttrMask>::type;
 
-	enum FireType: int {HOLD = 0, RETURN = 1, OPEN = 2};
+	enum FireType: int {HOLD = 0, RETURN = 1, OPEN = 2, NEUTRAL = 3};  // NEUTRAL: open fire + engine auto-targets neutral objects (BAR walls) last
 	using FireT = std::underlying_type<FireType>::type;
 
 	enum MoveType: int {HOLD_POS = 0, MANEUVRE = 1, ROAM = 2};
@@ -200,10 +201,12 @@ public:
 	const RangedPolicy& GetRangedPolicy() const { return rangedPolicy; }
 	void SetRangedPolicy(const RangedPolicy& value) { rangedPolicy = value; rangedControlled = true; }
 	void ClearRangedPolicy() { rangedPolicy = RangedPolicy(); rangedControlled = false; }
+	const AssaultPolicy& GetAssaultPolicy() const { return assaultPolicy; }
+	void SetAssaultPolicy(const AssaultPolicy& value) { assaultPolicy = value; }
 
 	bool IsHoldFire()   const { return fireState == FireType::HOLD; }
 	bool IsReturnFire() const { return fireState == FireType::RETURN; }
-	bool IsOpenFire()   const { return fireState == FireType::OPEN; }
+	bool IsOpenFire()   const { return fireState >= FireType::OPEN; }
 
 	const std::unordered_set<Id>& GetBuildOptions() const { return buildOptions; }
 	float GetBuildDistance() const { return buildDistance; }
@@ -299,7 +302,11 @@ public:
 	void ModSurfThreat(float mod) { surfThrMod *= mod; surfThrDmg *= mod; }
 	void ModWaterThreat(float mod) { waterThrMod *= mod; waterThrDmg *= mod; }
 	void SetThreatRange(ThreatType type, int range) { threatRange[static_cast<ThreatT>(type)] = range; }
-	void SetFireState(FireT ft) { fireState = ft; }
+	void SetFireState(FireT ft) { fireState = (alwaysOpenFire && ft < FireType::OPEN) ? FireT(FireType::OPEN) : ft; }
+	// Owner 2026-11-23 ("daedalus should be fire at will all the time"): no task or controller may set
+	// this def below fire at will (hold or return fire); see CCircuitUnit::CmdSetFireState.
+	void SetAlwaysOpenFire(bool v) { alwaysOpenFire = v; }
+	bool IsAlwaysOpenFire() const { return alwaysOpenFire; }
 	void SetMoveState(MoveT mt) { moveState = mt; }
 	void SetReloadTime(int time) { reloadTime = time; }
 
@@ -339,6 +346,8 @@ public:
 	bool IsAbleToDive()      const { return isAbleToDive; }  // for any aircraft = false
 	bool IsAbleToCloak()     const { return isAbleToCloak; }
 	bool IsAbleToJump()      const { return isAbleToJump; }
+	// BAR customparams.drone (or is_drone) = 1: a carrier/hive drone.
+	bool IsDrone()           const { return isDrone; }
 	bool IsAbleToRepair()    const { return isAbleToRepair; }
 	bool IsAbleToReclaim()   const { return isAbleToReclaim; }
 	bool IsAbleToResurrect() const { return isAbleToResurrect; }
@@ -412,6 +421,7 @@ public:
 
 private:
 	RangedPolicy rangedPolicy;
+	AssaultPolicy assaultPolicy;
 	bool rangedControlled = false;  // D-430: a policy was installed (attribute or controller preset)
 	static RoleName* roleNames;
 	static AttrName* attrNames;
@@ -462,6 +472,7 @@ private:
 	float shieldRadius;
 	float maxShield;
 	FireT fireState;
+	bool alwaysOpenFire = false;
 	MoveT moveState;
 	int reloadTime;  // frames in ticks
 	int category;
@@ -512,6 +523,7 @@ private:
 	bool isAbleToDive : 1;  // isSubmarine || isAmphibious
 	bool isAbleToCloak : 1;
 	bool isAbleToJump : 1;
+	bool isDrone : 1;
 	bool isAbleToRepair : 1;
 	bool isAbleToReclaim : 1;
 	bool isAbleToResurrect : 1;

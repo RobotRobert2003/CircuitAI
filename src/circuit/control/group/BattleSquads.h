@@ -1,0 +1,441 @@
+#pragma once
+// Owner 2026-11-24: battle squads. The battle group's rules (D-430, Cent's
+// control/group/BattleGroupController on smrt-test) for squads that script
+// builds: the FRONT T2 artillery and bot squads (systems/production/
+// front_arty_squad.as) and the T3 heavy wave (systems/production/heavy_wave.as).
+// Script keeps what to build and when (rolls, compositions, gather deadlines,
+// the lane goal); this controller owns the members once they are out:
+//
+//   ranks      screen (heavy soak) in front, utility (radar, jammer, flak) in
+//              the middle, artillery at the back (kernel/SquadFormation.h)
+//   orders     advance down the lane, attack, hold, withdraw, decided from the
+//              local metal balance scaled by trade momentum (kernel/TradeMomentum.h)
+//              and routed per rank with the battle group's delays and damping
+//              (kernel/BattleGroup.h): a withdrawal moves the rear first while the
+//              screen covers
+//   artillery  each gun stands at its own height-aware reach from the target
+//              (CRangedWorld::StandoffRange, util/WeaponReach.h)
+//   membership a squad below break_size armed members joins a squad of its
+//              template nearby or walks home and is released; two squads out of
+//              a fight within merge_radius merge while they fit size_max
+//   ghosts     an advance never steps the utility or artillery rows into the
+//              reach of an armed ghost structure (as FrontArtySquad did)
+//
+// Units: one CRouteTask per squad (hold position, per-member routes); the
+// member's task is claimed before the native ranged task (Military::AiMakeTask).
+// Retreat, player orders and external control keep their owner.
+//
+// Cost: Update runs every UPDATE_FRAMES; each squad decides once per `period`.
+// One decision is O(M log M + K + M x W + G) for M members, K contacts within
+// threat_radius (one spatial query), W the StandoffRange steps per artillery
+// member (3 at most) and G ghosts within ghost reach; merges are O(S) per squad
+// for S squads. No engine query beyond unit positions, health and route orders.
+// Templates: behaviour.json "squad_formations" (opt-in: no template, no squad).
+#include "control/kernel/BattleGroup.h"
+#include "control/kernel/SquadFormation.h"
+#include "control/kernel/TradeMomentum.h"
+#include "control/kernel/DefensiveGroup.h"
+#include "AIFloat3.h"
+
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace Json { class Value; }
+
+namespace circuit {
+class CCircuitAI;
+class CCircuitDef;
+class CCircuitUnit;
+class CMilitaryManager;
+class CRouteTask;
+class IUnitTask;
+class CEnemyInfo;
+
+struct BattleSquadTemplate {
+    std::string name;
+    std::vector<int> screen, utility, artillery;  // sorted def ids; unlisted types fall back by role
+    std::vector<int> heavyPorc, ignoredCover;
+    // Layout (elmos)
+    float utilityAhead = 120.f, screenAhead = 140.f, spacing = 80.f, rowWidth = 480.f, rowDepth = 72.f;
+    float rangeFraction = 0.95f, screenRangeFraction = 0.9f, minScreenDistance = 96.f;
+    // Owner 2026-12-03: the screen holds this far outside an armed structure's reach while the
+    // artillery outranges it (-1: off, the screen walks to its row).
+    float porcHoldMargin = 64.f;
+    // Owner 2026-12-03 ("pull back to the artillery when under heavy attack"): when the screen and
+    // utility lose collapse_rate of their total HP per second (smoothed, deaths included), they
+    // fall back onto the artillery row for collapse_seconds: the screen collapse_ahead in front of
+    // the guns, the utility half that; the guns hold. Squads without artillery do not collapse.
+    float collapseRate = 0.02f, collapseSeconds = 12.f, collapseAhead = 64.f;
+    // Engagement
+    float threatRadius = 1600.f, engageRadius = 2200.f, staticWeight = 1.5f;
+    // Owner 2026-12-04 (Bismuth): an armed structure that outranges the squad's guns (not counting
+    // Sharpshooter/Starlight) within engage_radius is attacked, whatever the balance, while the enemy
+    // metal guarding it (armed units and other porc within outrange_assault_radius) is below
+    // outrange_assault_ratio x the squad's armed metal (called off above 1.25 x). The screen and
+    // utility keep their places ahead of the guns (no hold outside its reach). 0: off.
+    float outrangeAssaultRatio = 1.f, outrangeAssaultRadius = 1000.f;
+    float advantageEnter = 1.2f, advantageExit = 0.7f;
+    // Movement
+    float paceStep = 300.f, paceTolerance = 220.f, waitSeconds = 20.f, repath = 64.f, withdrawStep = 500.f;
+    // Routing (seconds), as the battle group template
+    float withdrawScreenDelay = 2.f, withdrawRearDelay = 0.f, advanceRearDelay = 0.f, attackRearDelay = 0.f;
+    float orderMinSeconds = 4.f;
+    // Owner 2026-11-25: order hysteresis (kernel/SquadFormation.h Settle)
+    float withdrawConfirm = 2.f, withdrawHoldSeconds = 10.f, reenterFactor = 1.25f;
+    // Trade momentum
+    float momentumPrior = 600.f, momentumHalfLife = 120.f, momentumPress = 0.5f, momentumCaution = 0.5f, momentumFallBack = 0.4f;
+    // Membership
+    int breakSize = 2, sizeMax = 32;
+    float mergeRadius = 1500.f, homeRadius = 1200.f;
+    // Ghost porc
+    float ghostMargin = 50.f, ghostMaxRange = 1500.f;
+    float period = 1.f, log = 1.f;
+    // Owner 2026-11-25: the chance a launched squad dives: it walks through the frontline toward
+    // the enemy backline (script sets that goal), attacks economy first, ignores the balance
+    // (no withdraw short of break-up) and the ghost hold. 0: never (the ordinary battle).
+    float diveChance = 0.f;
+    // Owner 2026-12-05: escort squads (Follow): the guarded units within follow_radius of the
+    // squad are the anchor (else all of them); the screen steps toward an armed mobile enemy within
+    // escort_radius of the guarded units, at most escort_leash ahead of them.
+    float followRadius = 1500.f, escortRadius = 900.f, escortLeash = 400.f;
+    // Owner 2026-11-29: the utility (radar, jammer, flak) and the artillery trail the screen's
+    // actual place: a row never stands more than screen centre - trail along the axis, so fast
+    // utility does not run past slow heavies to its target-relative slot (headless 11-29: vehicle
+    // utility 800 elmos ahead of the Juggernauts in a fight). Negative: off (the planned slot).
+    float utilityTrail = -1.f, artilleryTrail = -1.f;
+    // Owner 2026-12-05 (T1 artillery: "bombard from 98% of their true max range with the screening
+    // force close by; only retreat if a very large force is approaching which will overwhelm them"):
+    //   overwhelm_ratio   > 0, squads with artillery: the order ignores advantage_enter/exit and trade
+    //                     momentum: it withdraws only while the hostile value is at least this many times
+    //                     its own, attacks (bombards) whenever a target is within engage_radius, else
+    //                     advances; a withdrawal turns back below overwhelm_ratio / reenter_factor. 0: off.
+    //   static_reach_margin >= 0: an armed structure adds to the hostile value only while its ground
+    //                     reach + margin covers the artillery row (porc the guns outrange is a target,
+    //                     not a threat). -1: off (every armed structure within threat_radius counts).
+    //   screen_leash      >= 0, squads with artillery: the screen row never stands more than this far
+    //                     ahead of where the guns actually are along the axis, so the fast screen does not
+    //                     run to the fight slot while the guns are still driving up. -1: off.
+    float overwhelmRatio = 0.f, staticReachMargin = -1.f, screenLeash = -1.f;
+    // Owner 2026-12-05 ("when they retreat backwards for the potshots routine, it should only be 450-700
+    // elmos backwards, and then return to in range of their targets"): withdraw_max > 0 makes a withdrawal
+    // a bounded leg: the guns walk withdraw_min..withdraw_max elmos back from where they stood (the
+    // heavier the threat, the longer), and once there (or after withdraw_hold_seconds) the squad decides
+    // again: back into range of its target, or another leg while it is still outmatched. -1: off (the
+    // anchor keeps stepping withdraw_step back for the whole hold).
+    float withdrawMin = -1.f, withdrawMax = -1.f;
+    // Owner 2026-12-06 (T1 artillery rework: "close to range, fire a salvo, withdraw 300-500 only if
+    // overmatched; retreat only when enemies close in and can fire on them"). Squads with artillery:
+    //   seek_radius        > 0: the target is the nearest armed enemy (seen, radar-identified or, with
+    //                      ghost_target_seconds, a ghost structure) within this of the guns' centre, else
+    //                      the nearest unarmed structure there; replaces the engage_radius pick around the
+    //                      squad centre (the guns go looking for work instead of waiting for it). 0: off.
+    //   target_memory_seconds > 0: a target that left radar and LOS keeps its last place this long, so the
+    //                      squad finishes the approach and salvo instead of flipping attack/advance. 0: off.
+    //   ghost_target_seconds > 0: ghost armed structures (last seen, out of radar and LOS) are targets, each
+    //                      at most this long per squad, then left for ghost_ignore_seconds. 0: off.
+    //   ghost_fire         1: the guns fire their RangedPolicy ghost_volleys at ghost porc in reach from the
+    //                      squad route (CRouteTask::SetGhostVolleys). 0: off.
+    //   mobile_reach_margin >= 0: an armed mobile adds to the hostile value only while a gun stands within its
+    //                      ground reach + margin (enemies that can fire on the guns). -1: off (threat_radius).
+    //   unfinished porc (CEnemyInfo::IsBeingBuilt, the 20 s build grace) never adds to the hostile value
+    //                      while static_reach_margin is on: it cannot fire yet.
+    //   stall_seconds      > 0: a launched squad whose guns moved under 96 elmos in this long while their
+    //                      slots are farther than pace_tolerance re-sends every slot and logs "SQUAD: stall"
+    //                      with each lagging member's state. 0: off.
+    float seekRadius = 0.f, targetMemorySeconds = 0.f, ghostTargetSeconds = 0.f, ghostIgnoreSeconds = 120.f;
+    float ghostFire = 0.f, mobileReachMargin = -1.f, stallSeconds = 0.f;
+    //   true_reach         1: (owner 2026-12-06, Entrenched Plains: 4 Shellshockers hung just outside reach)
+    //                      every reach test of the squad is the engine's height-aware reach between the two
+    //                      actual positions (util/WeaponReach.h: longer downhill, shorter uphill), not the
+    //                      def's flat range: an enemy adds to the hostile value only while a gun stands in its
+    //                      true reach + mobile/static_reach_margin (0: exactly in range to fire), and a fire_first
+    //                      member is in reach of a target by its own true reach x range_fraction. 0: flat ranges.
+    float trueReach = 0.f;
+    //   fire_first         1: (owner 2026-12-06, Entrenched Plains: guns re-spaced under fire instead of
+    //                      shooting) a screen or artillery member with an identified ground enemy inside its
+    //                      weapon reach is held where it stands and fires: an ATTACK order on a structure
+    //                      (the squad's aim first), priority fire (SET_TARGET) on a mobile, and no formation
+    //                      slot until nothing is in reach. Not while withdrawing or walking home. 0: off.
+    //   fire_approach      > 0: an artillery member with nothing in reach whose squad aim is a seen structure
+    //                      it outranges, within reach + fire_approach, gets one ATTACK order on it, so the
+    //                      engine walks it the last elmos into range ("stalled almost in range").
+    //   fire_hold_seconds  the ATTACK order's timeout; a held member's order is renewed after this long.
+    float fireFirst = 0.f, fireApproach = 0.f, fireHoldSeconds = 20.f;
+    // Owner 2026-12-06 (AI 13 Thanatos/Arquebus and AI 8 Daedalus/Myrmidon groups spent their walk to the front
+    // re-taking formation slots): every battlegroup moves forward or back as a group with long orders, and
+    // minor corrections are rare.
+    //   correction_seconds  a member's slot is re-sent only for a change of the group's order, a step forward of
+    //                       at least repath (move_lead / 2 while it leads), or a step back of at least group_step;
+    //                       any other change (sideways, a few elmos) waits this long after its last order. 0: off.
+    //   move_lead           while advancing with no target, each member's order is this far ahead of its slot
+    //                       (never past the goal, never into armed ghost reach), so it walks on between steps.
+    //   group_step          the smallest step back that is sent at once.
+    float correctionSeconds = 15.f, moveLead = 600.f, groupStep = 150.f;
+    // Opt-in defensive movement; all tuning remains in behaviour.json.
+    float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
+    float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
+    float breakthroughRatio = 1.8f, commanderPriority = .25f;
+    float interceptPatrolSeconds = 600.f, interceptPatrolRadius = 120.f;
+    float interceptFan = 1.55f;
+    // Owner 2026-12-06 (Forge: intercept hulls stood still in the commander's D-gun line): in range of the
+    // commander each hull strafes sideways by intercept_dodge elmos, switching side every
+    // intercept_dodge_seconds (staggered per hull), keeping SET_TARGET on the commander; every
+    // intercept_attack_cycle seconds it also gets a real ATTACK on the commander for intercept_attack_seconds,
+    // then its MOVE slot is re-sent. 0: off.
+    float interceptDodge = 0.f, interceptDodgeSeconds = 3.f;
+    float interceptAttackCycle = 0.f, interceptAttackSeconds = 2.5f;
+    // Owner 2026-12-06 lane reserve (control/group/ReserveSquads.cpp; script systems/combat/lane_reserve.as):
+    //   listed_artillery_only 1: only the template's "artillery" list is the artillery rank (the role-arty fallback
+    //                      puts other guns in the screen), so only those guns go to the back on a snipe.
+    //   reserve_alert      an armed mobile ground enemy within this of the post or a front porc is a threat to it.
+    //   reserve_leash      a threat farther than this from the post is counted but not chased.
+    //   reserve_calm_seconds a lost threat (out of radar and LOS) is pushed at its last place this long.
+    //   snipe_radius       enemy static artillery within this of the post can be sniped...
+    //   snipe_leash        ...when a listed gun's 98% true-reach stand is within this of the post...
+    //   snipe_min_range    ...and it is role artillery or its ground reach is at least this.
+    float listedArtilleryOnly = 0.f;
+    float reserveAlert = 1000.f, reserveLeash = 1800.f, reserveCalmSeconds = 4.f;
+    float snipeRadius = 2600.f, snipeLeash = 1200.f, snipeMinRange = 700.f;
+    // Owner 2026-12-06 lane reserve advance: "If the opposing enemies in the lane are in a state of full collapse (all
+    // porc destroyed, enemy units destroyed) and the lane reserve has grown to at least 20 units, then the lane reserve
+    // can push down the lane until it meets resistance of 80% of its metal value, then withdraw."
+    //   collapse_size      at least this many members (0: no advance).
+    //   collapse_band      the lane is clear when no armed enemy static (seen or ghost) and no armed mobile ground enemy
+    //                      (seen or radar) lies within this of the lane line (script's BattleSquadReserveLane).
+    //   collapse_check_seconds the clear-lane scan runs this often while the reserve holds.
+    //   collapse_resist    advancing, it withdraws once armed enemy metal x health within collapse_scan of its centre
+    //                      (statics x static_weight) reaches this share of its own metal.
+    //   collapse_scan      that resistance radius around the reserve's centre.
+    //   collapse_step      the advance anchor runs this far ahead of the reserve's progress along the lane.
+    //   collapse_cooldown_seconds after a withdrawal (or a call home) it does not advance again for this long.
+    float collapseSize = 20.f, collapseBand = 1500.f, collapseCheckSeconds = 5.f;
+    //   collapse_base_skip the clear-lane scan leaves out the last this-many elmos of the lane (the enemy's base core):
+    //                      its defences are the resistance the advance stops at, not a reason never to start.
+    float collapseResist = .8f, collapseScan = 1800.f, collapseStep = 700.f, collapseCooldownSeconds = 90.f;
+    float collapseBaseSkip = 1500.f;
+};
+
+class CBattleSquads {
+public:
+    CBattleSquads(CCircuitAI* ai, CMilitaryManager* military);
+
+    // Load time: behaviour.json "squad_formations". O(T x U) for T templates, U listed units.
+    void ReadConfig(const Json::Value& root);
+    bool HasTemplate(const std::string& name) const { return TemplateIndex(name) >= 0; }
+
+    // Script API. A squad holds at `rally` until Launch.
+    int Create(const std::string& tmpl, const std::string& label, const springai::AIFloat3& rally);
+    bool Add(int squad, CCircuitUnit* unit);
+    bool Launch(int squad);
+    bool SetGoal(int squad, const springai::AIFloat3& goal);
+    // Owner 2026-12-05: the squad escorts `unit`, which stays outside the squad (its own task keeps
+    // moving and firing it); the squad stands in front of its escorted units and goes where they go,
+    // released once every one of them is gone. Followed units of one squad are a set. O(F).
+    bool Follow(int squad, CCircuitUnit* unit);
+    // Live followed units, -1 when the squad no longer exists. O(F).
+    int Following(int squad) const;
+    bool Follows(int squad, int unitId) const;
+    bool Release(int squad, const char* why);
+    // The squad's route for a member (null when the unit is in no squad). O(1) expected.
+    IUnitTask* TaskFor(CCircuitUnit* unit);
+    int SquadOf(int unitId) const;
+    // Live members, -1 when the squad no longer exists.
+    int Size(int squad) const;
+    int Armed(int squad) const;
+    // A live armed member's id (the screen or artillery first joined), else any member, -1 none:
+    // script reads the lane goal from it.
+    int AnyMember(int squad) const;
+    // The order (battle_group::Order as int), -1 when the squad no longer exists.
+    int OrderOf(int squad) const;
+    // Owner 2026-11-25: 1 diving, 0 ordinary battle, -1 gone.
+    int DiveOf(int squad) const;
+    // Owner 2026-11-25: lane choice (script systems/combat/battle_squads.as). The squad's armed
+    // metal x health at its last decision (-1: gone); the armed enemy metal x health within
+    // `width` of a lane path (seen mobiles x1, seen and ghost structures x staticWeight: the
+    // land porc plus the army on it); our other launched squads' value within `width` of it.
+    // O(P x K_p) for P path points and K_p contacts near each, deduplicated; O(P x S) for squads.
+    float Value(int squad) const;
+    float PathEnemy(const std::vector<springai::AIFloat3>& path, float width, float staticWeight);
+    float PathFriends(const std::vector<springai::AIFloat3>& path, float width, int exceptSquad) const;
+
+    // Manager hooks.
+    void Update();
+    void TaskRemoved(IUnitTask* task);
+    void UnitDestroyed(CCircuitUnit* unit, int frame);
+    void EnemyKilled(int attackerId, float metal, int frame);
+    void PressureHit(CCircuitUnit* victim, CEnemyInfo* attacker, bool killed);
+    void PressureDead(int enemyId);
+    std::string Pressure(const springai::AIFloat3& home, const springai::AIFloat3& enemy,
+        float boundary, float radius, int sustain, int minimum);
+    int CommanderState(int target, const springai::AIFloat3& home, const springai::AIFloat3& enemy,
+        float boundary, float radius);
+    bool Defense(int squad, int mode, int target, const springai::AIFloat3& site);
+    int DefenseState(int squad) const;
+    bool ControlsDefensiveFire(const CCircuitUnit* unit) const;
+    int ArtilleryNear(const springai::AIFloat3& site) const;
+    springai::AIFloat3 Position(int squad) const;
+    int RepairTarget(int squad) const;
+    bool HeavyPorc(const springai::AIFloat3& point, float margin);
+    // Owner 2026-12-06 lane reserve (ReserveSquads.cpp): the squad parks at `post` (behind the furthest front porc,
+    // inside our jammer), guards the `porc` positions (furthest first) and the post, pushes armed mobiles that come
+    // within reserve_alert of them back from 98% of each member's true reach, then returns; with no such threat its
+    // listed guns snipe enemy static artillery that reaches a front porc, the rest screening in front of them.
+    // porcValue: the metal of the guarded porc (it fights beside the reserve). O(P) for P porc (at most 32).
+    bool Reserve(int squad, const springai::AIFloat3& post, std::vector<springai::AIFloat3>&& porc, float porcValue);
+    // The lane the reserve may advance down once it is clear (collapse_*): from the front porc toward the enemy, at
+    // most 32 points. Empty: no advance. O(L).
+    bool ReserveLane(int squad, std::vector<springai::AIFloat3>&& lane);
+    // 0 hold at the post, 1 push, 2 snipe, 3 outnumbered (holds at the post and fires), 4 advance down a clear lane,
+    // 5 withdraw to the post, -1 gone or not a reserve.
+    int ReserveMode(int squad) const;
+
+    static constexpr int UPDATE_FRAMES = 15;
+
+private:
+    using Rank = squad_formation::Rank;
+    struct Member {
+        int id = -1;
+        Rank rank = Rank::SCREEN;
+        springai::AIFloat3 sent = springai::AIFloat3(-1.f, 0.f, -1.f);
+        springai::AIFloat3 sentNext = springai::AIFloat3(-1.f, 0.f, -1.f); // paired Brush MOVE continuation
+        int fireFrame = -100000;
+        int sentFrame = -100000;  // owner 2026-11-29: when its slot was last sent (displaced-member resend)
+        int joined = 0;  // frame it joined (the loss log's field life)
+        int countedPass = -1; // fired census epoch, no per-member set search
+        int enteredPass = -1; // starting cohort; reinforcements cannot dilute losses
+        std::vector<std::pair<int,int>> reloads; // ground weapon index -> last own reload frame
+        int passSlot = -1; // fixed while brushing; recruitment/deaths do not reflow survivors
+        int attackUntil = -1; // commander intercept: end frame of its current real ATTACK window
+        // owner 2026-12-06 fire_first: what the squad holds this member to fire on, and since when
+        int fireTarget = -1, fireOrder = -100000;
+        bool fireHeld = false, fireApproach = false;
+        // owner 2026-12-06 group moves: the squad order and the lead its slot was last sent with
+        battle_group::Order sentOrder = battle_group::Order::NONE;
+        float sentLead = 0.f;
+    };
+    struct Squad {
+        int id = -1, tmpl = -1;
+        std::string label;
+        std::vector<Member> members;
+        CRouteTask* route = nullptr;
+        bool launched = false, homeward = false, reforming = false, entryPlanned = false, entryComplete = false, passSwept = false;
+        springai::AIFloat3 rally, goal = springai::AIFloat3(-1.f, 0.f, -1.f);
+        springai::AIFloat3 anchor = springai::AIFloat3(-1.f, 0.f, -1.f);
+        springai::AIFloat3 reformGoal = springai::AIFloat3(-1.f, 0.f, -1.f);
+        squad_formation::Rows rows;
+        ranged::Point forward{1.f, 0.f};
+        battle_group::Order order = battle_group::Order::NONE;
+        int orderFrame = -1, nextFrame = 0, nextLog = 0, waitSince = -1, target = -1;
+        bool ghostHeld = false;
+        bool dive = false;       // owner 2026-11-25: rolled at launch (dive_chance)
+        bool escort = false;     // owner 2026-12-05: Follow made it an escort squad
+        std::vector<int> follow; // owner 2026-12-05: the units it escorts (not members)
+        trade::Ledger trades;
+        float momentum = 0.f, own = 0.f, hostile = 0.f;
+        int created = 0;
+        int withdrawStreak = 0;  // consecutive withdraw wishes (Settle)
+        // Owner 2026-12-05: the current bounded withdrawal leg (withdraw_max): where the guns stood, the
+        // way home and how far.
+        springai::AIFloat3 legFrom = springai::AIFloat3(-1.f, 0.f, -1.f);
+        ranged::Point legDir{0.f, 0.f};
+        float legDist = 0.f;
+        // Owner 2026-12-06: the remembered target (target_memory_seconds): place, armed structure reach, id, frame seen.
+        springai::AIFloat3 memPos = springai::AIFloat3(-1.f, 0.f, -1.f);
+        float memReach = 0.f; int memId = -1, memFrame = -1;
+        // Owner 2026-12-06: ghost targets taken (ghost id, first frame aimed, frame it is left until), bounded by
+        // the ghosts near the squad; pruned once left past their ignore window.
+        struct GhostAim { int id, since, until; };
+        std::vector<GhostAim> ghostAims;
+        // Owner 2026-12-06: stall check (stall_seconds): where the guns stood and since when.
+        springai::AIFloat3 stallPos = springai::AIFloat3(-1.f, 0.f, -1.f);
+        int stallFrame = -1;
+        int assaultPorc = -1;    // owner 2026-12-04: the outranging structure this squad is assaulting
+        int assaultSince = -1;   // frame the assault began (held at least 10 s unless the structure dies or is heavily guarded)
+        // Owner 2026-12-03: the front's (screen + utility) HP at the last decision, HP of front members
+        // lost since, the smoothed loss rate (share of front HP per second) and the collapse end frame.
+        float frontHp = -1.f, frontDeaths = 0.f, lossRate = 0.f; int frontFrame = -1, collapseUntil = -1;
+        int defense=0, focus=-1, guarding=-1, phaseFrame=-1, passSize=0, passLost=0;
+        int defenseState=0; // 1 heavy porc blocks, 2 repairing, 3 guarding, 4 assault fighting, 5 assault seeking
+        int unreachableSince=-1; // Intercept: 6 patrols inaccessible target, 7 timed out
+        defensive::Phase phase=defensive::Phase::GATHER;
+        ranged::Point arcBack{1.f,0.f};
+        float arcAngle=0.f, arcSign=1.f;
+        float swipeStartAngle=0.f;
+        springai::AIFloat3 peelTarget;
+        float peelRadius=0.f;
+        float peelDistance=0.f;
+        ranged::Point travelDirection{};
+        float slowestSpeed=0.f;
+        int firedCount = 0;
+        int passFrame = -1;
+        int passFormation = 0; // includes utilities, frozen at pass entry
+        // Owner 2026-12-06 lane reserve (Reserve): the post, the guarded porc (furthest first), their metal, the mode.
+        bool reserve = false;
+        springai::AIFloat3 post = springai::AIFloat3(-1.f, 0.f, -1.f);
+        std::vector<springai::AIFloat3> porc;
+        float porcValue = 0.f;
+        int reserveMode = 0, reserveFrame = -1;
+        // Advance down a collapsed lane (collapse_*): lane line, progress along it, cooldown, next clear-lane scan.
+        std::vector<springai::AIFloat3> lane;
+        bool advancing = false, withdrawing = false;
+        float laneProgress = 0.f, resistance = 0.f;
+        int advanceFrame = -1, advanceCooldown = -1, collapseCheck = -1;
+        int pushTarget = -1;   // the enemy the last push placed against (-1: not pushing)
+    };
+
+    int TemplateIndex(const std::string& name) const;
+    Rank RankOf(const BattleSquadTemplate& t, const CCircuitDef* def) const;
+    CRouteTask* EnsureRoute(Squad& s);
+    void Decide(Squad& s, int frame);
+    void DecideEscort(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
+    // Owner 2026-12-06 lane reserve (ReserveSquads.cpp). O(M log M + K x P + K_s x G) per decision for M members,
+    // K contacts near the post and porc, P porc, K_s static contacts and G guns (a handful each).
+    void DecideReserve(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, float own, bool hasUtility, bool hasArtillery, int frame);
+    // retarget: a new push target, sent at once past the correction_seconds gate (MaySend).
+    void PlaceReservePush(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& target, bool retarget, int frame);
+    // Collapse advance helpers: the lane is clear of armed enemies (O(K x L) over every contact and ghost, every
+    // collapse_check_seconds), a lane point at a distance along it, a position's distance along it (O(L)).
+    bool LaneClear(const Squad& s, const BattleSquadTemplate& t);
+    springai::AIFloat3 LanePoint(const Squad& s, float along) const;
+    float LaneAlong(const Squad& s, const springai::AIFloat3& p) const;
+    void Place(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3* target, float targetReach, int frame);
+    // owner 2026-12-06 fire_first: true while the member is held to fire (or walked in by ATTACK); O(K) for the
+    // K contacts within its reach + fire_approach. FireRelease hands a held member back to its slot.
+    bool FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, CCircuitUnit* unit, int frame);
+    bool MaySend(const Squad& s, const BattleSquadTemplate& t, const Member& m, CCircuitUnit* unit, const springai::AIFloat3& point, float forwardStep, int frame) const;
+    void FireRelease(Squad& s, Member& m, CCircuitUnit* unit);
+    float GhostDepth(const springai::AIFloat3& p, float margin, float maxRange) const;
+    float StandoffFor(CCircuitUnit* unit, const springai::AIFloat3& target, ranged::Point dir, float fraction);
+    // owner 2026-12-06 true_reach: the height-aware 2-D reach from `from` to `to` of a def's longest ground-capable
+    // weapon (else its longest; groundOnly: 0 then), 0 if unarmed. O(W) for its W weapons.
+    float TrueReach(CCircuitDef* def, const springai::AIFloat3& from, const springai::AIFloat3& to, bool groundOnly = false);
+    bool TryMerge(Squad& s, int frame);
+    void MoveMembers(Squad& from, Squad& into, int frame);
+    bool Claim(Squad& s, CCircuitUnit* unit);
+    void Drop(int squadId, const char* why);
+    void DecideDefense(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
+    bool ReformPoint(const Squad& s,const BattleSquadTemplate& t,const springai::AIFloat3& centre,
+        const springai::AIFloat3& goal,int frame,springai::AIFloat3& point);
+    void PlaceDefense(Squad& s, const BattleSquadTemplate& t, int frame,
+        const springai::AIFloat3* target, bool focus);
+
+    CCircuitAI* ai;
+    CMilitaryManager* military;
+    std::vector<BattleSquadTemplate> templates;
+    std::map<int, Squad> squads;              // id order: deterministic
+    std::unordered_map<int, int> squadOf;     // member id -> squad id
+    std::vector<int> nearby;                  // reused contact buffer
+    std::vector<int> fireNearby;              // reused: FireStep's contacts in one member's reach
+    std::vector<springai::AIFloat3> gunSpots; // reused: this decision's gun positions (mobile_reach_margin)
+    std::vector<CCircuitUnit*> reserveGuns;   // reused: a reserve's listed guns on its route (snipe)
+    std::vector<int> pressureIndex;           // id -> current snapshot slot, rebuilt on each pressure query
+    std::vector<int> counted;                 // reused: contact ids already summed by PathEnemy
+    std::vector<std::pair<int, std::string>> releases;  // applied after the update loop
+    int nextId = 1;
+    std::map<std::pair<int,int>, defensive::Growth> growing;
+    defensive::ForceMemory brushForce;
+};
+
+} // namespace circuit

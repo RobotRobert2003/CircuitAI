@@ -28,6 +28,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace circuit {
@@ -55,10 +56,47 @@ struct CommanderConcealState {
     float stillSeconds=0,movingSeconds=0,energy=0,window=0;
 };
 struct CommanderRetreatState {
-    bool energy=false; int energyPlan=-10000; springai::AIFloat3 energyGoal{-1,0,-1};
+    bool energy=false; int energyPlan=-10000,energyCalm=-1; springai::AIFloat3 energyGoal{-1,0,-1};
     int energyThreat=-1,energyLogNext=0; // D-472: last threatened frame while latched; INV-255 log limit
     bool health=false; int healthPlan=-10000,healthShotUntil=-1; springai::AIFloat3 healthGoal{-1,0,-1};
     int lastTaskType=-1;    // D-389: detects the end of a retreat lease
+};
+// Owner 2026-11-01: withdrawal from scouted enemy laser towers (keep-out) and
+// from shelling detected by the commander's own health-loss rate.
+struct CommanderKeepOutState {
+    bool active=false;            // a keep-out/shelling withdrawal owns the commander
+    const char* reason="";
+    int goalPlan=-10000,shelledUntil=-1,logNext=0;
+    springai::AIFloat3 goal{-1,0,-1};
+    int diveTarget=-1,diveStart=-1,diveUntil=-1; // a rare D-gun dive on one tower
+    float lastHp=-1; int lastHpFrame=-10000;
+    std::vector<std::pair<int,float>> losses; // (frame, health lost) inside the loss window
+    // Owner 2026-11-02: drone fire. droneHit: last frame a known drone damaged
+    // the commander; droneUntil: the withdrawal holds until this frame.
+    int droneHit=-10000,droneUntil=-1;
+};
+// Owner 2026-11-06 retreat doctrine (CommanderSafety.cpp, Doctrine): fire it
+// cannot answer, outranging T2/T3, spam after the opening and the T3 2-second
+// rule. Frames are -10000 when never set.
+struct CommanderDoctrineState {
+    int unseenHit=-10000;   // damaged by a shooter out of LOS (or no attacker id)
+    int rangedHit=-10000;   // damaged by a visible shooter beyond our laser reach
+    int airHit=-10000;      // damaged by an aircraft
+    bool airDrone=false;    // owner 2026-12-02: that aircraft was a drone
+    springai::AIFloat3 hitFrom{-1,0,-1}; // last known position of such a shooter
+    bool active=false;      // the doctrine owns the commander (retreat or hold)
+    const char* reason="";
+    int goalPlan=-10000; springai::AIFloat3 goal{-1,0,-1};
+    bool holding=false;     // standing still cloaked (spam at a jammer, T3 ambush)
+    int spamUntil=-1;       // spam retreat held until this frame
+    int recloakUntil=-1;    // after a T3 shot: no new T3 approach until cloaked again
+    int shot=-1,shotTarget=-1; // pending doctrine D-gun (frame ordered, target)
+    bool cloak=false;       // last doctrine cloak decision (hysteresis)
+    int since=-10000;       // frame the current retreat reason started (minimum hold)
+    int approachTarget=-1,approachUntil=-1; // a started T3 approach is kept to its shot (bounded)
+    int shotCloakUntil=-1;  // after any doctrine D-gun: no new funded T3 approach until cloaked again (bounded)
+    const char* lastReason=""; // reason held through the minimum retreat time
+    int logNext=0;
 };
 struct CommanderFallbackState {
     // D-293 fallback: held until `until`, porc line replanned once/second.
@@ -125,6 +163,9 @@ struct CommanderFrontState {
     bool territoryPending=false;
 };
 struct CommanderWorkState : commander::WorkIdentity<IUnitTask> {
+    int stationaryAssistNext=0; // transient polling deadline, no target ownership
+    IUnitTask* stationaryAssistOwner=nullptr; // identity only, never dereferenced
+    springai::AIFloat3 stationaryAssistPosition;
     // D-299 work ladder. lineUntil keeps the last fallback line's turret
     // quota open after the fallback ends; task is the last ladder task
     // (address compared only, never dereferenced) that Deploy must not
@@ -153,6 +194,7 @@ struct CommanderWorkState : commander::WorkIdentity<IUnitTask> {
     float reclaimMetalRoom=0,reclaimEnergyRoom=0;
     const char* reclaimReason="not_offered"; // static labels, no allocation/feature ownership
     bool lineDone=false,radarCovered=false,held=false; // held: offered under a fallback
+    float reach=0; // AdoptFrontWork: how far task may be kept, else front radius
     springai::AIFloat3 lineAnchor{-1,0,-1},lineThreat,radarPos{-1,0,-1};
     commander::FallbackBoundary boundary; // perimeter when task was offered
     std::map<int,int> timedNext;
@@ -166,8 +208,12 @@ struct CommanderState : control::ControlledState {
     int detourNext=0,detourFails=0;
     bool immediatePending=false;
     float detourDist=0.f; // distance to the front at the last detour MOVE
-    // Same-goal MOVE resend backoff (owner 2026-10-19).
-    int moveSent=-10000,moveResends=0;
+    // Same-goal MOVE resend backoff (owner 2026-10-19); anyMoveSent: the last
+    // MOVE of any goal (owner 2026-10-24: at most one commander MOVE per second).
+    int moveSent=-10000,moveResends=0,anyMoveSent=-10000;
+    // Priority D-gun (owner 2026-10-20): frame of the pending override shot,
+    // its target, and when that target first stood in reach.
+    int priorityShot=-1,priorityTarget=-1,priorityInReach=-1;
     springai::AIFloat3 moveGoal{-1,0,-1};
     float budget=0;
     bool deployed=false,invalidated=false;
@@ -177,6 +223,8 @@ struct CommanderState : control::ControlledState {
     std::vector<routecommand::Command> route;
     CommanderConcealState conceal;
     CommanderRetreatState retreat;
+    CommanderKeepOutState keep;
+    CommanderDoctrineState doctrine;
     CommanderFallbackState fallback;
     CommanderT3State t3;
     CommanderFrontState front;
@@ -195,17 +243,92 @@ struct CommanderCombatConfig {
     float detectionMargin=32;
     float moveResendSeconds=0;   // 0: a swallowed/failed MOVE is resent every tick
     float afusDefenceRadius=0;   // opt-in script policy; zero preserves ordinary combat
+    // Owner 2026-10-20: a Juggernaut, Titan, Behemoth or Sol Invictus in D-gun
+    // reach is shot ahead of everything else (script priority_dgun 0 = off).
+    float priorityDGun=1;
     float sensorMemory=10;       // seconds a lost mobile sensor still counts (D-293)
 };
 struct CommanderSafetyConfig {
     float healthRetreat=0,healthShotSeconds=2;
+    // Owner 2026-11-01: a health retreat lasts until healthRecover (0: combat.recover).
+    float healthRecover=0;
     float decoyHealthRetreat=.9f,decoyHealthRecover=.95f;
     float decoyBait=1; // reuse safety/lane work, never plan a real-commander D-gun attack
     float jamSafe=0,jamHeavyCost=900;
+    // Owner 2026-11-25 (Swirly Rock, AI 14 armcom 573): a FRONT commander's front
+    // goal and work sites stay inside live friendly jammer cover (jammer radius
+    // minus jamLeashMargin; a mobile jammer adds jamLeashMobileLead, it follows).
+    // Off while no active jammer stands within jamLeashSearch (early game).
+    float jamLeash=0,jamLeashMargin=64,jamLeashSearch=3000,jamLeashMobileLead=128;
+    // Owner 2026-11-25: once the leash was on and the last jammer is gone, the
+    // commander holds jamLeashHoldBehind behind the furthest forward friendly
+    // porc on its lane (no goal or work site ahead of that) until a new jammer
+    // is live (jamLeashHold 1).
+    float jamLeashHold=0,jamLeashHoldBehind=300;
     float cloakEnergyRetreat=0,cloakRetreatDistance=600;
     // D-472: seconds without threat after which an energy retreat whose
     // reserve the team cannot store ends anyway. 0 keeps the D-373 latch.
     float cloakEnergyRelease=0;
+    // Owner 2026-11-01 tower keep-out: stay towerMargin outside the weapon range
+    // of scouted enemy LLTs, Beamers, Twin Guards and Cacophonies; dive one alone
+    // rarely (towerDiveChance per tower per towerDiveCooldown seconds).
+    float towerKeepOut=1,towerMargin=100,towerDiveChance=0,towerDiveCooldown=180,towerDiveHealth=.85f;
+    // Owner 2026-11-03 porc keep-out: every commander also stays towerMargin
+    // outside the reach of (a) any ghost porc, an armed enemy structure image out
+    // of radar and LOS whose spot was not seen empty, and (b) seen heavy porc,
+    // armed structures of techlevel >= porcHeavyTech. Super/long-range statics
+    // (land reach > porcMaxRange: LRPC, nukes) are left out. Only a D-gun on a
+    // nearby T3 (T3Exempt) may enter. 0 = off.
+    float porcKeepOut=1,porcMaxRange=2000,porcHeavyTech=2;
+    // Owner 2026-11-07 (Baryon Tar Lake: AI 15's commander stood 875 inside a
+    // seen row of Amputators for a ghost radar): seen or radar porc below
+    // porcHeavyTech is a disc too when its reach beats the commander's laser by
+    // doctrine rangedMargin. 0 = off.
+    float porcOutrange=1;
+    // Shelling: health lost per second over shellWindow, mostly unexplained by
+    // visible enemies in reach, with no radar dot closer than shellDotRange.
+    // The commander steps shellStep back, keeps out of a shellZone disc there
+    // for shellZoneSeconds and holds the withdrawal shellHold seconds. 0 rate = off.
+    float shellLossRate=35,shellWindow=5,shellUnexplained=.5f,shellDotRange=500;
+    float shellStep=600,shellZone=450,shellZoneSeconds=45,shellHold=8;
+    // Owner 2026-11-02: under drone fire (carrier/hive drones) the commander
+    // withdraws droneStep toward its rear and holds droneHold seconds after the
+    // last drone hit. A nearby T3 it can D-gun still comes first. 0 = off.
+    float droneRetreat=1,droneHold=6,droneStep=600;
+    // Owner 2026-11-04: commanders never pursue a group of enemy T1/T2
+    // combatants worth at least heavyMetal together (members within
+    // heavyGroupRadius of each other). A member at most heavyLeash beyond D-gun
+    // reach may be stepped toward and shot (PriorityDGun), never farther. Each
+    // member's weapon range plus heavyMargin is a keep-out zone held heavyHold
+    // seconds after it was last seen there, so the keep-out withdrawal walks
+    // the commander away and the front goal and work sites stay outside. A T3
+    // nearly in D-gun reach (T3Exempt) still comes first. Not at home. 0 = off.
+    float heavyNoChase=1,heavyMetal=600,heavyGroupRadius=400,heavyLeash=50,heavyHold=6,heavyMargin=100;
+};
+// Owner 2026-11-06 retreat doctrine levers (doctrine 0 = the old behaviour).
+struct CommanderDoctrineConfig {
+    float doctrine=1;
+    float cloakRunway=5;     // seconds the bank must fund a moving cloak to switch it on
+    float cloakKeep=1;       // ...and to keep an active doctrine cloak on
+    float hitHold=3;         // retreat held this long after the last hit it cannot answer
+    float rangedMargin=50;   // a visible shooter this far beyond our laser reach is "from range"
+    float t3Close=2;         // a T3 is approached only when D-gun reach is this many seconds away
+    float t3Margin=100;      // elmos past a T3's weapon reach that still count as danger
+    float recloakSeconds=8;  // bound on the after-shot wait for the cloak to come back
+    // Owner 2026-11-23 (Smolders, unit 14540 vs Titan): with a T3 approached or
+    // near and the cloak funded, the doctrine D-gun takes T3s only (1; 0 = any
+    // enemy in reach, the old rule). After any doctrine D-gun a funded commander
+    // starts no new T3 approach until cloaked again, for at most t3CloakWait s (0 = off).
+    float t3OnlyShots=1;
+    float t3CloakWait=5;
+    float outrangeTier=2;    // mobile tier from which an outranging shooter forces a retreat
+    float spamMinutes=10,spamCount=5,spamCost=150,spamRange=2,spamHold=5;
+    float jammerSearch=3000; // spam retreat looks for an active friendly jammer this far
+    float step=600;          // retreat step
+    float supportHoldFire=1; // a support/posture cloak holds fire (no decloak on air or spam)
+    // A T3 inside baseRadius of our base (and not walking out) may be closed on
+    // cloaked from up to baseApproach, the old priority D-gun reach (0 = off).
+    float baseRadius=1500,baseApproach=1000;
 };
 // D-389 cloak posture levers (commander-cloak-policy.md section 4.4).
 struct CommanderCloakConfig {
@@ -239,8 +362,21 @@ struct CommanderGroupConfig {
     float jammerGain=.25f,jammerSpacing=.6f,jammerHold=10,jammerOutage=60;
     float mexPriority=3,radarPriority=2,linePriority=1;
     float sensorDefenseBand=3; // weapons at/above this band precede sensor work
+    float lightFloor=2; // owner 2026-11-02: light towers kept within radius, ahead of sensors and nanos (0 off)
+    // Owner 2026-12-02: droneMin+ distinct enemy drones hitting our units within droneRadius of the
+    // group anchor in the last droneSeconds: the nearest free seat or the commander (within
+    // droneReach) builds one light T1 AA (drone_aa units: Nettle/Thistle/Bramble) by the drone AA
+    // site rules, until droneMax static AA cover the anchor; one order per droneCooldown. 0: off.
+    float droneAA=0,droneMin=3,droneRadius=900,droneSeconds=8,droneMax=2,droneCooldown=20,droneReach=1200;
     float combatDistance=1000,combatMemory=30,radius=600;
     float maintenance=1,lineReviewSeconds=5,projectHoldSeconds=30;
+    // Owner 2026-11-03: probe Juno. 3+ jammed ghost images (in our radar, no
+    // signature) within junoPorcRange of our forward-most porc, and the
+    // junoSeconds minimum income above junoMetal / junoEnergy: the group's T1
+    // constructor builds a Juno junoBehind behind the porc nearest them.
+    float junoProbe=0,junoMetal=45,junoEnergy=1200,junoSeconds=10,junoPorcRange=1200;
+    float junoBehind=250,junoHoldSeconds=180,junoMax=2;
+    float rebaseGap=0,rebaseBehind=300,rebaseSeconds=10;
     // D-475 tactical queue: launchers in a reserved block, once the group has
     // tacticalT2 T2 members (0: off), more than tacticalMetal stored metal and
     // energy above tacticalEnergy of storage without a stall.
@@ -292,17 +428,60 @@ struct CommanderGroupConfig {
     // D-476: expansion jobs the group runs at once (one per constructor); 1
     // keeps the single shared job of D-470 and earlier.
     float expansionJobs=1;
+    // Owner 2026-11-30 (CommanderPad.cpp): a "pad" is the ground within padRadius of a group
+    // build site. At most padArtilleryMax T2 pop-up artillery (artilleryT2Defs) and padHltMax
+    // T1.5 heavy laser towers (padHltDefs) of ours stand or are queued in one pad (0: no cap).
+    // Further forward is a new pad; porc_front_line.as reclaims the ones left behind.
+    float padRadius=500,padArtilleryMax=0,padHltMax=0;
+    // Owner 2026-11-30 (Mescaline, AI 15: 9 Twin Guard nanos within ~550 elmos): at most padNanoMax construction
+    // turrets (padNanoDefs) of ours per pad; the nano debt (D-483) owed past that is dropped, not kept. 0: no cap.
+    float padNanoMax=0;
+    // Owner 2026-11-30 (terrain/HighGround.h): group static artillery goes to the highest reachable buildable
+    // ground at least highGroundGain above its site within highGroundRadius, no more than highGroundForward
+    // further towards the enemy; else the site stands. highGround 0: off.
+    float highGround=0,highGroundRadius=300,highGroundGain=24,highGroundForward=64;
+    // Owner 2026-12-02: higher ground no seat can stand within build distance of is asked of an AIR ally's air
+    // constructors (script AirBuildRequest, CommanderAirAsk*); that gun is not built on the ground site while the
+    // ask is pending (highGroundAirPendingSeconds) or after an AIR built it (highGroundAirServeSeconds); a failed
+    // ask builds on the ground site and asks nothing for that spot for highGroundAirRetrySeconds. 0: off.
+    float highGroundAir=0,highGroundAirPendingSeconds=290,highGroundAirServeSeconds=1200,highGroundAirRetrySeconds=600;
+    // Owner 2026-12-04 (Glitters AI 10 Rattlesnake on a slope below a plateau 280 elmos ahead): air-only high ground
+    // may lie up to highGroundAirForward ahead of the site, and beats a reachable ground spot when it stands at least
+    // highGroundAirPrefer higher. highGroundAirPrefer < 0: a reachable ground spot always wins (old behaviour).
+    float highGroundAirForward=300,highGroundAirPrefer=64;
+    // Owner 2026-12-04 (Stronghold AI 14 Gauntlet, ~455 plateau 430 elmos to the side): high ground out to
+    // highGroundFarRadius counts when it stands highGroundFarGain more above the site than highGroundGain asks.
+    float highGroundFarRadius=480,highGroundFarGain=64;
+    // Owner 2026-11-30: a finished T2 special launcher (launcherDefs) of ours within
+    // launcherHeavySearch of the anchor gets one T2 heavy porc (launcherHeavyDefs)
+    // launcherHeavyAhead elmos ahead of it towards the enemy, by a T2 seat; a heavy of
+    // any team within launcherHeavyRadius of that point covers it. Metal: bank at least
+    // launcherHeavyBank of the heavy's cost, or spare income >= artillerySpare. 0: off.
+    float launcherHeavy=0,launcherHeavyAhead=260,launcherHeavyRadius=350,launcherHeavySearch=1400;
+    float launcherHeavyBank=.5f;
+    // Owner 2026-11-30: T2 seats rebuild T2 static jammers (groupJammer2) until at least
+    // jammerRebuildTarget of the lane samples from jammerRebuildBehind behind to
+    // jammerRebuildAhead ahead of the anchor are jammed; checked every
+    // jammerRebuildSeconds, from jammerIncome metal/s and jammerRebuildEnergy energy/s. 0: off.
+    float jammerRebuild=0,jammerRebuildTarget=.6f,jammerRebuildBehind=1000,jammerRebuildAhead=300;
+    float jammerRebuildSeconds=5,jammerRebuildEnergy=500;
 };
 struct CommanderFrontConfig {
     float workers=2;
     float distance=1600,standoff=650,radius=500,threat=3;
     float repairCombat=0;
     float solarIncome=0,solarStorage=.2f,solarRadius=300,solarDef=-1;
+    float solarMaxIncome=0; // hard ceiling for new solar offers; 0 disables the ceiling
     // D-490: solarStall>0 also offers the emergency solar while energy stalls
     // above solarIncome; keepOwnBuild>0 keeps the commander on its own
     // construction through a re-evaluation; assistBreakEnergy is the bank share
     // under which (or stalling) an assisting commander breaks off (0: off).
     float solarStall=0,keepOwnBuild=0,assistBreakEnergy=0;
+    // Owner 2026-11-20: once a fusion of ours is finished the commander orders no
+    // front solar (solarFusionStop) and reclaims the front solars it ordered
+    // (solarReclaim) within solarReclaimRadius of the commander; others are
+    // queued as plain reclaim jobs for any builder.
+    float solarFusionStop=1,solarReclaim=1,solarReclaimRadius=1200;
     float assistCloseSeconds=0;  // D-493: assist offers stay closed this long after a break
     float mexSeconds=0,stallSeconds=10,detourSeconds=0; // 0: no detour backoff
     float mexAA=-1,mexLos=0,radarSpacing=500;
@@ -352,6 +531,7 @@ struct CommanderFallbackConfig {
     float goalHoldSeconds=0; // 0: the fallback goal may change every replan
 };
 struct CommanderWorkConfig {
+    float stationaryAssist=1; // assist/repair in reach while the current owner holds
     // D-299 FRONT work ladder. radius 0 = the commander's own LOS.
     float radius=0,clearance=400,repairHealth=.98f,reclaimStorage=.95f,reclaimMetal=1;
     float reclaimEnergy=25,reclaimEnergyStorage=.9f,reclaimEnergyPerMetal=60,reclaimRetry=3;
@@ -362,6 +542,7 @@ struct CommanderConfig {
     CommanderCombatConfig combat;
     CommanderSafetyConfig safety;
     CommanderCloakConfig cloak;
+    CommanderDoctrineConfig doctrine;
     CommanderGroupConfig group;
     CommanderFrontConfig front;
     CommanderT3Config t3;
@@ -391,6 +572,7 @@ public:
     bool Owns(CCircuitUnit* unit) const override;
     void Update() override;
     void Damaged(CCircuitUnit* unit) override;
+    void DamagedBy(CCircuitUnit* unit,CEnemyInfo* attacker) override;
     void MoveFailed(int id) override;
     void WeaponFired(int id,int weapon) override;
     bool ReceiveMessage(const char* message) override { return ReceiveProjectiles(message); }
@@ -401,6 +583,7 @@ public:
     bool Handles(CCircuitUnit* unit) const;
     bool Jammed(CCircuitUnit* unit);
     bool RetreatCloakFunded(CCircuitUnit* unit) const;
+    bool EnergyRetreatFunded(CCircuitUnit* unit) const;
     // D-472: energy the moving-cloak escape needs, and whether the team's
     // storage can hold it (false: the D-373 latch could never release).
     float RetreatCloakReserve(CCircuitUnit* unit) const;
@@ -415,6 +598,8 @@ public:
     // D-488: only on a forward vent; pos moves to the stack site; nullptr: order nothing there.
     CCircuitDef* FrontGeoDef(CCircuitDef* def,springai::AIFloat3& pos,int& facing) const;
     bool OwnsGroupProject(const IUnitTask* task) const { return IsExpansionJob(task); }
+    // Owner 2026-11-02: a committed defense (admitted against seen enemies, or an owner floor)
+    bool CommittedGroupProject(const IUnitTask* task) const { const auto* j=ExpansionSlot(task); return j && j->committed; }
     bool IsGroupMember(int id) const;
     bool SetDefenseRule(int slot,const std::string& key,float value);
     IUnitTask* SupportDefenseWork(CCircuitUnit* unit,int anchor,int first,int second,int third);
@@ -438,9 +623,19 @@ public:
 
     bool ReceiveProjectiles(const char* message);
     IUnitTask* FrontWork(CCircuitUnit* unit,int kind,CCircuitDef* buildDef,float radius);
+    // A script-placed task the FRONT commander walks to (the ghost radar, owner
+    // 2026-10-28): ladder work up to reach from the commander, so Deploy keeps it.
+    bool AdoptFrontWork(CCircuitUnit* unit,IUnitTask* task,float reach);
     bool CanStartRadar(CCircuitUnit* unit);
     void MexFinished(CCircuitUnit* commander, CCircuitUnit* mex);
     bool GroupMayBuild(CCircuitUnit* unit,CCircuitDef* def,const springai::AIFloat3& site) const;
+    // A commander or commander group member never takes work at a site inside a
+    // keep-out zone (scouted laser tower range, recent shelling).
+    bool KeepOutBlocks(CCircuitUnit* unit,const springai::AIFloat3& site) const;
+    bool KeepOutWalkBlocks(CCircuitUnit* unit,const springai::AIFloat3& site) const;
+    // Owner 2026-11-25 jammer leash: true when the leash is active for this
+    // commander and the site lies outside every allowed jammer disc.
+    bool JamLeashBlocks(CCircuitUnit* unit,const springai::AIFloat3& site) const;
     bool CanResumeFrontTask(CCircuitUnit* unit, IUnitTask* task) const;
     // D-490: true when IBuilderTask::Reevaluate must not re-ask the policy for
     // this FRONT commander, because the task is its own construction.
@@ -473,7 +668,16 @@ private:
     // TaskFinished and carries that job's nano debt and hold lease. Fixed
     // array: every lookup is at most MAX_EXPANSION_JOBS pointer compares.
     static constexpr int MAX_EXPANSION_JOBS=6;
-    struct ExpansionJob { IUnitTask* task=nullptr; bool earnsNano=true,nano=false; int until=-1; };
+    // committed (owner 2026-11-02): see GroupProjectAllowed; reset when a new task takes the slot.
+    struct ExpansionJob { IUnitTask* task=nullptr; bool earnsNano=true,nano=false,committed=false; int until=-1; };
+    const ExpansionJob* ExpansionSlot(const IUnitTask* task) const {
+        if(!task) return nullptr;
+        for(const auto& job:expansionJobs) if(job.task==task) return &job;
+        return nullptr;
+    }
+    void CommitExpansionJob(const IUnitTask* task,bool value) {
+        for(auto& job:expansionJobs) if(task && job.task==task) job.committed=value;
+    }
     std::array<ExpansionJob,MAX_EXPANSION_JOBS> expansionJobs{};
     int ExpansionCap() const;
     int ExpansionJobCount() const;
@@ -500,8 +704,71 @@ private:
     bool IsArtilleryDef(const CCircuitDef* def) const;
     bool ArtilleryCrowded(const CCircuitDef* def) const;
     // D-479: one reserved block per definition (T1 and T2 footprints differ).
-    struct TacticalBlock { int group=0; springai::AIFloat3 centre{-1,0,-1}; float radius=0; };
+    // Owner 2026-11-13 (CommanderTactical.cpp BlockLauncherWork): once 2 T2 artillery stand in a block, the
+    // faction's tactical launcher goes flush against its side or back before any more artillery there.
+    // launcher: 0 not yet, 1 ordered (launcherSite), 2 standing or given up.
+    struct TacticalBlock {
+        int group=0; springai::AIFloat3 centre{-1,0,-1}; float radius=0;
+        float axisX=0,axisZ=1,across=0,along=0;
+        int launcher=0,launcherTries=0; springai::AIFloat3 launcherSite{-1,0,-1};
+        bool launcherStood=false; int abandonUntil=0;  // owner 2026-11-19: stood once / abandoned block cooldown
+        mutable int standFrame=-1; mutable bool standValue=false;  // BlockLauncherStanding, cached per frame
+        const IUnitTask* launcherTask=nullptr;  // the block's live launcher order; done=1 marks it standing
+    };
     std::map<int,TacticalBlock> tacticalBlocks;
+    // Owner 2026-11-30 (CommanderPad.cpp): pad caps, the heavy porc ahead of a standing T2
+    // launcher and the front jammer rebuild. Definition lists are script-owned. Jobs are
+    // borrowed like tacticalJob and cleared in TaskFinished; nothing here is serialized.
+    std::vector<int> padHltDefs,padNanoDefs,launcherDefs,launcherHeavyDefs;
+    IUnitTask* launcherHeavyJob=nullptr;
+    IUnitTask* jammerRebuildJob=nullptr;
+    int launcherHeavyNext=0,jammerRebuildNext=0,launcherHeavyFor=-1;
+    mutable int padCapLog=-100000;
+    struct LauncherHeavy { int tries=0,next=0; };
+    std::map<int,LauncherHeavy> launcherHeavies;  // by launcher unit id; pruned when the launcher is gone
+    // The cap that applies to def (artillery or HLT), and the list it counts; 0 when none.
+    int PadCapFor(const CCircuitDef* def,const std::vector<int>** defs) const;
+    // Our units of defs (finished or not) plus our queued group jobs of defs within padRadius of at.
+    int PadCount(const springai::AIFloat3& at,const std::vector<int>& defs) const;
+    bool PadCapReached(const CCircuitDef* def,const springai::AIFloat3& at) const;
+    IUnitTask* GroupLauncherHeavyWork(CCircuitUnit* unit,CCircuitUnit* anchor,int frame);
+    IUnitTask* GroupJammerRebuildWork(CCircuitUnit* unit,CCircuitUnit* anchor,int frame);
+    bool T2Seat(const CCircuitUnit* unit) const;
+    springai::AIFloat3 ForwardAt(const springai::AIFloat3& at) const;
+    // Owner 2026-11-30: `site`, or nearby higher ground for a group artillery def (cfg highGround*).
+    // Owner 2026-12-02: `air` (optional) is set when that gun is left to an AIR's air constructors (pending or
+    // built): the caller orders nothing; `site` is then returned unchanged.
+    springai::AIFloat3 ArtilleryHighGround(CCircuitDef* def,const springai::AIFloat3& site,CCircuitUnit* builder,bool* air=nullptr) const;
+    // Owner 2026-12-02: air-only high ground asked of an AIR by script. Keyed by the 64-elmo cell of the air site;
+    // state 1 = pending or served (no ground gun), 2 = failed (ground site); `until` its end frame. Asks made
+    // since script last drained them wait in airAsksNew. Bounded: one entry per distinct site, expired entries
+    // erased when met; nothing here is serialized (a reload asks again).
+    struct AirAsk { int key=0; int tier=1; springai::AIFloat3 site; };
+    struct AirAskState { int state=0; int until=0; };
+    mutable std::vector<AirAsk> airAsksNew;
+    mutable std::unordered_map<int,AirAskState> airAskStates;
+public:
+    int CommanderAirAskCount() const { return int(airAsksNew.size()); }
+    int CommanderAirAskKey(int i) const { return (i>=0 && i<int(airAsksNew.size()))?airAsksNew[i].key:-1; }
+    int CommanderAirAskTier(int i) const { return (i>=0 && i<int(airAsksNew.size()))?airAsksNew[i].tier:0; }
+    springai::AIFloat3 CommanderAirAskSite(int i) const;
+    void CommanderAirAsksClear() { airAsksNew.clear(); }
+    void CommanderAirResult(int key,bool built);
+private:
+    int BlockArtilleryBuilt(const TacticalBlock& block,bool frames=false) const;
+    // Owner 2026-11-19: no block gun unless this team has a finished EMP launcher
+    // (armemp, cortron, legperdition) standing anywhere; answer cached per frame.
+    bool TeamEmpLauncherStanding() const;
+    bool BlockLauncherStanding(const TacticalBlock& block) const;  // owner 2026-11-20: launcher at this block
+    void BlockAbandon(CCircuitDef* def,TacticalBlock& block,int frame);
+    mutable int empStandFrame=-1,empGateLog=-100000; mutable bool empStand=false;
+    bool BlockLauncherNear(const springai::AIFloat3& site,const CCircuitDef* def) const;
+    CCircuitDef* BlockLauncherDef(CCircuitUnit* unit) const;
+    // Owner 2026-11-19: the def id of a reserved T2 artillery block near `pos` whose launcher is due
+    // (2 guns finished, none ordered or standing), or -1; asked before TacticalChoice so other gates can't skip it.
+    int DueBlockLauncher(const springai::AIFloat3& pos) const;
+    bool FrameInPorc(CCircuitUnit* frameUnit,int frame) const;  // owner 2026-11-20: frame in enemy porc reach
+    IUnitTask* BlockLauncherWork(CCircuitUnit* unit,CCircuitUnit* anchor,CCircuitDef* def,TacticalBlock& block,int frame,bool first=false);
     // D-495 (CommanderArtilleryT1.cpp): the T1 gun's plan, a justified target
     // and a site in its reach outside every known enemy weapon. Built from the
     // side's combat snapshot at most once per artilleryT1EvalSeconds; mutable
@@ -550,6 +817,22 @@ private:
     static constexpr int FRONT_GEO_FAILS=2;
     struct FrontGeoSite { springai::AIFloat3 pos; int fails=0; };
     mutable std::vector<FrontGeoSite> frontGeoSites;
+    // Owner 2026-11-20: sites of the front solars WORK_SOLAR ordered, and the
+    // reclaim jobs for them after a fusion stands (task cleared in TaskFinished).
+    static constexpr int FRONT_SOLAR_SITES_MAX=64,FRONT_SOLAR_RECLAIMS_MAX=4;
+    struct FrontSolarSite { springai::AIFloat3 pos; int defId=-1; };
+    std::vector<FrontSolarSite> frontSolarSites;
+    struct FrontSolarReclaimJob { int target=-1; IBuilderTask* task=nullptr; };
+    std::vector<FrontSolarReclaimJob> frontSolarReclaims;
+    static constexpr int FRONT_SOLAR_RETRY_SECONDS=20;
+    std::vector<std::pair<int,int>> frontSolarRetry;  // solar unit id, frame its next order may come
+    static constexpr int FRONT_SOLAR_COMMANDER_TRIES=3,FRONT_SOLAR_MAX_TRIES=6;
+    std::vector<std::pair<int,int>> frontSolarTries;  // solar unit id, reclaim orders made
+    int frontSolarFusionCheck=-1000000,frontSolarScanNext=0,frontSolarLogNext=0;
+    bool frontSolarFusion=false;
+    bool FrontSolarFusionStands(int frame);
+    void NoteFrontSolarSite(const springai::AIFloat3& pos,int defId);
+    IUnitTask* FrontSolarReclaim(CCircuitUnit* unit,int frame);
     std::vector<int> geoDefs,geoGuardDefs,geoGuardFrontDefs,geoGuardSideDefs;
     // D-481: one plan per guarded geo; each item (front light lasers, then the
     // two side flak) has its own task, so builders work items in parallel.
@@ -578,8 +861,26 @@ private:
     bool TacticalSplit(CCircuitUnit* unit) const;
     springai::AIFloat3 groupNanoSite{-1,0,-1};
     bool groupNanoDue=false;
+    // Owner 2026-11-02: a planned defense admitted while enemies were seen in
+    // the planner radius is committed; later threat/contact/anchor drift must
+    // not release its workers or retire it as an orphan (GroupProjectAllowed).
+    int groupLightNext=0,groupLightCount=0; // light-floor census, once per group/second
+    int groupDroneNext=0; // owner 2026-12-02: next group drone AA check (cooldown after an order)
+    void GroupDroneAA(CCircuitUnit* anchor,int frame);
+    IUnitTask* GroupLightFloor(CCircuitUnit* unit,CCircuitUnit* anchor,int frame);
+    // Probe Juno (owner 2026-11-03): one order at a time, outside the shared group job slot.
+    IUnitTask* GroupJunoProbe(CCircuitUnit* unit,int frame);
+    IUnitTask* junoJob=nullptr; // borrowed until TaskFinished
+    int junoNext=0,junoHoldUntil=0,junoOrderFrame=0,junoIdleSince=-1,junoUnit=-1,junoSkipNext=0;
+    void WatchJunoJob(int frame); // retires a probe Juno order that is built, stuck or abandoned
+    std::array<float,60> junoMetalHist{},junoEnergyHist{}; // per-second income samples, ring
+    int junoHistCount=0,junoHistIdx=0;
     unsigned groupNanoOwed=0;
     int groupNext=0,groupAnchorId=-1,groupMaintenanceNext=0,groupUpgradeNext=0;
+    commander::FrontRebase groupRebase;
+    int groupRebaseNext=0,groupRebaseAnchor=-1;
+    unsigned groupRebaseLane=0;
+    bool GroupRebaseNeeded(CCircuitUnit* anchor,int frame);
     bool GroupCanBuild(CCircuitDef* def,CCircuitUnit* anchor) const;
     bool GroupCanFund(CCircuitDef* def) const;
     std::array<defense::Rule,defense::MAX_RULES> defenseRules;
@@ -704,9 +1005,70 @@ private:
     std::vector<int> jammerIds;
     std::vector<float> jammerRadii;
     void InitJammerRadii();
+    // Jammer leash cache, refreshed once a second per handled commander
+    // (one bounded friendly query of jam_leash_search, jammer defs only kept).
+    struct JamLeashDisc { commander::Point center; float allow=0; int id=-1; bool mobile=false; };
+    struct JamLeashState {
+        std::vector<JamLeashDisc> discs; int frame=-10000,logFrame=-10000; bool active=false;
+        // Hold: latched when cover was active and every jammer vanished.
+        bool hold=false; float holdProgress=-1; int holdPorc=-1;
+    };
+    std::map<int,JamLeashState> jamLeashCache;
+    void RefreshJamLeash(CCircuitUnit* unit,int frame);
+    springai::AIFloat3 JamLeashGoal(CCircuitUnit* unit,const springai::AIFloat3& goal);
     commander::JammerDemandMemory jammerDemand;
     std::map<int,commander::JammerOutage> jammerOutages;
     bool HealthControl(CCircuitUnit* unit,State& s,int frame);
+    // Owner 2026-11-01: the only work a low-health commander keeps is a D-gun on a
+    // nearby T3 (an engaged T3 plan, or a T3 in D-gun reach with the D-gun ready).
+    bool T3Exempt(CCircuitUnit* unit,const State& s,int frame) const;
+    // ---- keep-out and shelling withdrawal (CommanderKeepOut.cpp) ----
+    struct KeepOutZone { commander::Point center; float radius=0; int id=-1,until=-1; bool tower=false,porc=false,ghost=false,heavy=false; };
+    std::vector<KeepOutZone> keepOut; // towers rebuilt once a second; shell zones until expiry
+    // A keep-out disc on the site or the straight walk to it, ignoring discs the
+    // commander already stands in (its withdrawal handles those). Adopted front work.
+    const KeepOutZone* KeepOutOnWalk(CCircuitUnit* unit,const springai::AIFloat3& site) const;
+    int keepOutFrame=-10000,nextDiveFrame=0;
+    std::set<int> towerDefs; bool towerDefsResolved=false;
+    std::map<int,float> porcTech; // static armed def id -> customparams techlevel (cache)
+    struct HeavyCandidate { commander::Point pos; float cost=0,range=0; int id=-1; };
+    std::vector<HeavyCandidate> heavyScratch; // RefreshKeepOut buffer, reused
+    std::map<int,int> diveRolled; // tower id -> frame a new dive roll is allowed
+    float nearestDot=-1; springai::AIFloat3 nearestDotPos; // radar-only contact, from Observe
+    float visibleReachDps=0; // in-LOS weapons whose range reaches the commander, from Observe
+    int dronesInReach=0; springai::AIFloat3 nearestDronePos{-1,0,-1}; // in-LOS enemy drones in weapon reach, from Observe
+    void RefreshKeepOut(CCircuitUnit* unit,int frame);
+    float PorcTech(CCircuitDef* def);
+    const KeepOutZone* KeepOutAt(commander::Point p,float margin=0,bool heavy=true) const;
+    // Owner 2026-11-04: an enemy T1/T2 combatant (no commander, no T3) ...
+    static bool GroupMember(const commander::Contact& c) {
+        return !c.friendly && !c.blocker && !c.t3 && c.combatTier>=1 && c.combatTier<=2;
+    }
+    // ...whose group (members within heavy_group_radius of it) is worth
+    // heavy_metal or more: never walked toward beyond D-gun reach + heavy_leash.
+    // Lazy per observation: O(E) per asked contact, at most once each.
+    bool HeavyGroup(int index);
+    bool HeavyChaseBlocked(int index,float distance,float reach) {
+        return distance>reach+cfg->safety.heavyLeash && HeavyGroup(index);
+    }
+    std::vector<float> groupMetal; int observeSerial=0,groupMetalSerial=-1;
+    springai::AIFloat3 KeepOutGoal(CCircuitUnit* unit,const springai::AIFloat3& goal) const;
+    springai::AIFloat3 WithdrawGoal(CCircuitUnit* unit,State& s,const springai::AIFloat3& pos,bool shelled,int frame,bool droned=false);
+    bool TowerDive(CCircuitUnit* unit,State& s,const KeepOutZone& zone,int frame);
+    bool SafetyWithdraw(CCircuitUnit* unit,State& s,int frame);
+    // ---- owner 2026-11-06 retreat doctrine (CommanderSafety.cpp) ----
+    bool DoctrineOn(CCircuitUnit* unit) const;
+    bool Doctrine(CCircuitUnit* unit,State& s,int frame);
+    // Seconds the bank keeps a cloak (moving or still) running at present income.
+    float CloakRunway(CCircuitUnit* unit,bool moving) const;
+    // The doctrine cloak: on at cloak_runway seconds, kept down to cloak_keep.
+    bool DoctrineCloak(CCircuitUnit* unit,State& s,bool moving);
+    float LaserRange(CCircuitDef* def);
+    std::map<int,float> laserRanges;
+    std::set<int> spamDefs; bool spamResolved=false;
+    bool IsSpam(CCircuitDef* def,const commander::Contact& c);
+    bool DoctrineShot(CCircuitUnit* unit,State& s,int frame,bool t3Only,const springai::AIFloat3* after);
+    springai::AIFloat3 DoctrineGoal(CCircuitUnit* unit,State& s,const springai::AIFloat3& pos,commander::Point threat,bool spam,int frame);
     // KI-756: the engine's cell coverage decides jamming; radius is the
     // nominal disc, only the outer bound of a firing-point search.
     struct JamZone { commander::Point center; float radius; commander::JamCell cell; int cells=0; bool mobile=false; };
@@ -727,7 +1089,12 @@ private:
     bool Intercept(CCircuitUnit* unit,State& state,int frame);
     void EndT3(CCircuitUnit* unit,State& state,int frame,const char* reason);
     void Decline(CCircuitUnit* unit,State& state,const commander::Contact& target,int frame,const char* reason);
-    bool Fire(CCircuitUnit* unit,State& state,const commander::Line& line,int frame,bool acceptT3Risk=false,bool acceptJamRisk=false);
+    // forced (owner 2026-11-06 doctrine): skip the T3 survival veto, the shot is always taken.
+    bool Fire(CCircuitUnit* unit,State& state,const commander::Line& line,int frame,bool acceptT3Risk=false,bool acceptJamRisk=false,bool forced=false);
+    // Priority D-gun override (CommanderIntercept.cpp, owner 2026-10-20).
+    std::set<int> priorityDefs; bool priorityResolved=false;
+    bool PriorityDGun(CCircuitUnit* unit,State& state,int frame);
+    bool PriorityApproach(CCircuitUnit* unit,State& state,const commander::Contact& target,float distance,int frame,bool shortLeash=false);
     bool FallbackActive(const State& state,int frame) const { return state.fallback.active && frame<state.fallback.until; }
     // Engine reachability indexes sectors by position without bounds checks
     // (KI register, GetClosestSector). Reject garbage/off-map points first.
@@ -742,7 +1109,8 @@ private:
     // script names them in commander.json front_ladder (CommanderFront::Work).
     enum WorkKind { WORK_ASSIST=0,WORK_LINE=5,WORK_REPAIR_DEFENCE=6,WORK_REPAIR_UNITS=7,WORK_RECLAIM=8,
         WORK_TIMED=9,WORK_RADAR=10,WORK_FACTORY=11,WORK_BASE=12,WORK_MEX=13,WORK_ADVANCE=14,WORK_HOLD=15,
-        WORK_MEX_LANE=16, WORK_TERRITORY_LINE=17, WORK_MEX_DEFENCE=18, WORK_GROUP_ASSIST=20, WORK_REPAIR_COMBAT=21, WORK_SOLAR=22 };
+        WORK_MEX_LANE=16, WORK_TERRITORY_LINE=17, WORK_MEX_DEFENCE=18, WORK_GROUP_ASSIST=20, WORK_REPAIR_COMBAT=21, WORK_SOLAR=22,
+        WORK_ADOPTED=23 }; // 23: pending-all AdoptFrontWork (ghost radar), never offered by the ladder
     // D-490 (CommanderAssist.cpp): own construction against assisting, and the low-energy break.
     bool IsOwnConstruction(CCircuitUnit* unit,IUnitTask* task) const;
     bool IsAssisting(CCircuitUnit* unit,IUnitTask* task) const;
@@ -768,6 +1136,7 @@ private:
         const springai::AIFloat3* coveragePoint=nullptr);
 
     IUnitTask* RepairWork(CCircuitUnit* unit,const State& state,bool defence,float radius,int frame,bool stationary=false);
+    void StationaryAssist(CCircuitUnit* unit,State& state,int frame);
     IUnitTask* ReclaimWork(CCircuitUnit* unit,State& state,float radius,int frame);
     IUnitTask* LineWork(CCircuitUnit* unit,State& state,CCircuitDef* buildDef,int frame);
     IUnitTask* RadarWork(CCircuitUnit* unit,State& state,CCircuitDef* buildDef,int frame);

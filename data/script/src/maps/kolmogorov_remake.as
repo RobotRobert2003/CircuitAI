@@ -35,14 +35,14 @@ namespace KolmogorovRemake {
 		StartSpot(AIFloat3(5080, 0, 9578), AiRole::FRONT, false), // P5  front
 		StartSpot(AIFloat3(4290, 0, 7918), AiRole::FRONT, false), // P6  front
 		StartSpot(AIFloat3(3180, 0, 9385), AiRole::FRONT, false), // P7  front
-		StartSpot(AIFloat3( 886, 0, 7215), AiRole::FRONT, false), // P8  front
+		StartSpot(AIFloat3( 886, 0, 7215), AiRole::TECH,  false), // P8 TECH (owner 2026-11-13: was SUPPORT, before that front)
 		StartSpot(AIFloat3(5071, 0,  745), AiRole::FRONT, false), // P9  front
 		StartSpot(AIFloat3(5796, 0, 2298), AiRole::FRONT, false), // P10 front
 		StartSpot(AIFloat3(6466, 0, 3727), AiRole::FRONT, false), // P11 front
 		StartSpot(AIFloat3(7858, 0, 4342), AiRole::FRONT, false), // P12 front
 		StartSpot(AIFloat3(9478, 0, 5145), AiRole::FRONT, false), // P13 front
 		StartSpot(AIFloat3(9309, 0, 3122), AiRole::FRONT, false), // P14 front
-		StartSpot(AIFloat3(7327, 0,  684), AiRole::FRONT, false), // P15 front
+		StartSpot(AIFloat3(7327, 0,  684), AiRole::TECH,  false), // P15 TECH (owner 2026-11-13: was SUPPORT, before that front)
 		StartSpot(AIFloat3(9250, 0, 1160), AiRole::AIR,   false) // P16 air
 	};
 
@@ -56,10 +56,10 @@ namespace KolmogorovRemake {
 	dictionary getFactoryWeights() {
 		dictionary root; // role -> sideDict
 
-		// FRONT role: side specific dictionaries
-		dictionary frontArm; frontArm.set("armlab",2); frontArm.set("armvp",5);
-		dictionary frontCor; frontCor.set("corlab",2); frontCor.set("corvp",5);
-		dictionary frontLeg; frontLeg.set("leglab",2); frontLeg.set("legvp",5);
+		// FRONT role: bots only (owner, 2026-10-26: hilly map, vehicles struggle)
+		dictionary frontArm; frontArm.set("armlab",1);
+		dictionary frontCor; frontCor.set("corlab",1);
+		dictionary frontLeg; frontLeg.set("leglab",1);
 		dictionary frontRole; frontRole.set("armada", @frontArm); frontRole.set("cortex", @frontCor); frontRole.set("legion", @frontLeg);
 		root.set("FRONT", @frontRole);
 

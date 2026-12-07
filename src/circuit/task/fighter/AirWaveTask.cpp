@@ -9,6 +9,7 @@
 #include "task/RetreatTask.h"
 #include "unit/CircuitWDef.h"
 #include "module/MilitaryManager.h"
+#include "module/BuilderManager.h"
 #include "map/ThreatMap.h"
 #include "terrain/TerrainManager.h"
 #include "setup/SetupManager.h"
@@ -18,6 +19,7 @@
 #include "unit/enemy/EnemyUnit.h"
 #include "CircuitAI.h"
 #include "spring/SpringCallback.h"
+#include "spring/SpringUnit.h"
 #include "util/Utils.h"
 #include "util/Performance.h"
 
@@ -44,6 +46,11 @@ using namespace springai;
 #define WAVE_ATTACK_TIMEOUT		(FRAMES_PER_SEC * 150)
 // Smart bearing: probes on a ring at the stand-off distance.
 #define WAVE_BEARING_SAMPLES	12
+// Regroup between passes (owner 2026-11-28): the pass is over once the assembly fraction of
+// bombers has released and none has for WAVE_REGROUP_SETTLE, or WAVE_REGROUP_PASS_WINDOW after
+// the first release (bombers that never drop do not hold the wave over the target).
+#define WAVE_REGROUP_SETTLE		(FRAMES_PER_SEC * 2)
+#define WAVE_REGROUP_PASS_WINDOW	(FRAMES_PER_SEC * 12)
 
 CAirWaveTask::CAirWaveTask(ITaskModule* mgr)
 		: IFighterTask(mgr, FightType::WAVE, 1.f)
@@ -90,7 +97,7 @@ void CAirWaveTask::RemoveAssignee(CCircuitUnit* unit)
     assembled.erase(unit);
     routed.erase(unit); attackAt.erase(unit); attackIssued.erase(unit);
     returnRoutes.erase(unit); returnSteps.erase(unit);
-    operationIdle.erase(unit); operationDestinations.erase(unit); operationArrived.erase(unit);
+    operationIdle.erase(unit); operationDestinations.erase(unit); operationArrived.erase(unit); operationReask.erase(unit);
     if (safeFlight) {
         unit->TrySetFireState(unit->GetCircuitDef()->GetFireState());
         unit->TrySetMoveState(unit->GetCircuitDef()->GetMoveState());
@@ -118,7 +125,20 @@ void CAirWaveTask::Start(CCircuitUnit* unit)
 
 void CAirWaveTask::OnUnitIdle(CCircuitUnit* unit)
 {
-    if (operationPolicy) { operationIdle.insert(unit); return; }
+    if (operationPolicy) {
+        operationIdle.insert(unit);
+        // Owner 2026-12-02: a bomber goes idle the moment its target dies. Chain to the next
+        // target in range now, not at the next task update; once per frame for the wave.
+        const int frame = manager->GetCircuit()->GetLastFrame();
+        if (ChainEnabled() && operationPhase == 2 && chainFrame != frame && IsOperationBomber(unit)) {
+            CEnemyInfo* target = GetStrikeTarget();
+            if (target == nullptr || target->GetUnit() == nullptr || target->IsHidden()) {
+                if (target == nullptr && strikeTargetId >= 0 && completedTargets.insert(strikeTargetId).second) ++targetsDestroyed;
+                TryChainStrike(nullptr, target == nullptr ? "target destroyed" : "target lost");
+            }
+        }
+        return;
+    }
 	const int frame = manager->GetCircuit()->GetLastFrame();
 	switch (state_) {
 		case EState::FORMING:
@@ -152,7 +172,15 @@ void CAirWaveTask::OnWeaponFired(CCircuitUnit* unit, int weaponDefId)
     if (!safeFlight || state_ != EState::ATTACKING || releasedAt.count(unit)) return;
     CWeaponDef* weapon = manager->GetCircuit()->GetWeaponDef(weaponDefId);
     if (weapon == nullptr || weapon->IsParalyzer() || weapon->GetDamage() <= 0.f) return;
-    releasedAt[unit] = manager->GetCircuit()->GetLastFrame();
+    const int frame = manager->GetCircuit()->GetLastFrame();
+    releasedAt[unit] = frame;
+    // Escorts fire too; only a bomber's release counts as a bombing run.
+    if (!operationPolicy || IsOperationBomber(unit)) ++releasedTotal;
+    if (operationPolicy && IsOperationBomber(unit)) {
+        // O(1) pass bookkeeping for the regroup check; reset by BeginOperationAttack.
+        if (attackBomberReleases++ == 0) attackFirstRelease = frame;
+        attackLastRelease = frame;
+    }
     manager->GetCircuit()->LOG("WAVE: released unit=%i weapon=%i", unit->GetId(), weaponDefId);
 }
 
@@ -239,6 +267,11 @@ void CAirWaveTask::SetAssemblyPolicy(float radius, float fraction, int frames)
     assemblyRadius = std::clamp(radius, 64.f, 800.f);
     assemblyFraction = std::clamp(fraction, .5f, 1.f);
     joinFrames = std::clamp(frames, 0, FRAMES_PER_SEC * 60);
+}
+
+void CAirWaveTask::SetAssemblyTimeout(int seconds)
+{
+    assemblyTimeoutFrames = std::clamp(seconds, 0, 600) * FRAMES_PER_SEC;
 }
 
 void CAirWaveTask::SetMissionPolicy(float padding, float inset, float unknown, float scale, float army, float localAA, bool sync)
@@ -453,9 +486,17 @@ bool CAirWaveTask::PickStrikeTarget(const AIFloat3& from, int preference, float 
 	const SEnemyData* best = nullptr;
 	float bestScore = -1.f;
     bool bestLocal = false;
+    // Grid winds outrank every other candidate of this pick (owner 2026-11-01:
+    // other winds stay valid targets but never ahead of a grid). Not for the
+    // "deepest" preference, which ranks by distance alone.
+    const bool gridRank = windGridMinimum > 0 && preference != 1;
+    if (gridRank) RefreshWindGrids();
+    bool bestGrid = false;
     requiredBombers = 0;
     int bestRequired = 0;
     float bestLocalAA = 0.f, bestRisk = 0.f;
+    float blockedScore = -1.f;  // best finished static this wave is too small for
+    int blockedRequired = 0;
     float enemyArmy = 0.f;
     for (const auto& e : circuit->GetEnemyManager()->GetHostileDatas())
         if (!e.IsDead() && !e.IsFake() && e.cdef != nullptr && e.cdef->IsMobile()) enemyArmy += e.cost;
@@ -476,7 +517,7 @@ bool CAirWaveTask::PickStrikeTarget(const AIFloat3& from, int preference, float 
         if (operationPolicy) {
             if (!air_geometry::OperationTargetClass(preference, !isStatic, e.cdef->IsAbleToFly(),
                 e.cdef->IsAttacker(), e.cdef->GetExtractsM() > 0.f || e.cdef->IsWind(),
-                allowedStrikeDefs.count(e.cdef->GetId()) != 0, operationPreference) || e.pos.y < -SQUARE_SIZE * 5) continue;
+                allowedStrikeDefs.count(e.cdef->GetId()) != 0, operationPreference, e.cdef->IsRoleComm()) || e.pos.y < -SQUARE_SIZE * 5) continue;
             // Remembered contacts can guide reconnaissance, but cannot hold a
             // committed wave in an attack/search cycle against a hidden unit.
             CEnemyInfo* known = circuit->GetEnemyInfo(e.id);
@@ -501,6 +542,7 @@ bool CAirWaveTask::PickStrikeTarget(const AIFloat3& from, int preference, float 
             || (preference == 4 && !economic))) continue;
         float routeRisk = 0.f;
         float localAA = 0.f;
+        bool forceShort = false;
         std::vector<AIFloat3> candidateRoute;
         int required = 0;
         if (safeFlight) {
@@ -519,7 +561,7 @@ bool CAirWaveTask::PickStrikeTarget(const AIFloat3& from, int preference, float 
                 required += air_geometry::AttritionReserve(localAA, bomberMetal, localAAReserve);
             }
             if (requiredBombers == 0 || required < requiredBombers) requiredBombers = required;
-            if (!committed && (missionPolicy ? expectedCount < required : damageBudget < e.health * damageMargin)) continue;
+            forceShort = !committed && (missionPolicy ? expectedCount < required : damageBudget < e.health * damageMargin);
         }
 		if (preference == 1) {
 			score = e.pos.SqDistance2D(base);                                   // deepest
@@ -545,9 +587,26 @@ bool CAirWaveTask::PickStrikeTarget(const AIFloat3& from, int preference, float 
             score *= allowedStrikeDefs.at(e.cdef->GetId());
             if (local) score *= 8.f;
         }
-		if (air_geometry::PreferDistrictTarget(district, local, bestLocal, score, bestScore)) {
+        if (preference != 1) score *= air_geometry::UnfinishedStrikeScale(e.isBeingBuilt, isStatic);
+        if (committed && repickMaxPasses > 0.f && passDamage > 0.f && preference != 1)
+            score *= air_geometry::RepickPassScale(e.health * damageMargin / (passDamage * float(std::max(1, expectedCount))),
+                repickMaxPasses, repickPassPenalty, repickOverScale);
+        if (forceShort) {
+            // Too strong for this wave. A finished structure here still keeps
+            // every lower-scored unfinished frame from being picked instead
+            // (owner 2026-11-23): its small health is what made the frame
+            // "killable" while the finished fusions and AFUS were not.
+            if (preference != 1 && isStatic && !e.isBeingBuilt && score > blockedScore) {
+                blockedScore = score; blockedRequired = required;
+            }
+            continue;
+        }
+        const bool grid = gridRank && e.cdef->IsWind() && WindGridOf(e.id) != nullptr;
+		if ((grid != bestGrid && best != nullptr) ? grid
+            : air_geometry::PreferDistrictTarget(district, local, bestLocal, score, bestScore)) {
 			bestScore = score;
             bestLocal = local;
+            bestGrid = grid;
 			best = &e;
             bestRequired = required; bestIngress = candidateRoute;
             bestLocalAA = localAA; bestRisk = routeRisk;
@@ -556,6 +615,13 @@ bool CAirWaveTask::PickStrikeTarget(const AIFloat3& from, int preference, float 
 	if (best == nullptr) {
 		return false;
 	}
+    if (best->isBeingBuilt && !best->cdef->IsMobile() && blockedScore > bestScore && !bestGrid) {
+        // Wait for the force the finished target needs rather than bomb a frame.
+        requiredBombers = blockedRequired;
+        circuit->LOG("WAVE: unfinished %s(%i) skipped: a finished target needs %i bombers, available %i",
+            best->cdef->GetDef()->GetName(), best->id, blockedRequired, expectedCount);
+        return false;
+    }
     if (missionPolicy) {
         requiredBombers = bestRequired; ingress = bestIngress;
         staticAssault = best->cdef->IsAttacker() && !best->cdef->IsMobile();
@@ -564,9 +630,21 @@ bool CAirWaveTask::PickStrikeTarget(const AIFloat3& from, int preference, float 
     }
 	strikeTargetId = best->id;
 	aim = best->pos;
+    int gridWinds = 0;
+    if (const SWindGrid* grid = bestGrid ? WindGridOf(best->id) : nullptr) {
+        // Aim at the grid's central wind so the bombs chain both ways.
+        gridWinds = grid->count;
+        CEnemyInfo* centre = circuit->GetEnemyInfo(grid->centreId);
+        if (centre != nullptr && centre->GetUnit() != nullptr && !centre->IsHidden()
+            && !completedTargets.count(grid->centreId)) {
+            strikeTargetId = grid->centreId;
+            aim = centre->GetPos();
+        }
+    }
 	position = aim;
-	circuit->LOG("WAVE: strike target %s(%i) cost %.0f at (%.0f, %.0f), preference %i",
-			best->cdef->GetDef()->GetName(), best->id, best->cost, aim.x, aim.z, preference);
+	circuit->LOG("WAVE: strike target %s(%i) cost %.0f at (%.0f, %.0f), preference %i, grid winds %i of %zu grids, unfinished %i",
+			best->cdef->GetDef()->GetName(), strikeTargetId, best->cost, aim.x, aim.z, preference, gridWinds, windGrids.size(),
+			int(best->isBeingBuilt));
 	return true;
 }
 
@@ -926,7 +1004,7 @@ void CAirWaveTask::AddTargetFallback(int preference)
 {
     if (!operationPolicy || !offensive || preference == operationPreference
         || (preference != 0 && preference != 2 && preference != 3 && preference != 4
-            && preference != 5 && preference != 7 && preference != 8)) return;
+            && preference != 5 && preference != 7 && preference != 8 && preference != 9)) return;
     if (std::find(targetFallbacks.begin(), targetFallbacks.end(), preference) == targetFallbacks.end())
         targetFallbacks.push_back(preference);
 }
@@ -939,23 +1017,438 @@ void CAirWaveTask::SetAttackHandoffPolicy(bool earlyApproach, float priority, fl
     immediateStrikeRadius = std::clamp(radius, 0.f, 10000.f);
 }
 
+void CAirWaveTask::SetImmediateKillPasses(float passes)
+{
+    immediateKillPasses = std::isfinite(passes) ? std::clamp(passes, 0.f, 100.f) : 0.f;
+}
+
+void CAirWaveTask::SetRepickPolicy(float maxPasses, float passPenalty, float overScale)
+{
+    if (!std::isfinite(maxPasses) || !std::isfinite(passPenalty) || !std::isfinite(overScale)) return;
+    repickMaxPasses = std::clamp(maxPasses, 0.f, 100.f);
+    repickPassPenalty = std::clamp(passPenalty, 0.f, 10.f);
+    repickOverScale = std::clamp(overScale, 0.f, 1.f);
+}
+
+void CAirWaveTask::SetRegroupPolicy(float standoff, int timeoutSeconds, bool betweenPasses)
+{
+    if (!std::isfinite(standoff)) return;
+    regroupStandoff = std::clamp(standoff, 0.f, 6000.f);
+    regroupTimeoutFrames = std::clamp(timeoutSeconds, 0, 120) * FRAMES_PER_SEC;
+    regroupBetweenPasses = betweenPasses;
+}
+
+void CAirWaveTask::SetWindGridPolicy(int minimum, int depth, float link, float priority)
+{
+    if (!std::isfinite(link) || !std::isfinite(priority)) return;
+    windGridMinimum = std::clamp(minimum, 0, 1000);
+    windGridDepth = std::clamp(depth, 1, 50);
+    windGridLink = std::clamp(link, 16.f, 400.f);
+    windGridPriority = std::max(0.f, priority);
+    windGridFrame = -100000;
+    windGrids.clear(); windGridIndex.clear();
+}
+
+void CAirWaveTask::SetWindGridLength(int length)
+{
+    windGridLength = std::clamp(length, 0, 50);
+    windGridFrame = -100000;
+}
+
+void CAirWaveTask::AddWindGridDef(CCircuitDef* def)
+{
+    if (def != nullptr && !def->IsMobile()) windGridDefs.insert(def->GetId());
+    windGridFrame = -100000;
+}
+
+void CAirWaveTask::SetChainPolicy(float radius, int passLimit, float linkScale)
+{
+    if (!std::isfinite(radius) || !std::isfinite(linkScale)) return;
+    chainRadius = std::clamp(radius, 0.f, 10000.f);
+    chainPassLimit = std::clamp(passLimit, 1, 100);
+    chainLinkScale = std::clamp(linkScale, 1.f, 4.f);
+}
+
+void CAirWaveTask::AddChainDef(CCircuitDef* def, float priority, int group)
+{
+    if (def == nullptr || !std::isfinite(priority) || priority <= 0.f) return;
+    chainDefs[def->GetId()] = SChainDef{priority, std::clamp(group, -1, 63)};
+}
+
+void CAirWaveTask::AddChainCluster(int group, float priority, int minCount, int minLong, int minShort)
+{
+    if (group < 0 || group > 63 || !std::isfinite(priority) || priority <= 0.f || chainClusters.size() >= 32) return;
+    SChainCluster rule;
+    rule.group = group; rule.priority = priority;
+    rule.minCount = std::clamp(minCount, 1, 1000);
+    rule.minLong = std::clamp(minLong, 1, 100);
+    rule.minShort = std::clamp(minShort, 1, rule.minLong);
+    chainClusters.push_back(rule);
+    // Best rule first: a cluster takes the first rule it meets.
+    std::stable_sort(chainClusters.begin(), chainClusters.end(),
+        [](const SChainCluster& a, const SChainCluster& b) { return a.priority > b.priority; });
+}
+
+// Own (single-unit) chain priority of a def, 0 when it is not a chain target.
+float CAirWaveTask::ChainPriority(const CCircuitDef* def, int& group) const
+{
+    group = -1;
+    if (def == nullptr || def->IsAbleToFly()) return 0.f;
+    const bool stationary = !def->IsMobile();
+    if (chainFromStrikeDefs) {
+        // Owner 2026-12-04: an explicit chain def (T2: enemy commanders) ranks too, mobile or not.
+        const auto own = chainDefs.find(def->GetId());
+        if (own != chainDefs.end()) return own->second.priority;
+        if (!stationary) return 0.f;
+        const auto found = allowedStrikeDefs.find(def->GetId());
+        return found == allowedStrikeDefs.end() ? 0.f : found->second * std::max(1.f, def->GetCostM());
+    }
+    const auto found = chainDefs.find(def->GetId());
+    if (found != chainDefs.end()) { group = found->second.group; return found->second.priority; }
+    if (!stationary || chainDefaultStatic <= 0.f) return 0.f;
+    // BAR objectifies walls (neutral); never spend a pass on one.
+    if (manager->GetCircuit()->GetBuilderManager()->IsReclaimWallDef(def)) return 0.f;
+    return chainDefaultStatic;
+}
+
+float CAirWaveTask::ChainPitch(CCircuitDef* def)
+{
+    const auto found = chainPitch.find(def->GetId());
+    if (found != chainPitch.end()) return found->second;
+    const float pitch = std::max(16.f, float(std::max(def->GetDef()->GetXSize(), def->GetDef()->GetZSize())) * SQUARE_SIZE);
+    chainPitch[def->GetId()] = pitch;
+    return pitch;
+}
+
+/*
+ * The next target of a chained attack (owner 2026-12-02). Runs only at chain
+ * events: a target's death (once per frame at most, from OnUnitIdle or
+ * Update) or the end of a pass, never per frame. One pass over this AI's
+ * enemy contacts; cluster members within radius + margin are flood-filled
+ * through link-sized buckets per group, O(contacts + members * local density).
+ * Engine reads: one footprint read per def, cached for the task's life.
+ */
+bool CAirWaveTask::TryChainStrike(CEnemyInfo* current, const char* reason)
+{
+    if (!ChainEnabled() || GetBomberCount() == 0) return false;
+    auto* circuit = manager->GetCircuit();
+    const int frame = circuit->GetLastFrame();
+    chainFrame = frame;
+    const AIFloat3 centre = OperationCentre();
+    const float radiusSq = SQUARE(chainRadius);
+    const float margin = 480.f;  // cluster members just outside the range still count towards its size
+    const float gatherSq = SQUARE(chainRadius + margin);
+    const bool clusters = !chainFromStrikeDefs && !chainClusters.empty();
+    struct SCandidate { CEnemyInfo* enemy; float priority; float distanceSq; int group; float pitch; };
+    std::vector<SCandidate> members;     // grouped defs, for clusters
+    CEnemyInfo* best = nullptr;
+    float bestPriority = 0.f, bestDistance = 0.f;
+    int bestCluster = 0;
+    const auto eligible = [&](CEnemyInfo* enemy, float distanceSq) {
+        if (distanceSq > radiusSq) return false;
+        const auto passes = chainPasses.find(enemy->GetId());
+        if (passes != chainPasses.end() && passes->second >= chainPassLimit) return false;
+        const AIFloat3& pos = enemy->GetPos();
+        return !std::any_of(excludedStrikeRegions.begin(), excludedStrikeRegions.end(), [&pos](const auto& region) {
+            return pos.SqDistance2D(region.first) <= SQUARE(region.second);
+        });
+    };
+    const auto consider = [&](CEnemyInfo* enemy, float priority, float distanceSq, int cluster) {
+        const bool isCurrent = enemy == current;
+        const bool bestCurrent = best == current;
+        if (best == nullptr || priority > bestPriority
+            || (priority == bestPriority && (isCurrent != bestCurrent ? isCurrent
+                : (distanceSq < bestDistance || (distanceSq == bestDistance && enemy->GetId() < best->GetId()))))) {
+            best = enemy; bestPriority = priority; bestDistance = distanceSq; bestCluster = cluster;
+        }
+    };
+    for (const auto& entry : circuit->GetEnemyInfos()) {
+        CEnemyInfo* enemy = entry.second;
+        const auto* data = enemy->GetData();
+        CCircuitDef* def = enemy->GetCircuitDef();
+        if (def == nullptr || enemy->GetUnit() == nullptr || data->IsFake() || data->IsDead() || data->IsDying()
+            || enemy->IsHidden() || completedTargets.count(enemy->GetId())) continue;
+        const bool stationary = !def->IsMobile();
+        if (!stationary && !enemy->IsInLOS()) continue;  // a mobile target only while seen
+        const AIFloat3& pos = enemy->GetPos();
+        if (pos.y < -SQUARE_SIZE * 5) continue;
+        const float distanceSq = centre.SqDistance2D(pos);
+        if (distanceSq > gatherSq) continue;
+        int group = -1;
+        float priority = ChainPriority(def, group);
+        if (priority <= 0.f) continue;
+        if (clusters && group >= 0 && stationary) members.push_back({enemy, priority, distanceSq, group, ChainPitch(def)});
+        priority *= air_geometry::UnfinishedStrikeScale(enemy->IsBeingBuilt(), stationary);
+        if (eligible(enemy, distanceSq)) consider(enemy, priority, distanceSq, 0);
+    }
+    if (clusters && !members.empty()) {
+        // Components per group: neighbours within linkScale * the larger footprint.
+        float maxLink = 0.f;
+        for (const auto& m : members) maxLink = std::max(maxLink, m.pitch * chainLinkScale);
+        const auto cellKey = [maxLink](const AIFloat3& p, int dx, int dz) {
+            return (static_cast<long long>(int(p.x / maxLink) + dx) << 32)
+                ^ static_cast<long long>(static_cast<unsigned int>(int(p.z / maxLink) + dz));
+        };
+        std::unordered_map<long long, std::vector<int>> cells;
+        for (int i = 0; i < int(members.size()); ++i) cells[cellKey(members[i].enemy->GetPos(), 0, 0)].push_back(i);
+        std::vector<int> component(members.size(), -1), open, group;
+        std::vector<float> xs, zs;
+        for (int seed = 0; seed < int(members.size()); ++seed) {
+            if (component[seed] >= 0) continue;
+            group.clear(); open.assign(1, seed); component[seed] = seed;
+            while (!open.empty()) {
+                const int i = open.back(); open.pop_back();
+                group.push_back(i);
+                const AIFloat3& p = members[i].enemy->GetPos();
+                for (int dx = -1; dx <= 1; ++dx) for (int dz = -1; dz <= 1; ++dz) {
+                    const auto cell = cells.find(cellKey(p, dx, dz));
+                    if (cell == cells.end()) continue;
+                    for (int j : cell->second) {
+                        if (component[j] >= 0 || members[j].group != members[i].group) continue;
+                        const float link = std::max(members[i].pitch, members[j].pitch) * chainLinkScale;
+                        if (p.SqDistance2D(members[j].enemy->GetPos()) <= SQUARE(link)) { component[j] = seed; open.push_back(j); }
+                    }
+                }
+            }
+            if (group.size() < 2) continue;
+            xs.clear(); zs.clear();
+            AIFloat3 sum;
+            float pitch = 0.f;
+            for (int i : group) {
+                const AIFloat3& p = members[i].enemy->GetPos();
+                xs.push_back(p.x); zs.push_back(p.z); sum += p;
+                pitch = std::max(pitch, members[i].pitch);
+            }
+            const int columns = air_geometry::DistinctLines(xs, pitch);
+            const int rows = air_geometry::DistinctLines(zs, pitch);
+            const int count = int(group.size());
+            float clusterPriority = 0.f;
+            for (const auto& rule : chainClusters) {
+                if (rule.group != members[seed].group) continue;
+                if (air_geometry::ChainClusterQualifies(count, columns, rows, rule.minCount, rule.minLong, rule.minShort)) {
+                    clusterPriority = rule.priority; break;
+                }
+            }
+            if (clusterPriority <= 0.f) continue;
+            // Aim at the eligible member nearest the centroid: the bombs chain both ways.
+            const AIFloat3 centroid = sum / float(count);
+            CEnemyInfo* aimAt = nullptr;
+            float aimDistance = 0.f, aimRange = 0.f;
+            for (int i : group) {
+                CEnemyInfo* enemy = members[i].enemy;
+                if (!eligible(enemy, members[i].distanceSq)) continue;
+                const float d = centroid.SqDistance2D(enemy->GetPos());
+                if (aimAt == nullptr || d < aimDistance || (d == aimDistance && enemy->GetId() < aimAt->GetId())) {
+                    aimAt = enemy; aimDistance = d; aimRange = members[i].distanceSq;
+                }
+            }
+            if (aimAt != nullptr) consider(aimAt, clusterPriority, aimRange, count);
+        }
+    }
+    if (best == nullptr) return false;
+    chainStarted = true;
+    if (best == current) {
+        // The victim still ranks first: the attack order stands, the next pass counts afresh.
+        releasedAt.clear(); attackBomberReleases = 0; attackFirstRelease = -1; attackLastRelease = -1;
+        circuit->LOG("WAVE: chain keep target=%i priority=%.1f passes=%i reason=%s", best->GetId(), bestPriority,
+            chainPasses[best->GetId()], reason);
+        return true;
+    }
+    const int previous = strikeTargetId;
+    strikeTargetId = best->GetId(); aim = best->GetPos();
+    operationTargetHealth = 0.f;
+    if (!BeginOperationAttack("chain")) { strikeTargetId = previous; return false; }
+    ++chainStrikes;
+    circuit->LOG("WAVE: chain strike target=%s(%i) previous=%i priority=%.1f cluster=%i distance=%.0f n=%i reason=%s",
+        best->GetCircuitDef()->GetDef()->GetName(), strikeTargetId, previous, bestPriority, bestCluster,
+        std::sqrt(bestDistance), chainStrikes, reason);
+    return true;
+}
+
+/*
+ * Connected components of the known enemy winds, neighbours within
+ * windGridLink. Cost: one pass over the AI's enemy contacts, then a flood fill
+ * over winds only through link-sized buckets (each wind checks 9 buckets), so
+ * O(contacts + winds * local density). Rebuilt at most twice a second per
+ * wave; nothing is kept across frames but ids, resolved again at use.
+ */
+void CAirWaveTask::RefreshWindGrids()
+{
+    if (windGridMinimum <= 0) return;
+    auto* circuit = manager->GetCircuit();
+    const int frame = circuit->GetLastFrame();
+    if (frame - windGridFrame < FRAMES_PER_SEC / 2) return;
+    windGridFrame = frame;
+    windGrids.clear(); windGridIndex.clear();
+    std::vector<CEnemyInfo*> winds;
+    for (const auto& entry : circuit->GetEnemyInfos()) {
+        CEnemyInfo* enemy = entry.second;
+        const auto* data = enemy->GetData();
+        const CCircuitDef* def = enemy->GetCircuitDef();
+        if (def == nullptr || !(def->IsWind() || windGridDefs.count(def->GetId())) || def->IsMobile() || data->IsFake() || data->IsDead()
+            || data->IsDying() || enemy->IsHidden()) continue;
+        winds.push_back(enemy);
+    }
+    if (int(winds.size()) < windGridMinimum) return;
+    const auto cellKey = [this](const AIFloat3& p, int dx, int dz) {
+        return (static_cast<long long>(int(p.x / windGridLink) + dx) << 32)
+            ^ static_cast<long long>(static_cast<unsigned int>(int(p.z / windGridLink) + dz));
+    };
+    std::unordered_map<long long, std::vector<int>> cells;
+    for (int i = 0; i < int(winds.size()); ++i) cells[cellKey(winds[i]->GetPos(), 0, 0)].push_back(i);
+    const float linkSq = SQUARE(windGridLink);
+    std::vector<int> component(winds.size(), -1);
+    std::vector<int> members, open;
+    for (int seed = 0; seed < int(winds.size()); ++seed) {
+        if (component[seed] >= 0) continue;
+        members.clear(); open.assign(1, seed); component[seed] = seed;
+        while (!open.empty()) {
+            const int i = open.back(); open.pop_back();
+            members.push_back(i);
+            const AIFloat3& p = winds[i]->GetPos();
+            for (int dx = -1; dx <= 1; ++dx) for (int dz = -1; dz <= 1; ++dz) {
+                const auto cell = cells.find(cellKey(p, dx, dz));
+                if (cell == cells.end()) continue;
+                for (int j : cell->second) if (component[j] < 0 && p.SqDistance2D(winds[j]->GetPos()) <= linkSq) {
+                    component[j] = seed; open.push_back(j);
+                }
+            }
+        }
+        if (int(members.size()) < windGridMinimum) continue;
+        float minX = std::numeric_limits<float>::max(), minZ = minX, maxX = -minX, maxZ = -minX;
+        AIFloat3 sum;
+        bool visible = false;
+        for (int i : members) {
+            const AIFloat3& p = winds[i]->GetPos();
+            minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
+            minZ = std::min(minZ, p.z); maxZ = std::max(maxZ, p.z);
+            sum += p;
+            visible = visible || winds[i]->IsInLOS();
+        }
+        if (!air_geometry::WindGridQualifies(int(members.size()), maxX - minX, maxZ - minZ, windGridMinimum, windGridDepth, windGridLength)) continue;
+        SWindGrid grid;
+        grid.count = int(members.size());
+        grid.centre = sum / float(members.size());
+        grid.visible = visible;
+        float nearest = std::numeric_limits<float>::max();
+        for (int i : members) {
+            const float d = grid.centre.SqDistance2D(winds[i]->GetPos());
+            if (d < nearest || (d == nearest && winds[i]->GetId() < grid.centreId)) { nearest = d; grid.centreId = winds[i]->GetId(); }
+        }
+        const int index = int(windGrids.size());
+        windGrids.push_back(grid);
+        for (int i : members) windGridIndex[winds[i]->GetId()] = index;
+    }
+}
+
+const CAirWaveTask::SWindGrid* CAirWaveTask::WindGridOf(int enemyId) const
+{
+    const auto it = windGridIndex.find(enemyId);
+    return it == windGridIndex.end() ? nullptr : &windGrids[it->second];
+}
+
+// A visible wind grid within reach interrupts any target ranked below
+// windGridPriority. Bombs on its central wind chain through the packed rows.
+bool CAirWaveTask::TryWindGridStrike(CEnemyInfo* current)
+{
+    if (windGridMinimum <= 0 || windGridPriority <= 0.f) return false;
+    RefreshWindGrids();
+    if (windGrids.empty()) return false;
+    if (current != nullptr && !current->IsHidden()) {
+        // Already on a grid: never reset the passes between its winds.
+        if (WindGridOf(current->GetId()) != nullptr) return false;
+        const CCircuitDef* def = current->GetCircuitDef();
+        const auto priority = def == nullptr ? allowedStrikeDefs.end() : allowedStrikeDefs.find(def->GetId());
+        if (priority != allowedStrikeDefs.end() && priority->second >= windGridPriority
+            && !def->IsMobile() && !def->IsAbleToFly()) return false;
+        // An override victim from the explicit list (owner 2026-12-04) is kept as well.
+        if (def != nullptr && immediateDefs.count(def->GetId()) && !def->IsMobile() && !def->IsAbleToFly()) return false;
+    }
+    auto* circuit = manager->GetCircuit();
+    const AIFloat3 centre = OperationCentre();
+    int bestIndex = -1;
+    float bestDistance = 0.f;
+    for (int i = 0; i < int(windGrids.size()); ++i) {
+        const SWindGrid& grid = windGrids[i];
+        if (!grid.visible || completedTargets.count(grid.centreId)) continue;
+        const float distance = centre.SqDistance2D(grid.centre);
+        if (distance > SQUARE(immediateStrikeRadius)) continue;
+        if (std::any_of(excludedStrikeRegions.begin(), excludedStrikeRegions.end(), [&grid](const auto& region) {
+            return grid.centre.SqDistance2D(region.first) <= SQUARE(region.second);
+        })) continue;
+        const SWindGrid* best = bestIndex < 0 ? nullptr : &windGrids[bestIndex];
+        if (best == nullptr || grid.count > best->count || (grid.count == best->count
+            && (distance < bestDistance || (distance == bestDistance && grid.centreId < best->centreId)))) {
+            bestIndex = i; bestDistance = distance;
+        }
+    }
+    if (bestIndex < 0) return false;
+    const SWindGrid grid = windGrids[bestIndex];
+    CEnemyInfo* target = circuit->GetEnemyInfo(grid.centreId);
+    if (target == nullptr || target->GetUnit() == nullptr || target->IsHidden()) return false;
+    const int previous = strikeTargetId;
+    if (operationPhase == 2 && current == nullptr && previous >= 0
+        && completedTargets.insert(previous).second) ++targetsDestroyed;
+    strikeTargetId = grid.centreId; aim = target->GetPos();
+    operationTargetHealth = 0.f;
+    if (!BeginOperationAttack("wind-grid")) return false;
+    circuit->LOG("WAVE: wind grid strike target=%i previous=%i winds=%i centre=(%.0f, %.0f) distance=%.0f",
+        strikeTargetId, previous, grid.count, grid.centre.x, grid.centre.z, std::sqrt(bestDistance));
+    return true;
+}
+
 bool CAirWaveTask::TryImmediateStrike()
 {
-    if (!committed || !offensive || operationPhase == 0 || immediateStrikePriority <= 0.f
-        || immediateStrikeRadius <= 0.f) return false;
+    if (!committed || !offensive || operationPhase == 0 || immediateStrikeRadius <= 0.f) return false;
     auto* circuit = manager->GetCircuit();
     CEnemyInfo* current = GetStrikeTarget();
+    if (RegroupEnabled() && !regroupedPick) {
+        // Owner 2026-11-28: no straight dash at a new target from a scattered pass. While
+        // regrouping, after the victim is gone, or once a bomb has dropped, the next target
+        // is chosen by FinishRegroup from the rally.
+        if (operationPhase == 4) return false;
+        if (operationPhase == 2 && (current == nullptr || current->GetUnit() == nullptr || current->IsHidden()
+            || attackBomberReleases > 0)) return false;
+    }
+    if (immediateStrikePriority <= 0.f) return TryWindGridStrike(current);
+    // Owner 2026-12-02: once a T1 wave is chaining, its priority list decides; only the wind grid
+    // stays an override (Hera 12-02: the converter handoff and the chain swapped targets each pass).
+    // T2 chains keep the handoff, which there is the AFUS override.
+    if (immediateDefs.empty() && ChainEnabled() && !chainFromStrikeDefs && chainStarted) return TryWindGridStrike(current);
+    // Owner 2026-12-04: with an explicit override list (T1: geothermals, fusions) the wind block comes
+    // first, and an override victim (block wind or listed def) is kept until it dies; the chain ranks
+    // the same targets on top, so the two never swap targets pass after pass.
+    const auto& handoff = immediateDefs.empty() ? allowedStrikeDefs : immediateDefs;
+    if (!immediateDefs.empty()) {
+        if (operationPhase == 2 && current != nullptr && !current->IsHidden()) {
+            RefreshWindGrids();
+            if (WindGridOf(current->GetId()) != nullptr) return false;
+        }
+        if (TryWindGridStrike(current)) return true;
+    }
+    bool finishedOnly = false;
+    float finishedFloor = 0.f;
     if (operationPhase == 2 && current != nullptr && current->IsInLOS() && !current->IsHidden()) {
         auto* def = current->GetCircuitDef();
-        const auto priority = def == nullptr ? allowedStrikeDefs.end() : allowedStrikeDefs.find(def->GetId());
+        const auto priority = def == nullptr ? handoff.end() : handoff.find(def->GetId());
         // Keep the current priority victim: nearby AFUS must not reset each
         // other's bombing passes. No scan or repeated order while it survives.
-        if (priority != allowedStrikeDefs.end() && priority->second >= immediateStrikePriority
-            && !def->IsMobile() && !def->IsAbleToFly()) return false;
+        if (priority != handoff.end() && priority->second >= immediateStrikePriority
+            && !def->IsMobile() && !def->IsAbleToFly()) {
+            // An unfinished victim is kept only until a finished priority
+            // structure is in reach (owner 2026-11-23): the scan below then
+            // looks at finished ones alone and keeps the victim when none is.
+            if (!current->IsBeingBuilt()) return false;
+            finishedOnly = true;
+            // Weights are tier * 1000 / cost: times cost, the tier value.
+            finishedFloor = priority->second * def->GetCostM() * air_geometry::UNFINISHED_STRIKE_SCALE;
+        }
     }
     const AIFloat3 centre = OperationCentre();
     CEnemyInfo* best = nullptr;
     float bestPriority = 0.f, bestDistance = 0.f;
+    // Kill gate: the whole pack's pass damage, computed once per scan.
+    const float packDamage = immediateKillPasses > 0.f ? passDamage * float(GetBomberCount()) * immediateKillPasses : 0.f;
     // The live per-AI contact set includes peaceful economy, without the
     // asynchronous threat snapshot's visibility delay. One scan; no route/AA
     // planner or aircraft-by-enemy loop on this reactive path.
@@ -965,13 +1458,25 @@ bool CAirWaveTask::TryImmediateStrike()
         auto* def = enemy->GetCircuitDef();
         if (def == nullptr || enemy->GetUnit() == nullptr || data->IsFake() || data->IsDead() || data->IsDying()
             || enemy->IsHidden() || completedTargets.count(enemy->GetId())) continue;
-        const auto priority = allowedStrikeDefs.find(def->GetId());
-        if (priority == allowedStrikeDefs.end()) continue;
+        const auto found = handoff.find(def->GetId());
+        if (found == handoff.end()) continue;
+        const bool stationary = !def->IsMobile() && !def->IsAbleToFly();
+        if (finishedOnly && enemy->IsBeingBuilt()) continue;
+        // Finished before unfinished (UnfinishedStrikeScale): same order as the launch pick.
+        const std::pair<int, float> scaled(found->first,
+            found->second * air_geometry::UnfinishedStrikeScale(enemy->IsBeingBuilt(), stationary));
+        const auto* priority = &scaled;
         const auto& pos = enemy->GetPos();
         const float distance = centre.SqDistance2D(pos);
-        if (!air_geometry::ImmediateStrikeCandidate(priority->second, immediateStrikePriority,
-            enemy->IsInLOS(), !def->IsMobile() && !def->IsAbleToFly(), distance, immediateStrikeRadius)
+        // Off an unfinished victim, any finished structure whose tier value
+        // beats the victim's scaled one takes over (a finished fusion leads
+        // an unfinished AFUS; converters do not).
+        if (!air_geometry::ImmediateStrikeCandidate(priority->second,
+            finishedOnly ? std::min(immediateStrikePriority, priority->second) : immediateStrikePriority,
+            enemy->IsInLOS(), stationary, distance, immediateStrikeRadius)
+            || (finishedOnly && priority->second * def->GetCostM() < finishedFloor)
             || pos.y < -SQUARE_SIZE * 5) continue;
+        if (immediateKillPasses > 0.f && (data->GetHealth() <= 0.f || packDamage < data->GetHealth() * damageMargin)) continue;
         if (std::any_of(excludedStrikeRegions.begin(), excludedStrikeRegions.end(), [&pos](const auto& region) {
             return pos.SqDistance2D(region.first) <= SQUARE(region.second);
         })) continue;
@@ -981,7 +1486,7 @@ bool CAirWaveTask::TryImmediateStrike()
             best = enemy; bestPriority = priority->second; bestDistance = distance;
         }
     }
-    if (best == nullptr) return false;
+    if (best == nullptr) return finishedOnly ? false : TryWindGridStrike(current);
     const int previous = strikeTargetId;
     // Preserve the ordinary disappeared-target accounting when acquisition
     // interrupts the dead-target branch, before replacing its identity.
@@ -990,8 +1495,9 @@ bool CAirWaveTask::TryImmediateStrike()
     strikeTargetId = best->GetId(); aim = best->GetPos();
     operationTargetHealth = 0.f;
     if (!BeginOperationAttack("visible-priority")) return false;
-    circuit->LOG("WAVE: immediate strike target=%s(%i) previous=%i distance=%.0f priority=%.1f",
-        best->GetCircuitDef()->GetDef()->GetName(), strikeTargetId, previous, std::sqrt(bestDistance), bestPriority);
+    circuit->LOG("WAVE: immediate strike target=%s(%i) previous=%i distance=%.0f priority=%.1f unfinished=%i",
+        best->GetCircuitDef()->GetDef()->GetName(), strikeTargetId, previous, std::sqrt(bestDistance), bestPriority,
+        int(best->IsBeingBuilt()));
     return true;
 }
 
@@ -1007,6 +1513,7 @@ bool CAirWaveTask::BeginOperationAttack(const char* reason)
     dir = length > 1.f ? dir / length : AIFloat3(0.f, 0.f, 1.f);
     operationPhase = 2;
     operationIdle.clear(); operationArrived.clear(); operationDestinations.clear(); releasedAt.clear();
+    attackBomberReleases = 0; attackFirstRelease = -1; attackLastRelease = -1;
     for (auto* unit : units) {
         if (IsOperationBomber(unit)) {
             // HOLD prevents incidental T1 attacks; explicit target attacks fire.
@@ -1025,6 +1532,76 @@ bool CAirWaveTask::BeginOperationAttack(const char* reason)
     return true;
 }
 
+void CAirWaveTask::BeginRegroup(const char* reason, bool repass)
+{
+    auto* circuit = manager->GetCircuit();
+    const int frame = circuit->GetLastFrame();
+    CEnemyInfo* target = GetStrikeTarget();
+    const AIFloat3 victim = (target != nullptr && target->GetUnit() != nullptr) ? target->GetPos() : aim;
+    const AIFloat3 centre = OperationCentre();
+    AIFloat3 toHome(assemblyPos.x-victim.x, 0.f, assemblyPos.z-victim.z);
+    const float homeLength = std::sqrt(toHome.SqLength2D());
+    AIFloat3 rally;
+    if (centre.SqDistance2D(victim) >= SQUARE(regroupStandoff) || homeLength <= 1.f) {
+        rally = centre;  // already clear of the target: close up where they are
+    } else {
+        rally = victim + toHome * (std::min(regroupStandoff, homeLength) / homeLength);
+    }
+    rally.y = 0.f;
+    CTerrainManager::CorrectPosition(rally);
+    // Bombers form up on the home side of the rally, escorts screen towards the target.
+    AIFloat3 facing(victim.x-rally.x, 0.f, victim.z-rally.z);
+    const float facingLength = std::sqrt(facing.SqLength2D());
+    if (facingLength > 1.f) facing = facing / facingLength;
+    else if (homeLength > 1.f) facing = toHome / -homeLength;
+    else facing = AIFloat3(0.f, 0.f, 1.f);
+    operationPhase = 4;
+    regroupRepass = repass;
+    regroupStartFrame = frame;
+    operationIssuedFrame = frame;
+    ++regroupCount;
+    operationDestinations.clear(); operationArrived.clear(); operationIdle.clear(); operationReask.clear();
+    // One MOVE per member per regroup: the same command volume as one cohort leg.
+    for (auto* unit : units) {
+        const bool bomber = IsOperationBomber(unit);
+        const auto slot = air_geometry::FormationSlot(slots[unit], maxWidth, spacing, rankSpacing);
+        const float forward = bomber ? -std::min(slot.behind, 600.f) : escortLead - std::min(slot.behind, escortLead * .5f);
+        AIFloat3 p(rally.x-facing.z*slot.lateral+facing.x*forward, 0.f, rally.z+facing.x*slot.lateral+facing.z*forward);
+        CTerrainManager::CorrectPosition(p);
+        operationDestinations[unit] = p;
+        TRY_UNIT(circuit, unit, unit->CmdMoveTo(p, 0, frame + FRAMES_PER_SEC * 3600);)
+    }
+    circuit->LOG("WAVE: regroup reason=%s target=%i rally=(%.0f, %.0f) from=%.0f bombers=%i aircraft=%zu repass=%i n=%i",
+        reason, strikeTargetId, rally.x, rally.z, std::sqrt(rally.SqDistance2D(victim)), GetBomberCount(), units.size(),
+        int(repass), regroupCount);
+}
+
+void CAirWaveTask::FinishRegroup(int arrived, int total, bool timedOut)
+{
+    auto* circuit = manager->GetCircuit();
+    const int frame = circuit->GetLastFrame();
+    circuit->LOG("WAVE: regrouped bombers=%i/%i after %is%s", arrived, total,
+        (frame - regroupStartFrame) / FRAMES_PER_SEC, timedOut ? " (timeout)" : "");
+    // From the rally the wave is cohesive again: the in-flight handoff scan runs once from here,
+    // then a re-pass on a live target, then an ordinary staged route to the next pick.
+    operationPhase = 2;
+    releasedAt.clear(); attackBomberReleases = 0; attackFirstRelease = -1; attackLastRelease = -1;
+    regroupedPick = true;
+    const bool handed = TryImmediateStrike();
+    regroupedPick = false;
+    if (handed) return;
+    CEnemyInfo* target = GetStrikeTarget();
+    if (regroupRepass && target != nullptr && target->GetUnit() != nullptr && !target->IsHidden()
+        && BeginOperationAttack("regrouped")) return;
+    if (target == nullptr && strikeTargetId >= 0 && completedTargets.insert(strikeTargetId).second) ++targetsDestroyed;
+    operationScanFrame = frame;
+    if (NextOperationTarget()) return;
+    operationPhase = 3;
+    operationRoute = {searchPoints.empty() ? aim : searchPoints[searchIndex++ % searchPoints.size()]};
+    operationLeg = 0;
+    IssueOperationLeg();
+}
+
 bool CAirWaveTask::PickOperationTarget(const AIFloat3& from, float minStaticCost, bool includePrimary)
 {
     if (!operationPolicy) return false;
@@ -1036,6 +1613,12 @@ bool CAirWaveTask::PickOperationTarget(const AIFloat3& from, float minStaticCost
     }
     requiredBombers = minimum;
     return false;
+}
+
+void CAirWaveTask::AllowImmediateDef(CCircuitDef* def, float priority)
+{
+    if (def != nullptr && std::isfinite(priority) && priority > 0.f)
+        immediateDefs[def->GetId()] = priority;
 }
 
 void CAirWaveTask::AllowStrikeDef(CCircuitDef* def, float priority)
@@ -1105,7 +1688,7 @@ void CAirWaveTask::IssueOperationLeg()
     AIFloat3 dir(goal.x-from.x, 0.f, goal.z-from.z);
     const float length = std::sqrt(dir.SqLength2D());
     dir = length > 1.f ? dir / length : AIFloat3(0.f,0.f,1.f);
-    operationDestinations.clear(); operationArrived.clear(); operationIdle.clear();
+    operationDestinations.clear(); operationArrived.clear(); operationIdle.clear(); operationReask.clear();
     for (auto* unit : units) {
         const bool bomber = IsOperationBomber(unit);
         const auto slot = air_geometry::FormationSlot(slots[unit], maxWidth, spacing, rankSpacing);
@@ -1178,7 +1761,7 @@ void CAirWaveTask::UpdateOperation()
         return;
     }
     if (TryImmediateStrike()) return;
-    if (operationPhase == 0 || operationPhase == 1 || operationPhase == 3) {
+    if (operationPhase == 0 || operationPhase == 1 || operationPhase == 3 || operationPhase == 4) {
         int arrived = 0, total = 0, escortArrived = 0, escortTotal = 0;
         for (auto* unit : units) {
             const auto dest = operationDestinations.find(unit);
@@ -1186,15 +1769,43 @@ void CAirWaveTask::UpdateOperation()
                 operationArrived.insert(unit);
             if (IsOperationBomber(unit)) { ++total; if (operationArrived.count(unit)) ++arrived; }
             else { ++escortTotal; if (operationArrived.count(unit)) ++escortArrived; }
-            if (dest != operationDestinations.end() && !operationArrived.count(unit) && operationIdle.erase(unit)
-                && !circuit->GetCallback()->Unit_HasCommands(unit->GetId())) {
-                TRY_UNIT(circuit, unit, unit->CmdMoveTo(dest->second, 0, frame + FRAMES_PER_SEC * 3600);)
+            if (dest != operationDestinations.end() && !operationArrived.count(unit)) {
+                // Owner 2026-11-12 (ATG 11-11 waves 9/10/17 never left home): re-ask an
+                // un-arrived member whose live queue does not end at its point, idle or
+                // not, at most once per OPERATION_REASK_FRAMES. Two engine reads per
+                // un-arrived member per re-ask; arrived members cost nothing.
+                const bool idle = operationIdle.erase(unit) > 0;
+                auto reask = operationReask.find(unit);
+                if (idle || reask == operationReask.end() || frame >= reask->second) {
+                    operationReask[unit] = frame + OPERATION_REASK_FRAMES;
+                    auto* api = circuit->GetUnitAPI();
+                    const int count = api->GetCMDQueueSize(unit->GetId());
+                    if (count <= 0 || !api->LastMoveAt(unit->GetId(), count, dest->second.x, dest->second.z, 16.f)) {
+                        TRY_UNIT(circuit, unit, unit->CmdMoveTo(dest->second, 0, frame + FRAMES_PER_SEC * 3600);)
+                        if (!idle) ++operationReasks;
+                    }
+                }
             }
         }
         formedCount = arrived;
+        if (operationPhase == 4) {
+            const bool timedOut = frame - regroupStartFrame >= regroupTimeoutFrames;
+            const bool ready = arrived >= std::max(1, int(std::ceil(total*assemblyFraction)));
+            if (ready || timedOut) FinishRegroup(arrived, total, timedOut && !ready);
+            return;
+        }
+        // Owner 2026-11-12: phase 0 never waits on escorts past assemblyTimeoutFrames.
+        const int escortNeed = int(std::ceil(escortTotal*assemblyFraction));
+        const bool assemblyTimedOut = operationPhase == 0 && assemblyTimeoutFrames > 0
+            && operationIssuedFrame >= 0 && frame - operationIssuedFrame >= assemblyTimeoutFrames;
         // Actual arrivals latch. Never require fast fixed-wing units to arrive simultaneously.
         if (arrived < std::max(1, int(std::ceil(total*assemblyFraction)))
-            || (operationPhase == 0 && escortArrived < int(std::ceil(escortTotal*assemblyFraction)))) return;
+            || (operationPhase == 0 && !assemblyTimedOut && escortArrived < escortNeed)) return;
+        if (operationPhase == 0 && (escortArrived < escortNeed || operationReasks > 0)) {
+            circuit->LOG("WAVE: assembly %s bombers=%i/%i escorts=%i/%i reasks=%i after %is", assemblyTimedOut && escortArrived < escortNeed
+                ? "timeout" : "done", arrived, total, escortArrived, escortTotal, operationReasks, (frame - operationIssuedFrame) / FRAMES_PER_SEC);
+        }
+        operationReasks = 0;
         if (operationPhase == 0) {
             committed = offensive;
             PrepareOperationRoute();
@@ -1221,6 +1832,28 @@ void CAirWaveTask::UpdateOperation()
         const float health = target->GetUnit()->GetHealth();
         if (operationTargetHealth > health) operationDamage += operationTargetHealth-health;
         operationTargetHealth = health;
+        if (ChainEnabled() && attackBomberReleases > 0) {
+            // Owner 2026-12-02: when the pass is over (the regroup rule's test), attack the best
+            // target in range at once, this one included while under its pass limit.
+            const int need = std::max(1, int(std::ceil(GetBomberCount()*assemblyFraction)));
+            if (((attackBomberReleases >= need && frame - attackLastRelease >= WAVE_REGROUP_SETTLE)
+                || frame - attackFirstRelease >= WAVE_REGROUP_PASS_WINDOW)
+                && chainCountedRelease != attackFirstRelease) {
+                chainCountedRelease = attackFirstRelease;  // one count and one chain scan per pass
+                ++chainPasses[target->GetId()];
+                if (TryChainStrike(target, "pass complete")) return;
+            }
+        }
+        if (RegroupEnabled() && regroupBetweenPasses && attackBomberReleases > 0) {
+            // Owner 2026-11-28: the pass is over; gather and come back together instead of
+            // each bomber looping over the target's AA on its own.
+            const int need = std::max(1, int(std::ceil(GetBomberCount()*assemblyFraction)));
+            if ((attackBomberReleases >= need && frame - attackLastRelease >= WAVE_REGROUP_SETTLE)
+                || frame - attackFirstRelease >= WAVE_REGROUP_PASS_WINDOW) {
+                BeginRegroup("pass complete", true);
+                return;
+            }
+        }
         // A target order persists across reloads/passes. Only repair a genuinely empty queue.
         for (auto* unit : units) if (IsOperationBomber(unit) && operationIdle.erase(unit)
             && !circuit->GetCallback()->Unit_HasCommands(unit->GetId())) {
@@ -1228,9 +1861,14 @@ void CAirWaveTask::UpdateOperation()
         }
         return;
     }
+    // Owner 2026-12-02: the victim is gone; chain to the next target in range at once
+    // (OnUnitIdle usually got here first). Only when nothing qualifies does the regroup run.
+    if (target == nullptr && strikeTargetId >= 0 && completedTargets.insert(strikeTargetId).second) ++targetsDestroyed;
+    if (ChainEnabled() && chainFrame != frame
+        && TryChainStrike(nullptr, target == nullptr ? "target destroyed" : "target lost")) return;
     if (frame-operationScanFrame < FRAMES_PER_SEC) return;
     operationScanFrame = frame;
-    if (target == nullptr) { completedTargets.insert(strikeTargetId); ++targetsDestroyed; }
+    if (RegroupEnabled()) { BeginRegroup(target == nullptr ? "target destroyed" : "target lost", false); return; }
     if (NextOperationTarget()) return;
     if (!offensive) { ReturnHome("defensive threats cleared"); return; }
     operationPhase = 3;

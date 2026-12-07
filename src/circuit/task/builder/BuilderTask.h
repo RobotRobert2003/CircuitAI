@@ -77,6 +77,9 @@ public:
 	virtual bool CanAssignTo(CCircuitUnit* unit) const override;
 	virtual void AssignTo(CCircuitUnit* unit) override;
 	virtual void RemoveAssignee(CCircuitUnit* unit) override;
+	// Drone AA (owner 2026-11-07): a drone AA tower order keeps its builder
+	// against policy swaps; retreat, fights, player orders and NOW tasks win.
+	virtual bool KeepsAssignee(const IUnitTask* next) const override;
 	// D-112 crash: a unit about to be freed leaves every set of this task (the
 	// update loop iterates `traveled`), without RemoveAssignee's reassignment
 	virtual bool ForgetUnit(CCircuitUnit* unit) override {
@@ -118,6 +121,7 @@ public:
 
 	virtual bool IsGeneric() const { return false; }
 	BuildType GetBuildType() const { return buildType; }
+	CCircuitUnit* GetInitiator() const { return initiator; }
 	// D-211: opt-in, transient recovery selection. Script re-adopts after load.
 	// Prevent legacy feature-area reevaluation from silently changing the job.
 	bool recoveryControlled = false;
@@ -145,11 +149,28 @@ public:
 
 	float ClampPriority() const { return std::min(static_cast<float>(priority), 1.0f); }  // FIXME: BA
 
+	// Owner 2026-11-04: a T1/T2 construction vehicle (economy.con_porc_safety)
+	// takes no job whose spot lies in reach of seen or ghost enemy porc.
+	bool IsPorcBlocked(CCircuitUnit* unit) const;
+
 protected:
 	void SetTaskPos(const springai::AIFloat3& pos) { position = pos; }
 	CCircuitUnit* GetNextAssignee();
 	void Update(CCircuitUnit* unit);
 	virtual bool Reevaluate(CCircuitUnit* unit);
+	// Owner 2026-11-02: MEX/MEXUP only; true when the spot is unsafe for this
+	// builder and the task was dropped (unstarted) or the builder fell back.
+	// Owner 2026-11-04: every other job of a construction vehicle too, porc only.
+	bool DropIfUnsafe(CCircuitUnit* unit, const char* where);
+	bool DropIfPorc(CCircuitUnit* unit, const char* where);
+	// The unit leaves this job (others keep it; its own job is dropped).
+	// Only when the unit is alive and still on this task; true when it left.
+	bool LeavePorc(CCircuitUnit* unit, const springai::AIFloat3& spot, const char* where);
+	// Owner 2026-11-18 (Stronghold): a con whose walk to this job led it into
+	// known porc reach (the job's own spot outside it) left it; the job stays
+	// porc blocked for that con until this frame, so it does not walk the same
+	// path straight back in. Unit id -> frame.
+	std::map<int, int> porcWalkBlocked;
 	// Experimental build mode (D-064): the manager's flag; the engine's build
 	// range for this unit and site (reach + buildee radius, x0.9); the command
 	// timeout (none in the mode); engage when inside the range, or inside the
@@ -163,6 +184,7 @@ protected:
 	// Move to a free point on the range circle; the construction command
 	// follows on arrival (the idle event). True when a move was given.
 	bool Approach(CCircuitUnit* unit);
+	bool approachThrottled = false;  // the last Approach was refused by the per-AI MOVE budget
 	void UpdatePath(CCircuitUnit* unit);
 	void ApplyPath(const CQueryPathSingle* query);
 	void HideAssignee(CCircuitUnit* unit);
@@ -200,6 +222,7 @@ public:
 	bool IsLayoutOwned() const { return layoutOwned; }
 	int GetReservationId() const { return reservationId; }
     void RefreshBuildSiteClaim();
+	bool HasBuildSiteClaim() const { return buildSiteClaim != 0; }  // overlay (DescribeBuildIntents)
 	// Called by the existing watchdog, only for script-opted-in roles.
 	void RecoverConstruction(CCircuitUnit* unit, int retryFrames, int releaseFrames);
 protected:

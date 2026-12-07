@@ -5,6 +5,7 @@
  *      Author: rlcevg
  */
 
+#include "control/group/BattleSquads.h"
 #include "module/MilitaryManager.h"
 #include "control/group/GroupMonitor.h"
 #include "terrain/BattleAnalysis.h"
@@ -29,6 +30,9 @@
 #include "task/fighter/RouteTask.h"
 #include "task/fighter/FerryTask.h"
 #include "task/fighter/AirWaveTask.h"
+#include "task/fighter/EscortStrikeTask.h"
+#include "task/fighter/DebugGoalTask.h"
+#include "script/RefCounter.h"
 #include "task/fighter/DefendTask.h"
 #include "task/fighter/ScoutTask.h"
 #include "task/fighter/RaidTask.h"
@@ -37,6 +41,8 @@
 #include "task/fighter/ArtilleryTask.h"
 #include "task/fighter/EngagementTask.h"
 #include "task/fighter/RangedWorld.h"
+#include "task/fighter/RangedEngagement.h"
+#include "task/fighter/AssaultMicro.h"
 #include "control/core/LeaseTask.h"
 #include "control/unit/skirmisher/SkirmisherController.h"
 #include "control/unit/support/SupportController.h"
@@ -51,6 +57,8 @@
 #include "terrain/path/PathFinder.h"
 #include "terrain/path/QueryPathMulti.h"
 #include "unit/enemy/EnemyUnit.h"
+#include "unit/enemy/EnemyManager.h"
+#include "map/MapManager.h"
 #include "CircuitAI.h"
 #include "util/GameAttribute.h"
 #include "util/Utils.h"
@@ -99,6 +107,9 @@ CMilitaryManager::CMilitaryManager(CCircuitAI* circuit)
 
 CMilitaryManager::~CMilitaryManager()
 {
+	if (debugGoalTask != nullptr) {
+		debugGoalTask->Release();  // our reference; the task list let go of its own
+	}
 }
 
 void CMilitaryManager::InitHandlers()
@@ -146,18 +157,23 @@ void CMilitaryManager::InitHandlers()
 	auto attackerIdleHandler = [this](CCircuitUnit* unit) {
 		// NOTE: Avoid instant task reassignment, though it may be not relevant for attackers
 		if (this->circuit->GetLastFrame() > unit->GetTaskFrame()/* + FRAMES_PER_SEC*/) {
-			unit->GetTask()->OnUnitIdle(unit);
+			IUnitTask* task = unit->GetTask();  // 2026-10-22: no handler or expired task -> skip
+			if (task != nullptr) task->OnUnitIdle(unit);
 		}
 	};
 	auto attackerDamagedHandler = [](CCircuitUnit* unit, CEnemyInfo* attacker) {
-		unit->GetTask()->OnUnitDamaged(unit, attacker);
+		IUnitTask* task = unit->GetTask();
+		if (task != nullptr) task->OnUnitDamaged(unit, attacker);
 	};
 	auto attackerDestroyedHandler = [this](CCircuitUnit* unit, CEnemyInfo* attacker) {
 		IUnitTask* task = unit->GetTask();
-		task->OnUnitDestroyed(unit, attacker);  // can change task
-		unit->GetTask()->RemoveAssignee(unit);  // Remove unit from IdleTask
+		if (task != nullptr) {  // 2026-10-22: a missing/expired task still gets the bookkeeping below
+			task->OnUnitDestroyed(unit, attacker);  // can change task
+			IUnitTask* live = unit->GetTask();
+			if (live != nullptr) live->RemoveAssignee(unit);  // Remove unit from IdleTask
+		}
 
-		if (task->GetType() == IUnitTask::Type::NIL) {
+		if ((task != nullptr) && (task->GetType() == IUnitTask::Type::NIL)) {
 			return;
 		}
 
@@ -230,8 +246,11 @@ void CMilitaryManager::InitHandlers()
 	};
 	auto superDestroyedHandler = [this](CCircuitUnit* unit, CEnemyInfo* attacker) {
 		IUnitTask* task = unit->GetTask();
-		task->OnUnitDestroyed(unit, attacker);  // can change task
-		unit->GetTask()->RemoveAssignee(unit);  // Remove unit from IdleTask
+		if (task != nullptr) {
+			task->OnUnitDestroyed(unit, attacker);  // can change task
+			IUnitTask* live = unit->GetTask();
+			if (live != nullptr) live->RemoveAssignee(unit);  // Remove unit from IdleTask
+		}
 
 		if (unit->GetCircuitDef()->IsAttrStock()) {
 			stockpilers.erase(unit);
@@ -349,6 +368,26 @@ void CMilitaryManager::ReadConfig()
 	const std::string& cfgName = circuit->GetSetupManager()->GetConfigName();
 	CCircuitDef::RoleName& roleNames = CCircuitDef::GetRoleNames();
 
+	ReadDroneAAConfig();
+	{   // owner 2026-11-23: ranged_defaults.porc_hazards, also for the native artillery path (ArtyRealUnsafeAt, ArtyApproach99)
+		rangedPorcDefs.clear();
+		const Json::Value& porc = root["ranged_defaults"]["porc_hazards"];
+		if (porc.isArray()) for (const auto& name : porc) {
+			if (!name.isString()) continue;
+			CCircuitDef* pd = circuit->GetCircuitDef(name.asCString());
+			if (pd != nullptr) rangedPorcDefs.insert(pd->GetId());
+		}
+		// owner 2026-11-24: ranged_defaults.top_targets (LRPC, tactical launchers, heavy porc) also
+		// count as heavy ghosts for ghost_volleys_heavy (GhostFireStep)
+		rangedTopDefs.clear();
+		const Json::Value& top = root["ranged_defaults"]["top_targets"];
+		if (top.isArray()) for (const auto& name : top) {
+			if (!name.isString()) continue;
+			CCircuitDef* td = circuit->GetCircuitDef(name.asCString());
+			if (td != nullptr) rangedTopDefs.insert(td->GetId());
+		}
+	}
+
 	const Json::Value& responses = root["response"];
     // Content policy is explicit JSON, not a faction/unit-name fork. The tag
     // narrows recurring work to possible gadget children; the live rule is
@@ -403,6 +442,8 @@ void CMilitaryManager::ReadConfig()
 	raid.min = qraid.get((unsigned)0, 3.f).asFloat();
 	raid.avg = qraid.get((unsigned)1, 5.f).asFloat();
 	minAttackers = quotas.get("attack", 8.f).asFloat();
+	// owner 2026-11-18: squads with more T3 ground members than this never regroup
+	t3NoRegroup = quotas.get("t3_no_regroup", 3).asInt();
 	const Json::Value& qthrMod = quotas["thr_mod"];
 	const Json::Value& qthrAtk = qthrMod["attack"];
 	attackMod.min = qthrAtk.get((unsigned)0, 1.f).asFloat();
@@ -470,6 +511,12 @@ void CMilitaryManager::ReadConfig()
 		pulseInfo.scatter = pulse.get("scatter", true).asBool();
 		pulseInfo.scatterStep = std::max(128.f, pulse.get("scatter_step", 384.f).asFloat());
 		pulseInfo.scatterDepth = std::max(0.f, pulse.get("scatter_depth", 192.f).asFloat());
+		pulseInfo.probe = pulse.get("probe", true).asBool();
+		pulseInfo.probeMinGhosts = std::max(1, pulse.get("probe_min_ghosts", 3).asInt());
+		pulseInfo.probeRadius = std::max(64.f, pulse.get("probe_radius", 700.f).asFloat());
+		pulseInfo.probeClearRadius = std::max(0.f, pulse.get("probe_clear_radius", 400.f).asFloat());
+		pulseInfo.probeRepeatFrames = std::max(0, pulse.get("probe_repeat_seconds", 600).asInt()) * FRAMES_PER_SEC;
+		pulseInfo.probeRefreshFrames = std::max(1, pulse.get("probe_refresh_seconds", 5).asInt()) * FRAMES_PER_SEC;
 		pulseInfo.targetClasses.clear();
 		pulseInfo.unitDefs.clear();
 		Json::Value names = pulse["units"];
@@ -524,6 +571,7 @@ void CMilitaryManager::ReadConfig()
 		empInfo.mobileMaxAge = empCfg.get("mobile_max_age", 30).asInt() * FRAMES_PER_SEC;
 		empInfo.minTargets = std::max(1, empCfg.get("min_targets", 1).asInt());
 		empInfo.structuresFirst = empCfg.get("structures_first", true).asBool();
+		empInfo.shieldsSecond = empCfg.get("shields_second", true).asBool();
 		empInfo.structuresFirstMinCost = empCfg.get("structures_first_min_cost", 1500.f).asFloat();
 		empInfo.isEnabled = isRoles && (empInfo.empableFlag != 0);
 		circuit->LOG("CONFIG %s: emp %s | empable=0x%x declineRate=%.0f minStun=%.1fs mobileMaxAge=%is",
@@ -580,31 +628,40 @@ void CMilitaryManager::ReadConfig()
 	nuclearInfo.antinukeFloor = std::min(1.f, std::max(0.f, nuclear.get("antinuke_floor", 0.05f).asFloat()));
 	nuclearInfo.coveredMargin = std::max(0.f, nuclear.get("antinuke_margin", 64.f).asFloat());
 	nuclearInfo.blastKill = nuclear.get("blast_kill", true).asBool();
-	nuclearInfo.volumeFactor = std::max(0.f, nuclear.get("blast_volume_factor", 0.86f).asFloat());
 	nuclearInfo.strikeFactor = std::min(1.f, std::max(0.f, nuclear.get("strike_factor", 0.33f).asFloat()));
 	nuclearInfo.strikeWindowFrames = std::max(1, nuclear.get("strike_window_seconds", 60).asInt()) * FRAMES_PER_SEC;
 	nuclearInfo.interceptPresumeRadius = std::max(0.f, nuclear.get("intercept_presume_radius", 2000.f).asFloat());
 	nuclearInfo.interceptPresumeFrames = std::max(0, nuclear.get("intercept_presume_seconds", 600).asInt()) * FRAMES_PER_SEC;
-	circuit->LOG("CONFIG %s: nuclear antinuke factor=%.2f overnuke factor=%.2f (per covering antinuke) floor=%.2f margin=%.0f blastKill=%i",
+	nuclearInfo.volumeFactor = std::max(0.f, nuclear.get("blast_volume_factor", 0.86f).asFloat());
+	nuclearInfo.mobileAntiMemoryFrames = std::max(0, nuclear.get("mobile_antinuke_memory_seconds", 360).asInt()) * FRAMES_PER_SEC;
+	nuclearInfo.mobileAntiPatrolFrames = std::max(0, nuclear.get("mobile_antinuke_patrol_seconds", 120).asInt()) * FRAMES_PER_SEC;
+	nuclearInfo.mobileAntiMerge = std::min(1.f, std::max(0.05f, nuclear.get("mobile_antinuke_merge", 0.30f).asFloat()));
+	circuit->LOG("CONFIG %s: nuclear mobile antinuke memory=%is patrol=%is merge=%.2f",
+			cfgName.c_str(), nuclearInfo.mobileAntiMemoryFrames / FRAMES_PER_SEC,
+			nuclearInfo.mobileAntiPatrolFrames / FRAMES_PER_SEC, nuclearInfo.mobileAntiMerge);
+	circuit->LOG("CONFIG %s: nuclear antinuke factor=%.2f overnuke factor=%.2f (per covering antinuke) floor=%.2f margin=%.0f",
 			cfgName.c_str(), nuclearInfo.antinukeFactorOrdinary, nuclearInfo.antinukeFactorOvernuke,
-			nuclearInfo.antinukeFloor, nuclearInfo.coveredMargin, int(nuclearInfo.blastKill));
-	circuit->LOG("CONFIG %s: overnuke silos=%i roll=%i..%i team(silos=%i roll=%i..%i) tier3(silos=%i roll=%i..%i) fireAll=%i stock=%i cap=%i timeout=%is fireBelowHealth=%.2f",
+			nuclearInfo.antinukeFloor, nuclearInfo.coveredMargin);
+	circuit->LOG("CONFIG %s: overnuke silos=%i roll=%i..%i team(silos=%i roll=%i..%i) tier3(silos=%i roll=%i..%i) fireAll=%i scoutEvery=%i stock=%i cap=%i timeout=%is fireBelowHealth=%.2f",
 			cfgName.c_str(), nuclearInfo.overnukeSilos, nuclearInfo.overnukeMin, nuclearInfo.overnukeMax,
 			nuclearInfo.overnukeTeamSilos, nuclearInfo.overnukeTeamMin, nuclearInfo.overnukeTeamMax,
 			nuclearInfo.overnukeTier3Silos, nuclearInfo.overnukeTier3Min, nuclearInfo.overnukeTier3Max, int(nuclearInfo.overnukeFireAll),
-			int(nuclearInfo.overnukeStock), nuclearInfo.overnukeStockCap,
+			nuclearInfo.overnukeScoutEvery, int(nuclearInfo.overnukeStock), nuclearInfo.overnukeStockCap,
 			nuclearInfo.overnukeStockFrames / FRAMES_PER_SEC, nuclearInfo.overnukeFireBelowHealth);
 	if (!stockCfg.isNull()) {
 		stockInfo.patienceSeconds = std::max(0.f, stockCfg.get("patience_seconds", 240.f).asFloat());
 		stockInfo.minFraction = std::min(1.f, std::max(0.f, stockCfg.get("min_fraction", 0.25f).asFloat()));
 		stockInfo.fullFireCount = std::max(0, stockCfg.get("full_fire_count", 2).asInt());
-		stockInfo.launcherMobileMaxAge = std::max(0, stockCfg.get("launcher_mobile_max_age", 30).asInt()) * FRAMES_PER_SEC;
+		stockInfo.launcherMobileMaxAge = std::max(0, stockCfg.get("launcher_mobile_max_age", 0).asInt()) * FRAMES_PER_SEC;
+		stockInfo.launcherMaxDrift = std::max(0.f, stockCfg.get("launcher_max_drift", 0.5f).asFloat());
+		stockInfo.launcherRecheckFrames = std::max(1, int(stockCfg.get("launcher_recheck_seconds", 1.f).asFloat() * FRAMES_PER_SEC));
 		stockInfo.launcherMinTargets = std::max(1, stockCfg.get("launcher_min_targets", 1).asInt());
 		stockInfo.launcherStructuresFirst = stockCfg.get("launcher_structures_first", false).asBool();
 	}
-	circuit->LOG("CONFIG %s: stockpile patience=%.0fs minFraction=%.2f fullFireCount=%i launcher(maxAge=%is minTargets=%i structuresFirst=%i)",
+	circuit->LOG("CONFIG %s: stockpile patience=%.0fs minFraction=%.2f fullFireCount=%i launcher(maxAge=%is minTargets=%i structuresFirst=%i maxDrift=%.2f recheck=%if)",
 			cfgName.c_str(), stockInfo.patienceSeconds, stockInfo.minFraction, stockInfo.fullFireCount,
-			stockInfo.launcherMobileMaxAge / FRAMES_PER_SEC, stockInfo.launcherMinTargets, int(stockInfo.launcherStructuresFirst));
+			stockInfo.launcherMobileMaxAge / FRAMES_PER_SEC, stockInfo.launcherMinTargets, int(stockInfo.launcherStructuresFirst),
+			stockInfo.launcherMaxDrift, stockInfo.launcherRecheckFrames);
 
 	/*
 	 * Mobile sensor escort. Reuses the same "jammer" and "radar" role tags the
@@ -676,6 +733,7 @@ void CMilitaryManager::ReadConfig()
 	artyCommInfo.isEnabled = false;
 	artyCommInfo.defs.clear();
 	artyCommInfo.heavyMaxSqSpeed.clear();
+	artyCommInfo.porcFirstDefs.clear();
 	artyCommInfo.ghostDefs.clear();
 	if (!artyCommCfg.isNull() && artyCommCfg.get("enabled", true).asBool()) {
 		std::set<std::string> names;
@@ -687,6 +745,13 @@ void CMilitaryManager::ReadConfig()
 		artyCommInfo.maxSqSpeed = SQUARE(maxSpeed);
 		// "heavy_units": enemy defs shot after commanders and before structures,
 		// when moving at most "heavy_speed_fraction" of their own top speed.
+		{
+			std::set<std::string> porcNames;
+			for (const auto& name : artyCommCfg["porc_first"]) porcNames.insert(name.asString());
+			for (CCircuitDef& d : circuit->GetCircuitDefs()) {
+				if (porcNames.count(d.GetDef()->GetName()) > 0) artyCommInfo.porcFirstDefs.insert(d.GetId());
+			}
+		}
 		std::set<std::string> heavyNames;
 		for (const auto& name : artyCommCfg["heavy_units"]) heavyNames.insert(name.asString());
 		const float heavyFrac = utils::clamp(artyCommCfg.get("heavy_speed_fraction", 0.25f).asFloat(), 0.f, 1.f);
@@ -721,6 +786,79 @@ void CMilitaryManager::ReadConfig()
 			int(artyCommInfo.lockMobiles), artyCommInfo.lockMargin, artyCommInfo.lockStepIn, int(artyCommInfo.radarDots));
 
 	/*
+	 * Tactical launcher priority: see SLauncherPrioInfo. Def names; speeds in
+	 * elmos per second.
+	 */
+	{
+		const Json::Value& lpCfg = root["launcher_priority"];
+		SLauncherPrioInfo& lp = launcherPrioInfo;
+		lp = SLauncherPrioInfo();
+		if (!lpCfg.isNull() && lpCfg.get("enabled", true).asBool()) {
+			auto readDefs = [ai = circuit](const Json::Value& list, std::unordered_set<CCircuitDef::Id>& out) {
+				std::set<std::string> names;
+				for (const auto& name : list) names.insert(name.asString());
+				for (CCircuitDef& d : ai->GetCircuitDefs()) {
+					if (names.count(d.GetDef()->GetName()) > 0) out.insert(d.GetId());
+				}
+			};
+			readDefs(lpCfg["units"], lp.defs);
+			readDefs(lpCfg["primary"], lp.primary);
+			lp.primaryShields = lpCfg.get("primary_shields", true).asBool();
+			const float commSpeed = lpCfg.get("commander_max_speed", 12.f).asFloat();
+			lp.commMaxSqSpeed = (commSpeed < 0.f) ? -1.f : SQUARE(commSpeed / FRAMES_PER_SEC);
+			readDefs(lpCfg["tertiary"], lp.tertiary);
+			if (lpCfg.get("tertiary_t3", true).asBool()) {
+				for (CCircuitDef& d : circuit->GetCircuitDefs()) {
+					const auto& params = d.GetDef()->GetCustomParams();
+					auto it = params.find("techlevel");
+					if ((it != params.end()) && (utils::string_to_int(it->second) >= 3)) lp.t3Defs.insert(d.GetId());
+				}
+			}
+			lp.t3MaxSqSpeed = SQUARE(std::max(0.f, lpCfg.get("t3_max_speed", 3.f).asFloat()) / FRAMES_PER_SEC);
+			readDefs(lpCfg["sync_units"], lp.syncDefs);
+			readDefs(lpCfg["nano_first_units"], lp.nanoFirstDefs);
+			lp.nanoPorcMargin = std::max(0.f, lpCfg.get("nano_porc_margin", 64.f).asFloat());
+			readDefs(lpCfg["shield_first_units"], lp.shieldFirstDefs);
+			readDefs(lpCfg["commander_first_units"], lp.commFirstDefs);
+			lp.syncMaxWaitFrames = int(std::max(0.f, lpCfg.get("sync_max_wait_seconds", 150.f).asFloat()) * FRAMES_PER_SEC);
+			lp.syncRecheckFrames = std::max(1, int(lpCfg.get("sync_recheck_seconds", 1.f).asFloat() * FRAMES_PER_SEC));
+			// "sync_timing": {def: {"delay": [[dist, frames], ...], "flight": [[dist, frames], ...],
+			//                       "delay_ready": frames, "ready_seconds": s}}
+			const Json::Value& timingCfg = lpCfg["sync_timing"];
+			if (timingCfg.isObject()) {
+				auto readTable = [](const Json::Value& list) {
+					std::vector<std::pair<float, float>> t;
+					for (const auto& row : list) {
+						if (row.isArray() && (row.size() >= 2)) t.push_back({row[0].asFloat(), row[1].asFloat()});
+					}
+					std::sort(t.begin(), t.end());
+					return t;
+				};
+				for (const std::string& name : timingCfg.getMemberNames()) {
+					CCircuitDef* d = circuit->GetCircuitDef(name.c_str());
+					if (d == nullptr) continue;
+					const Json::Value& tc = timingCfg[name];
+					SLauncherPrioInfo::STiming tm;
+					tm.delay = readTable(tc["delay"]);
+					tm.flight = readTable(tc["flight"]);
+					tm.delayReady = tc.get("delay_ready", -1.f).asFloat();
+					tm.readyFrames = int(std::max(0.f, tc.get("ready_seconds", 0.f).asFloat()) * FRAMES_PER_SEC);
+					if (!tm.delay.empty() && !tm.flight.empty()) lp.timing[d->GetId()] = tm;
+				}
+			}
+			lp.syncSettleFrames = int(std::max(0.f, lpCfg.get("sync_settle_seconds", 9.f).asFloat()) * FRAMES_PER_SEC);
+			lp.syncPendingMaxFrames = int(std::max(1.f, lpCfg.get("sync_pending_max_seconds", 20.f).asFloat()) * FRAMES_PER_SEC);
+			lp.isEnabled = !lp.defs.empty();
+		}
+		circuit->LOG("CONFIG %s: launcher priority %s | defs=%u primary=%u shields=%i comm_speed=%.1f tertiary=%u t3=%u t3_speed=%.1f sync=%u wait=%is",
+				cfgName.c_str(), lp.isEnabled ? "enabled" : "disabled", unsigned(lp.defs.size()), unsigned(lp.primary.size()),
+				int(lp.primaryShields), (lp.commMaxSqSpeed < 0.f) ? -1.f : std::sqrt(lp.commMaxSqSpeed) * FRAMES_PER_SEC,
+				unsigned(lp.tertiary.size()), unsigned(lp.t3Defs.size()), std::sqrt(lp.t3MaxSqSpeed) * FRAMES_PER_SEC,
+				unsigned(lp.syncDefs.size()), lp.syncMaxWaitFrames / FRAMES_PER_SEC);
+		circuit->LOG("CONFIG %s: launcher sync timing defs=%u", cfgName.c_str(), unsigned(lp.timing.size()));
+	}
+
+	/*
 	 * Artillery snipe: see SArtySnipeInfo. Def names; distances in elmos,
 	 * times in seconds.
 	 */
@@ -746,7 +884,33 @@ void CMilitaryManager::ReadConfig()
 				++rank;
 			}
 		}
+		// Owner 2026-11-24: equal tiers, nearest first inside a tier
+		// (Pulsar = Bulwark = Bastion, then Persecutor = Rattlesnake = Eviscerator).
+		if (snipeArtyCfg["fallback_tiers"].isArray()) {
+			artySnipeInfo.threatRank.clear();
+			int tier = 0;
+			for (const auto& names : snipeArtyCfg["fallback_tiers"]) {
+				for (const auto& name : names) {
+					CCircuitDef* d = circuit->GetCircuitDef(name.asCString());
+					if (d != nullptr) artySnipeInfo.threatRank[d->GetId()] = tier;
+				}
+				++tier;
+			}
+		}
+		artySnipeInfo.syncHoldBand = std::max(0.f, snipeArtyCfg.get("sync_hold_band", 150.f).asFloat());
+		// 2026-11-30 (SD-129 Pulsars): synced-volley waves at the hold ring.
+		artySnipeInfo.syncWaveMin = std::max(3, snipeArtyCfg.get("sync_wave_min", 6).asInt());
+		artySnipeInfo.syncWaveBand = std::max(0.f, snipeArtyCfg.get("sync_wave_band", 500.f).asFloat());
+		artySnipeInfo.syncWaveWaitFrames = std::max(0, int(snipeArtyCfg.get("sync_wave_wait_seconds", 20.f).asFloat() * FRAMES_PER_SEC));
+		artySnipeInfo.syncJoinEngaged = std::max(0, snipeArtyCfg.get("sync_join_engaged", 2).asInt());
+		artySnipeInfo.callRadius = std::max(0.f, snipeArtyCfg.get("call_radius", 400.f).asFloat());
+		// Owner 2026-11-30: the launcher that starts a snipe calls within call_first_radius,
+		// every launcher that joined it within call_radius.
+		artySnipeInfo.callFirstRadius = std::max(0.f, snipeArtyCfg.get("call_first_radius", 750.f).asFloat());
+		artySnipeInfo.startRadius = std::max(0.f, snipeArtyCfg.get("start_radius", 2000.f).asFloat());
 		readDefs("direct_threats", artySnipeInfo.directThreats);
+		readDefs("ghost_mid", artySnipeInfo.ghostMid);  // owner 2026-11-25
+		artySnipeInfo.ghostVolleysMid = std::max(1, snipeArtyCfg.get("ghost_volleys_mid", 2).asInt());
 		readDefs("porc", artySnipeInfo.porc);
 		artySnipeInfo.avoidOtherPorc = snipeArtyCfg.get("avoid_other_porc", true).asBool();
 		artySnipeInfo.threatMargin = std::max(0.f, snipeArtyCfg.get("threat_margin", 100.f).asFloat());
@@ -759,6 +923,7 @@ void CMilitaryManager::ReadConfig()
 		artySnipeInfo.spamRetreat = snipeArtyCfg.get("spam_retreat", true).asBool();
 		artySnipeInfo.spamRetreatDistance = std::max(100.f, snipeArtyCfg.get("spam_retreat_distance", 500.f).asFloat());
 		artySnipeInfo.spamRetreatQuietFrames = int(std::max(1.f, snipeArtyCfg.get("spam_retreat_quiet_seconds", 4.f).asFloat()) * FRAMES_PER_SEC);
+		artySnipeInfo.volleyRetreatWaitFrames = int(std::max(0.f, snipeArtyCfg.get("spam_retreat_volley_wait_seconds", 6.f).asFloat()) * FRAMES_PER_SEC);
 		artySnipeInfo.holdBeforeMove = snipeArtyCfg.get("hold_before_move", true).asBool();
 		artySnipeInfo.visibleMaxVolleys = std::max(0, snipeArtyCfg.get("visible_max_volleys", 0).asInt());
 		auto seconds = [&](const char* key, float def) {
@@ -772,6 +937,7 @@ void CMilitaryManager::ReadConfig()
 		artySnipeInfo.minGroup = std::max(1, snipeArtyCfg.get("min_group", 3).asInt());
 		artySnipeInfo.closeMinRange = std::max(0.f, snipeArtyCfg.get("close_in_min_range", 1290.f).asFloat());
 		artySnipeInfo.groupSettleFrames = seconds("group_settle_seconds", 10.f);
+		artySnipeInfo.groupGoFrames = seconds("group_go_seconds", 30.f);
 		artySnipeInfo.doubleHeavyOverlap = utils::clamp(snipeArtyCfg.get("double_heavy_overlap", 0.5f).asFloat(), 0.f, 1.f);
 		artySnipeInfo.recruitRadius = std::max(0.f, snipeArtyCfg.get("recruit_radius", 500.f).asFloat());
 		artySnipeInfo.isEnabled = !artySnipeInfo.defs.empty()
@@ -912,6 +1078,10 @@ void CMilitaryManager::InitEconomyScores(const std::vector<CCircuitDef*>&& build
 
 void CMilitaryManager::InitMilitary()
 {
+	// Owner 2026-11-24: battle squads, opt-in by behaviour.json "squad_formations".
+	battleSquads = std::make_unique<CBattleSquads>(circuit, this);
+	battleSquads->ReadConfig(circuit->GetSetupManager()->GetConfig());
+
 	CMetalManager* metalMgr = circuit->GetMetalManager();
 	const CMetalData::Clusters& clusters = metalMgr->GetClusters();
 
@@ -942,10 +1112,28 @@ void CMilitaryManager::InitMilitary()
 		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::Update, this), 1/*interval / 2*/, offset + 1);
 		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateDefenceTasks, this), FRAMES_PER_SEC * 5, offset + 2);
 		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateSensorGuards, this), FRAMES_PER_SEC * 5, offset + 3);
+		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateDebugGoal, this), FRAMES_PER_SEC * 2, offset + 1);
+		if (launcherPrioInfo.isEnabled && !launcherPrioInfo.timing.empty()) {
+			// same-impact volleys: timed orders are given on their exact frame
+			scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateSyncOrders, this), 1, 0);
+		}
 		if (commSnipeInfo.isEnabled) {
 			scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateCommanderSnipe, this),
 					commSnipeInfo.interval, offset + 2);
 		}
+		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateDroneAA, this), FRAMES_PER_SEC, offset + 3);  // owner 2026-11-08: T1.5 re-order, retreat
+		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateSpamFireHold, this),
+				FRAMES_PER_SEC / 2, offset + 4);
+		// Owner 2026-11-08: shared Mace/Thug/Satyr/Aggravator/Rocketeer/Ballista micro.
+		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateAssaultMicro, this),
+				FRAMES_PER_SEC / 2, offset + 5);
+		// Owner 2026-11-23: stealth dodge, every 3 frames (a 60-100 elmo/s raider
+		// closes ~8 elmos between checks; the script's 1 Hz tick let it close ~100).
+		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::UpdateStealthDodge, this), 3, offset % 3);
+
+		// Owner 2026-11-24: battle squads; each squad decides once per its template's period.
+		scheduler->RunJobEvery(CScheduler::GameJob([this]() { if (battleSquads) battleSquads->Update(); }),
+				CBattleSquads::UPDATE_FRAMES, offset + 6);
 
 		scheduler->RunJobEvery(CScheduler::GameJob(&CMilitaryManager::Watchdog, this),
 								FRAMES_PER_SEC * 60,
@@ -987,6 +1175,8 @@ int CMilitaryManager::UnitIdle(CCircuitUnit* unit)
 
 int CMilitaryManager::UnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
+	DroneAAStrike(unit, attacker);  // owner 2026-11-04: light AA against drones hitting structures
+	AirAttackHit(unit, attacker);   // owner 2026-11-30: capital-air hits on T3 heavies (fighter escort)
 	auto search = damagedHandler.find(unit->GetCircuitDef()->GetId());
 	if (search != damagedHandler.end()) {
 		search->second(unit, attacker);
@@ -997,6 +1187,9 @@ int CMilitaryManager::UnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 
 int CMilitaryManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
+	if (battleSquads) battleSquads->UnitDestroyed(unit, circuit->GetLastFrame());  // owner 2026-11-24: the trade ledger
+	DroneAAUnitDestroyed(unit, attacker);  // owner 2026-11-08: dead T1.5 site memory + re-order
+	if (!airAtkHits.empty()) airAtkHits.erase(unit->GetId());  // owner 2026-11-30: air attacker ledger
 	if (unit->GetCircuitDef()->IsAttrFence()) {
 		UnmarkPorc(unit);
 	}
@@ -1014,6 +1207,52 @@ int CMilitaryManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	}
 
 	return 0; //signaling: OK
+}
+
+// Owner 2026-11-30: air attacker ledger for the T3 heavy fighter escort (see header).
+void CMilitaryManager::AirAttackWatch(CCircuitDef* victim, CCircuitDef* attacker)
+{
+	if ((victim == nullptr) || (attacker == nullptr)) return;
+	airAtkVictimDefs.insert(victim->GetId());
+	airAtkAttackerDefs.insert(attacker->GetId());
+}
+
+void CMilitaryManager::AirAttackHit(CCircuitUnit* unit, CEnemyInfo* attacker)
+{
+	if ((unit == nullptr) || (attacker == nullptr) || airAtkVictimDefs.empty()) return;
+	const CCircuitDef* udef = unit->GetCircuitDef();
+	const CCircuitDef* adef = attacker->GetCircuitDef();
+	if ((udef == nullptr) || (adef == nullptr)
+		|| (airAtkVictimDefs.count(udef->GetId()) == 0) || (airAtkAttackerDefs.count(adef->GetId()) == 0)) return;
+	const int frame = circuit->GetLastFrame();
+	auto& hits = airAtkHits[unit->GetId()];
+	for (auto it = hits.begin(); it != hits.end();) {
+		it = (frame - it->second > 60 * FRAMES_PER_SEC) ? hits.erase(it) : std::next(it);
+	}
+	if ((hits.size() >= 32) && (hits.find(attacker->GetId()) == hits.end())) return;
+	hits[attacker->GetId()] = frame;
+}
+
+int CMilitaryManager::AirAttackers(ICoreUnit::Id unitId, int sinceFrame) const
+{
+	auto it = airAtkHits.find(unitId);
+	if (it == airAtkHits.end()) return 0;
+	int count = 0;
+	for (const auto& kv : it->second) {
+		if (kv.second >= sinceFrame) ++count;
+	}
+	return count;
+}
+
+int CMilitaryManager::AirAttackLast(ICoreUnit::Id unitId) const
+{
+	auto it = airAtkHits.find(unitId);
+	if (it == airAtkHits.end()) return -1;
+	int last = -1;
+	for (const auto& kv : it->second) {
+		last = std::max(last, kv.second);
+	}
+	return last;
 }
 
 IFighterTask* CMilitaryManager::Enqueue(const TaskF::SFightTask& ti)
@@ -1158,6 +1397,16 @@ IUnitTask* CMilitaryManager::EnqueueExternalControl(const std::string& ownerRule
     return task;
 }
 
+IUnitTask* CMilitaryManager::EnqueueEscortStrike()
+{
+    // Script-owned like the external control task: not in fightTasks, so no
+    // native guard census or CFGuardTask lookup ever counts or casts it.
+    IUnitTask* task = new CEscortStrikeTask(this);
+    updateTasks.push_back(task);
+    TaskAdded(task);
+    return task;
+}
+
 CRetreatTask* CMilitaryManager::EnqueueRetreat()
 {
 	CRetreatTask* task = new CRetreatTask(this);
@@ -1168,6 +1417,7 @@ CRetreatTask* CMilitaryManager::EnqueueRetreat()
 
 void CMilitaryManager::DequeueTask(IUnitTask* task, bool done)
 {
+	if (battleSquads) battleSquads->TaskRemoved(task);  // owner 2026-11-24: a squad's route is gone
 	switch (task->GetType()) {
 		case IUnitTask::Type::FIGHTER: {
 			IFighterTask* taskF = static_cast<IFighterTask*>(task);
@@ -1966,6 +2216,65 @@ int CMilitaryManager::GetEmpSalvoSize() const
 	return std::max(1, count);
 }
 
+/*
+ * Same-impact volleys (owner 2026-11-03), see CSuperTask::SyncLaunch: each
+ * frame, give the timed orders that are due.
+ */
+void CMilitaryManager::UpdateSyncOrders()
+{
+	if (syncOrders.empty()) {
+		return;
+	}
+	const int frame = circuit->GetLastFrame();
+	for (auto it = syncOrders.begin(); it != syncOrders.end();) {
+		CCircuitUnit* unit = circuit->GetTeamUnit(it->unitId);
+		CSuperTask* task = (unit == nullptr) ? nullptr : dynamic_cast<CSuperTask*>(unit->GetTask());
+		if (task == nullptr) {
+			it = syncOrders.erase(it);
+			continue;
+		}
+		if (frame - it->created > launcherPrioInfo.syncPendingMaxFrames) {
+			circuit->LOG("SYNC %s(%i): timed order of volley %i dropped (waited %is)",
+					unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), it->volley, (frame - it->created) / FRAMES_PER_SEC);
+			task->CancelSyncPending();
+			it = syncOrders.erase(it);
+			continue;
+		}
+		if (frame >= it->frame) {
+			circuit->LOG("SYNC %s(%i): timed order of volley %i (+%i frames)",
+					unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), it->volley, frame - it->created);
+			task->FireSync(unit, it->pos, it->delay);
+			it = syncOrders.erase(it);
+			continue;
+		}
+		++it;
+	}
+}
+
+void CMilitaryManager::SyncAnchorLaunched(int volley, int impactFrame)
+{
+	const int frame = circuit->GetLastFrame();
+	for (SSyncOrder& o : syncOrders) {
+		if (o.volley != volley) continue;
+		const int moved = impactFrame - int(std::lround(o.total));
+		circuit->LOG("SYNC: volley %i first shot left, predicted impact frame %i: order of %i moves %i -> %i%s",
+				volley, impactFrame, o.unitId, o.frame, moved, (moved <= frame) ? " (now)" : "");
+		o.frame = moved;
+	}
+}
+
+void CMilitaryManager::NoteSyncDelay(CCircuitDef::Id id, float residual)
+{
+	// a slow running mean, clamped so one odd shot cannot throw the timing
+	residual = utils::clamp(residual, -90.f, 90.f);
+	auto it = syncDelayBias.find(id);
+	if (it == syncDelayBias.end()) {
+		syncDelayBias[id] = residual * 0.3f;
+	} else {
+		it->second = it->second * 0.7f + (it->second + residual) * 0.3f;
+	}
+}
+
 void CMilitaryManager::UpdateDefenceTasks()
 {
 	/*
@@ -2159,7 +2468,8 @@ void CMilitaryManager::UpdateCommanderSnipe()
 		// is no lock, so its controller keeps shooting what it can hit.
 		// (2026-10-27 skipped every `ranged` hull, which cost Fatboys the lock.)
 		if (unit->IsDead() || task == nullptr || task->GetType() == IUnitTask::Type::NIL
-			|| task->GetType() == IUnitTask::Type::PLAYER || task->IsExternalControlled())
+            || task->GetType() == IUnitTask::Type::PLAYER || task->IsExternalControlled()
+            || (battleSquads && battleSquads->ControlsDefensiveFire(unit)))
 		{
 			if (locked >= 0) unit->SetCommanderTarget(-1, frame);
 			continue;
@@ -2196,6 +2506,188 @@ void CMilitaryManager::UpdateCommanderSnipe()
 			unit->SetCommanderTarget(best, frame);
 		)
 	}
+}
+
+float CMilitaryManager::HighValueScore(const CCircuitDef* shooter, const CCircuitDef* e, float cost, bool mobile) const
+{
+	if (e == nullptr) return 0.f;
+	float tier = 0.f;
+	if (e->IsRoleComm() || e->IsEnemyRoleAny(CCircuitDef::COMM)) tier = 8.f;
+	else if (artyCommInfo.heavyMaxSqSpeed.count(e->GetId()) > 0) tier = 7.f;
+	else if (mobile && (e->IsRoleHeavy() || e->GetTechLevel() >= 3.f)) tier = 6.f;
+	else if (artySnipeInfo.threats.count(e->GetId()) > 0 || artySnipeInfo.directThreats.count(e->GetId()) > 0) tier = 5.f;
+	else if (IsTopTarget(e)) tier = 4.f;
+	else if (shooter != nullptr && shooter->IsPriorityTarget(e)) tier = 3.f;
+	else if (!mobile) tier = 1.f;
+	return tier * 1.e6f + std::max(0.f, std::min(cost, 999999.f));
+}
+
+void CMilitaryManager::UpdateSpamFireHold()
+{
+	// Every 15 frames: O(team units) def filter; the ranged snapshot is read
+	// only when such a hull is outside its controller (usually none).
+	const int frame = circuit->GetLastFrame();
+	std::vector<int> nearby;
+	bool refreshed = false;
+	for (const auto& kv : circuit->GetTeamUnits()) {
+		CCircuitUnit* unit = kv.second;
+		CCircuitDef* cdef = unit->GetCircuitDef();
+		if (!cdef->IsAttrRanged()) continue;
+		const RangedPolicy& p = cdef->GetRangedPolicy();
+		if (!p.fireAtWill || p.alwaysFireAtWill || p.coordinated || !p.HasSpam()) continue;
+		IUnitTask* task = unit->GetTask();
+		if (unit->IsDead() || task == nullptr || task->GetType() == IUnitTask::Type::NIL
+			|| task->GetType() == IUnitTask::Type::PLAYER || task->IsExternalControlled()) continue;
+		// The ranged controller (the ENGAGE task or a controller lease of a ranged hull,
+		// D-440; ARTY before the merge) owns its fire state.
+		if (task->GetType() == IUnitTask::Type::FIGHTER
+			&& (static_cast<IFighterTask*>(task)->GetFightType() == IFighterTask::FightType::ARTY
+				|| static_cast<IFighterTask*>(task)->GetFightType() == IFighterTask::FightType::ENGAGE)) continue;
+		if (dynamic_cast<CLeaseTask*>(task) != nullptr) continue;
+		auto world = GetRangedWorld();
+		if (!refreshed) { world->Refresh(); refreshed = true; }
+		const AIFloat3& pos = unit->GetPos(frame);
+		const float range = cdef->GetMaxRange(CCircuitDef::RangeType::LAND);
+		world->Nearby(pos, range + 64.f, nearby);
+		// Owner 2026-11-24 (Baryon AI 8 Catapults retreating past Titans): hold only when
+		// everything in weapon range is spam. With any non-spam ground enemy in range, keep
+		// the def fire state and make the best one the priority target (BAR priority fire
+		// also applies during the retreat MOVE): heavy porc / LRPC / TML / priority defs
+		// (Titan) first, then structures, then cost. Same rule while idle.
+		bool spam = false;
+		int best = -1; float bestScore = -1.f;
+		for (int i : nearby) {
+			const auto& c = world->Contacts()[i];
+			if (c.pos.y < -20.f || (c.def != nullptr && c.def->IsAbleToFly()) || c.airDot) continue;
+			if (pos.SqDistance2D(c.pos) > SQUARE(range + c.radius)) continue;
+			if (CRangedEngagement::Spam(p, c)) { spam = true; continue; }
+			if (c.def == nullptr || !(c.def->GetCategory() & cdef->GetTargetCategory())) continue;
+			const float score = HighValueScore(cdef, c.def, c.cost, c.mobile);
+			if (score > bestScore) { bestScore = score; best = c.id; }
+		}
+		const bool hold = spam && best < 0;
+		const CCircuitDef::FireT want = hold ? CCircuitDef::HOLD : cdef->GetFireState();
+		if (unit->GetRequestedFireState() != want) {
+			circuit->LOG("SPAMHOLD: %s %d %s (task type %d)", cdef->GetDef()->GetName(), unit->GetId(),
+				hold ? "holds: only spam in range" : "default fire state", int(task->GetType()));
+		}
+		unit->TrySetFireState(want);  // repeats are dropped by CmdSetFireState
+		if (best >= 0 && unit->GetPriorityTarget() != best) {
+			circuit->LOG("SPAMHOLD: %s %d targets %d (task type %d)", cdef->GetDef()->GetName(), unit->GetId(), best, int(task->GetType()));
+			TRY_UNIT(circuit, unit, unit->CmdPriorityTarget(best); )
+		}
+	}
+}
+
+void CMilitaryManager::SetStealthDodge(CCircuitUnit* unit, float radius)
+{
+	if (unit == nullptr) return;
+	if (radius <= 0.f) { stealthDodge.erase(unit->GetId()); return; }
+	stealthDodge[unit->GetId()].radius = radius;
+}
+
+int CMilitaryManager::GetStealthDodgeUntil(CCircuitUnit* unit) const
+{
+	if (unit == nullptr) return 0;
+	auto it = stealthDodge.find(unit->GetId());
+	return it == stealthDodge.end() ? 0 : it->second.until;
+}
+
+AIFloat3 CMilitaryManager::GetStealthDodgeFrom(CCircuitUnit* unit) const
+{
+	if (unit == nullptr) return AIFloat3(-1.f, 0.f, -1.f);
+	auto it = stealthDodge.find(unit->GetId());
+	return it == stealthDodge.end() ? AIFloat3(-1.f, 0.f, -1.f) : it->second.from;
+}
+
+void CMilitaryManager::SetStealthDodgeParams(float step, int holdFrames, float staticRadius)
+{
+	stealthDodgeStep = std::max(64.f, step);
+	stealthDodgeHold = std::max(6, holdFrames);
+	stealthDodgeStatic = std::max(0.f, staticRadius);
+}
+
+void CMilitaryManager::UpdateStealthDodge()
+{
+	// Cost: every 3 frames, per registered unit (script keeps at most a dozen
+	// per AI) one engine radius query returning K visible enemy ids, O(K) enemy
+	// lookups; a MOVE only while a contact is inside the radius, re-sent at
+	// most every 15 frames unless the escape direction turns by > 45 degrees.
+	if (stealthDodge.empty()) return;
+	const int frame = circuit->GetLastFrame();
+	CEnemyManager* enemyMgr = circuit->GetEnemyManager();
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	for (auto it = stealthDodge.begin(); it != stealthDodge.end();) {
+		CCircuitUnit* unit = circuit->GetTeamUnit(it->first);
+		if (unit == nullptr || unit->IsDead()) { it = stealthDodge.erase(it); continue; }
+		SStealthDodge& d = it->second;
+		const AIFloat3 pos = unit->GetPos(frame);
+		const std::vector<int>& ids = circuit->GetCallback()->GetEnemyUnitIdsIn(pos, d.radius, false);
+		AIFloat3 push(0.f, 0.f, 0.f);
+		float nearest = d.radius, strongest = 0.f;
+		const float mySpeed = unit->GetCircuitDef()->GetSpeed();  // elmos/s
+		for (int id : ids) {
+			const CEnemyUnit* e = enemyMgr->GetEnemyUnit(id);
+			if (e == nullptr) continue;
+			const CCircuitDef* edef = e->GetCircuitDef();
+			// planes count too (owner 2026-11-24): a low pass decloaks like any unit
+			AIFloat3 away = pos - e->GetPos();
+			away.y = 0.f;
+			const float dist = std::max(1.f, away.Length2D());
+			// a structure cannot walk into a cloaked unit: only very close ones count
+			if (edef != nullptr && !edef->IsMobile() && dist > stealthDodgeStatic) continue;
+			nearest = std::min(nearest, dist);
+			const float w = (d.radius - dist) / d.radius + 0.05f;
+			AIFloat3 step = away / dist;
+			// Sidestep (owner 2026-11-24): a contact faster than us that heads our
+			// way cannot be outrun; step off its line of travel instead.
+			AIFloat3 vel = e->GetVel();
+			vel.y = 0.f;
+			const float vlen = vel.Length2D();
+			if (vlen * FRAMES_PER_SEC > mySpeed * 1.1f && vel.x * away.x + vel.z * away.z > 0.5f * vlen * dist) {
+				const AIFloat3 v = vel / vlen;
+				AIFloat3 side(-v.z, 0.f, v.x);
+				if (side.x * away.x + side.z * away.z < 0.f) side = side * -1.f;  // the side we already are on
+				step = side;
+			}
+			push += step * w;
+			if (w > strongest) { strongest = w; d.from = e->GetPos(); }
+		}
+		const float plen = push.Length2D();
+		if (plen < 1e-4f) { ++it; continue; }
+		AIFloat3 dir = push / plen;
+		dir.y = 0.f;
+		const bool turned = d.dir.x * dir.x + d.dir.z * dir.z < 0.707f;
+		d.until = frame + stealthDodgeHold;
+		if (!turned && frame - d.lastCmd < 15) { ++it; continue; }
+		// away first, then 45 and 90 degrees either side; a point the unit can reach
+		static const float angles[] = {0.f, 0.785f, -0.785f, 1.571f, -1.571f};
+		for (float a : angles) {
+			const float c = std::cos(a), s = std::sin(a);
+			const AIFloat3 v(dir.x * c - dir.z * s, 0.f, dir.x * s + dir.z * c);
+			AIFloat3 to = pos + v * stealthDodgeStep;
+			CTerrainManager::CorrectPosition(to);
+			if (!terrainMgr->CanMoveToPos(unit->GetArea(), to)) continue;
+			TRY_UNIT(circuit, unit,
+				unit->CmdMoveTo(to, UNIT_CMD_OPTION, frame + FRAMES_PER_SEC * 3);
+			)
+			if (frame - d.lastCmd > FRAMES_PER_SEC * 10) {
+				circuit->LOG("STEALTHDODGE: %s %d contact %.0f away, moving %.0f toward (%.0f,%.0f)",
+					unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), nearest, stealthDodgeStep, to.x, to.z);
+			}
+			d.lastCmd = frame;
+			d.dir = v;
+			++stealthDodgeCount;
+			break;
+		}
+		++it;
+	}
+}
+
+void CMilitaryManager::UpdateAssaultMicro()
+{
+	if (!assaultMicro) assaultMicro = std::make_shared<CAssaultMicro>(circuit);
+	assaultMicro->Update();
 }
 
 void CMilitaryManager::UpdateSensorGuards()
@@ -2253,6 +2745,246 @@ void CMilitaryManager::UpdateSensorGuards()
 	if (!surplus.empty()) {
 		circuit->LOG("SENSOR: released %i surplus escort(s)", int(surplus.size()));
 	}
+}
+
+bool CMilitaryManager::SetDebugStrike(int weapon, int mode, float x, float z, int team)
+{
+	if (!debug::ValidWeapon(weapon)) return false;
+	debug::Strike& s = GetDebugStrike(weapon);
+	const bool ok = debug::Set(s, debug::Mode(mode), x, z, team,
+			CTerrainManager::GetTerrainWidth(), CTerrainManager::GetTerrainHeight(), circuit->GetTeamId());
+	if (ok) {
+		circuit->LOG("DEBUG: %s strike set: %s", debug::WeaponName(weapon), debug::Describe(s, 0).c_str());
+	} else {
+		circuit->LOG("DEBUG: %s strike refused: mode=%i x=%.0f z=%.0f team=%i", debug::WeaponName(weapon), mode, x, z, team);
+	}
+	return ok;
+}
+
+bool CMilitaryManager::SetDebugStrikePlayer(int weapon, int player)
+{
+	if (!debug::ValidWeapon(weapon)) return false;
+	debug::Strike& s = GetDebugStrike(weapon);
+	const int team = (player >= 0) ? circuit->GetGame()->GetPlayerTeam(player) : -1;  // -1: unknown or spectator
+	const bool ok = debug::SetPlayer(s, player, team, circuit->GetTeamId());
+	if (ok) {
+		circuit->LOG("DEBUG: %s strike set: %s (player %i plays team %i)", debug::WeaponName(weapon), debug::Describe(s, 0).c_str(), player, team);
+	} else {
+		circuit->LOG("DEBUG: %s strike refused: player=%i team=%i", debug::WeaponName(weapon), player, team);
+	}
+	return ok;
+}
+
+std::string CMilitaryManager::GetDebugStrikeState(int weapon) const
+{
+	const debug::Strike& s = debugStrikes[debug::ValidWeapon(weapon) ? weapon : debug::NUKE];
+	int units = 0;
+	if (weapon == debug::GOAL) {
+		if (s.Active() && (debugGoalTask != nullptr) && !debugGoalTask->IsDead()) {
+			units = int(debugGoalTask->GetAssignees().size());
+		}
+	} else if (s.Active()) {  // the handful of SUPER tasks, only while a strike is on
+		for (const IFighterTask* task : GetTasks(IFighterTask::FightType::SUPER)) {
+			const CSuperTask* st = static_cast<const CSuperTask*>(task);
+			if (st->IsDebugEngaged(weapon)) ++units;
+		}
+	}
+	return debug::Describe(s, units);
+}
+
+/*
+ * Debug goal (owner 2026-11-01): a military unit of ours, mobile and armed,
+ * not a constructor or commander, held by this manager's normal tasks - any
+ * fighter task but a spam route, a super static's or a transport ferry, or
+ * idle or retreating - not by a player, a gadget or the goal itself.
+ */
+bool CMilitaryManager::IsDebugGoalCandidate(CCircuitUnit* unit) const
+{
+	if ((unit == nullptr) || unit->IsDead()) return false;
+	const CCircuitDef* cdef = unit->GetCircuitDef();
+	if ((cdef == nullptr) || !cdef->IsMobile() || !cdef->IsAttacker() || cdef->IsBuilder() || cdef->IsRoleComm()) return false;
+	const IUnitTask* task = unit->GetTask();
+	if ((task == nullptr) || (task->GetManager() != this) || task->IsDead() || (task == debugGoalTask)
+		|| task->IsExternalControlled()) return false;
+	switch (task->GetType()) {
+		case IUnitTask::Type::IDLE:
+		case IUnitTask::Type::RETREAT: return true;
+		case IUnitTask::Type::FIGHTER: break;
+		default: return false;
+	}
+	const IFighterTask* ft = static_cast<const IFighterTask*>(task);
+	switch (ft->GetFightType()) {
+		case IFighterTask::FightType::SUPER:
+		case IFighterTask::FightType::FERRY:
+		case IFighterTask::FightType::GOAL: return false;
+		case IFighterTask::FightType::ROUTE: {
+			const CRouteTask* route = dynamic_cast<const CRouteTask*>(ft);
+			return (route == nullptr) || !route->IsSpam();
+		}
+		default: return true;
+	}
+}
+
+/*
+ * Every 2 s: while the goal is on, every candidate in reach joins the one goal
+ * task (units finished later and units back from elsewhere too); a new goal
+ * (serial) or off ends that task, and its members go back to the idle task,
+ * where the normal assignment takes them. O(army) per call, plus O(army x
+ * targets) for a player goal.
+ */
+void CMilitaryManager::UpdateDebugGoal()
+{
+	debug::Strike& s = debugStrikes[debug::GOAL];
+	CDebugGoalTask* task = static_cast<CDebugGoalTask*>(debugGoalTask);
+	if ((task != nullptr) && (task->IsDead() || !s.Active() || (task->GetSerial() != s.serial))) {
+		const int members = int(task->GetAssignees().size());
+		const char* why = !s.Active() ? "off" : (task->IsDead() ? "task gone" : "new goal");
+		if (!task->IsDead()) AbortTask(task);  // members to the idle task: normal behaviour
+		circuit->LOG("DEBUG: goal ended (%s): %i unit(s) back to normal behaviour", why, members);
+		AssignOwnedReference<IUnitTask>(debugGoalTask, nullptr);
+		task = nullptr;
+	}
+	if (!s.Active()) return;
+	if (task == nullptr) {
+		task = new CDebugGoalTask(this, s.serial);
+		updateTasks.push_back(task);
+		TaskAdded(task);
+		AssignOwnedReference<IUnitTask>(debugGoalTask, task);  // updateTasks holds the first reference, we the second
+		circuit->LOG("DEBUG: goal started: %s", debug::Describe(s, 0).c_str());
+	}
+
+	const int frame = circuit->GetLastFrame();
+	const bool pos = (s.mode == debug::Mode::POS);
+	const float reach = debug::GoalReach(s.mode, CTerrainManager::GetTerrainWidth(), CTerrainManager::GetTerrainHeight());
+	const AIFloat3 goal(s.x, 0.f, s.z);
+	if (!pos) task->RefreshTargets();
+	// AssignTask runs script hooks that may destroy units: ids, resolved one by one
+	std::vector<int> ids;
+	ids.reserve(army.size());
+	for (CCircuitUnit* unit : army) ids.push_back(unit->GetId());
+	int joined = 0;
+	for (const int id : ids) {
+		CCircuitUnit* unit = circuit->GetTeamUnit(id);
+		if (!IsDebugGoalCandidate(unit) || task->IsDead()) continue;
+		const AIFloat3 at = unit->GetPos(frame);
+		if (pos ? (at.SqDistance2D(goal) > SQUARE(reach)) : (task->NearestTarget(at) < 0)) continue;
+		AssignTask(unit, task);
+		if (unit->GetTask() == task) ++joined;
+	}
+	if (joined > 0) {
+		circuit->LOG("DEBUG: goal took %i unit(s), %i in the goal: %s", joined, int(task->GetAssignees().size()),
+				debug::Describe(s, int(task->GetAssignees().size())).c_str());
+	}
+}
+
+strategic::Overnuke& CMilitaryManager::GetOvernuke()
+{
+	return circuit->GetAllyTeam()->GetOvernuke();
+}
+
+const std::vector<strategic::ProbeCluster>& CMilitaryManager::GetProbeClusters()
+{
+	const int frame = circuit->GetLastFrame();
+	if (!pulseInfo.isEnabled || !pulseInfo.probe) {
+		probeClusters.clear();
+		return probeClusters;
+	}
+	if (frame < probeNextFrame) {
+		return probeClusters;
+	}
+	probeNextFrame = frame + pulseInfo.probeRefreshFrames;
+	// One pass over the enemy units: observed contacts (any, identified or a
+	// bare dot) are the signatures; identified structure images out of radar
+	// and LOS whose spot our radar covers and our LOS does not are the ghosts.
+	CMapManager* mapMgr = circuit->GetMapManager();
+	std::vector<strategic::Ghost> ghosts;
+	std::vector<strategic::Point> contacts;
+	int imagesOut = 0;
+	for (const auto& kv : circuit->GetEnemyManager()->GetEnemyUnits()) {
+		const CEnemyUnit* e = kv.second;
+		const auto status = e->GetData().losStatus;
+		if (status & (SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD)) continue;
+		const AIFloat3& p = e->GetPos();
+		if (!std::isfinite(p.x) || !std::isfinite(p.z) || (p.x < 0.f) || (p.z < 0.f)) continue;
+		if (e->IsInRadarOrLOS()) {
+			contacts.push_back({p.x, p.z});
+			continue;
+		}
+		const CCircuitDef* d = e->GetCircuitDef();
+		if ((d == nullptr) || d->IsMobile() || d->IsAbleToFly() || e->IsIgnore()
+			|| (status & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL))) continue;
+		if (!mapMgr->IsInRadar(p) || mapMgr->IsInLOS(p)) {
+			++imagesOut;
+			continue;
+		}
+		ghosts.push_back({{p.x, p.z}, d->GetCostM()});
+	}
+	const auto quiet = strategic::UnsignedGhosts(ghosts, contacts, pulseInfo.probeClearRadius);
+	const size_t before = probeClusters.size();
+	probeClusters = strategic::ProbeClusters(quiet, pulseInfo.probeRadius, pulseInfo.probeMinGhosts);
+	if ((probeClusters.size() != before) || (!probeClusters.empty() && (frame / pulseInfo.probeRefreshFrames) % 12 == 0)) {
+		circuit->LOG("PROBE: clusters=%zu ghostsInRadar=%zu unsigned=%zu imagesOutOfRadar=%i contacts=%zu best=%i at (%.0f,%.0f)",
+				probeClusters.size(), ghosts.size(), quiet.size(), imagesOut, contacts.size(),
+				probeClusters.empty() ? 0 : probeClusters[0].count,
+				probeClusters.empty() ? -1.f : probeClusters[0].center.x, probeClusters.empty() ? -1.f : probeClusters[0].center.z);
+	}
+	return probeClusters;
+}
+
+void CMilitaryManager::AddProbeOrder(const AIFloat3& site, const AIFloat3& aim, int expires)
+{
+	const int frame = circuit->GetLastFrame();
+	probeOrders.erase(std::remove_if(probeOrders.begin(), probeOrders.end(),
+			[frame](const SProbeOrder& o) { return o.expires <= frame; }), probeOrders.end());
+	probeOrders.push_back({site, aim, expires});
+}
+
+bool CMilitaryManager::TakeProbeOrder(const AIFloat3& junoPos, AIFloat3& aim)
+{
+	const int frame = circuit->GetLastFrame();
+	for (auto it = probeOrders.begin(); it != probeOrders.end(); ++it) {
+		if ((it->expires <= frame) || (it->site.SqDistance2D(junoPos) > SQUARE(400.f))) continue;
+		aim = it->aim;
+		// The images may have shifted while the Juno was built: the nearest
+		// current cluster within a blast radius of the old aim wins.
+		float bestSq = SQUARE(pulseInfo.probeRadius);
+		for (const strategic::ProbeCluster& c : GetProbeClusters()) {
+			const AIFloat3 p(c.center.x, 0.f, c.center.z);
+			const float sq = p.SqDistance2D(it->aim);
+			if (sq <= bestSq) { bestSq = sq; aim = p; }
+		}
+		aim.y = circuit->GetMap()->GetElevationAt(aim.x, aim.z);
+		probeOrders.erase(it);
+		return true;
+	}
+	return false;
+}
+
+springai::AIFloat3 CMilitaryManager::GetOvernukePos() const
+{
+	const strategic::Overnuke& overnuke = circuit->GetAllyTeam()->GetOvernuke();
+	return springai::AIFloat3(overnuke.Pos().x, 0.f, overnuke.Pos().z);
+}
+
+bool CMilitaryManager::AllyTeamRoll(const std::string& key, float chance)
+{
+	bool first = false;
+	const bool on = circuit->GetAllyTeam()->TeamRoll(key, chance, first);
+	if (first) {
+		circuit->LOG("TEAM ROLL: %s %s (chance %.0f%%, drawn by this AI for ally team %i)", key.c_str(),
+				on ? "ON" : "off", chance * 100.f, circuit->GetAllyTeamId());
+	}
+	return on;
+}
+
+void CMilitaryManager::SetOvernukeFirstRoll(int lo, int hi)
+{
+	circuit->GetAllyTeam()->GetOvernuke().SetFirstRoll(lo, hi);
+}
+
+float CMilitaryManager::GetOvernukeRadius() const
+{
+	return circuit->GetAllyTeam()->GetOvernuke().Radius();
 }
 
 springai::AIFloat3 CMilitaryManager::GetCombatFocusPos() const
@@ -2636,7 +3368,9 @@ IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)
 	if (cdef->IsRoleTrans()) {
 		task = Enqueue(TaskF::Common(IFighterTask::FightType::FERRY));
 	} else if (cdef->IsRoleScout() && (GetTasks(IFighterTask::FightType::SCOUT).size() < maxScouts)) {
+
 		task = Enqueue(TaskF::Common(IFighterTask::FightType::SCOUT));
+
 	} else if (cdef->IsRoleSupport()) {
 		if (!HasRangedUnits() && /*cdef->IsAttacker() && */GetTasks(IFighterTask::FightType::ATTACK).empty() && GetTasks(IFighterTask::FightType::DEFEND).empty()) {
 			task = Enqueue(TaskF::Defend(IFighterTask::FightType::ATTACK, IFighterTask::FightType::SUPPORT, minAttackers));
@@ -2705,7 +3439,8 @@ void CMilitaryManager::Watchdog()
 	ZoneScopedN(__PRETTY_FUNCTION__);
 
 	for (CCircuitUnit* unit : army) {
-		if (unit->GetTask()->GetType() == IUnitTask::Type::PLAYER) {
+		IUnitTask* task = unit->GetTask();
+		if ((task != nullptr) && (task->GetType() == IUnitTask::Type::PLAYER)) {
 			continue;
 		}
 		if (!circuit->GetCallback()->Unit_HasCommands(unit->GetId())) {

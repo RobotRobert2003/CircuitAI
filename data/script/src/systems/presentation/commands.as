@@ -13,6 +13,8 @@
 #include "../../helpers/spatial/layout_helpers.as"
 #include "glyphs.as"
 #include "../combat/aggression.as"
+#include "debug_strike.as"
+#include "../construction/silo_antinukes.as"
 
 /******************************************************************************
 
@@ -28,6 +30,7 @@ host-side console, never a network protocol. Lines are "barb|<command>|...":
     barb|draw|<teamId>|commander    draw an Armada commander's outline across the map centre (map lines)
     barb|draw|<teamId>|credits      draw the credits (the contributors) across the map centre
     barb|draw|<teamId>|clear        erase every line this instance drew
+    barb|debug|<teamId>|nuke|lol|...  debug strikes from the widget's debug window (debug_strike.as)
 
 The automatic match-start intro is disabled by default (IntroEnabled). Its
 title, commander, warning and credits remain available through the draw commands.
@@ -199,6 +202,7 @@ namespace Commands {
 
         if (cmd == "nuclear-warning" && parts.length() == 3) {
             aiBuilderMgr.SetDefenseRule(-1,"nuclear_warning",1);
+            SiloAntiNukes::Warning();   // owner 2026-11-18: launch frequency -> inferred silos
             return true;
         }
         if (cmd == "theatres") { Lanes::RequestOverlay(parts.length() > 3 && parts[3] == "refresh"); return true; }
@@ -217,6 +221,10 @@ namespace Commands {
         }
         if (cmd == "aggression" && parts.length() == 4) {
             Aggression::SetDelta(parts[3]);
+            return true;
+        }
+        // barb|debug|<team>|nuke|lol|pos|team|off|... : debug strikes (owner 2026-10-31, debug_strike.as)
+        if (cmd == "debug" && DebugStrike::Handle(parts)) {
             return true;
         }
         // barb|draw|<team>|commander|clear : map drawing from the AI (owner's request, 2026-09-26)
@@ -266,6 +274,7 @@ namespace Commands {
     void DrawTick()
     {
         WidgetLink::LayoutTick();
+        DebugStrike::Tick();
         WidgetLink::MonitorTick();
         if (drawQueued && AiDrawQueueSize() == 0) {
             drawQueued = false;
@@ -588,7 +597,7 @@ namespace Commands {
         // and the native manager settings its InitHandler changed (CR-007).
         if (Global::AISettings::Role == AiRole::AIR) AirBuild::Leave();
         if (Global::AISettings::Role == AiRole::SEA) SeaBuild::Leave();
-        if (Global::AISettings::Role == AiRole::TECH) TechChain::LeaveNukeOpening();
+        if (Global::AISettings::Role == AiRole::TECH) { TechChain::LeaveNukeOpening(); TechChain::ReleaseAntiNukeBudget(); }
         aiBuilderMgr.ClearBuildRadii();
         aiBuilderMgr.ClearReclaimProtected();   // D-290: the incoming role's InitHandler sets its own
         if (Global::AISettings::Role == AiRole::SUPPORT) {
