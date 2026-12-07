@@ -254,7 +254,7 @@ static int CMilitaryManager_BattleSquadReserveMode(CMilitaryManager* mgr, int sq
 	return squads != nullptr ? squads->ReserveMode(squad) : -1;
 }
 // A def's jammer radius (0: none); script has no other way to read it.
-static float CMilitaryManager_JammerRadius(CMilitaryManager*, CCircuitDef* def)
+static float CMilitaryManager_JammerRadius(CMilitaryManager*, const CCircuitDef* def)
 {
 	return def != nullptr ? def->GetDef()->GetJammerRadius() : 0.f;
 }
@@ -328,7 +328,7 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadReserve(int, const AIFloat3& in, const array<AIFloat3>& in, float)", asFUNCTION(CMilitaryManager_BattleSquadReserve), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadReserveLane(int, const array<AIFloat3>& in)", asFUNCTION(CMilitaryManager_BattleSquadReserveLane), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadReserveMode(int)", asFUNCTION(CMilitaryManager_BattleSquadReserveMode), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-	r = engine->RegisterObjectMethod("CMilitaryManager", "float JammerRadius(CCircuitDef@)", asFUNCTION(CMilitaryManager_JammerRadius), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "float JammerRadius(const CCircuitDef@)", asFUNCTION(CMilitaryManager_JammerRadius), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "void DefaultMakeDefence(int, const AIFloat3& in)", asMETHOD(CMilitaryManager, DefaultMakeDefence), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "AIFloat3 GetCombatFocusPos() const", asMETHOD(CMilitaryManager, GetCombatFocusPos), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "array<string>@ GetPorcChain(const string& in, bool) const", asFUNCTION(CMilitaryManager_GetPorcChain), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
