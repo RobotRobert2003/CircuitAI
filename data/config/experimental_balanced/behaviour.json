@@ -190,6 +190,31 @@
 		"repath": 48, "pace_tolerance": 200, "order_min_seconds": 2,
 		"break_size": 0, "size_max": 64, "merge_radius": 0, "home_radius": 1200, "period": 1, "log": 1
 	},
+	// Owner 2026-12-07: Fatboy battle group (systems/production/fatboy_group.as). Once 2 free Fatboys of one AI stand
+	// together, the Armada T2 bot lab adds 4 Sharpshooters (the guns, at the back), 1 Compass, 2 Smugglers and 2 Archangels
+	// (middle); the Fatboys (700 range, 7,800 hp) are the screen. It runs down its lane as the T1 artillery groups do.
+	"t2_fatboy": {
+		"screen": ["armfboy"],
+		"utility": ["armmark", "armaser", "armaak"],
+		"artillery": ["armsnipe"],
+		"utility_ahead": 90, "screen_ahead": 100, "spacing": 80, "row_width": 400, "row_depth": 72,
+		"utility_trail": 100, "artillery_trail": 160,
+		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 90,
+		"threat_radius": 1600, "engage_radius": 2200, "static_weight": 1.5,
+		"advantage_enter": 1.2, "advantage_exit": 0.7,
+		"pace_step": 300, "pace_tolerance": 220, "wait_seconds": 20, "repath": 64, "withdraw_step": 450,
+		"withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
+		"momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0,
+		// the T1 artillery group levers (owner 2026-12-05/06): overwhelm-only withdrawal, 300-500 pull-back, seek and fire first
+		"overwhelm_ratio": 2.5, "screen_leash": 250,
+		"withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		"seek_radius": 2600, "target_memory_seconds": 10, "ghost_target_seconds": 40, "ghost_ignore_seconds": 120,
+		"ghost_fire": 1, "stall_seconds": 30,
+		"fire_first": 1, "fire_approach": 300, "fire_hold_seconds": 20,
+		"true_reach": 1, "static_reach_margin": 0, "mobile_reach_margin": 0,
+		"break_size": 2, "size_max": 24, "merge_radius": 1500, "home_radius": 1200,
+		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
+	},
 	"t3_rush": {
 		// owner 2026-12-02: Legion Daedalus (16,500 hp, 1,000 range) in front, Myrmidon (9,200 hp, 1,100-1,380 range) at the back as the guns
 		"screen": ["armraz", "corshiva", "legerailtank"],

@@ -417,6 +417,8 @@ namespace DefensiveGroups {
                 // (owner 2026-12-06: T2 bot labs escort Arbiters/Thanatos too).
                 IUnitTask@ rocketEscort=RocketArtyEscort::FactoryMakeTask(f);
                 if (rocketEscort !is null) return rocketEscort;
+                IUnitTask@ fatboyGroup=FatboyGroup::FactoryMakeTask(f);   // owner 2026-12-07 (armalab only)
+                if (fatboyGroup !is null) return fatboyGroup;
             }
             if (kind==1) {
                 const bool gantry=UnitHelpers::IsGantryLab(n);

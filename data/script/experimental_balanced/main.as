@@ -271,6 +271,7 @@ namespace Main {
         HeavyWave::Update();        // owner 2026-11-24: a held T3 wave launches as a battle squad (no-op otherwise)
         T1VehArtyGroup::Update();   // owner 2026-12-02: a gathered T1 vehicle artillery group moves out
         RocketArtyEscort::Update(); // owner 2026-12-05: a gathered rocket artillery escort moves out to its launchers
+        FatboyGroup::Update();      // owner 2026-12-07: a gathered Fatboy group moves out down its lane
         TechRushSquad::Update();    // owner 2026-11-24: the t3rush opening's squad moves out once full
         BattleSquads::Update();     // owner 2026-11-24: lane goals of the launched battle squads
         DefensiveGroups::Tick();
