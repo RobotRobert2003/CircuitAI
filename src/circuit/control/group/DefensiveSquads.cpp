@@ -392,12 +392,14 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     s.defenseState=s.defense==4 ? 4 : 0;
     s.own=0.f;
     int armed=0,fired=0,screenFired=0; float health=1.f,speed=1e6f;
+    std::vector<std::pair<AIFloat3,float>> armedHealth;
     for(auto& m:s.members) {
         auto u=ai->GetTeamUnit(m.id); if(!u || u->GetTask()!=s.route) continue;
         if((s.defense==4 || brushPass) && m.enteredPass==s.passFrame) { cohortCentre+=u->GetPos(frame); ++cohortMembers; }
         speed=std::min(speed,military->GetRangedWorld()->CapabilitiesFor(u->GetCircuitDef()).speed);
         health=std::min(health,u->GetHealthPercent());
         if(m.rank==Rank::UTILITY) continue;
+        armedHealth.emplace_back(u->GetPos(frame),u->GetHealthPercent());
         ++armed; s.own+=u->GetCircuitDef()->GetCostM()*u->GetHealthPercent();
         // Automatic fire does not reliably generate EVENT_WEAPON_FIRED. Poll
         // own cached ground-weapon indices until this member fires once. O(M*W)
@@ -418,6 +420,16 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     // New factory arrivals must catch the moving cohort, not drag its centre
     // back toward the plant during a brush pass or committed assault.
     if(cohortMembers>0) centre=cohortCentre*(1.f/float(cohortMembers));
+    // brush_exchange: pass cuts and the repair gate use the median health of the armed hulls with the
+    // group (RepairTarget's radius), not the single weakest hull: one badly hurt tank ended every pass,
+    // and a straggler outside the crew's reach held the group in repair for minutes (arena 12-06). O(M log M).
+    float groupHealth=health;
+    if(t.brushExchange>.5f) {
+        const float reachR=std::max(350.f,t.spacing*std::sqrt(float(s.members.size()))+t.paceTolerance);
+        std::vector<float> hp;
+        for(const auto& [at,h]:armedHealth) if(at.SqDistance2D(centre)<SQUARE(reachR)) hp.push_back(h);
+        if(!hp.empty()) { std::nth_element(hp.begin(),hp.begin()+hp.size()/2,hp.end()); groupHealth=hp[hp.size()/2]; }
+    }
     s.slowestSpeed=speed<1e6f ? speed : 0.f;
     // A cohesion wait holds the last forward waypoint. Clearing its lookahead
     // would pull every destination backwards, then forwards on the next tick,
@@ -558,7 +570,8 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     // exact slot arrival; otherwise a crowded row can deadlock the whole group.
     auto step=[&](const AIFloat3& goal) {
         const float distance=Dist(s.anchor,goal);
-        bool lag=false; int lagging=-1;
+        bool lag=false; int lagging=-1, lagCount=0, checked=0;
+        const bool tolerant=t.brushExchange>.5f && (s.phase==Phase::APPROACH || s.phase==Phase::SWEEP);
         const float cohesion=t.paceTolerance+t.spacing*std::sqrt(float(s.members.size()))*.5f;
         for(const auto& m:s.members) { auto u=ai->GetTeamUnit(m.id);
             const bool incoming=m.enteredPass!=s.passFrame && (s.phase==Phase::APPROACH || s.phase==Phase::SWEEP || s.phase==Phase::PEEL || s.defense==4);
@@ -569,9 +582,17 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
             if(!incoming && u && u->GetTask()==s.route) {
                 const auto at=u->GetPos(frame);
                 const float slotDistance=m.sent.x>=0.f ? Dist(at,m.sent) : 1e30f;
-                if(defensive::WaitForCohesion(Dist(at,s.anchor),allowed,slotDistance,std::max(32.f,t.spacing))) { lag=true; lagging=m.id; break; }
+                ++checked;
+                if(defensive::WaitForCohesion(Dist(at,s.anchor),allowed,slotDistance,std::max(32.f,t.spacing))) {
+                    if(lagging<0) lagging=m.id;
+                    ++lagCount;
+                    if(!tolerant) { lag=true; break; }
+                }
             }
         }
+        // brush_exchange: during an approach or sweep only a quarter of the cohort lagging waits/reforms the
+        // ball; a lone straggler (arena 12-06: four approaches in a row reformed for one tank) catches up.
+        if(tolerant && lagCount>0 && lagCount*4>=std::max(1,checked)) lag=true;
         if(lag && s.defense!=4) {
             bool exposed=false;
             for(int i:nearby) {
@@ -648,7 +669,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     };
     auto phase=[&](Phase next,const char* why) {
         if(next==s.phase) return;
-        ai->LOG("DEFENSE: squad=%i phase=%i->%i why=%s armed=%i fired=%i pass=%i lost=%i minhp=%.3f frame=%i",s.id,int(s.phase),int(next),why,armed,fired,s.passSize,s.passLost,health,frame);
+        ai->LOG("DEFENSE: squad=%i phase=%i->%i why=%s armed=%i fired=%i pass=%i lost=%i minhp=%.3f hp=%.3f frame=%i",s.id,int(s.phase),int(next),why,armed,fired,s.passSize,s.passLost,health,groupHealth,frame);
         s.phase=next; s.phaseFrame=frame;
         if(next==Phase::REPAIR) {
             s.passFormation=0;
@@ -691,7 +712,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     if(s.phase==Phase::GATHER) phase(Phase::REPAIR,"launch");
     if(s.phase==Phase::SWEEP || s.phase==Phase::APPROACH) {
         // Reinforcements must not conceal casualties taken during this pass.
-        if(defensive::CutPass(s.passSize,s.passSize-s.passLost,health,t.brushLoss,t.brushHurt)) phase(Phase::PEEL,"losses");
+        if(defensive::CutPass(s.passSize,s.passSize-s.passLost,groupHealth,t.brushLoss,t.brushHurt)) phase(Phase::PEEL,"losses");
     }
     const bool guardThreat=s.defense==3 && target;
     bool blocked=false;
@@ -749,13 +770,13 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         // from ever receiving the actual rally. Arrival/full-health gates
         // still precede the next paced combat pass.
         s.anchor=s.rally;
-        if(health>=t.repairDone && Dist(centre,s.rally)<t.paceTolerance && (target || s.defense==2)
+        if(groupHealth>=t.repairDone && Dist(centre,s.rally)<t.paceTolerance && (target || s.defense==2)
             && (s.defense==3 || s.own>=hostile*t.advantageEnter)) {
             const auto back=squad_formation::Toward(P(target ? target->pos : s.goal),P(centre),{1.f,0.f});
             s.arcBack=back;
             phase(Phase::APPROACH,"repaired");
         }
-        if(health>=t.repairDone && Dist(centre,s.rally)<t.paceTolerance && !target && s.defense==3) phase(Phase::GUARD,"repaired_guard");
+        if(groupHealth>=t.repairDone && Dist(centre,s.rally)<t.paceTolerance && !target && s.defense==3) phase(Phase::GUARD,"repaired_guard");
     }
     if(s.defense==3 && !target && (s.phase==Phase::APPROACH || s.phase==Phase::SWEEP)) { phase(Phase::PEEL,"guard_no_target"); }
     if(s.phase==Phase::GUARD) {

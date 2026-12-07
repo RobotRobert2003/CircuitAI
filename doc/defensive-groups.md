@@ -121,7 +121,10 @@ trades fire: the sweep runs its whole `brush_angle` arc or `brush_seconds` at th
 majority's 98% true-range anchor instead of peeling at the first majority volley,
 and only `brush_loss`/`brush_hurt` end it early. Targets under heavy porc
 (height-aware true reach) are skipped, so the arc is not blocked before it
-starts, and `advantage_enter` 0.5 lets an outnumbered group still brush. Each
+starts, and `advantage_enter` 0.5 lets an outnumbered group still brush. Pass cuts (`brush_hurt`) and the repair gate
+(`repair_done`) use the median health of the armed hulls with the group, not the single
+weakest one, and during an approach or sweep only a quarter of the cohort lagging
+makes the ball wait or reform. Each
 phase change logs its reason (`DEFENSE: squad=.. phase=a->b why=..`).
 Its orientation stays fixed within a pass, so translating around the target
 changes which hulls are nearest instead of keeping one front row exposed.
