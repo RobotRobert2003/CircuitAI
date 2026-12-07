@@ -72,6 +72,16 @@ namespace LrpcBlock {
     float PorcAhead = 200.0f;
     float PorcSpread = 480.0f;
     float CountRadius = 700.0f;        // our structures this near the block count, wherever they went up
+    // owner 2026-12-07 (Tartar Steppe: 2 of 6 cannons stood, then 25 min with no order): a cannon spot
+    // whose order shows no frame after SlotTimeoutSeconds, or that no safe builder can take for that long,
+    // counts a miss; after SlotMisses misses the cannon moves to the nearest free spot round the block
+    // (closest first, out to ResiteRadius, still RangeNear..RangeFar from the anchor), at most
+    // MaxResites times per cannon. ResiteRadius stays inside CountRadius so the cannon still counts.
+    int SlotTimeoutSeconds = 90;
+    int SlotMisses = 2;
+    int MaxResites = 3;
+    float ResiteRadius = 560.0f;
+    float ResiteStep = 48.0f;
     // the whole program gives up after this long (the crew released, the site
     // avoided, a new try after RetrySeconds)
     int GiveUpSeconds = 1800;
