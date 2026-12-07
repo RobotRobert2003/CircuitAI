@@ -13,6 +13,9 @@
 namespace AirProduction {
     dictionary home; // mutually exclusive with AirWaves' held/launch ledgers
     int countLog = -100000;
+    // owner 2026-12-07: last frame a plant saw a base or air emergency (AirArtillery queues no FRONT gun ask then)
+    int emergencyFrame = -100000;
+    bool EmergencyRecent() { return AirBaseResponse::Emergency() || ai.frame - emergencyFrame < 10 * SECOND; }
     CRouteTask@ openingScout = null;
     int Projected(CCircuitDef@ d) { return d is null ? 0 : d.count + aiFactoryMgr.GetPendingRecruitCount(d); }
     float AvailableFighterValue()
@@ -169,6 +172,7 @@ namespace AirProduction {
         const float homeValue = AvailableFighterValue();
         const bool airEmergency = AirMath::Emergency(intrusion, homeValue, Global::RoleSettings::Air::InterceptCostRatio);
         const bool emergency = AirBaseResponse::Emergency() || airEmergency;
+        if (emergency) emergencyFrame = ai.frame;
         // Owner 2026-10-27: the crew the first T2 air plant waits for (AirBuild::Factory), ahead of
         // discretionary fighters once the opening screen stands; an emergency keeps its fighters.
         if (basic && !emergency && AirEconomy::t2 == 0 && aiTerrainMgr.GetLayoutInt("air.screen.established", 0) != 0) {
@@ -178,6 +182,17 @@ namespace AirProduction {
         // A requested, sustained-income scout package precedes discretionary
         // workforce growth. Actual base/air emergencies keep their reserve.
         if (!emergency) {
+            // owner 2026-12-07: "The AIR should oblige the request if the t2 factory is down, and there is not a high
+            // priority task like air emergency active": a FRONT's high-ground gun request waiting for an air constructor
+            // of this plant's tier gets one first (Projected bounds it: one order per waiting request, AirBuildWaitExtraCons cap)
+            {
+                const int extra = advanced ? AirArtillery::WantedT2() : AirArtillery::WantedT1();
+                CCircuitDef@ crewDef = ai.GetCircuitDef(cons);
+                if (extra > 0 && crewDef !is null && AirArtillery::Underway(crewDef) < extra) {
+                    @t = Recruit(u, cons, Projected(crewDef) + 1, "highground.crew", Task::Priority::HIGH, true);
+                    if (t !is null) return t;
+                }
+            }
             // owner 2026-12-05: a nuke wave forming goes ahead of the lane pickets (Coastlines_Dry
             // headless: the pickets took the first T2 plant's radar planes, the wave's came
             // 4-5 min after the first missile was stocked)

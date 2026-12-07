@@ -142,6 +142,13 @@ namespace AirArtillery {
         if (gun is null || cons is null || cons.length() == 0) {
             // owner 2026-12-07: queue it while we can build an air constructor of that tier, else refuse
             const int wait = Global::RoleSettings::Front::AirBuildWaitSeconds;
+            // owner 2026-12-07: "oblige the request if the t2 factory is down, and there is not a high priority task
+            // like air emergency active"
+            if (wait > 0 && AirProduction::EmergencyRecent()) {
+                AiSendMessage(MSG + "|nack|" + serial + "|air emergency", fromTeam);
+                Log("team " + fromTeam + " request " + serial + ": no free T" + tier + " air constructor and an air/base emergency is on; refused");
+                return;
+            }
             if (wait > 0 && HasPlant(tier)) {
                 WaitReq@ w = WaitReq(); w.serial = serial; w.team = fromTeam; w.tier = tier >= 2 ? 2 : 1; w.site = site;
                 w.until = ai.frame + wait * SECOND;
@@ -213,6 +220,18 @@ namespace AirArtillery {
         return n < cap ? n : (cap > 0 ? cap : 0);
     }
     int WantedT1() { return Wanted(1); }
+    // `d` ordered or on a frame, not yet finished (AirProduction orders a waiting request's crew while this is below
+    // Wanted). One owned-unit pass, only while a request waits and a plant asks for work.
+    int Underway(CCircuitDef@ d) {
+        if (d is null) return 0;
+        int n = aiFactoryMgr.GetPendingRecruitCount(d);
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        for (uint i = 0; ids !is null && i < ids.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+            if (u !is null && u.circuitDef is d && u.GetBuildProgress() < 1.0f) ++n;
+        }
+        return n;
+    }
     int WantedT2() { return Wanted(2); }
     // Builder MakeTask (builder.as): a free air constructor that builds a waiting request's gun stays free for the
     // next Tick (no new frame started meanwhile); false: its usual work
