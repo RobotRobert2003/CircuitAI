@@ -27,6 +27,7 @@ namespace DefensiveGroups {
         bool launched = false, front = false;
         bool assault = false;
         int lastGantryLog = -100000;
+        int lastCapLog = -100000;   // kind 2: last 'Brush Guard full' log
         int lostSince = -1;   // kind 1, launched: first frame the commander was not in sight (-1 seen)
         AIFloat3 site, home, enemy;
         float enemyMetal = 0.0f;
@@ -206,6 +207,7 @@ namespace DefensiveGroups {
             if (u is null || (kind==2 && !BrushUnit(u.circuitDef.GetName()))) continue;
             // Standing units near the threatened front; production can reinforce from farther away.
             if (u.GetPos(ai.frame).SqDistance2D(site)>5000.0f*5000.0f) continue;
+            if (BrushFull(op)) break;
             Add(op,u);
         }
         Log("opened "+key+" squad="+op.squad+" members="+op.members.length()+" target="+target);
@@ -265,6 +267,25 @@ namespace DefensiveGroups {
             if (tickets[i].key==op.key && tickets[i].name==n && tickets[i].task !is null) ++count;
         return count;
     }
+    // Owner 2026-12-07 (AI 14, 33 min: one Brush Guard grew to 62 members, 67 Hoplites one every 4.5 s from a
+    // single Advanced Bot Lab; brush-11/13/14 on the other FRONTs reached 39-65). Every Brush Guard recruit path
+    // (standing units at open, T1/T2 vehicle plant main/riot/ranged/utility/opening/support, T3-shift cheap
+    // units, bot-lab rotation) stops while this AI's living members of the operation plus its pending recruits
+    // are at BrushMaxMembers; losses reopen it. 0 = no cap. O(members + tickets).
+    int BrushSize(Operation@ op) {
+        int count=0;
+        for (uint i=0; i<op.members.length(); ++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(op.members[i]);
+            if (u !is null && ai.IsOwnedUnit(u) && aiMilitaryMgr.BattleSquadOf(u.id)==op.squad) ++count;
+        }
+        for (uint i=0; i<tickets.length(); ++i)
+            if (tickets[i].key==op.key && tickets[i].task !is null && !tickets[i].task.IsDead()) ++count;
+        return count;
+    }
+    bool BrushFull(Operation@ op,int extra=0) {
+        const int cap=Global::DefensiveGroups::BrushMaxMembers;
+        return op.kind==2 && cap>0 && BrushSize(op)+extra>=cap;
+    }
     bool Reachable(CCircuitDef@ d,const AIFloat3 &in from,const AIFloat3 &in site) {
         if (aiTerrainMgr.CanTraverse(d,from,site)) return true;
         // The same bounded ring as air-emergency recruitment: a shooter may
@@ -281,6 +302,7 @@ namespace DefensiveGroups {
     IUnitTask@ Recruit(Operation@ op,CCircuitUnit@ f,const string &in n) {
         CCircuitDef@ d=ai.GetCircuitDef(n);
         if (d is null || !f.circuitDef.CanBuild(d) || (op.kind!=1 && !Reachable(d,f.GetPos(ai.frame),op.site))) return null;
+        if (BrushFull(op)) return null;
         SquadUtility::Hold(d,1);
         if (!d.IsAvailable(ai.frame)) { SquadUtility::Unhold(n); return null; }
         IUnitTask@ task=aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER,Task::Priority::HIGH,d,f.GetPos(ai.frame),64.0f),true);
@@ -387,6 +409,14 @@ namespace DefensiveGroups {
                 // (owner 2026-12-06: T2 bot labs escort Arbiters/Thanatos too).
                 IUnitTask@ rocketEscort=RocketArtyEscort::FactoryMakeTask(f);
                 if (rocketEscort !is null) return rocketEscort;
+            }
+            if (kind==2 && BrushFull(op)) {
+                if (ai.frame-op.lastCapLog>=30*SECOND) {
+                    op.lastCapLog=ai.frame;
+                    Log(op.key+" full: "+BrushSize(op)+" living or pending members (max "
+                        +Global::DefensiveGroups::BrushMaxMembers+"), factory "+f.id+" back to normal production");
+                }
+                continue;
             }
             if (kind==1) {
                 const bool gantry=UnitHelpers::IsGantryLab(n);
