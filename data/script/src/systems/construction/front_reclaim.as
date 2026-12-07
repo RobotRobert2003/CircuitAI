@@ -273,7 +273,7 @@ namespace FrontReclaim {
             + (level == 2 ? " (advanced solars too)" : ""), 1);
         // our construction turrets in reach join now (Retire above only flags the structure; re-resolve anyway)
         CCircuitUnit@ again = ai.GetTeamUnit(bestId);
-        if (again !is null && !task.IsDead()) PullTurrets(again, "joins");
+        if (again !is null && !task.IsDead()) PullTurrets(again, "join");
         return task;
     }
 
@@ -291,12 +291,7 @@ namespace FrontReclaim {
         const int id = target.id;
         const string name = target.circuitDef.GetName();
         const int n = aiBuilderMgr.TurretsOnReclaim(id, Global::RoleSettings::Front::ReclaimTurretMargin, true, true);
-        if (n > 0) {
-            // the scan hands turrets over and runs script callbacks: resolve the target again before reading it
-            CCircuitUnit@ t = ai.GetTeamUnit(id);
-            GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + n + " construction turret(s) " + why + " the reclaim of " + name + " " + id
-                + (t is null ? "" : " at " + int(t.GetBuildProgress() * 100.0f) + "%"), 1);
-        }
+        if (n > 0) GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + n + " construction turret(s) " + why + " the reclaim of " + name + " " + id, 1);
         return n;
     }
     // Front_MainUpdate, every second: one retired structure per Front::ReclaimTurretSeconds gets the turrets in reach
@@ -329,9 +324,8 @@ namespace FrontReclaim {
             CCircuitUnit@ t = ai.GetTeamUnit(tid);
             if (!OursToHelp(t)) return;
             const string name = t.circuitDef.GetName();
-            const int pct = int(t.GetBuildProgress() * 100.0f);
             const int n = PullTurrets(t, "take over");
-            GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + name + " " + tid + " left standing at " + pct + "% (constructor " + wid
+            GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + name + " " + tid + " left standing (constructor " + wid
                 + " moved on or the order lapsed); " + n + " turret(s) took it over", 1);
             return;
         }
