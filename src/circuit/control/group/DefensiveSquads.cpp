@@ -443,9 +443,9 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     std::vector<const CRangedWorld::Contact*> heavies;
     const bool avoidCovered=t.brushExchange>.5f && (s.defense==2 || s.defense==3);
     if(avoidCovered) {
-        const float near=t.engageRadius+2000.f;
-        for(const auto& c:contacts) if(IsHeavy(c,templates) && c.pos.SqDistance2D(search)<SQUARE(near)) heavies.push_back(&c);
-        for(const auto& c:w->Ghosts()) if(IsHeavy(c,templates) && c.pos.SqDistance2D(search)<SQUARE(near)) heavies.push_back(&c);
+        const float heavyScan=t.engageRadius+2000.f;
+        for(const auto& c:contacts) if(IsHeavy(c,templates) && c.pos.SqDistance2D(search)<SQUARE(heavyScan)) heavies.push_back(&c);
+        for(const auto& c:w->Ghosts()) if(IsHeavy(c,templates) && c.pos.SqDistance2D(search)<SQUARE(heavyScan)) heavies.push_back(&c);
     }
     const auto underHeavy=[&](const AIFloat3& p) {
         if(heavies.empty()) return false;
