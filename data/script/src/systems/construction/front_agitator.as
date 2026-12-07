@@ -420,6 +420,16 @@ namespace FrontAgitator {
     IUnitTask@ reclaim;
     int reclaimTarget = -1;
     int reclaimHoldUntil = -1;
+    int reclaimTurretPull = -100000;
+    // owner 2026-12-06 (Starwatcher, FRONT team 13): corcv 247 reclaimed Eviscerator 28224 twice for the
+    // task's fixed 180 s (one 95 BP constructor needs ~270 s for its 25,700 build time); the second timeout
+    // left it at ~1%. Partly reclaimed, it no longer counted as a standing agitator, so the next reclaim went
+    // to another one and the 1% frame was left for native assists to rebuild. Now the timeout fits the
+    // remaining work, a partly reclaimed target is resumed first, and construction turrets in reach join.
+    const int ReclaimTurretSeconds = 5;      // construction turrets in reach are pulled onto the reclaim this often
+    const float ReclaimTurretMargin = 96.0f; // ... within their build distance + this (covers an agitator's footprint)
+    const int ReclaimMinSeconds = 180;
+    const int ReclaimMaxSeconds = 600;
 
     void Scan() {
         lastScan = ai.frame;
@@ -501,8 +511,11 @@ namespace FrontAgitator {
         if (reclaim is task) {
             @reclaim = null;
             lastScan = -100000;
-            GenericHelpers::LogUtil("[FRONT][Agitator] reclaim of the furthest-back agitator " + reclaimTarget + (done ? " done" : " ended unfinished"), 1);
-            if (!done) reclaimHoldUntil = ai.frame + FailHoldSeconds * SECOND;
+            CCircuitUnit@ left = done ? null : ai.GetTeamUnit(reclaimTarget);
+            GenericHelpers::LogUtil("[FRONT][Agitator] reclaim of the furthest-back agitator " + reclaimTarget + (done ? " done"
+                : (left is null ? " ended: target gone" : " ended unfinished at " + int(left.GetBuildProgress() * 100.0f) + "%; resumed next")), 1);
+            if (done || left is null) reclaimTarget = -1;
+            else reclaimHoldUntil = ai.frame + FailHoldSeconds * SECOND;
             return;
         }
         for (uint k = 0; k < kinds.length(); ++k) {
@@ -665,26 +678,72 @@ namespace FrontAgitator {
         return reclaim !is null && reclaim is u.task;
     }
 
-    // The group constructor reclaims our furthest-back agitator once AgitatorReclaimAt stand finished
+    // The group constructor reclaims our furthest-back agitator once AgitatorReclaimAt stand finished.
+    // A target left partly reclaimed (its task timed out or was dropped) is resumed first, whatever the count.
     IUnitTask@ ReclaimBackmost(CCircuitUnit@ u) {
         const int at = Global::RoleSettings::Front::AgitatorReclaimAt;
-        if (at <= 0 || finishedAgitators < at || ai.frame < reclaimHoldUntil) return null;
+        if (at <= 0 || u is null || u.circuitDef is null || ai.frame < reclaimHoldUntil) return null;
         if (reclaim !is null && !reclaim.IsDead()) return null;
         @reclaim = null;
-        CCircuitUnit@ back = ai.GetTeamUnit(backmostAgitator);
-        if (back is null || back.GetBuildProgress() < 1.0f) return null;
-        @reclaim = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, back, 180 * SECOND));
+        CCircuitUnit@ back = null;
+        bool resume = false;
+        if (reclaimTarget >= 0) {
+            CCircuitUnit@ old = ai.GetTeamUnit(reclaimTarget);
+            if (old is null || old.circuitDef is null || GunKind(old.circuitDef) < 0) reclaimTarget = -1;
+            else if (old.GetBuildProgress() < 1.0f) { @back = old; resume = true; }
+        }
+        if (back is null) {
+            if (finishedAgitators < at) return null;
+            @back = ai.GetTeamUnit(backmostAgitator);
+            if (back is null || back.circuitDef is null || back.GetBuildProgress() < 1.0f) return null;
+        }
+        // the remaining work at this constructor's build power, half again for the walk and stalls
+        const float bp = AiMax(1.0f, u.circuitDef.GetBuildSpeed());
+        const int need = int(back.circuitDef.GetBuildTime() * back.GetBuildProgress() / bp * 1.5f) + 30;
+        const int seconds = AiMin(ReclaimMaxSeconds, AiMax(ReclaimMinSeconds, need));
+        @reclaim = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, back, seconds * SECOND));
         if (reclaim is null) {
             reclaimHoldUntil = ai.frame + 60 * SECOND;
             GenericHelpers::LogUtil("[FRONT][Agitator] reclaim of agitator " + back.id + " refused natively; retry in 60 s", 1);
             return null;
         }
         reclaimTarget = back.id;
-        const AIFloat3 bp = back.GetPos(ai.frame);
-        GenericHelpers::LogUtil("[FRONT][Agitator] " + finishedAgitators + " agitators standing: commander group constructor " + u.circuitDef.GetName()
-            + " " + u.id + " reclaims the furthest back, " + back.circuitDef.GetName() + " " + back.id + " (" + int(bp.x) + "," + int(bp.z) + "), "
-            + int(Share(bp) * 100.0f) + "% of the map", 1);
+        reclaimTurretPull = -100000;   // turrets in reach join on the next pull
+        const AIFloat3 bpos = back.GetPos(ai.frame);
+        if (resume)
+            GenericHelpers::LogUtil("[FRONT][Agitator] commander group constructor " + u.circuitDef.GetName() + " " + u.id + " resumes the reclaim of "
+                + back.circuitDef.GetName() + " " + back.id + " at " + int(back.GetBuildProgress() * 100.0f) + "% (" + seconds + " s)", 1);
+        else
+            GenericHelpers::LogUtil("[FRONT][Agitator] " + finishedAgitators + " agitators standing: commander group constructor " + u.circuitDef.GetName()
+                + " " + u.id + " reclaims the furthest back, " + back.circuitDef.GetName() + " " + back.id + " (" + int(bpos.x) + "," + int(bpos.z) + "), "
+                + int(Share(bpos) * 100.0f) + "% of the map (" + seconds + " s)", 1);
         return reclaim;
+    }
+
+    // CommanderGroup::Update, every second: our construction turrets in reach of the reclaim target join it.
+    // Native TurretsOnReclaim re-checks the target and each turret (owned, alive, not a player order, not on
+    // an enemy reclaim, not bound to a spam lab, not already on an equally urgent reclaim) before every
+    // assignment, and Enqueue hands back our live reclaim task for the same target, so the turrets work
+    // alongside the constructor. A dead helper leaves the task natively; when the target dies native finishes
+    // the task and every helper goes back to idle (TaskRemoved clears our state). A target that is gone
+    // while our task still lives (given away, taken) has its task aborted here, which idles the helpers.
+    void HelpReclaim() {
+        if (reclaim is null) return;
+        if (reclaim.IsDead()) return;   // TaskRemoved clears it
+        CCircuitUnit@ target = (reclaimTarget >= 0) ? ai.GetTeamUnit(reclaimTarget) : null;
+        if (target is null || target.circuitDef is null) {
+            GenericHelpers::LogUtil("[FRONT][Agitator] reclaim target " + reclaimTarget + " is gone: the reclaim and its helpers are released", 1);
+            IUnitTask@ t = reclaim;
+            @reclaim = null;
+            reclaimTarget = -1;
+            aiBuilderMgr.AbortTask(t);
+            return;
+        }
+        if (ai.frame - reclaimTurretPull < ReclaimTurretSeconds * SECOND) return;
+        reclaimTurretPull = ai.frame;
+        const int n = aiBuilderMgr.TurretsOnReclaim(target.id, ReclaimTurretMargin, true, true);
+        if (n > 0) GenericHelpers::LogUtil("[FRONT][Agitator] " + n + " construction turret(s) join the reclaim of " + target.circuitDef.GetName()
+            + " " + target.id + " at " + int(target.GetBuildProgress() * 100.0f) + "%", 1);
     }
     IUnitTask@ GroupPull(CCircuitUnit@ u) {
         if (!On() || !Global::RoleSettings::Front::AgitatorGroupConstructor || u is null || u.circuitDef is null) return null;

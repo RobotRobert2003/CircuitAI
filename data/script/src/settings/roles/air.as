@@ -144,6 +144,11 @@ int FusionsBeforeAfus = 2;
             float ConverterEnergyReserve = 150.0f;
             bool FloatingSupportFirst = true; // D-378: funded standing-plant support before discretionary expansion
             int T2NanoSoftLimit = 20;
+            // Owner 2026-12-07: a T2 air plant first gets T2HalfSupportFraction of its turret bank; the rest
+            // waits until the 10-second minimum metal income is T2HalfSupportMetalAbove over the income it had
+            // when its frame went down (per plant, latched once reached). 0: off (the full bank at once).
+            float T2HalfSupportFraction = 0.5f;
+            float T2HalfSupportMetalAbove = 30.0f;
             int T2ExpansionSupport = 20; // completed turrets per existing T2 air lab; banked metal cannot bypass
             int T1NanoLimit = 5;
             int OpeningNanoCount = 2; // completed support near the first T1 plant before the opening raid, and before the first T2 plant (D-365)

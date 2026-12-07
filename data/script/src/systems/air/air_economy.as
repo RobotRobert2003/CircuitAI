@@ -595,7 +595,7 @@ namespace AirEconomy {
         // Demand must survive missing/blocked reservations. Otherwise a locally
         // placed starter with no initial pins has target zero and never reaches
         // RepairSupport to allocate its first turret.
-        const int cap = limit;
+        const int cap = advanced ? T2SupportCap(bay, limit) : limit;
         const int production = ProductionMath::SupportTarget(work, plant.GetBuildSpeed(), nano.GetBuildSpeed(), Global::RoleSettings::Air::WarmFactoryGapSeconds, rate, cap);
         // A standing lab's prerequisite must remain a target even after income
         // dips below the transition threshold. Funding still gates each order.
@@ -605,6 +605,35 @@ namespace AirEconomy {
         const int opening = !advanced && CompletedConstructors() >= Global::RoleSettings::Air::OpeningAirConstructors
             ? AiMin(cap, OpeningNanoTarget()) : 0;
         return AiMax(required, AiMax(opening, AiMax(expansion, production)));
+    }
+    // Owner 2026-12-07 (turret metal ahead of what the plant can spend): a standing T2 air plant gets
+    // T2HalfSupportFraction of its bank until metal income (10 s minimum) reaches the income it had when
+    // its frame went down plus T2HalfSupportMetalAbove; then the whole bank, latched per plant.
+    // Layout ints keep the base and the latch across reloads. O(1).
+    int T2SupportCap(uint bay, int limit)
+    {
+        const float above = Global::RoleSettings::Air::T2HalfSupportMetalAbove;
+        const float fraction = Global::RoleSettings::Air::T2HalfSupportFraction;
+        if (above <= 0.0f || fraction <= 0.0f || fraction >= 1.0f || bay >= AirLayout::bays.length()) return limit;
+        AirLayout::Bay@ b = AirLayout::bays[bay];
+        if (b.factoryId < 0) return limit;
+        const string k = "air.halfSupport." + b.factoryId;
+        if (aiTerrainMgr.GetLayoutInt(k + ".open", 0) != 0) return limit;
+        int base10 = aiTerrainMgr.GetLayoutInt(k + ".base", -1);
+        const int half = AiMax(1, int(float(limit) * fraction + 0.5f));
+        if (base10 < 0) {
+            base10 = int(metal * 10.0f);
+            aiTerrainMgr.SetLayoutInt(k + ".base", base10);
+            GenericHelpers::LogUtil("[AIR][HalfSupport] plant " + b.factoryId + " " + b.defName + ": " + half + "/" + limit
+                + " turrets until M10 >= " + int(float(base10) / 10.0f + above) + " (now " + int(metal) + ")", 1);
+        }
+        if (metal >= float(base10) / 10.0f + above) {
+            aiTerrainMgr.SetLayoutInt(k + ".open", 1);
+            GenericHelpers::LogUtil("[AIR][HalfSupport] plant " + b.factoryId + ": full " + limit + " turrets at M10 " + int(metal)
+                + " (base " + int(float(base10) / 10.0f) + ", " + int(ai.frame / SECOND) + " s)", 1);
+            return limit;
+        }
+        return AiMin(limit, half);
     }
     int OpeningNanoTarget() { return AiMax(0, AiMin(5, AiMin(Global::RoleSettings::Air::T1NanoLimit, Global::RoleSettings::Air::OpeningNanoCount))); }
     int OpeningNanoCompleted()
