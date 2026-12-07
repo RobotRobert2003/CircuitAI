@@ -1,0 +1,154 @@
+{
+  "name": "trapped-lift",
+  "unit": "armcom",
+  "side": "armada",
+  "role": "TECH",
+  "enemy_role": "FRONT",
+  "description": "A T2 constructor walled into a 64-elmo pocket by eight Advanced Energy Converters is lifted out by the idle light transport and set down on open ground; a free constructor 700 elmos away is never lifted.",
+  "map": "Comet Catcher Remake 1.8",
+  "map_key": "comet",
+  "starts": [
+    [
+      3000,
+      3000
+    ],
+    [
+      4000,
+      3000
+    ],
+    [
+      6000,
+      5000
+    ]
+  ],
+  "ally_spots": "1,2",
+  "commander_initial": false,
+  "builders": true,
+  "groups": [
+    {
+      "unit": "armmmkr",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3936,
+        1536
+      ],
+      "after_seconds": 3
+    },
+    {
+      "unit": "armmmkr",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3936,
+        1600
+      ],
+      "after_seconds": 3
+    },
+    {
+      "unit": "armmmkr",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3936,
+        1664
+      ],
+      "after_seconds": 3
+    },
+    {
+      "unit": "armmmkr",
+      "team": 0,
+      "count": 1,
+      "position": [
+        4000,
+        1536
+      ],
+      "after_seconds": 3
+    },
+    {
+      "unit": "armmmkr",
+      "team": 0,
+      "count": 1,
+      "position": [
+        4000,
+        1664
+      ],
+      "after_seconds": 3
+    },
+    {
+      "unit": "armmmkr",
+      "team": 0,
+      "count": 1,
+      "position": [
+        4064,
+        1536
+      ],
+      "after_seconds": 3
+    },
+    {
+      "unit": "armmmkr",
+      "team": 0,
+      "count": 1,
+      "position": [
+        4064,
+        1600
+      ],
+      "after_seconds": 3
+    },
+    {
+      "unit": "armmmkr",
+      "team": 0,
+      "count": 1,
+      "position": [
+        4064,
+        1664
+      ],
+      "after_seconds": 3
+    },
+    {
+      "unit": "armack",
+      "team": 0,
+      "count": 1,
+      "position": [
+        4000,
+        1600
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armack",
+      "team": 0,
+      "count": 1,
+      "position": [
+        4700,
+        1600
+      ],
+      "after_seconds": 5
+    },
+    {
+      "unit": "armatlas",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3200,
+        2800
+      ],
+      "after_seconds": 15
+    }
+  ],
+  "photos": [],
+  "start_metal": 100000,
+  "start_energy": 1000000,
+  "checks": "trapped-lift",
+  "units": [
+    "armack",
+    "armmmkr",
+    "armatlas"
+  ],
+  "assertions": {
+    "min_kills": 0,
+    "min_shooters": 0,
+    "max_losses": 0
+  },
+  "min_spawn_spacing": 40
+}

@@ -2031,6 +2031,8 @@ namespace Builder {
 		// Returning the hold lets native transfer only this worker; never abort
 		// its old shared construction task to park a donated constructor.
 		if (Team::Ferry::IsGift(u.id)) return Team::Ferry::GiftTask(u);
+		// owner 2026-12-06: a penned-in builder being airlifted keeps its hold until the drop
+		if (Team::TrappedLift::IsCargo(u.id)) return Team::TrappedLift::CargoTask(u);
 		if (Team::Recovery::IsGift(u.id))
 			return aiBuilderMgr.Enqueue(TaskB::Wait(2 * SECOND));
 		// owner, 2026-12-05: an AIR's air constructor traded to this FRONT for a high-ground gun stays on that gun
@@ -2598,6 +2600,7 @@ namespace Builder {
 		if (unit is null) return;
 
 		if (Team::Recovery::OnUnitAdded(unit)) return;
+		Team::TrappedLift::BuilderAdded(unit);   // owner 2026-12-06: watched for getting penned in
 		LolCannon::UnitAdded(unit);   // owner, 2026-10-21: the lolcannon crew is claimed as it comes out
 
 		// Role-independent, like the mex bookkeeping in AiTaskAdded: SEA counts
@@ -2990,6 +2993,7 @@ namespace Builder {
 		if (unit is null) return;
 
 		Team::SeaAssist::OnUnitRemoved(unit);
+		Team::TrappedLift::BuilderRemoved(unit);
 		IdleReclaim::UnitRemoved(unit); // a lost unit marks a wreck site
 		LolCannon::UnitRemoved(unit);
 		LrpcBlock::UnitRemoved(unit);

@@ -472,6 +472,7 @@ namespace Ferry {
         // Any role that asked for one keeps it. A transport arriving unasked -
         // a human gift - is kept too; there is no better use for it.
         HeavyTransport::Added(unit);
+        TrappedLift::CarrierAdded(unit);
         if (!IsLightTransport(unit)) return;
         _CloseSlot(unit.circuitDef.GetName());
         if (transportId < 0 || transportId == unit.id) {
@@ -495,6 +496,7 @@ namespace Ferry {
             orderedFrame = -1;   // shot down in transit: the request is still owed
         }
         HeavyTransport::Removed(unit);
+        TrappedLift::CarrierRemoved(unit);
         if (unit.id == transportId) {
             transportId = -1;
             transportHoldApplied = false;
@@ -711,6 +713,7 @@ namespace Ferry {
         if (!IsEnabled()) return;
         if (!capsApplied) _CapAll();
         HeavyTransport::Update();
+        TrappedLift::Update();   // owner 2026-12-06: idle light transports lift penned-in builders
 
         if (Global::AISettings::Role == AiRole::AIR) {
             for (uint i = 0; i < waitingTeams.length(); ++i) {
@@ -877,3 +880,5 @@ namespace Ferry {
 
 }  // namespace Ferry
 }  // namespace Team
+
+#include "trapped_lift.as"
