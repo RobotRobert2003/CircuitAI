@@ -6,13 +6,19 @@ namespace Global { namespace DefensiveGroups {
     int BrushMinEnemies = 8;
     int QuietSeconds = 90;
     int InterceptFronts = 2;
-    int BrushLanes = 2;               // impacted lane and nearest vehicle FRONT
+    int BrushLanes = 2;               // impacted lane and nearest living FRONT
+    // Owner 2026-12-06: two battlegroups defend: Commander Intercept (a push with an enemy commander) and
+    // Brush Guard (a push without one). FRONT Home Defense was removed. Brush Guard is answered by the two
+    // nearest living FRONTs, bot FRONTs included (their labs build AirEmergencyDefenseUnits); true restores
+    // the old vehicle-FRONT-only Brush Guard.
+    bool BrushVehicleOnly = false;
     int MinGroup = 5;                 // same muster as air emergency
     float GroupCostRatio = 0.5f;
-    float BrushCostRatio = 1.1f;       // preserve the army: muster an advantage first
+    float BrushCostRatio = 1.1f;       // unused since 2026-12-06: Brush Guard launches on the Intercept ratios below
     int GatherSeconds = 45;
     // Owner 2026-12-06 (Coastlines Dry, second rule; replaces the 12-unit / 1.0x commander-metal gate):
-    // an intercept launches once ALL AIs answering the same commander together have mustered at their
+    // both defense groups use it (Brush Guard: the pushing force's count and metal; never a timeout).
+    // An intercept launches once ALL AIs answering the same commander together have mustered at their
     // rallies at least InterceptCountRatio x the commander's attacking escort count AND
     // InterceptCostRatio x the escort's metal. The commander itself is excluded from both (the native
     // pressure scan already counts only the armed mobile ground units around it). Every responder

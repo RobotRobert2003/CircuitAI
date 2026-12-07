@@ -72,6 +72,8 @@
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "engage_radius": 2200, "brush_angle": 0.65, "brush_seconds": 14,
         "breakthrough_ratio": 1.8, "commander_priority": 0.25,
+        // owner 2026-12-06: brush guard answers any no-commander push, any tier
+        "brush_any_tier": 1,
           "advantage_enter": 1.1,
         "brush_loss": 0.2, "brush_hurt": 0.65, "repair_done": 1.0,
         "repair_behind": 500, "heavy_margin": 100, "guard_radius": 500,

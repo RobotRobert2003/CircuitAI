@@ -113,6 +113,9 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
     // Deepest recent advancing T1 attacker is the pressure anchor. A mixed
     // tier/unknown local force cannot pass the pure T1 admission rule.
     const defensive::Hit* seed=nullptr;
+    // brush_guard brush_any_tier: a no-commander push of any tier is a brush push (owner 2026-12-06).
+    const int brushTemplate=TemplateIndex("brush_guard");
+    const bool anyTier=brushTemplate>=0 && templates[brushTemplate].brushAnyTier>.5f;
     const bool diagnostic=frame%(30*FRAMES_PER_SEC)<3*FRAMES_PER_SEC;
     int logged=0;
     for(const auto& [key,h]:history.hits) {
@@ -134,7 +137,7 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
         // Admission needs advancing kills. Once admitted, continued damage
         // on our side is sufficient: preserving our units must not terminate
         // the very response that is preventing further casualties.
-        if(!continuing && (h.tech>1.f || !advancing(h) || h.lastKill<0 || frame-h.lastKill>memory)) continue;
+        if(!continuing && ((h.tech>1.f && !anyTier) || !advancing(h) || h.lastKill<0 || frame-h.lastKill>memory)) continue;
         if(!seed || defensive::Progress(P(at),P(home),P(enemy))
             <defensive::Progress(P(byId(seed->attacker)->pos),P(home),P(enemy))) seed=&h;
     }
@@ -169,7 +172,7 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
             const auto* def=c.def ? c.def : c.seenDef;
             if(!def) { pure=false; continue; }
             if(!def->IsMobile() || !def->IsAttacker()) continue;
-            if(def->GetTechLevel()>1.f || def->IsEnemyRoleAny(CCircuitDef::COMM)) pure=false;
+            if((def->GetTechLevel()>1.f && !anyTier) || def->IsEnemyRoleAny(CCircuitDef::COMM)) pure=false;
             knownForce=knownForce || brushForce.Contains(c.id,frame,memory);
             ++count; metal+=def->GetCostM();
         }

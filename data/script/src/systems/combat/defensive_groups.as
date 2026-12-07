@@ -72,17 +72,25 @@ namespace DefensiveGroups {
         }
         return false;
     }
+    // Owner 2026-12-06: a FRONT the edge lanes judged dead, or with no economy,
+    // never takes a response slot (Darkside 12-05: dead team 14 kept one).
+    bool DeadFront(int team) {
+        return EdgeLanes::deadFrame.exists(""+team) || !TeamEconomy::Alive(team);
+    }
     // One responder group per AI. Roster start seats are the persistent FRONT
-    // lanes; vehicle testing selects the impacted seat and its nearest neighbor.
+    // lanes; the impacted seat and its nearest living neighbour answer.
+    // `vehicle` keeps the old vehicle-only Brush Guard when BrushVehicleOnly.
     array<int> Responders(const AIFloat3 &in site, bool vehicle) {
         array<int> ids; array<float> distances;
-        if (Global::AISettings::Role==AiRole::FRONT && (!vehicle || Vehicle(Global::AISettings::StartFactory))) {
+        vehicle=vehicle && Global::DefensiveGroups::BrushVehicleOnly;
+        if (Global::AISettings::Role==AiRole::FRONT && !DeadFront(ai.teamId) && (!vehicle || Vehicle(Global::AISettings::StartFactory))) {
             ids.insertLast(ai.teamId); distances.insertLast(Global::Map::StartPos.SqDistance2D(site));
         }
         array<Team::Roster::Entry@>@ entries=Team::Roster::All();
         for (uint i=0; i<entries.length(); ++i) {
             Team::Roster::Entry@ e=entries[i];
             if (e is null || e.teamId==ai.teamId || e.role!=AiRole::FRONT || (vehicle && !Vehicle(e.startFactory))) continue;
+            if (DeadFront(e.teamId)) continue;
             const float d=e.startPos.SqDistance2D(site);
             uint at=0;
             while (at<distances.length() && (distances[at]<d || (distances[at]==d && ids[at]<e.teamId))) ++at;
@@ -170,7 +178,9 @@ namespace DefensiveGroups {
             || Global::DefensiveGroups::T1Riot.find(n)>=0 || Global::DefensiveGroups::Heavy.find(n)>=0
             || Global::DefensiveGroups::T2Opening.find(n)>=0
             || Global::DefensiveGroups::T2Support.find(n)>=0 || Global::DefensiveGroups::Radar.find(n)>=0
-            || Global::DefensiveGroups::Jammer.find(n)>=0 || Global::DefensiveGroups::Flak.find(n)>=0;
+            || Global::DefensiveGroups::Jammer.find(n)>=0 || Global::DefensiveGroups::Flak.find(n)>=0
+            // Owner 2026-12-06: bot FRONTs answer pushes without a commander too.
+            || (!Global::DefensiveGroups::BrushVehicleOnly && Global::RoleSettings::Front::AirEmergencyDefenseUnits.find(n)>=0);
     }
     Operation@ Open(int kind,int target,const AIFloat3 &in site,float metal,int count,int started,int leader,const string &in key) {
         Operation@ op=Find(key);
@@ -328,7 +338,8 @@ namespace DefensiveGroups {
         for (uint i=0; i<operations.length(); ++i) {
             Operation@ op=operations[i];
             if (op.kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND) continue;
-            if ((op.kind==1 && op.front) || (op.kind==2 && Vehicle(n))) return true;
+            if ((op.kind==1 && op.front) || (op.kind==2 && (Vehicle(n) || (!Global::DefensiveGroups::BrushVehicleOnly
+                && (UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n)))))) return true;
         }
         return false;
     }
@@ -396,6 +407,16 @@ namespace DefensiveGroups {
                     }
                     continue;
                 }
+                int64 turn=0; if (!factoryTurn.get(""+f.id,turn)) turn=0;
+                for (uint k=0; k<names.length(); ++k) {
+                    const uint slot=(uint(turn)+k)%names.length();
+                    IUnitTask@ task=Recruit(op,f,names[slot]);
+                    if (task !is null) { factoryTurn.set(""+f.id,int64(slot+1)); return task; }
+                }
+            } else if (!Global::DefensiveGroups::BrushVehicleOnly && (UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n))) {
+                // Owner 2026-12-06: a bot FRONT answering a push without a commander
+                // builds the same fast-defense rotation as a Commander Intercept.
+                const array<string>@ names=Global::RoleSettings::Front::AirEmergencyDefenseUnits;
                 int64 turn=0; if (!factoryTurn.get(""+f.id,turn)) turn=0;
                 for (uint k=0; k<names.length(); ++k) {
                     const uint slot=(uint(turn)+k)%names.length();
@@ -591,20 +612,12 @@ namespace DefensiveGroups {
             AiSendMessage(MSG+"|ready|"+op.key+"|"+count+"|"+metal);
         }
         if (op.leader==ai.teamId && op.launchAt<0) {
-            bool enough=true; float total=0.0f; int units=0;
-            for (uint i=0; i<op.fronts.length(); ++i) {
-                Ready@ ready=null;
-                const bool fresh=op.ready.get(""+op.fronts[i],@ready) && ready !is null && ai.frame-ready.frame<=10*SECOND;
-                if (!fresh || (op.kind==2 && ready.count<Global::DefensiveGroups::MinGroup)) enough=false;
-                if (ready !is null) total+=ready.metal;
-                if (fresh) units+=ready.count;
-            }
-            bool timeout=false;
+            bool enough=false, timeout=false; float total=0.0f; int units=0;
             int need=0; float needMetal=0.0f;
-            if (op.kind==1) {
-                // Owner 2026-12-06: every AI answering this commander counts, gantry
-                // responders included, not only the FRONT seats. O(responders) per second.
-                units=0; total=0.0f;
+            {
+                // Owner 2026-12-06: both defense groups (with and without a commander) launch on
+                // one rule: every AI answering the push counts, gantry responders included,
+                // not only the FRONT seats. O(responders) per second.
                 const array<string>@ keys=op.ready.getKeys();
                 for (uint i=0; i<keys.length(); ++i) {
                     Ready@ ready=null;
@@ -620,15 +633,16 @@ namespace DefensiveGroups {
                 timeout=Global::DefensiveGroups::InterceptGatherSeconds>0
                     && ai.frame-op.started>=Global::DefensiveGroups::InterceptGatherSeconds*SECOND
                     && units>=Global::DefensiveGroups::InterceptTimeoutMinGroup;
+                if (op.kind==2) timeout=false; // Brush Guard has never had a gather timeout
                 if (!enough && !timeout && ai.frame-op.lastStatus>=15*SECOND) {
                     op.lastStatus=ai.frame;
                     Log(op.key+" gathering "+units+"/"+need+" units, "+int(total)+"/"+int(needMetal)
                         +" metal vs escort "+op.enemyCount+" units "+int(op.enemyMetal)+" metal");
                 }
-            } else enough=enough && total>=op.enemyMetal*Global::DefensiveGroups::BrushCostRatio;
+            }
             if (enough || timeout) {
                 Log(op.key+" musters "+units+" units, "+int(total)+" metal"
-                    +(op.kind==1 ? " vs escort "+op.enemyCount+" units "+int(op.enemyMetal)+" metal" : "")
+                    +" vs escort "+op.enemyCount+" units "+int(op.enemyMetal)+" metal"
                     +(timeout ? " (gather timeout)" : ""));
                 op.launchAt=((ai.frame+3*SECOND-1)/SECOND)*SECOND;
                 AiSendMessage(MSG+"|go|"+op.key+"|"+op.launchAt);

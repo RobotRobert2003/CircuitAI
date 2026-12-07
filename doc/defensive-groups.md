@@ -66,10 +66,19 @@ last legal sighting when the commander disappears from radar and LOS.
 
 ## Brush Guard
 
-Admission requires an advancing, growing, sustained pure T1 ground force causing
-our losses. Unknown nearby radar contacts prevent pure-T1 admission; a recently
-identified contact can retain its tier for composition classification. Only the
-nearest two vehicle FRONT seats respond. Each owns its own growing formation.
+Two battlegroups defend (owner 2026-12-06): Commander Intercept answers a push
+with an enemy commander, Brush Guard answers a push without one. FRONT Home
+Defense was removed. Admission requires an advancing, growing, sustained ground
+force causing our losses with no commander in it. With `brush_any_tier` 1 on the
+`brush_guard` template (the balanced default) any tier is admitted; 0 restores the
+old pure-T1 rule. Unknown nearby radar contacts still block admission. The two
+nearest living FRONT seats respond, bot FRONTs included (`BrushVehicleOnly` false;
+their labs rotate the air-emergency unit list); a FRONT the edge lanes judged
+dead, or a dead team, never takes a slot. Each owns its own growing formation.
+Like Intercept, the group launches on the leader's common clock once all
+responders together hold 75% of the pushing force's unit count and 75% of its
+metal (`InterceptCountRatio`, `InterceptCostRatio`, floor `InterceptMinGroup`),
+with no timeout.
 Kills of our static defenses/economy inside the boundary prove inward pressure
 even when the attacker stops to fire. Army-only losses require observed advance,
 so a stationary enemy defending against our own push cannot start the alarm.
@@ -122,7 +131,7 @@ member's speed. Terrain, collisions, braking and cohesion can reduce real speed:
 `defensive_motion_observation` records engine velocities to measure this.
 
 An admitted force stays active when identified T2 units join it; the initial
-alarm still requires the advancing, growing pure-T1 force. New eligible free
+alarm still requires the advancing, growing force (pure T1 when `brush_any_tier` is 0). New eligible free
 vehicle recruits may join alongside reserved factory recruits.
 Positive identified force members can be tracked beyond the initial 40% line;
 unrelated outside forces cannot start this response. Once launched, Brush Guard

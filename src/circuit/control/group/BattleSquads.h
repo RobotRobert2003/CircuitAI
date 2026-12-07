@@ -178,6 +178,10 @@ struct BattleSquadTemplate {
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
     float breakthroughRatio = 1.8f, commanderPriority = .25f;
+    // Owner 2026-12-06 (two defense battlegroups: with commander = intercept, without = brush guard):
+    // brush_any_tier 1 on the brush_guard template admits a growing no-commander push of any tier
+    // (T2/T3 included). 0: the old pure-T1 admission. A commander in the force never makes it a brush push.
+    float brushAnyTier = 0.f;
     float interceptPatrolSeconds = 600.f, interceptPatrolRadius = 120.f;
     float interceptFan = 1.55f;
     // Owner 2026-12-06 (Forge: intercept hulls stood still in the commander's D-gun line): in range of the
