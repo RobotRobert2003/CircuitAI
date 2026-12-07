@@ -11,6 +11,8 @@
 #include "spring/SpringMap.h"
 #include "CircuitAI.h"
 
+#include "Log.h"
+
 namespace circuit {
 using springai::AIFloat3;
 namespace {
