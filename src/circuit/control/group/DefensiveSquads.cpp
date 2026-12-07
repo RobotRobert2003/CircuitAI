@@ -507,11 +507,33 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     // within seek_radius of the group (seen, radar-identified or a ghost structure) is a target too; armed
     // ones first, the nearest wins. O(K+G) over the local query and the ghost list, once per decision.
     const bool capped=t.moveCapSeconds>0.f && s.defense>1;
-    if(capped && s.defense!=3 && t.seekRadius>0.f) {
+    // Enemy porc protection (enemy_porc_margin): known armed structures, live or ghost, near the search.
+    std::vector<const CRangedWorld::Contact*> enemyPorc;
+    const bool porcRule=capped && s.defense==2 && t.enemyPorcMargin>=0.f;
+    if(porcRule) {
+        const float scan=std::max(t.seekRadius,t.engageRadius)+2500.f;
+        for(const auto& c:contacts) if(!c.mobile && c.armed && c.groundRange>0.f && c.pos.SqDistance2D(centre)<SQUARE(scan)) enemyPorc.push_back(&c);
+        for(const auto& c:w->Ghosts()) if(!c.mobile && c.armed && c.groundRange>0.f && c.pos.SqDistance2D(centre)<SQUARE(scan)) enemyPorc.push_back(&c);
+    }
+    const auto porcCovered=[&](const AIFloat3& p) {
+        for(const auto* c:enemyPorc) if(p.SqDistance2D(c->pos)<SQUARE(c->groundRange+c->radius+t.enemyPorcMargin)) return true;
+        return false;
+    };
+    if(porcRule) { target=nullptr; nearest=1e30f; }  // Brush Guard re-picks below: only enemies outside porc reach
+    if(capped && s.defense!=3 && (t.seekRadius>0.f || porcRule)) {
         auto consider=[&](const CRangedWorld::Contact& c) {
-            if(c.pos.SqDistance2D(centre)>SQUARE(t.seekRadius)) return;
+            const bool local=c.pos.SqDistance2D(search)<=SQUARE(t.engageRadius);
+            if(!local && c.pos.SqDistance2D(centre)>SQUARE(t.seekRadius)) return;
             if(!c.def || c.def->IsAbleToFly() || c.pos.y<-20.f) return;
             if(s.defense!=4 && !c.armed && c.mobile) return;
+            if(porcRule) {
+                // Trades only: enemy units (or undefended structures) that stepped out of their porc's reach,
+                // with our firing slot on our side of them out of that reach too.
+                if(!c.mobile && c.armed) return;
+                if(porcCovered(c.pos)) return;
+                const auto back=squad_formation::Toward(P(c.pos),P(centre),{1.f,0.f});
+                if(porcCovered(AIFloat3(c.pos.x+back.x*standoff,0.f,c.pos.z+back.z*standoff))) return;
+            }
             if(avoidCovered && (underHeavy(c.pos) || underHeavy([&]{
                 const auto back=squad_formation::Toward(P(c.pos),P(centre),{1.f,0.f});
                 return AIFloat3(c.pos.x+back.x*standoff,0.f,c.pos.z+back.z*standoff); }()))) return;
@@ -519,8 +541,9 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
                 +(c.armed ? 0.f : 4000000.f);
             if(d<nearest) { target=&c; nearest=d; }
         };
+        for(int i:nearby) consider(contacts[i]);
         seekBuffer.clear();
-        w->Nearby(centre,t.seekRadius,seekBuffer);
+        if(t.seekRadius>0.f) w->Nearby(centre,t.seekRadius,seekBuffer);
         for(int i:seekBuffer) consider(contacts[i]);
         for(const auto& c:w->Ghosts()) if(c.armed || !c.mobile) consider(c);
     }
@@ -794,6 +817,34 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         }
         return false;
     };
+    // retreat_porc_behind: our lane's porc front, cached 10 s. Progress is measured along home -> site.
+    const auto laneAxis=squad_formation::Toward(P(base),P(s.goal.x>=0.f ? s.goal : centre),{s.forward.x,s.forward.z});
+    const auto progressOf=[&](const AIFloat3& p) { return (p.x-base.x)*laneAxis.x+(p.z-base.z)*laneAxis.z; };
+    const auto clampRally=[&](AIFloat3& rally) {
+        if(!capped || t.retreatPorcBehind<0.f) return;
+        if(frame-s.porcFrontFrame>=10*FRAMES_PER_SEC) {
+            s.porcFrontFrame=frame; s.frontProgress=-1.f;
+            const float siteProgress=progressOf(s.goal.x>=0.f ? s.goal : centre);
+            for(const auto& kv:ai->GetTeamUnits()) {
+                CCircuitUnit* own=kv.second;
+                if(!own || !own->IsFinished()) continue;
+                const CCircuitDef* d=own->GetCircuitDef();
+                if(!d || d->IsMobile() || !d->IsAttacker()) continue;
+                const auto at=own->GetPos(frame);
+                const float along=progressOf(at);
+                const float lateral=std::fabs((at.x-base.x)*laneAxis.z-(at.z-base.z)*laneAxis.x);
+                if(lateral>t.porcLaneWidth || along>siteProgress+1500.f) continue;
+                s.frontProgress=std::max(s.frontProgress,along);
+            }
+        }
+        if(s.frontProgress<0.f) return;
+        const float minProgress=s.frontProgress-t.retreatPorcBehind;
+        const float at=progressOf(rally);
+        if(at<minProgress) {
+            rally.x+=laneAxis.x*(minProgress-at); rally.z+=laneAxis.z*(minProgress-at);
+            CTerrainManager::CorrectPosition(rally);
+        }
+    };
     if(capped) {
         s.reforming=false; s.travelDirection={0.f,0.f}; s.waitSince=-1;
         // Engaged (APPROACH) with nothing left to fight: hold where we are and look again.
@@ -815,6 +866,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
                     rally.x+=home.x*t.repairBehind*.5f; rally.z+=home.z*t.repairBehind*.5f;
                     CTerrainManager::CorrectPosition(rally);
                 }
+                clampRally(rally);
                 s.rally=rally; s.peelDistance=1.f;
             }
             s.anchor=s.rally;
@@ -828,6 +880,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
                 s.rally.x+=home.x*t.repairBehind*.5f; s.rally.z+=home.z*t.repairBehind*.5f;
                 CTerrainManager::CorrectPosition(s.rally);
             }
+            clampRally(s.rally);  // owner: never more than retreat_porc_behind behind our lane's porc front
             s.anchor=s.rally;
             const bool healthy=groupHealth>=t.repairDone;
             if(healthy && target && (s.defense==3 || s.own>=hostile*t.advantageEnter)) phase(Phase::APPROACH,"engage");

@@ -203,6 +203,16 @@ struct BattleSquadTemplate {
     //     guard) is one long MOVE per hull at most every move_cap_seconds; the route task's idle retry waits
     //     as long. 0: the old paced brush pass.
     float moveCapSeconds = 0.f, engageMoveSeconds = 2.f;
+    // Owner 2026-12-07 (same thread): "make sure their retreat is no further than 300 elmos behind that lane's
+    // frontline porc so that they can respond, and continue to seek trading engagements to enemy units that
+    // step beyond the enemy's frontline porc protection". With move_cap_seconds:
+    //   retreat_porc_behind >= 0: a retreat/repair rally never lies more than this behind our most forward
+    //       armed structure in the lane (own finished armed statics within porc_lane_width of the home->site
+    //       line), measured along that line. -1: off.
+    //   enemy_porc_margin >= 0: Brush Guard (not Frontline Assault) targets only enemies standing, with their
+    //       firing slot, outside every known enemy armed structure's ground reach + this margin (live or ghost);
+    //       enemy porc itself is not a Brush Guard target. -1: off.
+    float retreatPorcBehind = -1.f, porcLaneWidth = 1200.f, enemyPorcMargin = -1.f;
     float interceptPatrolSeconds = 600.f, interceptPatrolRadius = 120.f;
     float interceptFan = 1.55f;
     // Owner 2026-12-06 (Forge: intercept hulls stood still in the commander's D-gun line): in range of the
@@ -351,6 +361,7 @@ private:
         CRouteTask* route = nullptr;
         bool launched = false, homeward = false, reforming = false, entryPlanned = false, entryComplete = false, passSwept = false;
         int ordersEngage = 0, ordersMove = 0;   // move cap: orders sent since the last brush log line
+        int porcFrontFrame = -100000; float frontProgress = -1.f;  // move cap: own lane porc front (cached 10 s)
         springai::AIFloat3 rally, goal = springai::AIFloat3(-1.f, 0.f, -1.f);
         springai::AIFloat3 anchor = springai::AIFloat3(-1.f, 0.f, -1.f);
         springai::AIFloat3 reformGoal = springai::AIFloat3(-1.f, 0.f, -1.f);

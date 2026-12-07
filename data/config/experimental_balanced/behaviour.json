@@ -78,6 +78,8 @@
         // engagement MOVE into its reach of the target (re-sent at most every engage_move_seconds), every other
         // move at most once per move_cap_seconds (DefensiveSquads.cpp, BattleSquads.h move_cap_seconds)
         "move_cap_seconds": 10, "engage_move_seconds": 2, "seek_radius": 2500,
+        // owner 2026-12-07: retreat at most 300 behind our lane's porc front; trade only with enemies outside their porc reach
+        "retreat_porc_behind": 300, "enemy_porc_margin": 64,
         // owner 2026-12-06 (Swirly Rock): brush the enemy and trade fire before retreating; the whole arc fires,
         // targets under heavy porc are skipped, and an outnumbered group still brushes (was 1.1 x hostile metal)
         "brush_exchange": 1,
