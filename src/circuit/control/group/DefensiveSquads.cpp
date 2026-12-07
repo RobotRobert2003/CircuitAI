@@ -393,6 +393,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     s.own=0.f;
     int armed=0,fired=0,screenFired=0; float health=1.f,speed=1e6f;
     std::vector<std::pair<AIFloat3,float>> armedHealth;
+    std::vector<float> armedReach;
     for(auto& m:s.members) {
         auto u=ai->GetTeamUnit(m.id); if(!u || u->GetTask()!=s.route) continue;
         if((s.defense==4 || brushPass) && m.enteredPass==s.passFrame) { cohortCentre+=u->GetPos(frame); ++cohortMembers; }
@@ -400,6 +401,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         health=std::min(health,u->GetHealthPercent());
         if(m.rank==Rank::UTILITY) continue;
         armedHealth.emplace_back(u->GetPos(frame),u->GetHealthPercent());
+        armedReach.push_back(u->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND)*t.rangeFraction);
         ++armed; s.own+=u->GetCircuitDef()->GetCostM()*u->GetHealthPercent();
         // Automatic fire does not reliably generate EVENT_WEAPON_FIRED. Poll
         // own cached ground-weapon indices until this member fires once. O(M*W)
@@ -454,6 +456,12 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     // brush_exchange: heavy porc seen near the search, once per decision. O(C+G) filter, then O(H) per candidate.
     std::vector<const CRangedWorld::Contact*> heavies;
     const bool avoidCovered=t.brushExchange>.5f && (s.defense==2 || s.defense==3);
+    float standoff=300.f;
+    if(!armedReach.empty()) {
+        std::vector<float> r=armedReach;
+        std::nth_element(r.begin(),r.begin()+r.size()/2,r.end());
+        standoff=std::max(100.f,r[r.size()/2]);
+    }
     if(avoidCovered) {
         const float heavyScan=t.engageRadius+2000.f;
         for(const auto& c:contacts) if(IsHeavy(c,templates) && c.pos.SqDistance2D(search)<SQUARE(heavyScan)) heavies.push_back(&c);
@@ -483,7 +491,12 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         if(s.defense==1) continue;
         if(!c.los || (!c.armed && s.defense!=4)) continue;
         if(s.defense==3 && (!c.mobile || c.pos.SqDistance2D(search)>SQUARE(t.guardRadius))) continue;
-        if(avoidCovered && underHeavy(c.pos)) continue;
+        // The brush stands on an arc round the target at the majority's firing distance, on our side of it:
+        // skip a target whose standoff point there lies under heavy porc too (Swirly Rock headless 12-06:
+        // every pass of AI 10 aborted at the start with heavy_porc_goal). O(H) per candidate.
+        if(avoidCovered && (underHeavy(c.pos) || underHeavy([&]{
+            const auto back=squad_formation::Toward(P(c.pos),P(centre),{1.f,0.f});
+            return AIFloat3(c.pos.x+back.x*standoff,0.f,c.pos.z+back.z*standoff); }()))) continue;
         // Commanders receive higher target priority; individual preferred-fire
         // commands below still wait for that hull's true weapon range.
         const float d=c.pos.SqDistance2D(centre)*(CRangedWorld::CommanderContact(c)?t.commanderPriority:1.f)
@@ -794,7 +807,10 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     // Turn on the first tank's shot, rather than a support missile at much
     // longer range or a late centre arrival after the lead ranks are damaged.
     // Tangential entry and queued continuations keep this turn moving.
-    if(s.phase==Phase::APPROACH && target && screenFired>0) phase(Phase::SWEEP,"screen_fired");
+    // screenFired was counted this tick against the previous pass when APPROACH began on this same tick
+    // (REPAIR->APPROACH): that stale count started the sweep at the repair rally and the whole pass ran out of
+    // range, unfired (Swirly Rock headless 12-06). Only a shot of this pass counts.
+    if(s.phase==Phase::APPROACH && target && screenFired>0 && s.phaseFrame!=frame) phase(Phase::SWEEP,"screen_fired");
     // A pressure report can lie just beyond LOS from the repair rally. Seek
     // firing distance of that legal observation; never require LOS before
     // leaving the rally, or the group can wait forever without reacquiring it.
