@@ -188,6 +188,21 @@ struct BattleSquadTemplate {
     // peels on brush_loss/brush_hurt. Targets standing under heavy porc (heavy_porc list, height-aware true
     // reach) are skipped so the arc is not blocked before it starts. 0: the old behaviour.
     float brushExchange = 0.f;
+    // Owner 2026-12-07 (Tartar Steppe: 290- and 86-unit Brush Guards re-sent the same MOVE to every unit every
+    // ~0.5 s, ~45,000 AI orders/min; "a full redesign of the brush guard movement orders to seek out enemies and
+    // cap non-engagement moves at 1 per 10 seconds. Engagement moves are orders issued to all brush guard armies
+    // that bring it in range of enemy units or enemy static, a solid block of movement commands directed towards
+    // such enemy positions"). move_cap_seconds > 0 switches Brush Guard / Frontline Assault / Idle Sweep squads
+    // (defense 2-4) to that model (DefensiveSquads.cpp SeekDefense):
+    //   - the target is the nearest known enemy (seen, radar-identified, or a ghost structure) within
+    //     seek_radius of the group (or engage_radius of its pressure site), heavy-porc-covered ones skipped;
+    //   - engaging, every hull gets one MOVE to its own firing slot at range_fraction of its reach on our side
+    //     of the target, all in the same decision (the block). A hull's engagement order is re-sent only for a
+    //     new target, a target that moved, or a hull knocked off its slot, at most every engage_move_seconds;
+    //   - every other move (gather, travel to the site or down the lane, retreat after losses, repair rally,
+    //     guard) is one long MOVE per hull at most every move_cap_seconds; the route task's idle retry waits
+    //     as long. 0: the old paced brush pass.
+    float moveCapSeconds = 0.f, engageMoveSeconds = 2.f;
     float interceptPatrolSeconds = 600.f, interceptPatrolRadius = 120.f;
     float interceptFan = 1.55f;
     // Owner 2026-12-06 (Forge: intercept hulls stood still in the commander's D-gun line): in range of the
@@ -325,6 +340,9 @@ private:
         // owner 2026-12-06 group moves: the squad order and the lead its slot was last sent with
         battle_group::Order sentOrder = battle_group::Order::NONE;
         float sentLead = 0.f;
+        // owner 2026-12-07 move cap (move_cap_seconds): last non-engagement / engagement order of this member
+        int lastIdleMove = -100000, lastEngageMove = -100000, sentTarget = -1;
+        bool sentEngage = false;
     };
     struct Squad {
         int id = -1, tmpl = -1;
@@ -332,6 +350,7 @@ private:
         std::vector<Member> members;
         CRouteTask* route = nullptr;
         bool launched = false, homeward = false, reforming = false, entryPlanned = false, entryComplete = false, passSwept = false;
+        int ordersEngage = 0, ordersMove = 0;   // move cap: orders sent since the last brush log line
         springai::AIFloat3 rally, goal = springai::AIFloat3(-1.f, 0.f, -1.f);
         springai::AIFloat3 anchor = springai::AIFloat3(-1.f, 0.f, -1.f);
         springai::AIFloat3 reformGoal = springai::AIFloat3(-1.f, 0.f, -1.f);
@@ -438,6 +457,7 @@ private:
     std::map<int, Squad> squads;              // id order: deterministic
     std::unordered_map<int, int> squadOf;     // member id -> squad id
     std::vector<int> nearby;                  // reused contact buffer
+    std::vector<int> seekBuffer;              // move cap: reused seek query buffer
     std::vector<int> fireNearby;              // reused: FireStep's contacts in one member's reach
     std::vector<springai::AIFloat3> gunSpots; // reused: this decision's gun positions (mobile_reach_margin)
     std::vector<CCircuitUnit*> reserveGuns;   // reused: a reserve's listed guns on its route (snipe)

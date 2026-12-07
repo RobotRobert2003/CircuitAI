@@ -297,7 +297,7 @@ void CRouteTask::Update()
             // Arrival leaves an empty queue deliberately. Only a displaced/
             // failed route requests recovery; reuse the normal route's bounded
             // idle retry rather than issuing the same MOVE every update.
-            const bool retry=retryUnits.count(unit) && circuit->GetLastFrame()-lastIssue[unit]>=FRAMES_PER_SEC;
+            const bool retry=retryUnits.count(unit) && circuit->GetLastFrame()-lastIssue[unit]>=formationRetryFrames;
             if (changed || retry) { retryUnits.erase(unit); IssueRoute(unit,NearestAheadIndex(unit)); }
             continue;
         }
