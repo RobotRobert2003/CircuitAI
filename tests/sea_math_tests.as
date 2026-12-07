@@ -1,4 +1,124 @@
+void test_t1_submarine_stream_waits_for_completed_fusions() {
+    Check(SeaMath::T1SubmarineStreamReady(true,true,0,0));
+    Check(!SeaMath::T1SubmarineStreamReady(true,true,0,2));
+    Check(!SeaMath::T1SubmarineStreamReady(true,true,1,2));
+    Check(SeaMath::T1SubmarineStreamReady(true,true,2,2));
+    Check(!SeaMath::T1SubmarineStreamReady(true,false,3,2));
+    Check(!SeaMath::T1SubmarineStreamReady(false,true,3,2));
+}
+void test_native_wave_recall_uses_losses_not_the_launch_ship_floor() {
+    Check(!SeaMath::NativeSurfaceBattleRebuild(13,14,.4f));
+    Check(!SeaMath::NativeSurfaceBattleRebuild(4,5,.4f));
+    Check(SeaMath::NativeSurfaceBattleRebuild(3,5,.4f));
+    Check(SeaMath::NativeSurfaceBattleRebuild(8,14,.4f));
+    Check(!SeaMath::NativeSurfaceBattleRebuild(9,14,.4f));
+    Check(SeaMath::NativeSurfaceBattleRebuild(0,5,.4f));
+}
+void test_native_casualties_do_not_infer_destruction_from_damage_or_departure() {
+    Check(!SeaMath::NativeSurfaceCasualtyRecall(0,12,.4f));
+    Check(!SeaMath::NativeSurfaceCasualtyRecall(1,12,.4f));
+    Check(!SeaMath::NativeSurfaceCasualtyRecall(2,18,.4f));
+    Check(!SeaMath::NativeSurfaceCasualtyRecall(4,12,.4f));
+    Check(SeaMath::NativeSurfaceCasualtyRecall(5,12,.4f));
+    Check(SeaMath::NativeSurfaceCasualtyRecall(2,5,.4f));
+    Check(!SeaMath::NativeSurfaceCasualtyRecall(0,0,.4f));
+}
+void test_active_fleet_regroups_only_when_local_enemy_is_stronger() {
+    Check(!SeaMath::ActiveFleetRegroup(1000,0));
+    Check(!SeaMath::ActiveFleetRegroup(1000,1000));
+    Check(!SeaMath::ActiveFleetRegroup(1000,999));
+    Check(SeaMath::ActiveFleetRegroup(1000,1001));
+    Check(!SeaMath::ActiveFleetRegroup(0,1000));
+    Check(SeaMath::ActiveFleetAttackPermission(1000,1200,true));
+    Check(!SeaMath::ActiveFleetAttackPermission(1000,1200,false));
+    Check(!SeaMath::ActiveFleetAttackPermission(0,200,true));
+    Check(SeaMath::NativePacketAlliedReady(false,5,5,5,10,0,900));
+    Check(!SeaMath::NativePacketAlliedReady(false,5,4,5,10,899,900));
+    Check(SeaMath::NativePacketAlliedReady(false,5,4,5,10,900,900));
+    Check(SeaMath::NativePacketAlliedReady(true,5,0,5,10,0,900));
+    Check(!SeaMath::NativePacketAlliedReady(true,4,6,5,10,0,900));
+    Check(SeaMath::NativePacketCombinedRelease(800,400,1200,1.0f,false));
+    Check(!SeaMath::NativePacketCombinedRelease(800,300,1200,1.0f,false));
+    Check(SeaMath::NativePacketCombinedRelease(1,0,10000,1.0f,true));
+    Check(!SeaMath::NativePacketCombinedRelease(0,0,0,1.0f,false));
+    Check(SeaMath::NativePacketLowThreatReady(10000,9000,900,900));
+    Check(!SeaMath::NativePacketLowThreatReady(10000,9000,899,900));
+    Check(!SeaMath::NativePacketLowThreatReady(10000,10000,900,900));
+    Check(!SeaMath::NativePacketLowThreatReady(0,0,900,900));
+    Check(SeaMath::NativePacketResumeMinimum(50,5,.6f)==30);
+    Check(SeaMath::NativePacketResumeMinimum(6,5,.6f)==5);
+    Check(SeaMath::NativePacketResumeReady(30,30,1350,1350));
+    Check(!SeaMath::NativePacketResumeReady(29,30,1350,1350));
+    Check(!SeaMath::NativePacketResumeReady(30,30,1349,1350));
+    Check(SeaMath::SquadWaveMinimum(false,2,0)==2);
+    Check(SeaMath::SquadWaveMinimum(false,2,4)==4);
+    Check(SeaMath::SquadWaveMinimum(true,2,4)==2);
+    Check(SeaMath::SquadWaveNextMinimum(2,2)==4);
+    Check(SeaMath::SquadWaveNextMinimum(4,2)==6);
+    Check(SeaMath::VictoryStandbyReady(0,1800,1800));
+    Check(!SeaMath::VictoryStandbyReady(1,10000,1800));
+    Check(!SeaMath::VictoryStandbyReady(0,1799,1800));
+    Check(SeaMath::PostVictoryProductionReady(35,36));
+    Check(!SeaMath::PostVictoryProductionReady(36,36));
+    Check(SeaMath::TechSaveHold(true,false,0,0,1,3));
+    Check(!SeaMath::TechSaveHold(true,false,0,0,3,3));
+    Check(!SeaMath::TechSaveHold(true,true,1399,1400,1,5));
+    Check(SeaMath::TechSaveHold(true,true,1400,1400,1,5));
+    Check(!SeaMath::TechSaveHold(false,false,5000,1400,1,3));
+}
+void test_strength_retry_checks_both_budgets_and_expires_while_waiting() {
+    const float metal=SeaMath::NativeSurfaceRetryRequirement(100,1000,1.05f,true,false);
+    const float power=SeaMath::NativeSurfaceRetryRequirement(150,200,1.05f,true,false);
+    Check(SeaMath::NativeSurfaceWaveReady(5,1050,metal,5,1.0f));
+    Check(!SeaMath::NativeSurfaceWaveReady(5,1040,metal,5,1.0f));
+    Check(SeaMath::NativeSurfaceWavePowerReady(210,power));
+    Check(!SeaMath::NativeSurfaceWavePowerReady(209,power));
+    Check(SeaMath::NativeSurfaceRetryActive(1799,1800));
+    Check(!SeaMath::NativeSurfaceRetryActive(1800,1800));
+    Check(!SeaMath::NativeSurfaceRetryActive(1801,1800));
+    Check(SeaMath::NativeSurfaceRetryRequirement(150,200,1.05f,false,false)==150);
+    Check(SeaMath::NativeSurfaceRetryRequirement(150,200,1.05f,true,true)==150);
+    Check(SeaMath::NativeSurfaceRetryRequirement(300,200,1.05f,true,false)==300);
+}
+void test_tidal_reclaim_preserves_energy_margin_and_refund_storage() {
+    Check(SeaMath::TidalReclaimFits(3000,1500,400,0,1.15f,100,1000,300,0));
+    Check(!SeaMath::TidalReclaimFits(2100,1500,400,0,1.15f,100,1000,300,0));
+    Check(!SeaMath::TidalReclaimFits(3000,1500,400,1000,1.15f,100,1000,300,0));
+    Check(!SeaMath::TidalReclaimFits(3000,1500,400,0,1.15f,800,1000,300,0));
+    Check(!SeaMath::TidalReclaimFits(3000,1500,400,0,1.15f,100,0,300,0));
+    Check(SeaMath::EconomyFootprintsOverlap(100,80,120,100,24,24));
+    Check(!SeaMath::EconomyFootprintsOverlap(150,80,120,100,24,24));
+    Check(!SeaMath::EconomyFootprintsOverlap(100,130,120,100,24,24));
+    Check(!SeaMath::GantryHoverTurn(0,0,3));
+    Check(!SeaMath::GantryHoverTurn(2,0,3));
+    Check(SeaMath::GantryHoverTurn(3,0,3));
+    Check(!SeaMath::GantryHoverTurn(3,1,3));
+}
+void test_assault_sub_response_forms_a_swarm_for_any_live_threat() {
+    Check(SeaMath::AssaultSubResponseTarget(true,0,3,2.0f)==0);
+    Check(SeaMath::AssaultSubResponseTarget(true,1,3,2.0f)==3);
+    Check(SeaMath::AssaultSubResponseTarget(true,2,3,2.0f)==4);
+    Check(SeaMath::AssaultSubResponseTarget(true,10,3,1.25f)==13);
+    Check(SeaMath::AssaultSubResponseTarget(false,20,10,2.0f)==0);
+    Check(SeaMath::AssaultSubResponseTarget(true,20,0,2.0f)==0);
+}
+void test_sea_cohesion_accepts_one_connected_chain_not_disconnected_pairs() {
+    array<AIFloat3> chain={AIFloat3(0,0,0),AIFloat3(80,0,0),AIFloat3(160,0,0),AIFloat3(240,0,0)};
+    Check(SeaMath::ConnectedCohesionCount(chain,100)==4);
+    array<AIFloat3> split={AIFloat3(0,0,0),AIFloat3(80,0,0),AIFloat3(500,0,0),AIFloat3(580,0,0)};
+    Check(SeaMath::ConnectedCohesionCount(split,100)==2);
+}
+void test_legion_torpedo_hulls_use_water_range_for_surfaced_targets() {
+    Check(SeaMath::NavalRangeSlot(false,false,true,false)==2);
+    Check(SeaMath::NavalRangeSlot(false,false,true,true)==1);
+    Check(SeaMath::NavalRangeSlot(true,false,true,true)==2);
+    Check(SeaMath::NavalRangeSlot(false,true,true,true)==2);
+}
 void test_control_requires_positive_survey_and_fleet_evidence() {
+    Check(SeaMath::SeaSecured(0,.985f,.985f,0,900,900));
+    Check(!SeaMath::SeaSecured(0,.984f,.985f,0,900,900));
+    Check(!SeaMath::SeaSecured(0,.985f,.985f,1,900,900));
+    Check(!SeaMath::SeaSecured(-1,.985f,.985f,0,900,900));
     Check(SeaMath::ControlState(0,1000,300,90,0,10,.6f,600)==0);
     Check(SeaMath::ControlState(0,1000,300,90,6,10,.6f,600)==3);
     Check(SeaMath::ControlState(0,100,300,90,10,10,.6f,600)==0);
@@ -21,12 +141,26 @@ void test_scout_raids_reject_hidden_submerged_allied_and_outmatching_targets() {
     Check(!SeaMath::ScoutRaidTarget(16,false,false,650,0,96));
     Check(!SeaMath::ScoutRaidTarget(0,true,true,396,300,96));
 }
+void test_recovery_danger_radius_covers_underwater_weapon_range() {
+    Check(SeaMath::RecoveryDangerRadius(600,0)==600);
+    Check(SeaMath::RecoveryDangerRadius(600,400)==600);
+    Check(SeaMath::RecoveryDangerRadius(600,700)==828);
+    Check(SeaMath::RecoveryDangerRadius(-1,-1)==0);
+}
 void test_scout_assembly_does_not_release_understrength_suicide_wave() {
     Check(SeaMath::ScoutRaidExpired(10,30,90,2,2,3,false));
     Check(!SeaMath::ScoutRaidExpired(10,30,90,3,2,3,false));
     Check(SeaMath::ScoutRaidExpired(31,30,90,3,2,3,false));
     Check(!SeaMath::ScoutRaidExpired(31,30,90,3,3,3,true));
     Check(SeaMath::ScoutRaidExpired(91,30,90,3,3,3,true));
+}
+void test_squad_leg_release_needs_ship_weighted_majority() {
+    Check(SeaMath::SquadLegReady(17,20,.85f));
+    Check(!SeaMath::SquadLegReady(16,20,.85f));
+    Check(SeaMath::SquadLegReady(34,40,.85f));
+    Check(!SeaMath::SquadLegReady(33,40,.85f));
+    Check(!SeaMath::SquadLegReady(0,20,.85f));
+    Check(!SeaMath::SquadLegReady(20,0,.85f));
 }
 void test_invasion_replans_only_uncommitted_or_dead_slots() {
     Check(SeaMath::ReplanInvasionSlot(-1,false,false));
@@ -46,15 +180,31 @@ void test_conversion_counts_active_draw_and_pending_capacity_once() {
     Check(SeaMath::ConversionGap(500,1000,0,70,100)==0);
     Check(SeaMath::ConversionGap(500,0,50,70,100)==330);
 }
+void test_pre_t2_submarine_baseline_waits_for_surface_core() {
+    Check(!SeaMath::PreT2SubmarineBaseline(false,false,5,6));
+    Check(SeaMath::PreT2SubmarineBaseline(false,false,6,6));
+    Check(SeaMath::PreT2SubmarineBaseline(false,true,0,6));
+    Check(SeaMath::PreT2SubmarineBaseline(true,false,0,6));
+    Check(SeaMath::PreT2SubmarineBaseline(false,false,0,0));
+}
 void test_conversion_uses_surplus_and_activation_bank_not_metal_income_ceiling() {
     Check(SeaMath::ConversionReady(false,750,1000,.75f,2000,250,620,600,0,3));
-    Check(SeaMath::ConversionReady(false,725,1000,.75f,2000,250,60,70,2,3));
+    Check(!SeaMath::ConversionReady(false,725,1000,.75f,2000,250,60,70,2,3));
+    Check(SeaMath::ConversionReady(false,725,1000,.75f,2000,250,70,70,2,3));
+    Check(!SeaMath::ConversionReady(false,725,1000,.75f,2000,250,69,70,2,3));
+    Check(SeaMath::ConversionReady(false,725,1000,.75f,4000,250,600,600,2,3));
+    Check(!SeaMath::ConversionReady(false,725,1000,.75f,4000,250,599,600,2,3));
     Check(!SeaMath::ConversionReady(false,724,1000,.75f,2000,250,620,600,0,3));
     Check(!SeaMath::ConversionReady(false,900,1000,.75f,2000,250,449,600,0,3));
     Check(!SeaMath::ConversionReady(false,900,1000,.75f,2000,250,620,600,3,3));
     Check(!SeaMath::ConversionReady(true,1000,1000,.75f,2000,250,620,600,0,3));
     Check(!SeaMath::ConversionReady(false,0,0,.75f,2000,250,620,600,0,3));
     Check(!SeaMath::ConversionReady(false,590,1000,0,2000,250,620,600,0,3));
+    Check(SeaMath::EconomyPatchColumns(48,true,false)==6);
+    Check(SeaMath::EconomyPatchColumns(6,true,true)==3);
+    Check(SeaMath::EconomyPatchColumns(6,false,false)==3);
+    Check(SeaMath::EconomyPatchColumns(4,false,false)==2);
+    Check(SeaMath::EconomyPatchColumns(2,false,false)==2);
 }
 void test_fusion_investment_needs_sustained_income_and_uncommitted_bank() {
     Check(SeaMath::CapitalEnergyReady(35,1200,300,1000,5200,33500,360,.45f,30,1200));
@@ -70,13 +220,13 @@ void test_seaplane_requires_sustained_income_even_with_gifted_bank() {
     Check(!SeaMath::SeaplaneEconomyReady(true,80,1499,100000,100000,1450,5000,80,1500,500,1000));
 }
 void test_sea_control_requires_complete_recent_coverage_and_quiet() {
-    Check(SeaMath::SeaSecured(0,1,0,900,900));
-    Check(!SeaMath::SeaSecured(-1,1,0,900,900));
-    Check(!SeaMath::SeaSecured(0,.999f,0,900,900));
-    Check(!SeaMath::SeaSecured(0,1,1,900,900));
-    Check(!SeaMath::SeaSecured(0,1,-1,900,900));
-    Check(!SeaMath::SeaSecured(0,1,0,899,900));
-    Check(!SeaMath::SeaSecured(0,1,0,-1,900));
+    Check(SeaMath::SeaSecured(0,1,1,0,900,900));
+    Check(!SeaMath::SeaSecured(-1,1,1,0,900,900));
+    Check(!SeaMath::SeaSecured(0,.999f,1,0,900,900));
+    Check(!SeaMath::SeaSecured(0,1,1,1,900,900));
+    Check(!SeaMath::SeaSecured(0,1,1,-1,900,900));
+    Check(!SeaMath::SeaSecured(0,1,1,0,899,900));
+    Check(!SeaMath::SeaSecured(0,1,1,0,-1,900));
 }
 void test_invasion_admission_needs_escort_predecessor_and_both_resources() {
     Check(SeaMath::InvasionFactoryReady(true,true,true,true,150,5000,150,5000));
@@ -185,6 +335,10 @@ void test_recovery_low_metal_hysteresis() {
     Check(!SeaMath::RecoveryLowMetal(true,400,1000,.2f,.4f));
     Check(!SeaMath::RecoveryLowMetal(true,0,0,.2f,.4f));
 }
+void test_recovery_resurrection_waits_for_the_metal_gate() {
+    Check(SeaMath::RecoveryResurrectAllowed(false));
+    Check(!SeaMath::RecoveryResurrectAllowed(true));
+}
 void test_recovery_fleet_and_income_both_scale_capacity() {
     Check(SeaMath::RecoveryCount(1000,1499,60,6000)==0);
     Check(SeaMath::RecoveryCount(20,1500,60,6000)==1);
@@ -193,6 +347,14 @@ void test_recovery_fleet_and_income_both_scale_capacity() {
     Check(SeaMath::RecoveryCount(120,60000,60,6000)==3);
     Check(SeaMath::RecoveryCount(600,60000,60,6000)==11);
     Check(SeaMath::RecoveryCount(60,6000,0,6000)==0);
+    Check(SeaMath::RecoveryShipCount(0,5,50,10)==0);
+    Check(SeaMath::RecoveryShipCount(1,5,50,10)==1);
+    Check(SeaMath::RecoveryShipCount(5,5,50,10)==1);
+    Check(SeaMath::RecoveryShipCount(6,5,50,10)==2);
+    Check(SeaMath::RecoveryShipCount(50,5,0,50)==10);
+    Check(SeaMath::RecoveryShipCount(250,5,0,50)==50);
+    Check(SeaMath::RecoveryShipCount(251,5,0,50)==50);
+    Check(SeaMath::RecoveryShipCount(500,5,0,50)==50);
 }
 void test_expansion_rejects_hostile_coverage_and_invalid_thresholds() {
     Check(!SeaMath::ExpansionNeedsEscort(3600,10000));
@@ -384,6 +546,17 @@ void test_capital_ships_follow_the_cruiser_core() {
     Check(SeaMath::CapitalTarget(7,4,3,3)==2);
     Check(SeaMath::CapitalTarget(40,4,3,3)==3);
     Check(SeaMath::CapitalTarget(9,4,0,3)==0);
+    Check(SeaMath::FlagshipReady(12000,15,5,0,1,15,5,12000,true,true));
+    Check(!SeaMath::FlagshipReady(11999,15,5,0,1,15,5,12000,true,true));
+    Check(!SeaMath::FlagshipReady(20000,14,5,0,1,15,5,12000,true,true));
+    Check(!SeaMath::FlagshipReady(20000,15,4,0,1,15,5,12000,true,true));
+    Check(!SeaMath::FlagshipReady(20000,15,5,1,1,15,5,12000,true,true));
+    Check(!SeaMath::FlagshipReady(20000,15,5,0,1,15,5,12000,false,true));
+    Check(!SeaMath::FlagshipReady(20000,15,5,0,1,15,5,12000,true,false));
+    Check(SeaMath::CapitalPacketReady(false,0,0,3,1));
+    Check(!SeaMath::CapitalPacketReady(true,2,1,3,1));
+    Check(!SeaMath::CapitalPacketReady(true,3,0,3,1));
+    Check(SeaMath::CapitalPacketReady(true,3,1,3,1));
 }
 
 void test_worker_groups_rotate_and_replace_missing_lead() {
@@ -423,4 +596,268 @@ void test_hover_superior_needs_a_gun_a_hover_and_the_ratio() {
     Check(!SeaMath::HoverSuperior(false,4800,160,160,2.0f));
     Check(!SeaMath::HoverSuperior(true,4800,160,0,2.0f));
     Check(!SeaMath::HoverSuperior(true,4800,0,160,0.0f));
+}
+
+void test_squad_promotes_only_at_the_native_reachable_bar() {
+    // Gathered power must reach max(quota, threat * scale), like CDefendTask.
+    Check(!SeaMath::SquadPromote(100,150,0,1.0f,0,0,1.0f));
+    Check(SeaMath::SquadPromote(150,150,0,1.0f,0,0,1.0f));
+    Check(!SeaMath::SquadPromote(400,150,500,1.0f,0,0,1.0f));
+    Check(SeaMath::SquadPromote(500,150,500,1.0f,0,0,1.0f));
+    Check(SeaMath::SquadPromote(350,150,500,0.7f,0,0,1.0f));
+    // No ships never launch, even against nothing.
+    Check(!SeaMath::SquadPromote(0,0,0,1.0f,0,0,1.0f));
+}
+void test_squad_allied_credit_requires_the_same_local_water_fight() {
+    Check(SeaMath::AlliedFight(2,2,1000,1000,2000,1000,2200));
+    Check(!SeaMath::AlliedFight(2,3,1000,1000,1000,1000,2200));
+    Check(!SeaMath::AlliedFight(2,2,1000,1000,9000,1000,2200));
+    Check(!SeaMath::AlliedFight(2,2,-1,1000,1000,1000,2200));
+    Check(SeaMath::SquadMusterReady(2,3,5));
+    Check(SeaMath::SquadMusterReady(1,4,5));
+    Check(!SeaMath::SquadMusterReady(0,5,5));
+    Check(!SeaMath::SquadMusterReady(2,2,5));
+}
+void test_squad_reinforcements_join_the_one_active_fleet() {
+    Check(SeaMath::SquadWaveReady(false,1,4,5));
+    Check(SeaMath::SquadWaveReady(true,1,4,5));
+    Check(!SeaMath::SquadWaveReady(true,0,4,5));
+    Check(SeaMath::SquadWaveReady(true,5,0,5));
+}
+void test_repairing_ships_do_not_contribute_to_squad_launch() {
+    Check(SeaMath::SquadShipReady(false,1.0f,.75f));
+    Check(SeaMath::SquadShipReady(false,.75f,.75f));
+    Check(!SeaMath::SquadShipReady(false,.749f,.75f));
+    Check(!SeaMath::SquadShipReady(true,1.0f,.75f));
+}
+void test_allied_harbor_assistance_takes_half_the_ready_fleet() {
+    Check(SeaMath::SquadAssistShips(0,.5f)==0);
+    Check(SeaMath::SquadAssistShips(4,.5f)==2);
+    Check(SeaMath::SquadAssistShips(5,.5f)==3);
+    Check(SeaMath::SquadAssistShips(7,.5f)==4);
+    Check(SeaMath::SquadAssistShips(7,0)==0);
+}
+void test_squad_must_also_match_known_enemy_metal() {
+    // Power bar met, but 2000 metal cannot launch at a known 4800-metal fleet.
+    Check(!SeaMath::SquadPromote(200,150,0,1.0f,2000,4800,1.0f));
+    Check(SeaMath::SquadPromote(400,150,0,1.0f,4800,4800,1.0f));
+    Check(SeaMath::SquadPromote(400,150,0,0.7f,3400,4800,1.0f));
+    Check(!SeaMath::SquadPromote(400,150,0,0.7f,3300,4800,1.0f));
+    Check(!SeaMath::SquadPromote(400,150,0,1.0f,4559,4800,.95f));
+    Check(SeaMath::SquadPromote(400,150,0,1.0f,4560,4800,.95f));
+    Check(!SeaMath::SquadPromote(400,150,0,1.0f,5039,4800,1.05f));
+    Check(SeaMath::SquadPromote(400,150,0,1.0f,5040,4800,1.05f));
+}
+void test_squad_pressure_detects_quota_or_local_outmatch() {
+    Check(SeaMath::SquadUnderPressure(100,150,5000,0,0.7f));
+    Check(!SeaMath::SquadUnderPressure(300,150,5000,0,0.7f));
+    Check(SeaMath::SquadUnderPressure(300,150,3000,5000,0.7f));
+    Check(!SeaMath::SquadUnderPressure(300,150,3600,5000,0.7f));
+    Check(!SeaMath::SquadUnderPressure(300,150,100,5000,0.0f));
+}
+void test_squad_pressure_steps_once_in_a_bounded_rear_band() {
+    const float lane=SeaMath::SquadPressureBack(.70f,10000,.05f,500,800);
+    Check(lane>.649f && lane<.651f);
+    const float shortLane=SeaMath::SquadPressureBack(.30f,4000,.05f,500,800);
+    Check(shortLane>.174f && shortLane<.176f);
+    const float capped=SeaMath::SquadPressureBack(.90f,20000,.05f,500,800);
+    Check(capped>.859f && capped<.861f);
+    Check(SeaMath::SquadPressureBack(.01f,10000,.05f,500,800)==0);
+}
+void test_squad_pressure_resumes_after_compact_hold_only() {
+    Check(!SeaMath::SquadPressureResume(false,14,15,18,20,90));
+    Check(!SeaMath::SquadPressureResume(true,15,15,20,20,90));
+    Check(!SeaMath::SquadPressureResume(false,15,15,17,20,90));
+    Check(SeaMath::SquadPressureResume(false,15,15,18,20,90));
+    Check(!SeaMath::SquadPressureResume(false,15,15,0,0,90));
+}
+void test_squad_regroup_spread_and_lead_hysteresis() {
+    Check(SeaMath::SquadSpreadRadius(4,600)==600);
+    Check(SeaMath::SquadSpreadRadius(20,600)==1280);
+    Check(SeaMath::SquadSpreadRadius(0,0)==64);
+    Check(SeaMath::SquadKeepLead(true,1000,1400,1.5f));
+    Check(!SeaMath::SquadKeepLead(true,1000,1600,1.5f));
+    Check(!SeaMath::SquadKeepLead(false,1000,10,1.5f));
+}
+void test_squad_stage_stays_rear_until_the_midline_and_fallback_never_moves_forward() {
+    Check(SeaMath::SquadStage(false,false)==0);
+    Check(SeaMath::SquadStage(true,false)==1);
+    Check(SeaMath::SquadStage(false,true)==0);
+    Check(SeaMath::SquadStage(true,true)==0);
+}
+void test_squad_stage_advances_in_held_five_percent_steps() {
+    Check(SeaMath::AdvanceSquadStage(.25f,.70f,29,30,.05f,.06f,.85f)==.25f);
+    const float next=SeaMath::AdvanceSquadStage(.25f,.70f,30,30,.05f,.06f,.85f);
+    Check(next>.299f && next<.301f);
+    Check(SeaMath::AdvanceSquadStage(.30f,.32f,30,30,.05f,.06f,.85f)==.30f);
+    Check(SeaMath::AdvanceSquadStage(.80f,1.0f,30,30,.05f,.06f,.85f)==.85f);
+}
+void test_squad_fallback_regresses_only_one_fifteen_percent_band() {
+    const float mid=SeaMath::RegressSquadStage(.70f,.15f,.25f);
+    Check(mid>.549f && mid<.551f);
+    Check(SeaMath::RegressSquadStage(.30f,.15f,.25f)==.25f);
+    Check(SeaMath::RegressSquadStage(.85f,.15f,.25f)==.70f);
+    const float gather=SeaMath::RegressSquadStage(.45f,.10f,.05f);
+    Check(gather>.349f && gather<.351f);
+}
+void test_surface_squad_admits_torpedo_frigates_without_admitting_subs_or_support() {
+    Check(SeaMath::SurfaceSquadHull(false,false,false,false,false,true,false,false));
+    Check(SeaMath::SurfaceSquadHull(false,false,false,false,false,false,true,false));
+    // Legion legnavyfrigate: surfaced hull with water/torpedo capability only.
+    Check(SeaMath::SurfaceSquadHull(false,false,false,false,false,false,false,true));
+    Check(!SeaMath::SurfaceSquadHull(true,false,false,false,false,false,false,true));
+    Check(!SeaMath::SurfaceSquadHull(false,false,false,true,false,true,false,false));
+    Check(!SeaMath::SurfaceSquadHull(false,false,false,false,true,true,false,false));
+    Check(!SeaMath::SurfaceSquadHull(false,true,false,false,false,true,false,false));
+    Check(!SeaMath::NavalEnemyCombatHull(true,true,true,true,true));
+    Check(SeaMath::NavalEnemyCombatHull(false,false,true,false,false));
+}
+void test_native_surface_hulls_include_siege_combat_but_exclude_specialists() {
+    Check(SeaMath::NativeSurfaceHull(true,false,false,false,false,true,false,false));
+    Check(SeaMath::NativeSurfaceHull(true,false,false,false,false,false,false,true));
+    Check(!SeaMath::NativeSurfaceHull(false,false,false,false,false,true,false,false));
+    Check(!SeaMath::NativeSurfaceHull(true,true,false,false,false,true,false,false));
+    Check(!SeaMath::NativeSurfaceHull(true,false,true,false,false,true,false,false));
+    Check(!SeaMath::NativeSurfaceHull(true,false,false,true,false,true,false,false));
+    Check(!SeaMath::NativeSurfaceHull(true,false,false,false,true,true,false,false));
+}
+void test_native_surface_wave_release_uses_enemy_metal_and_ship_floor() {
+    Check(SeaMath::NativeSurfaceWaveReady(5,1050,1000,5,1.05f));
+    Check(!SeaMath::NativeSurfaceWaveReady(5,1049,1000,5,1.05f));
+    Check(!SeaMath::NativeSurfaceWaveReady(4,2000,1000,5,1.05f));
+    Check(!SeaMath::NativeSurfaceWaveReady(5,2000,-1,5,1.05f));
+}
+void test_native_surface_wave_release_uses_power_floor() {
+    Check(SeaMath::NativeSurfaceWavePowerReady(150,150));
+    Check(!SeaMath::NativeSurfaceWavePowerReady(149,150));
+    Check(!SeaMath::NativeSurfaceWavePowerReady(-1,150));
+    Check(SeaMath::NativeSurfaceWavePowerReady(3,0));
+}
+void test_native_surface_wave_release_is_bounded_with_reserve() {
+    Check(SeaMath::NativeSurfaceWaveReleaseSize(30,16)==16);
+    Check(SeaMath::NativeSurfaceWaveReleaseSize(16,16)==16);
+    Check(SeaMath::NativeSurfaceWaveReleaseSize(14,16)==14);
+    Check(SeaMath::NativeSurfaceWaveReleaseSize(13,16)==13);
+    Check(SeaMath::NativeSurfaceWaveReleaseSize(0,16)==0);
+    Check(SeaMath::NativeSurfaceWaveReleaseSize(30,0)==0);
+}
+void test_native_surface_wave_stages_30_to_45_seconds() {
+    Check(SeaMath::NativeSurfaceStagingHold(2300,2000,180,150,30,45)==30);
+    Check(SeaMath::NativeSurfaceStagingHold(2100,2000,150,150,30,45)==45);
+    Check(SeaMath::NativeSurfaceStagingHold(2300,2000,164,150,30,45)==45);
+    Check(SeaMath::NativeSurfaceStagingHold(0,0,0,0,30,45)==30);
+    Check(SeaMath::NativeSurfaceStagingHold(0,0,0,0,-1,20)==0);
+}
+void test_native_surface_failed_wave_raises_the_next_offensive_floor() {
+    Check(SeaMath::NativeSurfaceFailureFloor(0,5,2,20)==7);
+    Check(SeaMath::NativeSurfaceFailureFloor(9,5,2,20)==9);
+    Check(SeaMath::NativeSurfaceFailureFloor(0,19,2,20)==20);
+    Check(SeaMath::NativeSurfaceFailureFloor(7,0,2,20)==7);
+    Check(SeaMath::NativeSurfaceFailureFloor(1000000000,0,2,20)==20);
+    Check(SeaMath::NativeSurfaceOffensiveMinimum(3,7)==7);
+    Check(SeaMath::NativeSurfaceOffensiveMinimum(5,0)==5);
+}
+void test_native_surface_wave_minimum_distinguishes_small_and_urgent_contacts() {
+    Check(SeaMath::NativeSurfaceWaveMinimum(2,5,800,1200,3,false,3)==3);
+    Check(SeaMath::NativeSurfaceWaveMinimum(2,5,2000,1200,3,false,3)==5);
+    Check(SeaMath::NativeSurfaceWaveMinimum(2,5,5000,1200,3,true,3)==3);
+}
+void test_native_surface_wave_timeout_never_bypasses_ship_floor() {
+    Check(SeaMath::NativeSurfaceWaveTimeout(120,120,5,5,0));
+    Check(!SeaMath::NativeSurfaceWaveTimeout(120,120,2,5,0));
+    Check(!SeaMath::NativeSurfaceWaveTimeout(119,120,5,5,0));
+    Check(!SeaMath::NativeSurfaceWaveTimeout(120,120,5,5,3000));
+}
+void test_opposing_sea_sectors_are_unique_and_stable() {
+    Check(SeaMath::OpposingSector(0,2,2)==0);
+    Check(SeaMath::OpposingSector(1,2,2)==1);
+    Check(SeaMath::OpposingSector(0,4,2)==0);
+    Check(SeaMath::OpposingSector(1,4,2)==0);
+    Check(SeaMath::OpposingSector(2,4,2)==1);
+    Check(SeaMath::OpposingSector(3,4,2)==1);
+    Check(SeaMath::OpposingSector(0,1,3)==0);
+    Check(SeaMath::OpposingSector(0,0,2)==0);
+    Check(SeaMath::OpposingSector(0,2,0)==-1);
+}
+
+void test_supported_threat_counts_nearby_enemy_fleets_on_the_same_body() {
+    array<float> metal={2000,6000,1000}; array<float> x={0,1500,0}; array<float> z={0,0,0};
+    array<int> body={0,0,1};
+    array<float>@ t=SeaMath::SupportedThreats(metal,x,z,body,2200);
+    Check(t[0]==8000 && t[1]==8000 && t[2]==1000);
+    array<float> far={0,5000,0};
+    @t=SeaMath::SupportedThreats(metal,far,z,body,2200);
+    Check(t[0]==2000 && t[1]==6000);
+}
+void test_joint_fleet_combines_allies_that_are_too_weak_alone() {
+    array<float> metal={3000,3000}, power={60,60};
+    array<float> threat={5000}, none={0}, value={5000};
+    array<int>@ a=SeaMath::JointAssign(metal,power,threat,none,value,1.0f,100,1.3f,true);
+    Check(a[0]==0 && a[1]==0);
+    // Together still too weak: both hold.
+    array<float> strong={7000};
+    @a=SeaMath::JointAssign(metal,power,strong,none,value,1.0f,100,1.3f,true);
+    Check(a[0]==-1 && a[1]==-1);
+}
+void test_joint_fleet_picks_the_weaker_player_and_respects_support() {
+    array<float> metal={3000,3000}, power={120,120};
+    array<float> threat={6000,2000}, none={0,0}, value={6000,2000};
+    array<int>@ a=SeaMath::JointAssign(metal,power,threat,none,value,1.0f,100,1.3f,false);
+    // Solo: the strongest squad alone takes the weak fleet; the other holds.
+    Check(a[0]==1 && a[1]==-1);
+    // The weak fleet supported by the strong one is 8000: nobody attacks.
+    array<float> supported={8000,8000};
+    @a=SeaMath::JointAssign(metal,power,supported,none,value,1.0f,100,1.3f,true);
+    Check(a[0]==-1 && a[1]==-1);
+}
+void test_joint_fleet_splits_only_with_margin_on_every_part() {
+    array<float> metal={5000,5000}, power={100,100};
+    array<float> threat={2000,3000}, none={0,0}, value={2000,3000};
+    array<int>@ a=SeaMath::JointAssign(metal,power,threat,none,value,1.0f,100,1.3f,true);
+    Check(a[0]==0 && a[1]==1);
+    @a=SeaMath::JointAssign(metal,power,threat,none,value,1.0f,100,1.3f,false);
+    Check(a[0]==0 && a[1]==-1);
+    array<float> small={3000,3000};
+    array<float> close={2500,2600};
+    @a=SeaMath::JointAssign(small,power,close,none,close,1.0f,100,1.3f,true);
+    Check(a[0]==0 && a[1]==-1);
+}
+void test_joint_fleet_reinforces_an_engaged_fleet_without_the_quota() {
+    array<float> metal={1500}, weak={10};
+    array<float> threat={5000}, committed={4000}, value={5000};
+    array<int>@ a=SeaMath::JointAssign(metal,weak,threat,committed,value,1.0f,150,1.3f,true);
+    Check(a[0]==0);
+    array<float> none={0};
+    array<float> rich={6000};
+    @a=SeaMath::JointAssign(rich,weak,threat,none,value,1.0f,150,1.3f,true);
+    Check(a[0]==-1);
+}
+void test_economy_recovers_deficits_before_optional_growth() {
+    Check(SeaMath::EconomyProject(false,true,true,true,0,0,true)==1);
+    Check(SeaMath::EconomyProject(false,false,true,true,0,0,true)==2);
+    Check(SeaMath::EconomyProject(false,false,true,false,0,0,true)==0);
+    Check(SeaMath::EconomyProject(true,false,false,true,1,1,true)==0);
+    Check(SeaMath::EconomyProject(true,false,true,false,1,1,true)==0);
+}
+void test_economy_keeps_growing_fusion_converter_pairs() {
+    Check(SeaMath::EconomyProject(true,false,false,true,0,0,false)==1);
+    Check(SeaMath::EconomyProject(true,false,false,true,1,0,false)==2);
+    Check(SeaMath::EconomyProject(true,false,false,true,1,1,false)==1);
+    Check(SeaMath::EconomyProject(true,false,false,false,2,1,false)==1);
+    Check(SeaMath::EconomyProject(true,false,true,true,2,2,false)==2);
+    Check(SeaMath::EconomyProject(false,false,false,true,0,0,false)==0);
+}
+void test_surface_waves_grow_without_a_cap_but_reinforcements_need_five() {
+    Check(SeaMath::SquadWaveMinimum(false,5,0)==5);
+    Check(SeaMath::SquadWaveMinimum(false,5,9)==9);
+    Check(SeaMath::SquadWaveMinimum(false,5,101)==101);
+    Check(SeaMath::SquadWaveMinimum(true,5,101)==5);
+}
+void test_surface_fleet_rebuilds_below_five_or_at_forty_percent_losses() {
+    Check(!SeaMath::SquadRebuild(5,5,5,.4f));
+    Check(SeaMath::SquadRebuild(4,5,5,.4f));
+    Check(!SeaMath::SquadRebuild(7,10,5,.4f));
+    Check(SeaMath::SquadRebuild(6,10,5,.4f));
+    Check(!SeaMath::SquadRebuild(9,14,5,.4f));
+    Check(SeaMath::SquadRebuild(8,14,5,.4f));
 }

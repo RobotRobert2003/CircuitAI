@@ -12,6 +12,7 @@ namespace AirNavalSupport {
     dictionary held, active;
     CRouteTask@ reserve, wave, escort;
     int checked=-100000, waitingSince=-1, target=-1, phase=0, contactSeen=-100000;
+    int pressurePublished=-100000;
     int desired=0, targetIndex=-1, launchSize=0;
     float deficit=0;
     string sectorKey="";
@@ -160,6 +161,14 @@ namespace AirNavalSupport {
         }
         if(n==0)return AirScreen::Anchor();centre.x/=float(n);centre.z/=float(n);return centre;
     }
+    void PublishPressure() {
+        if (active.isEmpty() || targetIndex<0 || ai.frame-pressurePublished<2*SECOND) return;
+        pressurePublished=ai.frame;
+        AiSendMessage("air-naval|1|"+aiBattle.GetNavalForceBody(targetIndex)
+            +"|"+int(aim.x)+"|"+int(aim.z)+"|"+active.getSize()+"|0");
+        GenericHelpers::LogUtil("[AIR][Naval] pressure body="+aiBattle.GetNavalForceBody(targetIndex)
+            +" ships="+active.getSize()+" at="+int(aim.x)+","+int(aim.z),1);
+    }
     void Return() {
         array<string>@ keys=active.getKeys();active.deleteAll();
         for(uint i=0;i<keys.length();++i) {
@@ -188,6 +197,7 @@ namespace AirNavalSupport {
     void Tick() {
         if(!Enabled() || ai.frame-checked<AiMax(1,Global::RoleSettings::Air::NavalSupportCheckSeconds)*SECOND)return;
         checked=ai.frame;Census();Assess();
+        PublishPressure();
         // Adopt donations and aircraft previously owned by native generic tasks.
         array<Id>@ owned=ai.GetOwnedUnitIds();
         for(uint i=0;i<owned.length();++i) {
@@ -220,6 +230,7 @@ namespace AirNavalSupport {
             }
             if(launchSize==0) {Invariants::Violation("INV-142","naval release","no available torpedo aircraft transferred");wave.Abort();@wave=null;return;}
             target=aiBattle.GetNavalForceId(targetIndex);aim=aiBattle.GetNavalForcePos(targetIndex);phase=1;
+            PublishPressure();
             Escort(true);
             GenericHelpers::LogUtil("[AIR][Naval] launch="+launchSize+" wanted="+desired+" target="+target+" reason="+(launchSize>=desired?"full":"deadline")+" ingress="+int(ingress.x)+","+int(ingress.z),1);
             waitingSince=held.isEmpty()?-1:ai.frame;return;
@@ -283,5 +294,6 @@ namespace AirNavalSupport {
         if(wave !is null && !wave.IsDead())wave.Abort();
         if(escort !is null && !escort.IsDead())escort.Abort();
         @reserve=null;@wave=null;@escort=null;checked=-100000;waitingSince=-1;target=-1;phase=0;desired=0;deficit=0;routeReady=false;routeBlocked=false;sectorKey="";
+        pressurePublished=-100000;
     }
 }

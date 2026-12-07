@@ -1,5 +1,165 @@
 // Deterministic SEA admission and handover decisions, independent of engine state.
 namespace SeaMath {
+    bool T1SubmarineStreamReady(bool enabled, bool t2Finished, int completedFusions, int requiredFusions) {
+        return enabled && t2Finished && completedFusions>=requiredFusions;
+    }
+    bool TidalReclaimFits(float energyIncome,float energyPull,float tidalOutput,
+        float pendingOutput,float margin,float metal,float storage,float refund,float pendingRefund) {
+        return energyIncome>=0 && energyPull>=0 && tidalOutput>0 && margin>=1
+            && pendingOutput>=0 && metal>=0 && storage>0 && refund>0 && pendingRefund>=0
+            && energyIncome-tidalOutput-pendingOutput>=energyPull*margin
+            && metal+refund+pendingRefund<=storage;
+    }
+    bool EconomyFootprintsOverlap(float across,float along,float halfAcross,float halfAlong,
+        float otherAcross,float otherAlong) {
+        return across>=0 && along>=0 && halfAcross>0 && halfAlong>0 && otherAcross>0 && otherAlong>0
+            && across<halfAcross+otherAcross && along<halfAlong+otherAlong;
+    }
+    bool GantryHoverTurn(int assaultCount,int hoverCount,int assaultPerHover) {
+        return assaultPerHover>0 && assaultCount>0
+            && hoverCount*assaultPerHover<assaultCount;
+    }
+    int AssaultSubResponseTarget(bool enabled,int enemySubmarines,int minimum,float ratio) {
+        if (!enabled || minimum<=0 || ratio<=0 || enemySubmarines<=0) return 0;
+        const float target=float(enemySubmarines)*ratio;
+        const int whole=int(target);
+        return AiMax(minimum,float(whole)<target ? whole+1 : whole);
+    }
+    int ConnectedCohesionCount(const array<AIFloat3>& in positions,float radius) {
+        const uint count=positions.length();
+        if (count==0 || radius<=0) return 0;
+        array<bool> included(count,false);
+        array<uint> queue;
+        queue.reserve(count);
+        int largest=0;
+        const float radiusSquared=radius*radius;
+        for (uint start=0;start<count;++start) {
+            if (included[start]) continue;
+            included[start]=true; queue.resize(0); queue.insertLast(start);
+            int component=0;
+            for (uint cursor=0;cursor<queue.length();++cursor) {
+                const uint current=queue[cursor]; ++component;
+                for (uint other=0;other<count;++other) {
+                    if (included[other]
+                        || MapHelpers::SqDist(positions[current],positions[other])>radiusSquared) continue;
+                    included[other]=true; queue.insertLast(other);
+                }
+            }
+            largest=AiMax(largest,component);
+        }
+        return largest;
+    }
+    int SquadWaveMinimum(bool attacking, int minimum, int nextWave) {
+        return attacking || nextWave<minimum ? minimum : nextWave;
+    }
+    int SquadWaveNextMinimum(int current, int growth) {
+        return AiMax(1,current)+AiMax(0,growth);
+    }
+    bool SquadMusterReady(int ownShips,int allyShips,int minimum) {
+        return minimum>0 && ownShips>0 && ownShips+allyShips>=minimum;
+    }
+    bool SquadShipReady(bool retreating,float health,float repairThreshold) {
+        return !retreating && health>=repairThreshold;
+    }
+    bool SquadWaveReady(bool attacking,int ownShips,int allyShips,int minimum) {
+        // A running fleet has one member set: any ready arrivals join that
+        // fleet on the next census instead of creating another five-ship wave.
+        return attacking
+            ? minimum>0 && ownShips>0
+            : SquadMusterReady(ownShips,allyShips,minimum);
+    }
+    int SquadAssistShips(int readyShips,float share) {
+        if (readyShips<=0 || share<=0) return 0;
+        const float bounded=share>1 ? 1.0f : share;
+        const float wanted=float(readyShips)*bounded;
+        int rounded=int(wanted);
+        if (float(rounded)<wanted) ++rounded;
+        return rounded<readyShips ? rounded : readyShips;
+    }
+    bool SquadLegReady(int arrivedShips,int fleetShips,float share) {
+        return fleetShips>0 && arrivedShips>0 && share>0
+            && float(arrivedShips)>=float(fleetShips)*share;
+    }
+    bool AlliedFight(int ownBody, int allyBody, float ownX, float ownZ,
+        float allyX, float allyZ, float radius) {
+        if (ownBody<0 || ownBody!=allyBody || radius<=0
+            || ownX<0 || ownZ<0 || allyX<0 || allyZ<0) return false;
+        const float dx=ownX-allyX, dz=ownZ-allyZ;
+        return dx*dx+dz*dz<=radius*radius;
+    }
+    bool SquadRebuild(int ships, int committed, int minimum, float lossShare) {
+        return ships<minimum || (lossShare>0 && committed>0
+            && float(ships)<=float(committed)*(1.0f-lossShare));
+    }
+    bool NativeSurfaceBattleRebuild(int ships,int committed,float lossShare) {
+        // A launch minimum is not a permanent full-health fleet requirement.
+        return SquadRebuild(ships,committed,1,lossShare);
+    }
+    bool NativeSurfaceCasualtyRecall(int destroyed,int committed,float lossShare) {
+        return destroyed>0 && committed>0 && lossShare>0
+            && float(destroyed)>=float(committed)*lossShare;
+    }
+    bool ActiveFleetRegroup(float ownMetal,float enemyMetal) {
+        return ownMetal>0 && enemyMetal>ownMetal;
+    }
+    bool ActiveFleetAttackPermission(float ownMetal,float enemyMetal,bool enemyInRange) {
+        return ownMetal>0 && (enemyInRange || enemyMetal<=ownMetal);
+    }
+    bool NativePacketAlliedReady(bool urgent, int ownShips, int allyShips,
+        int minimumLocalShips, int requiredShips, int ageFrames, int waitFrames) {
+        if (ownShips<=0 || minimumLocalShips<=0 || requiredShips<=0) return false;
+        if (urgent) return ownShips>=minimumLocalShips;
+        if (ownShips+allyShips>=requiredShips) return true;
+        return waitFrames>0 && ageFrames>=waitFrames;
+    }
+    bool NativePacketCombinedRelease(float ownMetal, float allyMetal,
+        float enemyMetal, float ratio, bool urgent) {
+        if (urgent) return ownMetal+allyMetal>0;
+        if (ownMetal+allyMetal<=0 || ratio<=0) return false;
+        return enemyMetal<=0 || ownMetal+allyMetal>=enemyMetal*ratio;
+    }
+    bool NativePacketLowThreatReady(float ownMetal,float enemyMetal,
+        int lowThreatAge,int requiredAge) {
+        return ownMetal>0 && enemyMetal<ownMetal
+            && requiredAge>0 && lowThreatAge>=requiredAge;
+    }
+    int NativePacketResumeMinimum(int committedShips,int minimumShips,float share) {
+        if (committedShips<=0 || minimumShips<=0 || share<=0) return minimumShips;
+        const int wanted=int(float(committedShips)*AiMin(1.0f,share));
+        return AiMax(minimumShips,AiMax(1,wanted));
+    }
+    bool NativePacketResumeReady(int liveShips,int requiredShips,int quietFrames,int requiredFrames) {
+        return liveShips>=requiredShips && requiredShips>0 && requiredFrames>0
+            && quietFrames>=requiredFrames;
+    }
+    bool VictoryStandbyReady(int hostileContacts, int quietFrames, int requiredFrames) {
+        return hostileContacts==0 && requiredFrames>=0 && quietFrames>=requiredFrames;
+    }
+    bool PostVictoryProductionReady(int liveShips, int reserveShips) {
+        return reserveShips>0 && liveShips<reserveShips;
+    }
+    bool TechSaveHold(bool saving, bool contested, float screenMetal,
+        float requiredScreenMetal, int ask, int trickle) {
+        if (!saving || (contested && screenMetal<requiredScreenMetal)) return false;
+        if (trickle<=0) return true;
+        return ask%trickle!=0;
+    }
+    bool NativeSurfaceRetryActive(int frame,int expires) {
+        return expires>frame;
+    }
+    float NativeSurfaceRetryRequirement(float normal,float failed,float ratio,bool active,bool urgent) {
+        if (!active || urgent || ratio<1.0f) return normal;
+        const float raised=failed*ratio;
+        return raised>normal ? raised : normal;
+    }
+    // 0: no project, 1: energy, 2: conversion. Energy recovery wins ties.
+    int EconomyProject(bool advanced, bool energyDeficit, bool metalDeficit,
+        bool energyReady, int fusions, int converters, bool recoveryOnly) {
+        if (energyDeficit) return 1;
+        if (metalDeficit) return energyReady ? 2 : (advanced && !recoveryOnly ? 1 : 0);
+        if (!advanced || recoveryOnly) return 0;
+        return !energyReady || converters>=fusions ? 1 : 2;
+    }
     // 0 unknown, 1 contested, 2 favorable, 3 provisionally controlled.
     int ControlState(float enemy,float friendly,int quiet,int requiredQuiet,
         int surveyed,int shores,float fraction,float minimumFleet) {
@@ -14,7 +174,7 @@ namespace SeaMath {
         return need<=0 ? 0 : need<capacity ? need : capacity;
     }
     int WorkerGroup(int expansion,int energy,int conversion) {
-        if (expansion<=energy && expansion<=conversion) return 0;
+        if (expansion==0) return 0;
         return energy<=conversion ? 1 : 2;
     }
     int TechSupportCount(float buildTime,float seconds,float workerPower,float turretPower,int minimum) {
@@ -50,6 +210,9 @@ namespace SeaMath {
         bool safeDestination, bool movementComplete) {
         return ownsLiveRoute && withinDeadline && safeOrigin && safeDestination && !movementComplete;
     }
+    int NavalRangeSlot(bool targetSubmarine,bool ownSubmarine,bool subWeapon,bool surfaceGun) {
+        return targetSubmarine || ownSubmarine || (subWeapon && !surfaceGun) ? 2 : 1;
+    }
     const int ScoutExcludedContactFlags = 1|2|16|128; // allied, submerged, unknown, stale
     bool ScoutRaidTarget(int contactFlags, bool identified, bool armed,
         float scoutRange, float enemyRange, float rangeMargin) {
@@ -83,6 +246,9 @@ namespace SeaMath {
     float CompositionDeficit(int completedAndPending, float ratio) {
         return ratio>0 ? -float(completedAndPending)/ratio : -1e30f;
     }
+    bool PreT2SubmarineBaseline(bool advanced, bool t2Finished, int surfaceShips, int minimum) {
+        return advanced || t2Finished || minimum<=0 || surfaceShips>=minimum;
+    }
     // Named policy/geometry constants preserve the original arithmetic and types.
     // Zero/One are integer identities; ZeroValue/UnitValue are float identities.
     const int FirstAdvancedShipyardMinimumBank = 100;
@@ -97,7 +263,7 @@ namespace SeaMath {
     const int Zero = 0;
     const float ConversionStorageTolerance = .025f;
     const float MinimumConversionStorageFraction = .60f;
-    const float MinimumConversionCapacityFraction = .75f;
+    const float MinimumConversionCapacityFraction = 1.0f;
     const int CapitalEnergyMinimumMetalBank = 100;
     const int CapitalEnergyMinimumEnergyBank = 500;
     const int StaticProducerContactMask = 32;
@@ -160,6 +326,13 @@ namespace SeaMath {
         return !metalMap && storage>Zero && bank>=storage*threshold && income>=minimum
             && draw>Zero && gap>=draw*MinimumConversionCapacityFraction && pending<maximum;
     }
+    int EconomyPatchColumns(int count,bool tidal,bool narrow) {
+        if (count<=1) return 1;
+        if (tidal && !narrow) return 6;
+        int columns=1;
+        while (columns*columns<count) ++columns;
+        return columns;
+    }
     bool CapitalEnergyReady(float metalIncome, float energyIncome, float metalBank, float energyBank,
         float metalCost, float energyCost, float horizon, float share, float minimumMetalIncome, float minimumEnergyIncome) {
         return metalCost>Zero && energyCost>Zero && horizon>Zero && share>Zero && share<=One
@@ -186,6 +359,17 @@ namespace SeaMath {
         if (cruisers<after || per<=Zero || maximum<=Zero) return Zero;
         const int wanted=One+(cruisers-after)/per;
         return wanted<maximum ? wanted : maximum;
+    }
+    bool FlagshipReady(float fleetMetal,int cruisers,int battleships,int flagships,
+        int maximum,int cruisersRequired,int battleshipsRequired,float minimumFleet,
+        bool holdingWater,bool subsSafe) {
+        return maximum>0 && fleetMetal>=minimumFleet && cruisers>=cruisersRequired
+            && battleships>=battleshipsRequired && flagships<maximum
+            && holdingWater && subsSafe;
+    }
+    bool CapitalPacketReady(bool tierTwo,int cruisers,int battleships,
+        int cruisersRequired,int battleshipsRequired) {
+        return !tierTwo || cruisers>=cruisersRequired && battleships>=battleshipsRequired;
     }
     bool Engagement(float distance, float enemyRange, float healthLoss) {
         return distance<=enemyRange+EngagementRangeMargin || healthLoss>SignificantHealthLossFraction;
@@ -227,6 +411,12 @@ namespace SeaMath {
     bool ExpansionThreatSafe(float threat,float maximum) {
         return threat>=Zero && maximum>=Zero && threat<=maximum; // NaN fails closed
     }
+    float RecoveryDangerRadius(float clearance,float underwaterRange) {
+        const float safeClearance=clearance>Zero ? clearance : Zero;
+        const float safeRange=underwaterRange>Zero ? underwaterRange : Zero;
+        const float weaponClearance=safeRange>Zero ? safeRange+128.0f : Zero;
+        return safeClearance>weaponClearance ? safeClearance : weaponClearance;
+    }
     bool ExpansionFortFunded(float metal,float metalIncome,float energy,float energyIncome,float metalCost,float energyCost) {
         return metalCost>Zero && energyCost>=Zero && metalIncome>Zero && energyIncome>Zero
             && metal+metalIncome*FortificationFundingSeconds>=metalCost+FortificationMetalReserve && energy+energyIncome*FortificationFundingSeconds>=energyCost;
@@ -236,8 +426,11 @@ namespace SeaMath {
         // remain owned by their task even if the buildability probe says no.
         return state<Zero || state==ExhaustedReservationState || (state==AvailableReservationState && (!footprintClear || !exitClear));
     }
-    bool SeaSecured(int body, float coverage, int enemies, int quietAge, int requiredQuiet) {
-        return body>=Zero && coverage>=UnitValue && enemies==Zero && requiredQuiet>=Zero && quietAge>=requiredQuiet;
+    bool SeaSecured(int body, float coverage, float requiredCoverage,
+        int enemies, int quietAge, int requiredQuiet) {
+        return body>=Zero && requiredCoverage>=Zero && requiredCoverage<=UnitValue
+            && coverage>=requiredCoverage && enemies==Zero
+            && requiredQuiet>=Zero && quietAge>=requiredQuiet;
     }
     bool InvasionFactoryReady(bool secured, bool protectedSite, bool predecessor, bool windowReady,
         float metalIncome, float energyIncome, float minimumMetalIncome, float minimumEnergyIncome) {
@@ -246,10 +439,17 @@ namespace SeaMath {
     bool RecoveryLowMetal(bool wasLow,float metal,float storage,float low,float resume) {
         return storage>Zero && metal<storage*(wasLow ? resume : low);
     }
+    bool RecoveryResurrectAllowed(bool lowMetal) { return !lowMetal; }
     int RecoveryCount(float income,float fleet,float perIncome,float perFleet) {
         if (fleet<MinimumRecoveryFleetMetal || perIncome<=Zero || perFleet<=Zero) return Zero;
         const int economy=int(income/perIncome), navy=int(fleet/perFleet);
         return One+(economy<navy ? economy : navy);
+    }
+    int RecoveryShipCount(int combatShips,int shipsPerUnit,int fleetCap,int maximum) {
+        if (combatShips<=0 || shipsPerUnit<=0 || maximum<=0) return 0;
+        const int bounded=fleetCap>0 && combatShips>fleetCap ? fleetCap : combatShips;
+        const int wanted=(bounded+shipsPerUnit-1)/shipsPerUnit;
+        return wanted<maximum ? wanted : maximum;
     }
     bool SeaplaneNext(bool enabled, bool advancedShipyardFinished, int platforms, int queued) {
         return enabled && advancedShipyardFinished && platforms==Zero && queued==Zero;
@@ -344,6 +544,217 @@ namespace SeaMath {
         bool tierPreserved, bool currentProduct, float storageRoom, float reclaimMetal) {
         return replacementComplete && exited && safe && tierPreserved
             && !currentProduct && storageRoom >= reclaimMetal;
+    }
+
+    // SEA squads mirror native CDefendTask/CAttackTask (DefendTask.cpp,
+    // AttackTask.cpp, SquadTask.cpp). Power is behaviour.json `power`, the
+    // unit the native squads sum; threat is the strongest reachable enemy
+    // group's influence. Ratios below are metal, from observed contacts.
+    // Native promotion: gathered power reaches max(quota, threat * scale).
+    // enemyMetal is this body's known armed naval metal; a squad must also
+    // match it in metal (the native reachable-group threat is often unknown
+    // for ships, leaving only the quota). enemyMetal <= 0 skips that gate.
+    bool SquadPromote(float gathered, float minimumPower, float threat, float scale,
+        float gatheredMetal, float enemyMetal, float metalShare) {
+        if (gathered <= 0) return false;
+        const float bar = scale > 0 ? threat * scale : 0.0f;
+        if (gathered < (bar > minimumPower ? bar : minimumPower)) return false;
+        const float share=metalShare>0 ? metalShare : 1.0f;
+        const float worth=enemyMetal * (scale > 0 ? scale : 1.0f) * share;
+        return enemyMetal <= 0 || gatheredMetal >= worth;
+    }
+    // Pressure below quota or the local metal ratio. Pressure owns a bounded
+    // tactical step; it is no longer a destructive fleet abort.
+    bool SquadUnderPressure(float power, float minimumPower, float ownMetal, float enemyMetal, float ratio) {
+        if (power <= 0 || power < minimumPower) return true;
+        return ratio > 0 && enemyMetal > 0 && ownMetal < enemyMetal * ratio;
+    }
+    float SquadPressureBack(float leadProgress,float laneLength,float step,float minimum,float maximum) {
+        if (leadProgress<=0 || laneLength<=0) return 0;
+        float distance=laneLength*(step>0.0f ? step : 0.0f);
+        if (distance<minimum) distance=minimum;
+        if (distance>maximum) distance=maximum;
+        const float target=leadProgress-distance/laneLength;
+        return target>0 ? target : 0;
+    }
+    bool SquadPressureResume(bool outmatched,int heldSeconds,int minimumSeconds,
+        int arrivedShips,int joinedShips,int requiredShare) {
+        if (outmatched || heldSeconds<minimumSeconds || joinedShips<=0) return false;
+        const int required=requiredShare>0 ? (joinedShips*requiredShare+99)/100 : joinedShips;
+        return arrivedShips>=required;
+    }
+    // Native IsMustRegroup spread: max(SQUARE_SIZE*8 per unit, highest range).
+    float SquadSpreadRadius(int ships, float range) {
+        const float spread = 64.0f * float(ships > 1 ? ships : 1);
+        return spread > range ? spread : range;
+    }
+    // Keep the current lead unless another member is clearly stronger, so a
+    // lone forward cohort cannot pull the squad and leads do not flip.
+    bool SquadKeepLead(bool currentAlive, float currentPower, float bestPower, float switchRatio) {
+        return currentAlive && bestPower <= currentPower * (switchRatio > 1 ? switchRatio : 1.0f);
+    }
+    bool SurfaceSquadHull(bool submarine, bool fireline, bool siege, bool escort, bool scout,
+        bool surfaceLand, bool surfaceWater, bool submarineWater) {
+        return !submarine && !fireline && !siege && !escort && !scout
+            && (surfaceLand || surfaceWater || submarineWater);
+    }
+    bool NativeSurfaceHull(bool enabled,bool submarine,bool fireline,bool escort,bool scout,
+        bool surfaceLand,bool surfaceWater,bool submarineWater) {
+        return enabled && !submarine && !fireline && !escort && !scout
+            && (surfaceLand || surfaceWater || submarineWater);
+    }
+    bool NativeSurfaceWaveReady(int readyShips,float ownMetal,float enemyMetal,
+        int minimumShips,float ratio) {
+        return readyShips>=minimumShips && minimumShips>0 && ownMetal>=0
+            && enemyMetal>=0 && ratio>0 && ownMetal>=enemyMetal*ratio;
+    }
+    bool NativeSurfaceWavePowerReady(float ownPower,float minimumPower) {
+        return ownPower>=0 && minimumPower>=0 && ownPower>=minimumPower;
+    }
+    int NativeSurfaceWaveReleaseSize(int readyShips,int maximum) {
+        if (readyShips<=0 || maximum<=0) return 0;
+        return readyShips<maximum ? readyShips : maximum;
+    }
+    int NativeSurfaceStagingHold(float ownMetal,float requiredMetal,
+        float ownPower,float requiredPower,int minimumSeconds,int maximumSeconds) {
+        const int minimum=minimumSeconds>0 ? minimumSeconds : 0;
+        const int maximum=maximumSeconds>minimum ? maximumSeconds : minimum;
+        const bool strongMargin=ownMetal>=requiredMetal*1.15f
+            && (requiredPower<=0 || ownPower>=requiredPower*1.10f);
+        return strongMargin ? minimum : maximum;
+    }
+    int NativeSurfaceFailureFloor(int previous,int committed,int growth,int maximum) {
+        if (maximum<=0) return 0;
+        const int floor=previous>0 ? (previous<maximum ? previous : maximum) : 0;
+        if (committed<=0 || growth<=0) return floor;
+        const int raised=committed+growth<maximum ? committed+growth : maximum;
+        return raised>floor ? raised : floor;
+    }
+    int NativeSurfaceOffensiveMinimum(int contactMinimum,int failureFloor) {
+        const int normal=contactMinimum>1 ? contactMinimum : 1;
+        return failureFloor>normal ? failureFloor : normal;
+    }
+    int NativeSurfaceWaveMinimum(int readyShips,int normalMinimum,float enemyMetal,
+        float smallContact,int smallMinimum,bool urgent,int urgentMinimum) {
+        if (urgent) return urgentMinimum>1 ? urgentMinimum : 1;
+        const int small=smallMinimum>1 ? smallMinimum : 1;
+        const int normal=normalMinimum>1 ? normalMinimum : 1;
+        return enemyMetal>=0 && enemyMetal<=smallContact
+            ? small : normal;
+    }
+    bool NativeSurfaceWaveTimeout(int heldSeconds,int timeout,int readyShips,int minimum,
+        float enemyMetal) {
+        return enemyMetal<=0 && timeout>0 && heldSeconds>=timeout
+            && readyShips>=(minimum>1 ? minimum : 1);
+    }
+    bool NavalEnemyCombatHull(bool fleetAA,bool surfaceLand,bool surfaceWater,bool submarineLand,bool submarineWater) {
+        return !fleetAA && (surfaceLand || surfaceWater || submarineLand || submarineWater);
+    }
+    int OpposingSector(int rank,int seats,int sectors) {
+        if (sectors<=0) return -1;
+        const int safeRank=rank<0 ? 0 : rank;
+        const int safeSeats=seats>0 ? seats : 1;
+        // Seat and endpoint ranks use the same lateral axis on both sides of
+        // the map. Preserve that order instead of visually crossing edge lanes;
+        // rotation is already represented by the oriented axis passed to Side.
+        const int selected=int(float(safeRank%safeSeats)*float(sectors)/float(safeSeats));
+        return selected<sectors ? selected : sectors-1;
+    }
+    int SquadStage(bool crossedMidline, bool fallingBack) {
+        return !fallingBack && crossedMidline ? 1 : 0; // 0 rear, 1 midline
+    }
+    float AdvanceSquadStage(float current,float leadProgress,int heldSeconds,int minimumSeconds,
+        float step,float holdback,float maximum) {
+        if (heldSeconds<minimumSeconds) return current;
+        const float allowed=leadProgress-holdback;
+        if (allowed<=current || current>=maximum) return current;
+        const float next=current+step;
+        if (allowed<next) return current;
+        const float capped=next<maximum ? next : maximum;
+        return capped;
+    }
+    float RegressSquadStage(float current,float fallbackStep,float minimum) {
+        const float regressed=current-fallbackStep;
+        return regressed>minimum ? regressed : minimum;
+    }
+
+    // SEA joint fleet. An enemy fleet's effective threat counts every other
+    // enemy fleet on the same water body within `radius` of it, since those
+    // can join the fight: a weak fleet beside a strong one is not easy.
+    // O(G^2) over enemy fleet groups G (a handful per body).
+    array<float>@ SupportedThreats(const array<float> &in metal, const array<float> &in x,
+        const array<float> &in z, const array<int> &in body, float radius) {
+        array<float> threat(metal.length());
+        for (uint i = 0; i < metal.length(); ++i) {
+            float sum = metal[i];
+            for (uint j = 0; j < metal.length(); ++j) {
+                if (j == i || body[j] != body[i]) continue;
+                const float dx = x[j] - x[i], dz = z[j] - z[i];
+                if (dx * dx + dz * dz <= radius * radius) sum += metal[j];
+            }
+            threat[i] = sum;
+        }
+        return threat;
+    }
+    // One pass of the joint assignment: easiest enemy fleet first (least metal
+    // still needed after squads already attacking it), then the more valuable,
+    // then the lower index. Each fleet takes the fewest allied squads (largest
+    // first, then lower index) whose metal reaches need * margin and whose
+    // power reaches the quota (not needed when attackers already engage it).
+    // Stops at the first fleet nobody left can beat: later fleets need more.
+    array<int>@ JointAssignPass(const array<float> &in partMetal, const array<float> &in partPower,
+        const array<float> &in need, const array<float> &in committed, const array<float> &in value,
+        float minPower, float margin, int maxAssignments) {
+        array<int> result(partMetal.length());
+        for (uint i = 0; i < result.length(); ++i) result[i] = -1;
+        array<int> order;
+        for (uint g = 0; g < need.length(); ++g) if (need[g] > 0) order.insertLast(int(g));
+        for (uint a = 1; a < order.length(); ++a) for (uint b = a; b > 0; --b) {
+            const int p = order[b - 1], q = order[b];
+            const bool swap = need[q] < need[p] || (need[q] == need[p] && (value[q] > value[p] || (value[q] == value[p] && q < p)));
+            if (!swap) break;
+            order[b - 1] = q; order[b] = p;
+        }
+        array<int> parts;
+        for (uint i = 0; i < partMetal.length(); ++i) if (partMetal[i] > 0) parts.insertLast(int(i));
+        for (uint a = 1; a < parts.length(); ++a) for (uint b = a; b > 0; --b) {
+            const int p = parts[b - 1], q = parts[b];
+            if (!(partMetal[q] > partMetal[p] || (partMetal[q] == partMetal[p] && q < p))) break;
+            parts[b - 1] = q; parts[b] = p;
+        }
+        int assignments = 0;
+        for (uint o = 0; o < order.length() && assignments < maxAssignments; ++o) {
+            const int g = order[o];
+            const float bar = need[g] * margin;
+            float metal = 0, power = 0;
+            array<int> taken;
+            for (uint k = 0; k < parts.length(); ++k) {
+                if (result[parts[k]] >= 0) continue;
+                taken.insertLast(parts[k]); metal += partMetal[parts[k]]; power += partPower[parts[k]];
+                if (metal >= bar && (committed[g] > 0 || power >= minPower)) break;
+            }
+            if (metal < bar || (committed[g] <= 0 && power < minPower)) break;
+            for (uint k = 0; k < taken.length(); ++k) result[taken[k]] = g;
+            ++assignments;
+        }
+        return result;
+    }
+    // Joint plan: each participant's enemy fleet index, or -1 to hold. A split
+    // (two or more fleets attacked at once) is used only when every part
+    // clears its bar by splitMargin; otherwise one fleet at the plain bar.
+    array<int>@ JointAssign(const array<float> &in partMetal, const array<float> &in partPower,
+        const array<float> &in threat, const array<float> &in committed, const array<float> &in value,
+        float scale, float minPower, float splitMargin, bool allowSplit) {
+        array<float> need(threat.length());
+        for (uint g = 0; g < threat.length(); ++g) need[g] = threat[g] * scale - committed[g];
+        if (allowSplit) {
+            array<int>@ split = JointAssignPass(partMetal, partPower, need, committed, value, minPower, splitMargin, 1000);
+            array<int> used;
+            for (uint i = 0; i < split.length(); ++i)
+                if (split[i] >= 0 && used.find(split[i]) < 0) used.insertLast(split[i]);
+            if (used.length() >= 2) return split;
+        }
+        return JointAssignPass(partMetal, partPower, need, committed, value, minPower, 1.0f, 1);
     }
 
 }

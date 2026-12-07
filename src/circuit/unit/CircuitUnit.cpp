@@ -6,6 +6,7 @@
  */
 
 #include "unit/CircuitUnit.h"
+#include "task/fighter/SeaDecision.h"
 #include "task/fighter/MissileTargetPolicy.h"
 #include "unit/action/DGunAction.h"
 #include "unit/action/TravelAction.h"
@@ -487,7 +488,9 @@ void CCircuitUnit::CmdPriorityTarget(int enemyId)
 
 void CCircuitUnit::CmdSetTarget(CEnemyInfo* enemy)
 {
-    if (circuitDef->GetTargetMinCost() <= 0.f) return;
+    // Standoff-capable units opt into BAR SET_TARGET as their firing order.
+    // Their movement remains independently steerable, unlike a queued ATTACK.
+    if (circuitDef->GetTargetMinCost() <= 0.f && circuitDef->GetStandoff() <= 0.f) return;
     const int next = enemy != nullptr && !enemy->IsHidden() && enemy->IsInRadarOrLOS() ? enemy->GetId() : -1;
     if (next == priorityTarget) return;
     ClearPriorityTarget();
@@ -497,6 +500,13 @@ void CCircuitUnit::CmdSetTarget(CEnemyInfo* enemy)
     // choosing their own targets. Never enable the old global stub for all units.
     SendTaskTarget(next);
     priorityTarget = next;
+    if (circuitDef->GetStandoff() > 0.f
+            && (circuitDef->IsFloater() || circuitDef->IsSurfer())
+            && manager != nullptr) {
+        manager->GetCircuit()->LOG("[SEA][Target] unit=%i def=%s target=%i range=%.0f standoff=%.2f",
+            id, circuitDef->GetDef()->GetName(), next, circuitDef->GetMaxRange(),
+            circuitDef->GetStandoff());
+    }
 }
 
 void CCircuitUnit::ClearPriorityTarget()
@@ -813,7 +823,54 @@ void CCircuitUnit::TrySetMoveState(CCircuitDef::MoveT state)
 	)
 }
 
-bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout)
+namespace {
+
+bool IsNavalStandoffUnit(const CCircuitDef* def)
+{
+	return def != nullptr && def->GetStandoff() > 0.f
+			&& (def->IsFloater() || def->IsSurfer());
+}
+
+struct SNavalTargetCheck {
+	const char* rejection = "eligible";
+	bool rangeEvaluated = false;
+};
+
+bool CanSetNavalTarget(const CCircuitAI* circuit, const CCircuitDef* own,
+		const CEnemyInfo* enemy, float& range, SNavalTargetCheck* diagnostic = nullptr)
+{
+	const auto reject = [diagnostic](const char* reason) {
+		if (diagnostic != nullptr) diagnostic->rejection = reason;
+		return false;
+	};
+	if (enemy == nullptr) return reject("missing contact");
+	if (enemy->IsHidden()) return reject("hidden contact");
+	if (!enemy->IsInRadarOrLOS()) return reject("not in legal radar or LOS");
+	CCircuitDef* targetDef = enemy->GetCircuitDef();
+	if (targetDef == nullptr) return reject("unidentified target definition");
+	const AIFloat3& pos = enemy->GetPos();
+	const float elevation = circuit->GetMap()->GetElevationAt(pos.x, pos.z);
+	if (targetDef->IsAbleToFly()) {
+		if (!own->HasSurfToAir()) return reject("hull has no surface-to-air weapon");
+		range = own->GetMaxRange(CCircuitDef::RangeType::AIR);
+	} else if (targetDef->IsInWater(elevation, pos.y)) {
+		if (!own->HasSurfToWater()) return reject("hull has no surface-to-water weapon");
+		range = own->GetMaxRange(CCircuitDef::RangeType::WATER);
+	} else {
+		if (!own->HasSurfToLand()) return reject("hull has no surface-to-land weapon");
+		range = own->GetMaxRange(CCircuitDef::RangeType::LAND);
+	}
+	if (diagnostic != nullptr) diagnostic->rangeEvaluated = true;
+	if (!(range > 0.f)) return reject("non-positive or invalid weapon range");
+	if ((targetDef->GetCategory() & own->GetTargetCategory()) == 0) return reject("excluded by weapon target category");
+	if ((targetDef->GetCategory() & own->GetNoChaseCategory()) != 0) return reject("excluded by no-chase category");
+	return true;
+}
+
+} // namespace
+
+bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout, bool setTarget,
+	const AIFloat3* formationAnchor, float formationAcross, float formationBehind)
 {
 	if (IsMicroBlocked()) return true;
 	if (circuitDef->GetStandoff() <= 0.f || enemy == nullptr || enemy->IsHidden()
@@ -823,7 +880,13 @@ bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout)
 	const AIFloat3 there = enemy->GetPos();
 	AIFloat3 away = here - there;
 	const float distance = away.Length2D();
-	const float weaponRange = circuitDef->GetMaxRange() * circuitDef->GetStandoff();
+	float weaponRange = circuitDef->GetMaxRange();
+	if (IsNavalStandoffUnit(circuitDef)) {
+		float navalRange = 0.f;
+		if (CanSetNavalTarget(circuit, circuitDef, enemy, navalRange)) weaponRange = navalRange;
+	}
+	const float maximumRange = weaponRange;
+	weaponRange *= circuitDef->GetStandoff();
 	// Conservative 3D range for direct-fire weapons on cliffs; never replace
 	// the weapon's reach with this unit's (possibly shorter) sight radius.
 	const float desired = std::sqrt(std::max(0.f, weaponRange * weaponRange - away.y * away.y));
@@ -831,25 +894,166 @@ bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout)
 	if (distance > 1.f) away.Normalize2D();
 	else away = AIFloat3(1.f, 0.f, 0.f);
 	const float tolerance = std::max(16.f, desired * 0.05f);
+	AIFloat3 direction = away;
+	if (formationAnchor != nullptr) {
+		direction = *formationAnchor - there;
+		const float anchorLength = direction.Length2D();
+		if (anchorLength > 1.f) direction.Normalize2D();
+		else direction = away;
+	}
+	AIFloat3 goal(there.x + direction.x * desired, here.y,
+		there.z + direction.z * desired);
+	if (formationAnchor != nullptr) {
+		goal.x += -direction.z * formationAcross + direction.x * formationBehind;
+		goal.z += direction.x * formationAcross + direction.z * formationBehind;
+		const AIFloat3 fromTarget = goal - there;
+		const float formationDistance = fromTarget.Length2D();
+		const float rangeLimit = maximumRange * 0.98f;
+		if (formationDistance > rangeLimit && rangeLimit > 1.f) {
+			AIFloat3 radial = fromTarget;
+			radial.Normalize2D();
+			goal.x = there.x + radial.x * rangeLimit;
+			goal.z = there.z + radial.z * rangeLimit;
+		}
+	}
+	CTerrainManager::CorrectPosition(goal);
+	goal.y = circuit->GetMap()->GetElevationAt(goal.x, goal.z);
 	TRY_UNIT(circuit, this,
 		CmdSetMoveState(CCircuitDef::MoveType::HOLD_POS);
 		CmdSetFireState(CCircuitDef::FireType::OPEN);
-		if (std::fabs(distance - desired) > tolerance) {
-			AIFloat3 goal(there.x + away.x * desired, here.y, there.z + away.z * desired);
-			CTerrainManager::CorrectPosition(goal);
-			goal.y = circuit->GetMap()->GetElevationAt(goal.x, goal.z);
-			if (circuit->GetTerrainManager()->CanMoveToPos(GetArea(), goal)) {
+		if (here.SqDistance2D(goal) > tolerance * tolerance) {
+			CTerrainManager* terrainMgr=circuit->GetTerrainManager();
+			if (terrainMgr->CanMoveToPos(GetArea(), goal)
+				&& (formationAnchor == nullptr
+					|| terrainMgr->IsDirectPassable(GetArea(),here,goal))) {
 				CmdMoveTo(goal, 0, timeout);
 			} else {
-				CmdStop();  // Do not substitute a charge when the firing ring is inaccessible.
+				// MOVE to the current position holds a naval hull without
+				// STOP clearing its persistent SET_TARGET list.
+				if (IsNavalStandoffUnit(circuitDef)) CmdMoveTo(here, 0, timeout);
+				else CmdStop();
 			}
 		} else if (command->GetId() != CMD_STOP) {
-			CmdStop();
+			if (IsNavalStandoffUnit(circuitDef)) CmdMoveTo(here, 0, timeout);
+			else CmdStop();
 		}
 	)
+	// CmdStop clears BAR's priority list. Reassert the task target after the
+	// movement decision so firing continues while moving or holding the ring.
+	if (setTarget) CmdSetTarget(enemy);
 	// Fire-at-will while holding/moving backwards. No queued fight or attack
 	// order may chase a departing enemy and erase the range advantage.
 	return true;
+}
+
+bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDecision* diagnostic,
+	const AIFloat3* formationAnchor, float formationAcross, float formationBehind)
+{
+	if (!IsNavalStandoffUnit(circuitDef) || manager == nullptr) {
+		if (diagnostic != nullptr) {
+			diagnostic->microCandidates.emplace_back();
+			SSeaCandidate& row = diagnostic->microCandidates.back();
+			row.ownHull = GetId(); row.phase = "hull outcome";
+			row.x = -1.f; row.z = -1.f;
+			row.reason = "hull has no naval standoff mechanism or manager";
+		}
+		return false;
+	}
+	CCircuitAI* circuit = manager->GetCircuit();
+	const AIFloat3 here = GetPos(circuit->GetLastFrame());
+	CEnemyInfo* selected = nullptr;
+	float selectedRange = 0.f;
+	auto record = [this, diagnostic](CEnemyInfo* enemy, float range, bool rangeEvaluated, const char* phase, const char* reason) {
+		if (diagnostic == nullptr) return;
+		diagnostic->microCandidates.emplace_back();
+		SSeaCandidate& row = diagnostic->microCandidates.back();
+		row.ownHull = GetId(); row.phase = phase; row.reason = reason;
+		row.weaponRange = range; row.rangeEvaluated = rangeEvaluated;
+		row.x = -1.f; row.z = -1.f;
+		if (enemy != nullptr) {
+			row.id = enemy->GetId();
+			const CCircuitDef* targetDef = enemy->GetCircuitDef();
+			row.cost = targetDef != nullptr ? targetDef->GetCostM() : enemy->GetCost();
+			row.x = enemy->GetPos().x; row.z = enemy->GetPos().z;
+			row.observedFrame = enemy->GetData()->GetLastSeen();
+		}
+	};
+	auto valid = [circuit, this, diagnostic, &here, &record](CEnemyInfo* enemy, float& range, const char* phase) {
+		SNavalTargetCheck check;
+		const bool legal = CanSetNavalTarget(circuit, circuitDef, enemy, range, diagnostic ? &check : nullptr);
+		const bool inRange = legal && here.SqDistance2D(enemy->GetPos()) <= SQUARE(range);
+		record(enemy, range, check.rangeEvaluated, phase, !legal ? check.rejection
+			: inRange ? "eligible in-range target" : "outside hull firing range");
+		return inRange;
+	};
+	// A target remains latched while it can still be shot. A higher-value unit
+	// entering range does not churn a ship's SET_TARGET list every update.
+	if (priorityTarget >= 0) {
+		CEnemyInfo* current = circuit->GetEnemyInfo(priorityTarget);
+		if (valid(current, selectedRange, "latched target validity")) selected = current;
+		else CmdSetTarget(nullptr);
+	}
+	const bool retained = selected != nullptr;
+	if (selected == nullptr) {
+		float bestCost = -1.f;
+		float bestSqDist = std::numeric_limits<float>::max();
+		for (const auto& kv : circuit->GetEnemyInfos()) {
+			CEnemyInfo* enemy = kv.second;
+			float range = 0.f;
+			if (!valid(enemy, range, "in-range scan")) continue;
+			const CCircuitDef* enemyDef = enemy->GetCircuitDef();
+			const float cost = enemyDef != nullptr ? enemyDef->GetCostM() : enemy->GetCost();
+			const float sqDist = here.SqDistance2D(enemy->GetPos());
+			if (cost > bestCost || (cost == bestCost && sqDist < bestSqDist)) {
+				selected = enemy;
+				selectedRange = range;
+				bestCost = cost;
+				bestSqDist = sqDist;
+			}
+		}
+	}
+	if (selected == nullptr) {
+		// Gather-only defense may close on a radar contact without emitting
+		// SET_TARGET before the ship can fire it. This keeps the finite wave
+		// staged while making the fleet react instead of parking inertly.
+		float bestCost = -1.f;
+		float bestSqDist = std::numeric_limits<float>::max();
+		for (const auto& kv : circuit->GetEnemyInfos()) {
+			CEnemyInfo* enemy = kv.second;
+			float range = 0.f;
+			SNavalTargetCheck check;
+			const bool legal = CanSetNavalTarget(circuit, circuitDef, enemy, range, diagnostic ? &check : nullptr);
+			record(enemy, range, check.rangeEvaluated, "approach scan", legal ? "eligible approach target" : check.rejection);
+			if (!legal) continue;
+			const CCircuitDef* enemyDef = enemy->GetCircuitDef();
+			const float cost = enemyDef != nullptr ? enemyDef->GetCostM() : enemy->GetCost();
+			const float sqDist = here.SqDistance2D(enemy->GetPos());
+			if (cost > bestCost || (cost == bestCost && sqDist < bestSqDist)) {
+				selected = enemy;
+				selectedRange = range;
+				bestCost = cost;
+				bestSqDist = sqDist;
+			}
+		}
+	}
+	if (selected != nullptr) {
+		const bool inRange = here.SqDistance2D(selected->GetPos()) <= SQUARE(selectedRange);
+		KeepWeaponRange(selected, timeout, inRange,
+			formationAnchor, formationAcross, formationBehind);
+		record(selected, selectedRange, true, "hull outcome", retained
+			? "selected: latched target retained; new-target scans not evaluated"
+			: inRange
+			? "selected: firing-ring movement and SET_TARGET requested"
+			: "selected: approach movement only; not yet in range");
+		return true;
+	}
+	// Outside firing range the fleet advances with MOVE only. SET_TARGET is not
+	// issued until the selected unit is physically inside this hull's weapon.
+	const bool result = fallback != nullptr && KeepWeaponRange(fallback, timeout, false,
+		formationAnchor, formationAcross, formationBehind);
+	record(fallback, 0.f, false, "hull outcome", result ? "task fallback approach requested"
+		: "no legal target or usable fallback");
+	return result;
 }
 
 void CCircuitUnit::TrySetIdleMode(int mode)

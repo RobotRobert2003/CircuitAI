@@ -192,6 +192,9 @@ public:
     int GetSeaForceBody(int i) const { return i>=0 && i<int(seaForces.size()) ? seaForces[i].body : -1; }
     float GetSeaForceCost(int i) const { return i>=0 && i<int(seaForces.size()) ? seaForces[i].cost : 0.f; }
     springai::AIFloat3 GetSeaForcePos(int i) const { return i>=0 && i<int(seaForces.size()) ? seaForces[i].pos : springai::AIFloat3(-1.f,0.f,-1.f); }
+    // Owning team of an enemy contact while it is in LOS, else -1 (allied
+    // contacts and radar-only blips). Read once per snapshot; no extra scan.
+    int GetSeaForceTeam(int i) const { return i>=0 && i<int(seaForces.size()) ? seaForces[i].team : -1; }
 	int GetAirContactCount() const { return static_cast<int>(airContacts.size()); }
     int GetAirContactId(int index) const { return index >= 0 && static_cast<size_t>(index) < airContacts.size() ? airContacts[index].id : -1; }
 	springai::AIFloat3 GetAirContactPos(int index) const;
@@ -390,7 +393,7 @@ public:
 
 private:
 	float navalThreatCost[4] = {}; // surface mobile, submerged, strike aircraft, water static
-    struct NavalForce { springai::AIFloat3 pos; float cost; int id, defId, flags, body; };
+    struct NavalForce { springai::AIFloat3 pos; float cost; int id, defId, flags, body; int team = -1; };
     std::vector<NavalForce> navalForces;
     std::vector<NavalForce> seaForces;
     int seaForceFrame = -100000;

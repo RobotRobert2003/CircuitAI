@@ -1,0 +1,26 @@
+{
+ "stop_minute":6,
+ "expect":[
+  {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+  {"key":"native-owner","pattern":"\\[SEA\\]\\[NativeSurface\\] owner=native ships=[1-9]\\d* .*route=0","scope":"any","by_minute":2},
+  {"key":"native-wave-gather","pattern":"\\[SEA\\]\\[NativeWave\\].* wave=\\d+ harbor=[0-9-]+,[0-9-]+ gather=[0-9-]+,[0-9-]+ fraction=0.25","scope":"any","by_minute":2},
+  {"key":"native-wave-focus","pattern":"\\[SEA\\]\\[NativeWaveFocus\\].*focus=\\d+,\\d+ radius=\\d+","scope":"any","by_minute":2},
+  {"key":"native-wave-release","pattern":"\\[SEA\\]\\[NativeWave\\].*release=.* ships=1[4-6]/1[4-6].*reserve=[1-9]\\d* staged=(3[0-9]|4[0-5])","scope":"any","after_key":"native-wave-gather","by_minute":4},
+  {"key":"mixed-squad","pattern":"\\[SEA\\]\\[NativeSurfaceTask\\] .*units=[2-9]\\d* mixed=1","scope":"any","by_minute":3},
+  {"key":"set-target","pattern":"\\[SEA\\]\\[Target\\] unit=\\d+ def=(armroy|armpship|armepoch) target=\\d+ range=\\d+ standoff=0.80","scope":"any","after_key":"native-wave-gather","by_minute":5},
+  {"key":"jammer-escort","pattern":"\\[SEA\\]\\[Escort\\] armsjam follows flagship=\\d+ persistent=1","scope":"any","by_minute":3},
+  {"key":"aa-escort","pattern":"\\[SEA\\]\\[Escort\\] armaas follows flagship=\\d+ persistent=1","scope":"any","by_minute":3},
+  {"key":"anti-nuke-escort","pattern":"\\[SEA\\]\\[AntiNuke\\] id=\\d+ guards flagship=\\d+","scope":"any","by_minute":3},
+  {"key":"persistent-guard-command","pattern":"\\[SEA\\]\\[PersistentGuard\\] unit=\\d+ vip=\\d+ persistent=1","scope":"any","by_minute":3},
+  {"key":"attack","pattern":"\\[SEA\\]\\[NativeSurface\\] owner=native ships=\\d+ attack=[1-9]\\d* .*route=0","scope":"any","after_key":"mixed-squad","by_minute":4},
+  {"key":"casualty-recall","pattern":"\\[SEA\\]\\[NativeWave\\].*recall wave=\\d+ reason=casualties committed=\\d+ healthy=\\d+ live=\\d+ repairing=\\d+ next=\\d+","scope":"any","after_key":"attack","by_minute":6},
+  {"key":"enemy-loss","pattern":"\\[SeaArena\\].* death .*team=1 .*unit=corroy","scope":"any","after_key":"attack","by_minute":5}
+ ],
+ "forbid":[
+  {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+  {"key":"route-owner","pattern":"\\[SEA\\]\\[NativeSurface\\] route-owner violation","scope":"any"},
+  {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+  {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena|Removed widget: SEA combat arena","scope":"any"},
+  {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+ ]
+}

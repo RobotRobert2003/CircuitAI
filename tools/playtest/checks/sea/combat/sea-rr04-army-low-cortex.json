@@ -1,0 +1,14 @@
+{
+  "stop_minute": 1.5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "army", "pattern": "\\[RR04T2Probe\\].*army=(?:[0-9]{1,4}|[12][0-9]{4}|3[0-4][0-9]{3})(?:\\.[0-9]+)? threshold=35000", "scope": "any", "by_minute": 1.5},
+    {"key": "selection", "pattern": "\\[RR04T1RatioProbe\\] layout=0 selected=corshark", "scope": "any", "by_minute": 1.5}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "probe", "pattern": "\\[RR04T1RatioProbe\\] ERROR", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"}
+  ]
+}

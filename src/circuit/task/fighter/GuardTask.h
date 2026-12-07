@@ -15,7 +15,7 @@ namespace circuit {
 
 class CFGuardTask final: public IFighterTask {
 public:
-	CFGuardTask(ITaskModule* mgr, CCircuitUnit* vip, float maxPower);
+	CFGuardTask(ITaskModule* mgr, CCircuitUnit* vip, float maxPower, bool persistent);
 	virtual ~CFGuardTask();
 
 	virtual bool CanAssignTo(CCircuitUnit* unit) const override;
@@ -26,12 +26,14 @@ public:
 	virtual void OnUnitIdle(CCircuitUnit* unit) override;
 
 	ICoreUnit::Id GetVipId() const { return vipId; }
+	void SetPersistent(bool value) { persistent = value; }
 
 private:
 	bool IsTargetable(CEnemyInfo* enemy) const;
 
 	ICoreUnit::Id vipId;
 	float maxPower;
+	bool persistent;
 };
 
 } // namespace circuit

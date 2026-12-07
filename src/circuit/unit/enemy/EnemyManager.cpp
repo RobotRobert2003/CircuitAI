@@ -218,8 +218,22 @@ void CEnemyManager::UpdateEnemyDatas(CQuadField& quadField)
 //	}
 }
 
+void CEnemyManager::RequestSeaDebug(int team, int untilFrame)
+{
+	if (untilFrame < 0) seaDebugHolders.erase(team);
+	else seaDebugHolders.insert_or_assign(team, untilFrame);
+}
+
 void CEnemyManager::PrepareUpdate()
 {
+	// PrepareUpdate runs only without an in-flight ally job. Workers read this
+	// owned capture flag/frame, never the main-thread lease map or engine state.
+	seaDebugInputFrame = circuit->GetLastFrame();
+	for (auto it = seaDebugHolders.begin(); it != seaDebugHolders.end();) {
+		if (it->second < seaDebugInputFrame) it = seaDebugHolders.erase(it);
+		else ++it;
+	}
+	captureSeaGroups = !seaDebugHolders.empty();
 	CMapManager* mapMgr = circuit->GetMapManager();
 
 	hostileDatas.clear();
@@ -623,6 +637,9 @@ void CEnemyManager::KMeansIteration()
 		std::fill(eg.roleCosts.begin(), eg.roleCosts.end(), 0.f);
 		eg.cost = 0.f;
 		eg.influence = 0.f;
+		eg.debugInputs.clear();
+		eg.inputFrame = captureSeaGroups ? seaDebugInputFrame : -1;
+		if (captureSeaGroups) eg.debugInputs.reserve(numUnitsAssignedToMean[i]);
 	}
 
 	{
@@ -648,6 +665,16 @@ void CEnemyManager::KMeansIteration()
 					eg.influence += enemy.influence * (enemy.cdef->IsMobile() ? initThrMod.inMobile : initThrMod.inStatic);
 				} else {
 					eg.influence += enemy.influence;
+				}
+				if (captureSeaGroups) {
+					SSeaGroupInput input;
+					input.id = enemy.id; input.flags = enemy.losStatus;
+					input.x = enemy.pos.x; input.z = enemy.pos.z;
+					input.cost = enemy.cdef != nullptr && (!enemy.cdef->IsMobile() || enemy.IsInRadarOrLOS())
+						? enemy.cost : 0.f;
+					input.influence = enemy.cdef == nullptr ? enemy.influence
+						: enemy.influence * (enemy.cdef->IsMobile() ? initThrMod.inMobile : initThrMod.inStatic);
+					eg.debugInputs.push_back(input);
 				}
 			}
 		}

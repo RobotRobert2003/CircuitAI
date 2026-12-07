@@ -1,0 +1,15 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key":"observer","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"t1-aa-guard","pattern":"\\[SEA\\]\\[RR04Guard\\] unit=\\d+ def=legnavyaaship target=\\d+ targetDef=legnavydestro yard=0","scope":"any","by_minute":2},
+    {"key":"persistent","pattern":"\\[SEA\\]\\[PersistentGuard\\] unit=\\d+ vip=\\d+ persistent=1","scope":"any","after_key":"t1-aa-guard","by_minute":2}
+  ],
+  "forbid": [
+    {"key":"aa-attack","pattern":"\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 .*legnavyaaship","scope":"any"},
+    {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+    {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"},
+    {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+    {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

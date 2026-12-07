@@ -1,0 +1,148 @@
+{
+    "name":  "sea-joint-pick",
+    "map":  "Glacial Gap v1.1",
+    "map_key":  "glacial",
+    "starts":  [
+                   [
+                       2300,
+                       4000
+                   ],
+                   [
+                       2300,
+                       4800
+                   ],
+                   [
+                       12000,
+                       4400
+                   ]
+               ],
+    "ally_spots":  "1,2",
+    "enemy_team":  2,
+    "checks":  "sea-joint-pick",
+    "patrol_observer":  true,
+    "enemy_routes":  [
+                         {
+                             "unit":  "corpship",
+                             "points":  [
+                                            [
+                                                5100,
+                                                4400
+                                            ],
+                                            [
+                                                5300,
+                                                4400
+                                            ]
+                                        ]
+                         },
+                         {
+                             "unit":  "corroy",
+                             "points":  [
+                                            [
+                                                9400,
+                                                4500
+                                            ],
+                                            [
+                                                9600,
+                                                4500
+                                            ]
+                                        ]
+                         }
+                     ],
+    "settings":  {
+                     "SquadControl":  "true",
+                     "JointFleet":  "true"
+                 },
+    "groups":  [
+                   {
+                       "unit":  "corsy",
+                       "team":  2,
+                       "count":  1,
+                       "position":  [
+                                        11500,
+                                        4400
+                                    ]
+                   },
+                   {
+                       "unit":  "corpship",
+                       "team":  2,
+                       "count":  6,
+                       "position":  [
+                                        5200,
+                                        4400
+                                    ],
+                       "columns":  3,
+                       "spacing":  140
+                   },
+                   {
+                       "unit":  "corroy",
+                       "team":  2,
+                       "count":  10,
+                       "position":  [
+                                        9500,
+                                        4500
+                                    ],
+                       "columns":  4,
+                       "spacing":  150
+                   },
+                   {
+                       "unit":  "armpeep",
+                       "team":  0,
+                       "count":  1,
+                       "position":  [
+                                        5200,
+                                        4400
+                                    ]
+                   },
+                   {
+                       "unit":  "armpeep",
+                       "team":  1,
+                       "count":  1,
+                       "position":  [
+                                        9500,
+                                        4500
+                                    ]
+                   },
+                   {
+                       "count":  1,
+                       "position":  [
+                                        4300,
+                                        4400
+                                    ],
+                       "unit":  "armfrad",
+                       "team":  0
+                   },
+                   {
+                       "count":  1,
+                       "position":  [
+                                        8000,
+                                        4500
+                                    ],
+                       "unit":  "armfrad",
+                       "team":  1
+                   },
+                   {
+                       "unit":  "armroy",
+                       "team":  0,
+                       "count":  4,
+                       "position":  [
+                                        3000,
+                                        4100
+                                    ],
+                       "columns":  2,
+                       "spacing":  140,
+                       "after_seconds":  20
+                   },
+                   {
+                       "unit":  "armroy",
+                       "team":  1,
+                       "count":  4,
+                       "position":  [
+                                        3000,
+                                        4700
+                                    ],
+                       "columns":  2,
+                       "spacing":  140,
+                       "after_seconds":  20
+                   }
+               ]
+}

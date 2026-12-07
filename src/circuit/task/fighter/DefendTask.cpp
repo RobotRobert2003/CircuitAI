@@ -6,6 +6,7 @@
  */
 
 #include "task/fighter/DefendTask.h"
+#include "task/fighter/AttackTask.h"
 #include "task/fighter/TargetPreference.h"
 #include "Log.h"
 #include "map/InfluenceMap.h"
@@ -51,11 +52,19 @@ CDefendTask::~CDefendTask()
 {
 }
 
+void CDefendTask::SetAttackFocus(const AIFloat3& pos, float radius)
+{
+    attackFocus = geom::is_valid(pos) ? pos : AIFloat3(-1.f, 0.f, -1.f);
+    attackFocusRadius = std::isfinite(radius) ? std::max(0.f, radius) : 0.f;
+}
+
 bool CDefendTask::CanAssignTo(CCircuitUnit* unit) const
 {
 	// Neither direction may merge a script-owned cohort into ordinary defence.
 	CDefendTask* current = static_cast<CDefendTask*>(unit->GetTask());  // 2026-10-22: null-safe
-	if (current == nullptr || IsGather() || current->IsGather()) return false;
+	if (current == nullptr || IsGather() || current->IsGather()
+		|| TreatSupportAsCombat() != current->TreatSupportAsCombat()
+		|| !CanMergeCasualtyRecovery(*current)) return false;
 	return (leader == nullptr || leader->GetCircuitDef()->GetTargetMinCost() == unit->GetCircuitDef()->GetTargetMinCost())
         && (attackPower < maxPower) && (current->GetPromote() == promote);
 }
@@ -66,13 +75,13 @@ void CDefendTask::AssignTo(CCircuitUnit* unit)
 	CCircuitDef* cdef = unit->GetCircuitDef();
 	highestRange = std::max(highestRange, cdef->GetLosRadius());
 
-	if (cdef->IsRoleSupport() && (leader != unit)) {
+	if (IsSupportFollower(cdef) && (leader != unit)) {
 		unit->PushBack(new CSupportAction(unit));
 	}
 
 	int squareSize = manager->GetCircuit()->GetPathfinder()->GetSquareSize();
 	ITravelAction* travelAction;
-	if (cdef->IsAttrSiege()) {
+	if (cdef->IsAttrSiege() && cdef->GetStandoff() <= 0.f) {
 		travelAction = new CFightAction(unit, squareSize);
 	} else {
 		travelAction = new CMoveAction(unit, squareSize);
@@ -101,7 +110,17 @@ void CDefendTask::Start(CCircuitUnit* unit)
 	pos = geom::is_valid(freePos) ? freePos : pos;
 
 	TRY_UNIT(circuit, unit,
-		unit->CmdFightTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, circuit->GetLastFrame() + FRAMES_PER_SEC * 60);
+		// Standoff hulls acquire fire targets only through SET_TARGET. FIGHT
+		// is retained for legacy/land squads, but would independently target
+		// nearby ships and override naval kite decisions.
+		if (unit->GetCircuitDef()->GetStandoff() > 0.f
+				&& (unit->GetCircuitDef()->IsFloater() || unit->GetCircuitDef()->IsSurfer())) {
+			unit->CmdMoveTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
+					circuit->GetLastFrame() + FRAMES_PER_SEC * 60);
+		} else {
+			unit->CmdFightTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
+					circuit->GetLastFrame() + FRAMES_PER_SEC * 60);
+		}
 		unit->CmdWantedSpeed(NO_SPEED_LIMIT);
 	)
 }
@@ -109,6 +128,7 @@ void CDefendTask::Start(CCircuitUnit* unit)
 void CDefendTask::Update()
 {
 	++updCount;
+	if (UpdateCasualtyRecovery()) return;
 
 	/*
 	 * Promote task if possible
@@ -133,13 +153,30 @@ void CDefendTask::Update()
 					int(units.size()), float(frame - createdFrame) / FRAMES_PER_SEC, attackPower, maxPower);
 		}
 		const bool gatherExpired = IsGather() && frame >= gatherDeadline;
-		if ((attackPower >= maxPower) || gatherExpired || waitedOut
-				|| (!IsGather() && !militaryMgr->GetTasks(check).empty())) {
+		const bool attackPackReady = promote != FightType::ATTACK || AttackPackReady();
+		if (!attackPackReady && frame-createdFrame >= 5*FRAMES_PER_SEC) {
+			manager->GetCircuit()->LOG(
+				"DEFEND: attack admission waits for minimum pack ships=%i need=%i",
+				int(units.size()), GetMinimumAttackShips());
+		}
+		const bool powerPermission=attackPermissionSet ? attackPermission
+			: ((attackPower>=maxPower) || gatherExpired || waitedOut
+				|| (!IsGather() && !militaryMgr->GetTasks(check).empty()));
+		if (attackPackReady && powerPermission) {
 			if (IsGather()) {
 				manager->GetCircuit()->LOG("[Gather] launch units=%i power=%.5f threshold=%.5f expired=%i",
 						int(units.size()), attackPower, maxPower, int(gatherExpired));
 			}
 			IFighterTask* task = militaryMgr->Enqueue(TaskF::Common(promote));
+			if (auto* squad = dynamic_cast<ISquadTask*>(task)) {
+				squad->CopyCasualtyRecoveryFrom(*this);
+				squad->CopyNavalCombatPolicyFrom(*this);
+			}
+            if (IsGather() && geom::is_valid(attackFocus)) {
+                if (auto* attack = dynamic_cast<CAttackTask*>(task)) {
+                    attack->SetAttackFocus(attackFocus, attackFocusRadius);
+                }
+            }
 			decltype(units) tmpUnits = units;
 			for (CCircuitUnit* unit : tmpUnits) {
 				manager->AssignTask(unit, task);
@@ -152,11 +189,36 @@ void CDefendTask::Update()
 	/*
 	 * Merge tasks if possible
 	 */
-	// A gathering cohort keeps its original rally orders until it launches.
-	// No target scans, paths or repeated commands while waiting. Existing native
-	// damage/retreat handling still applies. O(1) extra work per task update.
+	// A gathering standoff hull keeps its finite rally task, but nearby
+	// contacts are handled through MOVE + SET_TARGET instead of an ATTACK that
+	// would pin the ship in place. One bounded enemy scan per 16 updates.
 	if (IsGather()) {
-		if (updCount % 16 == 2) IFighterTask::Update(); // preserve shield retreat checks
+		if (updCount % 16 == 2) {
+			IFighterTask::Update(); // preserve shield retreat checks
+			if (leader == nullptr) return;
+			const auto* leaderDef = leader->GetCircuitDef();
+			if (leaderDef->GetStandoff() <= 0.f
+					|| (!leaderDef->IsFloater() && !leaderDef->IsSurfer())) return;
+			CCircuitAI* circuit = manager->GetCircuit();
+			const int frame = circuit->GetLastFrame();
+			const AIFloat3 rally = position;
+			const bool hasEnemy = FindTarget();
+			position = rally;
+			const float contactRange = highestRange * 1.1f;
+			if (hasEnemy && GetTarget() != nullptr
+					&& rally.SqDistance2D(GetTarget()->GetPos()) <= SQUARE(contactRange)) {
+				Attack(frame);
+			} else {
+				const int timeout = frame + FRAMES_PER_SEC * 20;
+				for (CCircuitUnit* unit : units) {
+					if (unit->Blocker() != nullptr) continue;
+					unit->CmdSetTarget(nullptr);
+					if (unit->GetPos(frame).SqDistance2D(rally) > SQUARE(96.f)) {
+						unit->CmdMoveTo(rally, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
+					}
+				}
+			}
+		}
 		return;
 	}
 	ISquadTask* task = GetMergeTask();
@@ -239,7 +301,12 @@ void CDefendTask::Merge(ISquadTask* task)
 		unit->SetTask(this);
 
 		TRY_UNIT(circuit, unit,
-			unit->CmdFightTo(leadPos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame);
+			if (unit->GetCircuitDef()->GetStandoff() > 0.f
+					&& (unit->GetCircuitDef()->IsFloater() || unit->GetCircuitDef()->IsSurfer())) {
+				unit->CmdMoveTo(leadPos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame);
+			} else {
+				unit->CmdFightTo(leadPos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame);
+			}
 		)
 	}
 	units.insert(rookies.begin(), rookies.end());
@@ -259,6 +326,14 @@ void CDefendTask::Merge(ISquadTask* task)
 
 bool CDefendTask::FindTarget()
 {
+	const bool capture = CapturesSeaDecision();
+	if (capture) {
+		seaDecision.frame = manager->GetCircuit()->GetLastFrame();
+		seaDecision.status = "no eligible defensive target";
+		seaDecision.gate = "defend";
+		seaDecision.power = attackPower; seaDecision.modifier = powerMod;
+		seaDecision.candidates.clear();
+	}
 	CCircuitAI* circuit = manager->GetCircuit();
 	CMap* map = circuit->GetMap();
 	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
@@ -288,14 +363,28 @@ bool CDefendTask::FindTarget()
 	const CCircuitAI::EnemyInfos& enemies = circuit->GetEnemyInfos();
 	for (auto& kv : enemies) {
 		CEnemyInfo* enemy = kv.second;
+		SSeaCandidate* trace = nullptr;
+		if (capture) {
+			seaDecision.candidates.emplace_back();
+			trace = &seaDecision.candidates.back();
+			trace->id = enemy->GetId();
+			trace->cost = enemy->GetCost();
+			trace->reason = "eligible; not selected";
+		}
 		if (enemy->IsHidden() || (enemy->GetTasks().size() > 2)) {
+			if (trace != nullptr) trace->reason = "hidden or assigned to more than two tasks";
 			continue;
 		}
 
 		const AIFloat3& ePos = enemy->GetPos();
+		if (trace != nullptr) {
+			trace->x = ePos.x; trace->z = ePos.z;
+			trace->observedFrame = enemy->GetData()->GetLastSeen();
+		}
 		if ((inflMap->GetAllyDefendInflAt(ePos) < INFL_EPS)
 			|| !terrainMgr->CanMoveToPos(area, ePos))
 		{
+			if (trace != nullptr) trace->reason = "outside allied defense influence or unreachable";
 			continue;
 		}
 
@@ -304,7 +393,13 @@ bool CDefendTask::FindTarget()
 		if (sqEBDist < sqBaseRange) {
 			checkPower *= 4.0f - 3.0f / baseRange * sqrtf(sqEBDist);  // 400% near base
 		}
-		if (checkPower <= threatMap->GetThreatAt(ePos)) {
+		const float targetThreat = threatMap->GetThreatAt(ePos);
+		if (trace != nullptr) {
+			trace->checkPower = checkPower; trace->influence = targetThreat;
+			trace->checkPowerEvaluated = true; trace->influenceEvaluated = true;
+		}
+		if (checkPower <= targetThreat) {
+			if (trace != nullptr) trace->reason = "insufficient defense power";
 			continue;
 		}
 
@@ -317,30 +412,36 @@ bool CDefendTask::FindTarget()
 				|| circuit->GetCircuitDef(edef->GetId())->IsIgnore()
 				|| (edef->IsAbleToFly() && !(IsInWater ? cdef->HasSubToAir() : cdef->HasSurfToAir())))  // notAA
 			{
+				if (trace != nullptr) trace->reason = "category, ignore or weapon incompatibility";
 				continue;
 			}
 			float elevation = map->GetElevationAt(ePos.x, ePos.z);
 			if (edef->IsInWater(elevation, ePos.y)) {
 				if (!(IsInWater ? cdef->HasSubToWater() : cdef->HasSurfToWater())) {  // notAW
+					if (trace != nullptr) trace->reason = "cannot fire at water target";
 					continue;
 				}
 			} else {
 				if (!(IsInWater ? cdef->HasSubToLand() : cdef->HasSurfToLand())) {  // notAL
+					if (trace != nullptr) trace->reason = "cannot fire at land target";
 					continue;
 				}
 			}
 			if ((ePos.y - elevation > weaponRange)
 				/*|| enemy->IsBeingBuilt()*/)
 			{
+				if (trace != nullptr) trace->reason = "target elevation exceeds weapon reach";
 				continue;
 			}
 		} else {
 			if (!(IsInWater ? cdef->HasSubToWater() : cdef->HasSurfToWater()) && (ePos.y < -SQUARE_SIZE * 5)) {  // notAW
+				if (trace != nullptr) trace->reason = "unknown deep target; no water weapon";
 				continue;
 			}
 		}
 
 		float sqDist = pos.SqDistance2D(ePos);
+		if (trace != nullptr) { trace->metric = sqDist; trace->metricEvaluated = true; }
 		// Owner 2026-11-24: never pick a target no stand we can reach can shoot (cached per def/cell)
 		if (!cdef->IsAbleToFly() && circuit->GetBattle()->CannotEverHit(cdef, area, pos, ePos, (edef != nullptr) ? edef->GetHeight() * 0.5f : 16.f)) {
 			continue;
@@ -366,6 +467,12 @@ bool CDefendTask::FindTarget()
 	if (bestTarget != nullptr) {
 		SetTarget(bestTarget);
 		position = GetTarget()->GetPos();
+		if (capture) {
+			seaDecision.status = "defensive target accepted";
+			for (SSeaCandidate& candidate : seaDecision.candidates) {
+				if (candidate.id == bestTarget->GetId()) candidate.reason = "selected";
+			}
+		}
 	}
 	if (enemyPositions.empty()) {
 		return false;
@@ -377,6 +484,7 @@ bool CDefendTask::FindTarget()
 
 void CDefendTask::ApplyTargetPath(const CQueryPathMulti* query)
 {
+	if (IsCasualtyRecoveryActive()) return;
 	pPath = query->GetPathInfo();
 
 	if (!pPath->posPath.empty()) {
@@ -411,6 +519,7 @@ void CDefendTask::FallbackFrontPos()
 
 void CDefendTask::ApplyFrontPos(const CQueryPathMulti* query)
 {
+	if (IsCasualtyRecoveryActive()) return;
 	pPath = query->GetPathInfo();
 
 	if (!pPath->path.empty()) {
@@ -444,6 +553,7 @@ void CDefendTask::FallbackBasePos()
 
 void CDefendTask::ApplyBasePos(const CQueryPathSingle* query)
 {
+	if (IsCasualtyRecoveryActive()) return;
 	pPath = query->GetPathInfo();
 
 	if (!pPath->path.empty()) {
@@ -463,7 +573,12 @@ void CDefendTask::Fallback()
 	for (CCircuitUnit* unit : units) {
 		unit->GetTravelAct()->StateWait();
 		TRY_UNIT(circuit, unit,
-			unit->CmdFightTo(position, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
+			if (unit->GetCircuitDef()->GetStandoff() > 0.f
+					&& (unit->GetCircuitDef()->IsFloater() || unit->GetCircuitDef()->IsSurfer())) {
+				unit->CmdMoveTo(position, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
+			} else {
+				unit->CmdFightTo(position, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
+			}
 			unit->CmdWantedSpeed(lowestSpeed);
 		)
 	}

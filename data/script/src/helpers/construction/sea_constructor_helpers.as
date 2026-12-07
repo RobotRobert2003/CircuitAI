@@ -11,6 +11,7 @@
 #include "guard_helpers.as"
 #include "../../manager/builder.as"
 #include "../../manager/factory.as"
+#include "../../systems/sea/sea_layout.as"
 
 /******************************************************************************
 
@@ -101,6 +102,40 @@ namespace SeaConstructor {
         return d !is null && UnitHelpers::GetAllT2SeaConstructors().find(d.GetName()) >= 0;
     }
 
+    bool NavalBlueprintDef(const CCircuitDef@ d) {
+        if (d is null) return false;
+        const string name=d.GetName(), side=UnitHelpers::GetSideForUnitName(name);
+        return SeaEconomy::Yard(d) || SeaLayout::EconomyDef(d)
+            || name==UnitHelpers::GetT1NavalNanoNameForSide(side)
+            || UnitHelpers::IsSeaplanePlatform(name);
+    }
+    IUnitTask@ SharedPlacement(CCircuitUnit@ u,IUnitTask@ selected) {
+        if (Global::AISettings::Role!=AiRole::TACTICAL || !SeaLayout::Enabled()
+            || selected is null || selected.IsDead()) return selected;
+        IBuilderTask@ original=cast<IBuilderTask>(selected);
+        if (original is null || !NavalBlueprintDef(original.buildDef)) return selected;
+        const Task::BuildType kind=Task::BuildType(original.GetBuildType());
+        // Repair, reclaim and resurrect tasks carry their target's buildDef too.
+        // Only construction task kinds may be replaced by a reserved blueprint.
+        if (int(kind)>=int(Task::BuildType::REPAIR)) return selected;
+        const AIFloat3 anchor=original.GetBuildPos();
+        IUnitTask@ reserved=null;
+        if (SeaEconomy::Yard(original.buildDef))
+            @reserved=SeaLayout::Factory(u,original.buildDef.GetName(),-1,anchor);
+        else
+            @reserved=SeaLayout::Place(u,original.buildDef,kind,anchor);
+        if (reserved is null) {
+            aiBuilderMgr.AbortTask(selected);
+            GenericHelpers::LogUtil("[TACTICAL][SeaLayout] rejected unreserved naval task def="
+                +original.buildDef.GetName(),2);
+            return null;
+        }
+        aiBuilderMgr.AbortTask(selected);
+        GenericHelpers::LogUtil("[TACTICAL][SeaLayout] adopted naval task def="
+            +original.buildDef.GetName(),1);
+        return reserved;
+    }
+
     // The primary T1 construction ship's ladder. Null when no rung fires.
     IUnitTask@ T1Ladder(CCircuitUnit@ u, Settings@ s, const string &in tag)
     {
@@ -127,7 +162,10 @@ namespace SeaConstructor {
                     hasPrimaryT1Shipyard);
             }
             if (t2Ready) {
-                IUnitTask@ t = Builder::EnqueueT2Shipyard(unitSide, Factory::GetT1ShipyardPos(), SQUARE_SIZE * 60, 600 * SECOND);
+                const string yardName=UnitHelpers::GetT2ShipyardForSide(unitSide);
+                IUnitTask@ t=Global::AISettings::Role==AiRole::TACTICAL && SeaLayout::Enabled()
+                    ? SeaLayout::Factory(u,yardName,-1,Factory::GetT1ShipyardPos())
+                    : Builder::EnqueueT2Shipyard(unitSide, Factory::GetT1ShipyardPos(), SQUARE_SIZE * 60, 600 * SECOND);
                 if (t !is null) return t;
             }
         }
@@ -141,7 +179,12 @@ namespace SeaConstructor {
         if (EconomyHelpers::ShouldBuildT1EnergyConverter(mi, ei, aiEconomyMgr.energy.current, aiEconomyMgr.energy.storage,
                 s.BuildT1ConvertersUntilMetalIncome, s.BuildT1ConvertersMinimumEnergyIncome,
                 s.BuildT1ConvertersMinimumEnergyCurrentPercent)) {
-            IUnitTask@ t = Builder::EnqueueT1NavalEnergyConverter(unitSide, conLocation, SQUARE_SIZE * 32, SECOND * 30);
+            CCircuitDef@ converter=ai.GetCircuitDef(UnitHelpers::GetNavalEnergyConverterNameForSide(unitSide));
+            if (converter is null
+                || SeaEconomy::InFlight(converter)>=AiMax(1,Global::RoleSettings::Sea::ConverterParallelProjects)) return null;
+            IUnitTask@ t=Global::AISettings::Role==AiRole::TACTICAL && SeaLayout::Enabled()
+                ? SeaLayout::Place(u,converter,Task::BuildType::ENERGY,conLocation)
+                : Builder::EnqueueT1NavalEnergyConverter(unitSide, conLocation, SQUARE_SIZE * 32, SECOND * 30);
             if (t !is null) return t;
         }
         // A nano for whichever factory needs one; water labs get naval nanos.
@@ -153,14 +196,23 @@ namespace SeaConstructor {
                     aiEconomyMgr.metal.current, s.NanoBuildWhenOverMetal, energyPercent)) {
                 CCircuitUnit@ targetFactory = Factory::SelectFactoryNeedingNano();
                 if (targetFactory !is null) {
-                    IUnitTask@ t = Factory::EnqueueNanoForFactory(targetFactory, Task::Priority::NORMAL);
+                    CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(unitSide));
+                    IUnitTask@ t=Global::AISettings::Role==AiRole::TACTICAL && SeaLayout::Enabled()
+                        && targetFactory !is null && SeaEconomy::Yard(targetFactory.circuitDef)
+                        ? SeaLayout::Place(u,nano,Task::BuildType::NANO,targetFactory.GetPos(ai.frame),8,1200.0f)
+                        : Factory::EnqueueNanoForFactory(targetFactory, Task::Priority::NORMAL);
                     if (t !is null) return t;
                 }
             }
         }
         // Tidals at sea instead of solars.
         if (EconomyHelpers::ShouldBuildT1Solar(ei, s.TidalEnergyIncomeMinimum)) {
-            IUnitTask@ t = Builder::EnqueueT1Tidal(unitSide, conLocation, SQUARE_SIZE * 32, SECOND * 30);
+            CCircuitDef@ tidal=ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(unitSide));
+            if (tidal is null
+                || SeaEconomy::InFlight(tidal)>=AiMax(1,Global::RoleSettings::Sea::TidalParallelProjects)) return null;
+            IUnitTask@ t=Global::AISettings::Role==AiRole::TACTICAL && SeaLayout::Enabled()
+                ? SeaLayout::Place(u,tidal,Task::BuildType::ENERGY,conLocation)
+                : Builder::EnqueueT1Tidal(unitSide, conLocation, SQUARE_SIZE * 32, SECOND * 30);
             if (t !is null) return t;
         }
         return null;
@@ -179,7 +231,13 @@ namespace SeaConstructor {
         // Advanced naval energy converter when energy is healthy.
         if (EconomyHelpers::ShouldBuildT2EnergyConverter(mi, ei, isEnergyLow, isEnergyFull,
                 s.MinimumMetalIncomeForAdvConverter, s.MinimumEnergyIncomeForAdvConverter)) {
-            IUnitTask@ t = Builder::EnqueueAdvNavalEnergyConverter(unitSide, Factory::GetT2ShipyardPos(), SQUARE_SIZE * 32, SECOND * 60);
+            CCircuitDef@ converter=ai.GetCircuitDef(UnitHelpers::GetAdvNavalEnergyConverterNameForSide(unitSide));
+            if (converter is null
+                || SeaEconomy::InFlight(converter)>=AiMax(1,Global::RoleSettings::Sea::ConverterParallelProjects)) return null;
+            const AIFloat3 yard=Factory::GetT2ShipyardPos();
+            IUnitTask@ t=Global::AISettings::Role==AiRole::TACTICAL && SeaLayout::Enabled()
+                ? SeaLayout::Place(u,converter,Task::BuildType::ENERGY,yard)
+                : Builder::EnqueueAdvNavalEnergyConverter(unitSide, yard, SQUARE_SIZE * 32, SECOND * 60);
             if (t !is null) return t;
         }
         // One naval fusion.
@@ -188,7 +246,10 @@ namespace SeaConstructor {
             const string navalFusName = UnitHelpers::GetNavalFusionNameForSide(unitSide);
             CCircuitDef@ navalFus = (navalFusName.length() == 0 ? null : ai.GetCircuitDef(navalFusName));
             if (navalFus !is null && navalFus.count < 1) {
-                IUnitTask@ t = Builder::EnqueueNavalFUS(unitSide, Factory::GetT2ShipyardPos(), SQUARE_SIZE * 32, SECOND * 300);
+                const AIFloat3 yard=Factory::GetT2ShipyardPos();
+                IUnitTask@ t=Global::AISettings::Role==AiRole::TACTICAL && SeaLayout::Enabled()
+                    ? SeaLayout::Place(u,navalFus,Task::BuildType::ENERGY,yard)
+                    : Builder::EnqueueNavalFUS(unitSide, yard, SQUARE_SIZE * 32, SECOND * 300);
                 if (t !is null) return t;
             }
         }

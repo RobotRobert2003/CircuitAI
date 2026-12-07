@@ -17,10 +17,13 @@
 //     <screens>,<rears>,<short>,<peer>,<long>,<static>,<commander>,<hostile metal>,<order age s>
 //   C,<key>,<mode>,<reason>,<x>,<z>,<radius>,<rear>,<partner>,<committed>,<supporting>,<rush>,
 //     <own value>,<hostile value>,<advantage>,<target>,<member>:<member>:...
-//   T,<id>,<fight type>,<leader>,<x>,<z>,<attack power>,<member>:<member>:...
+//   T,<id>,<fight type>,<leader>,<x>,<z>,<attack power>,<member>:<member>:...,
+//     <activity>,<reason>,<target>,<state>,<motion>
 // A battle group's key is its screen cohort's key; its partner is the rear cohort.
 // Unit payload: "2;<frame>;<unit>;<key>=<value>,..." (def, health, task, fight,
 // taskid, controller, external, cohort, mode, reason, group, slot (screen or support), stance, order).
+// Fighter tasks append ta (activity), tr (reason), tx/tz (destination) and tt
+// (target); builder tasks append job, tx/tz and tt when applicable.
 // D-508, appended so a format-2 reader still parses: a G record ends
 // ",<group factors>" (D-509: then ",<air need>,<air cap>,<air HP held>,<escort>:<escort>:..."),
 // a C record ",<activity>,<plan factors>", and the unit

@@ -244,6 +244,10 @@ namespace Commands {
             else WidgetLink::SetMonitor(parts[3] != "off");
             return true;
         }
+        if (cmd == "seadebug" && parts.length() == 4 && (parts[3]=="on" || parts[3]=="off")) {
+            SeaDebug::Set(parts[3]=="on");
+            return true;
+        }
         GenericHelpers::LogUtil("[Commands] Unknown command: " + data, 2);
         return true;
     }
@@ -276,6 +280,7 @@ namespace Commands {
         WidgetLink::LayoutTick();
         DebugStrike::Tick();
         WidgetLink::MonitorTick();
+        SeaDebug::Tick();
         if (drawQueued && AiDrawQueueSize() == 0) {
             drawQueued = false;
             GenericHelpers::LogUtil("[Commands] map drawing complete: " + drawnStarts.length() + " stroke(s) on the map", 1);

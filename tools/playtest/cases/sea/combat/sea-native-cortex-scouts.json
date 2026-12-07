@@ -1,0 +1,17 @@
+{
+  "name":"sea-native-cortex-scouts",
+  "map":"Glacial Gap v1.1",
+  "map_key":"glacial",
+  "profile":"experimental_balanced",
+  "starts":[[2300,4400],[12925,4000]],
+  "checks":"sea-native-cortex-scouts",
+  "patrol_observer":true,
+  "scout_diagnostics":true,
+  "settings":{"NativeSurfaceWaveTimeoutSeconds":"30"},
+  "groups":[
+    {"unit":"corsy","team":0,"count":1,"position":[2300,4400]},
+    {"unit":"corcrus","team":0,"count":5,"position":[2700,4400],"columns":5,"spacing":140},
+    {"unit":"corpt","team":0,"count":2,"position":[2550,4600],"columns":2,"spacing":140},
+    {"unit":"armsy","team":1,"count":1,"position":[12925,4000]}
+  ]
+}

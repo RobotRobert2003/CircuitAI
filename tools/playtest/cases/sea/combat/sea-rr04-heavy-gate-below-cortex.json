@@ -1,0 +1,16 @@
+{
+  "name": "sea-rr04-heavy-gate-below-cortex",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-rr04-heavy-gate-below-cortex.json",
+  "rr04_t1_production_observer": true,
+  "rr04_t2_factory_fixture": true,
+  "rr04_t2_gate_fixture": true,
+  "groups": [
+    {"unit": "corasy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "coracsub", "team": 0, "count": 3, "position": [2500, 4200], "columns": 3, "spacing": 120},
+    {"unit": "corcrus", "team": 0, "count": 19, "position": [3000, 4400], "columns": 5, "spacing": 120}
+  ]
+}

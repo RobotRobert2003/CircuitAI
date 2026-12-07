@@ -1,0 +1,15 @@
+{
+  "name": "sea-rr04-t1-compat",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-rr04-t1-compat.json",
+  "settings": {"RR04Combat": "false", "T1SubmarinesAfterT2Fusions": 0},
+  "rr04_t1_production_observer": true,
+  "groups": [
+    {"unit": "corsy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corpt", "team": 0, "count": 3, "position": [2700, 4600], "columns": 3, "spacing": 100},
+    {"unit": "corasy", "team": 0, "count": 1, "position": [2800, 4200], "after_seconds": 50}
+  ]
+}

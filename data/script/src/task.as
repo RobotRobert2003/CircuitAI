@@ -256,6 +256,7 @@ namespace TaskS {
 		ti.check = type;
 		ti.promote = type;
 		ti.power = 0.f;
+		ti.persistent = false;
 		@ti.vip = null;
 		return ti;
 	}
@@ -263,7 +264,14 @@ namespace TaskS {
 	{
 		SFightTask ti;
 		ti.type = Task::FightType::GUARD;
+		ti.persistent = false;
 		@ti.vip = vip;
+		return ti;
+	}
+	SFightTask PersistentGuard(CCircuitUnit@ vip)
+	{
+		SFightTask ti = Guard(vip);
+		ti.persistent = true;
 		return ti;
 	}
 	SFightTask Defend(Task::FightType promote, float power)
@@ -273,6 +281,7 @@ namespace TaskS {
 		ti.check = Task::FightType::_SIZE_;  // NONE
 		ti.promote = promote;
 		ti.power = power;
+		ti.persistent = false;
 		return ti;
 	}
 	SFightTask Defend(Task::FightType check, Task::FightType promote, float power)
@@ -282,6 +291,7 @@ namespace TaskS {
 		ti.check = check;
 		ti.promote = promote;
 		ti.power = power;
+		ti.persistent = false;
 		return ti;
 	}
 	SFightTask Route()

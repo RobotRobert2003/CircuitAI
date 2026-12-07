@@ -1,0 +1,14 @@
+{
+  "stop_minute": 1.5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "fusions", "pattern": "\\[RR04T2Probe\\].*completedFusions=5", "scope": "any", "by_minute": 1},
+    {"key": "prelate", "pattern": "\\[RR04T1RatioProbe\\] layout=0 selected=corsjam", "scope": "any", "by_minute": 1}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "probe", "pattern": "\\[RR04T1RatioProbe\\] ERROR", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"}
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "sea-native-arrival-staging",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300,4400],[12925,4000]],
+  "checks": "sea-native-arrival-staging",
+  "settings": {
+    "NativeSurfaceWaveTimeoutSeconds": "30"
+  },
+  "groups": [
+    {"unit":"armsy","team":0,"count":1,"position":[2300,4400]},
+    {"unit":"armcrus","team":0,"count":5,"position":[2700,4400],"columns":5,"spacing":140},
+    {"unit":"armcrus","team":0,"count":1,"position":[2700,4500],"after_seconds":45},
+    {"unit":"armcrus","team":0,"count":1,"position":[2700,4500],"after_seconds":60},
+    {"unit":"armcrus","team":0,"count":1,"position":[2700,4500],"after_seconds":75},
+    {"unit":"armcrus","team":0,"count":1,"position":[2700,4500],"after_seconds":90},
+    {"unit":"armcrus","team":0,"count":1,"position":[2700,4500],"after_seconds":105},
+    {"unit":"armcrus","team":0,"count":1,"position":[2700,4500],"after_seconds":120},
+    {"unit":"armcrus","team":0,"count":1,"position":[2700,4500],"after_seconds":135},
+    {"unit":"armcrus","team":0,"count":1,"position":[2700,4500],"after_seconds":150},
+    {"unit":"corsy","team":1,"count":1,"position":[12925,4000]}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "sea-squad-size",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "starts": [[2300, 4400], [10000, 4400]],
+  "checks": "sea-squad-size",
+  "patrol_observer": true,
+  "groups": [
+    {"unit": "armsub", "team": 0, "count": 5, "position": [3000, 4400], "columns": 5, "spacing": 80},
+    {"unit": "armcrus", "team": 0, "count": 4, "position": [2700, 4400], "columns": 2, "spacing": 140},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [10000, 4400]},
+    {"unit": "armpship", "team": 0, "count": 1, "position": [2700, 4400], "after_seconds": 60},
+    {"unit": "armpship", "team": 0, "count": 4, "position": [2700, 4400], "columns": 2, "spacing": 140, "after_seconds": 140},
+    {"unit": "armpship", "team": 0, "count": 1, "position": [2700, 4400], "after_seconds": 200}
+  ],
+  "remove_units": [
+    {"unit": "armpship", "team": 0, "second": 80},
+    {"unit": "armpship", "team": 0, "second": 240}
+  ],
+  "acceptance": {"minimum_survivors": {"armcrus": 4}},
+  "required_log_patterns": ["hold.*gatheredShips=8.*nextWave=9"]
+}

@@ -116,6 +116,37 @@ namespace CoverageLanes {
     void Seat(AiRole role,const AIFloat3& in a,const AIFloat3& in b,int& out rank,int& out count) {
         SeatOf(ai.teamId,Global::Map::StartPos,role,a,b,rank,count);
     }
+    bool NavalClearance(const AIFloat3& in p,int body,float clearance) {
+        if(clearance<=0 || aiBattle.Height(p)>=-8.f || aiBattle.WaterBody(p,false)!=body)return false;
+        const float step=AiMax(64.f,clearance*.5f);
+        for(int ring=1;ring<=2;++ring)for(int spoke=0;spoke<12;++spoke) {
+            const float angle=float(spoke)*6.2831853f/12.f, radius=float(ring)*step;
+            const AIFloat3 q(p.x+cos(angle)*radius,0,p.z+sin(angle)*radius);
+            if(q.x<0 || q.z<0 || q.x>=AiTerrainWidth() || q.z>=AiTerrainHeight()
+                || aiBattle.Height(q)>=-8.f || aiBattle.WaterBody(q,false)!=body)return false;
+        }
+        return true;
+    }
+    AIFloat3 NavalOffshorePoint(const AIFloat3& in point,int body,float clearance) {
+        if(NavalClearance(point,body,clearance))return point;
+        const float limit=AiMax(384.f,clearance*1.5f);
+        for(float radius=64.f;radius<=limit;radius+=64.f)for(int spoke=0;spoke<16;++spoke) {
+            const float angle=float(spoke)*6.2831853f/16.f;
+            const AIFloat3 q(point.x+cos(angle)*radius,0,point.z+sin(angle)*radius);
+            if(q.x<0 || q.z<0 || q.x>=AiTerrainWidth() || q.z>=AiTerrainHeight()
+                || !NavalClearance(q,body,clearance) || !aiBattle.IsPassable(q,Lanes::NAVAL))continue;
+            return q;
+        }
+        return point;
+    }
+    void NavalOffshoreRoute(array<AIFloat3>& inout points,int body) {
+        const float clearance=Global::RoleSettings::Sea::SeaLaneShoreClearance;
+        if(clearance<=0 || points.length()<3)return;
+        // Endpoints may be a harbor mouth or a live contact at shore; only
+        // interior lane geometry is shifted. Combat still closes to its target.
+        for(uint i=1;i+1<points.length();++i)
+            points[i]=NavalOffshorePoint(points[i],body,clearance);
+    }
     // The corridor a seat holds: the class's corridors in lateral order shared
     // by rank (distinct while there are at least as many corridors as seats).
     int CorridorForRank(int rank,int count) {
@@ -356,13 +387,16 @@ namespace CoverageLanes {
             array<AIFloat3>@ centre=aiBattle.CorridorCentre(lastCorridor,from,to);
             if(centre !is null && centre.length()>=2) {
                 CheckPassable(centre,cls,lastCorridor);
+                if(cls==Lanes::NAVAL)NavalOffshoreRoute(centre,aiBattle.WaterBody(from,false));
                 GenericHelpers::LogUtil("[CoverageLane] corridor "+lastCorridor+" of "+corridors.length()+" class="+cls
                     +" rank-share="+share+" width="+int(aiBattle.CorridorWidth(lastCorridor))+" length="+int(aiBattle.CorridorLength(lastCorridor)),1);
                 return centre;
             }
             lastCorridor=-1;
         }
-        return aiBattle.GetDistributedRoute(from,to,a,b,cls,share,seats,tolerance,spacingWeight,resourceWeight);
+        array<AIFloat3>@ route=aiBattle.GetDistributedRoute(from,to,a,b,cls,share,seats,tolerance,spacingWeight,resourceWeight);
+        if(cls==Lanes::NAVAL && route !is null)NavalOffshoreRoute(route,aiBattle.WaterBody(from,false));
+        return route;
     }
     // Snap only within the requested movement class. Native routing still
     // requires connectivity and refuses missing connections.

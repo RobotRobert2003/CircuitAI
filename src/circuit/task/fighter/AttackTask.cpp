@@ -47,9 +47,48 @@ CAttackTask::~CAttackTask()
 {
 }
 
+void CAttackTask::SetAttackFocus(const AIFloat3& pos, float radius)
+{
+    attackFocus = geom::is_valid(pos) ? pos : AIFloat3(-1.f, 0.f, -1.f);
+    attackFocusRadius = std::isfinite(radius) ? std::max(0.f, radius) : 0.f;
+    position = geom::is_valid(attackFocus) ? attackFocus : position;
+}
+
+void CAttackTask::SetNavalCombat(const SNavalCombat& value)
+{
+	if (navalCombat.defend == value.defend
+		&& geom::is_equal_pos(navalCombat.home, value.home)
+		&& navalCombat.localRadius == value.localRadius
+		&& navalCombat.homeRadius == value.homeRadius) return;
+	const bool changedObjective = navalCombat.defend != value.defend;
+	ISquadTask::SetNavalCombat(value);
+	++navalRevision;
+	if (changedObjective) {
+		SetTarget(nullptr);
+		position = value.defend ? value.home : attackFocus;
+	}
+}
+
 bool CAttackTask::CanAssignTo(CCircuitUnit* unit) const
 {
 	assert(leader != nullptr);
+    const auto* other = dynamic_cast<const CAttackTask*>(unit->GetTask());
+	if (other != nullptr && TreatSupportAsCombat() != other->TreatSupportAsCombat()) return false;
+	if (other != nullptr && !CanMergeCasualtyRecovery(*other)) return false;
+    const bool focused = geom::is_valid(attackFocus);
+    const bool otherFocused = other != nullptr && geom::is_valid(other->attackFocus);
+    if (focused != otherFocused
+        || (focused && otherFocused
+            && (!geom::is_equal_pos(attackFocus, other->attackFocus)
+                || std::abs(attackFocusRadius - other->attackFocusRadius) > 1.f))) {
+        return false;
+    }
+	if (other != nullptr
+		&& (navalCombat.defend != other->navalCombat.defend
+			|| navalCombat.localRadius != other->navalCombat.localRadius
+			|| navalCombat.homeRadius != other->navalCombat.homeRadius
+			|| (navalCombat.localRadius > 0.f
+				&& !geom::is_equal_pos(navalCombat.home, other->navalCombat.home)))) return false;
     // A cheap aircraft must not become the leader and erase the fortress's
     // opt-in target policy when compatible air squads merge.
     if (leader->GetCircuitDef()->GetTargetMinCost() != unit->GetCircuitDef()->GetTargetMinCost()) return false;
@@ -59,7 +98,9 @@ bool CAttackTask::CanAssignTo(CCircuitUnit* unit) const
 	if (speedLeader > speedUnit) {
 		std::swap(speedLeader, speedUnit);
 	}
-	if (speedLeader * 1.5f < speedUnit) {
+	// RR04 fleet formations intentionally hold the slowest speed, so T1 and
+	// T2 hulls with compatible water movement remain one coordinated pack.
+	if (navalFormationColumns <= 0 && speedLeader * 1.5f < speedUnit) {
 		return false;
 	}
 
@@ -85,13 +126,13 @@ void CAttackTask::AssignTo(CCircuitUnit* unit)
 	CCircuitDef* cdef = unit->GetCircuitDef();
 	highestRange = std::max(highestRange, cdef->GetLosRadius());
 
-	if (cdef->IsRoleSupport()) {
+	if (IsSupportFollower(cdef)) {
 		unit->PushBack(new CSupportAction(unit));
 	}
 
 	int squareSize = manager->GetCircuit()->GetPathfinder()->GetSquareSize();
 	ITravelAction* travelAction;
-	if (cdef->IsAttrSiege()) {
+	if (cdef->IsAttrSiege() && cdef->GetStandoff() <= 0.f) {
 		travelAction = new CFightAction(unit, squareSize);
 	} else {
 		travelAction = new CMoveAction(unit, squareSize);
@@ -106,7 +147,8 @@ void CAttackTask::AssignTo(CCircuitUnit* unit)
 void CAttackTask::RemoveAssignee(CCircuitUnit* unit)
 {
 	ISquadTask::RemoveAssignee(unit);
-	if ((attackPower < minPower) || (leader == nullptr)) {
+	if (((attackPower < minPower) && !IsCasualtyRecoveryActive())
+		|| (leader == nullptr)) {
 		manager->AbortTask(this);
 	} else {
 		highestRange = std::max(highestRange, leader->GetCircuitDef()->GetLosRadius());
@@ -126,17 +168,36 @@ void CAttackTask::Start(CCircuitUnit* unit)
 void CAttackTask::Update()
 {
 	++updCount;
+	const bool capture = CapturesSeaDecision();
+	if (capture) {
+		seaDecision.activityFrame = manager->GetCircuit()->GetLastFrame();
+		seaDecision.activity = "update";
+	}
+	if (UpdateCasualtyRecovery()) {
+		if (capture) seaDecision.activity = "casualty recovery patrol";
+		return;
+	}
 
 	/*
 	 * Merge tasks if possible
 	 */
 	ISquadTask* task = GetMergeTask();
 	if (task != nullptr) {
+		if (capture) seaDecision.activity = "merge";
 		task->Merge(this);
 		units.clear();
 		// TODO: Deal with cowards?
 		manager->AbortTask(this);
 		return;
+	}
+
+	const int staticFleetShips=static_cast<CMilitaryManager*>(manager)
+		->CountSquadStaticDefenceShips(this);
+	if (geom::is_valid(staticDefenceTarget)
+		&& staticFleetShips>=GetStaticDefenceMinimumShips()
+		&& static_cast<CMilitaryManager*>(manager)->GroupSquadStaticDefence(this)) {
+		staticDefenceWait=false;
+		staticDefenceOrder=false;
 	}
 
 	/*
@@ -148,6 +209,7 @@ void CAttackTask::Update()
 		return;
 	}
 	if (State::REGROUP == state) {
+		if (capture) seaDecision.activity = "regroup";
 		if (mustRegroup) {
 			CCircuitAI* circuit = manager->GetCircuit();
 			int frame = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
@@ -163,6 +225,7 @@ void CAttackTask::Update()
 	const int frame = circuit->GetLastFrame();
 	bool isExecute = (updCount % 4 == 2);
 	if (!isExecute) {
+		if (capture) seaDecision.activity = "between target evaluations";
 		for (CCircuitUnit* unit : units) {
 			isExecute |= unit->IsForceUpdate(frame);
 		}
@@ -184,6 +247,12 @@ void CAttackTask::Update()
 //		SetTarget(nullptr);  // FIXME: back-forths group
 //	} else {
 		FindTarget();
+		if (staticDefenceWait) {
+			state = State::REGROUP;
+			HoldForStaticDefence();
+			return;
+		}
+
 //	}
 
 	state = State::ROAM;
@@ -195,6 +264,7 @@ void CAttackTask::Update()
 			circuit->GetPathfinder()->Pos2PathXY(position, &xe, &ye);
 			if (GetHitTest()(int2(xs, ys), int2(xe, ye))) {
 				state = State::ENGAGE;
+				if (capture) seaDecision.activity = "engage";
 				Attack(frame);
 				return;
 			}
@@ -202,15 +272,20 @@ void CAttackTask::Update()
 	}
 
 	if (!IsQueryReady(leader)) {
+		if (capture) seaDecision.activity = "waiting for path query";
 		return;
 	}
 
 	if (GetTarget() == nullptr) {
-		FallbackFrontPos();
+		if (capture) seaDecision.activity = navalCombat.defend ? "no accepted target; defend home harbor" : geom::is_valid(attackFocus)
+			? "no accepted target; route to assigned coast" : "no accepted target; route to front";
+        if (navalCombat.defend || geom::is_valid(attackFocus)) FallbackFocusPos();
+        else FallbackFrontPos();
 		return;
 	}
 
 	const AIFloat3& endPos = position;
+	if (capture) seaDecision.activity = "path to accepted target";
 	CPathFinder* pathfinder = circuit->GetPathfinder();
 	const float eps = pathfinder->GetSquareSize();
 	const float pathRange = std::max(highestRange - eps, eps);
@@ -221,7 +296,9 @@ void CAttackTask::Update()
 			attackPower / circuit->GetMilitaryManager()->GetRangeUnitCountCompensatorScale());
 	pathQueries[leader] = query;
 
-	pathfinder->RunQuery(circuit->GetScheduler().get(), query, [this](const IPathQuery* query) {
+	const unsigned revision = navalRevision;
+	pathfinder->RunQuery(circuit->GetScheduler().get(), query, [this, revision](const IPathQuery* query) {
+		if (revision != navalRevision) return;
 		this->ApplyTargetPath(static_cast<const CQueryPathSingle*>(query));
 	});
 }
@@ -247,6 +324,16 @@ void CAttackTask::OnUnitIdle(CCircuitUnit* unit)
 
 void CAttackTask::FindTarget()
 {
+	const bool capture = CapturesSeaDecision();
+	if (capture) {
+		seaDecision.frame = manager->GetCircuit()->GetLastFrame();
+		seaDecision.status = "no eligible target";
+		seaDecision.gate = "attack";
+		seaDecision.power = attackPower; seaDecision.modifier = powerMod;
+		seaDecision.allyInfluenceSafe = INFL_SAFE;
+		seaDecision.allySafeEvaluated = true;
+		seaDecision.candidates.clear();
+	}
 	CCircuitAI* circuit = manager->GetCircuit();
 	CMap* map = circuit->GetMap();
 	CInfluenceMap* inflMap = circuit->GetInflMap();
@@ -267,11 +354,24 @@ void CAttackTask::FindTarget()
     float preferredMetric = std::numeric_limits<float>::max();
     const float minimumCost = cdef->GetTargetMinCost();
 	const float sqOBDist = pos.SqDistance2D(basePos);  // Own to Base distance
+	if (capture) {
+		seaDecision.baseDistanceSq = sqOBDist;
+		seaDecision.baseDistanceEvaluated = true;
+	}
 	float minSqDist = std::numeric_limits<float>::max();
 	bool hasGoodTarget = false;
 
 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
+	bool blockedStatic=false;
+	float blockedStaticRange=0.f;
+	float blockedStaticDistance=std::numeric_limits<float>::max();
+	AIFloat3 blockedStaticTarget(-1.f, 0.f, -1.f);
 	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
+    const bool useAttackFocus = geom::is_valid(attackFocus);
+    const float attackFocusRadiusSq = SQUARE(attackFocusRadius);
+	const bool localCombat = navalCombat.localRadius > 0.f;
+	const float localRadiusSq = SQUARE(std::max(highestRange, navalCombat.localRadius));
+	const float homeRadiusSq = SQUARE(navalCombat.homeRadius);
 	// D-354/D-356: a FRONT corridor keeps distant objectives inside the lane;
 	// groups within range slack of the leader or base radius of home are
 	// always eligible. Both margins come from coverage.json.
@@ -281,29 +381,86 @@ void CAttackTask::FindTarget()
 	const float baseRadiusSq=SQUARE(battle->GetFrontLaneBaseRadius());
 	for (unsigned i = 0; i < groups.size(); ++i) {
 		const CEnemyManager::SEnemyGroup& group = groups[i];
+		SSeaCandidate* groupTrace = nullptr;
+		if (capture) {
+			seaDecision.candidates.emplace_back();
+			groupTrace = &seaDecision.candidates.back();
+			groupTrace->group = int(i);
+			groupTrace->x = group.pos.x; groupTrace->z = group.pos.z;
+			groupTrace->cost = group.cost; groupTrace->influence = group.influence;
+			groupTrace->checkPower = maxPower;
+			groupTrace->influenceEvaluated = true; groupTrace->checkPowerEvaluated = true;
+			groupTrace->members.assign(group.units.begin(), group.units.end());
+			groupTrace->groupInputFrame = group.inputFrame;
+			groupTrace->groupInputs = group.debugInputs;
+			groupTrace->reason = "group eligible";
+		}
+		const bool nearby = localCombat && (pos.SqDistance2D(group.pos) <= localRadiusSq
+			|| navalCombat.home.SqDistance2D(group.pos) <= homeRadiusSq);
+		const bool outsideFocus = useAttackFocus && attackFocusRadiusSq > 0.f
+			&& attackFocus.SqDistance2D(group.pos) > attackFocusRadiusSq;
+        if ((outsideFocus && !nearby) || (localCombat && navalCombat.defend && !nearby)) {
+			if (groupTrace != nullptr) groupTrace->reason = "outside assigned sector";
+            continue;
+        }
 		if(corridor && battle->GetFrontLaneDistance(group.pos)>battle->GetFrontLaneWidth()
             && pos.SqDistance2D(group.pos)>rangeSlackSq
-            && basePos.SqDistance2D(group.pos)>baseRadiusSq)continue;
+            && basePos.SqDistance2D(group.pos)>baseRadiusSq) {
+			if (groupTrace != nullptr) groupTrace->reason = "outside front corridor";
+			continue;
+		}
 		const bool isOverpowered = maxPower * 0.125f > group.influence;
 		if (minimumCost <= 0.f && hasGoodTarget && isOverpowered) {
+			if (groupTrace != nullptr) groupTrace->reason = "weak group skipped after good target";
 			continue;
 		}
 		const float distBE = group.pos.distance2D(basePos);  // Base to Enemy distance
 		const float scale = std::min(distBE / sqOBDist, 1.f);
-		if (((maxPower <= group.influence * scale) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE))
+		if (groupTrace != nullptr) {
+			groupTrace->scale = scale; groupTrace->scaleEvaluated = true;
+			groupTrace->enemyBaseDistance = distBE; groupTrace->enemyBaseDistanceEvaluated = true;
+		}
+		// Keep the original short-circuit order and query count. The reader
+		// reports NaN for allied influence when this branch did not read it.
+		const auto alliedInfluence = [&]() {
+			const float value = inflMap->GetInfluenceAt(group.pos);
+			if (groupTrace != nullptr) {
+				groupTrace->allyInfluence = value; groupTrace->allyInfluenceEvaluated = true;
+			}
+			return value;
+		};
+		if (((maxPower <= group.influence * scale) && (alliedInfluence() < INFL_SAFE))
 			|| !terrainMgr->CanMobileReachAt(area, group.pos, highestRange))
 		{
+			if (groupTrace != nullptr) groupTrace->reason =
+				(maxPower <= group.influence * scale && groupTrace->allyInfluence < INFL_SAFE)
+					? "insufficient power in unsafe influence" : "group unreachable";
 			continue;
 		}
 
 		for (const ICoreUnit::Id eId : group.units) {
+			SSeaCandidate* trace = nullptr;
+			if (capture) {
+				// Do not retain groupTrace across vector growth.
+				groupTrace = nullptr;
+				seaDecision.candidates.emplace_back();
+				trace = &seaDecision.candidates.back();
+				trace->id = eId; trace->group = int(i);
+				trace->reason = "eligible; not selected";
+			}
 			CEnemyInfo* enemy = circuit->GetEnemyInfo(eId);
 			if ((enemy == nullptr) || enemy->IsHidden()/* || (enemy->GetTasks().size() > 2)*/) {
+				if (trace != nullptr) trace->reason = "missing or hidden";
 				continue;
 			}
 			const AIFloat3& ePos = enemy->GetPos();
+			if (trace != nullptr) {
+				trace->x = ePos.x; trace->z = ePos.z; trace->cost = enemy->GetCost();
+				trace->observedFrame = enemy->GetData()->GetLastSeen();
+			}
 			const AIFloat3& eVel = enemy->GetVel();
 			if ((eVel.SqLength2D() >= maxSpeed)/* && (eVel.dot2D(pos - ePos) < 0)*/) {  // speed and direction
+				if (trace != nullptr) trace->reason = "target too fast";
 				continue;
 			}
 
@@ -317,29 +474,54 @@ void CAttackTask::FindTarget()
 					|| circuit->GetCircuitDef(edef->GetId())->IsIgnore()  // NOTE: groups are created by leader, ignore flags could be different
 					|| (edef->IsAbleToFly() && !(IsInWater ? cdef->HasSubToAir() : cdef->HasSurfToAir())))  // notAA
 				{
+					if (trace != nullptr) trace->reason = "category, ignore or weapon incompatibility";
 					continue;
 				}
 				if (edef->IsInWater(elevation, ePos.y)) {
 					if (!(IsInWater ? cdef->HasSubToWater() : cdef->HasSurfToWater())) {  // notAW
+						if (trace != nullptr) trace->reason = "cannot fire at water target";
 						continue;
 					}
 				} else {
 					if (!(IsInWater ? cdef->HasSubToLand() : cdef->HasSurfToLand())) {  // notAL
+						if (trace != nullptr) trace->reason = "cannot fire at land target";
 						continue;
 					}
 				}
 				if ((ePos.y - elevation > weaponRange)
 					/*|| enemy->IsBeingBuilt()*/)
 				{
+					if (trace != nullptr) trace->reason = "target elevation exceeds weapon reach";
+					continue;
+				}
+				if (!edef->IsMobile()
+					&& RequiresStaticDefencePack(std::max(
+						edef->GetMaxRange(CCircuitDef::RangeType::LAND),
+						edef->GetMaxRange(CCircuitDef::RangeType::WATER)),
+						static_cast<CMilitaryManager*>(manager)
+							->CountSquadStaticDefenceShips(this))) {
+					const float distance=pos.SqDistance2D(ePos);
+					if (distance<blockedStaticDistance) {
+						blockedStatic=true;
+						blockedStaticDistance=distance;
+						blockedStaticRange=std::max(
+							edef->GetMaxRange(CCircuitDef::RangeType::LAND),
+							edef->GetMaxRange(CCircuitDef::RangeType::WATER));
+						blockedStaticTarget=ePos;
+					}
+					if (trace != nullptr) trace->reason =
+						"static defence requires grouped assault";
 					continue;
 				}
 			} else {
 				if (!(IsInWater ? cdef->HasSubToWater() : cdef->HasSurfToWater()) && (ePos.y < -SQUARE_SIZE * 5)) {  // notAW
+					if (trace != nullptr) trace->reason = "unknown deep target; no water weapon";
 					continue;
 				}
 			}
 
 			const float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale;  // Own to Enemy distance
+			if (trace != nullptr) { trace->metric = sqOEDist; trace->metricEvaluated = true; }
 			// Owner 2026-11-24 (Swirly Rock AI 8 Tzars vs a cliff-top Persecutor): a target no stand
 			// we can reach can shoot (shell can't climb that high, cliff lip in the way) is skipped
 			// before it is picked. Only tested for a candidate that would win; cached per def/cell.
@@ -367,22 +549,148 @@ void CAttackTask::FindTarget()
             pos.SqDistance2D(preferred->GetPos()), pos.SqDistance2D(bestTarget->GetPos()), SQUARE(cdef->GetMaxRange())))) {
         bestTarget = preferred;
     }
+	staticDefenceWait=bestTarget == nullptr && blockedStatic;
+	if (staticDefenceWait
+		&& (!geom::is_equal_pos(staticDefenceTarget, blockedStaticTarget)
+			|| std::abs(staticDefenceRange-blockedStaticRange)>.5f)) {
+		staticDefenceOrder=false;
+		staticDefenceNextFrame=-1;
+	}
+	staticDefenceTarget=blockedStaticTarget;
+	staticDefenceRange=blockedStaticRange;
 	if (bestTarget != nullptr) {
 		SetTarget(bestTarget);
 		position = GetTarget()->GetPos();
+		if (capture) {
+			seaDecision.status = "target accepted";
+			for (SSeaCandidate& candidate : seaDecision.candidates) {
+				if (candidate.id == bestTarget->GetId()) candidate.reason = "selected";
+			}
+		}
 	}
 	// Return: target, startPos=leader->pos, endPos=position
 }
 
+bool CAttackTask::HoldForStaticDefence()
+{
+	CCircuitAI* circuit=manager->GetCircuit();
+	if (leader == nullptr || !geom::is_valid(staticDefenceTarget)) return false;
+	const int frame=circuit->GetLastFrame();
+	if (staticDefenceOrder && frame<staticDefenceNextFrame) return true;
+	staticDefenceNextFrame=frame+5*FRAMES_PER_SEC;
+	staticDefenceOrder=true;
+
+	const AIFloat3 leadPos=leader->GetPos(frame);
+	const float required=staticDefenceRange
+		+ std::max(0.f, staticDefenceRangeMargin)+SQUARE_SIZE*2;
+	AIFloat3 away=leadPos-staticDefenceTarget;
+	float length=std::sqrt(away.SqLength2D());
+	const auto& recovery=GetCasualtyRecovery();
+	if (length<1.f && recovery != nullptr) {
+		away=AIFloat3(recovery->homeX-staticDefenceTarget.x,0.f,
+			recovery->homeZ-staticDefenceTarget.z);
+		length=std::sqrt(away.SqLength2D());
+	}
+	if (length<1.f) away=AIFloat3(1.f,0.f,0.f);
+	else away/=length;
+
+	CTerrainManager* terrainMgr=circuit->GetTerrainManager();
+	AIFloat3 hold;
+	bool found=false;
+	for (int turn=0;turn<8 && !found;++turn) {
+		const float angle=float(turn)*.7853981634f;
+		const float c=std::cos(angle), s=std::sin(angle);
+		const AIFloat3 direction(away.x*c-away.z*s,0.f,away.x*s+away.z*c);
+		AIFloat3 candidate=staticDefenceTarget+direction*required;
+		CTerrainManager::CorrectPosition(candidate);
+		if (terrainMgr->CanMoveToPos(leader->GetArea(),candidate)) {
+			hold=candidate; found=true;
+		}
+	}
+	if (!found) hold=leadPos;
+	for (CCircuitUnit* unit : units) {
+		unit->GetTravelAct()->StateWait();
+		TRY_UNIT(circuit, unit,
+			unit->CmdSetTarget(nullptr);
+			unit->CmdStop();
+			if (found) unit->CmdMoveTo(hold,UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
+				frame+FRAMES_PER_SEC*30);
+		)
+	}
+	if (CapturesSeaDecision()) seaDecision.activity=
+		found ? "hold outside static defence; wait for assault pack"
+			: "stop outside static defence; no legal hold";
+	return true;
+}
+
+bool CAttackTask::HoldForAttackPack()
+{
+	CCircuitAI* circuit=manager->GetCircuit();
+	if (leader == nullptr) return false;
+	const int frame=circuit->GetLastFrame();
+	if (frame<attackPackNextFrame) return true;
+	attackPackNextFrame=frame+5*FRAMES_PER_SEC;
+	const auto& recovery=GetCasualtyRecovery();
+	AIFloat3 home=recovery == nullptr
+		? circuit->GetSetupManager()->GetBasePos()
+		: AIFloat3(recovery->homeX,0.f,recovery->homeZ);
+	home=circuit->GetTerrainManager()->GetMovePosition(leader->GetArea(),home);
+	for (CCircuitUnit* unit : units) {
+		unit->GetTravelAct()->StateWait();
+		TRY_UNIT(circuit, unit,
+			unit->CmdSetTarget(nullptr);
+			unit->CmdStop();
+			unit->Gather(home,frame+FRAMES_PER_SEC*30);
+		)
+	}
+	return true;
+}
+
 void CAttackTask::ApplyTargetPath(const CQueryPathSingle* query)
 {
+	if (IsCasualtyRecoveryActive()) return;
 	pPath = query->GetPathInfo();
 
 	if (!pPath->posPath.empty()) {
+		if (CapturesSeaDecision()) seaDecision.activity = "target path accepted";
 		ActivePath(lowestSpeed);
 	} else {
-		FallbackFrontPos();
+		if (CapturesSeaDecision()) seaDecision.activity = "empty target path; fallback";
+        if (navalCombat.defend || geom::is_valid(attackFocus)) FallbackFocusPos();
+        else FallbackFrontPos();
 	}
+}
+
+void CAttackTask::FallbackFocusPos()
+{
+    CCircuitAI* circuit = manager->GetCircuit();
+    const AIFloat3& startPos = leader->GetPos(circuit->GetLastFrame());
+    CPathFinder* pathfinder = circuit->GetPathfinder();
+    const float pathRange = DEFAULT_SLACK * 4;
+	const AIFloat3& goal = navalCombat.defend ? navalCombat.home : attackFocus;
+	const unsigned revision = navalRevision;
+    std::shared_ptr<IPathQuery> query = pathfinder->CreatePathSingleQuery(
+        leader, circuit->GetThreatMap(), startPos, goal, pathRange);
+    pathQueries[leader] = query;
+    pathfinder->RunQuery(circuit->GetScheduler().get(), query, [this, revision](const IPathQuery* query) {
+        this->ApplyFocusPos(static_cast<const CQueryPathSingle*>(query), revision);
+    });
+}
+
+void CAttackTask::ApplyFocusPos(const CQueryPathSingle* query, unsigned revision)
+{
+	if (IsCasualtyRecoveryActive()) return;
+	// A home emergency can end while its path is in flight. Never apply that
+	// obsolete objective; the existing update cadence submits the next query.
+	if (revision != navalRevision) return;
+    pPath = query->GetPathInfo();
+    if (!pPath->path.empty()) {
+		if (CapturesSeaDecision()) seaDecision.activity = "assigned coast path accepted";
+        ActivePath(lowestSpeed);
+        return;
+    }
+    Fallback();
+	if (CapturesSeaDecision()) seaDecision.activity = "assigned coast path empty; fallback";
 }
 
 void CAttackTask::FallbackFrontPos()
@@ -410,6 +718,7 @@ void CAttackTask::FallbackFrontPos()
 
 void CAttackTask::ApplyFrontPos(const CQueryPathMulti* query)
 {
+	if (IsCasualtyRecoveryActive()) return;
 	pPath = query->GetPathInfo();
 
 	if (!pPath->path.empty()) {
@@ -443,6 +752,7 @@ void CAttackTask::FallbackBasePos()
 
 void CAttackTask::ApplyBasePos(const CQueryPathSingle* query)
 {
+	if (IsCasualtyRecoveryActive()) return;
 	pPath = query->GetPathInfo();
 
 	if (!pPath->path.empty()) {

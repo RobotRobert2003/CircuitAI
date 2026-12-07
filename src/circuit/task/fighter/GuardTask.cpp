@@ -7,6 +7,7 @@
 
 #include "task/fighter/GuardTask.h"
 #include "module/MilitaryManager.h"
+#include "Log.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
 
@@ -16,10 +17,11 @@ namespace circuit {
 
 using namespace springai;
 
-CFGuardTask::CFGuardTask(ITaskModule* mgr, CCircuitUnit* vip, float maxPower)
+CFGuardTask::CFGuardTask(ITaskModule* mgr, CCircuitUnit* vip, float maxPower, bool persistent)
 		: IFighterTask(mgr, FightType::GUARD, 1.f)
 		, vipId(vip->GetId())
 		, maxPower(maxPower)
+		, persistent(persistent)
 {
 	static_cast<CMilitaryManager*>(mgr)->MarkGuardUnit(vip, this);
 }
@@ -59,6 +61,10 @@ void CFGuardTask::Start(CCircuitUnit* unit)
 	CCircuitAI* circuit = manager->GetCircuit();
 	CCircuitUnit* vip = circuit->GetTeamUnit(vipId);
 	if (vip != nullptr) {
+		if (persistent) {
+			circuit->LOG("[SEA][PersistentGuard] unit=%i vip=%i persistent=1",
+					unit->GetId(), vip->GetId());
+		}
 		TRY_UNIT(circuit, unit,
 			unit->GetUnit()->Guard(vip->GetUnit());
 			unit->CmdWantedSpeed(NO_SPEED_LIMIT);
@@ -78,6 +84,18 @@ void CFGuardTask::Update()
 	CCircuitUnit* vip = circuit->GetTeamUnit(vipId);
 	if (vip == nullptr) {
 		manager->AbortTask(this);
+		return;
+	}
+	if (persistent) {
+		// A persistent escort lease owns only the engine GUARD command. BAR
+		// handles following and in-range firing; task updates cannot replace
+		// it with ATTACK and steal the escort away from its flagship.
+		for (CCircuitUnit* unit : units) {
+			TRY_UNIT(circuit, unit,
+				if (!circuit->GetCallback()->Unit_HasCommands(unit->GetId()))
+					unit->GetUnit()->Guard(vip->GetUnit());
+			)
+		}
 		return;
 	}
 

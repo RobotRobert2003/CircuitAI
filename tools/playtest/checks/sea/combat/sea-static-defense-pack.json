@@ -1,0 +1,17 @@
+{
+  "stop_minute": 5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "tower", "pattern": "\\[SeaArena\\].*detected id=(?P<tower>\\d+) unit=armatl", "scope": "any", "by_minute": 1},
+    {"key": "six-pack-hold", "pattern": "static defence requires grouped assault", "scope": "any", "by_minute": 2},
+    {"key": "seventh-joins", "pattern": "\\[SEA\\]\\[StaticDefence\\] grouped ships=7 attack=", "scope": "any", "after_key": "six-pack-hold", "by_minute": 4},
+    {"key": "one-attack-task", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=7 ", "scope": "any", "after_key": "seventh-joins", "by_minute": 4},
+    {"key": "tower-attacked", "pattern": "\\[SeaArena\\].*unit=armpship .*target=(?P<tower>\\d+)", "scope": "any", "after_key": "one-attack-task", "by_minute": 5, "same_as": "tower"}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

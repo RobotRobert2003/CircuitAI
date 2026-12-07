@@ -1,0 +1,17 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "five-attack", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=5 ", "scope": "any", "by_minute": 2},
+    {"key": "append", "pattern": "\\[SEA\\]\\[Fleet\\] reunited body=\\d+ unit=\\d+ members=5", "scope": "any", "after_key": "five-attack", "by_minute": 3},
+    {"key": "eleven-attack", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=11 ", "scope": "any", "after_key": "append", "by_minute": 4}
+  ],
+  "forbid": [
+    {"key": "main-pulled", "pattern": "\\[SEA\\]\\[Packet\\] smaller main joins packet", "scope": "any"},
+    {"key": "maintenance-stop", "pattern": "\\[SEA\\]\\[Packet\\] maintenance regroup body=", "scope": "any"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

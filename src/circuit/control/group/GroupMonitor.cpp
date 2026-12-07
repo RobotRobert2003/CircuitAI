@@ -4,11 +4,14 @@
 #include "control/group/BattleGroupController.h"
 #include "control/kernel/ActionWhy.h"
 #include "module/MilitaryManager.h"
+#include "task/builder/BuilderTask.h"
+#include "task/fighter/DefendTask.h"
 #include "task/fighter/FighterTask.h"
 #include "task/fighter/RangedWorld.h"
 #include "task/fighter/SquadTask.h"
 #include "unit/CircuitDef.h"
 #include "unit/CircuitUnit.h"
+#include "unit/action/TravelAction.h"
 #include "CircuitAI.h"
 
 #include "UnitDef.h"
@@ -25,6 +28,12 @@ namespace {
 constexpr const char* FIGHT_NAMES[] = {"rally", "guard", "defend", "scout", "raid", "attack", "bomb", "melee",
 	"arty", "aa", "ah", "support", "super", "route", "ferry", "wave", "goal", "engage"};
 constexpr const char* TASK_NAMES[] = {"nil", "player", "idle", "wait", "retreat", "builder", "factory", "fighter"};
+constexpr const char* TASK_STATE_NAMES[] = {"moving", "engaging", "disengaging", "regrouping"};
+constexpr const char* BUILD_NAMES[] = {
+	"factory", "nano", "storage", "pylon", "energy", "geo", "geo_upgrade", "defence", "bunker",
+	"big_gun", "radar", "sonar", "converter", "mex", "mex_upgrade", "repair", "reclaim",
+	"resurrect", "recruit", "terraform", "unused", "patrol", "guard", "combat", "wait"
+};
 constexpr const char* MODE_NAMES[] = {"advance", "hold", "kite", "withdraw", "rush", "regroup"};
 constexpr const char* REASON_NAMES[] = {"travel", "favorable", "hold_fire", "outmatched", "unreachable", "unknown",
 	"static", "assemble", "siege", "rushed"};
@@ -33,6 +42,10 @@ static_assert(sizeof(FIGHT_NAMES) / sizeof(FIGHT_NAMES[0]) == size_t(IFighterTas
 // D-507 added SIEGE without a name here, so a siege printed "?": the last reason must have one.
 static_assert(sizeof(REASON_NAMES) / sizeof(REASON_NAMES[0]) == size_t(cohort::Reason::RUSHED) + 1,
 	"REASON_NAMES must follow cohort::Reason");
+static_assert(sizeof(TASK_STATE_NAMES) / sizeof(TASK_STATE_NAMES[0]) == 4,
+	"TASK_STATE_NAMES must follow IUnitTask::State");
+static_assert(sizeof(BUILD_NAMES) / sizeof(BUILD_NAMES[0]) == size_t(IBuilderTask::BuildType::WAIT) + 1,
+	"BUILD_NAMES must follow IBuilderTask::BuildType");
 
 template<size_t N>
 const char* NameOf(const char* const (&names)[N], int value)
@@ -65,6 +78,62 @@ std::string TaskId(const IUnitTask* task)
 }
 
 const char* Flag(bool value) { return value ? "1" : "0"; }
+
+struct STaskMonitor {
+	const char* activity;
+	std::string reason;
+	int target = -1;
+	const char* motion = "holding";
+};
+
+STaskMonitor DescribeTask(const IFighterTask* task)
+{
+	const auto* squad = dynamic_cast<const ISquadTask*>(task);
+	STaskMonitor result{"moving_to", "mission"};
+	result.target = task->GetTarget() == nullptr ? -1 : task->GetTarget()->GetId();
+	const auto recovery = squad == nullptr ? nullptr : squad->GetCasualtyRecovery();
+	if (squad != nullptr && squad->GetLeader() != nullptr) {
+		const ITravelAction* travel = squad->GetLeader()->GetTravelAct();
+		result.motion = travel != nullptr && travel->IsActive() ? "moving" : "holding";
+	}
+	if (recovery != nullptr && recovery->active) {
+		result.activity = "regrouping";
+		result.reason = "casualty_recovery_"
+			+ std::to_string(recovery->members.size()) + "_of_"
+			+ std::to_string(recovery->target);
+	} else if (squad != nullptr && !squad->AttackPackReady()
+		&& task->GetFightType() != IFighterTask::FightType::ATTACK) {
+		result.activity = "waiting";
+		result.reason = "minimum_attack_ships";
+	} else if (dynamic_cast<const CDefendTask*>(task) != nullptr
+		&& static_cast<const CDefendTask*>(task)->IsGather()) {
+		result.activity = "defending";
+		result.reason = "packet_regroup_or_staging";
+	} else {
+		switch (task->GetState()) {
+			case IUnitTask::State::ROAM:
+				result.activity = task->GetFightType() == IFighterTask::FightType::DEFEND
+					? "defending" : "attacking";
+				result.reason = result.target >= 0 ? "enemy_contact"
+					: task->GetFightType() == IFighterTask::FightType::DEFEND
+						? "waiting_for_attack_condition" : "task_destination";
+				break;
+			case IUnitTask::State::ENGAGE:
+				result.activity = "engaging";
+				result.reason = result.target >= 0 ? "enemy_in_range" : "combat_area";
+				break;
+			case IUnitTask::State::DISENGAGE:
+				result.activity = "withdrawing";
+				result.reason = "disengaging_from_threat";
+				break;
+			case IUnitTask::State::REGROUP:
+				result.activity = "regrouping";
+				result.reason = "cohesion_or_formation";
+				break;
+		}
+	}
+	return result;
+}
 
 } // namespace
 
@@ -136,7 +205,11 @@ std::string DescribeGroups(CCircuitAI* ai, int minTaskMembers)
 			out += "T," + TaskId(task) + "," + NameOf(FIGHT_NAMES, type) + "," + std::to_string(leader)
 				+ "," + Num(pos.x, 0) + "," + Num(pos.z, 0) + "," + Num(task->GetAttackPower(), 0) + ",";
 			AppendMembers(out, ids);
-			out += ";";
+			const STaskMonitor status = DescribeTask(task);
+			out += "," + std::string(status.activity) + "," + status.reason
+				+ "," + std::to_string(status.target)
+				+ "," + NameOf(TASK_STATE_NAMES, int(task->GetState()))
+				+ "," + status.motion + ";";
 		}
 	}
 	return out;
@@ -154,7 +227,21 @@ std::string DescribeUnit(CCircuitAI* ai, int unitId)
 	if (const IUnitTask* task = unit->GetTask()) {
 		out += std::string(",task=") + NameOf(TASK_NAMES, int(task->GetType()));
 		if (const auto* fighter = dynamic_cast<const IFighterTask*>(task)) {
-			out += std::string(",fight=") + NameOf(FIGHT_NAMES, int(fighter->GetFightType()));
+			const STaskMonitor status = DescribeTask(fighter);
+			const auto& goal = fighter->GetPosition();
+			out += std::string(",fight=") + NameOf(FIGHT_NAMES, int(fighter->GetFightType()))
+				+ ",ta=" + status.activity + ",tr=" + status.reason
+				+ ",tm=" + status.motion
+				+ ",tx=" + Num(goal.x, 0) + ",tz=" + Num(goal.z, 0)
+				+ ",tt=" + std::to_string(status.target);
+		}
+		if (const auto* builder = dynamic_cast<const IBuilderTask*>(task)) {
+			const auto& goal = builder->GetPosition();
+			out += std::string(",job=") + NameOf(BUILD_NAMES, int(builder->GetBuildType()))
+				+ ",tx=" + Num(goal.x, 0) + ",tz=" + Num(goal.z, 0);
+			if (const CCircuitUnit* target = builder->GetTarget()) {
+				out += ",tt=" + std::to_string(target->GetId());
+			}
 		}
 		out += ",taskid=" + TaskId(task) + ",external=" + Flag(task->IsExternalControlled());
 	}

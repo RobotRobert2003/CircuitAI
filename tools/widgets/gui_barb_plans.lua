@@ -2215,9 +2215,12 @@ local shownLayout = {}    -- team -> the layout state value last handed to the b
 -- Lanes: the request and the five-second reply watch, as in the team link.
 local theatrePending = {}
 local theatreStatus = ""
+local theatreMessagesUnavailable = false
 local function setTheatres(value)
 	theatrePending = {}
-	theatreStatus = value and "Requesting lanes..." or ""
+	theatreStatus = value and
+		(theatreMessagesUnavailable and "State-file lanes active; theatre messages unavailable in this BAR build."
+			or "Requesting lanes...") or ""
 	local ids = {}
 	-- Keep the old all-player API for benchmark fixtures. The visible Team
 	-- control requests/draws only the selected ally team, even for spectators.
@@ -2226,6 +2229,7 @@ local function setTheatres(value)
 	end
 	theatres.SetMode(value, ids)
 	if value ~= nil then lanes.EnableLanes() end
+	if theatreMessagesUnavailable then return end
 	local function request(id)
 		theatrePending[id] = { time = Spring.GetTimer(), frame = spGetGameFrame() }
 		theatres.Requested(id)
@@ -2678,10 +2682,11 @@ function widget:Update()
 		if result and result.frame >= p.frame then theatrePending[id] = nil
 		elseif Spring.DiffTimers(now, p.time) > 5 then
 			theatrePending[id] = nil
-			theatreStatus = "No lane reply: this BAR build does not pass AI messages to widgets (KI-617)."
-			local h = hub()
-			if h then h.AddEvent("Player " .. id .. ": " .. theatreStatus, "warn") end
-			spEcho("[BARb plans] " .. theatreStatus)
+			theatreStatus = "State-file lanes active; theatre messages unavailable in this BAR build (KI-617)."
+			if not theatreMessagesUnavailable then
+				theatreMessagesUnavailable = true
+				spEcho("[BARb plans] " .. theatreStatus)
+			end
 		else waiting = true end
 	end
 	if not waiting and next(theatrePending) == nil and theatreStatus == "Requesting lanes..." then theatreStatus = "" end

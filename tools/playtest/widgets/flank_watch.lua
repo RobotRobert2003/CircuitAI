@@ -1,7 +1,7 @@
 function widget:GetInfo()
     return {name="TECH flank regression", desc="Observe factory origin and mountain traversal", author="CircuitAI", layer=110, enabled=true}
 end
-local states, born, passed, ordinary = {}, {}, {}, {}
+local states, born, passed, ordinary, queueBursts = {}, {}, {}, {}, {}
 local combat = {armsptk=true, cortermite=true, legsrail=true}
 local labs = {armalab=true, coralab=true, legalab=true}
 local fast = {armfast=true, corpyro=true, legstr=true}
@@ -11,6 +11,7 @@ local function check(key,ok,detail)
     if passed[key] then return end
     if ok then passed[key]=true; say("PASS "..key.." "..(detail or "")) end
 end
+function widget:Initialize() say("loaded") end
 function widget:UnitFinished(id,def,team)
     if not states[team] or not next(states[team].factories) then return end
     ordinary[team]=ordinary[team] or {fast=0,spam=0}
@@ -48,8 +49,17 @@ function widget:GameFrame(f)
                 local _,_,_,_,progress=Spring.GetUnitHealth(id)
                 local cmds=Spring.GetUnitCommands(id,500)
                 local mountain=false
+                local moves=0
                 for _,c in ipairs(cmds or {}) do
-                    if (c.id==CMD.MOVE or c.id==CMD.FIGHT) and #c.params>=3 and c.params[3]<800 and c.params[1]>Game.mapSizeX*.4 and c.params[1]<Game.mapSizeX*.6 then mountain=true end
+                    if c.id==CMD.MOVE then
+                        moves=moves+1
+                        if #c.params>=3 and c.params[3]<800 and c.params[1]>Game.mapSizeX*.4 and c.params[1]<Game.mapSizeX*.6 then mountain=true end
+                    end
+                end
+                s.maxQueue=math.max(s.maxQueue or 0,moves)
+                if moves>12 and not queueBursts[id] then
+                    queueBursts[id]=true
+                    say("FAIL command-burst team="..team.." unit="..id.." moves="..moves)
                 end
                 if mountain then
                     u.routed=true
@@ -75,6 +85,8 @@ function widget:GameFrame(f)
         for _ in pairs(s.crossed) do cross=cross+1 end
         check("mountain team="..team,high>=2,"units="..high)
         check("crossed team="..team,cross>=1,"units="..cross)
+        check("bounded queue team="..team,(high>=1 and f>=9000 and (s.maxQueue or 0)<=12),
+            "maxMoves="..tostring(s.maxQueue or 0))
         if f-s.last>=1800 then
             s.last=f
             local alive,dead,furthest=0,0,0

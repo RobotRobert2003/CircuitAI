@@ -1724,6 +1724,36 @@ CCircuitUnit* CCircuitAI::RegisterTeamUnit(ICoreUnit::Id unitId, Unit* u)
 	return unit;
 }
 
+int CCircuitAI::ReconcileTeamUnits()
+{
+	int adopted = 0;
+	auto units = callback->GetTeamUnits();
+	for (Unit* u : units) {
+		const ICoreUnit::Id unitId = u->GetUnitId();
+		if (GetTeamUnit(unitId) != nullptr) {
+			delete u;
+			continue;
+		}
+		CCircuitDef* cdef = GetCircuitDef(GetCallback()->Unit_GetDefId(unitId));
+		if (cdef == nullptr || !cdef->IsMobile() || cdef->GetBuildSpeed() > 0.f
+			|| (!cdef->IsFloater() && !cdef->IsSurfer())) {
+			delete u;
+			continue;
+		}
+		CCircuitUnit* unit = RegisterTeamUnit(unitId, u);
+		if (unit == nullptr) {
+			delete u;
+			continue;
+		}
+		UnitCreated(unit, nullptr);
+		if (!unit->GetUnit()->IsBeingBuilt()) UnitFinished(unit);
+		LOG("[SEA][Fleet] reconciled missing surface unit=%i def=%s",
+			unitId, cdef->GetDef()->GetName());
+		++adopted;
+	}
+	return adopted;
+}
+
 void CCircuitAI::UnregisterTeamUnit(CCircuitUnit* unit)
 {
 	if (ownedUnits.erase(unit) == 0) return; // duplicate/stale transfer cleanup

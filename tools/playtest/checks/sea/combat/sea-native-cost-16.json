@@ -1,0 +1,29 @@
+{
+  "stop_minute":12,
+  "expect":[
+    {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"team-0","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-1","pattern":"\\[SEA\\]\\[NativeWave\\] team=1 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-2","pattern":"\\[SEA\\]\\[NativeWave\\] team=2 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-3","pattern":"\\[SEA\\]\\[NativeWave\\] team=3 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-4","pattern":"\\[SEA\\]\\[NativeWave\\] team=4 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-5","pattern":"\\[SEA\\]\\[NativeWave\\] team=5 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-6","pattern":"\\[SEA\\]\\[NativeWave\\] team=6 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-7","pattern":"\\[SEA\\]\\[NativeWave\\] team=7 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-8","pattern":"\\[SEA\\]\\[NativeWave\\] team=8 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-9","pattern":"\\[SEA\\]\\[NativeWave\\] team=9 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-10","pattern":"\\[SEA\\]\\[NativeWave\\] team=10 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-11","pattern":"\\[SEA\\]\\[NativeWave\\] team=11 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-12","pattern":"\\[SEA\\]\\[NativeWave\\] team=12 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-13","pattern":"\\[SEA\\]\\[NativeWave\\] team=13 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-14","pattern":"\\[SEA\\]\\[NativeWave\\] team=14 .*release=.*ships=30/5","scope":"any","by_minute":9},
+    {"key":"team-15","pattern":"\\[SEA\\]\\[NativeWave\\] team=15 .*release=.*ships=30/5","scope":"any","by_minute":9}
+  ],
+  "forbid":[
+    {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+    {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"},
+    {"key":"casualty","pattern":"\\[SeaArena\\].*death .*unit=armcrus","scope":"any"},
+    {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+    {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

@@ -5,6 +5,13 @@
 #include "../team/team_economy.as"
 
 namespace SeaEconomy {
+    Economy::_SlidingMinQueue metalBalance, energyBalance;
+    bool EnergyDeficit() {
+        return energyBalance.getMin(ai.frame,10*SECOND,aiEconomyMgr.energy.income-aiEconomyMgr.energy.pull)<0;
+    }
+    bool MetalDeficit() {
+        return metalBalance.getMin(ai.frame,10*SECOND,aiEconomyMgr.metal.income-aiEconomyMgr.metal.pull)<0;
+    }
     array<int> owned;
     array<int> productionFactories;
     // Once-per-second membership remains unchanged. The local power index is
@@ -88,6 +95,8 @@ namespace SeaEconomy {
     }
     bool NeedsConverter(CCircuitDef@ d) {
         if (d is null) return false;
+        if (Global::RoleSettings::Sea::ContinuousEconomy && (aiEconomyMgr.energy.storage<=0
+            || aiEconomyMgr.energy.current<aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyStorageLowPercent)) return false;
         int pending=0;
         const float gap=ConversionGap(pending), draw=aiEconomyMgr.GetEnergyUse(d);
         const bool ready=SeaMath::ConversionReady(aiEconomyMgr.IsMetalMap(),aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,
@@ -153,6 +162,15 @@ namespace SeaEconomy {
         }
         return n;
     }
+    int InFlight(CCircuitDef@ d) {
+        if (d is null) return 0;
+        int n=0;
+        for (uint i=0; i<projects.length(); ++i) {
+            IBuilderTask@ t=cast<IBuilderTask>(projects[i]);
+            if (t !is null && !t.IsDead() && t.buildDef is d) ++n;
+        }
+        return n;
+    }
     int Have(CCircuitDef@ d) { return d is null ? 0 : d.count+Pending(d); }
     string Constructor(const string &in side, bool advanced) {
         if (advanced) return side=="armada" ? "armacsub" : side=="cortex" ? "coracsub" : "leganavyconsub";
@@ -186,6 +204,12 @@ namespace SeaEconomy {
     bool Busy(int id) { return busy.exists(""+id); }
     void Tick() {
         if (!SeaLayout::Enabled() || ai.frame-frame<SECOND) return;
+        // Two bounded ten-second queues, sampled with the existing SEA census;
+        // no per-worker population scan or additional scheduler job.
+        if (Global::RoleSettings::Sea::ContinuousEconomy) {
+            metalBalance.push(ai.frame,aiEconomyMgr.metal.income-aiEconomyMgr.metal.pull,10*SECOND);
+            energyBalance.push(ai.frame,aiEconomyMgr.energy.income-aiEconomyMgr.energy.pull,10*SECOND);
+        }
         const int window=AiMax(2,Global::RoleSettings::Sea::CapacityObservationSeconds);
         if (capacityFrame<0 || ai.frame-capacityFrame>2*SECOND) { capacityBanks.resize(0); capacityFull=0; }
         capacityFrame=ai.frame;
@@ -322,7 +346,8 @@ namespace SeaEconomy {
             CCircuitDef@ yard=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(Global::AISettings::Side));
             if (yard !is null && Have(yard)==0)
                 GenericHelpers::LogUtil("[SEA][TechGate] minM="+Economy::GetMinMetalIncomeLast10s()+" minE="+Economy::GetMinEnergyIncomeLast10s()
-                    +" bank="+aiEconomyMgr.metal.current+" ready="+TechReady(yard)+" water="+HoldingWater(),1);
+                    +" bank="+aiEconomyMgr.metal.current+" t1Screen="+TechScreenShips()
+                    +" ready="+TechReady(yard)+" water="+HoldingWater(),1);
         }
     }
     // D-300: the first advanced yard is wanted once the income gates pass and
@@ -348,6 +373,7 @@ namespace SeaEconomy {
         // A started frame keeps the save going whatever a dip in income does.
         if (yard.count==0 && (Economy::GetMinMetalIncomeLast10s()<Global::RoleSettings::Sea::TechMinimumMetalIncome
             || Economy::GetMinEnergyIncomeLast10s()<Global::RoleSettings::Sea::TechMinimumEnergyIncome)) return false;
+        if (yard.count==0 && TechScreenShips()<Global::RoleSettings::Sea::TechMinimumScreenShips) return false;
         const AIFloat3 harbor=SeaEcoLayout::Harbor();
         if (harbor.x<0 || !SeaTech::Permit(aiBattle.WaterBody(harbor,false),yard.count>0 ? 2 : 1)) return false;
         if (techSaveSince<0) {
@@ -376,7 +402,8 @@ namespace SeaEconomy {
         return true;
     }
     bool TechReady(CCircuitDef@ yard, bool saving=false) {
-        if (yard is null || !Economy::IncomeWindowReady() || !HoldingWater()) return false;
+        if (yard is null || !Economy::IncomeWindowReady() || !HoldingWater()
+            || TechScreenShips()<Global::RoleSettings::Sea::TechMinimumScreenShips) return false;
         CCircuitDef@ con=ai.GetCircuitDef(Constructor(UnitHelpers::GetSideForUnitName(yard.GetName()),true));
         if (con is null) return false;
         return SeaMath::TechReady(Economy::GetMinMetalIncomeLast10s(),Economy::GetMinEnergyIncomeLast10s(),
@@ -499,10 +526,10 @@ namespace SeaEconomy {
     }
     // Head-to-head play: pausing T1 production while the enemy navy contests
     // our water lost the sea. O(E) over the SEA snapshot, factory asks only.
-    bool SeaContested() {
+    float SeaCoverMetal() {
         const int body=aiBattle.WaterBody(Global::Map::StartPos,false);
         const int count=aiBattle.GetSeaForceCount();
-        float enemy=0,cover=0;
+        float cover=0;
         for (int i=0;i<count;++i) {
             if (body>=0 && aiBattle.GetSeaForceBody(i)!=body) continue;
             const int flags=aiBattle.GetSeaForceFlags(i);
@@ -510,16 +537,39 @@ namespace SeaEconomy {
             const int contactDef=aiBattle.GetSeaForceDefId(i);
             CCircuitDef@ d=contactDef>=0 ? ai.GetCircuitDef(contactDef) : null;
             if (d is null || d.GetBuildSpeed()>0) continue;
-            if ((flags&1)!=0) cover+=aiBattle.GetSeaForceCost(i); else enemy+=aiBattle.GetSeaForceCost(i);
+            if ((flags&1)!=0) cover+=aiBattle.GetSeaForceCost(i);
         }
+        return cover;
+    }
+    float SeaEnemyMetal() {
+        const int body=aiBattle.WaterBody(Global::Map::StartPos,false);
+        const int count=aiBattle.GetSeaForceCount();
+        float enemy=0;
+        for (int i=0;i<count;++i) {
+            if (body>=0 && aiBattle.GetSeaForceBody(i)!=body) continue;
+            const int flags=aiBattle.GetSeaForceFlags(i);
+            if ((flags&(1|8|128))!=0) continue;
+            const int contactDef=aiBattle.GetSeaForceDefId(i);
+            CCircuitDef@ d=contactDef>=0 ? ai.GetCircuitDef(contactDef) : null;
+            if (d is null || d.GetBuildSpeed()>0) continue;
+            enemy+=aiBattle.GetSeaForceCost(i);
+        }
+        return enemy;
+    }
+    bool SeaContested() {
+        const float enemy=SeaEnemyMetal(),cover=SeaCoverMetal();
         return enemy>cover*Global::RoleSettings::Sea::TechSaveContestRatio;
     }
     int techSaveAsks=0;
     // Every TechSaveTrickle-th held ask still builds a T1 hull.
     bool TechHold() {
-        if (!TechSaving() || !HoldingWater() || SeaContested()) return false;
-        const int trickle=Global::RoleSettings::Sea::TechSaveTrickle;
-        return trickle<=0 || (++techSaveAsks%trickle)!=0;
+        if (!TechSaving()) return false;
+        const bool contested=SeaContested();
+        const int trickle=contested ? Global::RoleSettings::Sea::TechSaveContestedTrickle
+            : Global::RoleSettings::Sea::TechSaveTrickle;
+        return SeaMath::TechSaveHold(true,contested,SeaCoverMetal(),
+            Global::RoleSettings::Sea::TechSaveContestedScreenMetal,
+            ++techSaveAsks,trickle);
     }
     bool HoldingWater() {
         const int count=aiBattle.GetSeaForceCount();
@@ -537,6 +587,30 @@ namespace SeaEconomy {
             else enemy+=(flags&16)!=0 ? Global::RoleSettings::Sea::UnknownSubContactMetal : aiBattle.GetSeaForceCost(i);
         }
         return enemy<=0 || cover>=enemy*Global::RoleSettings::Sea::FleetScreenRatio;
+    }
+    bool T1ScreenHull(const CCircuitDef@ d) {
+        if (d is null) return false;
+        const string name=d.GetName();
+        return name=="armdecade" || name=="armsub" || name=="armroy" || name=="armpship"
+            || name=="coresupp" || name=="corsub" || name=="corroy" || name=="corpship"
+            || name=="legnavyfrigate" || name=="legnavydestro" || name=="legnavysub"
+            || name=="legnavyaaship" || name=="legnavyartyship";
+    }
+    int TechScreenShips() {
+        const int body=aiBattle.WaterBody(Global::Map::StartPos,false);
+        const int count=aiBattle.GetSeaForceCount();
+        int ships=0;
+        for (int i=0;i<count;++i) {
+            const int flags=aiBattle.GetSeaForceFlags(i);
+            if (body>=0 && aiBattle.GetSeaForceBody(i)!=body) continue;
+            if ((flags&(1|8|128))!=1) continue;
+            const int defId=aiBattle.GetSeaForceDefId(i);
+            CCircuitDef@ d=defId>=0 ? ai.GetCircuitDef(defId) : null;
+            if (d is null || !d.IsMobile() || d.GetBuildSpeed()>0
+                || !T1ScreenHull(d)) continue;
+            ++ships;
+        }
+        return ships;
     }
     float UsefulPower(CCircuitDef@ work, float share) {
         if (work is null) return 0;

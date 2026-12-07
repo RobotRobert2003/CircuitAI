@@ -1,0 +1,15 @@
+{
+  "name": "sea-recovery-groups",
+  "map": "Supreme Isthmus v1.7",
+  "map_key": "supreme",
+  "starts": [[5800, 10500], [11500, 7500]],
+  "shots": "0.6@2200@6200:10700,0.7@2200@6200:10700",
+  "checks": "sea-recovery-groups",
+  "recovery_groups_observer": true,
+  "groups": [
+    {"unit": "armcrus", "team": 0, "count": 1, "position": [6000, 10550], "after_seconds": 10},
+    {"unit": "armroy", "team": 0, "count": 1, "position": [6300, 10900], "after_seconds": 10},
+    {"unit": "armrecl", "team": 0, "count": 4, "position": [6200, 10700], "columns": 4, "spacing": 64, "after_seconds": 30},
+    {"unit": "armrecl", "team": 0, "count": 1, "position": [6200, 10700], "after_seconds": 90}
+  ]
+}

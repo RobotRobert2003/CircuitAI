@@ -1,0 +1,21 @@
+{
+  "name": "sea-reinforcement-append",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "storage_scenario": "sea-reinforcement-append",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-reinforcement-append.json",
+  "native_task_observer": true,
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "FleetOperations": "false",
+    "MinimumAttackShips": "3",
+    "SquadMinShips": "5"
+  },
+  "groups": [
+    {"unit": "armroy", "team": 0, "count": 5, "position": [3000, 4400], "columns": 5, "spacing": 120},
+    {"unit": "armroy", "team": 0, "count": 6, "position": [2800, 4600], "columns": 3, "spacing": 100, "after_seconds": 60}
+  ]
+}

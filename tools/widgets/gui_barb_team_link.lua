@@ -608,19 +608,24 @@ end
 
 -- Counted leases: the first holder sends "on", renewals go out every `renew`
 -- seconds while anyone holds it, the last release sends "off".
-function svc.lease(owner, team, topic, renew)
+function svc.lease(owner, team, topic, renew, simulationClock)
 	if not mayCommand(team) then return false end
 	local key = team .. "|" .. topic
 	local l = svc.leases[key]
 	if not l then
-		l = { owners = {}, renew = renew or 15, team = team, topic = topic }
+		l = { owners = {}, renew = renew or 15, team = team, topic = topic, simulationClock = simulationClock == true }
 		svc.leases[key] = l
+	end
+	if l.simulationClock ~= (simulationClock == true) then
+		spEcho("[BARb link] incompatible lease clock for " .. key)
+		return false
 	end
 	local first = next(l.owners) == nil
 	l.owners[owner] = true
 	if first then
 		spSendSkirmishAIMessage(team, "barb|" .. topic .. "|" .. team .. "|on")
 		l.last = Spring.GetTimer()
+		if l.simulationClock then l.lastFrame = Spring.GetGameFrame() end
 	end
 	return true
 end
@@ -638,10 +643,19 @@ end
 
 function svc.renewLeases()
 	local now = Spring.GetTimer()
+	local frame
 	for _, l in pairs(svc.leases) do
-		if Spring.DiffTimers(now, l.last) >= l.renew and mayCommand(l.team) then
+		local due
+		if l.simulationClock then
+			frame = frame or Spring.GetGameFrame()
+			due = frame - l.lastFrame >= l.renew * 30
+		else
+			due = Spring.DiffTimers(now, l.last) >= l.renew
+		end
+		if due and mayCommand(l.team) then
 			spSendSkirmishAIMessage(l.team, "barb|" .. l.topic .. "|" .. l.team .. "|on")
 			l.last = now
+			if l.simulationClock then l.lastFrame = frame end
 		end
 	end
 end
@@ -1000,9 +1014,9 @@ local function publishServices()
 			if not mayCommand(team) then return false end
 			return spSendSkirmishAIMessage(team, message)
 		end,
+		Lease = function(owner, team, topic, renew, simulationClock) return svc.lease(owner, team, topic, renew, simulationClock) end,
 		-- any message for an AI hosted here, also from the companion widgets (no role check)
 		SendAI = function(team, message) return spSendSkirmishAIMessage(team, message) end,
-		Lease = function(owner, team, topic, renew) return svc.lease(owner, team, topic, renew) end,
 		Release = function(owner, team, topic) svc.release(owner, team, topic) end,
 		-- dock, panels, look
 		NewPanel = kit.New,
@@ -1291,6 +1305,13 @@ local function onAIMessage(aiTeam, dataStr)
         local delta, automatic=tonumber(p[5]),tonumber(p[6])
         if delta and delta>=-1 and delta<=1 and automatic and automatic>=-1 and automatic<=1 then
             e.aggression, e.automaticAggression=delta,automatic
+        end
+    elseif topic == "seastats" and e then
+        local version=tonumber(p[5])
+        local stats={frame=tonumber(p[6]),army=tonumber(p[7]),fleet=tonumber(p[8]),
+            seen=tonumber(p[9]),ownSubs=tonumber(p[10]),enemySubs=tonumber(p[11])}
+        if version==1 and stats.army and stats.fleet and stats.seen and stats.ownSubs and stats.enemySubs then
+            e.seaStats=stats
         end
 	elseif topic == "debug" and e then
 		e.debugNuke, e.debugLol, e.debugGoal = p[5] or "off", p[6] or "off", p[7] or "off"
@@ -1782,6 +1803,16 @@ local function drawWindow()
 			"Fly the camera to this AI's commander (else its factory nearest its start); double-click a row does the same", false, ">")
 		text(font, fitText(font, line, px(8.5), w - 2 * qs - px(6)), left, cy - px(10), px(8.5), "o", C.onSurfaceVariant)
 		cy = cy - px(18)
+        if r and r.role=="SEA" and e.seaStats then
+            local s=e.seaStats
+            local army=s.army>=1000 and string.format("%.1fk",s.army/1000) or string.format("%d",s.army)
+            local fleet=s.fleet>=1000 and string.format("%.1fk",s.fleet/1000) or string.format("%d",s.fleet)
+            local seen=s.seen>=1000 and string.format("%.1fk",s.seen/1000) or string.format("%d",s.seen)
+            local color=s.army>=s.seen and C.ok or C.warn
+            text(font,string.format("SEA army %s / seen enemy %s  ·  fleet %s  ·  subs %d / %d",
+                army,seen,fleet,s.ownSubs,s.enemySubs),left,cy-px(10),px(8.2),"o",color)
+            cy=cy-px(17)
+        end
 
 		local segH = px(22)
 		local sgap = px(3)

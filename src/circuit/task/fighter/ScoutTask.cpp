@@ -207,6 +207,9 @@ bool CScoutTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 		CCircuitDef* edef = enemy->GetCircuitDef();
 		if (edef != nullptr) {
 			targetCat = edef->GetCategory();
+			if (avoidStaticDefences && !edef->IsMobile()) {
+				continue;
+			}
 			if (((targetCat & canTargetCat) == 0)
 				|| (isAntiStatic && edef->IsMobile())
 				|| circuit->GetCircuitDef(edef->GetId())->IsIgnore()
@@ -313,6 +316,16 @@ void CScoutTask::FallbackScout(CCircuitUnit* unit, bool isUpdating)
 	if (!geom::is_valid(position)) {
 		position = terrainMgr->GetRandomMovePosition(unit);
 	}
+	if (avoidStaticDefences) {
+		for (int attempt=0;attempt<8 && !StaticDefenceSafe(unit,position);++attempt) {
+			position=circuit->GetMilitaryManager()->GetScoutPosition(unit);
+		}
+		if (!StaticDefenceSafe(unit,position)) {
+			if (unit->GetTravelAct() != nullptr) unit->GetTravelAct()->StateWait();
+			TRY_UNIT(circuit,unit, unit->CmdStop(); )
+			return;
+		}
+	}
 
 	CPathFinder* pathfinder = circuit->GetPathfinder();
 	std::shared_ptr<IPathQuery> query = pathfinder->CreatePathSingleQuery(
@@ -330,6 +343,14 @@ void CScoutTask::ApplyScoutPath(const CQueryPathSingle* query)
 	const std::shared_ptr<CPathInfo>& pPath = query->GetPathInfo();
 	CCircuitUnit* unit = query->GetUnit();
 
+	if (avoidStaticDefences) {
+		for (const AIFloat3& point : pPath->posPath) {
+			if (StaticDefenceSafe(unit,point)) continue;
+			if (unit->GetTravelAct() != nullptr) unit->GetTravelAct()->StateWait();
+			TRY_UNIT(manager->GetCircuit(),unit, unit->CmdStop(); )
+			return;
+		}
+	}
 	if ((pPath->path.size() > 2) && (unit->GetTravelAct() != nullptr)) {
 //		position = path.back();
 		unit->GetTravelAct()->SetPath(pPath);
@@ -344,6 +365,26 @@ void CScoutTask::ApplyScoutPath(const CQueryPathSingle* query)
 	TRY_UNIT(circuit, unit,
 		unit->CmdMoveTo(position, UNIT_CMD_OPTION, frame + FRAMES_PER_SEC * 60);
 	)
+}
+
+bool CScoutTask::StaticDefenceSafe(const CCircuitUnit* unit,
+	const AIFloat3& pos) const
+{
+	if (unit == nullptr || !avoidStaticDefences) return true;
+	CCircuitAI* circuit=manager->GetCircuit();
+	const float margin=std::max(0.f,staticDefenceMargin);
+	for (const auto& entry : circuit->GetEnemyInfos()) {
+		CEnemyInfo* enemy=entry.second;
+		if (enemy == nullptr || enemy->IsHidden()) continue;
+		CCircuitDef* def=enemy->GetCircuitDef();
+		if (def == nullptr || def->IsMobile()
+			|| (!def->HasSurfToWater() && !def->HasSubToWater())) continue;
+		const float range=std::max(def->GetMaxRange(CCircuitDef::RangeType::LAND),
+			def->GetMaxRange(CCircuitDef::RangeType::WATER))+margin;
+		if (range>0.f && pos.SqDistance2D(enemy->GetPos())<=SQUARE(range))
+			return false;
+	}
+	return true;
 }
 
 } // namespace circuit

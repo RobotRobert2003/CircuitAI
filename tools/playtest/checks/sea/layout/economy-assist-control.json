@@ -1,0 +1,11 @@
+{
+  "stop_minute": 6,
+  "expect": [
+    {"key": "observer", "pattern": "SeaEconomyAssist\\] observer ready", "by_minute": 1, "scope": "any"},
+    {"key": "completion", "pattern": "SeaEconomyAssistProbe\\] DONE", "by_minute": 6, "scope": "any"}
+  ],
+  "forbid": [
+    {"key": "errors", "pattern": "INVARIANT|SCRIPT CRASH|: ERR\\s+:|has crashed|Lib exception|SeaEconomyAssist\\] FAIL|SeaEconomyAssistProbe\\] FAIL|DenseFixture\\] FAIL|Error in.*sea_economy_assist", "scope": "any"},
+    {"key": "disabled-assistance", "pattern": "SeaEconomyAssist\\] PASS shared|\\[SEA\\]\\[EconomyAssist\\]", "scope": "any"}
+  ]
+}

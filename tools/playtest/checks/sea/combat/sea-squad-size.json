@@ -1,0 +1,19 @@
+{
+  "stop_minute": 5,
+  "expect": [
+    {"key": "loaded", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "four", "pattern": "\\[SEA\\]\\[Squad\\].*hold.*gatheredShips=4", "scope": "any", "by_minute": 1},
+    {"key": "five", "pattern": "\\[SEA\\]\\[Squad\\].*launch.*gatheredShips=5 nextWave=9", "scope": "any", "after_key": "four", "by_minute": 1.3},
+    {"key": "rebuild", "pattern": "\\[SEA\\]\\[Squad\\].*fallback casualties", "scope": "any", "after_key": "five", "by_minute": 2},
+    {"key": "nine", "pattern": "\\[SEA\\]\\[Squad\\].*launch.*gatheredShips=9 nextWave=13", "scope": "any", "after_key": "rebuild", "by_minute": 4},
+    {"key": "rebuild-again", "pattern": "\\[SEA\\]\\[Squad\\].*fallback casualties.*nextWave=13", "scope": "any", "after_key": "nine", "by_minute": 4.5}
+  ],
+  "forbid": [
+    {"key": "understrength", "pattern": "\\[SEA\\]\\[Squad\\].*(?:launch|reinforce).*gatheredShips=[0-4] ", "scope": "any"},
+    {"key": "eight", "pattern": "\\[SEA\\]\\[Squad\\].*launch.*gatheredShips=8 ", "scope": "any"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena|Removed widget: SEA combat arena", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

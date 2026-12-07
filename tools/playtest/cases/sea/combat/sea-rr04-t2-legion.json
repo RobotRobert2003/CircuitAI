@@ -1,0 +1,21 @@
+{
+  "name": "sea-rr04-t2-legion",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-rr04-t2-legion.json",
+  "settings": {
+    "RR04MinimumAA": 0,
+    "RR04MinimumCruisers": 0,
+    "RR04MissileShips": 0
+  },
+  "rr04_t1_production_observer": true,
+  "rr04_t2_factory_fixture": true,
+  "groups": [
+    {"unit": "legadvshipyard", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "leganavyconsub", "team": 0, "count": 3, "position": [2500, 4200], "columns": 3, "spacing": 120},
+    {"unit": "leganavyantinukecarrier", "team": 0, "count": 1, "position": [2700, 4600]},
+    {"unit": "leganavyradjamship", "team": 0, "count": 1, "position": [2800, 4600]}
+  ]
+}

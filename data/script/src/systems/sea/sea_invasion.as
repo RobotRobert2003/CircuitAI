@@ -29,6 +29,23 @@ namespace SeaInvasion {
         return advanced ? (side=="armada" ? "armmar" : side=="cortex" ? "corshiva" : "legjav")
             : (side=="armada" ? "armcroc" : side=="cortex" ? "corsala" : "legamphtank");
     }
+    string HoverProduct(const string &in side) {
+        return side=="armada" ? "armlun" : side=="cortex" ? "corsok" : "legehovertank";
+    }
+    bool ProductOf(const CCircuitDef@ d) {
+        if (d is null) return false;
+        const string side=UnitHelpers::GetSideForUnitName(d.GetName());
+        return d.GetName()==Product(side,false) || d.GetName()==Product(side,true)
+            || d.GetName()==HoverProduct(side);
+    }
+    CCircuitDef@ GantryProduct(CCircuitUnit@ yard,const string &in side) {
+        CCircuitDef@ assault=ai.GetCircuitDef(Product(side,true));
+        CCircuitDef@ hover=ai.GetCircuitDef(HoverProduct(side));
+        if (hover is null || !yard.circuitDef.CanBuild(hover) || !hover.IsAvailable(ai.frame)) return assault;
+        const int assaultCount=assault is null ? 0 : assault.count+aiFactoryMgr.GetPendingRecruitCount(assault);
+        const int hoverCount=hover.count+aiFactoryMgr.GetPendingRecruitCount(hover);
+        return SeaMath::GantryHoverTurn(assaultCount,hoverCount,3) ? hover : assault;
+    }
     bool Factory(const CCircuitDef@ d) {
         if (d is null) return false;
         const string side=UnitHelpers::GetSideForUnitName(d.GetName());
@@ -105,7 +122,11 @@ namespace SeaInvasion {
             CCircuitUnit@ u=ai.GetTeamUnit(SeaCombat::owned[i]);
             // Explicit SEA hull eligibility is authoritative. Some faction
             // profiles omit generic ASSAULT/SKIRM labels on valid warships.
-            if (!SeaOperations::Eligible(u) || u.GetBuildProgress()<1 || SeaOperations::Escort(u.circuitDef)
+            const bool nativeCover=Global::RoleSettings::Sea::RR04Combat && u !is null
+                && SeaOperations::NativeSurfaceUnit(u) && u.GetRulesParam("carrier_host_unit_id",-1)<0
+                && u.task !is null && u.task.GetType()!=int(Task::Type::PLAYER)
+                && u.task.GetType()!=int(Task::Type::RETREAT) && !u.task.IsExternalControlled();
+            if ((!nativeCover && !SeaOperations::Eligible(u)) || u.GetBuildProgress()<1 || SeaOperations::Escort(u.circuitDef)
                 || aiBattle.WaterBody(u.GetPos(ai.frame),false)!=body || MapHelpers::SqDist(p,u.GetPos(ai.frame))>900*900) continue;
             cover+=u.circuitDef.costM; surface=surface || u.circuitDef.HasSurfToLand();
         }
@@ -121,9 +142,10 @@ namespace SeaInvasion {
         if (body<0) return;
         coverage=aiBattle.GetWaterSurveyCoverage(body,Global::RoleSettings::Sea::InvasionSurveySeconds*SECOND);
         const int enemies=aiBattle.GetWaterEnemyCount(body);
-        if (coverage<1 || enemies!=0) quiet=-1;
+        if (coverage<Global::RoleSettings::Sea::InvasionSecureCoverage || enemies!=0) quiet=-1;
         else if (quiet<0) quiet=ai.frame;
-        const bool next=SeaMath::SeaSecured(body,coverage,enemies,quiet<0 ? -1 : ai.frame-quiet,Global::RoleSettings::Sea::InvasionQuietSeconds*SECOND);
+        const bool next=SeaMath::SeaSecured(body,coverage,Global::RoleSettings::Sea::InvasionSecureCoverage,
+            enemies,quiet<0 ? -1 : ai.frame-quiet,Global::RoleSettings::Sea::InvasionQuietSeconds*SECOND);
         if (next!=secured || ai.frame-logAt>=60*SECOND) {
             logAt=ai.frame; GenericHelpers::LogUtil("[SEA][Invasion] survey body="+body+" coverage="+coverage+" enemies="+enemies+" secured="+next,1);
             if (site.x>=0) {
@@ -333,14 +355,15 @@ namespace SeaInvasion {
         if (!Active() || yard is null || !Factory(yard.circuitDef)) return null;
         if (Lifecycle::IsRetiring(yard) || SeaFactories::Hold(yard)) return aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND));
         const string side=UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName());
-        CCircuitDef@ d=ai.GetCircuitDef(Product(side,yard.circuitDef.GetName()==Gantry(side)));
+        const bool advanced=yard.circuitDef.GetName()==Gantry(side);
+        CCircuitDef@ d=advanced ? GantryProduct(yard,side)
+            : ai.GetCircuitDef(Product(side,false));
         return SeaFactories::Recruit(yard,d,Task::RecruitType::FIREPOWER);
     }
     bool Member(CCircuitUnit@ u) {
         if (u is null || u.GetBuildProgress()<1 || u.task is null || u.task.GetType()==int(Task::Type::PLAYER)
             || u.task.GetType()==int(Task::Type::RETREAT) || u.task.IsExternalControlled()) return false;
-        const string side=UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
-        return u.circuitDef.GetName()==Product(side,false) || u.circuitDef.GetName()==Product(side,true);
+        return ProductOf(u.circuitDef);
     }
     bool Order(Wave@ w,const AIFloat3 &in from,const AIFloat3 &in to,bool dry,bool fight) {
         array<AIFloat3>@ points=aiBattle.GetUnitTerrainRoute(ai.GetCircuitDef(w.defId),from,to,dry,1,6,8,0);

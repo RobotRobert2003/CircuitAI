@@ -39,8 +39,14 @@ namespace SeaScoutRaids {
         for (uint i=0;i<SeaPatrol::boats.length();++i) Basin(SeaPatrol::boats[i].body);
         for (uint g=0;g<groups.length();++g) {
             Group@ group=groups[g];
+            SeaDebug::Decision@ debug;
+            if (SeaDebug::Active())
+                @debug=SeaDebug::Begin("scout-raid-"+group.body,"scout raid",group.position,group.members);
             SeaPatrol::Raid@ air=SeaPatrol::Basin(group.body);
-            if (air.present) { Clear(group); continue; }
+            if (air.present) {
+                if (debug !is null) debug.reason="scout raid blocked by air threat";
+                Clear(group); continue;
+            }
             float range=1e30f; int eligible=0; AIFloat3 centre(0,0,0);
             for (uint i=0;i<SeaPatrol::boats.length();++i) {
                 SeaPatrol::Boat@ boat=SeaPatrol::boats[i];
@@ -49,24 +55,54 @@ namespace SeaScoutRaids {
                 range=AiMin(range,unit.circuitDef.GetMaxRange(1));
                 centre=centre+unit.GetPos(ai.frame); ++eligible;
             }
-            if (eligible<Global::RoleSettings::Sea::ScoutRaidMinimumShips+Global::RoleSettings::Sea::ScoutRaidSurveyReserve) { if (group.target>=0) Clear(group); continue; }
+            if (debug !is null) debug.metrics="eligible_ships="+eligible
+                +";minimum_ships="+Global::RoleSettings::Sea::ScoutRaidMinimumShips
+                +";survey_reserve="+Global::RoleSettings::Sea::ScoutRaidSurveyReserve
+                +";cooldown_frame="+group.cooldown;
+            if (eligible<Global::RoleSettings::Sea::ScoutRaidMinimumShips+Global::RoleSettings::Sea::ScoutRaidSurveyReserve) {
+                if (debug !is null) debug.reason="scout raid needs ships plus survey reserve";
+                if (group.target>=0) Clear(group); continue;
+            }
             centre=centre/float(eligible);
             int selected=-1; float best=1e30f;
+            AIFloat3 assigned;
+            const bool hasAssigned=SeaSquads::AssignedGoalForBody(group.body,assigned);
             for (int i=0;i<SeaPatrol::seaContacts;++i) {
-                if (aiBattle.GetSeaForceBody(i)!=group.body) continue;
+                SeaDebug::Candidate@ row;
+                if (debug !is null) @row=SeaDebug::Add(debug,aiBattle.GetSeaForceId(i),
+                    aiBattle.GetSeaForceTeam(i),aiBattle.GetSeaForcePos(i),aiBattle.GetSeaForceCost(i));
+                if (aiBattle.GetSeaForceBody(i)!=group.body) { SeaDebug::Reject(row,"different water body"); continue; }
                 const int definitionId=aiBattle.GetSeaForceDefId(i);
                 const CCircuitDef@ definition=definitionId>=0 ? ai.GetCircuitDef(definitionId) : null;
-                if (!Vulnerable(definition,aiBattle.GetSeaForceFlags(i),range)) continue;
+                if (!Vulnerable(definition,aiBattle.GetSeaForceFlags(i),range)) {
+                    SeaDebug::Reject(row,"not a vulnerable surface target at scout range"); continue;
+                }
                 const AIFloat3 position=aiBattle.GetSeaForcePos(i);
                 const float distance=MapHelpers::SqDist(centre,position);
                 const float radius=Global::RoleSettings::Sea::ScoutRaidRecruitRadius;
-                if (distance>radius*radius) continue;
+                if (distance>radius*radius) { SeaDebug::Reject(row,"outside recruitment radius"); continue; }
+                if (!SeaSquads::OwnsPosition(group.body,position)) { SeaDebug::Reject(row,"outside assigned sector"); continue; }
+                const float baseDistance=hasAssigned
+                    ? MapHelpers::SqDist(position,assigned) : 0.0f;
+                const float score=baseDistance+distance*.25f;
+                if (row !is null) row.metrics="distance_sq="+SeaDebug::Number(distance)
+                    +";score="+SeaDebug::Number(score)+";range="+SeaDebug::Number(range);
                 if (aiBattle.GetSeaForceId(i)==group.target) { selected=i; break; }
-                if (distance<best) { best=distance; selected=i; }
+                if (score<best) { best=score; selected=i; }
             }
-            if (selected<0) { if (group.target>=0) Clear(group); continue; }
+            if (selected<0) {
+                if (debug !is null) debug.reason="no eligible scout raid target";
+                if (group.target>=0) Clear(group); continue;
+            }
             const int target=aiBattle.GetSeaForceId(selected);
-            if (group.target<0 && ai.frame<group.cooldown) continue;
+            if (debug !is null) {
+                debug.target=target; debug.position=centre; debug.reason="scout raid target accepted";
+                for (uint c=0;c<debug.candidateCount;++c)
+                    if (debug.candidates[c].id==target) debug.candidates[c].reason="selected";
+            }
+            if (group.target<0 && ai.frame<group.cooldown) {
+                if (debug !is null) debug.reason="scout raid cooldown"; continue;
+            }
             const AIFloat3 position=aiBattle.GetSeaForcePos(selected);
             if (group.target!=target) {
                 group.members.resize(0); group.memberSlots.deleteAll();
@@ -136,6 +172,9 @@ namespace SeaScoutRaids {
         if (group.target<0 || slot<0 || !Eligible(unit)) {
             if (boat.mode==3) { SeaPatrol::Release(boat); boat.mode=-1; boat.until=0; }
             return false;
+        }
+        if (!SeaSquads::OwnsPosition(group.body,group.position)) {
+            Clear(group); SeaPatrol::Release(boat); boat.mode=-1; boat.until=0; return false;
         }
         if (group.attacking && int(group.members.length())<Global::RoleSettings::Sea::ScoutRaidMinimumShips) {
             Invariants::Violation("INV-184",""+group.body,"SEA scout attack has insufficient assembled members");

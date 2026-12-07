@@ -1,0 +1,16 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {"key": "observer", "pattern": "SeaEconomyAssist\\] observer ready", "by_minute": 1, "scope": "any"},
+    {"key": "tidal-assist", "pattern": "SeaEconomyAssist\\] PASS shared unit=armtide", "by_minute": 4, "scope": "any"},
+    {"key": "converter-assist", "pattern": "SeaEconomyAssist\\] PASS shared unit=armfmkr", "by_minute": 4, "scope": "any"},
+    {"key": "tidal-cap", "pattern": "SeaEconomyAssistProbe\\] PASS cap unit=armtide", "by_minute": 4, "scope": "any"},
+    {"key": "converter-cap", "pattern": "SeaEconomyAssistProbe\\] PASS cap unit=armfmkr", "by_minute": 4, "scope": "any"},
+    {"key": "cancellation", "pattern": "SeaEconomyAssist\\] cancel target=", "by_minute": 4, "scope": "any"},
+    {"key": "destruction", "pattern": "SeaEconomyAssist\\] PASS destroyed target=", "by_minute": 4, "scope": "any"},
+    {"key": "completion", "pattern": "SeaEconomyAssistProbe\\] DONE", "by_minute": 4, "scope": "any"}
+  ],
+  "forbid": [
+    {"key": "errors", "pattern": "INVARIANT|SCRIPT CRASH|: ERR\\s+:|has crashed|Lib exception|SeaEconomyAssist\\] FAIL|SeaEconomyAssistProbe\\] FAIL|DenseFixture\\] FAIL|Error in.*sea_economy_assist", "scope": "any"}
+  ]
+}

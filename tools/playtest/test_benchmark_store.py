@@ -17,6 +17,36 @@ from test_storage import archived_game
 
 
 class BenchmarkStoreTests(unittest.TestCase):
+    def setUp(self):
+        environment=patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('CIRCUIT_EVIDENCE_DIRECTORY',None)
+        directory=patch.object(benchmark_store,'EVIDENCE_DIRECTORY',None)
+        directory.start()
+        self.addCleanup(directory.stop)
+
+    def test_plain_evidence_directory_needs_no_repository_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, CIRCUIT_EVIDENCE_DIRECTORY=tmp)
+            result = subprocess.run(
+                [sys.executable, str(Path(benchmark_store.__file__)), 'validation'],
+                env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(Path(result.stdout.strip()), Path(tmp).resolve() / 'build-validation')
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_plain_evidence_directory_refuses_source_checkout_and_missing_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in (benchmark_store.SOURCE_ROOT, Path(tmp) / 'missing'):
+                with self.subTest(path=path):
+                    result = subprocess.run(
+                        [sys.executable, str(Path(benchmark_store.__file__)), 'validation'],
+                        env=dict(os.environ, CIRCUIT_EVIDENCE_DIRECTORY=str(path)),
+                        text=True, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((Path(tmp) / 'missing').exists())
+
     def test_environment_override_selects_another_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, CIRCUIT_BENCHMARK_REPO=tmp)

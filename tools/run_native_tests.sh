@@ -44,7 +44,7 @@ tests+=(job_queue_test double_buffer_test)
 tests+=(owned_definition_index_test)
 tests+=(clearing_corridor_test)
 tests+=(air_pad_test)
-tests+=(ranged_policy_test support_station_test group_cohesion_test disengage_test action_why_test air_defence_test rush_response_test rush_hold_test repair_crew_test)  # smrt-test-sea battle groups (#49, #66)
+tests+=(ranged_policy_test support_station_test group_cohesion_test disengage_test action_why_test air_defence_test rush_response_test rush_hold_test repair_crew_test squad_recovery_test)  # SEA remediation and smrt-test-sea battle groups (#49, #66)
 extra_sources() {
 	case "$1" in
 		lane_solver_test|terrain_route_test) echo "src/circuit/terrain/LaneSolver.cpp" ;;

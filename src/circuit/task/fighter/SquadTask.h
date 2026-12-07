@@ -9,11 +9,21 @@
 #define SRC_CIRCUIT_TASK_FIGHTER_SQUADTASK_H_
 
 #include "task/fighter/FighterTask.h"
+#include "task/fighter/SquadRecovery.h"
 #include "terrain/path/MicroPather.h"
 
 #include <memory>
 
 namespace circuit {
+
+class CCircuitDef;
+
+struct SNavalCombat {
+	springai::AIFloat3 home = springai::AIFloat3(-1.f, 0.f, -1.f);
+	float localRadius = 0.f;
+	float homeRadius = 0.f;
+	bool defend = false;
+};
 
 class ISquadTask: public IFighterTask {
 protected:
@@ -23,13 +33,39 @@ public:
 
 	virtual void AssignTo(CCircuitUnit* unit) override;
 	virtual void RemoveAssignee(CCircuitUnit* unit) override;
+	virtual void OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 
 	virtual void Merge(ISquadTask* task);
+	void SetCasualtyRecovery(
+		const std::shared_ptr<squad_recovery::SState>& recovery);
+	void CopyCasualtyRecoveryFrom(const ISquadTask& other);
+	void CopyNavalCombatPolicyFrom(const ISquadTask& other);
+	void SetStaticDefencePolicy(int minimumShips, float rangeMargin);
+	void SetMinimumAttackShips(int minimumShips);
+	void SetNavalFormation(int columns, float laneSpacing, float rowSpacing);
 
 	const std::map<float, std::set<CCircuitUnit*>>& GetRangeUnits() const { return rangeUnits; }
 
 	CCircuitUnit* GetLeader() const { return leader; }
 	const springai::AIFloat3& GetLeaderPos(int frame) const;
+	const SNavalCombat& GetNavalCombat() const { return navalCombat; }
+	virtual void SetNavalCombat(const SNavalCombat& value) { navalCombat = value; }
+	bool TreatSupportAsCombat() const { return supportAsCombat; }
+	void SetSupportAsCombat(bool value) { supportAsCombat = value; }
+	const std::shared_ptr<squad_recovery::SState>& GetCasualtyRecovery() const
+	{
+		return casualtyRecovery;
+	}
+	bool IsCasualtyRecoveryActive() const
+	{
+		return casualtyRecovery != nullptr && casualtyRecovery->active;
+	}
+	bool RequiresStaticDefencePack(float staticRange) const;
+	bool RequiresStaticDefencePack(float staticRange, int liveShips) const;
+	bool StaticDefencePackReady(float staticRange) const;
+	int GetStaticDefenceMinimumShips() const { return staticDefenceMinimumShips; }
+	bool AttackPackReady() const;
+	int GetMinimumAttackShips() const { return minimumAttackShips; }
 
 private:
 	void FindLeader(decltype(units)::iterator itBegin, decltype(units)::iterator itEnd);
@@ -38,8 +74,11 @@ private:
 	ISquadTask* CheckMergeTask();
 
 protected:
+	bool IsSupportFollower(const CCircuitDef* def) const;
 	ISquadTask* GetMergeTask();
 	bool IsMustRegroup();
+	bool CanMergeCasualtyRecovery(const ISquadTask& other) const;
+	bool UpdateCasualtyRecovery();
 	// a live straggler leaves the squad and gets a new task (never Garbage'd)
 	void ReleaseStragglers(const std::vector<CCircuitUnit*>& stragglers, const char* why);
 	void ActivePath(float speed = NO_SPEED_LIMIT);
@@ -64,6 +103,18 @@ protected:
 	// Squad attack cadence is separate from IFighterTask's individual orders.
 	// cppcheck-suppress duplInheritedMember
 	int attackFrame;
+	SNavalCombat navalCombat;
+	bool supportAsCombat = false;
+	std::shared_ptr<squad_recovery::SState> casualtyRecovery;
+	int staticDefenceMinimumShips = 0;
+	float staticDefenceRangeMargin = 0.f;
+	int minimumAttackShips = 0;
+	int navalFormationColumns = 0;
+	float navalFormationLaneSpacing = 0.f;
+	float navalFormationRowSpacing = 0.f;
+	int recoveryNextMoveFrame = -1;
+	int recoveryPatrolStep = 0;
+	bool handlingDestroyedUnit = false;
 
 #ifdef DEBUG_VIS
 public:

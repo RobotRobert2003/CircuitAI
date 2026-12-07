@@ -1,5 +1,6 @@
 // Helpers & Role Handlers
 #include "systems/presentation/commands.as"
+#include "systems/presentation/sea_debug.as"
 #include "systems/diagnostics/artillery_policy.as"
 #include "helpers/common/generic_helpers.as"
 #include "helpers/spatial/map_helpers.as"

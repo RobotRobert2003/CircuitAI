@@ -166,6 +166,7 @@ private:
 	CCircuitUnit* RegisterTeamUnit(ICoreUnit::Id unitId);
 	CCircuitUnit* RegisterTeamUnit(ICoreUnit::Id unitId, springai::Unit* u);
 	void UnregisterTeamUnit(CCircuitUnit* unit);
+	int ReconcileTeamUnits();
 	void DeleteTeamUnit(CCircuitUnit* unit);
 public:
 	void GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId);
