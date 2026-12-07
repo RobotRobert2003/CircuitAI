@@ -145,7 +145,7 @@ namespace LaneReserve {
             }
             if (progress >= 1.0f) {
                 const float jr = aiMilitaryMgr.JammerRadius(u.circuitDef);
-                if (jr > 0.0f) { jPos.insertLast(u.GetPos(ai.frame)); jRad.insertLast(jr); jId.insertLast(u.id); }
+                if (jr >= Global::LaneReserve::JammerMinRadius) { jPos.insertLast(u.GetPos(ai.frame)); jRad.insertLast(jr); jId.insertLast(u.id); }
             }
         }
         // The furthest lane porc (within LaneHalfWidth of the axis), else the furthest of all.

@@ -19,6 +19,7 @@ namespace Global { namespace LaneReserve {
     int FrontMax = 16;                     // at most this many front porc are guarded
     float JammerSearch = 1600.0f;          // a static jammer of ours this close to the post ...
     float JammerShare = 0.75f;             // ... keeps the post within this share of its jam radius
+    float JammerMinRadius = 200.0f;        // a static whose jam radius is smaller is no jammer (headless 12-06: radius-8 statics pinned the post)
     // Not recruited: Ambassador armmerl, Negotiator corvroc, Boreas legavroc (owner); the mobile antinukes Umbrella
     // armscab, Saviour cormabm, Hera legavantinuke (MobileAntiNuke drives them). Checked against units.json 2026-12-06.
     array<string> Excluded = {"armmerl", "corvroc", "legavroc", "armscab", "cormabm", "legavantinuke"};
