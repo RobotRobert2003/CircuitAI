@@ -1031,7 +1031,7 @@
 		"armfido": {
 			"role": ["assault"],
 			"attribute": ["siege", "ranged"],
-			"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+			"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 			"slow_target": true,
 			"retreat": 0.5,
 			"threat":{"air": 0.0, "water": 0.0, "surf": 1.0},
@@ -1474,7 +1474,7 @@
 		"cormort": {
 			"role": ["assault"],
 			"attribute":["support", "ranged"],
-			"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "move_floor_seconds": 1},  //was siege too - but evtl not working correct
+			"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "move_floor_seconds": 1},  //was siege too - but evtl not working correct
 			"retreat": 0.85
 		},
 		"corhrk": {
