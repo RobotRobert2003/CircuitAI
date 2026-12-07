@@ -5,11 +5,13 @@
 #include "control/kernel/ActionWhy.h"
 #include "module/MilitaryManager.h"
 #include "task/builder/BuilderTask.h"
+#include "task/fighter/DefendTask.h"
 #include "task/fighter/FighterTask.h"
 #include "task/fighter/RangedWorld.h"
 #include "task/fighter/SquadTask.h"
 #include "unit/CircuitDef.h"
 #include "unit/CircuitUnit.h"
+#include "unit/action/TravelAction.h"
 #include "CircuitAI.h"
 
 #include "UnitDef.h"
@@ -81,6 +83,7 @@ struct STaskMonitor {
 	const char* activity;
 	std::string reason;
 	int target = -1;
+	const char* motion = "holding";
 };
 
 STaskMonitor DescribeTask(const IFighterTask* task)
@@ -89,6 +92,10 @@ STaskMonitor DescribeTask(const IFighterTask* task)
 	STaskMonitor result{"moving_to", "mission"};
 	result.target = task->GetTarget() == nullptr ? -1 : task->GetTarget()->GetId();
 	const auto recovery = squad == nullptr ? nullptr : squad->GetCasualtyRecovery();
+	if (squad != nullptr && squad->GetLeader() != nullptr) {
+		const ITravelAction* travel = squad->GetLeader()->GetTravelAct();
+		result.motion = travel != nullptr && travel->IsActive() ? "moving" : "holding";
+	}
 	if (recovery != nullptr && recovery->active) {
 		result.activity = "regrouping";
 		result.reason = "casualty_recovery_"
@@ -98,11 +105,15 @@ STaskMonitor DescribeTask(const IFighterTask* task)
 		&& task->GetFightType() != IFighterTask::FightType::ATTACK) {
 		result.activity = "waiting";
 		result.reason = "minimum_attack_ships";
+	} else if (dynamic_cast<const CDefendTask*>(task) != nullptr
+		&& static_cast<const CDefendTask*>(task)->IsGather()) {
+		result.activity = "defending";
+		result.reason = "packet_regroup_or_staging";
 	} else {
 		switch (task->GetState()) {
 			case IUnitTask::State::ROAM:
 				result.activity = task->GetFightType() == IFighterTask::FightType::DEFEND
-					? "holding_or_moving" : "moving_to";
+					? "defending" : "attacking";
 				result.reason = result.target >= 0 ? "enemy_contact"
 					: task->GetFightType() == IFighterTask::FightType::DEFEND
 						? "waiting_for_attack_condition" : "task_destination";
@@ -197,7 +208,8 @@ std::string DescribeGroups(CCircuitAI* ai, int minTaskMembers)
 			const STaskMonitor status = DescribeTask(task);
 			out += "," + std::string(status.activity) + "," + status.reason
 				+ "," + std::to_string(status.target)
-				+ "," + NameOf(TASK_STATE_NAMES, int(task->GetState())) + ";";
+				+ "," + NameOf(TASK_STATE_NAMES, int(task->GetState()))
+				+ "," + status.motion + ";";
 		}
 	}
 	return out;
@@ -219,6 +231,7 @@ std::string DescribeUnit(CCircuitAI* ai, int unitId)
 			const auto& goal = fighter->GetPosition();
 			out += std::string(",fight=") + NameOf(FIGHT_NAMES, int(fighter->GetFightType()))
 				+ ",ta=" + status.activity + ",tr=" + status.reason
+				+ ",tm=" + status.motion
 				+ ",tx=" + Num(goal.x, 0) + ",tz=" + Num(goal.z, 0)
 				+ ",tt=" + std::to_string(status.target);
 		}

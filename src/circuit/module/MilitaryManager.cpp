@@ -1017,6 +1017,12 @@ int CMilitaryManager::UnitIdle(CCircuitUnit* unit)
 
 int CMilitaryManager::UnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
+	for (const auto& recovery : seaCasualtyRecoveries) {
+		if (recovery->members.find(unit->GetId()) != recovery->members.end()) {
+			recovery->NoteContact(circuit->GetLastFrame());
+		}
+	}
+
 	auto search = damagedHandler.find(unit->GetCircuitDef()->GetId());
 	if (search != damagedHandler.end()) {
 		search->second(unit, attacker);
@@ -1030,9 +1036,9 @@ int CMilitaryManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	if (unit->GetCircuitDef()->IsAttrFence()) {
 		UnmarkPorc(unit);
 	}
-	if (dynamic_cast<ISquadTask*>(unit->GetTask()) == nullptr) {
-		for (const auto& recovery : seaCasualtyRecoveries) {
-			recovery->Destroy(unit->GetId());
+	for (const auto& recovery : seaCasualtyRecoveries) {
+		if (recovery->Destroy(unit->GetId())) {
+			recovery->NoteContact(circuit->GetLastFrame());
 		}
 	}
 
@@ -1197,7 +1203,8 @@ bool CMilitaryManager::IsSquadSupportAsCombat(const IUnitTask* task) const
 }
 
 bool CMilitaryManager::SetSquadCasualtyRecovery(IUnitTask* task, const AIFloat3& home,
-	float lossShare, float overfillShare, float regroupRadius, int moveSeconds)
+	float lossShare, float overfillShare, float regroupRadius, int moveSeconds,
+	int quietSeconds)
 {
 	auto* squad = dynamic_cast<ISquadTask*>(task);
 	if (squad == nullptr || squad->IsDead() || squad->GetManager() != this
@@ -1207,11 +1214,11 @@ bool CMilitaryManager::SetSquadCasualtyRecovery(IUnitTask* task, const AIFloat3&
 		|| !std::isfinite(lossShare) || lossShare <= 0.f || lossShare > 1.f
 		|| !std::isfinite(overfillShare) || overfillShare < 0.f
 		|| !std::isfinite(regroupRadius) || regroupRadius <= 0.f
-		|| moveSeconds <= 0) {
+		|| moveSeconds <= 0 || quietSeconds <= 0) {
 		return false;
 	}
 	const squad_recovery::SPolicy policy{true, lossShare, overfillShare,
-		regroupRadius, moveSeconds};
+		regroupRadius, moveSeconds, quietSeconds};
 	std::shared_ptr<squad_recovery::SState> recovery;
 	for (const auto& existing : seaCasualtyRecoveries) {
 		if (existing->policy.SameAs(policy)
@@ -1270,7 +1277,8 @@ int CMilitaryManager::ClaimSquadCasualtyRecovery(ISquadTask* caller)
 	return claimed;
 }
 
-bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller)
+bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller,
+	bool allowDispersed)
 {
 	if (caller == nullptr || caller->IsDead() || caller->GetManager() != this) return false;
 	const auto recovery = caller->GetCasualtyRecovery();
@@ -1312,7 +1320,9 @@ bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller)
 		if (attack == nullptr && squad != nullptr) attack = dynamic_cast<CAttackTask*>(squad);
 		units.push_back(unit);
 	}
-	if (!squad_recovery::CloselyGrouped(positions,recovery->policy.regroupRadius)) return false;
+	const bool compact =
+		squad_recovery::ChainConnected(positions,recovery->policy.regroupRadius);
+	if (!compact && !allowDispersed) return false;
 	if (units.empty()) return false;
 	if (attack == nullptr) {
 		attack = dynamic_cast<CAttackTask*>(
@@ -1335,8 +1345,9 @@ bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller)
 	}
 	recovery->TryResume(true);
 	circuit->LOG(
-		"SEA_RECOVERY: fleet resume live=%i target=%.0f committed=%.0f compact=1 furthest=%.0f attack=%i",
-		int(recovery->members.size()), target, commitment, furthest, attack->GetSeaDebugId());
+		"SEA_RECOVERY: fleet resume live=%i target=%.0f committed=%.0f compact=%i furthest=%.0f attack=%i",
+		int(recovery->members.size()), target, commitment, int(compact),
+		furthest, attack->GetSeaDebugId());
 	return true;
 }
 
@@ -1500,11 +1511,11 @@ bool CMilitaryManager::ReleaseGather(IUnitTask* task, const std::vector<int>& un
 	auto* squad = dynamic_cast<ISquadTask*>(attack);
 	if (squad != nullptr) {
 		squad->CopyCasualtyRecoveryFrom(*gather);
+			squad->CopyNavalCombatPolicyFrom(*gather);
 	}
 	if (auto* focusedAttack = dynamic_cast<CAttackTask*>(attack);
 		focusedAttack != nullptr && geom::is_valid(focus)) {
 		focusedAttack->SetAttackFocus(focus, gather->GetAttackFocusRadius());
-		focusedAttack->SetNavalCombat(gather->GetNavalCombat());
 	}
 	for (CCircuitUnit* unit : selected) {
 		AssignTask(unit, attack);

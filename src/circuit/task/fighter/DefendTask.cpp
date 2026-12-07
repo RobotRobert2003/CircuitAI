@@ -168,13 +168,12 @@ void CDefendTask::Update()
 			}
 			IFighterTask* task = militaryMgr->Enqueue(TaskF::Common(promote));
 			if (auto* squad = dynamic_cast<ISquadTask*>(task)) {
-				squad->SetSupportAsCombat(TreatSupportAsCombat());
 				squad->CopyCasualtyRecoveryFrom(*this);
+				squad->CopyNavalCombatPolicyFrom(*this);
 			}
             if (IsGather() && geom::is_valid(attackFocus)) {
                 if (auto* attack = dynamic_cast<CAttackTask*>(task)) {
                     attack->SetAttackFocus(attackFocus, attackFocusRadius);
-					attack->SetNavalCombat(GetNavalCombat());
                 }
             }
 			decltype(units) tmpUnits = units;

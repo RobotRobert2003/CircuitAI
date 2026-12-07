@@ -39,6 +39,7 @@ public:
 	void SetCasualtyRecovery(
 		const std::shared_ptr<squad_recovery::SState>& recovery);
 	void CopyCasualtyRecoveryFrom(const ISquadTask& other);
+	void CopyNavalCombatPolicyFrom(const ISquadTask& other);
 	void SetStaticDefencePolicy(int minimumShips, float rangeMargin);
 	void SetMinimumAttackShips(int minimumShips);
 	void SetNavalFormation(int columns, float laneSpacing, float rowSpacing);

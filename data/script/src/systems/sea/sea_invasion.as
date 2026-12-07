@@ -142,9 +142,10 @@ namespace SeaInvasion {
         if (body<0) return;
         coverage=aiBattle.GetWaterSurveyCoverage(body,Global::RoleSettings::Sea::InvasionSurveySeconds*SECOND);
         const int enemies=aiBattle.GetWaterEnemyCount(body);
-        if (coverage<1 || enemies!=0) quiet=-1;
+        if (coverage<Global::RoleSettings::Sea::InvasionSecureCoverage || enemies!=0) quiet=-1;
         else if (quiet<0) quiet=ai.frame;
-        const bool next=SeaMath::SeaSecured(body,coverage,enemies,quiet<0 ? -1 : ai.frame-quiet,Global::RoleSettings::Sea::InvasionQuietSeconds*SECOND);
+        const bool next=SeaMath::SeaSecured(body,coverage,Global::RoleSettings::Sea::InvasionSecureCoverage,
+            enemies,quiet<0 ? -1 : ai.frame-quiet,Global::RoleSettings::Sea::InvasionQuietSeconds*SECOND);
         if (next!=secured || ai.frame-logAt>=60*SECOND) {
             logAt=ai.frame; GenericHelpers::LogUtil("[SEA][Invasion] survey body="+body+" coverage="+coverage+" enemies="+enemies+" secured="+next,1);
             if (site.x>=0) {

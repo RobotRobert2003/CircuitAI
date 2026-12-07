@@ -280,6 +280,37 @@ namespace SeaSquads {
         return SeaMath::SquadWaveMinimum(s.attacking,
             Global::RoleSettings::Sea::SquadMinShips,s.nextWaveShips);
     }
+    float SquadronAverageHealth(const dictionary& in serials) {
+        float total=0;
+        int count=0;
+        array<string>@ keys=serials.getKeys();
+        for (uint i=0;i<keys.length();++i) {
+            SeaOperations::Cohort@ cohort=SeaOperations::BySerial(int(parseInt(keys[i])));
+            if (cohort is null) continue;
+            for (uint j=0;j<cohort.ids.length();++j) {
+                CCircuitUnit@ unit=ai.GetTeamUnit(cohort.ids[j]);
+                if (unit is null) continue;
+                total+=unit.GetHealthPercent();
+                ++count;
+            }
+        }
+        return count>0 ? total/float(count) : 0;
+    }
+    bool SquadronHealthTripped(Squad@ s) {
+        if (s is null) return false;
+        array<string>@ keys=s.joined.getKeys();
+        for (uint i=0;i<keys.length();++i) {
+            SeaOperations::Cohort@ cohort=SeaOperations::BySerial(int(parseInt(keys[i])));
+            if (cohort is null) continue;
+            for (uint j=0;j<cohort.ids.length();++j) {
+                CCircuitUnit@ unit=ai.GetTeamUnit(cohort.ids[j]);
+                if (unit !is null
+                    && unit.GetHealthPercent()<=Global::RoleSettings::Sea::SquadronPushHealth)
+                    return true;
+            }
+        }
+        return false;
+    }
     void Publish(Squad@ s) {
         if (s is null || !s.present
             || ai.frame-s.summaryFrame<Global::RoleSettings::Sea::FleetSummarySeconds*SECOND) return;
@@ -938,7 +969,15 @@ namespace SeaSquads {
     // Gathered cohorts join the attack. A fresh launch picks the strongest
     // gathered cohort as lead; a later wave reinforces the running attack.
     void Launch(Squad@ s,const string &in why) {
-        if (!SeaMath::SquadWaveReady(s.attacking,s.gatheredShips,0,RequiredShips(s))) return;
+        const float regroupHealth=s.falling.getSize()>0
+            ? SquadronAverageHealth(s.falling) : SquadronAverageHealth(s.joined);
+        if (!SeaMath::SquadWaveReady(s.attacking,s.gatheredShips,0,RequiredShips(s))
+            || (s.falling.getSize()>0
+                && regroupHealth<=Global::RoleSettings::Sea::SquadronPushHealth)) {
+            if (s.falling.getSize()>0)
+                Log(s,"health hold "+int(regroupHealth*100)+"%");
+            return;
+        }
         const bool fresh=!s.attacking;
         for (uint j=0;j<s.gatheredSerials.length();++j) s.joined.set(""+s.gatheredSerials[j],true);
         if (fresh) {
@@ -1305,6 +1344,9 @@ namespace SeaSquads {
             if (!s.failsafe && s.attacking && SeaMath::SquadRebuild(s.joinedLiveShips,s.committedShips,
                 Global::RoleSettings::Sea::SquadMinShips,Global::RoleSettings::Sea::SquadLossShare)) {
                 Abort(s,"casualties"); continue;
+            }
+            if (s.attacking && SquadronHealthTripped(s)) {
+                Abort(s,"fleet health"); continue;
             }
             // A flagship leads while present; otherwise keep the strongest
             // joined cohort with normal hysteresis.

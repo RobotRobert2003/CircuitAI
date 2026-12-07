@@ -119,7 +119,8 @@ namespace SeaRR04Combat {
             Global::RoleSettings::Sea::SquadCasualtyLossShare,
             Global::RoleSettings::Sea::SquadCasualtyOverfillShare,
             Global::RoleSettings::Sea::SquadCasualtyRegroupRadius,
-            Global::RoleSettings::Sea::SquadCasualtyMoveSeconds)) {
+            Global::RoleSettings::Sea::SquadCasualtyMoveSeconds,
+            Global::RoleSettings::Sea::NativePacketResumeQuietSeconds)) {
             GenericHelpers::LogUtil("[SEA][Recovery] configuration failed unit="+unit.id
                 +" def="+unit.circuitDef.GetName(),1);
         }

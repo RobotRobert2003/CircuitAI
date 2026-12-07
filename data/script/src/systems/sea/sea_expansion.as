@@ -29,6 +29,21 @@ namespace SeaExpansion {
     bool Worker(CCircuitUnit@ u) {
         return u !is null && SeaConstructor::IsT1(u.circuitDef) && Job(u)==0;
     }
+    bool HomeSupportReady() {
+        CCircuitUnit@ yard=Factory::primaryT1Shipyard;
+        if (yard is null || yard.GetBuildProgress()<1) return false;
+        int completed=0;
+        for (uint i=0;i<SeaEconomy::owned.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(SeaEconomy::owned[i]);
+            if (unit is null || unit.GetBuildProgress()<1 || unit.circuitDef.IsMobile()
+                || SeaEconomy::SupportedFactory(unit.circuitDef)
+                || unit.circuitDef.GetBuildSpeed()<=0 || Lifecycle::IsRetiring(unit)) continue;
+            const float reach=unit.circuitDef.GetBuildDistance();
+            if (MapHelpers::SqDist(unit.GetPos(ai.frame),yard.GetPos(ai.frame))<=reach*reach)
+                ++completed;
+        }
+        return completed>=Global::RoleSettings::Sea::T1YardMinimumSupport;
+    }
     void Added(CCircuitUnit@ u) {
         if (u is null || !SeaConstructor::IsT1(u.circuitDef) || u.GetBuildProgress()<1 || ships.find(u.id)>=0) return;
         ships.insertLast(u.id);
@@ -194,6 +209,7 @@ namespace SeaExpansion {
         int64 until=0;
         if (withdrawing.get(""+u.id,until) && ai.frame<until && u.task !is null) return u.task;
         if (!Worker(u)) return null;
+        if (!HomeSupportReady()) return null;
         IBuilderTask@ current=cast<IBuilderTask>(u.task);
         if (current !is null && !current.IsDead() && current.GetBuildType()<int(Task::BuildType::REPAIR)) return current;
         const string key=""+u.id;

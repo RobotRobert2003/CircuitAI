@@ -120,7 +120,7 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetNavalCombat(IUnitTask@, const AIFloat3& in, float, float, bool)", asMETHOD(CMilitaryManager, SetNavalCombat), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadSupportAsCombat(IUnitTask@, bool)", asMETHOD(CMilitaryManager, SetSquadSupportAsCombat), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool IsSquadSupportAsCombat(const IUnitTask@) const", asMETHOD(CMilitaryManager, IsSquadSupportAsCombat), asCALL_THISCALL); ASSERT(r >= 0);
-	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadCasualtyRecovery(IUnitTask@, const AIFloat3& in, float, float, float, int)", asMETHOD(CMilitaryManager, SetSquadCasualtyRecovery), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadCasualtyRecovery(IUnitTask@, const AIFloat3& in, float, float, float, int, int)", asMETHOD(CMilitaryManager, SetSquadCasualtyRecovery), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadLargeFleetRecovery(IUnitTask@, int, float)", asMETHOD(CMilitaryManager, SetSquadLargeFleetRecovery), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadStaticDefencePolicy(IUnitTask@, int, float)", asMETHOD(CMilitaryManager, SetSquadStaticDefencePolicy), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadMinimumAttackShips(IUnitTask@, int)", asMETHOD(CMilitaryManager, SetSquadMinimumAttackShips), asCALL_THISCALL); ASSERT(r >= 0);

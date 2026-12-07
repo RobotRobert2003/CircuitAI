@@ -274,6 +274,7 @@ local function parseGroups(payload)
 				id = f[2], fight = f[3], leader = tonumber(f[4]) or -1, x = tonumber(f[5]) or 0, z = tonumber(f[6]) or 0,
 				power = tonumber(f[7]) or 0, members = members(f[8]),
 				activity = f[9], reason = f[10], target = tonumber(f[11]) or -1, state = f[12],
+				motion = f[13] or "-",
 			}
 		end
 	end
@@ -663,6 +664,7 @@ local function drawUnitCard(left, right, top)
 		local parts = {}
 		if f.task then parts[#parts + 1] = (f.fight and (f.task .. ":" .. f.fight) or f.task) end
 		if f.ta then parts[#parts + 1] = phrase(f.ta) end
+		if f.tm then parts[#parts + 1] = phrase(f.tm) end
 		if f.tr then parts[#parts + 1] = "why: " .. phrase(f.tr) end
 		if f.tx and f.tz then parts[#parts + 1] = "to " .. f.tx .. "," .. f.tz end
 		if f.tt and tonumber(f.tt) and tonumber(f.tt) >= 0 then parts[#parts + 1] = "target #" .. f.tt end
@@ -786,14 +788,15 @@ local function detailRows(g)
 		}, nil
 	else
 		return {
-			{ "Type", d.fight }, { "Leader", d.leader >= 0 and ("#" .. d.leader) or "-" },
+			{ "Posture", d.fight }, { "Leader", d.leader >= 0 and ("#" .. d.leader) or "-" },
 			{ "Activity", d.activity and phrase(d.activity) or d.fight,
 				(d.activity == "waiting" or d.activity == "regrouping" or d.activity == "withdrawing") and C.warn or nil },
+			{ "Movement", d.motion and phrase(d.motion) or "-" },
 			{ "Why", d.reason and phrase(d.reason) or "-" },
 			{ "Power", string.format("%d", d.power) }, { "Members", #g.members },
 			{ "Goal", string.format("%d, %d", d.x, d.z) },
 			{ "Target", d.target >= 0 and ("#" .. d.target) or "-" },
-			{ "State", d.state or "-" },
+			{ "Task state", d.state or "-" },
 		}, nil
 	end
 end

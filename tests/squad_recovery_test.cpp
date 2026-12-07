@@ -32,14 +32,18 @@ int main()
 	first.overfillShare = .10f;
 	first.regroupRadius = 256.f;
 	first.moveSeconds = 12;
+	first.quietSeconds = 45;
 	SPolicy same = first;
 	SPolicy different = first;
 	different.moveSeconds = 15;
 	SPolicy differentLargeFleet = first;
 	differentLargeFleet.largeFleetShips = 40;
+	SPolicy differentQuiet = first;
+	differentQuiet.quietSeconds = 60;
 	assert(first.SameAs(same));
 	assert(!first.SameAs(different));
 	assert(!first.SameAs(differentLargeFleet));
+	assert(!first.SameAs(differentQuiet));
 
 	assert(EffectiveLossShare(first,30)==.75f);
 	assert(EffectiveLossShare(first,31)==.50f);
@@ -53,6 +57,7 @@ int main()
 	for (int id = 1; id <= 9; ++id) fleet.Destroy(id);
 	assert(!fleet.active);
 	fleet.Destroy(10);
+	fleet.NoteContact(300);
 	assert(fleet.active);
 	assert(fleet.target == 14);
 	for (int id = 13; id <= 24; ++id) fleet.Add(id);
@@ -63,6 +68,9 @@ int main()
 	assert(!fleet.active);
 	assert(fleet.committed == 14);
 	assert(fleet.rallyX<0.f && fleet.rallyZ<0.f && fleet.rallyMemberCount==0);
+	assert(!QuietElapsed(-1, 2000, 45));
+	assert(!QuietElapsed(300, 1649, 45));
+	assert(QuietElapsed(300, 1650, 45));
 
 	assert(RequiresPack(460.f,700.f,6,7,128.f));
 	assert(!RequiresPack(460.f,700.f,7,7,128.f));
@@ -90,11 +98,14 @@ int main()
 	const std::vector<std::pair<float,float>> spread={{0,0},{400,0},{800,0}};
 	const auto rendezvous=circuit::squad_recovery::EasiestRendezvous(spread);
 	assert(rendezvous.first==400 && rendezvous.second==0);
-	const auto forward=squad_recovery::LimitRecoveryRally(0,0,1000,0,200,0);
+	const auto forward=LimitRecoveryRally(0,0,1000,0,200,0);
 	assert(forward.first==500 && forward.second==0);
-	const auto alreadyForward=squad_recovery::LimitRecoveryRally(0,0,1000,0,700,0);
+	const auto alreadyForward=LimitRecoveryRally(0,0,1000,0,700,0);
 	assert(alreadyForward.first==700 && alreadyForward.second==0);
-	assert(circuit::squad_recovery::CloselyGrouped({{0,0},{60,0},{60,100}},100.f));
-	assert(!circuit::squad_recovery::CloselyGrouped({{0,0},{60,0},{200,0}},100.f));
+	assert(circuit::squad_recovery::ChainConnected({{0,0},{80,0},{160,0}},100.f));
+	assert(circuit::squad_recovery::ChainConnected({{0,0},{60,80},{120,160}},100.f));
+	assert(!circuit::squad_recovery::ChainConnected(
+		{{0,0},{80,0},{1000,0},{1080,0}},100.f));
+	assert(!circuit::squad_recovery::ChainConnected({{0,0},{60,0},{200,0}},100.f));
 	return 0;
 }

@@ -245,7 +245,10 @@ namespace SeaEcoLayout {
         CCircuitDef@ converter=ai.GetCircuitDef(UnitHelpers::GetAdvNavalEnergyConverterNameForSide(side));
         CCircuitDef@ fusion=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(side));
         if (nano is null || converter is null || fusion is null) { templateFallback=true; return false; }
-        const TemplateShape shape(nano,converter,fusion,side=="armada" ? 4 : 2);
+        const int fusionTarget=side=="armada"
+            ? Global::RoleSettings::Sea::T2EconomyArmadaFusionTarget
+            : Global::RoleSettings::Sea::T2EconomyOtherFusionTarget;
+        const TemplateShape shape(nano,converter,fusion,AiMax(1,(fusionTarget+1)/2));
         const float width=shape.width, depth=shape.depth;
         const float radius=Global::RoleSettings::Sea::EconomyBlockRadius;
         if (clearingTemplate.x>=0) {
@@ -488,8 +491,21 @@ namespace SeaEcoLayout {
         // Native converter tasks cancel below 55% storage; do not keep issuing
         // the same doomed order while energy is needed for production/fusions.
         if (kind==Task::BuildType::CONVERT && aiEconomyMgr.energy.current<aiEconomyMgr.energy.storage*.60f) return null;
-        Tick();
         const string side=UnitHelpers::GetSideForUnitName(d.GetName());
+        const bool legacyConverter=d.GetName()==UnitHelpers::GetNavalEnergyConverterNameForSide(side);
+        if (legacyConverter) {
+            // T1 converters own a compact tidal-style 3x2 patch. They never
+            // attach converter annexes to a fusion/nano economy blueprint.
+            const AIFloat3 harbor=Harbor();
+            if (harbor.x<0) return null;
+            IUnitTask@ task=SeaLayout::Place(u,d,kind,harbor,
+                AiMax(4,Global::RoleSettings::Sea::T1ConverterPatchSize),
+                Global::RoleSettings::Sea::EconomyBlockRadius);
+            if (task !is null) GenericHelpers::LogUtil("[SEA][T1ConverterGrid] build="
+                +d.GetName()+" size="+Global::RoleSettings::Sea::T1ConverterPatchSize,1);
+            return task;
+        }
+        Tick();
         const bool reactor=d.GetName()==UnitHelpers::GetNavalFusionNameForSide(side);
         const bool t2=reactor || d.GetName()==UnitHelpers::GetAdvNavalEnergyConverterNameForSide(side);
         if (t2 && Global::RoleSettings::Sea::T2EconomyTemplate) {
@@ -497,7 +513,9 @@ namespace SeaEcoLayout {
             IUnitTask@ task=PlaceTemplate(u,d,kind,reactor,held);
             if (task !is null || held) return task;
             if (PlanTemplate(u)) return PlaceTemplate(u,d,kind,reactor,held);
-            if (!templateFallback) return null;
+            // T2 conversion and reactors have one exact geometry owner. Never
+            // spill into the old T1/compact block when the template is busy.
+            return null;
         }
         for (uint i=0;i<blocks.length();++i) {
             Block@ b=blocks[i]; if (b.zone==0 || (t2 && b.fusionBand>0)) continue;
@@ -514,7 +532,7 @@ namespace SeaEcoLayout {
                 if (b.fusionBand==0) slot=aiTerrainMgr.NextReachableSlot(u,d,b.zone,0,8);
                 // -2 preserves the cursor for a later ask; do not create new
                 // packs simply because the candidate budget was exhausted.
-                const int count=d.GetName()==UnitHelpers::GetNavalEnergyConverterNameForSide(side) ? 4 : 2;
+                const int count=2;
                 if (slot==-1 && b.fusionBand==0) {
                     aiTerrainMgr.PackSet(b.zone,d,b.group,direction,b.centre,count,false);
                     slot=aiTerrainMgr.NextReachableSlot(u,d,b.zone,0,8);
@@ -528,7 +546,6 @@ namespace SeaEcoLayout {
                         slot=aiTerrainMgr.NextReachableSlot(u,d,b.annex[a],0,8);
                     }
                 }
-                if (slot==-1 && kind==Task::BuildType::CONVERT) slot=Annex(u,b,i,d,count);
             }
             if (slot<0) continue;
             if (!aiTerrainMgr.IsReservationBuildable(slot)

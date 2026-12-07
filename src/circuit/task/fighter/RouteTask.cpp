@@ -390,6 +390,7 @@ bool CRouteTask::SetPriorityTarget(int id, bool naval)
         if (data.losStatus & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL
             | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD)) return false;
         if (data.IsIgnore() && (!enemy->GetCircuitDef()->IsIgnore()
+            || enemy->GetUnit() == nullptr
             || enemy->GetUnit()->GetRulesParamFloat("ignoredByAI", 0.f) > 0.f)) return false;
     }
     if (id == seaTarget && naval == navalTarget && !landTarget) return true;
@@ -419,6 +420,7 @@ bool CRouteTask::SetLandTarget(int id)
         if (data.losStatus & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL
             | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD)) return false;
         if (data.IsIgnore() && (!enemy->GetCircuitDef()->IsIgnore()
+            || enemy->GetUnit() == nullptr
             || enemy->GetUnit()->GetRulesParamFloat("ignoredByAI", 0.f) > 0.f)) return false;
     }
     if (id == seaTarget && (id < 0 || landTarget)) return true;

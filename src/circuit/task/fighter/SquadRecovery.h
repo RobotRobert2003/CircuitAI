@@ -16,6 +16,7 @@ struct SPolicy {
 	float overfillShare = 0.f;
 	float regroupRadius = 0.f;
 	int moveSeconds = 0;
+	int quietSeconds = 0;
 	int largeFleetShips = 0;
 	float largeFleetLossShare = 0.f;
 
@@ -27,7 +28,8 @@ struct SPolicy {
 			&& largeFleetLossShare == other.largeFleetLossShare
 			&& overfillShare == other.overfillShare
 			&& regroupRadius == other.regroupRadius
-			&& moveSeconds == other.moveSeconds;
+			&& moveSeconds == other.moveSeconds
+			&& quietSeconds == other.quietSeconds;
 	}
 };
 
@@ -46,6 +48,12 @@ inline bool LossExceeded(int committed, int destroyed, float lossShare)
 		&& double(destroyed) > double(committed) * double(lossShare);
 }
 
+inline bool QuietElapsed(int lastLossFrame, int frame, int quietSeconds)
+{
+	return lastLossFrame >= 0 && quietSeconds > 0
+		&& frame - lastLossFrame >= quietSeconds * 30;
+}
+
 inline int RecoveryTarget(int committed, float overfillShare)
 {
 	if (committed <= 0) return 0;
@@ -59,23 +67,28 @@ inline int RecoveryTarget(int committed, float overfillShare)
 		: int(target);
 }
 
-inline bool CloselyGrouped(const std::vector<std::pair<float,float>>& positions,
+inline bool ChainConnected(const std::vector<std::pair<float,float>>& positions,
 	float radius)
 {
 	const float sqRadius=radius*radius;
 	if (positions.empty() || !std::isfinite(radius) || radius<0.f) return false;
 	if (positions.size()==1) return true;
-	for (size_t i=0;i<positions.size();++i) {
-		bool connected=false;
+	std::vector<bool> linked(positions.size(),false);
+	std::vector<size_t> pending{0};
+	linked[0]=true;
+	for (size_t cursor=0;cursor<pending.size();++cursor) {
+		const size_t i=pending[cursor];
 		for (size_t j=0;j<positions.size();++j) {
-			if (i==j) continue;
+			if (linked[j]) continue;
 			const float dx=positions[i].first-positions[j].first;
 			const float dz=positions[i].second-positions[j].second;
-			if (dx*dx+dz*dz<=sqRadius) { connected=true; break; }
+			if (dx*dx+dz*dz<=sqRadius) {
+				linked[j]=true;
+				pending.push_back(j);
+			}
 		}
-		if (!connected) return false;
 	}
-	return true;
+	return pending.size()==positions.size();
 }
 
 inline std::pair<float,float> EasiestRendezvous(
@@ -124,6 +137,7 @@ struct SState {
 	bool triggered = false;
 	int nextDiagnosticFrame = -1;
 	int nextReconcileFrame = -1;
+	int lastContactFrame = -1;
 	size_t rallyMemberCount = 0;
 
 	void Add(int unit)
@@ -137,10 +151,10 @@ struct SState {
 		members.erase(unit);
 	}
 
-	void Destroy(int unit)
+	bool Destroy(int unit)
 	{
 		const bool present = members.erase(unit) > 0;
-		if (!present || !policy.enabled) return;
+		if (!present || !policy.enabled) return false;
 		++destroyed;
 		if (!active && LossExceeded(committed, destroyed,
 			EffectiveLossShare(policy, committed))) {
@@ -151,6 +165,12 @@ struct SState {
 			rallyZ = -1.f;
 			rallyMemberCount = 0;
 		}
+		return true;
+	}
+
+	void NoteContact(int frame)
+	{
+		if (active) lastContactFrame = frame;
 	}
 
 	bool TryResume(bool compact)
@@ -163,6 +183,7 @@ struct SState {
 		rallyX = -1.f;
 		rallyZ = -1.f;
 		rallyMemberCount = 0;
+		lastContactFrame = -1;
 		return true;
 	}
 };

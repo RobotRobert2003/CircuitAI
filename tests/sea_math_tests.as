@@ -32,6 +32,39 @@ void test_active_fleet_regroups_only_when_local_enemy_is_stronger() {
     Check(SeaMath::ActiveFleetAttackPermission(1000,1200,true));
     Check(!SeaMath::ActiveFleetAttackPermission(1000,1200,false));
     Check(!SeaMath::ActiveFleetAttackPermission(0,200,true));
+    Check(SeaMath::NativePacketAlliedReady(false,5,5,5,10,0,900));
+    Check(!SeaMath::NativePacketAlliedReady(false,5,4,5,10,899,900));
+    Check(SeaMath::NativePacketAlliedReady(false,5,4,5,10,900,900));
+    Check(SeaMath::NativePacketAlliedReady(true,5,0,5,10,0,900));
+    Check(!SeaMath::NativePacketAlliedReady(true,4,6,5,10,0,900));
+    Check(SeaMath::NativePacketCombinedRelease(800,400,1200,1.0f,false));
+    Check(!SeaMath::NativePacketCombinedRelease(800,300,1200,1.0f,false));
+    Check(SeaMath::NativePacketCombinedRelease(1,0,10000,1.0f,true));
+    Check(!SeaMath::NativePacketCombinedRelease(0,0,0,1.0f,false));
+    Check(SeaMath::NativePacketLowThreatReady(10000,9000,900,900));
+    Check(!SeaMath::NativePacketLowThreatReady(10000,9000,899,900));
+    Check(!SeaMath::NativePacketLowThreatReady(10000,10000,900,900));
+    Check(!SeaMath::NativePacketLowThreatReady(0,0,900,900));
+    Check(SeaMath::NativePacketResumeMinimum(50,5,.6f)==30);
+    Check(SeaMath::NativePacketResumeMinimum(6,5,.6f)==5);
+    Check(SeaMath::NativePacketResumeReady(30,30,1350,1350));
+    Check(!SeaMath::NativePacketResumeReady(29,30,1350,1350));
+    Check(!SeaMath::NativePacketResumeReady(30,30,1349,1350));
+    Check(SeaMath::SquadWaveMinimum(false,2,0)==2);
+    Check(SeaMath::SquadWaveMinimum(false,2,4)==4);
+    Check(SeaMath::SquadWaveMinimum(true,2,4)==2);
+    Check(SeaMath::SquadWaveNextMinimum(2,2)==4);
+    Check(SeaMath::SquadWaveNextMinimum(4,2)==6);
+    Check(SeaMath::VictoryStandbyReady(0,1800,1800));
+    Check(!SeaMath::VictoryStandbyReady(1,10000,1800));
+    Check(!SeaMath::VictoryStandbyReady(0,1799,1800));
+    Check(SeaMath::PostVictoryProductionReady(35,36));
+    Check(!SeaMath::PostVictoryProductionReady(36,36));
+    Check(SeaMath::TechSaveHold(true,false,0,0,1,3));
+    Check(!SeaMath::TechSaveHold(true,false,0,0,3,3));
+    Check(!SeaMath::TechSaveHold(true,true,1399,1400,1,5));
+    Check(SeaMath::TechSaveHold(true,true,1400,1400,1,5));
+    Check(!SeaMath::TechSaveHold(false,false,5000,1400,1,3));
 }
 void test_strength_retry_checks_both_budgets_and_expires_while_waiting() {
     const float metal=SeaMath::NativeSurfaceRetryRequirement(100,1000,1.05f,true,false);
@@ -82,6 +115,10 @@ void test_legion_torpedo_hulls_use_water_range_for_surfaced_targets() {
     Check(SeaMath::NavalRangeSlot(false,true,true,true)==2);
 }
 void test_control_requires_positive_survey_and_fleet_evidence() {
+    Check(SeaMath::SeaSecured(0,.985f,.985f,0,900,900));
+    Check(!SeaMath::SeaSecured(0,.984f,.985f,0,900,900));
+    Check(!SeaMath::SeaSecured(0,.985f,.985f,1,900,900));
+    Check(!SeaMath::SeaSecured(-1,.985f,.985f,0,900,900));
     Check(SeaMath::ControlState(0,1000,300,90,0,10,.6f,600)==0);
     Check(SeaMath::ControlState(0,1000,300,90,6,10,.6f,600)==3);
     Check(SeaMath::ControlState(0,100,300,90,10,10,.6f,600)==0);
@@ -183,13 +220,13 @@ void test_seaplane_requires_sustained_income_even_with_gifted_bank() {
     Check(!SeaMath::SeaplaneEconomyReady(true,80,1499,100000,100000,1450,5000,80,1500,500,1000));
 }
 void test_sea_control_requires_complete_recent_coverage_and_quiet() {
-    Check(SeaMath::SeaSecured(0,1,0,900,900));
-    Check(!SeaMath::SeaSecured(-1,1,0,900,900));
-    Check(!SeaMath::SeaSecured(0,.999f,0,900,900));
-    Check(!SeaMath::SeaSecured(0,1,1,900,900));
-    Check(!SeaMath::SeaSecured(0,1,-1,900,900));
-    Check(!SeaMath::SeaSecured(0,1,0,899,900));
-    Check(!SeaMath::SeaSecured(0,1,0,-1,900));
+    Check(SeaMath::SeaSecured(0,1,1,0,900,900));
+    Check(!SeaMath::SeaSecured(-1,1,1,0,900,900));
+    Check(!SeaMath::SeaSecured(0,.999f,1,0,900,900));
+    Check(!SeaMath::SeaSecured(0,1,1,1,900,900));
+    Check(!SeaMath::SeaSecured(0,1,1,-1,900,900));
+    Check(!SeaMath::SeaSecured(0,1,1,0,899,900));
+    Check(!SeaMath::SeaSecured(0,1,1,0,-1,900));
 }
 void test_invasion_admission_needs_escort_predecessor_and_both_resources() {
     Check(SeaMath::InvasionFactoryReady(true,true,true,true,150,5000,150,5000));
@@ -310,6 +347,14 @@ void test_recovery_fleet_and_income_both_scale_capacity() {
     Check(SeaMath::RecoveryCount(120,60000,60,6000)==3);
     Check(SeaMath::RecoveryCount(600,60000,60,6000)==11);
     Check(SeaMath::RecoveryCount(60,6000,0,6000)==0);
+    Check(SeaMath::RecoveryShipCount(0,5,50,10)==0);
+    Check(SeaMath::RecoveryShipCount(1,5,50,10)==1);
+    Check(SeaMath::RecoveryShipCount(5,5,50,10)==1);
+    Check(SeaMath::RecoveryShipCount(6,5,50,10)==2);
+    Check(SeaMath::RecoveryShipCount(50,5,0,50)==10);
+    Check(SeaMath::RecoveryShipCount(250,5,0,50)==50);
+    Check(SeaMath::RecoveryShipCount(251,5,0,50)==50);
+    Check(SeaMath::RecoveryShipCount(500,5,0,50)==50);
 }
 void test_expansion_rejects_hostile_coverage_and_invalid_thresholds() {
     Check(!SeaMath::ExpansionNeedsEscort(3600,10000));
@@ -724,13 +769,13 @@ void test_native_surface_wave_timeout_never_bypasses_ship_floor() {
     Check(!SeaMath::NativeSurfaceWaveTimeout(120,120,5,5,3000));
 }
 void test_opposing_sea_sectors_are_unique_and_stable() {
-    Check(SeaMath::OpposingSector(0,2,2)==1);
-    Check(SeaMath::OpposingSector(1,2,2)==0);
-    Check(SeaMath::OpposingSector(0,4,2)==1);
-    Check(SeaMath::OpposingSector(1,4,2)==1);
-    Check(SeaMath::OpposingSector(2,4,2)==0);
-    Check(SeaMath::OpposingSector(3,4,2)==0);
-    Check(SeaMath::OpposingSector(0,1,3)==2);
+    Check(SeaMath::OpposingSector(0,2,2)==0);
+    Check(SeaMath::OpposingSector(1,2,2)==1);
+    Check(SeaMath::OpposingSector(0,4,2)==0);
+    Check(SeaMath::OpposingSector(1,4,2)==0);
+    Check(SeaMath::OpposingSector(2,4,2)==1);
+    Check(SeaMath::OpposingSector(3,4,2)==1);
+    Check(SeaMath::OpposingSector(0,1,3)==0);
     Check(SeaMath::OpposingSector(0,0,2)==0);
     Check(SeaMath::OpposingSector(0,2,0)==-1);
 }

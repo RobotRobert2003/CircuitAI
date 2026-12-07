@@ -7,6 +7,8 @@ namespace Sea {
             bool CoordinateTech = true;
             float TechYardTargetSeconds = 90.0f;
             int TechMinimumTurrets = 2;
+            float TechContestedYardTargetSeconds = 180.0f;
+            int TechContestedMinimumTurrets = 1;
             float TechHomeHarborRadius = 1200.0f;
             // D-343: a teammate's finished naval yard within TechHomeHarborRadius
             // counts as home for admitting a first T2 yard (crowded shared coast).
@@ -203,11 +205,13 @@ namespace Sea {
             float ForwardRepairLeadDistance = 512.0f; // extra headroom so a closing enemy does not pin the hold
             int ForwardRepairSearchCells = 3;     // 7x7 cells: include long-ranged naval fire before choosing a hold
             float ForwardRepairHealth = 0.75f;     // publish a point below this health
+            float SquadronPushHealth = 0.50f;      // average fleet health required before a re-push
             float ForwardRepairMaxDistance = 3000.0f;
             int ForwardRepairSeconds = 30;         // a point expires unless renewed
             float UnknownContactRange = 500.0f;    // sonar contact with no definition
             int ConverterAnnexes = 4;
             int AnnexCandidates = 6;
+            int T1ConverterPatchSize = 6;
             float SubmarineRetreatRadius = 2000.0f;
             // Lost-water recovery only; ordinary naval economy/combat is unchanged.
             bool CoastalFallback = true;
@@ -219,6 +223,7 @@ namespace Sea {
             bool AmphibiousInvasion = true;
             int InvasionSurveySeconds = 600; // all 64-elmo water samples need LOS AND sonar
             int InvasionQuietSeconds = 30;
+            float InvasionSecureCoverage = 0.985f;
             float InvasionEscortMetal = 1500;
             float InvasionOffshoreDistance = 640;
             float InvasionWeaponMargin = 256;
@@ -230,12 +235,15 @@ namespace Sea {
             bool ContinuousEconomy = false;
             int OpeningTidals = 0;
             int OpeningMexes = 4;
+            float OpeningMexRadius = 2400.0f;
             int EconomyTurretSide = 4;
             bool T2EconomyTemplate = false;
             int TidalClusterSites = 48;
             float FactoryEconomyClearance = 128.0f;
             int FusionMinimumTurrets = 2;
             int T2EconomyCaretakerTarget = 2;
+            int T2EconomyArmadaFusionTarget = 4;
+            int T2EconomyOtherFusionTarget = 6;
             // SEA layout economies size conversion from actual surplus, not
             // the legacy 40 M/s ceiling (still retained for legacy callers).
             int ConverterParallelProjects = 3;
@@ -294,6 +302,20 @@ namespace Sea {
             int NativeSurfaceWaveTimeoutSeconds = 120;
             int NativeSurfaceUrgentMinShips = 3;
             float NativeSurfaceUrgentHomeMetal = 1.0f;
+            bool NativePacketAlliedCoordination = false;
+            int NativePacketSummarySeconds = 2;
+            int NativePacketSummaryExpirySeconds = 8;
+            int NativePacketAllyWaitSeconds = 45;
+            int NativePacketResumeQuietSeconds = 45;
+            int NativePacketLowContactSeconds = 30;
+            float NativePacketResumeShipShare = 0.60f;
+            float NativePacketCombinedEnemyRatio = 1.05f;
+            float NativePacketRallyLaneFraction = 0.15f;
+            float NativePacketFallbackLaneStep = 0.15f;
+            float FleetThreatRangeMargin = 500.0f;
+            int AirNavalSupportExpirySeconds = 20;
+            int VictoryQuietSeconds = 60;
+            int VictorySurfaceReserve = 36;
             bool FleetOperations = true;
             bool FleetAttackKnownBases = true;
             bool SubmarineHoldFireline = true;
@@ -313,6 +335,7 @@ namespace Sea {
             float RecoveryOpportunityMultiple = 3.0f;
             float FleetRowSpacing = 96.0f;
             int FleetFormationColumns = 0;
+            float FleetFormationLeash = 0.0f;
             float FleetCohortRadius = 720.0f;
             int FleetCohortMaximum = 24;
             float FleetPursuitLeash = 1000.0f;
@@ -433,6 +456,7 @@ namespace Sea {
             int SmallBoatMax = 4; // D-301: meta ~1 per 6-10 ships; was 6
             float ScoutOpeningChance = 0.0f;
             int ScoutOpeningCount = 5;
+            int ScoutSteadyTarget = 1;
             float SmallBoatFleetMetal = 1500.0f;
             int SmallBoatAirMax = 8;            // D-301: AA-counter budget when enemy air is the deficit layer
             float SmallBoatAirFleetMetal = 750.0f;
@@ -493,6 +517,7 @@ namespace Sea {
             // natural Supreme game (plateau 26.4 M/s, T1 only for 25 min).
             float TechMinimumMetalIncome = 16.0f;
             float TechMinimumEnergyIncome = 400.0f; // SEA only; the shared ladder keeps MinimumEnergyIncomeForT2Shipyard
+            int TechMinimumScreenShips = 0;
             // While the first T2 yard is wanted and unfinished, hold
             // discretionary T1 hulls (counters still answer threats) for at
             // most TechSaveMaxSeconds so the bank can fund the package.
@@ -500,6 +525,8 @@ namespace Sea {
             float TechSaveMaxSeconds = 240.0f;
             float TechSaveContestRatio = 0.6f; // no save while enemy ships in our water exceed this share of ours
             int TechSaveTrickle = 3;           // every 3rd held factory ask still builds a T1 hull
+            int TechSaveContestedTrickle = 5;
+            float TechSaveContestedScreenMetal = 1200.0f;
             float CapitalAssistRadius = 900.0f;
             int CapitalAssistWorkers = 3;
             float HarborSearchRadius = 1200.0f;
@@ -510,6 +537,7 @@ namespace Sea {
             float ExitMargin = 48.0f;
             float HarborFogBuffer = 192.0f; // current allied LOS beyond the factory nose, admission only
             int CommanderHandoffTurrets = 4; // completed, in range; frames/reservations never count
+            int T1YardMinimumSupport = 0; // completed static caretakers before relying on mobile assist
             int CapacityObservationSeconds = 10;
             float CapacityHighMetal = 0.85f;
             int SupportParallelProjects = 4; // one per yard, shared live resource ledger
@@ -577,6 +605,9 @@ namespace Sea {
             // When enabled, T1 shipyards may produce resurrection submarines early based on income scaling
             bool KeepFactoriesQueued = true; // D-211: recruit tasks retain shortage priority/energy control.
             bool EnableEarlyRezSub = true;
+            int RezSubShipsPerUnit = 5;
+            int RezSubFleetShipCap = 50;
+            int RezSubMaximum = 50;
             float FleetMetalPerRezSub = 6000.0f;
             float RecoveryMetalLowFraction = 0.20f;
             float RecoveryMetalResumeFraction = 0.40f;
@@ -635,6 +666,7 @@ namespace Sea {
             int T2DestroyerBatchSize = 5;
             int T2ConstructionShips = 2;
             bool ReclaimTidalsForT2 = false;
+            bool ReclaimT1ConvertersForT2 = false;
             float TidalReclaimEnergyMargin = 1.15f;
             float TidalReclaimRadius = 2400.0f;
             int TidalReclaimConcurrent = 2;

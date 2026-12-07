@@ -18,7 +18,7 @@
 //   C,<key>,<mode>,<reason>,<x>,<z>,<radius>,<rear>,<partner>,<committed>,<supporting>,<rush>,
 //     <own value>,<hostile value>,<advantage>,<target>,<member>:<member>:...
 //   T,<id>,<fight type>,<leader>,<x>,<z>,<attack power>,<member>:<member>:...,
-//     <activity>,<reason>,<target>,<state>
+//     <activity>,<reason>,<target>,<state>,<motion>
 // A battle group's key is its screen cohort's key; its partner is the rear cohort.
 // Unit payload: "2;<frame>;<unit>;<key>=<value>,..." (def, health, task, fight,
 // taskid, controller, external, cohort, mode, reason, group, slot (screen or support), stance, order).

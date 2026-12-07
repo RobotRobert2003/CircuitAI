@@ -134,10 +134,11 @@ public:
 	bool SetSquadSupportAsCombat(IUnitTask* task, bool enabled);
 	bool IsSquadSupportAsCombat(const IUnitTask* task) const;
 	bool SetSquadCasualtyRecovery(IUnitTask* task, const springai::AIFloat3& home,
-		float lossShare, float overfillShare, float regroupRadius, int moveSeconds);
+		float lossShare, float overfillShare, float regroupRadius, int moveSeconds,
+		int quietSeconds);
 	bool SetSquadLargeFleetRecovery(IUnitTask* task, int fleetShips, float lossShare);
 	int ClaimSquadCasualtyRecovery(ISquadTask* caller);
-	bool ReleaseSquadCasualtyRecovery(ISquadTask* caller);
+	bool ReleaseSquadCasualtyRecovery(ISquadTask* caller, bool allowDispersed);
 	bool GroupSquadStaticDefence(ISquadTask* caller);
 	int CountSquadStaticDefenceShips(const ISquadTask* caller) const;
 	bool SetSquadStaticDefencePolicy(IUnitTask* task, int minimumShips, float rangeMargin);

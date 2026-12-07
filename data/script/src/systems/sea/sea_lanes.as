@@ -199,35 +199,20 @@ namespace SeaLanes {
             return;
         }
         if(CoverageLanes::enabled && kind>=0 && CoverageLanes::Axis(axisFrom,axisTo)) {
-            // Divide each connected sea among SEA seats, then subdivide that
-            // seat among its factories. Unequal factory counts cannot steal
-            // another player's band. Contacts mark the route; they do not
-            // collapse every lane onto the same nearest enemy.
-            int rank=0,count=1,localRank=0,localCount=0;
-            const float own=CoverageLanes::Side(Global::Map::StartPos,axisFrom,axisTo);
-            array<Team::Roster::Entry@>@ peers=Team::Roster::WithRole(AiRole::SEA);
-            for(uint i=0;i<peers.length();++i) {
-                if(peers[i].teamId==ai.teamId || !aiEconomyMgr.IsTeamAlive(peers[i].teamId))continue;
-                AIFloat3 peerWater,peerLand;
-                if(Final(body,peers[i].startPos,peerWater,peerLand)!=0)continue;
-                ++count;const float side=CoverageLanes::Side(peers[i].startPos,axisFrom,axisTo);
-                if(side<own || (side==own && peers[i].teamId<ai.teamId))++rank;
-            }
-            const float ownFactory=CoverageLanes::Side(mouth,axisFrom,axisTo);
-            for(uint i=0;i<lanes.length();++i) {
-                CCircuitUnit@ other=ai.GetTeamUnit(lanes[i].factory);
-                if(!NavalFactory(other))continue;
-                const AIFloat3 p=Mouth(other);if(aiBattle.WaterBody(p,false)!=body)continue;
-                ++localCount;const float side=CoverageLanes::Side(p,axisFrom,axisTo);
-                if(side<ownFactory || (side==ownFactory && other.id<factory.id))++localRank;
-            }
-            localCount=AiMax(1,localCount);
-            const float share=(float(rank)+(float(localRank)+.5f)/float(localCount))/float(count);
-            const string key=""+body+":"+rank+":"+count+":"+localRank+":"+localCount+":"+int(mouth.x)+":"+int(mouth.z)+":"+int(water.x)+":"+int(water.z)+":"+int(axisFrom.x)+":"+int(axisFrom.z)+":"+int(axisTo.x)+":"+int(axisTo.z);
+            // Divide each connected sea among SEA seats. Use the same roster-aware
+            // ranking as endpoint assignment; a separate alive-only census here
+            // collapsed both seats onto the centre corridor during roster warmup.
+            int rank=0,count=1;
+            CoverageLanes::Seat(AiRole::SEA,axisFrom,axisTo,rank,count);
+            // One AI owns one SEA lane. Every lab of that AI joins the same
+            // opening, lane and opposing endpoint; only the actor's local
+            // berth-to-lane connector differs.
+            const float share=(float(rank)+.5f)/float(count);
+            const string key=""+body+":"+rank+":"+count+":"+int(mouth.x)+":"+int(mouth.z)+":"+int(water.x)+":"+int(water.z)+":"+int(axisFrom.x)+":"+int(axisFrom.z)+":"+int(axisTo.x)+":"+int(axisTo.z);
             if(key!=lane.geometryKey) {
                 // Failed static geometry is cached until an input changes too.
                 lane.geometryKey=key;
-                array<AIFloat3>@ route=CoverageLanes::Route(mouth,water,axisFrom,axisTo,Lanes::NAVAL,share,count*localCount);
+                array<AIFloat3>@ route=CoverageLanes::Route(mouth,water,axisFrom,axisTo,Lanes::NAVAL,share,count);
                 lane.points.resize(0);
                 if(route !is null && route.length()>1) {
                     lane.points.insertLast(Opening(factory));Append(lane.points,route);

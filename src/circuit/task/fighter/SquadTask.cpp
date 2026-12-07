@@ -99,7 +99,9 @@ void ISquadTask::RemoveAssignee(CCircuitUnit* unit)
 	if (casualtyRecovery != nullptr
 		&& casualtyRecovery->members.find(unit->GetId()) != casualtyRecovery->members.end()) {
 		if (handlingDestroyedUnit) {
-			casualtyRecovery->Destroy(unit->GetId());
+			if (casualtyRecovery->Destroy(unit->GetId())) {
+				casualtyRecovery->NoteContact(manager->GetCircuit()->GetLastFrame());
+			}
 			if (casualtyRecovery->triggered) {
 				casualtyRecovery->triggered = false;
 				recoveryNextMoveFrame = manager->GetCircuit()->GetLastFrame();
@@ -188,6 +190,12 @@ void ISquadTask::CopyCasualtyRecoveryFrom(const ISquadTask& other)
 	navalFormationRowSpacing = other.navalFormationRowSpacing;
 	recoveryNextMoveFrame = other.recoveryNextMoveFrame;
 	recoveryPatrolStep = other.recoveryPatrolStep;
+}
+
+void ISquadTask::CopyNavalCombatPolicyFrom(const ISquadTask& other)
+{
+	SetNavalCombat(other.navalCombat);
+	supportAsCombat = other.supportAsCombat;
 }
 
 void ISquadTask::SetStaticDefencePolicy(int minimumShips, float rangeMargin)
@@ -307,20 +315,24 @@ bool ISquadTask::UpdateCasualtyRecovery()
 	}
 	const AIFloat3 recoveryRally(casualtyRecovery->rallyX,0.f,casualtyRecovery->rallyZ);
 	const float regroupRadius = casualtyRecovery->policy.regroupRadius;
-	const bool compact=squad_recovery::CloselyGrouped(positions,regroupRadius);
+	const bool compact=squad_recovery::ChainConnected(positions,regroupRadius);
 	const bool enoughMembers =
 		int(casualtyRecovery->members.size()) >= casualtyRecovery->target;
-	if (compact && enoughMembers
-		&& static_cast<CMilitaryManager*>(manager)->ReleaseSquadCasualtyRecovery(this)) {
+	const bool quiet = enoughMembers && squad_recovery::QuietElapsed(
+		casualtyRecovery->lastContactFrame, frame,
+		casualtyRecovery->policy.quietSeconds);
+	if ((compact || quiet) && enoughMembers
+		&& static_cast<CMilitaryManager*>(manager)
+			->ReleaseSquadCasualtyRecovery(this, quiet)) {
 		recoveryNextMoveFrame = -1;
 		state = State::ROAM;
 		return false;
 	}
 	if (frame >= casualtyRecovery->nextDiagnosticFrame) {
 		manager->GetCircuit()->LOG(
-			"SEA_RECOVERY_WAIT: members=%i target=%i compact=%i outside=%i distance=%.0f",
+			"SEA_RECOVERY_WAIT: members=%i target=%i compact=%i quiet=%i outside=%i distance=%.0f",
 			int(casualtyRecovery->members.size()), casualtyRecovery->target,
-			int(compact), -1, 0.f);
+			int(compact), int(quiet), -1, 0.f);
 		casualtyRecovery->nextDiagnosticFrame = frame + 30 * FRAMES_PER_SEC;
 	}
 	const int nextFrame = circuit->GetLastFrame();

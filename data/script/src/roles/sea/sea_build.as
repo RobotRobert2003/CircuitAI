@@ -557,7 +557,13 @@ namespace SeaBuild {
             const float local=SeaEconomy::LocalPower(yard);
             float target=SeaEconomy::SupportTarget(yard,product);
             if (SeaEconomy::capacityPressure) target=AiMax(target,local+nano.GetBuildSpeed());
-            if (UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName()) && CompletedSupport(yard)<Global::RoleSettings::Sea::CommanderHandoffTurrets)
+            const int completedSupport=CompletedSupport(yard);
+            if (UnitHelpers::IsT1Shipyard(yard.circuitDef.GetName())
+                && completedSupport<Global::RoleSettings::Sea::T1YardMinimumSupport) {
+                target=AiMax(target,local+float(Global::RoleSettings::Sea::T1YardMinimumSupport
+                    -completedSupport)*nano.GetBuildSpeed());
+            }
+            if (UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName()) && completedSupport<Global::RoleSettings::Sea::CommanderHandoffTurrets)
                 target=AiMax(target,local+nano.GetBuildSpeed()); // mobile assist cannot substitute for four turrets
             if (!SeaMath::SupportNeeded(target,local,yard.circuitDef.GetBuildSpeed(),nano.GetBuildSpeed(),
                 Global::RoleSettings::Sea::MaxSupportPerBerth)) continue;
@@ -716,7 +722,7 @@ namespace SeaBuild {
         if (aiTerrainMgr.GetLayoutInt("sea.opening.phase",0)==0) {
             const int openingMexMaximum=AiMax(0,Global::RoleSettings::Sea::OpeningMexes);
             const int finishedMexes=OpeningFinishedMexes(side,Global::Map::StartPos,
-                Team::MexClaim::HomeRadius());
+                Global::RoleSettings::Sea::OpeningMexRadius);
             if (openingMexMaximum>0 && (openingMexClaimed.length()>=uint(openingMexMaximum)
                     || finishedMexes>=openingMexMaximum)) {
                 aiTerrainMgr.SetLayoutInt("sea.opening.phase",1);
@@ -725,9 +731,11 @@ namespace SeaBuild {
                 return Wait();
             }
             IUnitTask@ mex=aiEconomyMgr.IsMetalMap()
-                ? aiEconomyMgr.EnqueueMexWithin(u,Global::Map::StartPos,Team::MexClaim::HomeRadius(),
+                ? aiEconomyMgr.EnqueueMexWithin(u,Global::Map::StartPos,
+                    Global::RoleSettings::Sea::OpeningMexRadius,
                     openingMexMaximum>0 ? openingMexMaximum : 3,true)
-                : aiEconomyMgr.EnqueueMexAvoiding(u,Global::Map::StartPos,Team::MexClaim::HomeRadius(),true,openingMexClosed);
+                : aiEconomyMgr.EnqueueMexAvoiding(u,Global::Map::StartPos,
+                    Global::RoleSettings::Sea::OpeningMexRadius,true,openingMexClosed);
             if (mex !is null) {
                 IBuilderTask@ work=cast<IBuilderTask>(mex);
                 if (work !is null && !aiEconomyMgr.IsMexTaskUsable(mex)) {
@@ -1120,7 +1128,9 @@ namespace SeaBuild {
         CCircuitDef@ converter=ai.GetCircuitDef(advanced
             ? UnitHelpers::GetAdvNavalEnergyConverterNameForSide(side) : UnitHelpers::GetNavalEnergyConverterNameForSide(side));
         if (fusion is null || converter is null) return null;
-        if (!advanced && fusion.count>aiBuilderMgr.GetUnfinishedCount(fusion)) return null;
+        CCircuitDef@ t2Yard=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));
+        if (!advanced && (fusion.count>aiBuilderMgr.GetUnfinishedCount(fusion)
+            || (t2Yard !is null && t2Yard.count>0))) return null;
         if (advanced && !recoveryOnly) {
             IUnitTask@ reclaim=FundT2EconomyWithTidals(u);
             if (reclaim !is null) return reclaim;
@@ -1139,6 +1149,28 @@ namespace SeaBuild {
         if (work !is null && work.buildDef is def) GenericHelpers::LogUtil("[SEA][Economy] continuous "+def.GetName()
             +" recovery="+recoveryOnly+" fusions="+SeaEconomy::Have(fusion)+" converters="+SeaEconomy::Have(converter),1);
         return task;
+    }
+    IUnitTask@ ReclaimT1Converters(CCircuitUnit@ u) {
+        if (!Global::RoleSettings::Sea::ReclaimT1ConvertersForT2
+            || !SeaConstructor::IsT2(u.circuitDef) || SeaEconomy::SeaContested()) return null;
+        const string side=UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
+        CCircuitDef@ advanced=ai.GetCircuitDef(UnitHelpers::GetAdvNavalEnergyConverterNameForSide(side));
+        CCircuitDef@ legacy=ai.GetCircuitDef(UnitHelpers::GetNavalEnergyConverterNameForSide(side));
+        if (advanced is null || legacy is null
+            || advanced.count<=aiBuilderMgr.GetUnfinishedCount(advanced)) return null;
+        for (uint i=0;i<SeaEconomy::owned.length();++i) {
+            CCircuitUnit@ old=ai.GetTeamUnit(SeaEconomy::owned[i]);
+            if (old is null || old.circuitDef !is legacy || old.GetBuildProgress()<1
+                || Lifecycle::IsRetiring(old) || SeaEconomy::Busy(old.id)
+                || !aiTerrainMgr.CanReachAt(u,old.GetPos(ai.frame),u.circuitDef.GetBuildDistance())) continue;
+            IUnitTask@ task=aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::NORMAL,old,120*SECOND));
+            if (task is null) continue;
+            Lifecycle::Retire(old,"SEA T2 grid replaces obsolete T1 converter");
+            SeaLayout::ReleaseUnitReservation(old);
+            GenericHelpers::LogUtil("[SEA][T2Eco] reclaim legacy converter="+old.id,1);
+            return task;
+        }
+        return null;
     }
     // Shared only by SEA's compact and experimental builders. Keep the old
     // helper ladder unchanged for TACTICAL and explicit layout opt-outs.
@@ -1195,6 +1227,7 @@ namespace SeaBuild {
         // A capped economy project needs its free assistants before another
         // support proposal can claim them. The caller keeps assigned work.
         @task=EconomyAssist(u); if (task !is null) return task;
+        @task=ReclaimT1Converters(u); if (task !is null) return task;
         // A standing T1 yard's pre-reserved caretaker pads are production
         // capacity, not optional late economy. Build them before repeatable
         // conversion/tidal/fusion growth; Support's live two-resource gate still
@@ -1226,8 +1259,13 @@ namespace SeaBuild {
         CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(UnitHelpers::GetSideForUnitName(yard.GetName())));
         if (nano is null) return null;
         ReserveSupport(nano,berth.centre,berth.facing,yard,berth.key);
-        const int wanted=SeaMath::TechSupportCount(yard.GetBuildTime(),Global::RoleSettings::Sea::TechYardTargetSeconds,
-            u.circuitDef.GetBuildSpeed(),nano.GetBuildSpeed(),Global::RoleSettings::Sea::TechMinimumTurrets);
+        const bool contested=SeaEconomy::SeaContested();
+        const float targetSeconds=contested ? Global::RoleSettings::Sea::TechContestedYardTargetSeconds
+            : Global::RoleSettings::Sea::TechYardTargetSeconds;
+        const int minimumTurrets=contested ? Global::RoleSettings::Sea::TechContestedMinimumTurrets
+            : Global::RoleSettings::Sea::TechMinimumTurrets;
+        const int wanted=SeaMath::TechSupportCount(yard.GetBuildTime(),targetSeconds,
+            u.circuitDef.GetBuildSpeed(),nano.GetBuildSpeed(),minimumTurrets);
         int complete=0, pending=0, available=-1;
         for (uint p=0;p<SeaLayout::patches.length();++p) {
             SeaLayout::Patch@ patch=SeaLayout::patches[p];
@@ -1265,7 +1303,7 @@ namespace SeaBuild {
         // Reserve the first advanced constructor and fund at the target build
         // rate. Reclaim receipts are bank, never promised income.
         float queuedM=0,queuedE=0; SeaEconomy::UnframedCosts(queuedM,queuedE);
-        const float horizon=AiMax(1.0f,Global::RoleSettings::Sea::TechYardTargetSeconds);
+        const float horizon=AiMax(1.0f,targetSeconds);
         const float conversion=AiMax(0.0f,ai.GetTeamRulesParam("mmUse",0.0f));
         float redirect=SeaMath::TechConversionRedirect(aiEconomyMgr.energy.current,0,
             queuedE+SeaEconomy::recruitAdmittedE,aiEconomyMgr.energy.income,TeamEconomy::OwnEnergy(TeamEconomy::USAGE),
@@ -1425,6 +1463,10 @@ namespace SeaBuild {
         // Yards and nano pads keep their layout-only placement.
         placeNoSite=false;
         IUnitTask@ placed=yard ? SeaLayout::Factory(u,name) : kind==Task::BuildType::NANO ? Support(u) : Place(u,name,kind);
+        const bool t2TemplateEconomy=Global::RoleSettings::Sea::T2EconomyTemplate
+            && (name==UnitHelpers::GetNavalFusionNameForSide(UnitHelpers::GetSideForUnitName(name))
+                || name==UnitHelpers::GetAdvNavalEnergyConverterNameForSide(UnitHelpers::GetSideForUnitName(name)));
+        if (placed is null && t2TemplateEconomy) return Wait();
         if (placed is null && !yard && kind!=Task::BuildType::NANO && LayoutFallback(name,false)) {
             if (ai.frame-fallbackLog>30*SECOND) {
                 fallbackLog=ai.frame;
