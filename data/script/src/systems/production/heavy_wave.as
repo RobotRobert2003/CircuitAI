@@ -18,8 +18,11 @@ for its close (at most MaxPendingRolls wait).
 
 A hit picks the wave's kind, artillery or heavy (KindArtilleryWeight /
 KindHeavyWeight); a heavy pick once late is the superheavy wave on
-SuperShareLate. A heavy wave makes the asking gantry build WaveSize
-(LateWaveSize once late) of the side's heavy one after another, skipping the gantry's usual rotation
+SuperShareLate (1: every late heavy pick). Owner 2026-12-07 (later): a heavy
+wave is a random WaveMin..WaveMax (3-5) of the side's heavy, and once late the
+6-10 superheavy wave. Cortex: each earned roll first rolls BehemothChance for
+one Behemoth (corjugg) instead of the artillery or heavy group. The asking
+gantry builds the wave one after another, skipping the gantry's usual rotation
 (TechHeavyChoice / FrontGantry resume where they were). The units are held by
 one native gather task (CMilitaryManager::EnqueueGather) RallyOffset elmos from
 the gantry towards the nearest enemy start, and launch as one ATTACK squad when
@@ -95,7 +98,7 @@ namespace HeavyWave {
     }
     string Template(const string &in k) {
         if (k == "artillery") return "t3_artillery";
-        if (k == "superheavy") return "t3_superheavy";
+        if (k == "superheavy" || k == "behemoth") return "t3_superheavy";   // its screen lists corjugg
         return "t3_heavy";
     }
 
@@ -107,7 +110,7 @@ namespace HeavyWave {
         const float min10 = Economy::GetMinMetalIncomeLast10s();
         if (min10 < income) return;
         late = true;
-        GenericHelpers::LogUtil(Tag() + "late: waves of " + Global::HeavyWave::LateWaveSize + " (t=" + (ai.frame / SECOND)
+        GenericHelpers::LogUtil(Tag() + "late: heavy waves of " + Global::HeavyWave::SuperMin + "-" + Global::HeavyWave::SuperMax + " (t=" + (ai.frame / SECOND)
             + " s, 10 s min metal income " + min10 + " >= " + income + ")", 1);
     }
 
@@ -207,7 +210,30 @@ namespace HeavyWave {
 
     void Roll(CCircuitUnit@ g, const string &in side) {
         ++rolls;
-        const int n = AiMax(1, late ? Global::HeavyWave::LateWaveSize : Global::HeavyWave::WaveSize);
+        const int nLo = AiMax(1, Global::HeavyWave::WaveMin);
+        const int n = nLo + int(AiRandom(0, AiMax(nLo, Global::HeavyWave::WaveMax) - nLo));   // owner 2026-12-07: 3-5
+        // Owner 2026-12-07: "specifically for Cortex, add a roll after every 3 units produced ... to produce a
+        // Behemoth instead of the normal artillery and heavy squads". A hit is one Behemoth as its own battle squad.
+        CCircuitDef@ behemoth = side == "cortex" ? Buildable(g, Global::HeavyWave::BehemothName) : null;
+        if (behemoth !is null && Global::HeavyWave::BehemothChance > 0.0f) {
+            const float bc = AiMin(1.0f, Global::HeavyWave::BehemothChance);
+            bool bhit = bc >= 1.0f;
+            if (!bhit) {
+                const array<float> bw = {1.0f - bc, bc};
+                bhit = AiDice(bw) == 1;   // -1 counts as a miss (KI-628)
+            }
+            GenericHelpers::LogUtil(Tag() + "roll " + rolls + " Behemoth " + (bhit ? "HIT" : "miss") + " (" + int(bc * 100.0f)
+                + "%) at gantry " + g.circuitDef.GetName() + " " + g.id + " t=" + (ai.frame / SECOND) + " s"
+                + (bhit ? "" : "; the group roll follows"), 1);
+            if (bhit) {
+                kind = "behemoth";
+                plan.resize(0);
+                plan.insertLast(behemoth.GetName());
+                unitName = "1 x " + behemoth.GetName();
+                Begin(g);
+                return;
+            }
+        }
         const float chance = Global::HeavyWave::RollChance;
         bool hit = chance >= 1.0f;
         if (!hit && chance > 0.0f) {
@@ -234,7 +260,7 @@ namespace HeavyWave {
         }
         const int pick = kinds.length() == 1 ? 0 : AiDice(weights);
         kind = kinds[AiMax(0, AiMin(int(kinds.length()) - 1, pick))];   // AiDice's rare -1 picks the first kind (KI-628)
-        if (kind == "heavy" && superOk) {
+        if (kind == "heavy" && superOk) {   // owner 2026-12-07: "at later times this changes to a 6-10 roll"
             const float share = AiMax(0.0f, AiMin(1.0f, Global::HeavyWave::SuperShareLate));
             bool up = share >= 1.0f;
             if (!up && share > 0.0f) {
@@ -266,6 +292,11 @@ namespace HeavyWave {
             for (int i = 0; i < n; ++i) plan.insertLast(heavy.GetName());
             unitName = n + " x " + heavy.GetName();
         }
+        Begin(g);
+    }
+
+    // The rolled plan becomes the held wave at gantry g (its battle squad, rally and utility request).
+    void Begin(CCircuitUnit@ g) {
         const int count = int(plan.length());
         need.resize(0);
         float power = 0.0f;
@@ -280,6 +311,7 @@ namespace HeavyWave {
         size = count; ordered = 0; expected = count; admitted = 0;
         started = ai.frame;
         deadline = started + count * AiMax(1, Global::HeavyWave::GatherSecondsPerUnit) * SECOND;
+        if (kind == "behemoth") deadline = AiMax(deadline, started + Global::HeavyWave::BehemothGatherSeconds * SECOND);
         rally = RallyFor(g);
         @gather = null;
         squad = SquadMode(kind) ? aiMilitaryMgr.BattleSquadCreate(Template(kind), kind + " wave " + waves, rally) : -1;
