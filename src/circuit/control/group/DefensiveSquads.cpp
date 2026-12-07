@@ -507,19 +507,21 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     // within seek_radius of the group (seen, radar-identified or a ghost structure) is a target too; armed
     // ones first, the nearest wins. O(K+G) over the local query and the ghost list, once per decision.
     const bool capped=t.moveCapSeconds>0.f && s.defense>1;
-    // Enemy porc protection (enemy_porc_margin): known armed structures, live or ghost, near the search.
+    // Enemy porc protection (enemy_porc_margin). Owner 2026-12-07 follow-up: only the heavy porc list
+    // (brush_guard heavy_porc: Pulsar, Bulwark, Bastion, Persecutor, Rattlesnake, Eviscerator) is avoided;
+    // Brush Guard fights and patrols outside their reach and trades with everything else, other porc included.
     std::vector<const CRangedWorld::Contact*> enemyPorc;
     const bool porcRule=capped && s.defense==2 && t.enemyPorcMargin>=0.f;
     if(porcRule) {
         const float scan=std::max(t.seekRadius,t.engageRadius)+2500.f;
-        for(const auto& c:contacts) if(!c.mobile && c.armed && c.groundRange>0.f && c.pos.SqDistance2D(centre)<SQUARE(scan)) enemyPorc.push_back(&c);
-        for(const auto& c:w->Ghosts()) if(!c.mobile && c.armed && c.groundRange>0.f && c.pos.SqDistance2D(centre)<SQUARE(scan)) enemyPorc.push_back(&c);
+        for(const auto& c:contacts) if(IsHeavy(c,templates) && c.groundRange>0.f && c.pos.SqDistance2D(centre)<SQUARE(scan)) enemyPorc.push_back(&c);
+        for(const auto& c:w->Ghosts()) if(IsHeavy(c,templates) && c.groundRange>0.f && c.pos.SqDistance2D(centre)<SQUARE(scan)) enemyPorc.push_back(&c);
     }
     const auto porcCovered=[&](const AIFloat3& p) {
         for(const auto* c:enemyPorc) if(p.SqDistance2D(c->pos)<SQUARE(c->groundRange+c->radius+t.enemyPorcMargin)) return true;
         return false;
     };
-    if(porcRule) { target=nullptr; nearest=1e30f; }  // Brush Guard re-picks below: only enemies outside porc reach
+    if(porcRule) { target=nullptr; nearest=1e30f; }  // Brush Guard re-picks below: only enemies outside heavy porc reach
     if(capped && s.defense!=3 && (t.seekRadius>0.f || porcRule)) {
         auto consider=[&](const CRangedWorld::Contact& c) {
             const bool local=c.pos.SqDistance2D(search)<=SQUARE(t.engageRadius);
@@ -527,9 +529,9 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
             if(!c.def || c.def->IsAbleToFly() || c.pos.y<-20.f) return;
             if(s.defense!=4 && !c.armed && c.mobile) return;
             if(porcRule) {
-                // Trades only: enemy units (or undefended structures) that stepped out of their porc's reach,
-                // with our firing slot on our side of them out of that reach too.
-                if(!c.mobile && c.armed) return;
+                // Anything outside heavy porc reach, with our firing slot outside it too; heavy porc itself
+                // is never a Brush Guard target.
+                if(IsHeavy(c,templates)) return;
                 if(porcCovered(c.pos)) return;
                 const auto back=squad_formation::Toward(P(c.pos),P(centre),{1.f,0.f});
                 if(porcCovered(AIFloat3(c.pos.x+back.x*standoff,0.f,c.pos.z+back.z*standoff))) return;

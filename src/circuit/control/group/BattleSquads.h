@@ -210,8 +210,9 @@ struct BattleSquadTemplate {
     //       armed structure in the lane (own finished armed statics within porc_lane_width of the home->site
     //       line), measured along that line. -1: off.
     //   enemy_porc_margin >= 0: Brush Guard (not Frontline Assault) targets only enemies standing, with their
-    //       firing slot, outside every known enemy armed structure's ground reach + this margin (live or ghost);
-    //       enemy porc itself is not a Brush Guard target. -1: off.
+    //       firing slot, outside the ground reach + this margin of every known heavy porc (the template's
+    //       heavy_porc list, live or ghost; owner 2026-12-07: Pulsar, Bulwark, Bastion, Persecutor, Rattlesnake,
+    //       Eviscerator). Heavy porc itself is not a target; other porc and units under it are. -1: off.
     float retreatPorcBehind = -1.f, porcLaneWidth = 1200.f, enemyPorcMargin = -1.f;
     float interceptPatrolSeconds = 600.f, interceptPatrolRadius = 120.f;
     float interceptFan = 1.55f;
