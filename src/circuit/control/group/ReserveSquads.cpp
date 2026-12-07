@@ -420,10 +420,9 @@ void CBattleSquads::PlaceReservePush(Squad& s, const BattleSquadTemplate& t, con
     auto send = [&](Member& m, CCircuitUnit* unit, AIFloat3 point, float radius) {
         CTerrainManager::CorrectPosition(point);
         point.y = area->GetElevationAt(point.x, point.z);
-        const bool displaced = RValid(m.sent) && frame - m.sentFrame >= 10 * FRAMES_PER_SEC
-            && unit->GetPos(frame).SqDistance2D(m.sent) > 4.f * t.repath * t.repath;
-        if (RValid(m.sent) && m.sent.SqDistance2D(point) < t.repath * t.repath && !displaced) return;
-        if (route->SetUnitRoute(unit, {point}, radius)) { m.sent = point; m.sentFrame = frame; }
+        // owner 2026-12-06: forward or back as a group, minor corrections at most every correction_seconds
+        if (!MaySend(s, t, m, unit, point, t.repath, frame)) return;
+        if (route->SetUnitRoute(unit, {point}, radius)) { m.sent = point; m.sentFrame = frame; m.sentOrder = s.order; m.sentLead = 0.f; }
     };
     struct Item { Member* m; CCircuitUnit* unit; float lateral; };
     std::vector<Item> armed, support;

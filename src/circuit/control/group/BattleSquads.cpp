@@ -96,6 +96,9 @@ const Lever LEVERS[] = {
     {"fire_first", &BattleSquadTemplate::fireFirst, 0.f, 1.f},
     {"fire_approach", &BattleSquadTemplate::fireApproach, 0.f, 1000.f},
     {"fire_hold_seconds", &BattleSquadTemplate::fireHoldSeconds, 2.f, 120.f},
+    {"correction_seconds", &BattleSquadTemplate::correctionSeconds, 0.f, 120.f},
+    {"move_lead", &BattleSquadTemplate::moveLead, 0.f, 3000.f},
+    {"group_step", &BattleSquadTemplate::groupStep, 0.f, 2000.f},
     {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
     {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
     {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
@@ -984,7 +987,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
             CCircuitUnit* unit = ai->GetTeamUnit(m.id);
             if (unit == nullptr) continue;
             const AIFloat3& p = unit->GetPos(frame);
-            lag = std::max(lag, (m.sent.x - p.x) * s.forward.x + (m.sent.z - p.z) * s.forward.z);
+            lag = std::max(lag, (m.sent.x - p.x) * s.forward.x + (m.sent.z - p.z) * s.forward.z - m.sentLead);
         }
         const bool lagging = lag > t.paceTolerance;
         if (!lagging) s.waitSince = -1; else if (s.waitSince < 0) s.waitSince = frame;
@@ -1181,6 +1184,17 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         }
         if (screenCount > 0) screenAlong /= float(screenCount);
     }
+    // Owner 2026-12-06 (move_lead): advancing with nothing to fight, each order reaches move_lead past the slot,
+    // short of the goal and of armed ghost reach, so members walk on between pace steps. O(1) per decision.
+    float lead = 0.f;
+    if (t.moveLead > 0.f && s.launched && !s.homeward && s.order == Order::ADVANCE && target == nullptr && !collapsed && !s.ghostHeld) {
+        const AIFloat3 goal = Valid(s.goal) ? s.goal : s.anchor;
+        lead = std::min(t.moveLead, std::sqrt(s.anchor.SqDistance2D(goal)));
+        const AIFloat3 front(s.anchor.x + fwd.x * (lead + std::max(0.f, s.rows.screen)), 0.f, s.anchor.z + fwd.z * (lead + std::max(0.f, s.rows.screen)));
+        if (lead > 0.f && GhostDepth(front, t.ghostMargin, t.ghostMaxRange) > 0.f) lead = 0.f;
+    }
+    const float forwardStep = std::max(t.repath, lead * .5f);
+    auto* terrain = ai->GetTerrainManager();
     for (int r = 0; r < int(Rank::COUNT); ++r) {
         const Rank rank = Rank(r);
         const Stance stance = rank == Rank::SCREEN ? screenStance : rearStance;
@@ -1227,16 +1241,18 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
                 slot.x -= fwd.x * extra; slot.z -= fwd.z * extra;
             }
             AIFloat3 point(slot.x, 0.f, slot.z);
+            float memberLead = 0.f;
+            if (lead > 0.f) {
+                AIFloat3 led(slot.x + fwd.x * lead, 0.f, slot.z + fwd.z * lead);
+                CTerrainManager::CorrectPosition(led);
+                if (terrain->CanMoveToPos(items[i].unit->GetArea(), led)) { point = led; memberLead = lead; }
+            }
             CTerrainManager::CorrectPosition(point);
             point.y = area->GetElevationAt(point.x, point.z);
-            // Owner 2026-11-29: an unchanged slot is sent again when the member stands more than
-            // 2 x repath off it 10 s after the last send (another system moved it with a raw order:
-            // headless 11-29, T3Unstick pushed a Legion squad's radar away and they stayed there).
-            // At most one order per displaced member per 10 s.
-            const bool displaced = Valid(m.sent) && frame - m.sentFrame >= 10 * FRAMES_PER_SEC
-                && items[i].unit->GetPos(frame).SqDistance2D(m.sent) > 4.f * t.repath * t.repath;
-            if (Valid(m.sent) && m.sent.SqDistance2D(point) < t.repath * t.repath && !displaced) continue;
-            if (route->SetUnitRoute(items[i].unit, {point}, rank == Rank::SCREEN ? 32.f : 48.f)) { m.sent = point; m.sentFrame = frame; }
+            if (!MaySend(s, t, m, items[i].unit, point, forwardStep, frame)) continue;
+            if (route->SetUnitRoute(items[i].unit, {point}, rank == Rank::SCREEN ? 32.f : 48.f)) {
+                m.sent = point; m.sentFrame = frame; m.sentOrder = s.order; m.sentLead = memberLead;
+            }
         }
     }
 }
@@ -1251,6 +1267,26 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
 // structure it outranges within reach + fire_approach gets an ATTACK on it: the engine walks it into range.
 // Held members get no formation slot; the route leaves them alone (CRouteTask::SetHeld). Re-ordered only when
 // the target changes or fire_hold_seconds passed. O(K) for K contacts within reach + approach of the member.
+// Owner 2026-12-06: battlegroups move forward or back as a group; minor corrections at most every correction_seconds.
+// A slot is sent when the member has none, the squad's order changed since its last one, the new place is at
+// least forwardStep further along the squad's facing or group_step back, or (any other change of at least
+// repath, or the member pushed 2 x repath off its place by another system) correction_seconds have passed.
+// correction_seconds 0 keeps the old rule (any change of repath; a displaced member after 10 s). O(1).
+bool CBattleSquads::MaySend(const Squad& s, const BattleSquadTemplate& t, const Member& m, CCircuitUnit* unit, const AIFloat3& point, float forwardStep, int frame) const
+{
+    if (!Valid(m.sent)) return true;
+    const float dx = point.x - m.sent.x, dz = point.z - m.sent.z;
+    const bool moved = dx * dx + dz * dz >= t.repath * t.repath;
+    const int wait = int((t.correctionSeconds > 0.f ? t.correctionSeconds : 10.f) * FRAMES_PER_SEC);
+    const bool due = frame - m.sentFrame >= wait;
+    if (!moved)   // an unchanged place: only a member pushed off it, once per wait
+        return due && unit->GetPos(frame).SqDistance2D(m.sent) > 4.f * t.repath * t.repath;
+    if (t.correctionSeconds <= 0.f || m.sentOrder != s.order) return true;
+    const float along = dx * s.forward.x + dz * s.forward.z;
+    if (along >= forwardStep || -along >= std::max(t.repath, t.groupStep)) return true;
+    return due;
+}
+
 bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, CCircuitUnit* unit, int frame)
 {
     if (s.route == nullptr || unit == nullptr) return false;

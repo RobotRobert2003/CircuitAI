@@ -163,6 +163,16 @@ struct BattleSquadTemplate {
     //                      engine walks it the last elmos into range ("stalled almost in range").
     //   fire_hold_seconds  the ATTACK order's timeout; a held member's order is renewed after this long.
     float fireFirst = 0.f, fireApproach = 0.f, fireHoldSeconds = 20.f;
+    // Owner 2026-12-06 (AI 13 Thanatos/Arquebus and AI 8 Daedalus/Myrmidon groups spent their walk to the front
+    // re-taking formation slots): every battlegroup moves forward or back as a group with long orders, and
+    // minor corrections are rare.
+    //   correction_seconds  a member's slot is re-sent only for a change of the group's order, a step forward of
+    //                       at least repath (move_lead / 2 while it leads), or a step back of at least group_step;
+    //                       any other change (sideways, a few elmos) waits this long after its last order. 0: off.
+    //   move_lead           while advancing with no target, each member's order is this far ahead of its slot
+    //                       (never past the goal, never into armed ghost reach), so it walks on between steps.
+    //   group_step          the smallest step back that is sent at once.
+    float correctionSeconds = 15.f, moveLead = 600.f, groupStep = 150.f;
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
@@ -301,6 +311,9 @@ private:
         // owner 2026-12-06 fire_first: what the squad holds this member to fire on, and since when
         int fireTarget = -1, fireOrder = -100000;
         bool fireHeld = false, fireApproach = false;
+        // owner 2026-12-06 group moves: the squad order and the lead its slot was last sent with
+        battle_group::Order sentOrder = battle_group::Order::NONE;
+        float sentLead = 0.f;
     };
     struct Squad {
         int id = -1, tmpl = -1;
@@ -389,6 +402,7 @@ private:
     // owner 2026-12-06 fire_first: true while the member is held to fire (or walked in by ATTACK); O(K) for the
     // K contacts within its reach + fire_approach. FireRelease hands a held member back to its slot.
     bool FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, CCircuitUnit* unit, int frame);
+    bool MaySend(const Squad& s, const BattleSquadTemplate& t, const Member& m, CCircuitUnit* unit, const springai::AIFloat3& point, float forwardStep, int frame) const;
     void FireRelease(Squad& s, Member& m, CCircuitUnit* unit);
     float GhostDepth(const springai::AIFloat3& p, float margin, float maxRange) const;
     float StandoffFor(CCircuitUnit* unit, const springai::AIFloat3& target, ranged::Point dir, float fraction);
