@@ -800,6 +800,10 @@ namespace DefensiveGroups {
         }
         idleSince=now;
         if (int(due.length())<Global::DefensiveGroups::IdleSweepMin) return;
+        // Brush Guard thread 12-06 (arena: the sweep took a 20-tank reserve at 90 s before Brush Guard could
+        // admit it): while a Brush Guard or intercept response is still mustering, it recruits first. The idle
+        // clocks keep running, so whatever it leaves is swept on the first tick after it launches or ends.
+        for (uint k=0; k<operations.length(); ++k) if (!operations[k].launched) return;
         AIFloat3 home,enemy; Axes(home,enemy);
         if (enemy.x<0.0f || !BattleSquads::Has(Global::DefensiveGroups::BrushTemplate)) return;
         const int squad=aiMilitaryMgr.BattleSquadCreate(Global::DefensiveGroups::BrushTemplate,"Idle Sweep",due[0].GetPos(ai.frame));
