@@ -101,6 +101,13 @@ namespace SeaOperations {
     bool PatrolScout(const CCircuitDef@ d) {
         if (d is null) return false;
         const string name=d.GetName();
+        if (aiTerrainMgr.GetLayoutInt("sea.scout.opener",0)==2
+            && aiTerrainMgr.GetLayoutInt("sea.lightAssault.released",0)==0) {
+            const string side=UnitHelpers::GetSideForUnitName(name);
+            const string lightAssault=side=="armada" ? "armdecade"
+                : side=="cortex" ? "coresupp" : "legnavyscout";
+            if (name==lightAssault) return false;
+        }
         return name=="armpt" || name=="corpt" || name=="coresupp" || name=="legnavyscout";
     }
     bool NativeSurfaceDef(const CCircuitDef@ d) {
@@ -137,6 +144,7 @@ namespace SeaOperations {
             || (!d.HasSurfToLand() && !d.HasSubToLand() && !d.HasSurfToWater() && !d.HasSubToWater()))) return false;
         if (u.task is null) return true;
         if (u.task.GetType()==int(Task::Type::PLAYER) || u.task.GetType()==int(Task::Type::RETREAT) || u.task.IsExternalControlled()) return false;
+        if (SeaCombat::PacketTask(u.task)) return false;
         IFighterTask@ f=cast<IFighterTask>(u.task);
         // Native AA tasks stay native, except the fleet AA escort (D-301).
         if (f !is null && f.GetFightType()==int(Task::FightType::AA)
@@ -907,6 +915,13 @@ namespace SeaOperations {
     }
     void RepairPolicy(Cohort@ g) {
         if (g.route is null || g.route.IsDead()) return;
+        for (uint i=0;i<g.ids.length();++i) {
+            if (SeaCombat::LightAssaultUnit(g.ids[i])) {
+                g.route.SetCombatRetreat(false);
+                g.route.SetRepairThreshold(0);
+                return;
+            }
+        }
         if (SeaSquads::Failsafe(g)) {
             g.route.SetCombatRetreat(false);
             g.route.SetRepairThreshold(0);

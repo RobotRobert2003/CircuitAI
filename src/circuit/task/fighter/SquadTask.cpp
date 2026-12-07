@@ -197,6 +197,7 @@ void ISquadTask::CopyNavalCombatPolicyFrom(const ISquadTask& other)
 {
 	SetNavalCombat(other.navalCombat);
 	supportAsCombat = other.supportAsCombat;
+	combatRetreat = other.combatRetreat;
 }
 
 void ISquadTask::SetStaticDefencePolicy(int minimumShips, float rangeMargin)
@@ -254,9 +255,15 @@ bool ISquadTask::CanMergeCasualtyRecovery(const ISquadTask& other) const
 		&& std::abs(casualtyRecovery->homeZ - other.casualtyRecovery->homeZ) <= SQUARE_SIZE * 8;
 }
 
+void ISquadTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
+{
+	if (!combatRetreat) return;
+	IFighterTask::OnUnitDamaged(unit, attacker);
+}
+
 bool ISquadTask::UpdateCasualtyRecovery()
 {
-	if (casualtyRecovery == nullptr || !casualtyRecovery->active) return false;
+	if (!combatRetreat || casualtyRecovery == nullptr || !casualtyRecovery->active) return false;
 	if (units.empty() || leader == nullptr) return true;
 	CCircuitAI* circuit = manager->GetCircuit();
 	const int frame = circuit->GetLastFrame();

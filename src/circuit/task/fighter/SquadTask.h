@@ -32,6 +32,7 @@ public:
 	virtual ~ISquadTask();
 
 	virtual void AssignTo(CCircuitUnit* unit) override;
+	virtual void OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 	virtual void RemoveAssignee(CCircuitUnit* unit) override;
 	virtual void OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 
@@ -52,6 +53,8 @@ public:
 	virtual void SetNavalCombat(const SNavalCombat& value) { navalCombat = value; }
 	bool TreatSupportAsCombat() const { return supportAsCombat; }
 	void SetSupportAsCombat(bool value) { supportAsCombat = value; }
+	bool GetCombatRetreat() const { return combatRetreat; }
+	void SetCombatRetreat(bool value) { combatRetreat = value; }
 	const std::shared_ptr<squad_recovery::SState>& GetCasualtyRecovery() const
 	{
 		return casualtyRecovery;
@@ -105,6 +108,7 @@ protected:
 	int attackFrame;
 	SNavalCombat navalCombat;
 	bool supportAsCombat = false;
+	bool combatRetreat = true;
 	std::shared_ptr<squad_recovery::SState> casualtyRecovery;
 	int staticDefenceMinimumShips = 0;
 	float staticDefenceRangeMargin = 0.f;

@@ -151,11 +151,12 @@ namespace SeaCombat {
         scoutRecruited=ai.frame; return d;
     }
     void MilitaryRemoved(CCircuitUnit@ u, Unit::UseAs usage) {
+        if (u !is null) lightAssaultUnits.delete(""+u.id);
         SeaNativeWaves::Removed(u);
         SeaRR04Combat::Removed(u);
     }
     class FleetPacket {
-        int body=-1, started=0, phase=0, committed=0, quietSince=0;
+        int body=-1, started=0, phase=0, committed=0, quietSince=0, claimShips=-1;
         int lowThreatSince=-1;
         bool forceAttack=false;
         bool lightAssault=false;
@@ -171,6 +172,8 @@ namespace SeaCombat {
         AIFloat3 centre(-1,0,-1), focus(-1,0,-1);
     }
     dictionary alliedPackets, packetPublished, fleetCommitment, nativeAttackMinimums;
+    dictionary lightAssaultUnits;
+    bool LightAssaultUnit(int id) { return lightAssaultUnits.exists(""+id); }
     class AirSupportSummary {
         int team=-1, body=-1, frame=-100000, ships=0;
         AIFloat3 target(-1,0,-1);
@@ -274,12 +277,11 @@ namespace SeaCombat {
         return ships;
     }
     bool PacketHull(CCircuitUnit@ u) {
-        return (SeaOperations::NativeSurfaceUnit(u)
-                || SeaFactories::LightAssaultHull(u.circuitDef))
+        if (SeaFactories::LightAssaultHull(u.circuitDef)) return true;
+        return SeaOperations::NativeSurfaceUnit(u)
             && !SeaRR04Combat::IsAA(u.circuitDef)
             && !SeaRR04Combat::IsAntiNuke(u.circuitDef)
-            && (!SeaOperations::PatrolScout(u.circuitDef)
-                || SeaFactories::LightAssaultHull(u.circuitDef));
+            && !SeaOperations::PatrolScout(u.circuitDef);
     }
     bool TierTwoPacketHull(const CCircuitDef@ definition) {
         if (definition is null) return false;
@@ -357,6 +359,10 @@ namespace SeaCombat {
             gather.Abort(); return null;
         }
         const bool recovery=SeaRR04Combat::ConfigureCasualtyRecovery(unit,gather) !is null;
+        if (packet.lightAssault && Global::RoleSettings::Sea::LightAssaultNoRetreat
+            && !aiMilitaryMgr.SetSquadCombatRetreat(gather,false)) {
+            gather.Abort(); return null;
+        }
         const bool naval=aiMilitaryMgr.SetNavalCombat(gather,SeaRR04Combat::RecoveryHome(unit),
             Global::RoleSettings::Sea::TaskForceRadius,
             Global::RoleSettings::Sea::AlliedHarborDefenseRadius,false);
@@ -504,11 +510,48 @@ namespace SeaCombat {
                 packet.ids.removeAt(uint(i));
                 continue;
             }
-            if (packet.gather !is null && !packet.gather.IsDead()
+            if (!packet.lightAssault && packet.gather !is null && !packet.gather.IsDead()
                 && unit.task !is packet.gather && packet.phase==0) {
                 packet.ids.removeAt(uint(i));
             }
         }
+    }
+    bool LightAssaultUnitStillOpening(CCircuitUnit@ unit) {
+        return unit !is null && unit.GetBuildProgress()>=1
+            && SeaFactories::LightAssaultHull(unit.circuitDef);
+    }
+    bool RestoreLightAssaultGather(FleetPacket@ packet) {
+        if (packet is null || !packet.lightAssault
+            || packet.gather !is null && !packet.gather.IsDead()) return true;
+        for (uint i=0;i<owned.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
+            if (!LightAssaultUnitStillOpening(unit)
+                || aiBattle.WaterBody(unit.GetPos(ai.frame),false)!=packet.body) continue;
+            @packet.gather=PacketGather(packet,unit,packet.point);
+            if (packet.gather !is null) {
+                GenericHelpers::LogUtil("[SEA][LightAssault] restored gather ships="
+                    +packet.ids.length()+" anchor="+unit.id,1);
+                return true;
+            }
+        }
+        return false;
+    }
+    void ClaimLightAssaultPacket(FleetPacket@ packet) {
+        if (packet is null || !packet.lightAssault || packet.gather is null
+            || packet.gather.IsDead()) return;
+        for (uint i=0;i<owned.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
+            if (unit is null || !LightAssaultUnitStillOpening(unit)
+                || aiBattle.WaterBody(unit.GetPos(ai.frame),false)!=packet.body) continue;
+            if (packet.ids.find(unit.id)<0) packet.ids.insertLast(unit.id);
+        }
+        if (int(packet.ids.length())!=packet.claimShips) {
+            packet.claimShips=int(packet.ids.length());
+            GenericHelpers::LogUtil("[SEA][LightAssault] gathered ships="
+                +packet.claimShips+" wanted="
+                +AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount),1);
+        }
+        TransferPacketUnits(packet,packet.gather);
     }
     bool ConnectedFleet(const array<int>& in ids,const array<int>& in neighbours) {
         uint total=0;
@@ -758,9 +801,16 @@ namespace SeaCombat {
     bool ReleasePacket(FleetPacket@ packet,IUnitTask@ gather) {
         if (packet is null || gather is null || gather.IsDead()) return false;
         array<int> ids;
-        array<CCircuitUnit@>@ units=gather.GetUnits();
-        for (uint i=0;i<units.length();++i)
-            if (units[i] !is null && PacketHull(units[i])) ids.insertLast(units[i].id);
+        if (packet.lightAssault) {
+            for (uint i=0;i<packet.ids.length();++i) {
+                CCircuitUnit@ unit=ai.GetTeamUnit(packet.ids[i]);
+                if (unit !is null && PacketHull(unit)) ids.insertLast(unit.id);
+            }
+        } else {
+            array<CCircuitUnit@>@ units=gather.GetUnits();
+            for (uint i=0;i<units.length();++i)
+                if (units[i] !is null && PacketHull(units[i])) ids.insertLast(units[i].id);
+        }
         const int minimum=packet.phase==3 ? PacketResumeMinimum(packet) : PacketMinimum(packet);
         if (ids.length()<uint(minimum)) return false;
         if (!PacketCapitalCoreReady(packet)) {
@@ -772,7 +822,7 @@ namespace SeaCombat {
         }
         PacketGroup@ group=PacketGroup();
         PacketGroupForTask(gather,packet.body,group);
-        if (!FleetHealthReady(group)) {
+        if (!packet.lightAssault && !FleetHealthReady(group)) {
             GenericHelpers::LogUtil("[SEA][Packet] health hold body="+packet.body
                 +" ships="+group.ids.length(),1);
             return false;
@@ -794,7 +844,8 @@ namespace SeaCombat {
             +" own="+int(own)+" allied="+int(alliedMetal)+" enemy="+int(enemy)
             +" ships="+ids.length()+" allyShips="+alliedShips
             +" power="+int(combinedPower),2);
-        if (!packet.forceAttack && !SeaMath::NativePacketCombinedRelease(own,alliedMetal,enemy,
+        if (!packet.lightAssault && !packet.forceAttack
+            && !SeaMath::NativePacketCombinedRelease(own,alliedMetal,enemy,
                 Global::RoleSettings::Sea::NativePacketCombinedEnemyRatio,strengthUrgent)) {
             GenericHelpers::LogUtil("[SEA][Packet] launch held body="+packet.body
                 +" ships="+ids.length()+" combined="+int(combinedMetal)
@@ -803,6 +854,7 @@ namespace SeaCombat {
         }
         if (!aiMilitaryMgr.ReleaseGather(gather,ids)) return false;
         if (packet.lightAssault) {
+            for (uint i=0;i<ids.length();++i) lightAssaultUnits.set(""+ids[i],true);
             aiTerrainMgr.SetLayoutInt("sea.lightAssault.released",1);
             GenericHelpers::LogUtil("[SEA][LightAssault] released ships="+ids.length(),1);
         }
@@ -823,10 +875,16 @@ namespace SeaCombat {
             FleetPacket@ packet;
             if (!fleetPackets.get(keys[p],@packet) || packet is null) { fleetPackets.delete(keys[p]); continue; }
             PrunePacket(packet);
-            if (packet.gather is null || packet.gather.IsDead() || packet.ids.length()==0) {
+            if (packet.phase==0 && packet.lightAssault
+                && !RestoreLightAssaultGather(packet)) continue;
+            if (packet.phase==0) ClaimLightAssaultPacket(packet);
+            if ((!packet.lightAssault
+                    && (packet.gather is null || packet.gather.IsDead() || packet.ids.length()==0))) {
                 fleetPackets.delete(keys[p]); continue;
             }
-            PacketGroup@ main=packet.phase==0 ? LargestNativeGroup(packet) : null;
+            if (packet.gather is null || packet.gather.IsDead() || packet.ids.length()==0) continue;
+            PacketGroup@ main=packet.phase==0 && !packet.lightAssault
+                ? LargestNativeGroup(packet) : null;
             if (packet.phase==0 && main !is null && main.ids.length()>0) {
                 // New production is a one-way append to the active majority.
                 // Its units travel to the existing task; the combat fleet never
@@ -854,6 +912,10 @@ namespace SeaCombat {
             }
             if (packet.phase==0) {
                 array<int> none;
+                if (packet.lightAssault) {
+                    if (ReleasePacket(packet,packet.gather)) fleetPackets.delete(keys[p]);
+                    continue;
+                }
                 if (Global::RoleSettings::Sea::NativePacketAlliedCoordination
                     && AlliedPacketAttacking(packet.body)) {
                     if (ReleasePacket(packet,packet.gather)) fleetPackets.delete(keys[p]);
@@ -962,6 +1024,13 @@ namespace SeaCombat {
             PacketGroup@ group=PacketGroup();
             PacketGroupForTask(unit.task,body,group);
             NoteFleetCommitment(body,group.ids.length());
+            bool noRetreat=!aiMilitaryMgr.IsSquadCombatRetreat(unit.task);
+            for (uint j=0;j<group.ids.length() && !noRetreat;++j)
+                noRetreat=LightAssaultUnit(group.ids[j]);
+            if (noRetreat) {
+                packetMaintenanceAfter.set(""+body,ai.frame+30*SECOND);
+                continue;
+            }
             const bool standby=VictoryStandby(body);
             if (group.ids.length()==0) continue;
             const int minimum=1;
@@ -1237,6 +1306,7 @@ namespace SeaCombat {
         alliedPackets.deleteAll(); packetPublished.deleteAll();
         airSupport.deleteAll();
         fleetCommitment.deleteAll();
+        lightAssaultUnits.deleteAll();
         victoryQuietSince.deleteAll(); victoryCombatSeen.deleteAll();
         nativeAttackMinimums.deleteAll();
         for (uint i=0;i<owned.length();++i) {

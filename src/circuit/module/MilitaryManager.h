@@ -142,6 +142,8 @@ public:
 	bool SetNavalCombat(IUnitTask* task, const springai::AIFloat3& home, float localRadius, float homeRadius, bool defend);
 	bool SetSquadSupportAsCombat(IUnitTask* task, bool enabled);
 	bool IsSquadSupportAsCombat(const IUnitTask* task) const;
+	bool SetSquadCombatRetreat(IUnitTask* task, bool enabled);
+	bool IsSquadCombatRetreat(const IUnitTask* task) const;
 	bool SetSquadCasualtyRecovery(IUnitTask* task, const springai::AIFloat3& home,
 		float lossShare, float overfillShare, float regroupRadius, int moveSeconds,
 		int quietSeconds);

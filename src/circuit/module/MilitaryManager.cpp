@@ -1678,6 +1678,22 @@ bool CMilitaryManager::SetSquadAttackPermission(IUnitTask* task, bool enabled)
 	return true;
 }
 
+bool CMilitaryManager::SetSquadCombatRetreat(IUnitTask* task, bool enabled)
+{
+	auto* squad=dynamic_cast<ISquadTask*>(task);
+	if (squad == nullptr || squad->IsDead() || squad->GetManager()!=this
+		|| !squad->GetAssignees().empty()) return false;
+	squad->SetCombatRetreat(enabled);
+	return true;
+}
+
+bool CMilitaryManager::IsSquadCombatRetreat(const IUnitTask* task) const
+{
+	const auto* squad=dynamic_cast<const ISquadTask*>(task);
+	return squad == nullptr || squad->IsDead() || squad->GetManager()!=this
+		? true : squad->GetCombatRetreat();
+}
+
 bool CMilitaryManager::SetSquadNavalFormation(IUnitTask* task, int columns,
 	float laneSpacing, float rowSpacing)
 {
@@ -1721,9 +1737,10 @@ bool CMilitaryManager::SetNavalCombat(IUnitTask* task, const AIFloat3& home,
 bool CMilitaryManager::ReleaseGather(IUnitTask* task, const std::vector<int>& unitIds)
 {
 	auto* gather = dynamic_cast<CDefendTask*>(task);
+	const bool packetTakeover = gather != nullptr && !gather->GetCombatRetreat();
 	if (gather == nullptr || gather->IsDead() || gather->GetManager() != this
 		|| !gather->IsGather() || unitIds.empty()
-		|| unitIds.size() > gather->GetAssignees().size()) {
+		|| (!packetTakeover && unitIds.size() > gather->GetAssignees().size())) {
 		return false;
 	}
 
@@ -1733,8 +1750,13 @@ bool CMilitaryManager::ReleaseGather(IUnitTask* task, const std::vector<int>& un
 	selected.reserve(unitIds.size());
 	for (const int id : unitIds) {
 		CCircuitUnit* unit = circuit->GetTeamUnit(id);
-		if (unit == nullptr || unit->GetTask() != gather
-			|| gather->GetAssignees().find(unit) == gather->GetAssignees().end()
+		IUnitTask* current = unit == nullptr ? nullptr : unit->GetTask();
+		const bool ownedByGather = unit != nullptr && current == gather
+			&& gather->GetAssignees().find(unit) != gather->GetAssignees().end();
+		const bool takeover = packetTakeover && current != nullptr
+			&& current->GetType() != IUnitTask::Type::PLAYER
+			&& !current->IsExternalControlled();
+		if (unit == nullptr || (!ownedByGather && !takeover)
 			|| std::find(selected.begin(), selected.end(), unit) != selected.end()) {
 			return false;
 		}

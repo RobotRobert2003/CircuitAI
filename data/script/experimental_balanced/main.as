@@ -397,6 +397,7 @@ namespace Main {
         Global::RoleSettings::Sea::SquadControl = true;
         Global::RoleSettings::Sea::SquadOpposingStarts = true;
         Global::RoleSettings::Sea::SquadMinShips = 1;
+        Global::RoleSettings::Sea::LightAssaultNoRetreat = true;
         Global::RoleSettings::Sea::SquadBreakoutShips = 20;
         Global::RoleSettings::Sea::SquadBreakoutStartSeconds = 900;
         Global::RoleSettings::Sea::SquadBreakoutStep = 5;
