@@ -22,5 +22,11 @@ namespace Global { namespace T3Shift {
     // While shifted, the FRONT gantry order waits only for this metal income (10 s min) instead of
     // Front::MetalIncomeForGantry (125); the energy gate (Front::EnergyIncomeForGantry) and the bank waiver still apply.
     float GantryMetalIncome = 100.0f;
+    // Owner 2026-12-07: "allow t2 factories to produce t2 artillery battlegroups throughout the game in addition to
+    // light t2 units (gladiators etc) after the t3 gantry stands". While shifted and once a finished gantry of ours
+    // stands, a T2 vehicle plant rolls this chance every Front::VehicleT2TankMassIntervalSeconds (180 s) for one
+    // faction T2 artillery squad (FrontArtySquad::Begin, a native battle squad with radar, jammer and flak).
+    // The owner gave no number; 50% matches the other battle group rolls. 0 = cheap units only, as before.
+    float ArtySquadChance = 0.5f;
     float LogSeconds = 30.0f;
 } }

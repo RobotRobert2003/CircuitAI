@@ -9,14 +9,17 @@
 
 HEAVY WAVE
 
-TECH and FRONT gantries. Once the first FirstHeavies heavies (Titan armbanth,
-Juggernaut corkorg, Sol Invictus legeheatraymech; Thor, Vanguard, Catapult and
-Astraeus do not count) are out of our gantries, the next gantry ask takes a
-RollChance roll; after that one roll every RollIntervalSeconds. A roll that
-falls while a wave is still building or holding waits for its launch.
+TECH and FRONT gantries. Owner 2026-12-07: no timer. After the first
+InitialUnits (10) units out of our gantries (the t3rush / FRONT rush opening
+and its battle squad, unchanged), every UnitsPerRoll (3) more gantry units
+earn one RollChance (50%) roll, taken on the next gantry ask. Units of a wave
+do not count. A roll earned while a wave is still building or holding waits
+for its close (at most MaxPendingRolls wait).
 
-A hit makes the asking gantry build WaveSize (LateWaveSize once late) of the
-side's heavy one after another, skipping the gantry's usual rotation
+A hit picks the wave's kind, artillery or heavy (KindArtilleryWeight /
+KindHeavyWeight); a heavy pick once late is the superheavy wave on
+SuperShareLate. A heavy wave makes the asking gantry build WaveSize
+(LateWaveSize once late) of the side's heavy one after another, skipping the gantry's usual rotation
 (TechHeavyChoice / FrontGantry resume where they were). The units are held by
 one native gather task (CMilitaryManager::EnqueueGather) RallyOffset elmos from
 the gantry towards the nearest enemy start, and launch as one ATTACK squad when
@@ -40,8 +43,9 @@ the lane under the battle group's orders, merges and break-up.
 
 ******************************************************************************/
 namespace HeavyWave {
-    int heavies = 0;          // heavies produced by our gantries (the first FirstHeavies arm the rolls)
-    int nextRoll = -1;        // frame of the next roll; -1 until armed
+    int gantryUnits = 0;      // owner 2026-12-07: units out of our gantries that are not wave members
+    int sinceRoll = 0;        // gantry units past the first InitialUnits since the last earned roll
+    int pendingRolls = 0;     // rolls earned and not yet taken (a wave was active, or no gantry asked yet)
     int rolls = 0;
     int waves = 0;
     bool late = false;
@@ -156,7 +160,7 @@ namespace HeavyWave {
         if (!active) return;
         if (squad >= 0 && !LaunchSquad(why)) squad = -1;   // survivors leave as a squad
         GenericHelpers::LogUtil(Tag() + "wave " + waves + " closed (" + why + "): built " + admitted + "/" + size
-            + " alive " + Alive() + "; next roll at " + (nextRoll / SECOND) + " s", 1);
+            + " alive " + Alive() + "; " + RollState(), 1);
         if (gather !is null && !gather.IsDead()) aiMilitaryMgr.SetGatherPower(gather, 0.0f);   // release survivors
         active = false;
         @gather = null;
@@ -179,8 +183,29 @@ namespace HeavyWave {
         return AIFloat3(from.x + (goal.x - from.x) / len * step, from.y, from.z + (goal.z - from.z) / len * step);
     }
 
+    string RollState() {
+        return "gantry units " + gantryUnits + " (first " + Global::HeavyWave::InitialUnits + " free), "
+            + sinceRoll + "/" + AiMax(1, Global::HeavyWave::UnitsPerRoll) + " to the next roll, " + pendingRolls + " roll(s) waiting";
+    }
+
+    // owner 2026-12-07: one more unit out of our gantries (not a wave member). After the first
+    // InitialUnits, every UnitsPerRoll units earn one roll; at most MaxPendingRolls wait. O(1).
+    void CountGantryUnit(CCircuitUnit@ unit) {
+        ++gantryUnits;
+        if (gantryUnits <= Global::HeavyWave::InitialUnits) {
+            if (gantryUnits == Global::HeavyWave::InitialUnits)
+                GenericHelpers::LogUtil(Tag() + "gantry unit " + gantryUnits + " (" + unit.circuitDef.GetName() + ") out at t="
+                    + (ai.frame / SECOND) + " s: opening done, a roll every " + AiMax(1, Global::HeavyWave::UnitsPerRoll) + " gantry units", 1);
+            return;
+        }
+        if (++sinceRoll < AiMax(1, Global::HeavyWave::UnitsPerRoll)) return;
+        sinceRoll = 0;
+        pendingRolls = AiMin(AiMax(1, Global::HeavyWave::MaxPendingRolls), pendingRolls + 1);
+        GenericHelpers::LogUtil(Tag() + "gantry unit " + gantryUnits + " (" + unit.circuitDef.GetName() + ") earned a roll at t="
+            + (ai.frame / SECOND) + " s" + (active ? " (waits for wave " + waves + " to close)" : "") + "; " + RollState(), 1);
+    }
+
     void Roll(CCircuitUnit@ g, const string &in side) {
-        nextRoll = ai.frame + AiMax(1, Global::HeavyWave::RollIntervalSeconds) * SECOND;
         ++rolls;
         const int n = AiMax(1, late ? Global::HeavyWave::LateWaveSize : Global::HeavyWave::WaveSize);
         const float chance = Global::HeavyWave::RollChance;
@@ -190,10 +215,11 @@ namespace HeavyWave {
             hit = AiDice(weights) == 1;   // AiDice's rare -1 counts as a miss (KI-628)
         }
         GenericHelpers::LogUtil(Tag() + "roll " + rolls + (hit ? " HIT" : " miss") + " (" + int(chance * 100.0f) + "%, "
-            + (late ? "late " : "") + "size " + n + ") at gantry " + g.circuitDef.GetName() + " " + g.id
-            + " t=" + (ai.frame / SECOND) + " s; next roll at " + (nextRoll / SECOND) + " s", 1);
+            + (late ? "late " : "") + "heavy size " + n + ") at gantry " + g.circuitDef.GetName() + " " + g.id
+            + " t=" + (ai.frame / SECOND) + " s; " + RollState(), 1);
         if (!hit) return;
-        // Owner 2026-11-29: the wave's kind (heavy / artillery / superheavy) and its build plan
+        // Owner 2026-12-07: the wave is artillery or heavy (KindArtilleryWeight : KindHeavyWeight); a heavy
+        // pick is the superheavy wave on SuperShareLate once late (owner 2026-11-29: 6-10 heavies)
         CCircuitDef@ heavy = Buildable(g, HeavyName(side));
         CCircuitDef@ gun = Buildable(g, GunName(side));
         CCircuitDef@ second = StrategicSites::Moated() ? null : Buildable(g, SecondHeavyName(side));   // a Thor cannot cross a moat
@@ -202,13 +228,21 @@ namespace HeavyWave {
         array<float> weights;
         if (heavy !is null && Global::HeavyWave::KindHeavyWeight > 0.0f) { kinds.insertLast("heavy"); weights.insertLast(Global::HeavyWave::KindHeavyWeight); }
         if (heavy !is null && gun !is null && Global::HeavyWave::KindArtilleryWeight > 0.0f) { kinds.insertLast("artillery"); weights.insertLast(Global::HeavyWave::KindArtilleryWeight); }
-        if (superOk && Global::HeavyWave::KindSuperWeight > 0.0f) { kinds.insertLast("superheavy"); weights.insertLast(Global::HeavyWave::KindSuperWeight); }
         if (kinds.length() == 0) {
             GenericHelpers::LogUtil(Tag() + "roll hit but " + g.circuitDef.GetName() + " cannot build '" + HeavyName(side) + "'", 1);
             return;
         }
         const int pick = kinds.length() == 1 ? 0 : AiDice(weights);
         kind = kinds[AiMax(0, AiMin(int(kinds.length()) - 1, pick))];   // AiDice's rare -1 picks the first kind (KI-628)
+        if (kind == "heavy" && superOk) {
+            const float share = AiMax(0.0f, AiMin(1.0f, Global::HeavyWave::SuperShareLate));
+            bool up = share >= 1.0f;
+            if (!up && share > 0.0f) {
+                const array<float> sw = {1.0f - share, share};
+                up = AiDice(sw) == 1;   // -1 keeps the heavy wave (KI-628)
+            }
+            if (up) kind = "superheavy";
+        }
         plan.resize(0);
         if (kind == "artillery") {
             const int front = AiMax(1, late ? Global::HeavyWave::ArtilleryFrontLate : Global::HeavyWave::ArtilleryFront);
@@ -271,7 +305,7 @@ namespace HeavyWave {
         if (!UnitHelpers::IsGantryLab(g.circuitDef.GetName()) || g.GetBuildProgress() < 1.0f) return null;
         UpdateLate();
         if (active && gather is null && admitted == 0 && ai.frame >= deadline) Close("deadline with no unit out");
-        if (!active && nextRoll >= 0 && ai.frame >= nextRoll) Roll(g, side);
+        if (!active && pendingRolls > 0) { --pendingRolls; Roll(g, side); }   // owner 2026-12-07: earned by gantry units, no timer
         if (!active || g.id != gantryId || ordered >= size) return null;
         array<string> one = {plan[ordered]};
         IUnitTask@ task = Factory::EnqueueGantryBatchFrom(g, one, 1, Task::Priority::HIGH);
@@ -305,21 +339,18 @@ namespace HeavyWave {
         return true;
     }
 
-    // Military UnitAdded: counts the first heavies, admits wave members. True = a held wave member.
+    // Military UnitAdded: admits wave members, counts every other unit out of our gantries
+    // (owner 2026-12-07: the rolls). True = a held wave member. O(members).
     bool UnitAdded(CCircuitUnit@ unit) {
         if (!Enabled() || unit is null || unit.circuitDef is null) return false;
-        if (unit.GetProducerId() >= 0 && unit.circuitDef.GetName() == HeavyName(Global::AISettings::Side)) {
-            const bool member = members.find(unit.id) >= 0;
-            if (!member) {
-                ++heavies;
-                if (nextRoll < 0 && heavies >= Global::HeavyWave::FirstHeavies) {
-                    nextRoll = ai.frame;   // the next gantry ask rolls
-                    GenericHelpers::LogUtil(Tag() + "heavy " + heavies + " (" + unit.circuitDef.GetName()
-                        + ") out at t=" + (ai.frame / SECOND) + " s: wave rolls armed", 1);
-                }
-            }
-        }
-        return Admit(unit);
+        if (Admit(unit)) return true;
+        if (members.find(unit.id) >= 0) return false;   // a departed member asking again
+        const int producer = unit.GetProducerId();
+        if (producer < 0) return false;
+        CCircuitUnit@ p = ai.GetTeamUnit(producer);
+        if (p is null || p.circuitDef is null || !UnitHelpers::IsGantryLab(p.circuitDef.GetName())) return false;
+        CountGantryUnit(unit);
+        return false;
     }
 
     IUnitTask@ MilitaryTask(CCircuitUnit@ unit) {

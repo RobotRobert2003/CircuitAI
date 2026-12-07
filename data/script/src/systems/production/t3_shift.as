@@ -26,13 +26,20 @@ units and the AI moves on to T3:
                 constructors and escorts asked by battlegroups run before this
                 in Factory::AiMakeTask and DefensiveGroups::FactoryTask, so
                 they are still built. T2 bot labs have no unit on the list and
-                are left alone.
+                are left alone (their heavy / artillery squad rolls go on).
+  T2 artillery  owner 2026-12-07: once a finished T3 gantry of ours stands,
+                a shifted T2 vehicle plant also rolls ArtySquadChance every
+                Front::VehicleT2TankMassIntervalSeconds for one faction T2
+                artillery battle group (FrontArtySquad::Begin, the same squad
+                and utility as the plant's normal roll). A gathering squad's
+                own recruits come before the cheap units.
   gantry        Front_TryLadderGantry waits for GantryMetalIncome (100) metal
                 income instead of Front::MetalIncomeForGantry (125). The gantry
                 then builds its normal T3 production.
 
 Cost: Tick once a second is O(operations x members) + O(1); the factory hook is O(1)
-plus the constructor checks it runs first.
+plus the constructor checks it runs first, plus O(factories) for the gantry check
+while the artillery roll is due (Factory::factoryList, no allocation).
 
 ******************************************************************************/
 namespace T3Shift {
@@ -79,7 +86,59 @@ namespace T3Shift {
         if (t !is null) return t;
         @t = aiFactoryMgr.MakeConstructorTask(f);
         if (t !is null) return t;
+        // owner 2026-12-07: once the gantry stands, T2 artillery battle groups as well as the cheap units
+        @t = ArtyRoll(f);
+        if (t !is null) return t;
         return aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::NORMAL, d, f.GetPos(ai.frame), 64.0f));
+    }
+
+    // A finished T3 gantry of ours (land or water). O(factories), no allocation.
+    bool GantryStands()
+    {
+        for (uint i = 0; i < Factory::factoryList.length(); ++i) {
+            CCircuitUnit@ g = Factory::factoryList[i];
+            if (g is null || g.circuitDef is null || g.GetBuildProgress() < 1.0f) continue;
+            if (UnitHelpers::IsGantryLab(g.circuitDef.GetName())) return true;
+        }
+        return false;
+    }
+
+    // Owner 2026-12-07: "allow t2 factories to produce t2 artillery battlegroups throughout the game in
+    // addition to light t2 units (gladiators etc) after the t3 gantry stands". A shifted T2 vehicle plant
+    // rolls ArtySquadChance every Front::VehicleT2TankMassIntervalSeconds (one timer per AI, as the plant's
+    // normal roll) once a gantry of ours stands; a hit is FrontArtySquad::Begin: the faction's T2 artillery
+    // squad with its radar, jammer and flak, held at the rally, then a native battle squad down its lane.
+    // While a squad gathers at this plant its queued recruits come first. Null = build the cheap unit.
+    int nextArtyRoll = -1;
+    IUnitTask@ ArtyRoll(CCircuitUnit@ f)
+    {
+        if (f is null || f.circuitDef is null || f.GetBuildProgress() < 1.0f) return null;
+        if (Global::T3Shift::ArtySquadChance <= 0.0f || !FrontArtySquad::Enabled()) return null;
+        if (FrontArtySquad::Gathering(f.id)) return aiFactoryMgr.GetPendingFactoryTask(f);
+        if (nextArtyRoll >= 0 && ai.frame < nextArtyRoll) return null;
+        if (!GantryStands()) return null;
+        const int interval = AiMax(1, Global::RoleSettings::Front::VehicleT2TankMassIntervalSeconds) * SECOND;
+        if (nextArtyRoll < 0) {
+            nextArtyRoll = ai.frame + interval;
+            Log("gantry stands: T2 artillery battle group rolls (" + int(Global::T3Shift::ArtySquadChance * 100.0f)
+                + "%) from T2 vehicle plants, first at " + (nextArtyRoll / SECOND) + " s");
+            return null;
+        }
+        nextArtyRoll = ai.frame + interval;
+        const float chance = AiMin(1.0f, Global::T3Shift::ArtySquadChance);
+        if (chance < 1.0f) {
+            const array<float> hit = {1.0f - chance, chance};
+            if (AiDice(hit) != 1) {   // AiDice's rare -1 counts as a miss (KI-628)
+                Log("T2 artillery roll missed at plant " + f.id + "; next at " + (nextArtyRoll / SECOND) + " s");
+                return null;
+            }
+        }
+        IUnitTask@ squad = FrontArtySquad::Begin(f, UnitHelpers::GetSideForUnitName(f.circuitDef.GetName()),
+            Global::RoleSettings::Front::VehicleT2TankMassGatherSeconds);
+        Log("T2 artillery roll hit at plant " + f.circuitDef.GetName() + " " + f.id
+            + (squad is null ? ": no squad possible (no T2 bot lab for its bots?), cheap units instead" : ": artillery battle group queued")
+            + "; next at " + (nextArtyRoll / SECOND) + " s");
+        return squad;
     }
 
     // The factory's CheapT2 unit, or null.
@@ -98,5 +157,5 @@ namespace T3Shift {
         return On() ? AiMin(normal, Global::T3Shift::GantryMetalIncome) : normal;
     }
 
-    void Load() { on = false; lastStocked = -100000; nextLog = 0; why = ""; }
+    void Load() { on = false; lastStocked = -100000; nextLog = 0; why = ""; nextArtyRoll = -1; }
 }
