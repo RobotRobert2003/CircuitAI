@@ -61,6 +61,57 @@ namespace SeaFactories {
             +" chance="+int(chance*100),1);
         return state;
     }
+    string LightAssaultName(const string &in side) {
+        return side=="armada" ? "armdecade"
+            : side=="cortex" ? "coresupp" : "legnavyscout";
+    }
+    CCircuitDef@ LightAssaultDef() {
+        return ai.GetCircuitDef(LightAssaultName(Global::AISettings::Side));
+    }
+    bool LightAssaultSelected() {
+        return ScoutOpeningState()==ScoutOpeningOn;
+    }
+    bool LightAssaultHull(const CCircuitDef@ definition) {
+        if (definition is null || !LightAssaultSelected()
+            || aiTerrainMgr.GetLayoutInt("sea.lightAssault.released",0)!=0) return false;
+        return definition.GetName()==LightAssaultName(UnitHelpers::GetSideForUnitName(definition.GetName()));
+    }
+    bool LightAssaultComplete() {
+        if (!LightAssaultSelected()) return true;
+        CCircuitDef@ definition=LightAssaultDef();
+        const int completed=definition is null ? 0
+            : AiMax(0,definition.count-aiBuilderMgr.GetUnfinishedCount(definition));
+        if (completed>=AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount)) return true;
+        return false;
+    }
+    int LightAssaultQueued() {
+        CCircuitDef@ definition=LightAssaultDef();
+        return definition is null ? 0 : definition.count
+            +aiFactoryMgr.GetPendingRecruitCount(definition);
+    }
+    IUnitTask@ LightAssaultOpening(CCircuitUnit@ yard) {
+        if (yard is null || !SeaEconomy::Yard(yard.circuitDef)
+            || UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName())
+            || !LightAssaultSelected()) return null;
+        const string side=UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName());
+        CCircuitDef@ constructor=ai.GetCircuitDef(SeaEconomy::Constructor(side,false));
+        if (constructor is null
+            || constructor.count+aiFactoryMgr.GetPendingRecruitCount(constructor)>0) return null;
+        CCircuitDef@ assault=LightAssaultDef();
+        const int wanted=AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount);
+        if (assault !is null && LightAssaultQueued()<wanted) {
+            IUnitTask@ task=Recruit(yard,assault,Task::RecruitType::FIREPOWER);
+            if (task !is null) {
+                SeaComposition::Pending(yard,true);
+                GenericHelpers::LogUtil("[SEA][LightAssault] recruit="+assault.GetName()
+                    +" queued="+LightAssaultQueued()+" wanted="+wanted,1);
+                return task;
+            }
+        }
+        if (!LightAssaultComplete())
+            return aiFactoryMgr.Enqueue(TaskS::Wait(false,3*SECOND));
+        return null;
+    }
     bool CombatHull(const CCircuitDef@ d) {
         // Profiles intentionally zero naval threat weights. Combat role masks
         // remain valid for friendly cover; threat weights are enemy valuation.
@@ -463,19 +514,8 @@ namespace SeaFactories {
         const string side=UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName());
         const bool advanced=UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName());
         CCircuitDef@ con=ai.GetCircuitDef(SeaEconomy::Constructor(side,advanced));
-        if (!advanced && con !is null && con.count+aiFactoryMgr.GetPendingRecruitCount(con)==0
-            && ScoutOpeningState()==ScoutOpeningOn) {
-            CCircuitDef@ scout=ai.GetCircuitDef(side=="armada" ? "armpt"
-                : side=="cortex" ? "corpt" : "legnavyscout");
-            const int wanted=AiMax(0,Global::RoleSettings::Sea::ScoutOpeningCount);
-            if (scout !is null && scout.count+aiFactoryMgr.GetPendingRecruitCount(scout)<wanted) {
-                IUnitTask@ opening=Recruit(yard,scout,Task::RecruitType::FIREPOWER);
-                if (opening !is null) {
-                    SeaComposition::Pending(yard,true);
-                    return opening;
-                }
-            }
-        }
+        IUnitTask@ lightAssault=LightAssaultOpening(yard);
+        if (lightAssault !is null) return lightAssault;
         if (con !is null && con.count+aiFactoryMgr.GetPendingRecruitCount(con)>=1) {
             CCircuitDef@ counter=SeaCombat::Select(yard,true);
             if (counter !is null) { SeaComposition::Pending(yard,true); IUnitTask@ response=Recruit(yard,counter,Task::RecruitType::FIREPOWER,false,true); if (response !is null) return response; }

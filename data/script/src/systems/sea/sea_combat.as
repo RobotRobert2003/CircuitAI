@@ -158,6 +158,7 @@ namespace SeaCombat {
         int body=-1, started=0, phase=0, committed=0, quietSince=0;
         int lowThreatSince=-1;
         bool forceAttack=false;
+        bool lightAssault=false;
         AIFloat3 point(-1,0,-1), focus(-1,0,-1);
         IUnitTask@ gather;
         IUnitTask@ target;
@@ -273,10 +274,12 @@ namespace SeaCombat {
         return ships;
     }
     bool PacketHull(CCircuitUnit@ u) {
-        return SeaOperations::NativeSurfaceUnit(u)
+        return (SeaOperations::NativeSurfaceUnit(u)
+                || SeaFactories::LightAssaultHull(u.circuitDef))
             && !SeaRR04Combat::IsAA(u.circuitDef)
             && !SeaRR04Combat::IsAntiNuke(u.circuitDef)
-            && !SeaOperations::PatrolScout(u.circuitDef);
+            && (!SeaOperations::PatrolScout(u.circuitDef)
+                || SeaFactories::LightAssaultHull(u.circuitDef));
     }
     bool TierTwoPacketHull(const CCircuitDef@ definition) {
         if (definition is null) return false;
@@ -299,6 +302,8 @@ namespace SeaCombat {
         return false;
     }
     int PacketMinimum(FleetPacket@ packet) {
+        if (packet !is null && packet.lightAssault)
+            return AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount);
         const int normal=NativeAttackMinimum(packet is null ? -1 : packet.body);
         if (packet is null || packet.phase>=3 || !PacketHasTierTwo(packet)) return normal;
         return AiMax(1,AiMin(normal,Global::RoleSettings::Sea::T2PacketRequiredCruisers
@@ -420,12 +425,18 @@ namespace SeaCombat {
     }
     IUnitTask@ PacketMilitaryTask(CCircuitUnit@ u) {
         if (u is null || !Global::RoleSettings::Sea::RR04Combat || !PacketHull(u)) return null;
+        // A one-ship admission profile must retain the normal native DEFEND
+        // task. Opening a gather here recreates a mustering gate before the
+        // attack-permission path can promote the ship to ATTACK.
+        if (Global::RoleSettings::Sea::SquadMinShips<=1
+            && !SeaFactories::LightAssaultHull(u.circuitDef)) return null;
         const int body=aiBattle.WaterBody(u.GetPos(ai.frame),false);
         if (body<0) return null;
         FleetPacket@ packet;
         const string key=""+body;
         if (!fleetPackets.get(key,@packet) || packet is null) {
             @packet=FleetPacket(); packet.body=body; packet.started=ai.frame;
+            packet.lightAssault=SeaFactories::LightAssaultHull(u.circuitDef);
             if (!SeaSquads::AssignedGoalForBody(body,packet.focus))
                 packet.focus=u.GetPos(ai.frame);
             packet.point=PacketRallyPoint(body,u,packet.focus);
@@ -791,6 +802,10 @@ namespace SeaCombat {
             return false;
         }
         if (!aiMilitaryMgr.ReleaseGather(gather,ids)) return false;
+        if (packet.lightAssault) {
+            aiTerrainMgr.SetLayoutInt("sea.lightAssault.released",1);
+            GenericHelpers::LogUtil("[SEA][LightAssault] released ships="+ids.length(),1);
+        }
         if (enemy>0 || strengthUrgent) victoryCombatSeen.set(""+packet.body,true);
         if (packet.phase==3)
             packetMaintenanceAfter.set(""+packet.body,ai.frame+30*SECOND);

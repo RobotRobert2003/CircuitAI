@@ -322,6 +322,8 @@ namespace Main {
         // submarine cohorts that native surface tasks cannot represent.
         Global::RoleSettings::Sea::NativeSurfaceCombat = true;
         Global::RoleSettings::Sea::RR04Combat = true;
+        Global::RoleSettings::Sea::RR04ScoutMusterSize = 1;
+        Global::RoleSettings::Sea::RR04ScoutMusterSeconds = 0;
         Global::RoleSettings::Sea::RR04ScoutAvoidStaticDefences = true;
         Global::RoleSettings::Sea::ScoutStaticDefenceMargin = 256.0f;
         Global::RoleSettings::Sea::StaticDefenceMinimumShips = 7;
@@ -423,8 +425,8 @@ namespace Main {
         Global::RoleSettings::Sea::SquadPressureResumeShare = 90;
         Global::RoleSettings::Sea::SquadGatherRouteRefreshSeconds = 15;
         Global::RoleSettings::Sea::SquadMinPower = 150.0f;
-        Global::RoleSettings::Sea::ScoutOpeningChance = 1.0f;
-        Global::RoleSettings::Sea::ScoutOpeningCount = 3;
+        Global::RoleSettings::Sea::ScoutOpeningChance = 0.5f;
+        Global::RoleSettings::Sea::ScoutOpeningCount = 5;
         Global::RoleSettings::Sea::RezSubShipsPerUnit = 5;
         Global::RoleSettings::Sea::RezSubFleetShipCap = 0;
         Global::RoleSettings::Sea::RezSubMaximum = 50;

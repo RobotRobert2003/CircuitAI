@@ -683,6 +683,10 @@ namespace SeaBuild {
         if (aiTerrainMgr.GetLayoutInt("sea.opening.phase",0)==2 && yard !is null
             && (SeaLayout::hadFactory || yard.count>0)) {
             if (yard.count<=aiBuilderMgr.GetUnfinishedCount(yard)) return null;
+            if (!SeaFactories::LightAssaultComplete()) {
+                GenericHelpers::LogUtil("[SEA][Opening] commander waits for light assault",2);
+                return Wait();
+            }
             const string name=side=="armada" ? "armfrad" : side=="cortex" ? "corfrad" : "legfrad";
             CCircuitDef@ radar=ai.GetCircuitDef(name);
             if (radar !is null && radar.count>aiBuilderMgr.GetUnfinishedCount(radar)) {

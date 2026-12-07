@@ -242,6 +242,8 @@ namespace RoleSea {
         if (invasion !is null) return invasion;
         if (u !is null && Global::RoleSettings::Sea::SeaplanesAfterT2 && UnitHelpers::IsSeaplanePlatform(u.circuitDef.GetName()))
             return aiFactoryMgr.MakeFactoryTask(u,true,Global::RoleSettings::Sea::KeepFactoriesQueued);
+        IUnitTask@ lightAssault=SeaFactories::LightAssaultOpening(u);
+        if (lightAssault !is null) return lightAssault;
         if (SeaLayout::Active()) return SeaFactories::Produce(u);
         const CCircuitDef@ facDef = (u is null ? null : u.circuitDef);
         if (facDef is null) {
