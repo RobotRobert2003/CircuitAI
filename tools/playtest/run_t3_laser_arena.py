@@ -10,6 +10,7 @@ commander is removed and widgets/t3_laser_arena_fixture.lua gives it the scenari
 (fire at will) along the diagonal plus a base far behind them (so the AI has somewhere to go).
 
 --scenario daedalus : 2 Daedalus (legerailtank, rail 1000: outranges rockets and laser), the 12-07 case
+--scenario peewee   : 6 Peewees (armpw) on hold ~950-1000 from the heavies, the 12-07 replay stall (rocket reach, not laser)
 --scenario porc     : 3 Overwatch (armhlt) + 1 Warden (corhlt), range 620: both weapons outrange them
 
 Measured by the fixture ([T3Laser] lines): volleys of each weapon, distance to the nearest host unit at each
@@ -41,6 +42,7 @@ def at(along, side):
 
 SCENARIOS = {
     'daedalus': [('legerailtank',) + tuple(int(c) for c in at(1900, s)) for s in (-250, 250)],
+    'peewee': [('armpw',) + tuple(int(c) for c in at(1000, s)) for s in (-480, -240, 0, 240, 480, 720)],
     'porc': [('armhlt',) + tuple(int(c) for c in at(1900, s)) for s in (-360, 0, 360)] + [('corhlt',) + tuple(int(c) for c in at(2000, 180))],
 }
 BASE = [(['armfus', 'armalab', 'armavp', 'armfus'][j], 8600 + i * 420, 8600 + j * 420) for i in range(3) for j in range(4)]
