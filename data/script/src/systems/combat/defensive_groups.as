@@ -555,7 +555,8 @@ namespace DefensiveGroups {
         const AIFloat3 centre=aiMilitaryMgr.BattleSquadPosition(op.squad);
         if (centre.x<0.0f) return;
         const AIFloat3 rear=Behind(centre,Global::Map::StartPos,Global::DefensiveGroups::CrewBehind);
-        const int wanted=AiMin(Global::DefensiveGroups::CrewMax,AiMax(Global::DefensiveGroups::CrewMin,int(op.members.length())/10));
+        const int per=AiMax(1,Global::DefensiveGroups::CrewPerUnits);
+        const int wanted=AiMin(Global::DefensiveGroups::CrewMax,AiMax(Global::DefensiveGroups::CrewMin,(int(op.members.length())+per-1)/per));
         for (int k=int(op.crew.length())-1; k>=0; --k) if (ai.GetTeamUnit(op.crew[k].id) is null) op.crew.removeAt(uint(k));
         if (int(op.crew.length())<wanted) {
             const array<string> names=UnitHelpers::GetAllRezBots();
@@ -572,7 +573,7 @@ namespace DefensiveGroups {
                 }
             }
             // Use the existing allied rez-bot sharing transport for vehicle seats.
-            if (int(op.crew.length())<Global::DefensiveGroups::CrewMin && ai.frame-RezReplenish::lastRequestFrame>=15*SECOND) {
+            if (int(op.crew.length())<wanted && ai.frame-RezReplenish::lastRequestFrame>=15*SECOND) {
                 const int donor=RezReplenish::_PickDonor();
                 if (donor>=0) {
                     RezReplenish::askLevel=wanted; RezReplenish::lastRequestFrame=ai.frame;
@@ -580,9 +581,37 @@ namespace DefensiveGroups {
                 }
             }
         }
-        const int repair=aiMilitaryMgr.BattleSquadRepairTarget(op.squad);
+        const int worst=aiMilitaryMgr.BattleSquadRepairTarget(op.squad);
+        // Owner 2026-12-06: while the group repairs (worst>=0), spread the crew over the most damaged members
+        // near the group, worst first, instead of every rez bot on one unit. O(M log M + C) per second.
+        array<int> damaged; array<float> hp;
+        if (worst>=0) {
+            const float near=600.0f+64.0f*sqrt(float(op.members.length()));
+            for (uint i=0; i<op.members.length(); ++i) {
+                CCircuitUnit@ m=ai.GetTeamUnit(op.members[i]);
+                if (m is null || m.GetHealthPercent()>=0.99f || m.GetPos(ai.frame).SqDistance2D(centre)>near*near) continue;
+                const float h=m.GetHealthPercent();
+                uint at=0; while (at<hp.length() && hp[at]<=h) ++at;
+                damaged.insertAt(at,m.id); hp.insertAt(at,h);
+            }
+            if (damaged.find(worst)<0) { damaged.insertAt(0,worst); hp.insertAt(0,0.0f); }
+        }
+        // A rez bot keeps a member it is still repairing (no task churn); free ones take the most damaged
+        // member nobody repairs yet, else share the list from the top.
+        array<int> taken;
+        for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].target>=0 && damaged.find(op.crew[k].target)>=0) taken.insertLast(op.crew[k].target);
+        uint spare=0;
         for (uint k=0; k<op.crew.length(); ++k) {
             Crew@ c=op.crew[k]; CCircuitUnit@ u=ai.GetTeamUnit(c.id); if (u is null) continue;
+            int repair=-1;
+            if (damaged.length()>0) {
+                if (c.target>=0 && damaged.find(c.target)>=0) repair=c.target;
+                else {
+                    for (uint i=0; i<damaged.length() && repair<0; ++i) if (taken.find(damaged[i])<0) repair=damaged[i];
+                    if (repair<0) repair=damaged[(spare++)%damaged.length()];
+                    taken.insertLast(repair);
+                }
+            }
             if (u.task !is null && (u.task.GetType()==int(Task::Type::PLAYER) || u.task.GetType()==int(Task::Type::RETREAT) || u.task.IsExternalControlled())) continue;
             const bool changed=c.task is null || c.task.IsDead() || c.target!=repair || (repair<0 && c.sent.SqDistance2D(rear)>128.0f*128.0f);
             if (changed) {

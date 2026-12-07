@@ -110,6 +110,7 @@ const Lever LEVERS[] = {
     {"breakthrough_ratio", &BattleSquadTemplate::breakthroughRatio, 1.f, 100.f},
     {"commander_priority", &BattleSquadTemplate::commanderPriority, .01f, 1.f},
     {"brush_any_tier", &BattleSquadTemplate::brushAnyTier, 0.f, 1.f},
+    {"brush_exchange", &BattleSquadTemplate::brushExchange, 0.f, 1.f},
     {"intercept_patrol_seconds", &BattleSquadTemplate::interceptPatrolSeconds, 1.f, 3600.f},
     {"intercept_patrol_radius", &BattleSquadTemplate::interceptPatrolRadius, 16.f, 500.f},
     {"intercept_fan", &BattleSquadTemplate::interceptFan, .1f, 2.6f},

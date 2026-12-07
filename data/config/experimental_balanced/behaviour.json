@@ -74,8 +74,12 @@
         "breakthrough_ratio": 1.8, "commander_priority": 0.25,
         // owner 2026-12-06: brush guard answers any no-commander push, any tier
         "brush_any_tier": 1,
-          "advantage_enter": 1.1,
-        "brush_loss": 0.2, "brush_hurt": 0.65, "repair_done": 1.0,
+        // owner 2026-12-06 (Swirly Rock): brush the enemy and trade fire before retreating; the whole arc fires,
+        // targets under heavy porc are skipped, and an outnumbered group still brushes (was 1.1 x hostile metal)
+        "brush_exchange": 1,
+        "advantage_enter": 0.5,
+        // owner 2026-12-06: several trading passes; the next pass starts once every hull is back to 90%
+        "brush_loss": 0.2, "brush_hurt": 0.65, "repair_done": 0.9,
         "repair_behind": 500, "heavy_margin": 100, "guard_radius": 500,
         "heavy_porc": ["armanni", "cordoom", "legbastion", "armamb", "cortoast", "legacluster"],
             "artillery": ["armsam", "cormist", "legrail", "legbar", "armjanus", "corlevlr", "leghelios", "armlatnk", "corsala", "legaskirmtank", "armmart", "corgol", "legmed", "legamcluster"],

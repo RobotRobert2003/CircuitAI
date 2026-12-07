@@ -106,12 +106,23 @@ before Brush Guard's next combat or utility recruit, including its opening batch
 Their completed units retain commander-group ownership and its native follow
 task; Brush Guard's eligibility check excludes them.
 
-Three to six resurrection bots follow behind and repair during safe intervals.
+One resurrection bot per three members (3 to 12, `CrewPerUnits`/`CrewMin`/`CrewMax`)
+follows behind; allied rez bots are requested whenever the crew is short. During repair the
+crew spreads over the most damaged members, each keeping its unit until it is repaired;
+the next pass starts once every hull is back to 90% (`repair_done`).
 The compact formation paces its anchor to its slowest member and waits for lagging
 slots. It approaches along a range arc, swipes across the enemy, peels outward,
 and repairs to full health before another pass. Damage and casualty thresholds
 can abort a pass before the desired firing majority. A 20% retreat trigger cannot
 guarantee against several simultaneous deaths; measure actual cohort losses.
+With `brush_exchange` 1 (balanced default, owner 2026-12-06 after Swirly Rock,
+where a brush group peeled before firing a shot and then sat in repair), the pass
+trades fire: the sweep runs its whole `brush_angle` arc or `brush_seconds` at the
+majority's 98% true-range anchor instead of peeling at the first majority volley,
+and only `brush_loss`/`brush_hurt` end it early. Targets under heavy porc
+(height-aware true reach) are skipped, so the arc is not blocked before it
+starts, and `advantage_enter` 0.5 lets an outnumbered group still brush. Each
+phase change logs its reason (`DEFENSE: squad=.. phase=a->b why=..`).
 Its orientation stays fixed within a pass, so translating around the target
 changes which hulls are nearest instead of keeping one front row exposed.
 Preferred fire continues through the exit while each shooter remains in range.

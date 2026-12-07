@@ -182,6 +182,12 @@ struct BattleSquadTemplate {
     // brush_any_tier 1 on the brush_guard template admits a growing no-commander push of any tier
     // (T2/T3 included). 0: the old pure-T1 admission. A commander in the force never makes it a brush push.
     float brushAnyTier = 0.f;
+    // Owner 2026-12-06 (Swirly Rock: AI 15's brush guard peeled before a single shot, then sat in repair):
+    // brush_exchange 1 = a brush pass trades fire: the sweep runs its whole arc (brush_angle) or brush_seconds
+    // with the majority's 98% true-range anchor, rather than peeling at the first majority volley; it still
+    // peels on brush_loss/brush_hurt. Targets standing under heavy porc (heavy_porc list, height-aware true
+    // reach) are skipped so the arc is not blocked before it starts. 0: the old behaviour.
+    float brushExchange = 0.f;
     float interceptPatrolSeconds = 600.f, interceptPatrolRadius = 120.f;
     float interceptFan = 1.55f;
     // Owner 2026-12-06 (Forge: intercept hulls stood still in the commander's D-gun line): in range of the

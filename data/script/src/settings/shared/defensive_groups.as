@@ -51,7 +51,11 @@ namespace Global { namespace DefensiveGroups {
     array<string> InterceptVehicleFast = {"armflash", "corgator", "leghelios|leghades"};
     array<string> InterceptVehicleSlow = {"armstump", "corraid", "leggat"};
     float RallyBehind = 1000.0f;
-    int CrewMin = 3, CrewMax = 6;
+    // Owner 2026-12-06 (Swirly Rock: too few rez bots to repair after each brush pass): one rez bot per
+    // CrewPerUnits members, CrewMin..CrewMax; allied rez-bot donations are asked whenever the crew is short of
+    // that (was: only below CrewMin, max 6, all on the single most damaged unit).
+    int CrewMin = 3, CrewMax = 12;
+    int CrewPerUnits = 3;
     float CrewBehind = 250.0f;
     int LaneSearchSteps = 2;
     int ArtilleryRetrySeconds = 60;
