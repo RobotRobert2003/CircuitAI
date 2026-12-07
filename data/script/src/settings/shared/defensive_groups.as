@@ -12,9 +12,9 @@ namespace Global { namespace DefensiveGroups {
     // nearest living FRONTs, bot FRONTs included (their labs build AirEmergencyDefenseUnits); true restores
     // the old vehicle-FRONT-only Brush Guard.
     bool BrushVehicleOnly = false;
-    // Owner 2026-12-07: most living + pending members one AI keeps in one Brush Guard (all recruit paths:
-    // standing units, vehicle plants, T3-shift cheap units, bot labs). Lost members are replaced up to it;
-    // at the cap the factories go back to normal production. 0 = no cap.
+    // Owner 2026-12-07: a Brush Guard is filled once one AI has admitted this many units to it (standing units
+    // plus factory recruits, all paths). Then it never recruits again: losses are not replaced and the AI's
+    // factories return to normal battlegroup and unit production while the group fights on. 0 = no cap.
     int BrushMaxMembers = 30;
     int MinGroup = 5;                 // same muster as air emergency
     float GroupCostRatio = 0.5f;

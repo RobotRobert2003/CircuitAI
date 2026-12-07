@@ -27,7 +27,8 @@ namespace DefensiveGroups {
         bool launched = false, front = false;
         bool assault = false;
         int lastGantryLog = -100000;
-        int lastCapLog = -100000;   // kind 2: last 'Brush Guard full' log
+        int recruited = 0;          // kind 2: members this AI ever admitted (standing + produced)
+        bool filled = false;        // kind 2: reached BrushMaxMembers once; never recruits again
         int lostSince = -1;   // kind 1, launched: first frame the commander was not in sight (-1 seen)
         AIFloat3 site, home, enemy;
         float enemyMetal = 0.0f;
@@ -164,6 +165,7 @@ namespace DefensiveGroups {
         if (!aiMilitaryMgr.BattleSquadAdd(op.squad,u)) return false;
         if (op.kind==1) DetachAir(u);
         op.members.insertLast(u.id);
+        if (op.kind==2) ++op.recruited;
         if (factoryRecruit && op.kind==2 && Global::DefensiveGroups::T2Opening.find(u.circuitDef.GetName())>=0) {
             const string name=u.circuitDef.GetName();
             // Numeric dictionary storage is int64; int out-arguments can read
@@ -268,23 +270,27 @@ namespace DefensiveGroups {
         return count;
     }
     // Owner 2026-12-07 (AI 14, 33 min: one Brush Guard grew to 62 members, 67 Hoplites one every 4.5 s from a
-    // single Advanced Bot Lab; brush-11/13/14 on the other FRONTs reached 39-65). Every Brush Guard recruit path
-    // (standing units at open, T1/T2 vehicle plant main/riot/ranged/utility/opening/support, T3-shift cheap
-    // units, bot-lab rotation) stops while this AI's living members of the operation plus its pending recruits
-    // are at BrushMaxMembers; losses reopen it. 0 = no cap. O(members + tickets).
-    int BrushSize(Operation@ op) {
+    // single Advanced Bot Lab; the other FRONTs' groups reached 39-65): "the true cap should be the production of
+    // 30+ of the same unit to fill the battlegroup. It should return to normal battlegroup and unit production
+    // after the brush guard group has filled up instead of hijacking all future production." A Brush Guard is
+    // filled once this AI has admitted BrushMaxMembers units to it over its whole life (standing units at open
+    // plus factory recruits; pending recruits count against the cap). Filled is permanent for the operation:
+    // losses are not replaced, no recruit path builds for it again, and its factories go back to normal
+    // production while the group fights on. 0 = no cap. O(tickets).
+    int PendingAll(Operation@ op) {
         int count=0;
-        for (uint i=0; i<op.members.length(); ++i) {
-            CCircuitUnit@ u=ai.GetTeamUnit(op.members[i]);
-            if (u !is null && ai.IsOwnedUnit(u) && aiMilitaryMgr.BattleSquadOf(u.id)==op.squad) ++count;
-        }
         for (uint i=0; i<tickets.length(); ++i)
             if (tickets[i].key==op.key && tickets[i].task !is null && !tickets[i].task.IsDead()) ++count;
         return count;
     }
-    bool BrushFull(Operation@ op,int extra=0) {
+    bool BrushFull(Operation@ op) {
         const int cap=Global::DefensiveGroups::BrushMaxMembers;
-        return op.kind==2 && cap>0 && BrushSize(op)+extra>=cap;
+        if (op.kind!=2 || cap<=0) return false;
+        if (!op.filled && op.recruited>=cap) {
+            op.filled=true;
+            Log(op.key+" filled: "+op.recruited+" units admitted (max "+cap+"); its factories return to normal production");
+        }
+        return op.filled || op.recruited+PendingAll(op)>=cap;
     }
     bool Reachable(CCircuitDef@ d,const AIFloat3 &in from,const AIFloat3 &in site) {
         if (aiTerrainMgr.CanTraverse(d,from,site)) return true;
@@ -363,6 +369,7 @@ namespace DefensiveGroups {
         for (uint i=0; i<operations.length(); ++i) {
             Operation@ op=operations[i];
             if (op.kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND) continue;
+            if (op.kind==2 && op.filled) continue;
             if ((op.kind==1 && op.front) || (op.kind==2 && (Vehicle(n) || (!Global::DefensiveGroups::BrushVehicleOnly
                 && (UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n)))))) return true;
         }
@@ -396,6 +403,7 @@ namespace DefensiveGroups {
         for (int kind=1; kind<=2; ++kind) for (uint i=0; i<operations.length(); ++i) {
             Operation@ op=operations[i];
             if (op.kind!=kind || kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND) continue;
+            if (kind==2 && BrushFull(op)) continue; // filled: the plant goes back to normal production
             if (kind==2 && Vehicle(n)) {
                 // ConstructorTask has already served constructor providers.
                 // The commander's bounded support seats keep their priority
@@ -409,14 +417,6 @@ namespace DefensiveGroups {
                 // (owner 2026-12-06: T2 bot labs escort Arbiters/Thanatos too).
                 IUnitTask@ rocketEscort=RocketArtyEscort::FactoryMakeTask(f);
                 if (rocketEscort !is null) return rocketEscort;
-            }
-            if (kind==2 && BrushFull(op)) {
-                if (ai.frame-op.lastCapLog>=30*SECOND) {
-                    op.lastCapLog=ai.frame;
-                    Log(op.key+" full: "+BrushSize(op)+" living or pending members (max "
-                        +Global::DefensiveGroups::BrushMaxMembers+"), factory "+f.id+" back to normal production");
-                }
-                continue;
             }
             if (kind==1) {
                 const bool gantry=UnitHelpers::IsGantryLab(n);
