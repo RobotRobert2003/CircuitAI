@@ -1,3 +1,11 @@
+void test_nuke_buffer_counts_completed_geothermal_consistently() {
+    Check(TechEconomyMath::EnergyEquivalentCount(21,300.f,9.f)>=24);
+    Check(TechEconomyMath::EnergyEquivalentCount(21,0.f,9.f)==21);
+    Check(TechEconomyMath::EnergyEquivalentCount(21,26.f,9.f)==23);
+    Check(TechEconomyMath::EnergyEquivalentCount(21,27.f,9.f)==24);
+    Check(TechEconomyMath::EnergyEquivalentCount(24,0.f,20.f)==24);
+    Check(TechEconomyMath::EnergyEquivalentCount(21,300.f,0.f)==21);
+}
 void test_full_metal_releases_reactor_even_with_full_energy_and_pending_conversion() {
     Check(EcoPlanner::DecideConversion(true,true,1,2,true,true,true,true,false) == EcoPlanner::METAL_FULL);
 }
@@ -120,14 +128,14 @@ void test_project_power_and_idle_capacity_are_separate() {
     Check(TechEconomyMath::CapacityTarget(0,8,20,600,0,60,10000,10000)==0);
 }
 void test_mex_first_allows_affordable_energy_relief_but_keeps_nuke_recipe() {
-    Check(!TechEconomyMath::MexesBlockReactor(true,false,true,20,20,300,300));
-    Check(!TechEconomyMath::MexesBlockReactor(true,false,true,40,20,600,300));
-    Check(TechEconomyMath::MexesBlockReactor(true,true,true,40,20,600,300));
-    Check(TechEconomyMath::MexesBlockReactor(true,false,false,40,20,600,300));
-    Check(TechEconomyMath::MexesBlockReactor(true,false,true,19,20,600,300));
-    Check(TechEconomyMath::MexesBlockReactor(true,false,true,40,20,299,300));
-    Check(!TechEconomyMath::MexesBlockReactor(false,false,false,0,20,0,300));
-    Check(!TechEconomyMath::MexesBlockReactor(false,true,false,0,20,0,300));
+    Check(!TechEconomyMath::MexesBlockReactor(true,false,true,true,20,20,300,300));
+    Check(!TechEconomyMath::MexesBlockReactor(true,false,true,true,40,20,600,300));
+    Check(TechEconomyMath::MexesBlockReactor(true,true,true,true,40,20,600,300));
+    Check(TechEconomyMath::MexesBlockReactor(true,false,false,true,40,20,600,300));
+    Check(TechEconomyMath::MexesBlockReactor(true,false,true,true,19,20,600,300));
+    Check(TechEconomyMath::MexesBlockReactor(true,false,true,true,40,20,299,300));
+    Check(!TechEconomyMath::MexesBlockReactor(false,false,false,true,0,20,0,300));
+    Check(!TechEconomyMath::MexesBlockReactor(false,true,false,true,0,20,0,300));
 }
 void test_completed_afus_satisfies_fusion_without_abandoning_work() {
     Check(TechEconomyMath::FusionSuperseded(true,false,0));
@@ -170,11 +178,48 @@ void test_growth_power_includes_income_and_backlog_drain() {
 }
 
 void test_growth_reactor_breaks_full_bank_deadlock_only_when_funded() {
-    Check(TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,20000,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(10000,500,9700,18000,20000,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,5000,20000,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,20000,1000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,20000,6000,250000,90,true));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,0,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,500,9700,18000,20000,6000,250000,0,false));
+    Check(TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(10000,20000,500,9700,18000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,5000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,1000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,6000,250000,90,true));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,0,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,6000,250000,0,false));
+}
+
+void test_air_lab_income_or_full_bank_and_committed_work() {
+    Check(!TechEconomyMath::AirLabFunded(79.99f,999,1000,80,false));
+    Check(TechEconomyMath::AirLabFunded(80,0,1000,80,false));
+    Check(TechEconomyMath::AirLabFunded(0,1000,1000,80,false));
+    Check(!TechEconomyMath::AirLabFunded(0,999,1000,80,false));
+    Check(TechEconomyMath::AirLabFunded(0,0,1000,80,true));
+    Check(!TechEconomyMath::AirLabFunded(0,0,0,80,false));
+    Check(!TechEconomyMath::AirLabFunded(79,1000,2000,80,false));
+}
+
+void test_mex_upgrades_keep_scarce_metal_despite_energy_pressure() {
+    Check(TechEconomyMath::MexesBlockReactor(true,false,true,false,27,20,580,300));
+    Check(TechEconomyMath::MexesBlockReactor(true,false,true,false,200,20,3000,300));
+    Check(!TechEconomyMath::MexesBlockReactor(true,false,true,true,27,20,580,300));
+    Check(!TechEconomyMath::MexesBlockReactor(false,false,true,false,27,20,580,300));
+}
+void test_reactor_surplus_requires_complete_window_and_bank_growth() {
+    Check(!TechEconomyMath::SustainedMetalSurplus(false,2,16,0,500,30));
+    Check(!TechEconomyMath::SustainedMetalSurplus(false,16,16,100,129,30));
+    Check(TechEconomyMath::SustainedMetalSurplus(false,16,16,100,130,30));
+    Check(!TechEconomyMath::SustainedMetalSurplus(false,16,16,200,100,30));
+    Check(!TechEconomyMath::SustainedMetalSurplus(false,16,16,100,100,30));
+    Check(TechEconomyMath::SustainedMetalSurplus(true,16,16,100,100,30));
+    Check(!TechEconomyMath::SustainedMetalSurplus(false,16,16,100,100,0));
+}
+void test_full_metal_bank_funds_a_reactor_dearer_than_storage() {
+    // Bismuth 12-04: Legion AFUS 10,500 metal, storage 6,500, bank 6,200, energy floating
+    Check(TechEconomyMath::MetalBankFull(6200.f,6500.f));
+    Check(!TechEconomyMath::MetalBankFull(5000.f,6500.f));
+    Check(!TechEconomyMath::MetalBankFull(100.f,0.f));
+    Check(TechEconomyMath::FundedGrowthReactor(6200.f,6500.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(5000.f,6500.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
+    Check(TechEconomyMath::FundedGrowthReactor(12000.f,20000.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(6200.f,6500.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,true));
+    Check(!TechEconomyMath::FundedGrowthReactor(6200.f,6500.f,500.f,10500.f,5000.f,19300.f,6600.f,69000.f,90.f,false));
 }

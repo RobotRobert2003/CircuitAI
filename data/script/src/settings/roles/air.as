@@ -10,6 +10,8 @@ namespace Air {
             float ReclaimEnergyRadius = 2500.0f;
             int ReclaimEnergyConcurrent = 2; // bounded incremental cleanup, not fleet-wide retirement
             bool FundFirstLab = false; // balanced opt-in; later factories retain Transition
+            float EcoSlotRetrySeconds = 0.0f; // owner 2026-10-19: one reactor order per eco slot per this many s (0 = off; balanced 2)
+            bool FirstLabBankAssist = false; // helpers join the funded first lab once the bank covers what it still needs
             float FirstLabFundingSeconds = 180.0f;
             float FirstLabIncomeShare = 0.75f; // leave income and a bank for immediate defence
             bool ContinuousFactoryProduction = true; // refill on completion; funded T2 labs bypass discretionary growth holds
@@ -21,6 +23,116 @@ namespace Air {
             // D-292: ordinary fusion is its own module kind (reactor + support bank), planned
             // only once the fusion era starts. Reservation, not a build order.
             int PlannedFusionModules = 2;
+// Owner 2026-11-24 (AIR scales like TECH): EcoBlocks replaces the module kinds above.
+// A block is a reserved home zone with a construction-turret block in its middle
+// (EcoBlockTurretColumns wide, EcoBlockTurretRows deep); fusions, advanced fusions and
+// advanced converters are packed flush against those turrets (native PackNearGroup, as
+// TECH packs around its turret rows). A new block is reserved when the last one is full.
+bool EcoBlocks = true;
+int EcoBlockTurretColumns = 4;
+int EcoBlockTurretRows = 2;
+float EcoBlockHaloElmos = 240.0f;   // packing ground around the turret block, inside a turret's reach
+float EcoBlockMinGround = 0.6f;     // flat x buildable share of the block's zone
+int EcoBlockMax = 6;
+int EcoBlockTurretsInFlight = 2;    // turret orders at once per busy block
+// Owner 2026-11-24: where the T1 wind field goes. 0 block beside it; 1 reclaim the site
+// first, then the block there; 2 block beside, then a second block re-reserved on the
+// cleared site; 3 block over the field at once, turrets added as the winds are reclaimed.
+int EcoBlockWindMode = 3;     // A/B 11-24: mode 3 led on Glitters/Hera/Starwatcher; mode 1 trailed
+// Owner 2026-11-24: past the first completed reactor AIR reclaims all its winds, solars,
+// advanced solars AND T1 converters (under the energy margin) to free space for the blocks.
+bool ReclaimT1ConvertersAfterFusion = true;
+int EcoBlockSiteWaitSeconds = 600;  // modes 1-3: reserve anyway (or give up) this long after the first reactor
+int EcoBlockSiteLeftover = 2;       // modes 1-2: the site counts as clear with this many T1 energy structures left
+int EcoBlockSiteReclaimConcurrent = 4; // reclaim jobs at once while a site is clearing
+float EcoBlockConverterDrawShare = 1.0f; // advanced converters' total draw stays under this share of energy income
+int EcoBlockFirstSeconds = 90;     // the first block's ground is reserved this early (no T1 sprawl over it)
+// Owner 2026-11-30 (half pad): AIR's first eco block is a half-length copy of TECH's
+// economy spine (native PlanEconomySpine: a support column, reactor bays on one half of
+// each wing, advanced converter bays on the other), reserved in the opening, before the
+// winds spread, and never over an ally's ground (TECH's pad is an ally reservation).
+// Its first EcoPadFusions reactor bays become the fusions, EcoPadEarlyNanos turrets go
+// up with them, the T1 energy is reclaimed by every T1 constructor while the fusions
+// rise, then one advanced fusion after another fills the reactor bays, with advanced
+// converters matched to the reactors' energy. false = the EcoBlocks flow above alone.
+bool EcoPadSpine = true;
+int EcoPadSpineRows = 12;            // TECH LayoutSpineMaximumRows 24, halved
+int EcoPadSpineReactors = 12;        // reactor bays kept (EcoPadFusions become fusions); TECH 21
+int EcoPadSpineServiceDepth = 7;     // TECH 14, halved (native minimum 6)
+int EcoPadSpineCandidates = 96;      // per origin; startup only
+float EcoPadSpineSearchRadius = 384.0f;
+float EcoPadSpineNeighbourClearance = 256.0f; // the pad never touches an ally's start
+float EcoPadSpineTechRadius = 1024.0f;  // TECH starts as expansion preferences (TECH does the same for AIR)
+int EcoPadSpineFirstSeconds = 8;     // after TECH's own spine (planned at setup)
+int EcoPadSpineGiveUpSeconds = 150;  // then the ordinary first block
+int EcoPadFusions = 4;               // ordinary fusions on the pad before the advanced fusions (12-03 A/B v8: 4 > 2)
+int EcoPadEarlyNanos = 16; // 12-03 A/B v12: 16 + 4 per AFUS beat 8 + 2 on all 3 maps            // pad turrets raised with the first reactors
+int EcoPadNanosPerAfus = 4;          // and this many more per completed advanced fusion
+int EcoPadNanosInFlight = 4;
+float EcoPadReclaimAtFusionProgress = 0.5f; // T1 energy reclaim starts while the first fusion is this far built
+int EcoPadReclaimConcurrent = 16;
+float EcoPadReclaimEnergyShare = 0.25f;   // T1 energy output retired up to this share of the reactors' energy    // reclaim jobs at once (every T1 constructor; the energy margin still holds)
+float EcoPadConverterEnergyShare = 0.8f; // advanced converters' draw up to this share of the reactors' energy
+float EcoPadReactorFundSeconds = 240.0f; // next pad reactor once bank + this many seconds of income covers it (Glitters v1: 120 s left 2.4 min gaps between AFUS)
+float EcoPadReactorIncomeShare = 0.85f;
+// Owner 2026-12-02 (Glitters P10): the pad took the first origin the native plan accepted,
+// a strip under high cliffs (3436,9563) while open ground lay at 2908,9108. The site search
+// now scores a grid of origins over the home disc (flat x buildable x relief x distance)
+// and plans the spine at the best ones first; a plan that keeps too few bays is released.
+// Owner 2026-12-04 (pad v13, CTerrainManager::PlanAirEcoPad): a tight 4 x 6..12 turret block with twelve AFUS
+// bays flush against it and advanced converters on the edges left; a pad stands when 80% of its turret sites fit
+// (blocked sites are dropped one by one, never the whole pad). Sites under our own or allied transitory
+// structures (no mex, fusion or AFUS; at most EcoPadV13ClearCost metal) count as clearable. The pad is committed
+// at once (FRONT, TECH and the spam labs keep off it); AFUS and converter bays are held EcoPadV13*Lead ahead
+// of construction, the rest of the pad takes AIR's transitory wind, solar and T1 converters, which reclaim
+// clears first and the pad re-takes bay by bay.
+bool EcoPadV13 = false;
+int EcoPadV13MinRows = 6;
+int EcoPadV13MaxRows = 12;
+int EcoPadV13Reactors = 12;
+int EcoPadV13Converters = 32;
+int EcoPadV13Candidates = 240;          // blueprints per native search (anchors x rows x 4 orientations)
+float EcoPadV13SearchRadius = 512.0f;   // the native anchor grid round each scored origin
+float EcoPadV13ClearCost = 400.0f;      // metal: structures up to this cost on a site may be reclaimed
+int EcoPadV13ReactorLead = 2;           // free AFUS bays held ahead of construction
+int EcoPadV13ConverterLead = 4;
+int EcoPadV13RestoreBudget = 8;         // engine probes per restore (every 5 s)
+float EcoPadV13TransitRadius = 900.0f;  // a builder places transitory eco on pad sites this close
+int EcoPadV13TransitSlots = 48;         // transitory structures on the pad at most
+int EcoPadV13Tries = 3;                 // scored origins tried per PlanPad call
+bool EcoPadSiteSearch = true;
+float EcoPadSiteRadius = 1400.0f;        // origins out to this far from the start
+float EcoPadSiteStep = 160.0f;           // origin grid step
+float EcoPadSiteMaxSlope = 0.08f;       // FlatFraction's slope (1 - cos) for the flat share
+float EcoPadSiteHalfAcross = 224.0f;     // the scored rectangle (a 12-row half pad, wings included)
+float EcoPadSiteHalfAlong = 288.0f;
+float EcoPadSiteReliefFree = 40.0f;      // height range (max - min) over the rectangle with no penalty
+float EcoPadSiteReliefSpan = 160.0f;     // ... falling to the floor this much higher
+float EcoPadSiteDistanceWeight = 0.25f;  // score lost at EcoPadSiteRadius from the start
+float EcoPadSiteForwardWeight = 0.15f;   // extra loss for ground toward the enemy
+float EcoPadSiteSearchRadius = 192.0f;   // the native plan's own search around a scored origin
+int EcoPadSiteTries = 6;                 // native plans per PlanPad call
+int EcoPadSiteMinTurrets = 16;           // a plan with fewer bays is released and the next origin tried
+int EcoPadSiteMinReactors = 4;
+int EcoPadSiteMinConverters = 8;
+// Owner 2026-12-02: the first pad fusion comes as soon as a T2 constructor exists, ahead of
+// the mex upgrades, without waiting for every mex to be upgraded or the 20-minute target.
+bool EcoPadFirstFusionEarly = true;
+// Owner 2026-12-02: no advanced solars while the first fusion is under construction; those
+// builders assist the fusion instead (rule fusion.first.assist).
+bool FirstFusionHoldsAdvSolar = true;
+bool EcoPadSaveUntilAfus = false;            // keep that share until the first advanced fusion stands
+float EcoPadFirstFusionProductionShare = 0.3f; // aircraft income share from the first T2 plant until the first pad fusion stands
+bool MexUpgradersHelpAllies = false;
+// Owner 2026-12-03: one extra T2 air constructor reserved for the eco pad (fusions, AFUS,
+// emergency converters), built once the pad and an advanced air plant stand.
+bool EcoPadCrew = true;
+int EcoPadCrewRecruits = 3;  // factory orders for it per game (a lost one is replaced)           // AIR's early T2 mex upgraders leave allied mexes to their owners
+float EcoPadFirstFusionFundSeconds = 150.0f;
+float EcoPadFirstFusionIncomeShare = 0.7f;
+// Owner 2026-11-24: two ordinary fusions stand before the first advanced fusion
+// (the energy-income gate below still opens it earlier when reached); 0 = income gate only.
+int FusionsBeforeAfus = 2;
             int FusionSupportSlots = 6;
             int FusionModuleFallbackSeconds = 45; // continuous module failure before the logged ring-search fallback
             float EcoFactorySeparation = 384.0f; // districts may abut; native envelopes still exclude overlap
@@ -32,6 +144,11 @@ namespace Air {
             float ConverterEnergyReserve = 150.0f;
             bool FloatingSupportFirst = true; // D-378: funded standing-plant support before discretionary expansion
             int T2NanoSoftLimit = 20;
+            // Owner 2026-12-07: a T2 air plant first gets T2HalfSupportFraction of its turret bank; the rest
+            // waits until the 10-second minimum metal income is T2HalfSupportMetalAbove over the income it had
+            // when its frame went down (per plant, latched once reached). 0: off (the full bank at once).
+            float T2HalfSupportFraction = 0.5f;
+            float T2HalfSupportMetalAbove = 30.0f;
             int T2ExpansionSupport = 20; // completed turrets per existing T2 air lab; banked metal cannot bypass
             int T1NanoLimit = 5;
             int OpeningNanoCount = 2; // completed support near the first T1 plant before the opening raid, and before the first T2 plant (D-365)
@@ -70,11 +187,19 @@ namespace Air {
             float TheatreGeoRetrySeconds = 10.0f;
             float HomeEconomyRadius = 2400.0f;
             float HomeDefenceRadius = 1500.0f;
+            // owner 2026-11-30: light T1 AA turrets (armrl/corrl/legrl) once the T1 air plant
+            // stands and OpeningAAWinds winds or OpeningAASolars solars are finished (0 = off)
+            int OpeningAATurrets = 2;
+            int OpeningAAWinds = 6;
+            int OpeningAASolars = 3;
             float AntiNukeCoreRadius = 800.0f;
-            float AntiNukeMetalIncome = 40.0f;
-            float AntiNukeEnergyIncome = 1200.0f;
-            int AntiNukeAfterSeconds = 15 * 60;
+            // First antinuke on its reserved pad: from nine minutes at a natural
+            // T2 opening's income, so one interceptor is stocked before twelve.
+            float AntiNukeMetalIncome = 35.0f;
+            float AntiNukeEnergyIncome = 700.0f;
+            int AntiNukeAfterSeconds = 9 * 60;
             int EnergyParallel = 6;
+            float AdvancedSolarMinimumBankEnergy = 500.0f; // Keep solar growth reachable on low-wind maps.
             float SmallProjectSeconds = 12.0f;
             float ReactorProjectSeconds = 120.0f;
             int ConstructorsPerFighter = 2;
@@ -82,6 +207,43 @@ namespace Air {
             bool StrikeCleanupMobile = false; // preserve T1 exclusion unless explicitly enabled
             int InterceptUpdateSeconds = 2;
             float InterceptCostRatio = 1.5f;
+            // Owner 2026-12-04 (commander drops by heavy transport): suspicious radar
+            // dots. A dot that flies (altitude, or over water/cliffs) at a constant
+            // speed matching one of these transports is intercepted like an armed air
+            // contact while it is in friendly territory or within SuspectGuardRadius of
+            // an allied start and not flying away from it. Fighters sent: metal
+            // budget = the transport's health x SuspectBudgetPerHealth.
+            bool SuspectAirEnabled = true;
+            array<string> SuspectAirDefs = {"armhvytrans", "corhvytrans", "legatrans", "armdfly", "corseah", "legstronghold"};
+            float SuspectMinAltitude = 45.0f;      // engine radar error is at most +-19 in height
+            float SuspectSpeedTolerance = 0.05f;   // radar dots carry the exact velocity
+            float SuspectSteadyTolerance = 0.08f;  // max-min speed over the last 6 s
+            int SuspectMinSamples = 4;             // seconds of track before a verdict
+            float SuspectGuardRadius = 3500.0f;
+            float SuspectBudgetPerHealth = 0.5f;   // 800 HP Hephaestus -> 400 metal of fighters
+            // Owner 2026-12-04: two T1 scout planes patrol the side edges enemy transports use
+            // (AirEdgeWatch), each from EdgeWatchFrom to EdgeWatchTo of the way from the enemy
+            // starts to ours, EdgeWatchInset in from the border; ordered right after the opening scout.
+            bool EdgeWatchEnabled = true;
+            float EdgeWatchInset = 500.0f;
+            float EdgeWatchFrom = 0.5f;
+            float EdgeWatchTo = 0.9f;
+            int EdgeWatchRestockSeconds = 60;
+            int EdgeWatchRestocks = 3;
+            float EdgeWatchShadowRange = 3000.0f;   // a suspect transport this near: shadow it
+            int EdgeWatchShadowSeconds = 20;        // keep following its track this long after the last sighting
+            // Edge infiltration scouts (owner 2026-12-05, AirEdgeInfiltrate): this many extra T1 scouts,
+            // built while TECH's first silo is built, sent at its half-stockpile call, half along each
+            // side edge (EdgeInfiltrateInset from the border, the pair's second EdgeInfiltratePairStep
+            // further in) to the enemy's back corner, along the back edge to its middle, then a patrol
+            // of the enemy starts for EdgeInfiltratePatrolSeconds. A start counts as seen within
+            // EdgeInfiltrateSpawnSeen of a plane.
+            bool EdgeInfiltrateEnabled = true;
+            int EdgeInfiltrateCount = 4;
+            float EdgeInfiltrateInset = 160.0f;
+            float EdgeInfiltratePairStep = 240.0f;
+            int EdgeInfiltratePatrolSeconds = 240;
+            float EdgeInfiltrateSpawnSeen = 700.0f;
             float WorkforceHorizonSeconds = 60.0f;
             float WorkforceReserveMetal = 100.0f;
             float WorkforceReserveEnergy = 200.0f;
@@ -102,6 +264,34 @@ namespace Air {
             int FirstFusionTargetSeconds = 20 * 60;
             int FirstFusionLeadSeconds = 12 * 60;
             int PreFusionMexLimit = 6;
+            // Bank funding (balanced opt-in): with this much banked metal (often allied overflow),
+            // AIR funds energy, T1 constructors and T2 lab turrets even while its own mex income is low.
+            bool BankFunding = false;
+            float BankRichMetal = 1500.0f;
+            int BankRichT1Builders = 8;
+            // With BankFunding: when no free spot is left within HomeMexRadius and AIR owns fewer
+            // than HomeMexMinimum mexes, it expands out to FarMexRadius (one claim at a time).
+            int HomeMexMinimum = 6;
+            float FarMexRadius = 2800.0f;
+            // Thin home on a calm map (owner 2026-11-13, Moonshine Run: 3 home spots, wind 0):
+            // average wind under GoodWindMinimumEnergy and at most ThinHomeMaxSpots metal spots
+            // within HomeMexRadius. AIR there lives on converted energy, so on such a map only:
+            // reactor support turrets go up with the reactor, floating energy is converted
+            // faster and ahead of aircraft, and low-tier energy is reclaimed faster.
+            bool ThinHomeEnabled = true;
+            int ThinHomeMaxSpots = 3;
+            int ThinHomeConverterParallel = 6;          // ConverterParallel while energy floats
+            float ThinHomeFloatProductionShare = 0.45f; // ProductionIncomeShare while energy floats
+            int ThinHomeReclaimConcurrent = 4;          // ReclaimEnergyConcurrent
+            float ThinHomeReclaimMargin = 1.0f;         // ReclaimEnergyMargin (aircraft keep pull near income)
+            // Owner 2026-11-13: past the first fusion, T1 converters are reclaimed and never
+            // rebuilt; advanced converters take their land (field placement near the start
+            // first, eco modules after). Reclaim one only while the energy bank holds this share.
+            float ThinHomeConverterReclaimBank = 0.5f;
+            // Owner 2026-11-13 (All That Glitters): the T1 converter retirement above runs on
+            // every map once the first fusion stands, not only on a thin home.
+            bool RetireT1ConvertersAfterFusion = true;
+            int OverflowConverterParallel = 2; // advanced converters in flight while energy overflows past the first fusion
             float FusionAccessMinMetal = 12.0f;
             float FusionAccessMinEnergy = 450.0f;
             float WarmFactoryGapSeconds = 0.5f; // prior until measured; not cold opening time
@@ -116,6 +306,8 @@ namespace Air {
             // TransitionProductionShare. Played before: the bank sat at 150 of 15,100 for
             // twenty minutes with one plant, fusions chosen and never affordable.
             float GrowthReserveMetal = 1500.0f;
+            float LateGrowthReserveMetal = 500.0f; // owner 2026-12-02: base reserve at LateBomberMetal income and above
+            int PlantHoldSeconds = 1;              // owner 2026-12-02: discretionary plant holds (was 3 s)
             float TransitionProductionShare = 0.2f;
             int ProductionReserveSeconds = 4 * 60;
             // D-368: advanced plants follow the income, as SUPPORT's T2 bot labs do (D-361):
@@ -126,7 +318,7 @@ namespace Air {
             // standing plant, completing its twenty-turret bank before expansion,
             // and PlantBankFraction of its cost banked. INV-243 reports a bank
             // full PlantOverflowSeconds with fewer plants than the income wants.
-            float T2PlantSecondMetalIncome = 50.0f;
+            float T2PlantSecondMetalIncome = 70.0f; // owner 2026-11-30: 50 -> 70 to help AIR eco before the 2nd plant
             float T2PlantMetalIncomeStep = 40.0f;
             int MaxT2AirPlants = 8;
             int T2PlantExpansionTurrets = 20;
@@ -146,6 +338,15 @@ namespace Air {
             int T1SupportCap = 16;
             float TransitionMinEnergy = 1200.0f;
             int TransitionEarliestSeconds = 8 * 60;
+            // Owner 2026-12-06 (Forge: the first T2 air plant at 16:40 on +11 metal, the bank capped under the
+            // plant's cost): the first advanced plant is admitted once min(FirstLabBankFraction x its metal
+            // cost, FirstLabBankStorageFraction x metal storage) is banked, with these incomes, from this time
+            // (AirEconomy::FirstLabBanked). 0 fraction: off (the full-cost bank rule only).
+            float FirstLabBankFraction = 0.5f;
+            float FirstLabBankStorageFraction = 0.8f;
+            float FirstLabBankMinMetal = 8.0f;
+            float FirstLabBankMinEnergy = 200.0f;
+            int FirstLabBankEarliestSeconds = 5 * 60;
             // D-368: the first-lab saving hold (transition.save) ends while the metal bank
             // is floating and holds the funded lab's remaining cost plus this fraction of
             // storage besides: what the hold protects is banked and the rest overflows.
@@ -156,7 +357,21 @@ namespace Air {
             int TransitionOverflowSeconds = 120;
             int HomeFighterFloor = 6;
             int HomeFighterCeiling = 60;
-            int OpeningAirConstructors = 3;
+            int OpeningAirConstructors = 4;   // owner 2026-12-06: was 3 (more air constructors)
+            // Owner 2026-12-06 (Forge: no air constructor until 2:15, then 3 for four minutes): the first
+            // EarlyAirConstructors right after the opening scout, before the edge scouts; the first-lab crew
+            // (FirstLabMinT1Constructors) ahead of the rest of the opening screen once this many fighters are ordered
+            int EarlyAirConstructors = 2;
+            int FirstLabCrewAfterFighters = 3;
+            // Owner 2026-10-27 (Moonshine Run: the first T2 air plant started with 4 T1 air constructors
+            // and took 200 s): the first T2 air plant waits for this many completed T1 air constructors,
+            // and the T1 air plant keeps building them up to this count until it stands (0 = off).
+            int FirstLabMinT1Constructors = 6;
+            // ... then this many construction turrets are built (complete) on the plant's own bay
+            // support pins before the plant is ordered, so they help finish it (0 = off).
+            // Merge 2026-11-01: 0, Cent's FirstPlantBayTurrets (D-365/D-368, every advanced plant's
+            // bay turrets first) does this now; 2 restores ours for the first plant.
+            int FirstLabPreNanos = 0;
             float CommanderEconomyRadius = 900.0f;
             float HomeAirValueRatio = 1.2f;
             int BomberOrdersClear = 6; // discretionary orders per ten, not resource percentages
@@ -173,7 +388,59 @@ namespace Air {
             bool StrikeEarlyAttack = true; // ATTACK before the final approach MOVE
             float StrikeImmediatePriority = 4.0f; // visible local AFUS interrupts a committed raid; 0 disables
             float StrikeImmediateRadius = 1800.0f;
+            // T1 bomber raids only (owner 2026-11-02; T2 waves rank winds below every tier
+            // target). Tight wind grids chain-react under bombs (owner 2026-11-01). A grid is
+            // WindGridMinimum winds linked within WindGridLink elmos (winds touch at
+            // 48), at least WindGridDepth winds deep both ways; a double row is an
+            // ordinary target, level with mexes. A visible grid inside
+            // StrikeImmediateRadius takes over a raid's target unless that target's
+            // strike priority is >= WindGridPriority (AFUS 4, adv converter 3 keep
+            // theirs; labs 2, fusions 1, mexes and lone winds give way); at every new
+            // pick a grid wind ranks ahead of all other targets. 0 disables.
+            // Owner 2026-12-02: "dense 3-wide or 3-long stacked columns" of winds or tidal generators
+            // are the override: at least WindGridMinimum, WindGridLength the long way and WindGridDepth
+            // the other (was 12 winds, 3 deep both ways).
+            int WindGridMinimum = 6;
+            int WindGridDepth = 2;
+            int WindGridLength = 3;
+            float WindGridLink = 72.0f;
+            float WindGridPriority = 2.5f;
+            // Chained attacks (owner 2026-12-02). After an offensive wave's first attack, each time its
+            // target dies or a pass is over it attacks the best target within StrikeChainRadius of the
+            // bombers (no minimum distance), one after another, and only when none is left does it
+            // regroup / route as before. A target is passed over after StrikeChainPassLimit passes.
+            // Members of one cluster are linked within StrikeChainLinkScale footprints. T1 raids rank
+            // by the owner's list (AirRaids::ConfigureChain); T2 waves by their strike weights.
+            bool T1StrikeChain = true;
+            bool T2StrikeChain = true;
+            float StrikeChainRadius = 1800.0f; // the in-flight handoff range, StrikeImmediateRadius
+            int StrikeChainPassLimit = 2;
+            float StrikeChainLinkScale = 1.5f;
             int RadarWaveSize = 20;
+            // Lane radar pickets (owner 2026-11-24, systems/air/air_radar_pickets.as): one T2
+            // radar plane per FRONT lane (at most RadarPicketCount), RadarPicketBehind elmos
+            // behind the lane's frontline. After a loss the lane's next plane stands
+            // RadarPicketFallback further back for RadarPicketFallbackSeconds; two losses
+            // within RadarPicketQuickSeconds stop the lane's restock for
+            // RadarPicketSuspendSeconds (-1 = rest of the game).
+            bool RadarPicketEnabled = true;
+            int RadarPicketCount = 6;
+            float RadarPicketBehind = 700.0f;
+            float RadarPicketFallback = 600.0f;
+            int RadarPicketFallbackSeconds = 300;
+            int RadarPicketQuickSeconds = 180;
+            int RadarPicketSuspendSeconds = 600;
+            float RadarPicketLateral = 700.0f;      // lane half-width for the frontline scan
+            float RadarPicketEnemyCost = 300.0f;    // enemy metal that marks the enemy edge
+            float RadarPicketDefaultShare = 0.35f;  // front with nothing known
+            float RadarPicketMinProgress = 400.0f;  // never closer to the lane's start
+            float RadarPicketThreatStep = 200.0f;   // known AA over the post: back off
+            float RadarPicketThreatBack = 800.0f;
+            float RadarPicketPatrolRadius = 180.0f;
+            float RadarPicketMetal = 30.0f;
+            float RadarPicketEnergy = 1000.0f;
+            int RadarPicketScanSeconds = 12;
+            int RadarPicketUnderFireEvery = 3;      // under base ground contact: every 3rd T2 plant order        // every lane's front refreshed this often
             // Mixed sweeps supersede the old continuous twenty-radar controller.
             bool ScoutSweepEnabled = true;
             int ScoutSweepT1Count = 10;
@@ -183,11 +450,19 @@ namespace Air {
             int ScoutSweepTimeoutSeconds = 240;
             float ScoutSweepMetal = 60.0f;
             float ScoutSweepEnergy = 2000.0f;
-            // Drafted scouting (owner 2026-10-31): an urgent package takes 3 radar planes;
-            // a package still forming this long outside a base emergency flies with what
-            // it has (the clock stops while the base defends).
-            int NukeScoutRadarCount = 3;
+            // Nuke scouting (owner 2026-10-31): the rush scout and the nuked-spot scouts take
+            // 3 radar planes; a package still forming this long outside a base emergency
+            // flies with what it has.
+            int NukeScoutRadarCount = 10;  // owner 2026-11-06: 10 T1 + 10 radar/sonar planes per nuke wave (was 3)
             int ScoutSweepFormSeconds = 90;
+            // The early (silo-frame) nuke package waits at staging for the half-stockpile
+            // call at most this long, then flies with what it has (owner 2026-11-06).
+            int NukeScoutHoldSeconds = 300;
+            // Mini scout wave (owner 2026-11-30): at ScoutMiniSeconds of game time AIR builds
+            // ScoutMiniT1Count T1 scouts (ungated) that cross to the opposite map edge and come
+            // home on a 45-degree diagonal; <= 0 seconds or count turns it off.
+            int ScoutMiniSeconds = 300;
+            int ScoutMiniT1Count = 3;
             // Base emergency (owner 2026-11-03): when the base response's contact goes on
             // while a package is forming or due, the scouts and radar planes already built
             // fly it at once (never fighters: the base needs them); the rest is owed and
@@ -245,6 +520,15 @@ namespace Air {
             float RadarBacklineInset = 256.0f;
             int MassBomberOrdersClear = 8;
             int MassBomberOrdersParity = 5;
+            // owner 2026-11-30: once the home fighter screen is at its target (HomeTarget,
+            // capped by HomeFighterCeiling), a bigger enemy air force no longer zeroes the
+            // bomber share (played: 272 home fighters vs target 60, 495 fallback fighters
+            // and 19 bombers). Above LateBomberMetal income each T2 air plant then orders
+            // its bombers LateBomberBatch at a time, and its fallback order is a bomber.
+            float LateBomberMetal = 100.0f;   // metal/s
+            int LateBomberBatch = 5;          // consecutive bomber orders per plant
+            int LateBomberOrders = 8;         // bomber orders per ten once the screen is full
+            float LateFighterOverfill = 1.25f; // fallback fighters stop above HomeTarget x this
             float StrikeReserveSeconds = 120.0f;
             float StrikeUnknownReserve = 0.25f;
             float StrikeRiskScale = 0.002f;
@@ -260,6 +544,34 @@ namespace Air {
             float StrikeEdgeInset = 480.0f;
             bool StrikeSynchronize = true;
             int T1RaidMinimum = 3;
+            // In-flight handoff of a T1 raid to a visible override def of at least this priority that it kills
+            // in one pass. Owner 2026-12-04: the T1 overrides are the 3x2 wind/tidal block (WindGrid*),
+            // geothermals (2) and fusions (1) only (AirRaids AllowImmediateDef); 0 = wind block only.
+            // Was every strike def >= 1: fusions, T1 converters, factories, T2 converters, AFUS (owner 2026-11-24).
+            float T1ImmediatePriority = 1.0f;
+            // Owner 2026-11-24: a frontline T2 wave (no affordable economy target) needs at least this many
+            // bombers, and before the economy opening has flown at least the opening draw.
+            int FrontlineMinBombers = 8;
+            // Owner 2026-11-25 (fix A): a T2 run on a target of no tier (frontline defence, fallback) takes any
+            // tier structure within StrikeImmediateRadius it kills within this many passes; 0 = old rule (AFUS only).
+            float FrontHandoffKillPasses = 3.0f;
+            // Owner 2026-11-25 (fix D, preference): committed re-picks divide a target's score by
+            // 1 + RepickPassPenalty * (passes - 1) up to RepickMaxPasses passes, and multiply it by
+            // RepickOverPassScale beyond; passes = health * margin / (survivors * pass damage). 0 max = off.
+            float RepickMaxPasses = 4.0f;
+            float RepickPassPenalty = 0.25f;
+            float RepickOverPassScale = 0.1f;
+            // Owner 2026-11-28 (All That Glitters: one run, then each bomber flew straight at the next target):
+            // a committed wave regroups after its target dies and, with RegroupBetweenPasses, after each pass on
+            // a target that lives. Rally RegroupStandoff elmos from the target towards home (where the bombers
+            // are if already that far out); attack again or route on once StrikeAssemblyFraction of the bombers
+            // are there or RegroupTimeoutSeconds pass. 0 seconds = off.
+            float RegroupStandoff = 1500.0f;
+            int RegroupTimeoutSeconds = 20;
+            bool RegroupBetweenPasses = true;
+            // Owner 2026-11-24: an offensive bomber operation that ends with no bomb released excludes its
+            // launch and final aims from target picks for this long (StrikeFailedRegionRadius around each).
+            int NoBombRaidExcludeSeconds = 300;
             int StrikeWaveCap = 80;
             int StrikeCadenceSeconds = 4 * 60;
             float StrikeBudgetShare = 0.35f;
@@ -267,6 +579,9 @@ namespace Air {
             float StrikeAssemblyRadius = 600.0f; // measured fixed-wing arrival tolerance, not lane spacing
             float StrikeAssemblyFraction = 0.8f;
             int StrikeJoinSeconds = 20;
+            // Owner 2026-11-12: the home assembly flies once the bombers are there after this
+            // long, whatever the escorts (0 = wait for them forever, the old behaviour).
+            int StrikeAssemblyTimeoutSeconds = 45;
             float StrikeLaneSpacing = 180.0f;
             float StrikeRankSpacing = 240.0f;
             float StrikeLossAbort = 0.35f;
@@ -542,9 +857,57 @@ namespace Air {
 
             /******************** HEAVY AIR STRIKE POLICY (Legion/Cortex) ********************/
             // Maintain a bounded late-game heavy-air force for Legion/Cortex.
-            float T2HeavyAirIncomeThreshold = 250.0f;
+            float T2HeavyAirIncomeThreshold = 250.0f; // metal/s, 10 s minimum; also gates air_production.as heavy line
             int T2HeavyAirTargetCount = 6;
             int T2HeavyAirBatchPerFactory = 2;
+
+            /******************** LICHES (Armada T2 nuclear bomber, systems/air/air_liches.as) ********************/
+            // Off here; experimental_balanced turns it on. Liches are built from the T2 plants once the
+            // 10 s minimum metal income reaches LicheMetalIncome (latched for the game), held at home,
+            // and launched with each offensive T2 bomber wave: they guard one of its bombers and break off
+            // for their own targets close by (systems/air/air_liches.as, owner 2026-10-24).
+            bool LichesEnabled = false;
+            float LicheMetalIncome = 150.0f;   // metal/s, 10 s minimum (Economy::GetMinMetalIncomeLast10s)
+            int LicheReserve = 8;              // Liches held or building beyond those already on a run
+            int LicheOrderEvery = 3;           // every Nth T2 bomber order is a Liche while bombers are also wanted
+            // Target weights by tier (owner, 2026-10-17). Each def's native weight is TierWeight * 1000 / its metal
+            // cost: the native scorer multiplies by cost, so cost cancels and only the tier, distance and route
+            // risk decide. Keep each tier far enough above the next (20x) that a cheaper def of a lower tier never
+            // outranks a dearer one of a higher tier; Init logs a warning when it would.
+            float LicheWeightShields = 3200000.0f;    // 1) Keeper, Overseer, Soteria
+            float LicheWeightHeavyDefence = 160000.0f; // 2) Pulsar, Bulwark, Bastion, Cerberus
+            float LicheWeightStrategic = 8000.0f;     // 3) anti-nukes (static and mobile), nuke silos, Rampart, advanced geo
+            float LicheWeightGeo = 400.0f;            // 4) geothermal, Prude
+            float LicheWeightGantry = 20.0f;          // 5) T3 gantries
+            float LicheWeightCommander = 4.0f;        // 6) commanders (owner 2026-10-28: above T2 factories; mobile, so not in the in-flight handoff)
+            float LicheWeightT2Factory = 1.0f;        // 7) T2 air, vehicle, bot and sea factories
+            float LicheWeightT3Unit = 0.05f;          // 8) every unit a gantry builds (owner 2026-10-28: last; mobile, so not in the in-flight handoff)
+            // A Liche guarding the wave breaks off with an ATTACK the moment a roster target is this close
+            // to it: this share of the T2 bombers' StrikeImmediateRadius. Owner 2026-10-24 cut it to a third
+            // (600); owner 2026-10-26: the Liches share the bombers' full range again (1800).
+            float LicheStrikeRadiusShare = 1.0f;
+            int LicheStrikersPerTarget = 5;  // Liches on one target at once (owner 2026-10-26: 5); the rest keep guarding (<= 0: no cap)
+            // Owner 2026-11-12: a Liche whose wave is still assembling this long after launch
+            // goes home and is held for the next wave (ATG 11-11: 6 Liches parked all game).
+            int LicheStallSeconds = 90;
+            int LicheStrikeSeconds = 45;     // an ATTACK not resolved by then ends and the Liche rejoins the wave
+
+            /******************** T2 BOMBER TARGET TIERS (systems/air/air_strike_tiers.as) ********************/
+            // Off here; experimental_balanced turns it on. The T2 bomber waves (Blizzard, Hailstorm, Phoenix) pick
+            // their economy targets the way the Liches pick theirs: by tier, cost cancelled, then distance and route
+            // risk, and in flight only a strictly higher tier within StrikeImmediateRadius takes over (owner,
+            // 2026-10-21). Keep each tier 20x above the next. Off, the waves keep AirOperations::Configure's
+            // cost-scaled weights and StrikeImmediatePriority.
+            bool BomberTiersEnabled = false;
+            float BomberWeightAdvFusion = 160000.0f; // 1) advanced fusions
+            float BomberWeightFusion = 8000.0f;      // 2) fusions, cloakable fusion
+            float BomberWeightConverter = 400.0f;    // 3) T2 energy converters, naval T2 converters
+            float BomberWeightAdvGeo = 20.0f;        // 4) advanced geothermals, Prude
+            float BomberWeightFactory = 1.0f;        // 5) factories, all tiers
+            // Owner 2026-12-04: 6) enemy commanders, after factories and before the porc / other-building
+            // fallbacks (target class 9 first in the fallback list; chain value weight * 1000).
+            bool BomberCommanderTier = true;
+            float BomberWeightCommander = 0.5f;
 
             /******************** COMMANDER FACTORY ASSIST ********************/
             // Maximum time spent assisting the opening aircraft plant. Assistance
@@ -555,6 +918,22 @@ namespace Air {
             // primary T1 aircraft plant. Tasks may be renewed while within the
             // assist deadline window.
             int CommanderFactoryAssistGuardTimeoutSeconds = 10; // default: 10-second guard tasks
+
+            /******************** T1 ECONOMY BLOCKS ********************/
+            // Owner 2026-11-24 (Moonshine, AI 8): advanced solars and T1 energy converters are
+            // packed into dense blocks (footprints touching), one open block per kind, a new
+            // block when the last is full (systems/air/air_t1_blocks.as). Off = old field search.
+            bool T1Blocks = true;
+            int T1BlockColumns = 3;
+            int T1BlockRows = 3;
+            float T1BlockRearOffset = 192.0f;    // lattice anchor behind the start
+            int T1BlockSearchRings = 5;          // lattice rings around the anchor
+            float T1BlockMaxRadius = 1400.0f;    // block centre at most this far from the start
+            float T1BlockBaySeparation = 200.0f; // clear of aircraft plant bays
+            float T1BlockMinimumFill = 0.75f;    // share of a block's slots that must reserve
+            float T1BlockRetrySeconds = 15.0f;   // after a failed block search
+            float T1BlockFallbackSeconds = 60.0f; // no block fits this long: the old field search
+            float T1BlockSlotHoldSeconds = 4.0f;  // one order per slot per this many seconds
 
         }
 }

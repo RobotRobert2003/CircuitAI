@@ -29,7 +29,9 @@ namespace Economy {
 	{
 		if (aiFactoryMgr.GetEnemyReclaimMisses() > 0)
 			Invariants::Violation("INV-128", "turret.enemy", "eligible construction turret failed to take highest-priority enemy reclaim");
+		IdleReclaim::Tick(); // idle con wreck runs: end, abort unsafe, expire sites (every 2 s)
 		LolCannon::Tick();   // lolcannon caps, vetoes and the FRONT/TECH program (every 1 s)
+		LrpcBlock::Tick();   // the TECH heavy LRPC block, when rolled (every 1 s)
 		const SResourceInfo@ metal = aiEconomyMgr.metal;
 		const SResourceInfo@ energy = aiEconomyMgr.energy;
 
@@ -282,7 +284,9 @@ namespace Economy {
                         if (worker !is null && upgrade !is null
                             && (!aiTerrainMgr.CanUpgradeTerrain(upgrade, myMexes[i].pos)
                                 || !aiTerrainMgr.CanReachAtSafe(worker, myMexes[i].pos,
-                                    worker.circuitDef.GetBuildDistance()))) continue;
+                                    worker.circuitDef.GetBuildDistance())
+                                // owner 2026-11-02: threat map + enemy porc (ghosts too) at the spot
+                                || !aiEconomyMgr.IsMexSpotSafe(worker, myMexes[i].pos))) continue;
 						bestDistSq = d;
 						bestPos = myMexes[i].pos;
 						found = true;

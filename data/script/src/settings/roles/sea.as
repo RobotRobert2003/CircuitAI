@@ -427,6 +427,9 @@ namespace Sea {
             bool SquadSharedWaypoint = false;     // joined surface combat uses one shared movement point
             int SquadAttackWaypointMaximum = 0;  // 0 keeps the native route; balanced uses <=4 checked naval legs
             int FleetSearchSeconds = 45;
+            // Owner 2026-10-19: same-target re-route floor per cohort and cap per
+            // tick (0 = off; experimental_balanced sets 3 s and 8).
+            int FleetReroutesPerTick = 0;
             array<string> CombatSubmarineDefinitions = { "armsub", "corsub", "legnavysub", "armserp", "corssub", "armsubk", "corshark", "leganavyheavysub", "leganavybattlesub" };
             float SubmarineShoreMinimumDistance = 0.0f;
             float SubmarineShoreRangeFraction = 0.95f;

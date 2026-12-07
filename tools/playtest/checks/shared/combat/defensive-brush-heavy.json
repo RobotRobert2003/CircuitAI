@@ -1,0 +1,71 @@
+{
+  "stop_minute": 14,
+  "expect": [
+    {
+      "key": "loaded",
+      "pattern": "\\[RangedArena\\].*loaded",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "admitted",
+      "pattern": "\\[DefensiveGroups\\] opened brush-",
+      "scope": "any",
+      "by_minute": 3
+    },
+    {
+      "key": "launched",
+      "pattern": "\\[DefensiveGroups\\] brush-.*launched together",
+      "scope": "any",
+      "by_minute": 4,
+      "after_key": "admitted"
+    },
+    {
+      "key": "artillery requested",
+      "pattern": "\\[DefensiveGroups\\] brush-.*requested front artillery",
+      "scope": "any",
+      "by_minute": 9
+    },
+    {
+      "key": "artillery guarded",
+      "pattern": "\\[DefensiveGroups\\] brush-.*guarding artillery=",
+      "scope": "any",
+      "by_minute": 11,
+      "after_key": "artillery requested"
+    },
+    {
+      "key": "guard outside weapon envelope",
+      "pattern": "\\[RangedArena\\].*heavy_guard units=[1-9]\\d* in_range=0",
+      "scope": "any",
+      "by_minute": 8,
+      "after_key": "artillery guarded"
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Fix compilation errors",
+      "scope": "any"
+    },
+    {
+      "key": "crash",
+      "pattern": "Access violation|has crashed|Fatal:",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[RangedArena\\].*ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "invariant",
+      "pattern": "\\[INVARIANT\\]",
+      "scope": "any"
+    },
+    {
+      "key": "guard exposed",
+      "pattern": "\\[RangedArena\\].*heavy_guard units=\\d+ in_range=[1-9]",
+      "scope": "any"
+    }
+  ]
+}

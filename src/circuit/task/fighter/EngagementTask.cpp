@@ -105,6 +105,8 @@ void CEngagementTask::OnUnitMoveFailed(CCircuitUnit* unit)
 void CEngagementTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
 	if (ranged) {
+		// Owner 2026-11-07: hit by a shooter we cannot see (Thug vs HLT).
+		if (attacker == nullptr) ranged->BlindHit(unit);
 		ranged->Idle();
 		// Script/JSON chooses this doctrine. Forward-only firing-line hulls
 		// retain their weapon owner even at low HP; other hulls keep the

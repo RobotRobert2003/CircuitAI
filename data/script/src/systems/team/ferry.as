@@ -74,6 +74,7 @@ namespace Ferry {
 
     // CFerryTask::EState. Mirrored rather than registered as an enum: only the
     // two terminal values matter to policy.
+    const int StateToCargo = 1;
     const int StateUnloading = 4;
     const int StateDone = 5;
     int unloadingSince = -1;      // INV-052 (D-122)
@@ -471,6 +472,7 @@ namespace Ferry {
         // Any role that asked for one keeps it. A transport arriving unasked -
         // a human gift - is kept too; there is no better use for it.
         HeavyTransport::Added(unit);
+        TrappedLift::CarrierAdded(unit);
         if (!IsLightTransport(unit)) return;
         _CloseSlot(unit.circuitDef.GetName());
         if (transportId < 0 || transportId == unit.id) {
@@ -494,6 +496,7 @@ namespace Ferry {
             orderedFrame = -1;   // shot down in transit: the request is still owed
         }
         HeavyTransport::Removed(unit);
+        TrappedLift::CarrierRemoved(unit);
         if (unit.id == transportId) {
             transportId = -1;
             transportHoldApplied = false;
@@ -710,6 +713,7 @@ namespace Ferry {
         if (!IsEnabled()) return;
         if (!capsApplied) _CapAll();
         HeavyTransport::Update();
+        TrappedLift::Update();   // owner 2026-12-06: idle light transports lift penned-in builders
 
         if (Global::AISettings::Role == AiRole::AIR) {
             for (uint i = 0; i < waitingTeams.length(); ++i) {
@@ -776,6 +780,18 @@ namespace Ferry {
                 return;
             }
             const int st = task.GetState();
+            // 12-02 (constructor 21584 never left its lab pad; the run sat 13+ min
+            // before its pickup and every later gift walked): a run that has not
+            // picked its cargo up within PickupTimeoutSeconds is ended. Only before
+            // the pickup (StateToCargo): nothing is aboard, so the cargo can be
+            // queued again or given without the transport carrying it off.
+            if (st == StateToCargo && runStart >= 0
+                && ai.frame - runStart > Global::Ferry::PickupTimeoutSeconds * SECOND) {
+                GenericHelpers::LogUtil("[Ferry] TECH: run for cargo " + cargoId + " still before its pickup after "
+                    + int((ai.frame - runStart) / SECOND) + " s; ended", 1);
+                _Finish(false);
+                return;
+            }
             // INV-052 (D-122): a run unloads within FerryUnloadSeconds (played: the
             // cargo out at 7 s, the run done at 90+ s, the transport idle)
             if (st == StateUnloading) {
@@ -864,3 +880,5 @@ namespace Ferry {
 
 }  // namespace Ferry
 }  // namespace Team
+
+#include "trapped_lift.as"

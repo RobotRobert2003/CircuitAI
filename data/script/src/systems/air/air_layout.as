@@ -5,8 +5,12 @@
 // AIR sites use native reservation/claim/frame ownership. No TECH controller calls.
 #include "../../helpers/spatial/air_home.as"
 #include "air_eco_layout.as"
+#include "air_t1_blocks.as"
 
 namespace AirLayout {
+    const float AllyClearHalfExtentScale = 0.5f;
+    const float AllyClearMargin = 64.0f;
+
     class Bay {
         string key;
         int cluster = -1;
@@ -33,6 +37,58 @@ namespace AirLayout {
     int facing = 0;
     dictionary placeRetry;
     dictionary originalFactoryCaps;
+
+    // One pad outside production reservations but inside the first bay's
+    // planned nano reach. O(384 * N) geometry checks (N <= 20), only until a
+    // pad exists; failed searches retry after ten seconds. No unit-list scan.
+    int antiNukeSearchAfter = 0;
+    CCircuitUnit@ AntiNukeFrameInReach(CCircuitUnit@ u)
+    {
+        CCircuitUnit@ frame = aiTerrainMgr.GetReservationUnit(aiTerrainMgr.GetLayoutInt("air.antinuke.slot", -1));
+        if (frame is null || frame.GetBuildProgress() >= 1.0f) return null;
+        const float reach = u.circuitDef.GetBuildDistance();
+        return MapHelpers::SqDist(u.GetPos(ai.frame), frame.GetPos(ai.frame)) <= reach * reach ? frame : null;
+    }
+    int ReserveAntiNuke()
+    {
+        int slot = aiTerrainMgr.GetLayoutInt("air.antinuke.slot", -1);
+        const int state = aiTerrainMgr.GetReservationState(slot);
+        if (state >= 0 && state != 4) return slot;
+        if (!enabled || bays.length() == 0 || ai.frame < antiNukeSearchAfter) return -1;
+        antiNukeSearchAfter = ai.frame + 10 * SECOND;
+        if (state == 4) aiTerrainMgr.ReleasePersistentBuilding(slot);
+        const string side = Global::AISettings::Side;
+        CCircuitDef@ d = ai.GetCircuitDef(UnitHelpers::GetAntiNukeNameForSide(side));
+        CCircuitDef@ nano = ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(side));
+        if (d is null || nano is null) return -1;
+        Bay@ bay = bays[0];
+        const float reach = nano.GetBuildDistance() - 16.0f;
+        const float coverage = aiBattle.InterceptorCoverage(d);
+        for (int ring = 1; ring <= 16; ++ring) {
+            for (int k = 0; k < 24; ++k) {
+                const float angle = 6.2831853f * float(k) / 24.0f;
+                const AIFloat3 p(bay.centre.x + cos(angle) * float(ring) * 48.0f, 0.0f,
+                    bay.centre.z + sin(angle) * float(ring) * 48.0f);
+                if (!Inside(p, 96.0f) || !AirHome::EconomySite(p) || aiTerrainMgr.IsZoneAlly(p)
+                    || !PlacementMath::CoversCore(coverage, MapHelpers::SqDist(Global::Map::StartPos, p),
+                        Global::RoleSettings::Air::AntiNukeCoreRadius + 16.0f)) continue;
+                bool supported = false;
+                for (uint n = 0; n < bay.nanos.length() && !supported; ++n)
+                    supported = aiTerrainMgr.GetReservationState(bay.nanos[n]) >= 0
+                        && aiTerrainMgr.GetReservationState(bay.nanos[n]) != 4
+                        && MapHelpers::SqDist(p, aiTerrainMgr.GetReservationPos(bay.nanos[n])) <= reach * reach;
+                if (!supported || !aiTerrainMgr.CanReserveBuilding(d, p, bay.facing)) continue;
+                slot = aiTerrainMgr.ReservePersistentBuilding(d, p, bay.facing);
+                if (slot < 0) continue;
+                aiTerrainMgr.SetLayoutInt("air.antinuke.slot", slot);
+                const AIFloat3 snapped = aiTerrainMgr.GetReservationPos(slot);
+                GenericHelpers::LogUtil("[AIR][AntiNuke] reserved slot=" + slot + " at=" + int(snapped.x) + "," + int(snapped.z), 1);
+                return slot;
+            }
+        }
+        aiTerrainMgr.SetLayoutInt("air.antinuke.slot", -1);
+        return -1;
+    }
 
     void UnlockCampus()
     {
@@ -80,6 +136,7 @@ namespace AirLayout {
         if (!enabled) return;
         UnlockCampus();
         AirEconomy::Reset(); AirProduction::Reset();
+        antiNukeSearchAfter = 0;
         AirBuild::AdoptExisting();
         aiBuilderMgr.experimentalBuild = true;
         aiBuilderMgr.experimentalAirDirect = true;
@@ -208,8 +265,13 @@ namespace AirLayout {
         searchAfter = ai.frame + 10 * SECOND;
         return null;
     }
+    dictionary relocateAfter;   // "c<cluster>" or bay key -> frame its blocked unused campus may search again
+    const int RelocateRetrySeconds = 30;
+    const int RelocateSettleSeconds = 5;
+    bool held = false;   // the last Activate held its campus for Team::AllyClear (owner, 2026-10-17)
     Bay@ Activate(Bay@ bay)
     {
+        held = false;
         if (bay is null) return bay;
         array<Bay@> members;
         array<int> slots;
@@ -233,16 +295,52 @@ namespace AirLayout {
             return bay;
         }
         if (claimed) return bay;
+        // A failed forced relocate ran the whole ring search (~12 ms each,
+        // PlanAirFactoryCluster per candidate) and left the campus without slots,
+        // so every builder ask re-ran it once per member bay. All That Glitters
+        // 2026-12-04: ~17 relocates per firing frame from minute 28, game 0.55x.
+        // One dictionary lookup per call; keys are bounded by the cluster count.
+        const string relocateKey = bay.cluster >= 0 ? "c" + bay.cluster : bay.key;
+        int64 relocateUntil = 0;
+        if (relocateAfter.get(relocateKey, relocateUntil) && ai.frame < relocateUntil) return null;
         for (uint i = 0; i < members.length(); ++i) {
             if (members[i].started) { members[i].started = false; Save(members[i]); }
         }
         const int state = LayoutHelpers::ActivationState(slots);
         if (state == 0) return bay;
+        {
+            // owner, 2026-10-17: an allied SMRTBARb's T1 porc/eco on the campus is
+            // handed over and reclaimed before the campus is given up
+            float x0 = 1.0e30f, z0 = 1.0e30f, x1 = -1.0e30f, z1 = -1.0e30f;
+            for (uint i = 0; i < slots.length(); ++i) {
+                if (slots[i] < 0) continue;
+                const AIFloat3 q = aiTerrainMgr.GetReservationPos(slots[i]);
+                if (q.x < 0.0f) continue;
+                x0 = AiMin(x0, q.x); z0 = AiMin(z0, q.z); x1 = AiMax(x1, q.x); z1 = AiMax(z1, q.z);
+            }
+            // slot positions are centres: pad by half the largest (plant) footprint
+            if (x1 >= x0 && Team::AllyClear::Hold("air." + bay.key, AIFloat3((x0 + x1) * AllyClearHalfExtentScale, 0.0f, (z0 + z1) * AllyClearHalfExtentScale),
+                (x1 - x0) * AllyClearHalfExtentScale + AllyClearMargin, (z1 - z0) * AllyClearHalfExtentScale + AllyClearMargin)) { held = true; return null; }
+        }
         GenericHelpers::LogUtil("[AIR][Layout] relocate blocked unused cluster=" + bay.cluster, 1);
+        // An unclaimed defense pad follows its support campus. A claimed or
+        // framed pad keeps native task ownership; a started campus cannot move.
+        if (bays.length() > 0 && members.findByRef(bays[0]) >= 0) {
+            const int pad = aiTerrainMgr.GetLayoutInt("air.antinuke.slot", -1);
+            if (aiTerrainMgr.GetReservationState(pad) == 0) {
+                aiTerrainMgr.ReleasePersistentBuilding(pad);
+                aiTerrainMgr.SetLayoutInt("air.antinuke.slot", -1);
+                antiNukeSearchAfter = 0;
+            }
+        }
         for (uint i = 0; i < slots.length(); ++i) aiTerrainMgr.ReleasePersistentBuilding(slots[i]);
         aiTerrainMgr.ReleaseZone(bay.envelope);
         for (uint i = 0; i < members.length(); ++i) { members[i].slot = -1; members[i].envelope = 0; members[i].nanos.resize(0); Save(members[i]); }
         Bay@ replacement = Reserve(ai.GetCircuitDef(members[0].defName), Global::Map::StartPos, true, members[0]);
+        // Failure waits RelocateRetrySeconds before the next full search; success
+        // waits RelocateSettleSeconds so a campus blocked again at once cannot
+        // relocate on every call either.
+        relocateAfter.set(relocateKey, int64(ai.frame + (replacement is null ? RelocateRetrySeconds : RelocateSettleSeconds) * SECOND));
         return replacement is null ? null : bay;
     }
     int aheadFrame = -100000;
@@ -259,6 +357,7 @@ namespace AirLayout {
         // allied expansion use the land. Reservation spends no resources and
         // does not advance the actual mex/energy/factory build sequence.
         if (bays.length() == 0) Reserve(ai.GetCircuitDef(UnitHelpers::GetT1AirPlantForSide(side)), Global::Map::StartPos);
+        ReserveAntiNuke();
         AirEcoLayout::PlanAhead();
         if (bays.length() == 0 || ai.frame < searchAfter) return;
         const array<string> names = {UnitHelpers::GetT2AirPlantForSide(side), UnitHelpers::GetT1AirPlantForSide(side)};
@@ -376,6 +475,22 @@ namespace AirLayout {
             || d.GetName() == UnitHelpers::GetSolarNameForSide(side)
             || d.GetName() == UnitHelpers::GetAdvSolarNameForSide(side))) return null;
         if (AirBuild::IsReactor(d) && AirBuild::ReactorPending()) return null;
+        // Owner 2026-12-02: no advanced solar while the first fusion rises (every caller).
+        if (Global::RoleSettings::Air::FirstFusionHoldsAdvSolar && d.GetName() == UnitHelpers::GetAdvSolarNameForSide(side)
+            && AirBuild::FirstFusionUnderway()) return null;
+        if (AirThinHome::T1ConvertersRetired() && AirThinHome::IsT1Converter(d)) return null;
+        // AirThinHome: advanced converters take the land near the start that reclaimed
+        // T1 converters and solars free (field ring search), the eco module slots after.
+        // Air::EcoBlocks: advanced converters go flush against an economy block's turrets instead.
+        if (!AirEcoLayout::Blocks() && AirThinHome::T1ConvertersRetired() && AirThinHome::IsAdvConverter(d)) {
+            IUnitTask@ field = PlaceField(u, d, type, priority, false, walkRadius);
+            if (field !is null) return field;
+        }
+        // Owner 2026-12-04 (pad v13): transitory T1 energy goes onto the pad's open bays first.
+        if (AirEcoLayout::IsT1Energy(d)) {
+            IUnitTask@ pad = AirEcoLayout::PlaceTransit(u, d, type, priority);
+            if (pad !is null) return pad;
+        }
         if (AirEcoLayout::Managed(d)) {
             // D-292: fusion, AFUS and advanced converters are module kinds. A
             // fusion reaches the ring search below only through the logged,
@@ -388,6 +503,13 @@ namespace AirLayout {
         }
         if (d.GetName() == UnitHelpers::GetWindNameForSide(UnitHelpers::GetSideForUnitName(d.GetName())))
             return PlaceWind(u, d, priority, walkRadius);
+        // Owner 2026-11-24: advanced solars and T1 converters go into dense blocks.
+        // The field search below only serves a commander building locally or a
+        // home with no room for a block for T1BlockFallbackSeconds.
+        if (AirT1Blocks::Kind(d) >= 0) {
+            IUnitTask@ block = AirT1Blocks::Place(u, d, type, priority, walkRadius);
+            if (block !is null || (!AirT1Blocks::CommanderLocal(u, walkRadius) && !AirT1Blocks::FallbackDue(d))) return block;
+        }
         return PlaceField(u, d, type, priority, reactor, walkRadius);
     }
     // Unmanaged economy placement: deterministic ring search around the start
@@ -561,5 +683,6 @@ namespace AirLayout {
         enabled = false; bays.resize(0); windClusters.resize(0); searchAfter = 0;
         AirEcoLayout::Leave();
         placeRetry.deleteAll();
+        relocateAfter.deleteAll();
     }
 }

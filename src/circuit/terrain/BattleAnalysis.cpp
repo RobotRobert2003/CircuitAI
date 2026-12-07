@@ -33,6 +33,8 @@
 #include <queue>
 #include <string>
 #include <cstdlib>
+#include <memory>
+#include <map>
 
 namespace circuit {
 
@@ -222,52 +224,85 @@ float CBattleAnalysis::GetArmedAirCost() const
     return value;
 }
 
+const weapon_reach::Ballistics& CBattleAnalysis::MainBallistics(const CCircuitDef* cdef) const
+{
+	static const weapon_reach::Ballistics none;
+	if (cdef == nullptr) return none;
+	auto it = mainBallistics.find(cdef->GetId());
+	if (it != mainBallistics.end()) return it->second;
+	weapon_reach::Ballistics b;
+	CWeaponDef* main = MainWeapon(cdef);
+	if (main != nullptr && main->GetDef() != nullptr) {
+		WeaponDef* wd = main->GetDef();
+		b.range = wd->GetRange();
+		b.heightMod = wd->GetHeightMod();
+		b.cylinder = wd->GetCylinderTargetting();
+		const std::string type = wd->GetType();
+		if (type == "Cannon") {
+			b.kind = weapon_reach::Kind::CANNON;
+			b.speed = wd->GetProjectileSpeed();   // elmos per frame
+			const float g = wd->GetMyGravity();
+			b.gravity = (g > 0.f) ? g : -circuit->GetMap()->GetGravity();
+			b.heightBoost = wd->GetHeightBoostFactor();
+		} else if (type == "StarburstLauncher") {
+			b.kind = weapon_reach::Kind::STARBURST;
+		}
+	}
+	return mainBallistics.emplace(cdef->GetId(), b).first->second;
+}
+
+float CBattleAnalysis::ReachAt(const CCircuitDef* cdef, float fromY, float toY) const
+{
+	return weapon_reach::Reach2D(MainBallistics(cdef), fromY, toY);
+}
+
 float CBattleAnalysis::EffectiveRange(const CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& to) const
 {
-	CWeaponDef* main = MainWeapon(cdef);
-	if (main == nullptr) {
-		return 0.f;
-	}
-	WeaponDef* wd = main->GetDef();
-	const float range = wd->GetRange();
 	// a weapon on or over water stands, and aims, at the surface
-	const float heightDiff = (std::max(0.f, Height(to)) - std::max(0.f, Height(from))) * wd->GetHeightMod();   // negative: firing downhill
-	const float cyl = wd->GetCylinderTargetting();
-	if (cyl > 0.f) {
-		return (cyl * range > std::fabs(heightDiff)) ? range : 0.f;
+	return ReachAt(cdef, std::max(0.f, Height(from)), std::max(0.f, Height(to)));
+}
+
+float CBattleAnalysis::ReachFrom(const CCircuitDef* cdef, const AIFloat3& from, float aimHeight,
+		const AIFloat3& to, float targetLift) const
+{
+	return ReachAt(cdef, std::max(0.f, Height(from)) + aimHeight, std::max(0.f, Height(to)) + targetLift);
+}
+
+float CBattleAnalysis::MaxReach(const CCircuitDef* cdef, const AIFloat3& from, float aimHeight) const
+{
+	// reach grows as the target drops; nothing stands below sea level's surface
+	return ReachAt(cdef, std::max(0.f, Height(from)) + aimHeight, 0.f);
+}
+
+int CBattleAnalysis::EnemyStaticCovering(const AIFloat3& pos, float margin, float maxRange) const
+{
+	if (!std::isfinite(pos.x) || !std::isfinite(pos.z)) return -1;
+	const float toY = std::max(0.f, Height(pos));
+	// Ghosts count: an enemy structure stays in the enemy infos at its last seen
+	// spot until that spot is seen empty (then it is hidden or dead).
+	for (const auto& kv : circuit->GetEnemyInfos()) {
+		const CEnemyInfo* enemy = kv.second;
+		const CCircuitDef* edef = (enemy != nullptr) ? enemy->GetCircuitDef() : nullptr;
+		if (edef == nullptr || edef->IsMobile() || enemy->IsHidden() || !edef->IsAttacker()) continue;
+		const float flat = edef->GetMaxRange(CCircuitDef::RangeType::LAND);
+		if (flat <= 0.f || (maxRange > 0.f && flat > maxRange)) continue;
+		const AIFloat3& at = enemy->GetPos();
+		const float d2 = pos.SqDistance2D(at);
+		// a hilltop cannon reaches well past its flat range: bound loosely, then test exactly
+		if (d2 > SQUARE(2.f * flat + margin)) continue;
+		const float reach = ReachAt(edef, std::max(0.f, Height(at)), toY);
+		if (reach > 0.f && d2 <= SQUARE(reach + margin)) return kv.first;
 	}
-	const std::string type = wd->GetType();
-	if (type != "Cannon") {
-		return std::sqrt(std::max(0.f, range * range - heightDiff * heightDiff));
-	}
-	const float speed = wd->GetProjectileSpeed();   // elmos per frame
-	float grav = wd->GetMyGravity();
-	grav = (grav > 0.f) ? -grav : circuit->GetMap()->GetGravity();
-	if ((speed <= 0.f) || (grav >= 0.f)) {
-		return range;
-	}
-	auto calc = [speed, grav](float hd, float rbf, float hbf) {
-		const float speed2D = speed * 0.7071067f;
-		const float sq = speed2D * speed2D;
-		if (hd < -100.f) {
-			hd *= hbf;
-		} else if (hd < 0.f) {
-			hd *= (1.f + (hbf - 1.f) * -hd / 100.f);
-		}
-		const float root = sq + 2.f * grav * hd;
-		if (root < 0.f) {
-			return 0.f;
-		}
-		return rbf * (sq + speed2D * std::sqrt(root)) / -grav;
-	};
-	const float hbfDef = wd->GetHeightBoostFactor();
-	const float base = calc(0.f, 1.f, hbfDef);
-	const float rbf = (base > 0.f) ? std::max(0.f, std::min(1.f, range / base)) : 0.f;
-	float hbf = hbfDef;
-	if ((hbf < 0.f) && (rbf > 0.f)) {
-		hbf = (2.f - rbf) / std::sqrt(rbf);
-	}
-	return calc(heightDiff, rbf, hbf);
+	return -1;
+}
+
+std::string CBattleAnalysis::DescribeEnemy(int enemyId) const
+{
+	const CEnemyInfo* enemy = circuit->GetEnemyInfo(enemyId);
+	const CCircuitDef* edef = (enemy != nullptr) ? enemy->GetCircuitDef() : nullptr;
+	if (edef == nullptr) return "enemy " + std::to_string(enemyId);
+	const AIFloat3& at = enemy->GetPos();
+	return std::string(edef->GetDef()->GetName()) + " " + std::to_string(enemyId) + " at (" + std::to_string(int(at.x)) + ", " + std::to_string(int(at.z)) + ")";
 }
 
 float CBattleAnalysis::ShotEnergy(const CCircuitDef* cdef) const
@@ -297,6 +332,237 @@ bool CBattleAnalysis::LineOfFire(const AIFloat3& from, const AIFloat3& to, float
 		}
 	}
 	return true;
+}
+
+float CBattleAnalysis::CannonArcBlock(const CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& to,
+	float muzzle, float step) const
+{
+	const weapon_reach::Ballistics& b = MainBallistics(cdef);
+	if (b.kind != weapon_reach::Kind::CANNON || b.speed <= 0.f || b.gravity <= 0.f) return -2.f;
+	const float dx = to.x - from.x, dz = to.z - from.z;
+	const float dist = std::sqrt(dx * dx + dz * dz);
+	if (dist < 1.f) return 0.f;
+	// a cannon on or over water stands at the surface; the shell lands on the target's ground
+	const float y0 = std::max(0.f, Height(from)) + muzzle;
+	const float dy = std::max(0.f, Height(to)) - y0;
+	// per-frame units as the engine's CCannon::GetWantedDir: low root of
+	// g x^2 (1 + t^2) / (2 v^2) - x t + dy = 0
+	const float v2 = b.speed * b.speed, g = b.gravity;
+	const float disc = v2 * v2 - g * (g * dist * dist + 2.f * dy * v2);
+	if (disc < 0.f) return -1.f;
+	const float tanA = (v2 - std::sqrt(disc)) / (g * dist);
+	const float k = g * (1.f + tanA * tanA) / (2.f * v2);   // y(x) = y0 + x tanA - k x^2
+	// the apex: dy/dx = 0 at x = tanA / (2k); a shell fired downwards has no rising half
+	const float apex = (tanA > 0.f) ? std::min(dist, tanA / (2.f * k)) : 0.f;
+	const float s = std::max(8.f, step);
+	const float ux = dx / dist, uz = dz / dist;
+	for (float x = s; x <= apex; x += s) {
+		const float ground = Height(AIFloat3(from.x + ux * x, 0.f, from.z + uz * x));
+		if (ground > y0 + x * (tanA - k * x)) return x;
+	}
+	return 0.f;
+}
+
+// ---------------------------------------------------------------- predictive reachability
+
+const char* CBattleAnalysis::ShotReachName(ShotReach r)
+{
+	switch (r) {
+		case ShotReach::OK:      return "ok";
+		case ShotReach::HEIGHT:  return "height";
+		case ShotReach::TERRAIN: return "terrain";
+		case ShotReach::NOSTAND: return "nostand";
+		default:                 return "unknown";
+	}
+}
+
+// Owner 2026-11-24: the weapon a unit fights with (longest range; dummies, drone
+// controllers, interceptors and shields left out) and how the engine tests its line
+// of fire. A unit with any high-arc (or switchable) cannon or a carrier mount lobs
+// over cliffs or sends drones over them: range only, no prediction.
+const CBattleAnalysis::ShotModel& CBattleAnalysis::MainShotModel(CCircuitDef* cdef)
+{
+	static const ShotModel none;
+	if ((cdef == nullptr) || (cdef->GetDef() == nullptr)) return none;
+	auto it = shotModels.find(cdef->GetId());
+	if (it != shotModels.end()) return it->second;
+	ShotModel m;
+	bool lobs = cdef->IsAbleToFly();
+	float bestRange = 0.f;
+	std::string bestType;
+	bool bestHigh = false;
+	for (WeaponMount* raw : cdef->GetDef()->GetWeaponMounts()) {
+		const std::unique_ptr<WeaponMount> mount(raw);
+		const std::unique_ptr<WeaponDef> wd(mount->GetWeaponDef());
+		if (wd == nullptr) continue;
+		const std::string name = wd->GetName();
+		const std::map<std::string, std::string> cp = wd->GetCustomParams();
+		if (cp.count("carried_unit") > 0) { lobs = true; continue; }
+		if ((name.find("dummy") != std::string::npos) || (name.find("controller") != std::string::npos)
+			|| (wd->GetInterceptor() != 0) || wd->IsShield()) continue;
+		const std::string type = wd->GetType();
+		const int high = (type == "Cannon") ? wd->GetHighTrajectory() : 0;
+		if (high == 2) lobs = true;   // switchable: may lob when the low arc is blocked
+		const float range = wd->GetRange();
+		if (range <= bestRange) { if (high == 1) lobs = true; continue; }   // another mount lobs
+		if (bestHigh) lobs = true;   // the high mount we kept so far is not the main one after all
+		bestRange = range;
+		bestType = type;
+		bestHigh = (high == 1);
+		m.aoe = wd->GetAreaOfEffect();
+		m.b = weapon_reach::Ballistics();
+		m.b.range = range;
+		m.b.heightMod = wd->GetHeightMod();
+		m.b.cylinder = wd->GetCylinderTargetting();
+		m.p = weapon_reach::Pursuit();
+		if ((type == "MissileLauncher") && (wd->GetTrajectoryHeight() > 0.f)) {
+			m.p.height = wd->GetTrajectoryHeight();
+			m.p.maxSpeed = wd->GetProjectileSpeed();
+			m.p.startSpeed = wd->GetStartVelocity();
+			m.p.accel = wd->GetWeaponAcceleration();
+			m.p.aoe = wd->GetAreaOfEffect();
+		}
+		if (type == "Cannon") {
+			m.b.kind = weapon_reach::Kind::CANNON;
+			m.b.speed = wd->GetProjectileSpeed();   // elmos per frame
+			const float g = wd->GetMyGravity();
+			m.b.gravity = (g > 0.f) ? g : -circuit->GetMap()->GetGravity();
+			m.b.heightBoost = wd->GetHeightBoostFactor();
+		}
+	}
+	if (!lobs && (bestRange > 0.f)) {
+		if ((bestType == "Cannon") && (m.b.speed > 0.f) && (m.b.gravity > 0.f)) {
+			m.mode = bestHigh ? ShotMode::HIGH_ARC : ShotMode::ARC;   // owner 2026-11-25: fixed high arc (Perdition)
+		} else if ((bestType == "LaserCannon") || (bestType == "BeamLaser") || (bestType == "LightningCannon")
+			|| (bestType == "EmgCannon") || (bestType == "Rifle") || (bestType == "Flame") || (bestType == "DGun"))
+		{
+			m.mode = ShotMode::LINE;
+		} else if ((bestType == "MissileLauncher") && (m.p.height > 0.f)) {
+			m.mode = ShotMode::PURSUIT;   // owner 2026-12-05: Catapult, Janus, Banisher, Recluse, ...
+		}
+	}
+	// the aim point (aimfrom piece) of a ground hull: about half its model height
+	m.aimFrom = std::clamp(cdef->GetHeight() * 0.5f, 8.f, 48.f);
+	return shotModels.emplace(cdef->GetId(), m).first->second;
+}
+
+bool CBattleAnalysis::ShotClear(CCircuitDef* cdef, const AIFloat3& from, float fromY, const AIFloat3& to, float toY)
+{
+	const ShotModel& m = MainShotModel(cdef);
+	const float dx = to.x - from.x, dz = to.z - from.z;
+	const float dist = std::sqrt(dx * dx + dz * dz);
+	if ((dist < 1.f) || (m.mode == ShotMode::RANGE_ONLY)) return true;
+	if (m.mode == ShotMode::PURSUIT) {
+		const auto shot = weapon_reach::PursuitClear(m.p, from.x, fromY, from.z, to.x, toY, to.z,
+			[this](float x, float z) { return Height(AIFloat3(x, 0.f, z)); });
+		if (shot != weapon_reach::PursuitShot::LINE) return shot == weapon_reach::PursuitShot::CLEAR;
+	}
+	const float ux = dx / dist, uz = dz / dist;
+	const float dy = toY - fromY;
+	constexpr float STEP = 8.f;   // the heightmap's own square
+	if ((m.mode == ShotMode::ARC) || (m.mode == ShotMode::HIGH_ARC)) {
+		// CCannon::HaveFreeLineOfFire: the low root of g x^2 (1 + t^2) / (2 v^2) - x t + dy = 0,
+		// the ground tested over the first 15/16 of the flight
+		const float v2 = m.b.speed * m.b.speed, g = m.b.gravity;
+		const float disc = v2 * v2 - g * (g * dist * dist + 2.f * dy * v2);
+		if (disc < 0.f) return false;
+		// the high root for a fixed high-trajectory cannon (CCannon::CalcWantedDir highTrajectory)
+		const float tanA = ((m.mode == ShotMode::HIGH_ARC) ? (v2 + std::sqrt(disc)) : (v2 - std::sqrt(disc))) / (g * dist);
+		const float k = g * (1.f + tanA * tanA) / (2.f * v2);
+		const float end = std::max(10.f, 0.9375f * dist);
+		for (float x = STEP; x < end; x += STEP) {
+			if (Height(AIFloat3(from.x + ux * x, 0.f, from.z + uz * x)) > fromY + x * (tanA - k * x)) return false;
+		}
+		return true;
+	}
+	// CWeapon::HaveFreeLineOfFire: the ray from the aim point; ground that stops it within
+	// the AoE of the target still counts (the blast reaches)
+	const float len3 = std::sqrt(dist * dist + dy * dy);
+	const float aoe = std::max(8.f, m.aoe);
+	for (float x = STEP; x < dist; x += STEP) {
+		const float y = fromY + dy * (x / dist);
+		if (Height(AIFloat3(from.x + ux * x, 0.f, from.z + uz * x)) > y) {
+			return len3 * (1.f - x / dist) <= aoe;
+		}
+	}
+	return true;
+}
+
+bool CBattleAnalysis::CanHitFrom(CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& target, float targetAim, float fraction)
+{
+	const ShotModel& m = MainShotModel(cdef);
+	if (m.mode == ShotMode::RANGE_ONLY) return true;
+	const float fromY = std::max(0.f, Height(from)) + m.aimFrom;
+	const float aimY = std::max(0.f, Height(target)) + std::max(0.f, targetAim);
+	if (from.SqDistance2D(target) > SQUARE(weapon_reach::Reach2D(m.b, fromY, aimY) * fraction)) return false;
+	return ShotClear(cdef, from, fromY, target, aimY);
+}
+
+CBattleAnalysis::ShotReach CBattleAnalysis::CanEverHit(CCircuitDef* cdef, terrain::SArea* area, const AIFloat3& from,
+	const AIFloat3& target, float targetAim, float fraction)
+{
+	if ((cdef == nullptr) || !std::isfinite(target.x) || !std::isfinite(target.z)) return ShotReach::UNKNOWN;
+	const ShotModel& m = MainShotModel(cdef);
+	if (m.mode == ShotMode::RANGE_ONLY) return ShotReach::OK;
+	const int frame = circuit->GetLastFrame();
+	const int cx = std::max(0, int(target.x) / 32), cz = std::max(0, int(target.z) / 32);
+	const std::uint64_t key = (std::uint64_t(std::uint32_t(cdef->GetId())) << 44)
+		^ (std::uint64_t(reinterpret_cast<std::uintptr_t>(area) & 0xFFFFF) << 24)
+		^ (std::uint64_t(cz & 0xFFF) << 12) ^ std::uint64_t(cx & 0xFFF)
+		^ (std::uint64_t((int(std::max(0.f, from.x)) / 512) & 0x3F) << 50) ^ (std::uint64_t((int(std::max(0.f, from.z)) / 512) & 0x3F) << 56);
+	auto it = shotReachCache.find(key);
+	if ((it != shotReachCache.end()) && (it->second.first > frame)) return it->second.second;
+	if (frame != shotReachFrame) { shotReachFrame = frame; shotReachFresh = 0; }
+	if (++shotReachFresh > 3) return ShotReach::UNKNOWN;
+	if (frame - shotReachPurge > FRAMES_PER_SEC * 30) {
+		shotReachPurge = frame;
+		for (auto i = shotReachCache.begin(); i != shotReachCache.end(); ) i = (i->second.first <= frame) ? shotReachCache.erase(i) : std::next(i);
+	}
+
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	const terrain::SMobileType* mt = terrainMgr->GetMobileTypeById(cdef->GetMobileId());
+	const bool surface = (mt != nullptr) && (mt->canHover || mt->canFloat);
+	const float aimY = std::max(0.f, Height(target)) + std::max(0.f, targetAim);
+	const float W = float(CTerrainManager::GetTerrainWidth() - 1), H = float(CTerrainManager::GetTerrainHeight() - 1);
+	// rings from 125% (a hilltop cannon's boost) in to 20% of the flat range; 12 to 32 bearings,
+	// every other ring turned half a step
+	static constexpr float rings[] = {1.25f, 1.1f, 1.f, .9f, .78f, .65f, .5f, .35f, .2f};
+	// the shooter's local ground round the target (a plateau reached only the long way round is not ours)
+	const bool flooded = terrainMgr->GroundFlood(cdef, from, target, m.b.range * fraction * rings[0] + 48.f);
+	int reached = 0, stood = 0;
+	ShotReach result = ShotReach::HEIGHT;
+	for (int ri = 0; (ri < int(sizeof(rings) / sizeof(rings[0]))) && (result != ShotReach::OK); ++ri) {
+		const float r = m.b.range * fraction * rings[ri];
+		if (r < 48.f) continue;
+		const int bearings = std::clamp(int(2.f * float(M_PI) * r / 160.f), 12, 32);
+		for (int i = 0; i < bearings; ++i) {
+			const float a = (float(i) + ((ri & 1) ? .5f : 0.f)) * 2.f * float(M_PI) / bearings;
+			const AIFloat3 stand(std::clamp(target.x + std::cos(a) * r, 0.f, W), 0.f, std::clamp(target.z + std::sin(a) * r, 0.f, H));
+			float ground = Height(stand);
+			if (surface) ground = std::max(0.f, ground);
+			const float fromY = ground + m.aimFrom;
+			const float d = std::sqrt(stand.SqDistance2D(target));
+			if (d > weapon_reach::Reach2D(m.b, fromY, aimY) * fraction) continue;
+			++reached;
+			if (flooded ? !terrainMgr->FloodReached(stand)
+				: (!terrainMgr->CanStandAt(cdef, stand) || ((area != nullptr) && !terrainMgr->CanMoveToPos(area, stand)))) continue;
+			++stood;
+			if (ShotClear(cdef, stand, fromY, target, aimY)) {
+				result = ShotReach::OK;
+				static const bool trace = std::getenv("CIRCUIT_RANGED_TRACE") != nullptr;   // test kits only
+				if (trace) circuit->LOG("SHOTREACH: %s can hit (%.0f, %.0f) aim %.0f from stand (%.0f, %.0f) ground %.0f d=%.0f",
+					cdef->GetDef()->GetName(), target.x, target.z, aimY, stand.x, stand.z, ground, d);
+				break;
+			}
+		}
+	}
+	if (result != ShotReach::OK) result = (reached == 0) ? ShotReach::HEIGHT : (stood == 0) ? ShotReach::NOSTAND : ShotReach::TERRAIN;
+	shotReachCache[key] = {frame + FRAMES_PER_SEC * 30, result};
+	if (result != ShotReach::OK) {   // once per def and cell per 30 s (cached)
+		circuit->LOG("SHOTREACH: %s from (%.0f, %.0f) cannot hit (%.0f, %.0f) ground %.0f aim %.0f why=%s reach=%.0f stands reaching=%d on our ground=%d flood=%d",
+			cdef->GetDef()->GetName(), from.x, from.z, target.x, target.z, Height(target), aimY, ShotReachName(result), m.b.range, reached, stood, int(flooded));
+	}
+	return result;
 }
 
 // ---------------------------------------------------------------- routes
@@ -545,7 +811,9 @@ void CBattleAnalysis::Update(int frame)
 	EnsureGrid();
 	airContacts.clear();
     groundContacts.clear();
+    ghosts.clear();
     radarDots.clear();
+    suspectAir.clear();
     navalContacts.clear();
     observedWaterWeapons.assign(height.size(), 0.f);
 	const float dt = float(frame - lastDecay) / FRAMES_PER_SEC;
@@ -567,10 +835,28 @@ void CBattleAnalysis::Update(int frame)
             if (e->IsInRadarOrLOS() && !e->IsIgnore()
                 && !(e->GetData().losStatus & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL
                     | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD))
-                && std::isfinite(e->GetPos().x) && std::isfinite(e->GetPos().z) && Height(e->GetPos()) >= 0.f)
-                radarDots.push_back(e->GetPos());
+                && std::isfinite(e->GetPos().x) && std::isfinite(e->GetPos().z)) {
+                // 2026-12-04: a dot classified as airborne is not a ground hazard.
+                const int dot = suspectEnabled ? TrackRadarDot(e, frame) : 0;
+                if (dot < 2 && Height(e->GetPos()) >= 0.f) radarDots.push_back(e->GetPos());
+            }
 			continue;
 		}
+        if (suspectEnabled && d->IsAbleToFly()) {
+            // An identified transport of a registered def, in flight, is a suspect too
+            // (unarmed, so the armed-only interception would skip it).
+            for (const auto& s : suspectDefs) {
+                if (s.defId != d->GetId()) continue;
+                const AIFloat3& v = e->GetVel();
+                const AIFloat3& p = e->GetPos();
+                if (e->IsInRadarOrLOS() && !(e->GetData().losStatus & (SEnemyData::LosMask::HIDDEN
+                        | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD))
+                    && std::isfinite(p.x) && std::isfinite(p.z)
+                    && std::hypot(v.x, v.z) * FRAMES_PER_SEC >= 30.f)
+                    suspectAir.push_back({p, AIFloat3(v.x * FRAMES_PER_SEC, 0.f, v.z * FRAMES_PER_SEC), e->GetId(), s.defId, true});
+                break;
+            }
+        }
 		const float m = d->GetCostM();
         // Role-level target preferences (e.g. TECH ignoring T1 combat) must not
         // label an occupied foothold empty. Still respect hidden/dead/neutral
@@ -598,6 +884,13 @@ void CBattleAnalysis::Update(int frame)
                 d->HasSurfToLand() ? d->GetMaxRange(CCircuitDef::RangeType::LAND) : 0.f,
                 (!d->IsMobile() && d->IsAbleToReclaim()) ? d->GetBuildDistance() : 0.f);
             groundContacts.push_back({e->GetPos(), m, economy, e->GetId(), d->GetId(), kind, hazardRange, e->IsInLOS()});
+        }
+        // Owner 2026-10-27: an identified structure out of radar and LOS whose
+        // spot has not been seen empty (HostileInLOS/PeaceInLOS set HIDDEN then).
+        if (!d->IsMobile() && !d->IsAbleToFly() && e->NotInRadarAndLOS() && !e->IsIgnore()
+            && !(e->GetData().losStatus & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD))
+            && std::isfinite(e->GetPos().x) && std::isfinite(e->GetPos().z) && Height(e->GetPos()) >= 0.f) {
+            ghosts.push_back({e->GetPos(), d->GetId()});
         }
         if (observed && !d->IsAbleToFly() && d->IsMobile()
             && (d->IsFloater() || d->IsSubmarine()) && Height(e->GetPos()) < 0.f) {
@@ -670,6 +963,173 @@ void CBattleAnalysis::Update(int frame)
 			add(STATIC_DEF);
 		}
 	}
+    if (suspectEnabled) PruneRadarDots(frame);
+}
+
+// ---------------------------------------------------------------- suspicious radar dots
+
+void CBattleAnalysis::ClearSuspectAirDefs()
+{
+    suspectDefs.clear();
+}
+
+void CBattleAnalysis::AddSuspectAirDef(CCircuitDef* def)
+{
+    if (def == nullptr || !def->IsAbleToFly() || def->GetSpeed() <= 0.f) return;
+    for (const auto& s : suspectDefs) if (s.defId == def->GetId()) return;
+    suspectDefs.push_back({def->GetId(), def->GetSpeed(), def->GetHealth(), def->GetCostM()});
+}
+
+void CBattleAnalysis::SetSuspectAirParams(bool enabled, float minAltitude, float speedTolerance,
+    float steadyTolerance, int minSamples)
+{
+    suspectEnabled = enabled;
+    suspectMinAlt = std::isfinite(minAltitude) ? std::clamp(minAltitude, 10.f, 500.f) : 45.f;
+    suspectSpeedTol = std::isfinite(speedTolerance) ? std::clamp(speedTolerance, 0.005f, 0.5f) : 0.05f;
+    suspectSteadyTol = std::isfinite(steadyTolerance) ? std::clamp(steadyTolerance, 0.005f, 0.5f) : 0.08f;
+    suspectMinSamples = std::clamp(minSamples, 2, DotTrack::N);
+    if (!enabled) { dotTracks.clear(); fastDots.clear(); suspectAir.clear(); }
+}
+
+int CBattleAnalysis::MatchSuspectDef(float speed) const
+{
+    int best = -1;
+    float bestErr = std::numeric_limits<float>::max();
+    for (int i = 0; i < int(suspectDefs.size()); ++i) {
+        const float err = std::fabs(speed - suspectDefs[i].speed) / suspectDefs[i].speed;
+        if (err <= suspectSpeedTol && err < bestErr) { bestErr = err; best = i; }
+    }
+    return best;
+}
+
+int CBattleAnalysis::TrackRadarDot(const CEnemyUnit* e, int frame)
+{
+    const int id = e->GetId();
+    auto fast = fastDots.find(id);
+    if (fast != fastDots.end()) { fast->second = frame; return 4; }
+    const AIFloat3& p = e->GetPos();   // engine error position for radar-only dots
+    const AIFloat3& v = e->GetVel();   // exact velocity, elmos per frame
+    // Ground under the dot: the highest of the centre and four points a radar
+    // error away, water surface at 0. A ground unit's dot (error y <= 0.2 x 96)
+    // stays near it, even beside a cliff; aircraft cruise 100+ above it.
+    const float r = 96.f;
+    const float h0 = Height(p);
+    float hMax = h0, hMin = h0;
+    const float ox[4] = {r, -r, 0.f, 0.f}, oz[4] = {0.f, 0.f, r, -r};
+    for (int k = 0; k < 4; ++k) {
+        const float h = Height(AIFloat3(p.x + ox[k], 0.f, p.z + oz[k]));
+        hMax = std::max(hMax, h); hMin = std::min(hMin, h);
+    }
+    DotTrack& t = dotTracks[id];
+    if (t.seen >= 0 && frame - t.seen > 3 * FRAMES_PER_SEC) { t.count = 0; t.head = 0; }
+    t.seen = frame;
+    DotSample& s = t.s[t.head];
+    s = {frame, p.x, p.z, p.y - std::max(0.f, hMax), std::hypot(v.x, v.z) * FRAMES_PER_SEC, h0, hMax - hMin};
+    t.head = (t.head + 1) % DotTrack::N;
+    t.count = std::min(t.count + 1, DotTrack::N);
+    const int prev = t.state;
+    if (t.count < suspectMinSamples || suspectDefs.empty()) { t.state = 0; return 0; }
+
+    // Window: the newest samples (up to 6).
+    const int n = std::min(t.count, 6);
+    float alts[DotTrack::N], speeds[DotTrack::N];
+    int terrain = 0;
+    for (int k = 0; k < n; ++k) {
+        const DotSample& q = t.s[(t.head - 1 - k + DotTrack::N) % DotTrack::N];
+        alts[k] = q.alt; speeds[k] = q.speed;
+        // Unreachable for ground units: over water but well above its surface,
+        // or over a cliff (relief within one radar error) and above its top.
+        if (q.alt > 0.5f * suspectMinAlt && (q.ground < -5.f || q.relief > 150.f)) ++terrain;
+    }
+    std::sort(alts, alts + n);
+    std::sort(speeds, speeds + n);
+    const float medAlt = alts[n / 2], medSpeed = speeds[n / 2];
+    const float spread = speeds[n - 1] - speeds[0];
+    const bool air = medAlt >= suspectMinAlt || terrain >= 2;
+    const bool steady = medSpeed >= 30.f && spread <= suspectSteadyTol * medSpeed;
+    float maxDef = 0.f;
+    for (const auto& d : suspectDefs) maxDef = std::max(maxDef, d.speed);
+    int state;
+    t.def = -1;
+    if (air && steady && medSpeed > maxDef * (1.f + suspectSpeedTol) * 1.15f) {
+        state = 4;   // steadily faster than every registered transport: never one
+        fastDots[id] = frame;
+        dotTracks.erase(id);
+    } else if (air && steady && (t.def = MatchSuspectDef(medSpeed)) >= 0) {
+        state = 3;
+    } else if (air) {
+        state = 2;
+    } else if (medAlt < 0.5f * suspectMinAlt && terrain == 0) {
+        state = 1;   // on the ground (a landed transport too): released until it flies
+    } else {
+        state = 0;
+    }
+    if (state != 4) t.state = state;
+    if (state != prev && (state >= 3 || prev == 3)) {
+        circuit->LOG("[SuspectAir] frame=%d id=%d state=%d->%d pos=%.0f,%.0f alt=%.0f speed=%.1f spread=%.1f terrain=%d match=%s",
+            frame, id, prev, state, p.x, p.z, medAlt, medSpeed, spread, terrain,
+            (state == 3 && t.def >= 0) ? circuit->GetCircuitDef(suspectDefs[t.def].defId)->GetDef()->GetName() : "-");
+    }
+    return state;
+}
+
+void CBattleAnalysis::PruneRadarDots(int frame)
+{
+    for (auto it = dotTracks.begin(); it != dotTracks.end();) {
+        const DotTrack& t = it->second;
+        if (frame - t.seen > 10 * FRAMES_PER_SEC) { it = dotTracks.erase(it); continue; }
+        if (t.seen == frame && t.state == 3 && t.def >= 0) {
+            const CEnemyUnit* e = circuit->GetEnemyManager()->GetEnemyUnit(it->first);
+            if (e != nullptr) {
+                const AIFloat3& v = e->GetVel();
+                suspectAir.push_back({e->GetPos(), AIFloat3(v.x * FRAMES_PER_SEC, 0.f, v.z * FRAMES_PER_SEC),
+                    it->first, suspectDefs[t.def].defId, false});
+            }
+        }
+        ++it;
+    }
+    // Permanent marks live as long as the enemy is known to the ally team.
+    if (frame % (60 * FRAMES_PER_SEC) < FRAMES_PER_SEC) {
+        for (auto it = fastDots.begin(); it != fastDots.end();) {
+            if (circuit->GetEnemyManager()->GetEnemyUnit(it->first) == nullptr) it = fastDots.erase(it); else ++it;
+        }
+    }
+}
+
+AIFloat3 CBattleAnalysis::GetSuspectAirPos(int i) const
+{
+    return i >= 0 && i < int(suspectAir.size()) ? suspectAir[i].pos : AIFloat3(-1.f, 0.f, -1.f);
+}
+
+AIFloat3 CBattleAnalysis::GetSuspectAirVel(int i) const
+{
+    return i >= 0 && i < int(suspectAir.size()) ? suspectAir[i].vel : AIFloat3(0.f, 0.f, 0.f);
+}
+
+int CBattleAnalysis::GetSuspectAirDefId(int i) const
+{
+    return i >= 0 && i < int(suspectAir.size()) ? suspectAir[i].def : -1;
+}
+
+float CBattleAnalysis::GetSuspectAirHealth(int i) const
+{
+    const int def = GetSuspectAirDefId(i);
+    for (const auto& s : suspectDefs) if (s.defId == def) return s.health;
+    return 0.f;
+}
+
+float CBattleAnalysis::GetSuspectAirCost(int i) const
+{
+    const int def = GetSuspectAirDefId(i);
+    for (const auto& s : suspectDefs) if (s.defId == def) return s.cost;
+    return 0.f;
+}
+
+int CBattleAnalysis::GetRadarDotState(int enemyId) const
+{
+    if (fastDots.count(enemyId) != 0) return 4;
+    auto it = dotTracks.find(enemyId);
+    return it != dotTracks.end() ? it->second.state : 0;
 }
 
 void CBattleAnalysis::SampleNavalThreat(const AIFloat3& origin, float radius)
@@ -705,6 +1165,12 @@ float CBattleAnalysis::AmphThreat(const AIFloat3& pos) const {
 }
 AIFloat3 CBattleAnalysis::GetGroundContactPos(int i) const {
     return i >= 0 && i < int(groundContacts.size()) ? groundContacts[i].pos : AIFloat3(-1.f, 0.f, -1.f);
+}
+AIFloat3 CBattleAnalysis::GetGhostPos(int i) const {
+    return i >= 0 && i < int(ghosts.size()) ? ghosts[i].pos : AIFloat3(-1.f, 0.f, -1.f);
+}
+int CBattleAnalysis::GetGhostDefId(int i) const {
+    return i >= 0 && i < int(ghosts.size()) ? ghosts[i].defId : -1;
 }
 int CBattleAnalysis::GetGroundContactId(int i) const {
     return i >= 0 && i < int(groundContacts.size()) ? groundContacts[i].id : -1;

@@ -14,8 +14,11 @@
 #include "util/DefinitionCounts.h"
 #include "spring/ResurrectionClaim.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
+#include <deque>
+#include <memory>
 #include <string>
 #include <vector>
 #include <unordered_set>
@@ -36,6 +39,8 @@ class CBReclaimTask;
 class CCombatTask;
 class CLeaseTask;
 class IUnitController;
+class CBRestoreTask;
+class CRestoreControl;
 
 struct SBuildChain;
 
@@ -314,7 +319,10 @@ public:
 	// health retreat supersedes it. A commander that the commander controller
 	// owns only records the trigger; the controller starts it with
 	// TakeCommanderBrace once none of its own rules holds the commander.
-	void BraceTrigger(CCircuitUnit* unit, const springai::AIFloat3* threat, const char* reason);
+	// Returns true when a brace with a defence started. allowDefence false: the
+	// builder only steps back (another builder of the same lost frame builds it).
+	bool BraceTrigger(CCircuitUnit* unit, const springai::AIFloat3* threat, const char* reason,
+			bool allowDefence = true);
 	bool TakeCommanderBrace(CCircuitUnit* unit);
 	bool IsBraceEnabled() const { return brace.enabled; }
 
@@ -323,6 +331,11 @@ public:
     IUnitTask* EnqueueCommanderGroupFollow(CCircuitUnit* leader,float radius);
     // D-388: the task a unit controller holds its unit with (formerly EnqueueCommander).
     CLeaseTask* EnqueueLease(IUnitController* controller,IUnitTask* previous);
+	// Terrain restore (owner 2026-10-31): a detached task (not in buildTasks,
+	// not saved) created and assigned by CRestoreControl only.
+	CBRestoreTask* EnqueueRestore(const springai::AIFloat3& position, float radius, int reason, int maxFrames);
+	CRestoreControl* GetRestoreControl() const { return restoreControl.get(); }
+	bool RequestRestore(const springai::AIFloat3& position, float radius);  // script: restore this site if damaged
     bool SetCommanderCombatOption(const std::string& name,float value);
     bool SetDefenseRule(int slot,const std::string& key,float value);
     IUnitTask* SupportDefenseWork(CCircuitUnit* unit,int anchor,int first,int second,int third);
@@ -335,7 +348,16 @@ public:
     int GetCommanderOperation() const;
     std::string DescribeCommanderFront(int id) const;
     int FrontCommanderId() const;
+    // Owner 2026-12-02: the commander group's air-only high-ground asks (CCommanderController::airAsksNew)
+    int CommanderAirAskCount() const;
+    int CommanderAirAskKey(int i) const;
+    int CommanderAirAskTier(int i) const;
+    springai::AIFloat3 CommanderAirAskSite(int i) const;
+    void CommanderAirAsksClear();
+    void CommanderAirResult(int key,bool built);
     IUnitTask* CommanderFrontWork(CCircuitUnit* unit,int kind,CCircuitDef* def,float radius);
+    bool CommanderFrontAdopt(CCircuitUnit* unit,IUnitTask* task,float reach);
+    bool CommanderKeepOutWalk(CCircuitUnit* unit,const springai::AIFloat3& site) const;
 	void AddBuildPower(CCircuitUnit* unit);
 	void DelBuildPower(CCircuitUnit* unit);
 	float GetBuildPower() const { return buildPower; }
@@ -359,9 +381,20 @@ public:
 	bool SuppressEconomyChain(IBuilderTask::BuildType type) const {
 		return recoverConstruction && experimentalBuild && IsLayoutEconomy(type);
 	}
+	// Owner 2026-11-30: a finished defence's build chain orders no nano turret while defenceChainNanoMax
+	// of that nano def of ours (or queued) stand within defenceChainNanoRadius of it (0: no cap; script lever).
+	void SetDefenceChainNanoCap(int max, float radius) { defenceChainNanoMax = std::max(0, max); defenceChainNanoRadius = std::max(0.f, radius); }
+	int GetDefenceChainNanoMax() const { return defenceChainNanoMax; }
+	float GetDefenceChainNanoRadius() const { return defenceChainNanoRadius; }
 	bool IsExperimentalAirDirect() const { return experimentalAirDirect; }
 	float GetExperimentalDirectRange() const { return experimentalDirectRange; }
 	float GetExperimentalSearchRadius() const { return experimentalSearchRadius; }
+	// Approach MOVE throttle (owner 2026-10-21, SD-129 command flood): a builder
+	// re-sent to about the same approach point within approachRepeatSeconds
+	// keeps the walk it already has; at most approachBudgetPer10s approach
+	// MOVEs per AI in any 10 s (over budget the build command goes straight
+	// out and the engine walks into range itself). <= 0 disables either.
+	bool TakeApproachMove(CCircuitUnit* unit, const springai::AIFloat3& point, bool& keepWalk);
 	// D-066: the nearest live, untaken order of `type` in native's queue that
 	// this builder may take (defence, sensors, the watchdog's repairs). The
 	// script pulls them when its sequence says so; nothing else assigns them
@@ -372,7 +405,33 @@ public:
 	IBuilderTask* FindRecoveryTask(CCircuitUnit* unit, int mode, float radius, const CCircuitDef* preferred, int groupLimit = 1, bool highestValue = false, float combatClearance = 0.f);
     float GetRecoveryMetal(CCircuitUnit* worker, float radius);
     bool ReceiveResurrectionClaim(const char* message);
+    // Rez bots only reclaim (never resurrect) inside the weapon reach of
+    // enemy short-ranged porc, seen or ghost (last-known). Porc = built,
+    // armed static defence whose ground range is at most rezPorcRange.
+    bool IsUnderEnemyShortPorc(const springai::AIFloat3& pos) const;
+    // Rez bots reclaim enemy dragon's teeth / fortification walls within
+    // rezWallRadius whose spot is safe on the threat map and reachable safely.
+    IBuilderTask* FindEnemyWallReclaim(CCircuitUnit* unit);
+    // Owner 2026-11-03: a capture-capable builder (the commander) reclaims an
+    // enemy wall (rezWallDefs) instead of capturing it. JSON economy
+    // commander_reclaim_walls (default true; false restores the capture).
+    bool IsReclaimWallDef(const CCircuitDef* def) const {
+        return commanderReclaimWalls && (def != nullptr) && (rezWallDefs.count(const_cast<CCircuitDef*>(def)) != 0);
+    }
+    // Owner 2026-11-20: rez bots also reclaim map metal (rocks, heaps: any
+    // reclaimable metal feature that cannot be resurrected) on threat-free
+    // ground, ranked like wrecks. JSON economy rez_map_metal (default true),
+    // rez_map_metal_min (least metal per feature, default 1).
+    bool IsRezMapMetal() const { return rezMapMetal; }
+    float GetRezMapMetalMin() const { return rezMapMetalMin; }
 private:
+    bool commanderReclaimWalls = true;
+    bool rezMapMetal = true;
+    float rezMapMetalMin = 1.f;
+    float rezPorcRange = 1000.f;
+    float rezPorcMargin = 64.f;
+    float rezWallRadius = 1500.f;
+    std::set<CCircuitDef*> rezWallDefs;
     struct SRelayedResurrection { ResurrectionClaim claim; int team; int expires; };
     std::map<int, SRelayedResurrection> relayedResurrections;
     void RefreshRecoveryFeatures();
@@ -432,6 +491,9 @@ private:
 
 public:
 	virtual void FallbackTask(CCircuitUnit* unit) override;
+	// Owner 2026-11-04: the unit alone leaves its task (others keep it) and
+	// patrols where it stands; nothing when the unit is gone or has no task.
+	void LeaveTask(CCircuitUnit* unit);
 
     void MarkUnfinishedUnit(CAllyUnit* target, IBuilderTask* task);
     // Called at unregister, before any later script can observe a dead unit.
@@ -542,7 +604,16 @@ private:
 		float holdAbove = 0.f;           // brace threshold (fraction); 0: the unit's retreat fraction
 		std::vector<CCircuitDef*> t2;    // first one the builder can build wins; T2 first
 		std::vector<CCircuitDef*> t1;
+		// Carrot 12-02 (AI 13, ~15 Beamers): no brace defence when this many of our
+		// brace-list guns (built, under construction or just ordered by a brace)
+		// stand within areaRadius of the site. 0: no cap.
+		int areaCap = 0;
+		float areaRadius = 700.f;
 	} brace;
+	// Sites of brace defences ordered recently (frame), counted by the area cap
+	// until their frames exist. Pruned after BRACE_SITE_MEMORY.
+	std::vector<std::pair<springai::AIFloat3, int>> braceSites;
+	int CountBraceGuns(const springai::AIFloat3& site, int frame);
 	// Per builder, by id (a stable key; erased when the builder dies or leaves).
 	struct SBraceUnit {
 		int lastStart = -1;
@@ -552,7 +623,8 @@ private:
 	};
 	std::map<ICoreUnit::Id, SBraceUnit> braceUnits;
 	void ReadBraceConfig(const Json::Value& root);
-	IBuilderTask* StartBrace(CCircuitUnit* unit, bool hasThreat, const springai::AIFloat3& threat, const char* reason);
+	IBuilderTask* StartBrace(CCircuitUnit* unit, bool hasThreat, const springai::AIFloat3& threat, const char* reason,
+			bool allowDefence = true, bool* defended = nullptr);
 	// The health fraction at or below which a brace gives way to the retreat:
 	// brace.holdAbove when set (and lower than the unit's retreat), else the
 	// unit's retreat fraction.
@@ -567,9 +639,22 @@ private:
 	bool experimentalAirDirect = false;     // opt-in: engine controls flying constructors' last approach
 	float experimentalDirectRange = 1600.f;  // elmos
 	float experimentalSearchRadius = 512.f;  // elmos: how far from the asked anchor a site may be packed (D-066)
+public:
+	int approachRepeatSeconds = 10;          // script property: same-point approach re-sends kept this long
+	float approachRepeatRadius = 96.f;       // elmos: "about the same" approach point
+	int approachBudgetPer10s = 20;           // script property: approach MOVEs per AI per 10 s
+private:
+	struct SApproachMemo { int frame; springai::AIFloat3 point; };
+	std::unordered_map<int, SApproachMemo> approachMemo;  // unit id -> last approach MOVE
+	std::deque<int> approachFrames;                        // frames of the approach MOVEs in the last 10 s
+	int approachThrottleLogFrame = -100000;
+	int approachKept = 0, approachOverBudget = 0;
 
 	CCircuitDef* terraDef = nullptr;
-	std::unordered_map<IBuilderTask::BT, std::unordered_map<CCircuitDef*, SBuildChain*>> buildChains;  // owner
+	std::unique_ptr<CRestoreControl> restoreControl;
+	std::unordered_map<IBuilderTask::BT, std::unordered_map<CCircuitDef*, SBuildChain*>> buildChains;
+	int defenceChainNanoMax = 0;  // owner 2026-11-30, SetDefenceChainNanoCap
+	float defenceChainNanoRadius = 500.f;  // owner
 	struct SSuper {
 		float minIncome;  // metal per second
 		float maxTime;  // seconds

@@ -9,6 +9,7 @@
 #include "../../manager/military.as"
 #include "../../helpers/math/air_math.as"
 #include "air_operations.as"
+#include "air_liches.as"
 
 /******************************************************************************
 
@@ -374,6 +375,8 @@ namespace AirWaves {
             Global::RoleSettings::Air::StrikeRankSpacing, Global::RoleSettings::Air::StrikeLossAbort, Global::Map::StartPos);
         wt.SetAssemblyPolicy(Global::RoleSettings::Air::StrikeAssemblyRadius,
             Global::RoleSettings::Air::StrikeAssemblyFraction, Global::RoleSettings::Air::StrikeJoinSeconds * SECOND);
+        // owner 2026-11-12: never wait on escorts at home past this (ATG 11-11 waves 9/10/17)
+        wt.SetAssemblyTimeout(Global::RoleSettings::Air::StrikeAssemblyTimeoutSeconds);
         wt.SetStrikePolicy(first, count < 0 ? int(roster.getSize()) : count, Global::RoleSettings::Air::StrikePassFraction,
             Global::RoleSettings::Air::StrikeDamageMargin, Global::RoleSettings::Air::StrikeThreatWeight,
             Global::RoleSettings::Air::StrikeMaxThreat);
@@ -405,6 +408,7 @@ namespace AirWaves {
                     failedRaidUntil.removeAt(i); failedRaidAims.removeAt(i);
                 } else wt.ExcludeStrikeRegion(failedRaidAims[i], Global::RoleSettings::Air::StrikeFailedRegionRadius);
             }
+            AirOperations::ExcludeFailed(wt); // aims of recent operations that released no bomb (owner 2026-11-24)
             // Defend a nearby T3 first; otherwise seek reachable backline economy.
             // Frontline static is the fallback when no backline target qualifies.
             AirOperations::Configure(wt, false, 6);
@@ -419,7 +423,24 @@ namespace AirWaves {
                 return null;
             }
             if (!plannedDefensive) {
-                AirOperations::Configure(wt, true, 5);
+                AirOperations::Configure(wt, true, 5, Global::RoleSettings::Air::BomberCommanderTier);
+                // Tiered economy targets, picked the way the Liches pick theirs (AirBomberTargets).
+                AirBomberTargets::Apply(wt);
+                // Owner 2026-12-02: after the first attack, attack the next strike-weight target in range
+                // instead of the regroup box; the AFUS handoff (StrikeImmediatePriority) stays the override.
+                if (Global::RoleSettings::Air::T2StrikeChain) {
+                    wt.SetChainPolicy(Global::RoleSettings::Air::StrikeChainRadius, Global::RoleSettings::Air::StrikeChainPassLimit,
+                        Global::RoleSettings::Air::StrikeChainLinkScale);
+                    wt.SetChainFromStrikeDefs(true);
+                    // Enemy commanders chain last, after factories (tier value 1000).
+                    if (Global::RoleSettings::Air::BomberCommanderTier) {
+                        for (int id = 1; id <= ai.GetDefCount(); ++id) {
+                            CCircuitDef@ d = ai.GetCircuitDef(id);
+                            if (d !is null && d.IsMobile() && UnitHelpers::IsCommander(d))
+                                wt.AddChainDef(d, Global::RoleSettings::Air::BomberWeightCommander * 1000.0f, -1);
+                        }
+                    }
+                }
                 // The opening draw sizes an economy raid. A blocked backline
                 // must still allow a larger, payload-funded frontline assault.
                 if (!OpeningDone()) ConfigureStrike(wt,
@@ -435,15 +456,30 @@ namespace AirWaves {
                 Global::RoleSettings::Air::StrikeMinTargetMetal, false);
             if (plannedFront) ConfigureStrike(wt,
                 ai.GetCircuitDef(UnitHelpers::GetT2WaveBomberForSide(Global::AISettings::Side)), heldBombers, bombers);
-            if (plannedFront && !wt.PickOperationTarget(Global::Map::StartPos, 0.0f, false)) {
-                targetMinimum = wt.GetRequiredBombers();
-                raw.Abort();
-                if (ai.frame - lastNoTargetLog >= 30 * SECOND) {
-                    lastNoTargetLog = ai.frame;
-                    GenericHelpers::LogUtil("[AIR][Waves] held: no feasible known target; defensive minimum="
-                        + defensiveMinimum + " available=" + bombers + "; request fresh reconnaissance", 1);
+            // The opening-sized pick can fail only because the wave is too small for the finished fusions/AFUS
+            // that outrank an unfinished frame (owner 2026-11-23): retry it with every held bomber first.
+            if (plannedFront && !wt.PickStrikeTarget(Global::Map::StartPos, preference, Global::RoleSettings::Air::StrikeMinTargetMetal, false)) {
+                // A true frontline fallback (defences, other eco, heavies, any static). Owner 2026-11-24:
+                // 3-bomber packs flew at AA launchers and died without a bomb (8 games 11-23: 19 of 36 waves).
+                // Hold until FrontlineMinBombers, and until the opening draw while the opening has not flown.
+                const int frontFloor = OpeningDone() ? Global::RoleSettings::Air::FrontlineMinBombers
+                    : AiMax(Global::RoleSettings::Air::FrontlineMinBombers, OpeningSize());
+                if (bombers < frontFloor) {
+                    targetMinimum = frontFloor;
+                    HoldReason("frontline floor", bombers, frontFloor);
+                    raw.Abort();
+                    return null;
                 }
-                return null;
+                if (!wt.PickOperationTarget(Global::Map::StartPos, 0.0f, false)) {
+                    targetMinimum = wt.GetRequiredBombers();
+                    raw.Abort();
+                    if (ai.frame - lastNoTargetLog >= 30 * SECOND) {
+                        lastNoTargetLog = ai.frame;
+                        GenericHelpers::LogUtil("[AIR][Waves] held: no feasible known target; defensive minimum="
+                            + defensiveMinimum + " available=" + bombers + "; request fresh reconnaissance", 1);
+                    }
+                    return null;
+                }
             }
             targetMinimum = wt.GetRequiredBombers();
             for (uint i = 0; i < failedRaidAims.length(); ++i)
@@ -672,6 +708,7 @@ namespace AirWaves {
 
         array<IUnitTask@> aborted;
         int attached = 0;
+        int launchedLiches = 0;
         if (Global::RoleSettings::Air::ExperimentalBuild) {
             array<string>@ ids = heldBombers.getKeys();
             for (uint i = 0; i < ids.length() && int(waveBombers.getSize()) < limit; ++i) {
@@ -680,6 +717,13 @@ namespace AirWaves {
                 if (aiMilitaryMgr.TransferUnit(member, planned)) {
                     waveBombers.set(ids[i], int(member.id)); heldBombers.delete(ids[i]);
                 }
+            }
+            // Held Liches leave with every offensive wave, on their own targets inside the
+            // wave's district (AirLiches), escorted only by fighters beyond this wave's own escort.
+            if (!plannedDefensive && waveBombers.getSize() > 0) {
+                AirBomberTargets::Launched(cast<CAirWaveTask>(planned));
+                launchedLiches = AirLiches::LaunchWith(int(AirOperations::AvailableFighters())
+                    - FightersFor(int(waveBombers.getSize())), cast<CAirWaveTask>(planned));
             }
             attached = AirOperations::AttachFighters(cast<CAirWaveTask>(planned), !plannedDefensive);
             AirOperations::TrackBombers(planned, waveBombers);
@@ -715,7 +759,7 @@ namespace AirWaves {
         nextWaveSize = _Clamp(int(float(lastWaveSize) * Global::RoleSettings::Air::BomberWaveGrowthDefault + 0.5f));
 
         GenericHelpers::LogUtil("[AIR][Waves] Wave " + waveIndex + " launched (" + reason + "): bombers=" + launchedBombers
-            + " fighters=" + launchedFighters + " holdTasksAborted=" + aborted.length()
+            + " fighters=" + launchedFighters + " liches=" + launchedLiches + " holdTasksAborted=" + aborted.length()
             + " provisionalNext=" + nextWaveSize, 1);
     }
 

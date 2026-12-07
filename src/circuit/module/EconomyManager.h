@@ -23,6 +23,8 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace springai {
 	class Resource;
@@ -89,6 +91,7 @@ public:
 	IBuilderTask* EnqueueFieldMex(CCircuitUnit* builder, const springai::AIFloat3& center, float radius);
 	IBuilderTask* EnqueueFieldUpgrade(CCircuitUnit* builder, const springai::AIFloat3& center, float radius);
 	IBuilderTask* EnqueueMexUpgrade(CCircuitUnit* builder, CCircuitUnit* target);
+	IBuilderTask* EnqueueLocalMexUpgrade(CCircuitUnit* builder, float radius);
 	bool ClaimFieldSite(metal_field::Key& key, CCircuitDef* def, const springai::AIFloat3& pos, int targetId = -1);
 	bool OwnsFieldSite(metal_field::Key key) const;
 	void ReleaseFieldSite(metal_field::Key key);
@@ -164,6 +167,49 @@ public:
 	void SetMexOwnership(bool enabled, float seconds);
 	void SetMexAllyStart(int team, const springai::AIFloat3& pos, int commander);
 	bool CanReachMex(CCircuitUnit* builder, const springai::AIFloat3& pos);
+	// Mex safety (owner 2026-11-02): a T1/T2 constructor commits to a mex or
+	// mex upgrade only where its own threat layer is clear and no known enemy
+	// armed structure (seen or a ghost not yet seen empty) reaches the spot.
+	// Commanders are exempt. why (optional): 1 threat map, 2 enemy porc.
+	bool IsMexSpotSafe(CCircuitUnit* builder, const springai::AIFloat3& pos, int* why = nullptr);
+	// Log a refusal at most every 10 s per builder kind (diagnostic).
+	void LogMexUnsafe(CCircuitUnit* builder, const springai::AIFloat3& pos, int why, const char* where, const char* kind = "MEX");
+	// Construction vehicle porc safety (owner 2026-11-04): a T1/T2 construction
+	// vehicle (economy.con_porc_safety.units) takes no build, repair, guard or
+	// reclaim job whose spot lies in reach of a known enemy armed structure
+	// (seen, or a ghost not yet seen empty) - the porc list of mex safety.
+	bool IsConPorcGuarded(const CCircuitUnit* unit);
+	// Distance from pos to the nearest porc reach edge (negative: inside a
+	// reach). +inf without porc. Refreshes the porc list at most once a second.
+	float EnemyPorcClearance(const springai::AIFloat3& pos);
+	// Same, skipping the porc whose definition `skip` accepts (drone AA: carriers).
+	float EnemyPorcClearance(const springai::AIFloat3& pos, const std::function<bool (CCircuitDef*)>& skip);
+	// Rez bot porc keep-out (owner 2026-11-15): a rez bot
+	// (economy.rez_porc_keepout.units, default armrectr cornecro legrezbot)
+	// takes no reclaim or resurrect target, and walks no straight path to one,
+	// deeper than range_fraction (0.9) of the weapon range of a known enemy
+	// armed structure (seen, or a ghost not yet seen empty). Rez bots count as
+	// porc guarded, so every construction vehicle check applies to them too,
+	// with this keep-out in place of reach + porc_margin.
+	bool IsRezPorcGuarded(const CCircuitUnit* unit);
+	// IsConPorcGuarded || IsRezPorcGuarded
+	bool IsPorcGuarded(const CCircuitUnit* unit);
+	// The clearance for this unit: the rez keep-out for a rez bot, the porc
+	// reach for a construction vehicle, +inf for any other unit.
+	float EnemyPorcClearance(const CCircuitUnit* unit, const springai::AIFloat3& pos);
+	// Porc guarded units (rez bots; since 2026-11-18 construction vehicles and
+	// T2 cons too): the straight leg from `from` to `to` cuts a keep-out disc.
+	// A disc that already holds `from` is skipped (the unit may walk out of it).
+	bool IsPorcPathBlocked(const CCircuitUnit* unit, const springai::AIFloat3& from, const springai::AIFloat3& to);
+	// Porc guarded units: the unit stands inside a keep-out disc; moves it out
+	// (150 past the edge, away from the porc whose disc it is deepest in).
+	bool MoveOutOfPorc(CCircuitUnit* unit);
+	// Owner 2026-11-18: a point `extra` past the keep-out edge of every known
+	// enemy porc whose disc holds pos (away from the deepest; toward our start
+	// when on top of it). unit null: reach (range + porc_margin). False: pos
+	// lies in no disc.
+	bool PorcEscapePoint(const CCircuitUnit* unit, const springai::AIFloat3& pos, float extra, springai::AIFloat3& out);
+	void LogConPorc(const CCircuitUnit* unit, const springai::AIFloat3& pos, const char* where, const char* what);
 	// D-465: a geothermal vent no claimant ground start reaches (build stance, 3D).
 	bool IsGeoAirOnly(const springai::AIFloat3& pos);
 	// D-488: forward vents (a fortified geo there reaches mid map or beyond),
@@ -182,8 +228,13 @@ public:
 	// D-488: whether def can be ordered at a forward vent for builder, as a
 	// GeoFortify code; site and facing are set for READY.
 	enum class GeoFortify : int { READY = 0, BUILT, ALLY, UNREACHABLE, BUSY, REFUSED_PLANT, REFUSED, UNAVAILABLE, ENEMY };
+	// frameOut (optional): our own unfinished fortified frame at the vent, set
+	// with READY when the order is to resume it (owner 2026-12-06).
 	GeoFortify CheckGeoFortify(CCircuitUnit* builder, CCircuitDef* def, int spot, float maxThreat,
-			springai::AIFloat3& site, int& facing);
+			springai::AIFloat3& site, int& facing, CCircuitUnit** frameOut = nullptr);
+	// The fortified geo order for a READY vent; frameUnit: the frame it resumes.
+	IBuilderTask* EnqueueGeoFortify(CCircuitDef* def, int spot, const springai::AIFloat3& site, int facing,
+			CCircuitUnit* frameUnit);
 	bool IsMexExpansionAllowed(const springai::AIFloat3& pos, bool allyAware);
 	bool IsMexNavigationEnabled() const { return mexNavigationEnabled; }
 	bool IsMexOwnershipActive() const;
@@ -272,8 +323,10 @@ public:
 	void SetOpenMexSpot(int spotId, bool value);
 	bool IsUpgradingMexSpot(int spotId) const { return spotId >= 0 && std::size_t(spotId) < mexSpots.size() && mexSpots[spotId].isUp; }
 	void SetUpgradingMexSpot(int spotId, bool value) { if (spotId >= 0 && std::size_t(spotId) < mexSpots.size()) mexSpots[spotId].isUp = value; }
-	bool IsOpenGeoSpot(int spotId) const { return geoSpots[spotId].isOpen; }
-	void SetOpenGeoSpot(int spotId, bool value) { geoSpots[spotId].isOpen = value; }
+	// Owner 2026-11-04: script GEO tasks made with TaskB::Common carry spotId -1;
+	// an unchecked index wrote outside geoSpots on every such task's start/cancel.
+	bool IsOpenGeoSpot(int spotId) const { return (spotId >= 0) && (static_cast<size_t>(spotId) < geoSpots.size()) && geoSpots[spotId].isOpen; }
+	void SetOpenGeoSpot(int spotId, bool value) { if ((spotId >= 0) && (static_cast<size_t>(spotId) < geoSpots.size())) geoSpots[spotId].isOpen = value; }
 	bool IsUpgradingGeoSpot(int spotId) const { return geoSpots[spotId].isUp; }
 	void SetUpgradingGeoSpot(int spotId, bool value) { geoSpots[spotId].isUp = value; }
 	bool IsIgnorePull(const IBuilderTask* task) const;
@@ -500,6 +553,32 @@ private:
 	std::vector<int> allyStartTeams;              // D-387: parallel to allyStarts, -1 unknown
 	bool mexCaptureEnabled = false;               // D-387
 	bool mexNavigationEnabled = false;
+	struct SMexSafety {
+		bool enabled = true;
+		float porcMargin = 96.f;     // elmos past an enemy structure's ground range
+		float porcMaxRange = 1800.f; // longer-ranged structures (LRPC) are not counted
+		float threat = 1.f;          // THREAT_MIN; builder's threat layer at the spot above this is unsafe
+	} mexSafety;
+	struct SMexPorc { springai::AIFloat3 pos; float reachSq; float reach; CCircuitDef* def; float range; };
+	float PorcKeepRadius(const CCircuitUnit* unit, const SMexPorc& porc);
+	struct SRezPorcKeepout {
+		bool enabled = true;
+		float fraction = .9f;  // of the porc's weapon range
+		std::unordered_set<std::string> units;
+		std::unordered_map<int, bool> byDef;  // circuit def id -> listed (cache)
+	} rezPorcKeepout;
+	struct SConPorcSafety {
+		bool enabled = true;
+		std::unordered_set<std::string> units;
+		std::unordered_map<int, bool> byDef;  // circuit def id -> listed (cache)
+	} conPorcSafety;
+	int conPorcLogFrame = -1000;
+	int conPorcCount = 0;
+	std::vector<SMexPorc> mexPorc;
+	int mexPorcFrame = -1000;
+	int mexUnsafeLogFrame = -1000;
+	int mexUnsafeCount = 0;
+	void RefreshMexPorc();
 	int mexOwnershipUntil = 0;
 	struct SMexStart {
 		springai::AIFloat3 pos;

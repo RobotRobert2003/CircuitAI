@@ -25,21 +25,42 @@
         // surplus defences, so a front spending its income keeps porcing.
         "surplus_income": 10,
         "surplus_fire_seconds": 10, "surplus_limit": 32,
+        // Owner 2026-11-30: spare-metal (surplus) porc only from T2 group seats, only while the commander is within
+        // 600 elmos of the held front, in the series 2 T2 artillery (step 1) -> 1 T2 pop-up (step 2) -> 1 heavy
+        // (Pulsar/Bulwark/Bastion, step 3) per pad (the rules' surplus_step / surplus_count); no T1/T1.5 surplus porc.
+        "surplus_t2_only": 1, "surplus_front_window": 600,
         // Gates are admission policy, not a claim of optimal PvP thresholds.
         // Full project funding + operating energy + readiness still apply.
         "rules": {
-            "light": {"surplus_priority": 1, "metal": 0, "energy": 0, "limit": 2},
+            "light": {"surplus_priority": 0, "metal": 0, "energy": 0, "limit": 2},
             // D-469: the commander's own light laser, only while no group seat
             // can start "light" (slot 0); fallback_for names that slot.
-            "llt": {"surplus_priority": 1, "metal": 0, "energy": 0, "limit": 2, "fallback_for": 0},
-            "hlt": {"surplus_priority": 2, "metal": 20, "energy": 500, "limit": 3},
-            "t2": {"surplus_priority": 4, "metal": 50, "energy": 1000, "seconds": 90, "limit": 4},
-            "heavy": {"metal": 120, "energy": 2500, "seconds": 120, "value_ratio": 0.75, "limit": 3},
-            "artillery": {"metal": 120, "energy": 2500, "seconds": 120, "limit": 3},
+            "llt": {"surplus_priority": 0, "metal": 0, "energy": 0, "limit": 2, "fallback_for": 0},
+            // Owner 2026-11-30: pad_limit = at most 2 Overwatch/Warden (and the Legion Cacophony) and 2 T2
+            // pop-up artillery within the group radius; surplus spending (surplus_limit) cannot raise it.
+            "hlt": {"surplus_priority": 0, "metal": 20, "energy": 500, "limit": 3, "pad_limit": 2},
+            "t2": {"surplus_priority": 4, "metal": 50, "energy": 1000, "seconds": 90, "limit": 4, "surplus_step": 2, "surplus_count": 1},
+            "heavy": {"surplus_priority": 2, "metal": 120, "energy": 2500, "seconds": 120, "value_ratio": 0.75, "limit": 3, "surplus_step": 3, "surplus_count": 1},
+            // Owner 2026-11-02: Persecutor / Eviscerator / Rattlesnake build at the T2 pop-up's gates
+            // (+50 / +1000, 90 s, surplus spending), just behind it in surplus order
+            "artillery": {"surplus_priority": 3, "metal": 50, "energy": 1000, "seconds": 90, "limit": 3, "pad_limit": 2, "surplus_step": 1, "surplus_count": 2},
             "lrpc": {"metal": 200, "energy": 5000, "seconds": 240, "value_ratio": 1, "limit": 2},
             "antinuke": {"metal": 50, "energy": 1000, "seconds": 240, "limit": 2},
             "shield": {"metal": 100, "energy": 2500, "seconds": 150, "limit": 2}
-        }
+        },
+        // Owner 2026-11-14 (commander_group_air_aa.as): armed enemy air worth
+        // trigger_metal within radius of the FRONT commander switches on planner
+        // slot 17, a T1.5 AA turret (Ferret/Chainsaw, SAM/Eradicator, Rhapsis/Lupara,
+        // 50% each, re-rolled per turret) at band 4, for hold_seconds after the last
+        // such sighting. trigger_metal: Pyroglacious's T1 raid on Entrenched Plains
+        // 2026-11-14 (6-7 Shadows, 900-1050 metal, over two FRONT commanders)
+        // less 1-2 bombers = 5 Shadows. Armed fighters count too (no def per contact).
+        "air_t15": {"enabled": 1, "radius": 1800, "trigger_metal": 750, "hold_seconds": 60,
+            "priority": 3,   // band and limit: rules/aa_t15 (defaults 4 and 3)
+            // No turret of the pair started fallback_seconds after a raid: the nearest
+            // free T1 constructor within fallback_reach gets a direct order fallback_back
+            // elmos behind the commander (order_seconds timeout), once per raid.
+            "fallback_seconds": 10, "fallback_reach": 3000, "fallback_back": 150, "order_seconds": 180}
     },
 	// Shared commander micro; role policy supplies advance and operating leash.
 	"combat": {
@@ -55,6 +76,8 @@
 		// ahead along the lane; no percentage-of-route condition. Script Override
 		// can adjust this distance at runtime. New lines are front_line_depth apart.
 		// Jam safety accepts combat risk; heavy T2 means mobile combat metal >=900.
+		// radar_ghost (owner 2026-10-27): a T1 radar reaching scouted enemy structures out of radar;
+		// merge 2026-11-01: Cent's ladder, with radar_ghost right after territory_line (ours was right after line).
 		"front_distance": 6000,
 		"front_persistent": 1,
         "commander_group_combat_distance": 1000,
@@ -62,6 +85,10 @@
         "commander_group_radius": 600,
         "commander_group_maintenance": 1,
         "commander_group_line_review_seconds": 5,
+        // D-522: let accepted projects finish, then catch up to a held front.
+        "commander_group_rebase_gap": 600,
+        "commander_group_rebase_behind": 300,
+        "commander_group_rebase_seconds": 10,
         "commander_group_project_hold_seconds": 30,
         // D-475: the tactical queue. With two T2 constructors in the group, more
         // than tactical_metal metal stored and energy above tactical_energy of
@@ -71,6 +98,55 @@
         // when the first one is placed. Seconds: retry (block search), order (job).
         // D-476: expansion jobs the group runs at once, one per constructor.
         "commander_group_expansion_jobs": 3,
+        // Owner 2026-11-30: a pad = pad_radius round a group build site: at most 2 T2 pop-up artillery
+        // (Rattlesnake, Persecutor, Eviscerator) and 2 T1.5 heavy laser towers (Overwatch, Warden,
+        // Cacophony) of ours there, from any group source; further forward is a new pad.
+        "commander_group_pad_radius": 500,
+        "commander_group_pad_artillery_max": 2,
+        "commander_group_pad_hlt_max": 2,
+        // Owner 2026-11-30: at most 2 construction turrets of ours per pad; nano debt past that is dropped.
+        "commander_group_pad_nano_max": 2,
+        // Owner 2026-11-30: the build chain of a finished defence (LLT 1, Rattlesnake/Persecutor/Eviscerator 4,
+        // Bastion 3 nanos) adds no nano turret while 2 of that nano of ours stand within 500 of it. Every role.
+        "defence_chain_nano_max": 2,
+        "defence_chain_nano_radius": 500,
+        // Owner 2026-11-30: group static artillery (T1 and T2) onto the highest buildable ground its builder reaches,
+        // at least high_ground_gain above the planned site within high_ground_radius and no more than
+        // high_ground_forward closer to the enemy; with none, the planned site.
+        "commander_group_high_ground": 1,
+        "commander_group_high_ground_radius": 300,
+        "commander_group_high_ground_gain": 24,
+        "commander_group_high_ground_forward": 64,
+        // Owner 2026-12-02: higher ground no group seat can stand within build distance of is built by an AIR ally's
+        // air constructors (Construction Aircraft for T1 guns, Advanced Construction Aircraft for T2); the gun waits
+        // while that is asked (pending_seconds) and after an AIR built it (serve_seconds); a failed ask builds on the
+        // ground site and asks nothing more for that spot for retry_seconds.
+        "commander_group_high_ground_air": 1,
+        "commander_group_high_ground_air_pending_seconds": 290,
+        "commander_group_high_ground_air_serve_seconds": 1200,
+        "commander_group_high_ground_air_retry_seconds": 600,
+        // owner 2026-12-04: air-only high ground up to this far ahead of the site, and preferred over a ground
+        // spot it out-climbs by at least _prefer elmos (-1: ground always wins)
+        "commander_group_high_ground_air_forward": 300,
+        "commander_group_high_ground_air_prefer": 64,
+        // owner 2026-12-04: adjacent high ground out to far_radius counts when it stands far_gain more above the site
+        "commander_group_high_ground_far_radius": 550,       // owner 2026-12-05: 550
+        "commander_group_high_ground_far_gain": 64,
+        // Owner 2026-11-30: a finished Paralyzer/Catalyst/Perdition near the group gets a T2 heavy porc
+        // (Pulsar, Bulwark, Bastion) launcher_heavy_ahead elmos towards the enemy, by a T2 seat.
+        "commander_group_launcher_heavy": 1,
+        "commander_group_launcher_heavy_ahead": 260,
+        "commander_group_launcher_heavy_radius": 350,
+        "commander_group_launcher_heavy_search": 1400,
+        "commander_group_launcher_heavy_bank": 0.5,
+        // Owner 2026-11-30: T2 seats rebuild T2 jammers (Veil, Shroud, Erebus) until jammer_rebuild_target
+        // of the lane from jammer_rebuild_behind behind to jammer_rebuild_ahead ahead of the commander is jammed.
+        "commander_group_jammer_rebuild": 1,
+        "commander_group_jammer_rebuild_target": 0.6,
+        "commander_group_jammer_rebuild_behind": 1000,
+        "commander_group_jammer_rebuild_ahead": 300,
+        "commander_group_jammer_rebuild_seconds": 5,
+        "commander_group_jammer_rebuild_energy": 500,
         "commander_group_tactical_t2": 2,
         "commander_group_tactical_metal": 4000,
         "commander_group_tactical_energy": 0.25,
@@ -80,7 +156,7 @@
         "commander_group_tactical_rear": 300,
         "commander_group_tactical_retry_seconds": 10,
         "commander_group_tactical_order_seconds": 300,
-        "commander_group_tactical_definitions": "armemp,cortron,legperdition",
+        "commander_group_tactical_definitions": "armemp,cortron",   // owner 2026-11-13: Perditions only from FRONT tactical
         // D-479: static artillery on the tactical queue, built by one group
         // constructor while the rest keep expansion. T2 (Rattlesnake, Persecutor,
         // Eviscerator) from 45 metal/s; T1 (Gauntlet, Agitator, Amputator) from
@@ -158,6 +234,31 @@
 		"commander_group_jammer_spacing": 0.6,
 		"commander_group_jammer_hold": 10,
 		"commander_group_sensor_defense_band": 3,
+		// owner 2026-11-02: at least this many LLT/Beamer/Twin Guard/LHT/HLT within the group radius, before sensors and nanos
+		"commander_group_light_floor": 2,
+		// owner 2026-12-02: drone_min+ distinct enemy drones hitting our units within drone_radius of the group
+		// in the last drone_seconds: the nearest free seat or the commander (within drone_reach) builds one light
+		// T1 AA of its faction (behaviour drone_aa units: armrl Nettle, corrl Thistle, legrl Bramble) by the drone
+		// AA site rules, until drone_max static AA cover the group; at most one order per drone_cooldown seconds.
+		"commander_group_drone_aa": 1,
+		"commander_group_drone_min": 3,
+		"commander_group_drone_radius": 900,
+		"commander_group_drone_seconds": 8,
+		"commander_group_drone_max": 2,
+		"commander_group_drone_cooldown": 20,
+		"commander_group_drone_reach": 1200,
+		// owner 2026-11-03: probe Juno. 3+ jammed ghost images (pulse probe_*) within juno_porc_range of our
+		// forward-most porc and the juno_seconds minimum income above juno_metal / juno_energy: the group's
+		// T1 constructor builds a Juno juno_behind behind the porc nearest them; its first pulse goes to their centre.
+		"commander_group_juno_probe": 1,
+		"commander_group_juno_metal": 45,
+		"commander_group_juno_energy": 1200,
+		"commander_group_juno_seconds": 10,
+		// owner 2026-11-03 White Fire Remake: 1900 (1200 left the jammed block 270-680 out of reach)
+		"commander_group_juno_porc_range": 1900,
+		"commander_group_juno_behind": 250,
+		"commander_group_juno_hold_seconds": 180,
+		"commander_group_juno_max": 2,
 		"commander_group_jammer_outage": 60,
 		"commander_group_jammer_income": 25,
 		"commander_group_defence_metal": 50,
@@ -165,7 +266,7 @@
 		"commander_group_budget_seconds": 30,
 		"commander_group_budget_fraction": 0.25,
 		"commander_group_mex_upgrade": 1,
-		"health_retreat": 0.4,
+		"health_retreat": 0.3, "health_recover": 0.7, // owner 2026-11-01: retreat under 30% until 70%
 		"decoy_health_retreat": 0.9, "decoy_health_recover": 0.95,
 		"decoy_front_cloak_income": 0,
 		"decoys": 1, "decoy_bait": 1,
@@ -190,11 +291,21 @@
         "cloak_energy_release": 5,
         "front_mex_aa_enabled": 1,
 		"jam_heavy_cost": 900,
+		// Owner 2026-11-25 (Swirly Rock, AI 14 commander 573 walked ~4000 forward out of
+		// jammer cover): FRONT front goal and work sites stay inside a live friendly jammer
+		// disc (jam radius - margin, + mobile_lead for a mobile jammer). Off while no
+		// active jammer stands within jam_leash_search. Home base exempt.
+		"jam_leash": 1, "jam_leash_margin": 64, "jam_leash_search": 3000, "jam_leash_mobile_lead": 128,
+		// Owner 2026-11-25: when the last jammer near the commander dies, it holds
+		// jam_leash_hold_behind behind our furthest forward porc on its lane until a jammer is live again.
+		"jam_leash_hold": 1, "jam_leash_hold_behind": 300,
 		"front_push_ahead": 600, "front_push_screen": 0, "front_push_until_seconds": 0, "front_push_home_riot": 0,
 		"front_lane_margin": 150, "front_hold_seconds": 10, "front_standoff": 650, "front_radius": 500, "front_threat": 3,
 		"advance_roles": "FRONT,TACTICAL",
 		"front_repair_combat": 1,
 		"front_solar_income": 400, "front_solar_storage": 0.2, "front_solar_radius": 300,
+		// Hard ceiling, including stalls; an already started solar still finishes.
+		"front_solar_max_income": 1000,
 		// D-490 (owner): the commander finishes its own construction (never swapped for
 		// another build task), and breaks off assisting another builder for energy or a
 		// mex while the bank is under this share of storage or energy stalls.
@@ -205,7 +316,7 @@
 		// only while the enemy statics in reach outnumber them, so it moves forward with
 		// the front. Fire control is the artillery controller's (behaviour.json, D-493).
 		"artillery_local_max": 2, "artillery_local_radius": 700,
-		"front_ladder": "repair_combat,mex_defence,mex_lane,commander_group,territory_line,advance,reclaim,hold",
+		"front_ladder": "repair_combat,mex_defence,mex_lane,commander_group,territory_line,radar_ghost,advance,reclaim,hold",
 		// D-357 corridor mex sweep: spots within half-width + front_mex_reach (0: build
 		// distance) of the lane, front_mex_behind behind to front_mex_ahead ahead of the
 		// commander, en route every front_mex_seconds; enemy extractors there are
@@ -229,6 +340,9 @@
 		// D-294: T3 engagement from the line; t3_profiles overrides the plan per unit.
 		"t3_leash": 900, "t3_hold_seconds": 4, "t3_dodge_seconds": 1.2, "t3_hunt_leash": 1800, "t3_screen": 300,
 		"t3_hunt": 0, "t3_artillery_approach": 180, "t3_trade": 0, "t3_retry_seconds": 1, "t3_cloaked_volley_risk": 0.25,
+		// Owner 2026-10-19 (All That Glitters): a fallback goal stands
+		// fallback_goal_hold_seconds before a replan may move it. 0 = off.
+		"fallback_goal_hold_seconds": 3,
 		"t3_bait_count": 4, "t3_bait_margin": 150, "t3_bait_distance": 120, "t3_bait_spacing": 80, "t3_bait_timeout": 5,
 		// D-299 FRONT commander work ladder: fallback line turrets (1 per line_income metal
 		// income in [line_min, line_max], per line, no stacking), timed LLT + light AA

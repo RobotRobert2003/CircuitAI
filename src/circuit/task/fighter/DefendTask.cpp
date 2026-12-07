@@ -14,6 +14,7 @@
 #include "module/MilitaryManager.h"
 #include "setup/SetupManager.h"
 #include "terrain/TerrainManager.h"
+#include "terrain/BattleAnalysis.h"
 #include "terrain/path/PathFinder.h"
 #include "terrain/path/QueryPathSingle.h"
 #include "terrain/path/QueryPathMulti.h"
@@ -60,12 +61,12 @@ void CDefendTask::SetAttackFocus(const AIFloat3& pos, float radius)
 bool CDefendTask::CanAssignTo(CCircuitUnit* unit) const
 {
 	// Neither direction may merge a script-owned cohort into ordinary defence.
-	const auto* other = static_cast<CDefendTask*>(unit->GetTask());
-	if (IsGather() || other->IsGather()
-		|| TreatSupportAsCombat() != other->TreatSupportAsCombat()
-		|| !CanMergeCasualtyRecovery(*other)) return false;
+	CDefendTask* current = static_cast<CDefendTask*>(unit->GetTask());  // 2026-10-22: null-safe
+	if (current == nullptr || IsGather() || current->IsGather()
+		|| TreatSupportAsCombat() != current->TreatSupportAsCombat()
+		|| !CanMergeCasualtyRecovery(*current)) return false;
 	return (leader == nullptr || leader->GetCircuitDef()->GetTargetMinCost() == unit->GetCircuitDef()->GetTargetMinCost())
-        && (attackPower < maxPower) && (static_cast<CDefendTask*>(unit->GetTask())->GetPromote() == promote);
+        && (attackPower < maxPower) && (current->GetPromote() == promote);
 }
 
 void CDefendTask::AssignTo(CCircuitUnit* unit)
@@ -441,6 +442,10 @@ bool CDefendTask::FindTarget()
 
 		float sqDist = pos.SqDistance2D(ePos);
 		if (trace != nullptr) { trace->metric = sqDist; trace->metricEvaluated = true; }
+		// Owner 2026-11-24: never pick a target no stand we can reach can shoot (cached per def/cell)
+		if (!cdef->IsAbleToFly() && circuit->GetBattle()->CannotEverHit(cdef, area, pos, ePos, (edef != nullptr) ? edef->GetHeight() * 0.5f : 16.f)) {
+			continue;
+		}
             // Fold preference into this existing eligibility scan: no extra
             // enemy traversal, callbacks or allocation for fortress targeting.
             if (edef != nullptr && targeting::Preferred(minimumCost, edef->GetCostM(),

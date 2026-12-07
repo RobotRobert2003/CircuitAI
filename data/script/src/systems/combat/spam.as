@@ -10,6 +10,7 @@
 #include "../team/roster.as"
 #include "../presentation/widget_link.as"
 #include "edge_lanes.as"
+#include "edge_porc.as"
 
 /******************************************************************************
 
@@ -24,7 +25,7 @@ minimum; deactivation at ReleaseFraction of each so a dip does not flap):
               produces that unit on repeat and nothing else while spam is
               active (Factory::AiMakeTask asks here first). The income budget
               (LabsWanted) decides how many labs are BUILT for spam, never
-              which of the existing labs pump (D-366): a lab left out of the
+              which of the existing labs pump (D-360): a lab left out of the
               budget went on producing the same cheap unit one recruit at a
               time, off repeat and off its lane, each offspring an ordinary
               military task (the owner's FRONT report).
@@ -102,6 +103,11 @@ namespace Spam {
     // asks every few seconds produces one line, not hundreds.
     dictionary rejectByFactory;    // factory id string -> last reason logged
     int lastIdleReportFrame = -1;
+    // owner, 2026-10-25: the gate must hold ActivateHoldSeconds before spam
+    // turns on; a paused TECH pump draws on the bank, idle it is reclaimed
+    int fundedSinceFrame = -1;     // frame the inactive gate last became funded, -1 not funded
+    int lastFundedLogFrame = -100000;
+    dictionary pumpLabs;           // TECH factory id that ran a repeat -> frame idle since paused, -1 busy
     // owner, 2026-10-28: the rez lab (RezReplenish SecondLab) fills in with spam on the lane of the
     // AI's first pump, "repeat order, same calculated path": follower factory id -> lead factory id.
     // A follower gets no spread lane of its own; its units join the lead's route task and its factory
@@ -117,6 +123,7 @@ namespace Spam {
         if (ai.GetTeamUnit(lead) is null || !routeByFactory.exists(lk)) return key;
         return lk;
     }
+    array<int> retiredPumps;       // pumps retired for idling, until gone (rule lab.spam.reclaim)
 
     bool IsEnabled()
     {
@@ -171,6 +178,9 @@ namespace Spam {
     void Update()
     {
         EdgeLanes::Update();   // owner, 2026-10-17: the edge lanes' lab and its repeat
+        EdgePorc::Update();    // owner, 2026-10-19: the edge lanes' forward porc
+        ReleaseAtLaneEnds();   // owner, 2026-10-20: units at their lane's end go to normal attacks
+        CheckRoutedUnits();    // D-111: INV-043, also while spam is paused (its routes still run)
         const float mi = Economy::GetMinMetalIncomeLast10s();
         const float ei = Economy::GetMinEnergyIncomeLast10s();
         const bool funded = IsEnabled() && SpamMath::Funded(mi, ei, aiEconomyMgr.isEnergyEmpty,
@@ -181,7 +191,8 @@ namespace Spam {
         // The once-a-second policy census owns cancellation; ongoing units keep
         // their MOVE route. Only abort a task still owned by this controller.
         MaintainFactories(funded && aiBuilderMgr.GetWorkerCount() >= Global::Spam::MinWorkers);
-        if (!IsEnabled()) { active = false; return; }
+        TendPausedPumps();
+        if (!IsEnabled()) { active = false; fundedSinceFrame = -1; return; }
         if (!active) {
             if (mi < Global::Spam::MinMetalIncome || ei < Global::Spam::MinEnergyIncome) {
                 // Dedicated pressure needs a mature, funded economy; no fusion
@@ -196,7 +207,15 @@ namespace Spam {
                         + " ei=" + int(ei) + "/" + int(Global::Spam::MinEnergyIncome), 1);
                 }
             }
-            if (funded) {
+            if (!funded) { fundedSinceFrame = -1; return; }
+            if (fundedSinceFrame < 0) {
+                fundedSinceFrame = ai.frame;
+                if (ai.frame - lastFundedLogFrame >= MINUTE) lastFundedLogFrame = ai.frame;
+                if (lastFundedLogFrame == ai.frame) GenericHelpers::LogUtil("[Spam] Funded: mi=" + int(mi) + " ei=" + int(ei) + "; on if it holds "
+                    + int(Global::Spam::ActivateHoldSeconds) + " s", 1);
+            }
+            if (ai.frame - fundedSinceFrame >= int(Global::Spam::ActivateHoldSeconds * SECOND)) {
+                fundedSinceFrame = -1;
                 active = true;
                 activeSinceFrame = ai.frame;
                 _EnsureFocus();
@@ -211,7 +230,6 @@ namespace Spam {
             WidgetLink::Send("spam", "off|" + int(mi) + "|" + int(ei));
             return;
         }
-        CheckRoutedUnits();   // D-111: INV-043
         if (repeatTask.getSize() == 0 && ai.frame % (30 * SECOND) == 0)
             GenericHelpers::LogUtil("[Spam] waiting for eligible pump; workers=" + aiBuilderMgr.GetWorkerCount(), 1);
         AdoptProducedUnits();
@@ -237,8 +255,16 @@ namespace Spam {
                 || u.task.GetType() == int(Task::Type::RETREAT) || u.task.IsExternalControlled())) continue;
             IFighterTask@ fight = u.task is null ? null : cast<IFighterTask>(u.task);
             if (fight !is null && cast<CRouteTask>(fight) !is null) continue;
+            const string from = (u.task is null) ? "none" : ("" + u.task.GetType() + (fight is null ? "" : "/" + int(fight.GetFightType())));
             IUnitTask@ route = MilitaryMakeTask(u);
-            if (route !is null && aiMilitaryMgr.TransferUnit(u, route)) ++joined;
+            if (route !is null && aiMilitaryMgr.TransferUnit(u, route)) {
+                ++joined;
+                // which task held a spam unit off its lane (type/fight type); the route
+                // task resumes it from where it stands (SetResumeAhead), not its lab
+                const AIFloat3 p = u.GetPos(ai.frame);
+                GenericHelpers::LogUtil("[SpamAdopt] unit=" + u.id + " def=" + u.circuitDef.GetName() + " from task " + from
+                    + " pos=(" + int(p.x) + "," + int(p.z) + ")", 1);
+            }
         }
         if (joined > 0) GenericHelpers::LogUtil("[Spam] released " + joined + " existing units onto producer lanes", 1);
     }
@@ -309,7 +335,7 @@ namespace Spam {
             IUnitTask@ task;
             if (!repeatTask.get(keys[i], @task)) continue;
             if (f is null || task is null || task.IsDead() || f.task !is task) { repeatTask.delete(keys[i]); continue; }
-            // D-366: a pump ends with spam (ReleaseFraction), retirement or a
+            // D-360: a pump ends with spam (ReleaseFraction), retirement or a
             // recovery claim, not with a dip under the lab-construction budget.
             if (!enabled || Lifecycle::IsRetiring(f) || Team::Recovery::WantsFactory(f)) {
                 repeatTask.delete(keys[i]); task.Abort(); continue;
@@ -336,7 +362,15 @@ namespace Spam {
             const string key = "" + labs[i].id;
             int previous = -1;
             if (!factoryVersion.get(key, previous) || previous != routesVersion) {
-                labs[i].CmdFactoryRoute(RouteOf(labs[i]));
+                SendFactoryRoute(labs[i], RouteOf(labs[i]));
+                factoryVersion.set(key, routesVersion);
+            }
+        }
+        for (uint i = 0; i < followers.length(); ++i) {
+            const string key = "" + followers[i].id;
+            int previous = -1;
+            if (!factoryVersion.get(key, previous) || previous != routesVersion) {
+                SendFactoryRoute(followers[i], _RouteOfKey(_LaneKey(key), followers[i].GetPos(ai.frame)));
                 factoryVersion.set(key, routesVersion);
             }
         }
@@ -801,6 +835,31 @@ namespace Spam {
         return _RouteOfKey("" + factory.id, factory.GetPos(ai.frame), corner);
     }
 
+    // Owner 2026-12-06 (Proving Grounds, AI 14 legvp): a T1 factory doing spam
+    // production is exempt from the 2-waypoint route cap, so its rally carries
+    // the whole jackknife lane. Callers are the spam and edge-lane pumps only.
+    bool IsT1Factory(const CCircuitDef@ d)
+    {
+        if (d is null) return false;
+        const string n = d.GetName();
+        return UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT1VehicleLab(n) || UnitHelpers::IsT1HoverPlant(n)
+            || UnitHelpers::IsT1Shipyard(n) || UnitHelpers::GetAllT1AircraftPlants().find(n) >= 0;
+    }
+    bool FullFactoryRoute(CCircuitUnit@ factory)
+    {
+        return Global::Spam::FullLaneOrders && factory !is null && IsT1Factory(factory.circuitDef);
+    }
+    // Send a spam factory its lane: the whole lane for a T1 spam factory, else 2 points.
+    void SendFactoryRoute(CCircuitUnit@ factory, const array<AIFloat3> &in route)
+    {
+        if (factory is null) return;
+        const bool full = FullFactoryRoute(factory);
+        factory.CmdFactoryRoute(route, full);
+        GenericHelpers::LogUtil("[Spam] factory route " + factory.circuitDef.GetName() + " " + factory.id
+            + " points=" + route.length() + " sent=" + ((full || route.length() < 2) ? route.length() : uint(2))
+            + RouteText(route), 1);
+    }
+
     // D-312: logistics borrows a real spam lane without creating a factory or
     // route task. O(F) live route entries, only when planning a delivery. Choose
     // nearest the midpoint of the active lane set; team-local factory ID breaks
@@ -876,6 +935,17 @@ namespace Spam {
         @task = (ft is null) ? null : cast<CRouteTask>(ft);
         if (task is null) return null;
         task.SetRoute(points);
+        task.SetSpam(true);   // debug goal (debug-widget-test): never takes spam units
+        // Owner, 2026-10-24: a unit keeps its move queue to the very end. A lane
+        // change applies to units produced after it (those on the field keep their
+        // own lane, CRouteTask per-unit routes); a unit that rejoins or idles carries
+        // on from the next waypoint ahead, never from the first one; and the task
+        // counts it arrived only within LaneEndRadius of its final move order.
+        task.SetResumeAhead(true);
+        // Owner 2026-12-02: spam and edge lanes are exempt from the 2-waypoint cap;
+        // each unit gets its whole lane (end, corner, back, home) in one order.
+        task.SetMoveCapExempt(Global::Spam::FullLaneOrders);
+        task.SetTraversal(false, Global::Spam::LaneEndRadius, false);
         // Spread WITHIN the factory's line: each unit is dealt its own lane
         // across a band, so the stream crosses the map as a broad front that
         // one shell cannot erase and that sees a band's width, then focuses
@@ -953,7 +1023,8 @@ namespace Spam {
         IUnitTask@ edge = EdgeLanes::FactoryMakeTask(factory);
         if (edge !is null) return edge;
         if (EdgeLanes::IsEdgeLab(factory)) return null;
-        if (!active || factory is null || factory.circuitDef is null) return null;
+        if (!active) return PausedPumpTask(factory);
+        if (factory is null || factory.circuitDef is null) return null;
         const string unitName = SpamUnitFor(factory.circuitDef);
         if (unitName.length() == 0) {
             // Not a spam factory. Expected for every T2/T3/air/sea factory, so
@@ -969,7 +1040,7 @@ namespace Spam {
             _Reject(factory, "unit '" + unitName + "' is not a loaded def");
             return null;
         }
-        // D-366: no LabsWanted cap here. Every eligible lab the role owns pumps,
+        // D-360: no LabsWanted cap here. Every eligible lab the role owns pumps,
         // as TECH's spam clusters always did (TECH never owns more T1 labs than
         // the budget built). The budget still caps lab construction
         // (BuilderMakeTask) and spam deactivates at ReleaseFraction.
@@ -986,8 +1057,70 @@ namespace Spam {
         IUnitTask@ task = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER,
             Task::Priority::NORMAL, d, factory.GetPos(ai.frame), 64.f, true));
         repeatTask.set("" + factory.id, @task);
+        if (Global::AISettings::Role == AiRole::TECH) pumpLabs.set("" + factory.id, int(-1));
         GenericHelpers::LogUtil("[Spam] repeat factory=" + factory.id + " unit=" + unitName, 1);
         return task;
+    }
+
+    // owner, 2026-10-25: a TECH pump while spam is paused. TECH's own rows make
+    // no combat unit under its +200 combat gate, so the lab stood idle (played:
+    // Mescaline, 6 units and then nothing). From a bank over PausedMinMetalBank
+    // it makes its unit one at a time; they still run its lane.
+    IUnitTask@ PausedPumpTask(CCircuitUnit@ factory)
+    {
+        if (factory is null || factory.circuitDef is null || !pumpLabs.exists("" + factory.id)
+            || Lifecycle::IsRetiring(factory) || aiEconomyMgr.isEnergyEmpty
+            || aiEconomyMgr.metal.current < Global::Spam::PausedMinMetalBank
+            || aiBuilderMgr.GetWorkerCount() < Global::Spam::MinWorkers) return null;
+        // TECH's T1 constructor floor comes first (Tech_FactoryAiMakeTask)
+        if (UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT1BotConstructors())
+            < Global::RoleSettings::Tech::MinimumT1ConstructorBots) return null;
+        CCircuitDef@ d = ai.GetCircuitDef(SpamUnitFor(factory.circuitDef));
+        if (d is null) return null;
+        if (d.maxThisUnit < d.count + 50) d.maxThisUnit = d.count + 50;
+        if (!d.IsAvailable(ai.frame)) return null;
+        IUnitTask@ pending = aiFactoryMgr.GetPendingFactoryTask(factory);
+        if (pending !is null) return pending;
+        GenericHelpers::LogUtil("[Spam] paused: factory=" + factory.id + " makes one " + d.GetName()
+            + " from the bank (" + int(aiEconomyMgr.metal.current) + ")", 2);
+        return aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER,
+            Task::Priority::NORMAL, d, factory.GetPos(ai.frame), 64.f));
+    }
+
+    // owner, 2026-10-25: a paused TECH pump idle PausedIdleRetireSeconds is
+    // retired; rule lab.spam.reclaim takes it back. Its cluster rebuilds it
+    // when spam is on again (TechFactories::Work through BuilderMakeTask).
+    void TendPausedPumps()
+    {
+        for (int i = int(retiredPumps.length()) - 1; i >= 0; --i)
+            if (ai.GetTeamUnit(retiredPumps[i]) is null) retiredPumps.removeAt(i);
+        if (pumpLabs.getSize() == 0) return;
+        array<string>@ keys = pumpLabs.getKeys();
+        for (uint i = 0; i < keys.length(); ++i) {
+            CCircuitUnit@ f = ai.GetTeamUnit(int(parseInt(keys[i])));
+            if (f is null || Lifecycle::IsRetiring(f)) { pumpLabs.delete(keys[i]); continue; }
+            int since = -1;
+            pumpLabs.get(keys[i], since);
+            const bool busy = active || (f.task !is null && f.task.GetType() == int(Task::Type::FACTORY));
+            if (busy) { if (since >= 0) pumpLabs.set(keys[i], int(-1)); continue; }
+            if (since < 0) { pumpLabs.set(keys[i], ai.frame); continue; }
+            if (ai.frame - since < int(Global::Spam::PausedIdleRetireSeconds * SECOND)) continue;
+            pumpLabs.delete(keys[i]);
+            if (f.task !is null && f.task.GetType() == int(Task::Type::WAIT)) aiFactoryMgr.AbortTask(f.task);
+            Lifecycle::Retire(f, "spam paused and the lab idle " + ((ai.frame - since) / SECOND)
+                + " s: reclaimed (owner, 2026-10-25)");
+            retiredPumps.insertLast(f.id);
+        }
+    }
+
+    // A retired idle pump still standing, for rule lab.spam.reclaim; null if none.
+    CCircuitUnit@ RetiredPump()
+    {
+        for (uint i = 0; i < retiredPumps.length(); ++i) {
+            CCircuitUnit@ f = ai.GetTeamUnit(retiredPumps[i]);
+            if (f !is null && Lifecycle::IsRetiring(f)) return f;
+        }
+        return null;
     }
 
     // Military::AiMakeTask asks here first. Spam units join their factory's route
@@ -999,6 +1132,7 @@ namespace Spam {
         // gathering opener into individual lanes before its power threshold.
         if (FrontOpener::OwnsUnit(u)) return null;
         if (EdgeLanes::IsReleased(u)) return null;   // reached its edge lane's end: normal attacks (owner, 2026-10-17)
+        if (IsReleased(u)) return null;              // reached its lane's end: normal attacks (owner, 2026-10-20)
         if (!IsEnabled() || u is null || !IsSpamDef(u.circuitDef)) return null;
         if (routeByFactory.getSize() == 0) return null;
         const string ukey = "" + u.id;
@@ -1018,8 +1152,79 @@ namespace Spam {
         }
         CRouteTask@ task = RouteFor(factory);
         if (task is null) return null;
+        // one line per unit joining a lane, so a test knows which units are on lanes
+        if (!routedUnits.exists(ukey))
+            GenericHelpers::LogUtil("[SpamJoin] unit=" + u.id + " def=" + u.circuitDef.GetName() + " lane="
+                + (EdgeLanes::IsEdgeKey("" + factory.id) ? "edge" : ("" + factory.id)), 1);
         routedUnits.set(ukey, factory.id);
         return task;
+    }
+
+    // Owner, 2026-10-20: every spam lane, as the edge lanes (EdgeLanes::ReleaseArrived):
+    // a unit that has reached its final move order leaves the route task for a native
+    // default military task (attack/raid), and MilitaryMakeTask and AdoptProducedUnits
+    // never put it back on a lane. Owner, 2026-10-24: "reached" is the route task's own
+    // IsAtEnd, within LaneEndRadius (150) of the unit's last lane point (lane offset
+    // included), not 400 elmos of the lane's centre end. The edge lab's lane is left
+    // to EdgeLanes (the same rule). Every 2 s, O(units on lanes), O(1) each.
+    dictionary released;          // unit id string -> true
+    int laneReleaseFrame = -1;
+    bool IsReleased(CCircuitUnit@ u) { return u !is null && released.exists("" + u.id); }
+    // Hand one arrived unit back to normal attacks; one line per unit, so a test can
+    // match every hand-back with the unit's final move order (spam_route_watch.lua)
+    bool Release(CCircuitUnit@ u, const string &in lane)
+    {
+        const string key = "" + u.id;
+        released.set(key, true);
+        routedUnits.delete(key);   // INV-043: leaving the lane on purpose
+        const AIFloat3 p = u.GetPos(ai.frame);
+        GenericHelpers::LogUtil("[SpamRelease] unit=" + u.id + " def=" + u.circuitDef.GetName() + " lane=" + lane
+            + " pos=(" + int(p.x) + "," + int(p.z) + ")", 1);
+        IUnitTask@ normal = aiMilitaryMgr.DefaultMakeTask(u);
+        return normal !is null && aiMilitaryMgr.TransferUnit(u, normal);
+    }
+    // Owner, 2026-10-24: a lost lab's lane runs on. Its route task is not aborted (that
+    // sent every unit on the field to native scout/raid tasks: Project SD-129, a bombed
+    // Hades lab); no unit joins it any more, its units keep their queues to the end and
+    // are handed back there as on any lane, and it is aborted once its last unit left.
+    array<CRouteTask@> orphanRoutes;
+    array<bool> orphanEdge;
+    void ReleaseAtLaneEnds()
+    {
+        if (ai.frame - laneReleaseFrame < 2 * SECOND || (routeByFactory.getSize() == 0 && orphanRoutes.length() == 0)) return;
+        laneReleaseFrame = ai.frame;
+        int n = 0;
+        for (int i = int(orphanRoutes.length()) - 1; i >= 0; --i) {
+            CRouteTask@ task = orphanRoutes[i];
+            array<CCircuitUnit@>@ us = (task is null || task.IsDead()) ? null : task.GetUnits();
+            if (us is null || us.length() == 0) {
+                orphanRoutes.removeAt(i); orphanEdge.removeAt(i);   // first: Abort calls OnTaskRemoved
+                if (us !is null) task.Abort();
+                continue;
+            }
+            if (!orphanEdge[i] && !Global::Spam::LaneReleaseAtEnd) continue;   // held at the end, as on a live lane
+            for (uint j = 0; j < us.length(); ++j)
+                if (us[j] !is null && task.IsAtEnd(us[j]) && Release(us[j], orphanEdge[i] ? "edge" : "orphan")) ++n;
+        }
+        if (!Global::Spam::LaneReleaseAtEnd) return;
+        array<string>@ keys = routeByFactory.getKeys();
+        for (uint i = 0; i < keys.length(); ++i) {
+            if (EdgeLanes::IsEdgeKey(keys[i])) continue;
+            CRouteTask@ task = null;
+            if (!routeByFactory.get(keys[i], @task) || task is null || task.IsDead()) continue;
+            array<CCircuitUnit@>@ us = task.GetUnits();
+            for (uint j = 0; j < us.length(); ++j) {
+                CCircuitUnit@ u = us[j];
+                if (u is null || !task.IsAtEnd(u)) continue;
+                if (Release(u, keys[i])) ++n;
+            }
+        }
+        if (n > 0) GenericHelpers::LogUtil("[Spam] released " + n + " unit(s) at their lane's end to normal attacks", 1);
+        if (ai.frame % (60 * SECOND) < 2 * SECOND) {
+            array<string>@ ids = released.getKeys();
+            for (uint i = 0; i < ids.length(); ++i)
+                if (ai.GetTeamUnit(int(parseInt(ids[i]))) is null) released.delete(ids[i]);
+        }
     }
 
     // INV-043 (D-111): a spam unit given its lane stays on it (a unit found on
@@ -1039,7 +1244,7 @@ namespace Spam {
             CRouteTask@ rt = (ft is null) ? null : cast<CRouteTask>(ft);
             if (rt !is null) continue;
             ++moved;
-            if (example.length() == 0) example = u.circuitDef.GetName() + " " + u.id + " now on task type " + ((u.task is null) ? -1 : int(u.task.GetType()));
+            if (example.length() == 0) example = u.circuitDef.GetName() + " " + u.id + " now on task type " + ((u.task is null) ? -1 : int(u.task.GetType())) + (ft is null ? "" : "/" + int(ft.GetFightType()));
             routedUnits.delete(keys[i]);
         }
         if (moved > 0) Invariants::Violation("INV-043", "spam", moved + " spam unit(s) left their lane (" + example + ")");
@@ -1048,11 +1253,14 @@ namespace Spam {
     void OnFactoryRemoved(CCircuitUnit@ factory)
     {
         if (factory is null) return;
-        EdgeLanes::OnFactoryRemoved(factory);
         const string key = "" + factory.id;
+        const bool edge = EdgeLanes::IsEdgeKey(key);   // before EdgeLanes forgets its lab
+        EdgeLanes::OnFactoryRemoved(factory);
         CRouteTask@ task = null;
-        if (routeByFactory.get(key, @task) && task !is null) {
-            task.Abort();   // its units go idle and rejoin the nearest remaining route
+        if (routeByFactory.get(key, @task) && task !is null && !task.IsDead()) {
+            // owner, 2026-10-24: units on the field keep their lane (orphanRoutes)
+            if (task.GetUnits().length() > 0) { orphanRoutes.insertLast(task); orphanEdge.insertLast(edge); }
+            else task.Abort();
         }
         routeByFactory.delete(key);
         laneByFactory.delete(key);
@@ -1063,12 +1271,16 @@ namespace Spam {
         for (int i = 0; i < 2; ++i) { cornerX.delete(key + "|" + i); cornerZ.delete(key + "|" + i); }
         repeatTask.delete(key);
         factoryVersion.delete(key);
+        pumpLabs.delete(key);
         laneLead.delete(key);
     }
 
     void OnTaskRemoved(IUnitTask@ task)
     {
-        if (task is null || routeByFactory.getSize() == 0) return;
+        if (task is null) return;
+        for (int i = int(orphanRoutes.length()) - 1; i >= 0; --i)
+            if (cast<IUnitTask>(orphanRoutes[i]) is task) { orphanRoutes.removeAt(i); orphanEdge.removeAt(i); }
+        if (routeByFactory.getSize() == 0) return;
         array<string>@ keys = routeByFactory.getKeys();
         for (uint i = 0; i < keys.length(); ++i) {
             CRouteTask@ t = null;

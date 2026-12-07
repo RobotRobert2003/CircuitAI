@@ -5,6 +5,13 @@ function widget:GetInfo()
         author="CircuitAI", layer=0, enabled=true}
 end
 local workers, previous = {}, {}
+-- BAR PR #10241 (2026-11-30): user widgets cannot call Spring.SendSkirmishAIMessage; the team
+-- link hub's SendAI writes the AI's command file instead.
+local function sendAI(team, msg)
+    local h = WG.barb
+    if h and h.SendAI then return h.SendAI(team, msg) end
+    return Spring.SendSkirmishAIMessage(team, msg)
+end
 local function track(id, definition)
     if UnitDefs[definition] and UnitDefs[definition].canResurrect then workers[id]=true end
 end
@@ -40,7 +47,7 @@ function widget:GameFrame(frame)
                 active[id]=team
                 local message="barb-resurrection "..id.." "..#command.params.." "..table.concat(command.params," ")
                 for _,target in ipairs(targets) do
-                    if Spring.AreTeamsAllied(team,target) then Spring.SendSkirmishAIMessage(target,message) end
+                    if Spring.AreTeamsAllied(team,target) then sendAI(target,message) end
                 end
             end
         end
@@ -48,7 +55,7 @@ function widget:GameFrame(frame)
     for id,team in pairs(previous) do
         if not active[id] then
             for _,target in ipairs(targets) do
-                if Spring.AreTeamsAllied(team,target) then Spring.SendSkirmishAIMessage(target,"barb-resurrection "..id.." 0") end
+                if Spring.AreTeamsAllied(team,target) then sendAI(target,"barb-resurrection "..id.." 0") end
             end
         end
     end

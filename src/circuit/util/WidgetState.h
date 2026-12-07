@@ -12,6 +12,12 @@
  * scheduler job every FLUSH_CHECK_FRAMES; a due write hands an owned string to
  * one worker at a time (newer snapshots replace a queued one, never pile up).
  * The worker touches only the shared SWriter (mutex) and the filesystem.
+ *
+ * Widget -> AI: BAR PR #10241 (2026-11-30) blocks Spring.SendSkirmishAIMessage for
+ * user widgets, so the BARb widgets write <writeDir>/LuaUI/Config/BARb/cmd/team<N>.txt
+ * (format in WidgetStateStore.h, ParseCommands). PollCommands stats it at most every
+ * CMD_POLL_MS of wall time (one stat call), reads it only when it changed, and hands
+ * each new line to CCircuitAI::LuaMessage, the path the engine used.
  */
 
 #ifndef SRC_CIRCUIT_UTIL_WIDGETSTATE_H_
@@ -46,6 +52,7 @@ public:
 
 private:
 	void Check();
+	void PollCommands();
 	void Submit(std::string&& text);
 
 	struct SWriter {
@@ -62,6 +69,15 @@ private:
 	std::shared_ptr<SWriter> writer;
 	std::shared_ptr<IMainJob> checkJob;
 	bool enabled = false;
+
+	// widget -> AI command file (main thread only)
+	std::filesystem::path cmdPath;
+	std::shared_ptr<IMainJob> cmdJob;
+	widget_state::SCmdCursor cmdCursor;
+	widget_state::Clock::time_point cmdNext{};
+	std::filesystem::file_time_type cmdTime{};
+	std::uintmax_t cmdSize = 0;
+	bool cmdSeen = false;
 };
 
 } // namespace circuit

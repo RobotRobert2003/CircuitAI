@@ -48,6 +48,8 @@ namespace AirBaseResponse {
         // interceptor wall and available for bomber-wave ownership (D-277).
         if (AirScreen::IsFighter(d)) return -1;
         if (!d.HasSurfToLand()) return -1;
+        // A nuclear missile is not a weapon for our own base (AirLiches).
+        if (Global::RoleSettings::Air::LichesEnabled && AirLiches::IsLiche(d)) return -1;
         if (d.GetTargetMinCost() > 0) return 3; // JSON-opted fortress, separate from cheap gunships
         return (AirWaves::IsWaveBomber(d) || (Global::RoleSettings::Air::BomberSupportEnabled
             && Global::RoleSettings::Air::BomberSupportDefinitions.find(d.GetName()) >= 0)) ? 1 : 0;
@@ -240,6 +242,8 @@ namespace AirBaseResponse {
         if (Global::RoleSettings::Air::BomberSupportEnabled && contact && !bomberBase) selected[1] = -1;
         bomberContact = selected[1] >= 0;
         if (contact) lastSeen = ai.frame;
+        // owner 2026-11-12: the nearest FRONTs send fast defense to the same spot
+        AirEmergencyDefense::Announce(contact, contact ? aiBattle.GetGroundContactPos(selected[0]) : AIFloat3(-1.0f, 0.0f, -1.0f));
         if (contact != previous) {
             GenericHelpers::LogUtil("[AIR][BaseResponse] contact=" + contact, 1);
             // owner 2026-11-03: the due scout package flies what is built now, owes the rest

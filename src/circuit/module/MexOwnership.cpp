@@ -6,6 +6,10 @@
 #include "unit/ally/AllyUnit.h"
 #include "spring/SpringCallback.h"
 #include "map/ThreatMap.h"
+#include "unit/CircuitUnit.h"
+#include "unit/enemy/EnemyManager.h"
+#include "util/Defines.h"
+#include "util/Utils.h"
 #include "CircuitAI.h"
 
 #include "Log.h"
@@ -58,10 +62,11 @@ void CEconomyManager::SetMexAllyStart(int team, const AIFloat3& pos, int command
 bool CEconomyManager::CanReachMex(CCircuitUnit* builder, const AIFloat3& pos) {
     auto* terrain = circuit->GetTerrainManager();
     if (!builder || !ValidMexPosition(pos)) return false;
+    if (!IsMexSpotSafe(builder, pos)) return false;  // owner 2026-11-02: every mex selector asks this
     const auto* def = builder->GetCircuitDef();
     const float range = def->GetBuildDistance();
     if (!mexNavigationEnabled) return terrain->CanReachAtSafe(builder, pos, range);
-    if (circuit->GetThreatMap()->GetThreatAt(pos) > THREAT_MIN) return false;
+    if (circuit->GetThreatMap()->GetThreatAt(builder, pos) > THREAT_MIN) return false;  // own layer, not the last one set
     if (def->IsAbleToFly()) return true;
     const auto* data = terrain->GetAreaData();
     const AIFloat3 target(pos.x, data->GetElevationAt(pos.x, pos.z), pos.z);
@@ -92,6 +97,216 @@ bool CEconomyManager::CanReachMex(CCircuitUnit* builder, const AIFloat3& pos) {
             if (mex_navigation::InBuildRange(point.x-target.x, point.y-target.y, point.z-target.z, range)) return true;
         }
     return false;
+}
+
+// Mex safety (owner 2026-11-02): "t1 and t2 cons that are building t1 and t2
+// mexes should validate with the threat map whether the planned mex is safe".
+// Played: constructors walked onto spots under idle enemy armies and scouted
+// porc. Two holes: CanReachMex / CanReachAtSafe read whichever threat layer the
+// last SetThreatType left (script policy runs first, often after an aircraft,
+// whose air layer has no LLT/HLT in it), and script MEXUP orders are NOW
+// priority, which MakeBuilderTask's safety check skips. This check reads the
+// builder's own layer and, independently of the threat map's gradient, every
+// known armed enemy structure: in LOS or radar, or a ghost whose spot has not
+// been seen empty (the map manager sets HIDDEN then).
+void CEconomyManager::RefreshMexPorc() {
+    const int frame = circuit->GetLastFrame();
+    if (frame - mexPorcFrame < FRAMES_PER_SEC) return;
+    mexPorcFrame = frame;
+    mexPorc.clear();
+    for (const auto& kv : circuit->GetEnemyManager()->GetEnemyUnits()) {
+        const CEnemyUnit* e = kv.second;
+        if (e == nullptr) continue;
+        CCircuitDef* edef = e->GetCircuitDef();
+        if (edef == nullptr || edef->IsMobile() || edef->IsAbleToFly() || !edef->HasSurfToLand()) continue;
+        const auto& g = e->GetData();
+        if ((g.losStatus & (SEnemyData::DEAD | SEnemyData::DYING | SEnemyData::NEUTRAL | SEnemyData::HIDDEN))
+            || (e->IsIgnore() && !edef->IsIgnore()) || e->IsBeingBuilt()) continue;
+        const AIFloat3& p = e->GetPos();
+        if (!std::isfinite(p.x) || !std::isfinite(p.z)) continue;
+        const float range = edef->GetMaxRange(CCircuitDef::RangeType::LAND);
+        if (!(range > 0.f) || range > mexSafety.porcMaxRange) continue;
+        const float reach = range + mexSafety.porcMargin;
+        mexPorc.push_back({p, reach * reach, reach, edef, range});
+    }
+}
+
+bool CEconomyManager::IsMexSpotSafe(CCircuitUnit* builder, const AIFloat3& pos, int* why) {
+    if (why) *why = 0;
+    if (!mexSafety.enabled || builder == nullptr || !ValidMexPosition(pos)) return true;
+    const CCircuitDef* def = builder->GetCircuitDef();
+    if (def->IsRoleComm()) return true;  // commanders fight; their controllers own their safety
+    if (circuit->GetThreatMap()->GetThreatAt(builder, pos) > mexSafety.threat) {
+        if (why) *why = 1;
+        return false;
+    }
+    if (def->IsAbleToFly()) return true;  // ground porc: the air layer above already holds AA
+    RefreshMexPorc();
+    for (const SMexPorc& porc : mexPorc) {
+        if (porc.pos.SqDistance2D(pos) < porc.reachSq) {
+            if (why) *why = 2;
+            return false;
+        }
+    }
+    return true;
+}
+
+void CEconomyManager::LogMexUnsafe(CCircuitUnit* builder, const AIFloat3& pos, int why, const char* where, const char* kind) {
+    ++mexUnsafeCount;
+    const int frame = circuit->GetLastFrame();
+    if (frame - mexUnsafeLogFrame < FRAMES_PER_SEC * 10) return;
+    mexUnsafeLogFrame = frame;
+    circuit->LOG("%s SAFETY: %s %i %s at (%.0f,%.0f): %s (%i refusals so far)", kind ? kind : "MEX",
+        builder ? builder->GetCircuitDef()->GetDef()->GetName() : "?", builder ? builder->GetId() : -1, where,
+        pos.x, pos.z, why == 2 ? "enemy porc in range" : "threat map", mexUnsafeCount);
+}
+
+bool CEconomyManager::IsConPorcGuarded(const CCircuitUnit* unit) {
+    if (!conPorcSafety.enabled || (unit == nullptr) || unit->IsDead()) return false;
+    const CCircuitDef* def = unit->GetCircuitDef();
+    if ((def == nullptr) || def->IsRoleComm() || def->IsAbleToFly()) return false;
+    auto it = conPorcSafety.byDef.find(def->GetId());
+    if (it == conPorcSafety.byDef.end()) {
+        const bool listed = conPorcSafety.units.count(def->GetDef()->GetName()) > 0;
+        it = conPorcSafety.byDef.emplace(def->GetId(), listed).first;
+    }
+    return it->second;
+}
+
+float CEconomyManager::EnemyPorcClearance(const AIFloat3& pos) {
+    float best = std::numeric_limits<float>::infinity();
+    if (!std::isfinite(pos.x) || !std::isfinite(pos.z)) return best;
+    RefreshMexPorc();
+    for (const SMexPorc& porc : mexPorc) {
+        best = std::min(best, std::sqrt(porc.pos.SqDistance2D(pos)) - porc.reach);
+    }
+    return best;
+}
+
+float CEconomyManager::EnemyPorcClearance(const AIFloat3& pos, const std::function<bool (CCircuitDef*)>& skip) {
+    float best = std::numeric_limits<float>::infinity();
+    if (!std::isfinite(pos.x) || !std::isfinite(pos.z)) return best;
+    RefreshMexPorc();
+    for (const SMexPorc& porc : mexPorc) {
+        if (skip && skip(porc.def)) continue;
+        best = std::min(best, std::sqrt(porc.pos.SqDistance2D(pos)) - porc.reach);
+    }
+    return best;
+}
+
+bool CEconomyManager::IsRezPorcGuarded(const CCircuitUnit* unit) {
+    if (!rezPorcKeepout.enabled || (unit == nullptr) || unit->IsDead()) return false;
+    const CCircuitDef* def = unit->GetCircuitDef();
+    if ((def == nullptr) || def->IsRoleComm() || def->IsAbleToFly()) return false;
+    auto it = rezPorcKeepout.byDef.find(def->GetId());
+    if (it == rezPorcKeepout.byDef.end()) {
+        const bool listed = rezPorcKeepout.units.count(def->GetDef()->GetName()) > 0;
+        it = rezPorcKeepout.byDef.emplace(def->GetId(), listed).first;
+    }
+    return it->second;
+}
+
+bool CEconomyManager::IsPorcGuarded(const CCircuitUnit* unit) {
+    return IsConPorcGuarded(unit) || IsRezPorcGuarded(unit);
+}
+
+float CEconomyManager::EnemyPorcClearance(const CCircuitUnit* unit, const AIFloat3& pos) {
+    if (IsRezPorcGuarded(unit)) {
+        // Owner 2026-11-15: rez bots keep out of 90% of the weapon range.
+        float best = std::numeric_limits<float>::infinity();
+        if (!std::isfinite(pos.x) || !std::isfinite(pos.z)) return best;
+        RefreshMexPorc();
+        for (const SMexPorc& porc : mexPorc) {
+            best = std::min(best, std::sqrt(porc.pos.SqDistance2D(pos)) - porc.range * rezPorcKeepout.fraction);
+        }
+        return best;
+    }
+    if (IsConPorcGuarded(unit)) return EnemyPorcClearance(pos);
+    return std::numeric_limits<float>::infinity();
+}
+
+// The keep-out radius of one porc for this unit: 90% of the weapon range for a
+// rez bot, reach (range + porc_margin) for a construction vehicle or T2 con.
+float CEconomyManager::PorcKeepRadius(const CCircuitUnit* unit, const SMexPorc& porc) {
+    return IsRezPorcGuarded(unit) ? porc.range * rezPorcKeepout.fraction : porc.reach;
+}
+
+bool CEconomyManager::IsPorcPathBlocked(const CCircuitUnit* unit, const AIFloat3& from, const AIFloat3& to) {
+    // Rez bots (owner 2026-11-15); listed construction vehicles and T2 cons too
+    // (owner 2026-11-18, Stronghold: T2 cons walked into Beamer/Annihilator
+    // reach and their wrecks fed the enemy's reclaim and resurrection).
+    if (!IsPorcGuarded(unit)) return false;
+    if (!std::isfinite(from.x) || !std::isfinite(from.z) || !std::isfinite(to.x) || !std::isfinite(to.z)) return false;
+    RefreshMexPorc();
+    const float dx = to.x - from.x, dz = to.z - from.z;
+    const float lenSq = dx * dx + dz * dz;
+    for (const SMexPorc& porc : mexPorc) {
+        const float keep = PorcKeepRadius(unit, porc);
+        const float keepSq = keep * keep;
+        if (porc.pos.SqDistance2D(from) < keepSq) continue;  // already inside: walking out is allowed
+        // Nearest point of the leg to the porc
+        float t = (lenSq > 1.f) ? ((porc.pos.x - from.x) * dx + (porc.pos.z - from.z) * dz) / lenSq : 0.f;
+        t = std::max(0.f, std::min(1.f, t));
+        const float px = from.x + dx * t - porc.pos.x, pz = from.z + dz * t - porc.pos.z;
+        if (px * px + pz * pz < keepSq) return true;
+    }
+    return false;
+}
+
+bool CEconomyManager::PorcEscapePoint(const CCircuitUnit* unit, const AIFloat3& pos, float extra, AIFloat3& out) {
+    if (!std::isfinite(pos.x) || !std::isfinite(pos.z)) return false;
+    RefreshMexPorc();
+    const AIFloat3 home = circuit->GetSetupManager()->GetBasePos();
+    AIFloat3 p = pos;
+    bool moved = false;
+    // Overlapping discs: step out of the deepest, then out of any the new point
+    // lands in (a few rounds; deeper porc lines than that are rare).
+    for (int round = 0; round < 4; ++round) {
+        const SMexPorc* deepest = nullptr;
+        float worst = 0.f;
+        for (const SMexPorc& porc : mexPorc) {
+            const float keep = (unit != nullptr) ? PorcKeepRadius(unit, porc) : porc.reach;
+            const float c = std::sqrt(porc.pos.SqDistance2D(p)) - keep;
+            if (c < worst) { worst = c; deepest = &porc; }
+        }
+        if (deepest == nullptr) break;
+        float dx = p.x - deepest->pos.x, dz = p.z - deepest->pos.z;
+        float len = std::sqrt(dx * dx + dz * dz);
+        if (len < 1.f) {  // on top of it: head for our start
+            dx = home.x - deepest->pos.x; dz = home.z - deepest->pos.z;
+            len = std::max(1.f, std::sqrt(dx * dx + dz * dz));
+        }
+        const float keep = ((unit != nullptr) ? PorcKeepRadius(unit, *deepest) : deepest->reach) + extra;
+        p = AIFloat3(deepest->pos.x + dx / len * keep, pos.y, deepest->pos.z + dz / len * keep);
+        CTerrainManager::CorrectPosition(p);
+        moved = true;
+    }
+    if (moved) out = p;
+    return moved;
+}
+
+bool CEconomyManager::MoveOutOfPorc(CCircuitUnit* unit) {
+    // Rez bots (owner 2026-11-15); construction vehicles and T2 cons (owner 2026-11-18)
+    if (!IsPorcGuarded(unit)) return false;
+    const AIFloat3 pos = unit->GetPos(circuit->GetLastFrame());
+    AIFloat3 to;
+    if (!PorcEscapePoint(unit, pos, 150.f, to)) return false;
+    TRY_UNIT(circuit, unit,
+        unit->CmdMoveTo(to, UNIT_CMD_OPTION, circuit->GetLastFrame() + FRAMES_PER_SEC * 30);
+    )
+    LogConPorc(unit, pos, "move out", IsRezPorcGuarded(unit) ? "rez keep-out" : "porc reach");
+    return true;
+}
+
+void CEconomyManager::LogConPorc(const CCircuitUnit* unit, const AIFloat3& pos, const char* where, const char* what) {
+    ++conPorcCount;
+    const int frame = circuit->GetLastFrame();
+    if (frame - conPorcLogFrame < FRAMES_PER_SEC * 10) return;
+    conPorcLogFrame = frame;
+    const CCircuitDef* def = (unit != nullptr) ? unit->GetCircuitDef() : nullptr;
+    circuit->LOG("CON SAFETY: %s %i %s %s at (%.0f,%.0f): enemy porc in range (%i refusals so far)",
+        (def != nullptr) ? def->GetDef()->GetName() : "?", (unit != nullptr) ? unit->GetId() : -1,
+        where, what ? what : "task", pos.x, pos.z, conPorcCount);
 }
 
 // The own start, added lazily: it is not announced through SetMexAllyStart.
@@ -169,13 +384,14 @@ float CEconomyManager::MexStartDistance(SMexStart& start, const AIFloat3& pos) {
 bool CEconomyManager::IsMexExpansionAllowed(const AIFloat3& pos, bool allyAware) {
     // While the opening window runs, start allocation is the only territorial
     // veto. Real occupied mexes and allied structure footprints are still
-    // protected by their existing owners. After the window the ally-zone veto
-    // and the D-072 Voronoi split (inside IsOwnSpot) hold again (D-327).
-    const bool owned = !mexNavigationEnabled || !IsMexOwnershipActive()
-        ? (!allyAware || (!circuit->GetTerrainManager()->IsZoneAlly(pos) && IsOwnSpot(pos)))
-        : IsOwnSpot(pos);
-    // D-387: an ally's spot is built for that ally instead of skipped. Asked
-    // only after a refusal, so admitted spots cost nothing extra.
+    // protected by their existing owners. After the window IsOwnSpot releases
+    // every open spot (owner 2026-10-20, was the D-072 Voronoi split again,
+    // D-327) and the ally-zone veto is gone too (owner 2026-10-30): a 900-elmo
+    // zone round any ally building kept an unbuilt spot beside a TECH base
+    // shut to every other ally.
+    const bool owned = IsMexOwnershipActive() ? IsOwnSpot(pos) : (!allyAware || IsOwnSpot(pos));
+    // D-387 (Cent): an ally's spot is built for that ally instead of skipped.
+    // Asked only after a refusal, so admitted spots cost nothing extra.
     return owned || MexCaptureOwner(pos) >= 0;
 }
 }

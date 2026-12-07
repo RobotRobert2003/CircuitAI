@@ -11,6 +11,8 @@
 #include "terrain/ReachDestination.h"
 #include "terrain/LayoutRanking.h"
 #include "terrain/EconomySpine.h"
+#include "terrain/EconomyPad.h"
+#include "terrain/AirPadGeometry.h"
 #include "terrain/ReservationClaim.h"
 #include "terrain/CoastalSupport.h"
 #include "terrain/NavalGeometry.h"
@@ -23,7 +25,7 @@
 #include "map/MapManager.h"
 #include "map/InfluenceMap.h"
 #include "module/EconomyManager.h"
-#include "module/BuilderManager.h"  // Only for UpdateAreaUsers
+#include "module/BuilderManager.h"  // UpdateAreaUsers, DescribeBuildIntents
 #include "module/FactoryManager.h"
 #include "resource/MetalManager.h"
 #include "resource/EnergyManager.h"
@@ -38,6 +40,7 @@
 #include "json/json.h"
 
 #include "spring/SpringMap.h"
+#include "spring/SpringCallback.h"
 
 #include "OOAICallback.h"
 #include "WeaponDef.h"
@@ -820,7 +823,9 @@ AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
 		pinnedReservation = -1;
 		pinnedReservationRequired = false;
 	}
-	if (layoutEnabled && serve && !reservations.empty()) {
+	// A required pin is served with the layout gate shut too: FRONT runs no layout but
+	// opens the gate to reserve its silo grid (front_silo_grid.as, owner 2026-10-30).
+	if ((layoutEnabled || required) && serve && !reservations.empty()) {
 		AIFloat3 rpos;
 		int rfacing, rid;
 		if (FindReservedSite(cdef, pos, predicate, rpos, rfacing, rid, facingFilter)) {
@@ -1320,8 +1325,9 @@ void CTerrainManager::ShareZone(int id)
     if (it == zones.end()) return;
     const auto& z = it->second;
     if (GetLayoutInt("native.activeZone." + std::to_string(id), 0) != 0) activeLayoutZones.insert(id);
+    if (GetLayoutInt("native.clearingZone." + std::to_string(id), 0) != 0) clearingZones.insert(id);
     localReservations.PutZone(id, {z.c1.x, z.c1.y, z.c2.x, z.c2.y});
-    if (IsAllyLayoutRectBlocked(z.c1, z.c2)) circuit->LOG("[INVARIANT] INV-088: zone %i overlaps an allied plan", id);
+    if (GetLayoutInt("native.clearingZone." + std::to_string(id), 0) == 0 && IsAllyLayoutRectBlocked(z.c1, z.c2)) circuit->LOG("[INVARIANT] INV-088: zone %i overlaps an allied plan", id);
     circuit->GetAllyTeam()->GetLayoutReservations().Put(circuit->GetTeamId(),
         activeLayoutZones.count(id) != 0
             ? allied_layout::Reservations::COMMITTED_ZONE : allied_layout::Reservations::ZONE,
@@ -1360,6 +1366,13 @@ bool CTerrainManager::ReserveBuildSite(int& claim, CCircuitDef* def, const AIFlo
     }
     int2 a, b;
     if (!ReservationCells(def, Pos2BuildPos(def, pos, facing), facing, a, b)) return false;
+    // A clearing lease also excludes this team's ordinary tasks. The project
+    // releases it synchronously into exact slots before dispatching builders.
+    for (int id : clearingZones) {
+        const auto it = zones.find(id);
+        if (it != zones.end() && allied_layout::Rect{a.x,a.y,b.x,b.y}.Overlaps(
+            {it->second.c1.x,it->second.c1.y,it->second.c2.x,it->second.c2.y})) return false;
+    }
     if (FactoryCorridorBlocked(a,b) || !EnsureFactoryCorridor(def,pos,facing)) return false;
     auto& shared = circuit->GetAllyTeam()->GetLayoutReservations();
     // ClaimTask performs admission itself; do not query the same cells twice.
@@ -1527,6 +1540,113 @@ bool CTerrainManager::CanReserveBuilding(CCircuitDef* cdef, const AIFloat3& posi
 	return layoutEnabled && ReservationCells(cdef, pos, facing, c1, c2) && CanBeBuiltAt(cdef, pos) && IsSlotFree(c1, c2, 0, -1)
 			&& !layout_rank::OverlapsAny(layout_rank::CellRect{c1.x, c1.y, c2.x, c2.y}, FactoryExitLanes())  // D-099
 			&& IsEngineBuildable(cdef, pos, facing);  // D-116: last, the one engine call
+}
+
+// Lolcannon site clearing (owner 2026-11-24, lolcannon_clear.as): 17 live rounds reclaimed their
+// blockers and none reserved its site, because the footprint was held by ground reclaim cannot free.
+// This answers, before a round, what would still refuse the footprint once the round's own
+// structures (ownIds) and the allied structures on it are gone. Their blocker marks are lifted for
+// the test and put back (counted marks, exact); nothing else changes. Reasons, in CanReserveBuilding's
+// order: factory corridor / exit lane, an allied plan (zone, slot, exit, task; a structure only when
+// !allyStructuresGo), one of our layout zones, a metal/geo spot, one of our reservations (named, and
+// whether it is the slot of a structure the round reclaims: MarkSlotRecycled frees that one), a
+// structure we keep. The engine's ground test is not run: the structures still stand.
+// O(footprint cells + allied entries + ownIds marks); planning time only, never per frame.
+std::string CTerrainManager::ClearedReserveBlock(CCircuitDef* cdef, const AIFloat3& position, int facing,
+	const std::vector<int>& ownIds, bool allyStructuresGo, std::string& allyDefs)
+{
+	allyDefs.clear();
+	if ((cdef == nullptr) || (cdef->GetDef() == nullptr)) return "no def";
+	if ((facing < 0) || (facing > 3)) facing = UNIT_FACING_SOUTH;
+	AIFloat3 pos = position;
+	CorrectPosition(pos);
+	pos = Pos2BuildPos(cdef, pos, facing);
+	int2 c1, c2;
+	if (!ReservationCells(cdef, pos, facing, c1, c2)) return "off map";
+	if (FactoryCorridorBlocked(c1, c2)) return "a factory corridor";
+	if (layout_rank::OverlapsAny(layout_rank::CellRect{c1.x, c1.y, c2.x, c2.y}, FactoryExitLanes())) return "a factory exit lane";
+	const int frame = circuit->GetLastFrame();
+	std::string why;
+	if (circuit->GetAllyTeam() != nullptr) {
+		const allied_layout::Rect rect{c1.x, c1.y, c2.x, c2.y};
+		circuit->GetAllyTeam()->GetLayoutReservations().ForEachBlockingOther(circuit->GetTeamId(), rect,
+			[&](int owner, int kind, int id, const allied_layout::Rect&) {
+				if (kind == allied_layout::Reservations::STRUCTURE) {
+					CAllyUnit* u = circuit->GetFriendlyUnit(id);
+					const bool standing = (u != nullptr) && (u->GetCircuitDef() != nullptr) && (u->GetUnit()->GetTeam() == owner);
+					if (standing) {
+						if (!allyDefs.empty()) allyDefs += ",";
+						allyDefs += u->GetCircuitDef()->GetDef()->GetName() + std::string(":") + std::to_string(id);
+						if (allyStructuresGo) return;
+						if (why.empty()) why = "team " + std::to_string(owner) + "'s " + u->GetCircuitDef()->GetDef()->GetName();
+						return;
+					}
+					// a record whose structure left that team (given away) or is gone: stale ground
+					if (why.empty()) why = "team " + std::to_string(owner) + "'s record of structure " + std::to_string(id)
+						+ ((u == nullptr) ? " (gone)" : " (now team " + std::to_string(u->GetUnit()->GetTeam()) + "'s)");
+					return;
+				}
+				if (why.empty()) {
+					static const char* names[] = {"slot", "zone", "exit corridor", "build task", "structure", "slot", "zone"};
+					why = "team " + std::to_string(owner) + "'s planned " + names[std::clamp(kind, 0, 6)] + " " + std::to_string(id);
+				}
+			});
+	}
+	if (!why.empty()) return why;
+	if (localReservations.OverlapsZone({c1.x, c1.y, c2.x, c2.y})) {
+		int zone = 0;
+		for (int z = c1.y; z < c2.y && zone == 0; ++z) for (int x = c1.x; x < c2.x && zone == 0; ++x) zone = ZoneAt(x, z);
+		std::string name;
+		for (const auto& kv : layoutZones) if (kv.second == zone) { name = " (" + kv.first + ")"; break; }
+		return "our layout zone " + std::to_string(zone) + name;
+	}
+	// lift the round's own structures (and, allyStructuresGo, the allied ones we mark) for the test
+	std::vector<SStructure> lifted;
+	if (allyStructuresGo) {
+		if (circuit->IsAllyAware()) MarkAllyBuildings();
+		for (const SStructure& s : markedAllies) {
+			int2 a, b;
+			if (!ReservationCells(s.cdef, s.pos, s.facing, a, b) || a.x >= c2.x + 8 || c1.x >= b.x + 8 || a.y >= c2.y + 8 || c1.y >= b.y + 8) continue;
+			MarkBlocker(s, false);
+			lifted.push_back(s);
+		}
+	}
+	for (int id : ownIds) {
+		CCircuitUnit* u = circuit->GetTeamUnit(id);
+		if ((u == nullptr) || (u->GetCircuitDef() == nullptr) || u->GetCircuitDef()->IsMobile()) continue;
+		const int f = u->GetUnit()->GetBuildingFacing();
+		SStructure s = {-1, u->GetCircuitDef(), u->GetPos(frame) + u->GetCircuitDef()->GetMidPosOffset(f), f};
+		MarkBlocker(s, false);
+		lifted.push_back(s);
+	}
+	const SBlockingMap::SM all = static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
+	for (int z = c1.y; z < c2.y && why.empty(); ++z) {
+		for (int x = c1.x; x < c2.x && why.empty(); ++x) {
+			if (!blockingMap.IsInBounds(x, z)) { why = "the map edge"; break; }
+			if (blockingMap.IsResourceSite(x, z)) { why = "a metal/geo spot"; break; }
+			if (!blockingMap.IsBlocked(x, z, all)) continue;
+			if (!blockingMap.IsReserved(x, z)) {
+				why = "a structure we keep (cell " + std::to_string(x * SQUARE_SIZE * 2) + ", " + std::to_string(z * SQUARE_SIZE * 2) + ")";
+				break;
+			}
+			// one of our reservations: which, and is it a round blocker's own slot
+			why = "our reservation";
+			for (const auto& kv : reservations) {
+				const SReservation& r = kv.second;
+				int2 r1, r2;
+				if (!ReservationCells(r.def, r.pos, r.facing, r1, r2) || x < r1.x || x >= r2.x || z < r1.y || z >= r2.y) continue;
+				// a round blocker's own slot: the round's reclaim marks it recycled (MarkSlotRecycled), so
+				// it is erased, not restored, when its structure goes
+				if ((r.unitId != 0) && (std::find(ownIds.begin(), ownIds.end(), r.unitId) != ownIds.end())) { why.clear(); break; }
+				why = std::string("our reservation ") + r.def->GetDef()->GetName() + " " + std::to_string(r.id)
+					+ (r.unitId != 0 ? " (a standing structure's slot)" : (layoutInts.count("native.lost." + std::to_string(r.id)) > 0
+						? " (a lost structure's slot, kept to be rebuilt)" : ""));
+				break;
+			}
+		}
+	}
+	for (const SStructure& s : lifted) MarkBlocker(s, true);
+	return why;
 }
 
 bool CTerrainManager::IsEngineBuildable(CCircuitDef* cdef, const AIFloat3& buildPos, int facing) const
@@ -2263,6 +2383,11 @@ void CTerrainManager::ReleaseReservation(int id)
 		return;
 	}
 	SReservation& r = it->second;
+	// FRONT mini eco pad (headless 12-02): its blueprint slots disappeared mid-game; name every release
+	if (r.group > 0 && layoutInts.count("pad.group." + std::to_string(r.group)) > 0) {
+		circuit->LOG("[Layout][Pad] slot %i %s released (group %i consumed=%i claimed=%i unit=%i serveFails=%i)", id,
+			r.def->GetDef()->GetName(), r.group, r.consumed ? 1 : 0, r.claimed ? 1 : 0, r.unitId, r.serveFails);
+	}
 	if (!r.consumed) {
 		int2 c1, c2;
 		if (ReservationCells(r.def, r.pos, r.facing, c1, c2)) {
@@ -2565,7 +2690,7 @@ bool CTerrainManager::FindReservedSite(CCircuitDef* cdef, const AIFloat3& pos, T
 	const bool required = pinnedReservationRequired;
 	pinnedReservation = -1;
 	pinnedReservationRequired = false;
-	if (!layoutEnabled) {
+	if (!layoutEnabled && !(required && (pinned >= 0))) {
 		return false;
 	}
 	ExpireReservations();
@@ -2602,6 +2727,13 @@ bool CTerrainManager::FindReservedSite(CCircuitDef* cdef, const AIFloat3& pos, T
 		}
 		if (!held) {
 			dead.push_back(r.id);
+			if (r.group > 0 && layoutInts.count("pad.group." + std::to_string(r.group)) > 0) {
+				int2 a, b;
+				const bool cells = ReservationCells(cdef, r.pos, r.facing, a, b);
+				circuit->LOG("[Layout][Pad] dead slot %i %s at (%.0f,%.0f): corridor=%i ally=%i free=%i",
+					r.id, cdef->GetDef()->GetName(), r.pos.x, r.pos.z, cells && FactoryCorridorBlocked(a, b) ? 1 : 0,
+					cells && IsAllyLayoutRectBlocked(a, b) ? 1 : 0, cells && IsSlotFreeIndexed(a, b, r.zone, r.id) ? 1 : 0);
+			}
 		}
 	}
 	for (int id : dead) {
@@ -3294,6 +3426,7 @@ void CTerrainManager::IndexReservation(int id)
     ++packingRevision; // invalidate exact empty-geometry reuse on mutation
     const auto& r = reservations.at(id);
     groupSlots[r.group].insert(id);
+    if (GetLayoutInt("native.refill." + std::to_string(id), 0)) refilledSlots[r.group].ids.insert(id);
     // Persist in the existing named-int section: no binary layout change.
     // Load reads that section before indexing slots; the index itself is derived.
     if (GetLayoutInt("native.lost." + std::to_string(id), 0) != 0)
@@ -3312,6 +3445,12 @@ void CTerrainManager::EraseReservation(int id)
     auto found = reservations.find(id);
     if (found == reservations.end()) return;
     const auto& r = found->second;
+    layoutInts.erase("native.refill." + std::to_string(id));
+    auto refill = refilledSlots.find(r.group);
+    if (refill != refilledSlots.end()) {
+        refill->second.ids.erase(id);
+        if (refill->second.ids.empty()) refilledSlots.erase(refill);
+    }
     ClearLostReservation(id);
     auto group = groupSlots.find(r.group);
     if (group != groupSlots.end()) {
@@ -3418,9 +3557,28 @@ int CTerrainManager::ReserveCoastalSupport(CCircuitUnit* builder, const CCircuit
     return -1;
 }
 
+int CTerrainManager::NextRefilledSupportSlot(CCircuitUnit* builder, const CCircuitDef* def, int group, int budget)
+{
+    if (!builder || !def || !builder->GetCircuitDef()->CanBuild(def) || group <= 0) return -1;
+    auto refill = refilledSlots.find(group);
+    if (refill != refilledSlots.end()) {
+        auto& bucket = refill->second;
+        const int id = reservation_candidates::Next(bucket.ids, bucket.after, std::clamp(budget,1,32), [&](int candidate) {
+            const auto& r = reservations.at(candidate);
+            return r.def == def && !r.consumed && !r.claimed && r.serveFails < kDeadSlotFails
+                && IsReservationBuildable(candidate)
+                && CanReachAtSafe(builder,r.pos,builder->GetCircuitDef()->GetBuildDistance());
+        });
+        if (id >= 0) return id;
+    }
+    return -1;
+}
+
 int CTerrainManager::NextSupportSlot(CCircuitUnit* builder, const CCircuitDef* def, int group, const AIFloat3& seed, int budget)
 {
     if (!builder || !def || !builder->GetCircuitDef()->CanBuild(def) || group <= 0) return -1;
+    const int refill = NextRefilledSupportSlot(builder,def,group,budget);
+    if (refill >= 0) return refill;
     const int preferred = NextSlotConnected(group,seed);
     const auto it = reservations.find(preferred);
     if (it != reservations.end() && it->second.def == def && IsReservationBuildable(preferred)
@@ -3593,6 +3751,64 @@ void CTerrainManager::SetLayoutPriority(int priority)
     circuit->GetAllyTeam()->GetLayoutReservations().SetPriority(circuit->GetTeamId(), priority);
 }
 
+int CTerrainManager::RestoreSpineSupport(const std::string& name, const CCircuitDef* definition, int budget, int retryFrames)
+{
+    if (!layoutEnabled || !definition || budget <= 0 || retryFrames <= 0) return 0;
+    const int zone = GetLayoutInt(name + ".zone", 0), group = GetLayoutInt(name + ".support", 0);
+    if (zones.find(zone) == zones.end() || group <= 0) return 0;
+    const int frame = circuit->GetLastFrame();
+    const int opening = GetReservationState(GetLayoutInt(name + ".opening_slot", -1));
+    const std::string key = name + ".refill";
+    // Cheap asks read scalars only. Opening removal wakes the bounded survey
+    // immediately; other temporary blockers are retried at the script cadence.
+    const bool changed = opening != GetLayoutInt(key + ".opening", -2);
+    if (!changed && frame < GetLayoutInt(key + ".next", 0)) return 0;
+    SetLayoutInt(key + ".opening", opening);
+    SetLayoutInt(key + ".next", frame + retryFrames);
+    auto* nano = const_cast<CCircuitDef*>(definition);
+    const int facing = GetLayoutInt(name + ".facing", -1);
+    const auto grid = economy_spine::SupportGrid({GetLayoutInt(name + ".x", -8) / 8,
+        GetLayoutInt(name + ".z", -8) / 8}, facing,
+        {nano->GetDef()->GetXSize()/2,nano->GetDef()->GetZSize()/2},
+        GetLayoutInt(name + ".columns", 0),GetLayoutInt(name + ".rows", 0));
+    if (grid.empty()) return 0;
+    // O(N log N + G log N) bookkeeping, N existing group slots, G<=192.
+    // At most B<=32 missing footprints probe the engine per retry. Only when
+    // a hole exists, one existing exit snapshot scans R reservations/U owned
+    // units. Reuse it for the batch. Named grid/cursor/markers survive load.
+    std::set<std::pair<int,int>> occupied;
+    const auto members = groupSlots.find(group);
+    if (members != groupSlots.end()) for (int id : members->second) {
+        const auto& r = reservations.at(id);
+        if (r.def == nano) occupied.emplace(int(std::lround(r.pos.x)),int(std::lround(r.pos.z)));
+    }
+    std::vector<layout_rank::CellRect> exits;
+    bool exitsRead = false;
+    int cursor = std::max(0,GetLayoutInt(key + ".cursor", 0)) % int(grid.size());
+    int restored = 0, probes = 0;
+    const auto& bounds = zones.at(zone);
+    for (size_t visited = 0; visited < grid.size() && probes < std::min(budget,32); ++visited) {
+        const auto& slot = grid[cursor]; cursor = (cursor + 1) % int(grid.size());
+        AIFloat3 pos(slot.centre.x2*8.f,0.f,slot.centre.z2*8.f);
+        pos = Pos2BuildPos(nano,pos,facing);
+        if (occupied.count({int(std::lround(pos.x)),int(std::lround(pos.z))})) continue;
+        ++probes;
+        if (!exitsRead) { exits = FactoryExitLanes(); exitsRead = true; }
+        int2 a,b;
+        if (!ReservationCells(nano,pos,facing,a,b) || a.x<bounds.c1.x || a.y<bounds.c1.y
+            || b.x>bounds.c2.x || b.y>bounds.c2.y || !IsSlotFree(a,b,zone,-1)
+            || layout_rank::OverlapsAny({a.x,a.y,b.x,b.y},exits) || !IsEngineBuildable(nano,pos,facing)) continue;
+        const int id = ReserveBuildingEx(nano,pos,facing,0,group,false,true,false,zone,true,true);
+        if (id < 0) continue;
+        SetLayoutInt("native.refill." + std::to_string(id),1);
+        refilledSlots[group].ids.insert(id);
+        ++restored;
+    }
+    SetLayoutInt(key + ".cursor",cursor);
+    if (restored) circuit->LOG("[Layout][Spine] restored=%i group=%i deferred support slots",restored,group);
+    return restored;
+}
+
 bool CTerrainManager::PlanEconomySpine(const std::string& name, CCircuitDef* nano,
     CCircuitDef* reactor, CCircuitDef* converter, const AIFloat3& origin, int initialFacing,
     int maximumRows, int serviceDepth, int candidateLimit, float searchRadius, float neighbourClearance, int reactorLimit,
@@ -3602,7 +3818,11 @@ bool CTerrainManager::PlanEconomySpine(const std::string& name, CCircuitDef* nan
     if (!layoutEnabled || nano == nullptr || reactor == nullptr || converter == nullptr
         || !base_layout::IsFacingValid(initialFacing)) return false;
     if (GetLayoutInt(name + ".zone", 0) > 0) return true;
-    maximumRows = std::clamp(maximumRows, 6, 24);
+    // FRONT mini pad (owner 2026-11-30): below six rows the support block is a
+    // fixed four-column square (4 x 4 turrets) with TECH's wings around it.
+    // TECH (24) and AIR (12) pass six or more and keep the size ladder below.
+    maximumRows = std::clamp(maximumRows, 4, 24);
+    const bool compact = maximumRows < 6;
     serviceDepth = std::clamp(serviceDepth, 6, 32);
     candidateLimit = std::clamp(candidateLimit, 1, 192);
     searchRadius = std::clamp(searchRadius, 0.f, 768.f);
@@ -3657,11 +3877,11 @@ bool CTerrainManager::PlanEconomySpine(const std::string& name, CCircuitDef* nan
         const int shape = prefer ? order[index].shape : index % 6;
         const int size = 2 - shape / 2, wings = 2 - shape % 2;
         const auto& offset = offsets[oi];
-        const int rows = (6 + size * (maximumRows - 6) / 2) / 2 * 2;
+        const int rows = compact ? maximumRows / 2 * 2 : (6 + size * (maximumRows - 6) / 2) / 2 * 2;
         // Grow capacity along the spine, not by widening the early support
         // block. Four columns keep both economy banks close to shared build
         // power; extra rows provide the late-game reservation capacity.
-        const int columns = size == 0 ? 2 : 4;
+        const int columns = compact || size != 0 ? 4 : 2;
         const int face = (initialFacing + turn) % 4;
         const base_layout::Point anchor{
             int(std::lround((origin.x + offset.x2 * (prefer ? 8.f : searchRadius)) / 16.f)) * 2,
@@ -3732,9 +3952,562 @@ bool CTerrainManager::PlanEconomySpine(const std::string& name, CCircuitDef* nan
     return true;
 }
 
+// FRONT mini eco pad (owner 2026-12-02): economy_pad::Generate blueprints (a 4 x 4 or 2 x 8 turret block, a
+// 2 x 2 reactor block flush against it, converter layers flush against the turret block's other edges) are
+// searched like the economy spine: offsets round the origin, both shapes, four facings, both mirror sides.
+// Every turret site must be buildable; the best plan keeps the most reactor bays, then the most buildable
+// converter sites among the first `converters` in priority order, then the 4 x 4 shape, then the least
+// allied expansion overlap and the shortest travel. Blocked blueprint sites (the opening's T1 eco) are
+// re-reserved later by RestoreEconomyPad once their ground is free.
+// Cost: synchronous; at most candidateLimit (<= 160) templates of <= 16 + 4 + 64 sites, one memoised engine
+// probe per distinct site, no persistent cache. Test: tests/economy_pad_test.cpp.
+namespace {
+economy_pad::Plan PadPlanFromLayout(const CTerrainManager& mgr, const std::string& name, CCircuitDef* nano,
+    CCircuitDef* reactor, CCircuitDef* converter)
+{
+    const auto fp = [](CCircuitDef* d) { return base_layout::Footprint{d->GetDef()->GetXSize() / 2, d->GetDef()->GetZSize() / 2}; };
+    const int columns = mgr.GetLayoutInt(name + ".columns", 0), rows = mgr.GetLayoutInt(name + ".rows", 0);
+    const base_layout::Point origin{mgr.GetLayoutInt(name + ".x2", 0), mgr.GetLayoutInt(name + ".z2", 0)};
+    return economy_pad::Generate(origin, mgr.GetLayoutInt(name + ".facing", 0), mgr.GetLayoutInt(name + ".mirror", 0) != 0,
+        fp(nano), fp(reactor), fp(converter), columns, rows, 2, 2, mgr.GetLayoutInt(name + ".layers", 2),
+        nano->GetBuildDistance(), mgr.GetLayoutInt(name + ".minSupport", 8));
+}
+// The blueprint's sites that belong to the plan: every turret and reactor site, the first `converters`
+// converter sites in priority order.
+std::vector<const economy_pad::Site*> PadBlueprint(const economy_pad::Plan& plan, int converters)
+{
+    std::vector<const economy_pad::Site*> out;
+    int c = 0;
+    for (const auto& s : plan.sites) {
+        if (s.family == economy_pad::CONVERTER && c++ >= converters) continue;
+        out.push_back(&s);
+    }
+    return out;
+}
+} // namespace
+
+bool CTerrainManager::PlanEconomyPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor,
+    CCircuitDef* converter, const AIFloat3& origin, int initialFacing, int shapes, int converters, int convLayers,
+    int minReactors, int minSupport, int candidateLimit, float searchRadius, float neighbourClearance,
+    const std::vector<AIFloat3>& preferences, float preferenceRadius)
+{
+    SSlowCall slow("PlanEconomyPad", circuit);
+    if (!layoutEnabled || nano == nullptr || reactor == nullptr || converter == nullptr
+        || !base_layout::IsFacingValid(initialFacing) || (shapes & 3) == 0) return false;
+    if (GetLayoutInt(name + ".zone", 0) > 0) return true;
+    converters = std::clamp(converters, 0, 64);
+    convLayers = std::clamp(convLayers, 1, 3);
+    minReactors = std::clamp(minReactors, 1, 4);
+    minSupport = std::clamp(minSupport, 1, 16);
+    candidateLimit = std::clamp(candidateLimit, 1, 160);
+    searchRadius = std::clamp(searchRadius, 0.f, 768.f);
+    neighbourClearance = std::clamp(neighbourClearance, 0.f, 512.f);
+    preferenceRadius = std::clamp(preferenceRadius, 0.f, 1024.f);
+    const std::array<CCircuitDef*, 3> defs{nano, reactor, converter};
+    const auto fp = [](CCircuitDef* d) { return base_layout::Footprint{d->GetDef()->GetXSize() / 2, d->GetDef()->GetZSize() / 2}; };
+    const float reach = nano->GetBuildDistance();
+    std::vector<base_layout::Point> neighbours, samples;
+    for (const auto& p : preferences) {
+        if (neighbours.size() >= 16) break;
+        if (!std::isfinite(p.x) || !std::isfinite(p.z) || preferenceRadius <= 0) continue;
+        neighbours.push_back({int(std::lround(p.x / 8.f)), int(std::lround(p.z / 8.f))});
+        for (int z = -4; z <= 4; ++z) for (int x = -4; x <= 4; ++x) {
+            if (x * x + z * z > 16) continue;
+            const AIFloat3 q(p.x + x * preferenceRadius / 4.f, 0.f, p.z + z * preferenceRadius / 4.f);
+            if (CanReserveBuilding(nano, q, initialFacing))
+                samples.push_back({int(std::lround(q.x / 8.f)), int(std::lround(q.z / 8.f))});
+        }
+    }
+    const base_layout::Point home{int(std::lround(origin.x / 8.f)), int(std::lround(origin.z / 8.f))};
+    std::vector<base_layout::Point> offsets;
+    for (const int2& p : {int2(0,0),int2(1,0),int2(-1,0),int2(0,1),int2(0,-1),int2(1,1),int2(-1,1),int2(1,-1),int2(-1,-1)})
+        offsets.push_back({p.x, p.y});
+    const auto& starts = circuit->GetSetupManager()->GetScriptTeams();
+    std::map<std::tuple<int,int,int,int>, bool> buildable;   // this transaction only
+    economy_pad::Plan best;
+    base_layout::Point bestAnchor;
+    int bestReactors = -1, bestConverters = -1, bestShape = 9, bestOverlap = 0, tested = 0;
+    float bestTravel = 0;
+    const int perOffset = 16;   // 2 shapes x 4 facings x 2 sides
+    for (int index = 0; index < int(offsets.size()) * perOffset && tested < candidateLimit; ++index) {
+        const int oi = index / perOffset, rest = index % perOffset;
+        const int shape = rest / 8, turn = (rest / 2) % 4;
+        const bool mirror = (rest & 1) != 0;
+        if ((shapes & (1 << shape)) == 0) continue;
+        ++tested;
+        const int face = (initialFacing + turn) % 4;
+        const base_layout::Point anchor{
+            int(std::lround((origin.x + offsets[oi].x2 * searchRadius) / 16.f)) * 2,
+            int(std::lround((origin.z + offsets[oi].z2 * searchRadius) / 16.f)) * 2};
+        const int columns = shape == 0 ? 4 : 2, rows = shape == 0 ? 4 : 8;
+        auto plan = economy_pad::Generate(anchor, face, mirror, fp(nano), fp(reactor), fp(converter),
+            columns, rows, 2, 2, convLayers, reach, minSupport);
+        if (plan.sites.empty()) continue;
+        const auto blueprint = PadBlueprint(plan, converters);
+        base_layout::Rect bounds;
+        bool first = true;
+        for (const auto* s : blueprint) {
+            const auto r = base_layout::RectFromCentre(s->slot.centre, s->slot.footprint, face);
+            if (first) { bounds = r; first = false; continue; }
+            bounds.minX = std::min(bounds.minX, r.minX); bounds.minZ = std::min(bounds.minZ, r.minZ);
+            bounds.maxX = std::max(bounds.maxX, r.maxX); bounds.maxZ = std::max(bounds.maxZ, r.maxZ);
+        }
+        if (!base_layout::InBounds(bounds, blockingMap.columns, blockingMap.rows)
+            || IsAllyLayoutRectBlocked(int2(bounds.minX, bounds.minZ), int2(bounds.maxX, bounds.maxZ))) continue;
+        bool neighbour = false;
+        for (const auto& start : starts) {
+            if (!start.known || start.team == circuit->GetTeamId() || start.allyTeam != circuit->GetAllyTeamId()) continue;
+            if (economy_spine::TouchesStart(bounds, start.pos.x, start.pos.z, neighbourClearance)) { neighbour = true; break; }
+        }
+        if (neighbour) continue;
+        int support = 0, reactors = 0, convs = 0;
+        for (const auto* s : blueprint) {
+            const auto key = std::make_tuple(int(s->family), s->slot.centre.x2, s->slot.centre.z2, face);
+            auto [it, inserted] = buildable.try_emplace(key, false);
+            if (inserted) it->second = CanReserveBuilding(defs[s->family],
+                AIFloat3(s->slot.centre.x2 * 8.f, 0.f, s->slot.centre.z2 * 8.f), face);
+            if (!it->second) continue;
+            support += s->family == economy_pad::SUPPORT;
+            reactors += s->family == economy_pad::REACTOR;
+            convs += s->family == economy_pad::CONVERTER;
+        }
+        if (support < columns * rows || reactors < minReactors) continue;
+        const int overlap = economy_spine::ExpansionOverlap(bounds, samples);
+        const float travel = economy_spine::DistanceSquared(anchor, home);
+        const bool better = best.sites.empty() || reactors > bestReactors
+            || (reactors == bestReactors && (convs > bestConverters
+            || (convs == bestConverters && (shape < bestShape
+            || (shape == bestShape && (overlap < bestOverlap || (overlap == bestOverlap && travel < bestTravel)))))));
+        if (!better) continue;
+        best = std::move(plan); bestAnchor = anchor;
+        bestReactors = reactors; bestConverters = convs; bestShape = shape; bestOverlap = overlap; bestTravel = travel;
+    }
+    if (best.sites.empty()) {
+        circuit->LOG("[Layout][Pad] %s: no plan in %i candidates", name.c_str(), tested);
+        return false;
+    }
+    const auto blueprint = PadBlueprint(best, converters);
+    base_layout::Rect bounds;
+    bool first = true;
+    for (const auto* s : blueprint) {
+        const auto r = base_layout::RectFromCentre(s->slot.centre, s->slot.footprint, best.facing);
+        if (first) { bounds = r; first = false; continue; }
+        bounds.minX = std::min(bounds.minX, r.minX); bounds.minZ = std::min(bounds.minZ, r.minZ);
+        bounds.maxX = std::max(bounds.maxX, r.maxX); bounds.maxZ = std::max(bounds.maxZ, r.maxZ);
+    }
+    const auto centre = base_layout::CentreOf(bounds);
+    const int zone = ReserveZone(AIFloat3(centre.x2 * 8.f, 0.f, centre.z2 * 8.f), 0, bounds.Width() * 8.f, bounds.Depth() * 8.f, false);
+    if (zone == 0) return false;
+    std::array<int,3> groups{nextGroupId++, nextGroupId++, nextGroupId++};
+    for (int g : groups) SetLayoutInt("pad.group." + std::to_string(g), 1);
+    int held[3] = {0, 0, 0};
+    for (const auto* s : blueprint) {
+        const AIFloat3 pos(s->slot.centre.x2 * 8.f, 0.f, s->slot.centre.z2 * 8.f);
+        const int id = ReserveBuildingEx(defs[s->family], pos, s->slot.facing, 0, groups[s->family], false, true, false, zone, true);
+        if (id >= 0) ++held[s->family];
+        else if (s->family == economy_pad::SUPPORT) { ReleaseZone(zone); return false; }
+    }
+    // Headless 12-02 round 2: before any work starts a zone is only a ZONE claim, which allied layouts on higher
+    // tiers (AIR, TECH) may overlay; their overlap then killed the pad's turret slots and made every other bay
+    // unbuildable (CanActivateZone). The pad is committed at once, as a zone is when its first slot is claimed.
+    if (activeLayoutZones.insert(zone).second) {
+        layoutInts["native.activeZone." + std::to_string(zone)] = 1;
+        ShareZone(zone);
+    }
+    SetLayoutInt(name + ".zone", zone);
+    SetLayoutInt(name + ".support", groups[0]);
+    SetLayoutInt(name + ".reactor", groups[1]);
+    SetLayoutInt(name + ".converter", groups[2]);
+    SetLayoutInt(name + ".facing", best.facing);
+    SetLayoutInt(name + ".mirror", best.mirrored ? 1 : 0);
+    SetLayoutInt(name + ".columns", best.columns);
+    SetLayoutInt(name + ".rows", best.rows);
+    SetLayoutInt(name + ".layers", convLayers);
+    SetLayoutInt(name + ".minSupport", minSupport);
+    SetLayoutInt(name + ".converters", converters);
+    SetLayoutInt(name + ".x2", bestAnchor.x2); SetLayoutInt(name + ".z2", bestAnchor.z2);
+    SetLayoutInt(name + ".x", bestAnchor.x2 * 8); SetLayoutInt(name + ".z", bestAnchor.z2 * 8);
+    // the blueprint's defs, for the overlay's not-yet-held bays (DescribeLayout)
+    SetLayoutInt(name + ".defS", nano->GetId()); SetLayoutInt(name + ".defR", reactor->GetId());
+    SetLayoutInt(name + ".defC", converter->GetId());
+    SetLayoutInt(name + ".minX", bounds.minX); SetLayoutInt(name + ".minZ", bounds.minZ);
+    SetLayoutInt(name + ".maxX", bounds.maxX); SetLayoutInt(name + ".maxZ", bounds.maxZ);
+    circuit->LOG("[Layout][Pad] %s columns=%i rows=%i facing=%i mirror=%i turrets=%i reactors=%i converters=%i/%i candidates=%i at=(%i,%i)",
+        name.c_str(), best.columns, best.rows, best.facing, best.mirrored ? 1 : 0, held[0], held[1], held[2], converters,
+        tested, bestAnchor.x2 * 8, bestAnchor.z2 * 8);
+    return true;
+}
+
+int CTerrainManager::RestoreEconomyPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor,
+    CCircuitDef* converter, int budget)
+{
+    if (!layoutEnabled || nano == nullptr || reactor == nullptr || converter == nullptr || budget <= 0) return 0;
+    const int zone = GetLayoutInt(name + ".zone", 0);
+    const auto zit = zones.find(zone);
+    if (zit == zones.end()) return 0;
+    const auto plan = PadPlanFromLayout(*this, name, nano, reactor, converter);
+    if (plan.sites.empty()) return 0;
+    const std::array<CCircuitDef*, 3> defs{nano, reactor, converter};
+    const std::array<int,3> groups{GetLayoutInt(name + ".support", 0), GetLayoutInt(name + ".reactor", 0), GetLayoutInt(name + ".converter", 0)};
+    // O(S + B): S <= 84 blueprint sites, at most `budget` (<= 32) engine probes per call
+    const auto& bounds = zit->second;
+    int restored = 0, probes = 0;
+    for (const auto* s : PadBlueprint(plan, GetLayoutInt(name + ".converters", 0))) {
+        if (probes >= std::min(budget, 32)) break;
+        CCircuitDef* def = defs[s->family];
+        AIFloat3 pos(s->slot.centre.x2 * 8.f, 0.f, s->slot.centre.z2 * 8.f);
+        pos = Pos2BuildPos(def, pos, s->slot.facing);
+        if (FindSlotAt(def, pos) >= 0) continue;   // already held
+        int2 a, b;
+        if (!ReservationCells(def, pos, s->slot.facing, a, b) || a.x < bounds.c1.x || a.y < bounds.c1.y
+            || b.x > bounds.c2.x || b.y > bounds.c2.y || !IsSlotFree(a, b, zone, -1)) continue;
+        ++probes;
+        if (!IsEngineBuildable(def, pos, s->slot.facing)) continue;
+        const int id = ReserveBuildingEx(def, pos, s->slot.facing, 0, groups[s->family], false, true, false, zone, true, true);
+        if (id >= 0) ++restored;
+    }
+    if (restored) circuit->LOG("[Layout][Pad] %s restored=%i blueprint slots", name.c_str(), restored);
+    return restored;
+}
+
+int CTerrainManager::ReserveInZone(CCircuitDef* def, const AIFloat3& pos, int facing, int zone, int group)
+{
+    if (!layoutEnabled || def == nullptr || zones.find(zone) == zones.end()) return -1;
+    return ReserveBuildingEx(def, pos, facing, 0, group, false, true, false, zone, true);
+}
+
+// AIR eco pad v13 (owner 2026-12-04): partial-fit pad search. air_pad::Generate blueprints (a 4 x rows turret block,
+// rows minRows..maxRows, twelve reactors flush against it, converters on the edges left) are searched over a grid of
+// anchors round the origin (nearest first), largest block first, two turns x two mirror sides. Each blueprint site is
+// classed FREE (CanReserveBuilding), CLEARABLE (only friendly structures we may reclaim stand on it: no extractor,
+// geo, factory or anything over clearCost metal, which keeps fusions and AFUS) or BLOCKED; blocked sites are dropped
+// one by one (the 80% rules of air_pad), so a few rocks, a slope corner or one allied plan no longer reject the pad.
+// Allied plans are honoured per site (CanReserveBuilding sees them), never by refusing the whole bounds.
+// The chosen sites are stored (name.s<i>) so restore, the script and the reclaim hand-over read one blueprint.
+// Zones: one committed zone over the bounds when no allied plan touches them, else one committed zone per site
+// (a site with an allied structure on it gets its zone once that structure is gone, in RestoreAirEcoPad).
+// Committed zones are seen by every tier: FRONT, TECH and the spam labs keep off the pad; AIR's own unscoped
+// placements keep off it too (IsSlotFreeIndexed), only ReserveInZone (transitory eco, the pad itself) may build.
+// Cost: synchronous, planning time only; <= candidateLimit (<= 256) blueprints of <= 64 + 24 + 96 sites, one
+// memoised classification per distinct site and at most AirPadProbeLimit engine probes in all; no persistent
+// cache, no per-frame work. Test: tests/air_pad_test.cpp.
+namespace {
+constexpr int AirPadProbeLimit = 6000;
+constexpr int AirPadMaxSites = 184;
+int PackAirPadSite(int family, int fit, int x2, int z2) { return family + 4 * fit + 16 * (x2 + 4096 * z2); }
+void UnpackAirPadSite(int v, int& family, int& fit, int& x2, int& z2)
+{
+    family = v & 3; fit = (v >> 2) & 3;
+    const int p = v >> 4;
+    x2 = p % 4096; z2 = p / 4096;
+}
+base_layout::Footprint AirPadFootprint(CCircuitDef* d) { return {d->GetDef()->GetXSize() / 2, d->GetDef()->GetZSize() / 2}; }
+} // namespace
+
+// A structure the pad may reclaim: not mobile, not a factory, not an extractor or geo plant, at most clearCost metal
+// (wind, solar, T1 converters, light porc, construction turrets; never a fusion or AFUS).
+bool CTerrainManager::IsAirPadClearableKind(CCircuitDef* d, float clearCost) const
+{
+    return d != nullptr && d->GetDef() != nullptr && !d->IsMobile() && !d->IsBuilder() && d->GetExtractsM() <= 0.f
+        && !d->GetDef()->IsNeedGeo() && d->GetCostM() <= clearCost;
+}
+
+bool CTerrainManager::IsAirPadSiteClearable(CCircuitDef* cdef, const AIFloat3& position, int facing, float clearCost)
+{
+    if (cdef == nullptr || clearCost <= 0.f) return false;
+    const AIFloat3 pos = Pos2BuildPos(cdef, position, facing);
+    int2 c1, c2;
+    if (!ReservationCells(cdef, pos, facing, c1, c2)) return false;
+    for (int z = c1.y; z < c2.y; ++z) for (int x = c1.x; x < c2.x; ++x)
+        if (!blockingMap.IsInBounds(x, z) || blockingMap.IsResourceSite(x, z)) return false;
+    const float radius = std::max(c2.x - c1.x, c2.y - c1.y) * SQUARE_SIZE * 2.f + 96.f;
+    const int frame = circuit->GetLastFrame();
+    std::vector<int> own;
+    bool ally = false;
+    for (int id : circuit->GetCallback()->GetFriendlyUnitIdsIn(pos, radius, false)) {
+        CAllyUnit* u = circuit->GetFriendlyUnit(id);
+        if (u == nullptr || u->GetCircuitDef() == nullptr || u->GetCircuitDef()->IsMobile()) continue;
+        const int f = u->GetUnit()->GetBuildingFacing();
+        int2 a, b;
+        if (!ReservationCells(u->GetCircuitDef(), u->GetPos(frame) + u->GetCircuitDef()->GetMidPosOffset(f), f, a, b)
+            || a.x >= c2.x || c1.x >= b.x || a.y >= c2.y || c1.y >= b.y) continue;
+        if (!IsAirPadClearableKind(u->GetCircuitDef(), clearCost)) return false;
+        if (u->GetUnit()->GetTeam() == circuit->GetTeamId()) own.push_back(id); else ally = true;
+    }
+    if (own.empty() && !ally) return false;   // terrain, a plan or a reservation: nothing to reclaim
+    std::string allyDefs;
+    return ClearedReserveBlock(cdef, pos, facing, own, ally, allyDefs).empty() && CanBeBuiltAt(cdef, pos);
+}
+
+bool CTerrainManager::PlanAirEcoPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor,
+    CCircuitDef* converter, const AIFloat3& origin, int initialFacing, int minRows, int maxRows, int reactors,
+    int converters, int candidateLimit, float searchRadius, float neighbourClearance, float clearCost, int reactorLead,
+    int converterLead)
+{
+    SSlowCall slow("PlanAirEcoPad", circuit);
+    if (!layoutEnabled || nano == nullptr || reactor == nullptr || converter == nullptr
+        || !base_layout::IsFacingValid(initialFacing)) return false;
+    if (GetLayoutInt(name + ".zone", 0) > 0) return true;
+    maxRows = std::clamp(maxRows, 4, 16);
+    minRows = std::clamp(minRows, 4, maxRows);
+    candidateLimit = std::clamp(candidateLimit, 1, 256);
+    searchRadius = std::clamp(searchRadius, 0.f, 1536.f);
+    neighbourClearance = std::clamp(neighbourClearance, 0.f, 512.f);
+    const std::array<CCircuitDef*, 3> defs{nano, reactor, converter};
+    air_pad::Params params;
+    params.nano = AirPadFootprint(nano); params.reactor = AirPadFootprint(reactor); params.converter = AirPadFootprint(converter);
+    params.columns = 4;
+    params.reactors = std::clamp(reactors, 1, 24);
+    params.converters = std::clamp(converters, 0, 96);
+    params.reach = nano->GetBuildDistance();
+    // Anchors: a 5 x 5 grid at half the search radius, inside the radius, nearest first.
+    const base_layout::Point home{int(std::lround(origin.x / 8.f)), int(std::lround(origin.z / 8.f))};
+    std::vector<base_layout::Point> anchors;
+    const float step = searchRadius / 2.f;
+    for (int j = -2; j <= 2; ++j) for (int i = -2; i <= 2; ++i) {
+        if (i * i + j * j > 5 || (step <= 0.f && (i != 0 || j != 0))) continue;
+        anchors.push_back({int(std::lround((origin.x + i * step) / 16.f)) * 2, int(std::lround((origin.z + j * step) / 16.f)) * 2});
+    }
+    std::stable_sort(anchors.begin(), anchors.end(), [&](const base_layout::Point& a, const base_layout::Point& b) {
+        return air_pad::DistanceSquared(a, home) < air_pad::DistanceSquared(b, home);
+    });
+    const auto& starts = circuit->GetSetupManager()->GetScriptTeams();
+    std::map<std::tuple<int,int,int,int>, air_pad::Fit> memo;   // this transaction only
+    int probes = 0, tested = 0;
+    air_pad::Plan best;
+    air_pad::Rank bestRank;
+    base_layout::Point bestAnchor;
+    bool done = false;
+    for (const auto& anchor : anchors) {
+        for (int rows = maxRows / 2 * 2; rows >= minRows && !done; rows -= 2) {
+            for (int orient = 0; orient < 4 && !done; ++orient) {
+                if (tested >= candidateLimit || probes >= AirPadProbeLimit) { done = true; break; }
+                ++tested;
+                const int face = (initialFacing + orient / 2) % 4;
+                const bool mirror = (orient & 1) != 0;
+                params.rows = rows;
+                auto classify = [&](air_pad::Family f, const base_layout::Slot& s) {
+                    const auto key = std::make_tuple(int(f), s.centre.x2, s.centre.z2, face);
+                    auto it = memo.find(key);
+                    if (it != memo.end()) return it->second;
+                    ++probes;
+                    const AIFloat3 pos(s.centre.x2 * 8.f, 0.f, s.centre.z2 * 8.f);
+                    air_pad::Fit fit = air_pad::BLOCKED;
+                    if (CanReserveBuilding(defs[f], pos, face)) fit = air_pad::FREE;
+                    else if (IsAirPadSiteClearable(defs[f], pos, face, clearCost)) fit = air_pad::CLEARABLE;
+                    memo.emplace(key, fit);
+                    return fit;
+                };
+                auto plan = air_pad::Generate(anchor, face, mirror, params, classify);
+                if (!plan.accepted || !base_layout::InBounds(plan.bounds, blockingMap.columns, blockingMap.rows)) continue;
+                bool neighbour = false;
+                for (const auto& start : starts) {
+                    if (!start.known || start.team == circuit->GetTeamId() || start.allyTeam != circuit->GetAllyTeamId()) continue;
+                    if (economy_spine::TouchesStart(plan.bounds, start.pos.x, start.pos.z, neighbourClearance)) { neighbour = true; break; }
+                }
+                if (neighbour) continue;
+                const auto rank = air_pad::RankOf(plan, air_pad::DistanceSquared(anchor, home));
+                if (best.accepted && !air_pad::Better(rank, bestRank)) continue;
+                best = std::move(plan); bestRank = rank; bestAnchor = anchor;
+                // a whole largest block with every reactor and converter and nothing to clear cannot be beaten
+                // by anything farther away
+                if (rows == maxRows / 2 * 2 && best.turrets == best.turretsPlanned && best.reactors == params.reactors
+                    && best.converters == params.converters && best.clearable == 0) done = true;
+            }
+        }
+        if (done) break;
+    }
+    if (!best.accepted) {
+        circuit->LOG("[Layout][AirPad] %s: no plan in %i candidates (%i probes)", name.c_str(), tested, probes);
+        return false;
+    }
+    if (int(best.sites.size()) > AirPadMaxSites) best.sites.resize(AirPadMaxSites);
+    std::array<int,3> groups{nextGroupId++, nextGroupId++, nextGroupId++};
+    for (int g : groups) SetLayoutInt("pad.group." + std::to_string(g), 1);
+    // Zones: the bounds when nothing allied touches them, else one per run of sites.
+    std::vector<int> made;
+    auto commit = [&](int zone) {
+        if (activeLayoutZones.insert(zone).second) {
+            layoutInts["native.activeZone." + std::to_string(zone)] = 1;
+            ShareZone(zone);
+        }
+        made.push_back(zone);
+    };
+    const auto centre = base_layout::CentreOf(best.bounds);
+    const int whole = IsAllyLayoutRectBlocked(int2(best.bounds.minX, best.bounds.minZ), int2(best.bounds.maxX, best.bounds.maxZ))
+        ? 0 : ReserveZone(AIFloat3(centre.x2 * 8.f, 0.f, centre.z2 * 8.f), 0, best.bounds.Width() * 8.f, best.bounds.Depth() * 8.f, false);
+    if (whole != 0) commit(whole);
+    // An allied entry touches the bounds: hold runs of consecutive sites (the planner emits them block by block)
+    // under one zone each, grown while the run's rect stays clear of allies and tight (area <= 2x its sites),
+    // instead of one zone per site (Glitters 2026-12-04: 71 zones for one pad).
+    std::vector<int> siteZone(best.sites.size(), whole);
+    if (whole == 0) {
+        auto rectOf = [&](size_t k) { return base_layout::RectFromCentre(best.sites[k].slot.centre, best.sites[k].slot.footprint, best.facing); };
+        auto area = [](const base_layout::Rect& r) { return r.Width() * r.Depth(); };
+        for (size_t i = 0; i < best.sites.size();) {
+            base_layout::Rect run = rectOf(i);
+            if (IsAllyLayoutRectBlocked(int2(run.minX, run.minZ), int2(run.maxX, run.maxZ))) { ++i; continue; }
+            int sum = area(run);
+            size_t j = i + 1;
+            for (; j < best.sites.size() && j - i < 24; ++j) {
+                const auto r = rectOf(j);
+                const base_layout::Rect u{std::min(run.minX, r.minX), std::min(run.minZ, r.minZ), std::max(run.maxX, r.maxX), std::max(run.maxZ, r.maxZ)};
+                if (area(u) > 2 * (sum + area(r)) || IsAllyLayoutRectBlocked(int2(u.minX, u.minZ), int2(u.maxX, u.maxZ))) break;
+                run = u;
+                sum += area(r);
+            }
+            const auto c = base_layout::CentreOf(run);
+            const int zone = ReserveZone(AIFloat3(c.x2 * 8.f, 0.f, c.z2 * 8.f), 0, run.Width() * 8.f, run.Depth() * 8.f, false);
+            if (zone != 0) {
+                commit(zone);
+                for (size_t k = i; k < j; ++k) siteZone[k] = zone;
+            }
+            i = j;
+        }
+    }
+    int held[3] = {0, 0, 0}, deferred = 0;
+    for (size_t i = 0; i < best.sites.size(); ++i) {
+        const auto& s = best.sites[i];
+        SetLayoutInt(name + ".s" + std::to_string(i), PackAirPadSite(int(s.family), int(s.fit), s.slot.centre.x2, s.slot.centre.z2));
+        const int zone = siteZone[i];
+        if (zone == 0) { ++deferred; continue; }   // an allied structure stands there: RestoreAirEcoPad
+        SetLayoutInt(name + ".sz" + std::to_string(i), zone);
+        if (s.fit != air_pad::FREE) continue;   // clearable: reserved once its blockers are reclaimed
+        // Reactor and converter bays are held only `lead` ahead of construction: the rest of the pad's ground stays
+        // open (inside the zone) for AIR's transitory wind, solar and T1 converters, which are reclaimed and replaced
+        // bay by bay (RestoreAirEcoPad). Turret sites are all held at once.
+        if ((s.family == air_pad::REACTOR && held[1] >= reactorLead) || (s.family == air_pad::CONVERTER && held[2] >= converterLead)) continue;
+        const AIFloat3 pos(s.slot.centre.x2 * 8.f, 0.f, s.slot.centre.z2 * 8.f);
+        if (ReserveBuildingEx(defs[s.family], pos, s.slot.facing, 0, groups[s.family], false, true, false, zone, true) >= 0)
+            ++held[s.family];
+    }
+    if (made.empty()) {
+        circuit->LOG("[Layout][AirPad] %s: no zone could be held", name.c_str());
+        return false;
+    }
+    SetLayoutInt(name + ".zone", made.front());
+    SetLayoutInt(name + ".zones", int(made.size()));
+    SetLayoutInt(name + ".sites", int(best.sites.size()));
+    SetLayoutInt(name + ".support", groups[0]);
+    SetLayoutInt(name + ".reactor", groups[1]);
+    SetLayoutInt(name + ".converter", groups[2]);
+    SetLayoutInt(name + ".facing", best.facing);
+    SetLayoutInt(name + ".mirror", best.mirrored ? 1 : 0);
+    SetLayoutInt(name + ".columns", best.columns);
+    SetLayoutInt(name + ".rows", best.rows);
+    SetLayoutInt(name + ".x2", bestAnchor.x2); SetLayoutInt(name + ".z2", bestAnchor.z2);
+    SetLayoutInt(name + ".x", bestAnchor.x2 * 8); SetLayoutInt(name + ".z", bestAnchor.z2 * 8);
+    SetLayoutInt(name + ".minX", best.bounds.minX); SetLayoutInt(name + ".minZ", best.bounds.minZ);
+    SetLayoutInt(name + ".maxX", best.bounds.maxX); SetLayoutInt(name + ".maxZ", best.bounds.maxZ);
+    circuit->LOG("[Layout][AirPad] %s %ix%i facing=%i mirror=%i turrets=%i/%i reactors=%i converters=%i clearable=%i "
+        "held=%i/%i/%i zones=%i deferred=%i candidates=%i probes=%i at=(%i,%i)",
+        name.c_str(), best.columns, best.rows, best.facing, best.mirrored ? 1 : 0, best.turrets, best.turretsPlanned,
+        best.reactors, best.converters, best.clearable, held[0], held[1], held[2], int(made.size()), deferred, tested, probes,
+        bestAnchor.x2 * 8, bestAnchor.z2 * 8);
+    return true;
+}
+
+// Blueprint site i of an AIR pad: family (0 turret, 1 reactor, 2 converter) + 4 when it was clearable at planning
+// time, its centre in pos, the pad slot holding it (-1 none) and its zone (0 none yet); -1 past the end. O(log S).
+int CTerrainManager::AirEcoPadSite(const std::string& name, int index, AIFloat3& pos, int& slot, int& zone,
+    CCircuitDef* def)
+{
+    slot = -1; zone = 0;
+    if (index < 0 || index >= GetLayoutInt(name + ".sites", 0)) return -1;
+    const int v = GetLayoutInt(name + ".s" + std::to_string(index), -1);
+    if (v < 0) return -1;
+    int family, fit, x2, z2;
+    UnpackAirPadSite(v, family, fit, x2, z2);
+    pos = AIFloat3(x2 * 8.f, 0.f, z2 * 8.f);
+    zone = GetLayoutInt(name + ".sz" + std::to_string(index), 0);
+    if (zone != 0 && zones.find(zone) == zones.end()) zone = 0;
+    if (def != nullptr) slot = FindSlotAt(def, Pos2BuildPos(def, pos, GetLayoutInt(name + ".facing", 0)));
+    return family + (fit == air_pad::CLEARABLE ? 4 : 0);
+}
+
+// Re-reserves blueprint sites that hold no slot: a deferred site zone is taken once nothing allied stands there,
+// a site whose transitory eco or allied blocker was reclaimed is reserved once the engine accepts it.
+// O(S) layout reads, at most min(budget, 32) engine probes per call.
+int CTerrainManager::RestoreAirEcoPad(const std::string& name, CCircuitDef* nano, CCircuitDef* reactor,
+    CCircuitDef* converter, int budget, int reactorLead, int converterLead)
+{
+    if (!layoutEnabled || nano == nullptr || reactor == nullptr || converter == nullptr || budget <= 0) return 0;
+    const int sites = GetLayoutInt(name + ".sites", 0);
+    if (sites <= 0 || GetLayoutInt(name + ".zone", 0) <= 0) return 0;
+    const std::array<CCircuitDef*, 3> defs{nano, reactor, converter};
+    const std::array<int,3> groups{GetLayoutInt(name + ".support", 0), GetLayoutInt(name + ".reactor", 0), GetLayoutInt(name + ".converter", 0)};
+    const int facing = GetLayoutInt(name + ".facing", 0);
+    // Free (held, unbuilt) bays per family: a reactor or converter bay is taken only while fewer than its lead wait.
+    std::array<int,3> lead{1 << 20, std::max(0, reactorLead), std::max(0, converterLead)}, waiting{0, 0, 0};
+    std::vector<int> open;   // site indices without a slot, in priority order
+    for (int i = 0; i < sites; ++i) {
+        const int v = GetLayoutInt(name + ".s" + std::to_string(i), -1);
+        if (v < 0) continue;
+        int family, fit, x2, z2;
+        UnpackAirPadSite(v, family, fit, x2, z2);
+        CCircuitDef* def = defs[family];
+        const int id = FindSlotAt(def, Pos2BuildPos(def, AIFloat3(x2 * 8.f, 0.f, z2 * 8.f), facing));
+        if (id < 0) { open.push_back(i); continue; }
+        const auto rit = reservations.find(id);
+        if (rit != reservations.end() && rit->second.unitId == 0 && !rit->second.consumed) ++waiting[family];
+    }
+    int restored = 0, probes = 0;
+    for (int i : open) {
+        if (probes >= std::min(budget, 32)) break;
+        const int v = GetLayoutInt(name + ".s" + std::to_string(i), -1);
+        int family, fit, x2, z2;
+        UnpackAirPadSite(v, family, fit, x2, z2);
+        if (waiting[family] >= lead[family]) continue;
+        CCircuitDef* def = defs[family];
+        const AIFloat3 pos = Pos2BuildPos(def, AIFloat3(x2 * 8.f, 0.f, z2 * 8.f), facing);
+        int2 a, b;
+        if (!ReservationCells(def, pos, facing, a, b)) continue;
+        const std::string zkey = name + ".sz" + std::to_string(i);
+        int zone = GetLayoutInt(zkey, 0);
+        if (zone == 0 || zones.find(zone) == zones.end()) {
+            ++probes;
+            if (IsAllyLayoutRectBlocked(a, b)) continue;
+            zone = ReserveZone(AIFloat3(x2 * 8.f, 0.f, z2 * 8.f), 0, (b.x - a.x) * 8.f, (b.y - a.y) * 8.f, false);
+            if (zone == 0) continue;
+            if (activeLayoutZones.insert(zone).second) {
+                layoutInts["native.activeZone." + std::to_string(zone)] = 1;
+                ShareZone(zone);
+            }
+            SetLayoutInt(zkey, zone);
+            SetLayoutInt(name + ".zones", GetLayoutInt(name + ".zones", 0) + 1);
+        }
+        if (!IsSlotFree(a, b, zone, -1)) continue;
+        ++probes;
+        if (!IsEngineBuildable(def, pos, facing)) continue;
+        if (ReserveBuildingEx(def, pos, facing, 0, groups[family], false, true, false, zone, true, true) >= 0) {
+            ++restored; ++waiting[family];
+        }
+    }
+    if (restored) circuit->LOG("[Layout][AirPad] %s restored=%i blueprint slots", name.c_str(), restored);
+    return restored;
+}
+
 int CTerrainManager::ReserveZone(const AIFloat3& centre, int facing, float halfAcross, float halfAlong, bool corridor)
 {
 	return ReserveZoneMasked(centre,facing,halfAcross,halfAlong,corridor,static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL));
+}
+
+int CTerrainManager::ReserveClearingZone(const AIFloat3& centre, int facing, float halfAcross, float halfAlong)
+{
+    return ReserveZoneMasked(centre, facing, halfAcross, halfAlong, false,
+        static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL), false, true);
+}
+
+int CTerrainManager::ReserveClearingBuilding(CCircuitDef* def, const AIFloat3& position, int facing, int zone)
+{
+    const auto it = zones.find(zone);
+    if (it == zones.end() || GetLayoutInt("native.clearingZone." + std::to_string(zone), 0) == 0
+        || def == nullptr || facing < 0 || facing > 3) return -1;
+    const auto pos = Pos2BuildPos(def, position, facing);
+    int2 a, b;
+    if (!ReservationCells(def, pos, facing, a, b) || a.x < it->second.c1.x || a.y < it->second.c1.y
+        || b.x > it->second.c2.x || b.y > it->second.c2.y || !IsEngineBuildable(def, pos, facing)) return -1;
+    return ReserveBuildingEx(def, pos, facing, 0, 0, true, false, false, zone, true);
 }
 
 int CTerrainManager::ReserveZoneAroundAllies(const AIFloat3& centre, int facing, float halfAcross, float halfAlong)
@@ -3744,7 +4517,7 @@ int CTerrainManager::ReserveZoneAroundAllies(const AIFloat3& centre, int facing,
 }
 
 int CTerrainManager::ReserveZoneMasked(const AIFloat3& centre, int facing, float halfAcross, float halfAlong,
-	bool corridor, SBlockingMap::SM blockingMask, bool allyHoles)
+	bool corridor, SBlockingMap::SM blockingMask, bool allyHoles, bool clearing)
 {
 	SSlowCall slow("ReserveZone", circuit);
 	if (!layoutEnabled) {
@@ -3782,7 +4555,15 @@ int CTerrainManager::ReserveZoneMasked(const AIFloat3& centre, int facing, float
 		}
 		if ((c1.x >= c2.x) || (c1.y >= c2.y)) return 0;
 	}
-	if (IsAllyLayoutRectBlocked(c1, c2) || FactoryCorridorBlocked(c1,c2)) return 0;
+	if (clearing ? !circuit->GetAllyTeam()->GetLayoutReservations().CanClear({c1.x,c1.y,c2.x,c2.y})
+                 : IsAllyLayoutRectBlocked(c1, c2)) return 0;
+    // A later district from this owner must not take the clearing rectangle.
+    for (int lease : clearingZones) {
+        const auto it = zones.find(lease);
+        if (it != zones.end() && allied_layout::Rect{c1.x,c1.y,c2.x,c2.y}.Overlaps(
+            {it->second.c1.x,it->second.c1.y,it->second.c2.x,it->second.c2.y})) return 0;
+    }
+    if (FactoryCorridorBlocked(c1,c2)) return 0;
     // Keep immutable resource sites as holes, even when their surrounding
     // envelope is shared with allies. IsAllyLayoutBlocked admits only the
     // matching resource building on the whole protected plot; IsSlotFree and
@@ -3804,11 +4585,15 @@ int CTerrainManager::ReserveZoneMasked(const AIFloat3& centre, int facing, float
 	const int total = (c2.x - c1.x) * (c2.y - c1.y);
 	circuit->LOG("RESERVE: %s %i at (%.0f, %.0f) facing %i, %ix%i cells: %i of %i held",
 			corridor ? "corridor" : "zone", id, centre.x, centre.z, facing, c2.x - c1.x, c2.y - c1.y, cells, total);
-	if (cells == 0) {
+	if (cells == 0 && !clearing) {
 		--nextZoneId;
 		return 0;
 	}
 	zones[id] = SZone{id, c1, c2, corridor, cells};
+    if (clearing) {
+        layoutInts["native.clearingZone." + std::to_string(id)] = 1;
+        layoutInts["native.activeZone." + std::to_string(id)] = 1;
+    }
 	ShareZone(id);
 	return id;
 }
@@ -3850,9 +4635,9 @@ void CTerrainManager::ReleaseZone(int id)
 		}
 	}
 	for (int rid : ids) {
-		circuit->GetAllyTeam()->GetLayoutReservations().Erase(circuit->GetTeamId(), allied_layout::Reservations::SLOT, rid);
-		localReservations.EraseSlot(rid);
-		EraseReservation(rid);
+		// Scoped slots can occupy former structure holes with no zone underlay.
+        // Release normally so those exact cells do not remain RESERVED forever.
+        ReleaseReservation(rid);
 	}
 	const SZone& zn = it->second;
 	for (int z = zn.c1.y; z < zn.c2.y; ++z) {
@@ -3871,6 +4656,8 @@ void CTerrainManager::ReleaseZone(int id)
 	localReservations.EraseZone(it->first);
     layoutInts.erase("native.activeZone." + std::to_string(id));
     activeLayoutZones.erase(id);
+    clearingZones.erase(id);
+    layoutInts.erase("native.clearingZone." + std::to_string(id));
 	zones.erase(it);
 }
 
@@ -4074,12 +4861,16 @@ AIFloat3 CTerrainManager::PackNearPoint(CCircuitDef* cdef, const AIFloat3& pos, 
 }
 
 AIFloat3 CTerrainManager::FindDropSpot(CCircuitUnit* cargo, const AIFloat3& around, float maxRadius,
-		const std::vector<AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat, float maxAirThreat)
+		const std::vector<AIFloat3>& avoid, float avoidRadius, float maxSurfaceThreat, float maxAirThreat, bool walkOnly)
 {
 	if (cargo == nullptr) {
 		return -RgtVector;
 	}
-	const SBlockingMap::SM solid = static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
+	// walkOnly: a unit walking out of the way may stand on planned ground
+	const SBlockingMap::SM solid = walkOnly
+			? static_cast<SBlockingMap::SM>(static_cast<unsigned short>(SBlockingMap::StructMask::ALL)
+				& ~static_cast<unsigned short>(SBlockingMap::StructMask::RESERVED))
+			: static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
 	CMap* map = circuit->GetMap();
 	SMobileType* cargoMove = GetMobileTypeById(cargo->GetCircuitDef()->GetMobileId());
 	std::vector<layout_rank::Pt> refused;  // D-091 via D-094
@@ -4123,9 +4914,94 @@ AIFloat3 CTerrainManager::FindDropSpot(CCircuitUnit* cargo, const AIFloat3& arou
 			if (!cargo->GetCircuitDef()->IsAbleToSwim() && !cargo->GetCircuitDef()->IsAmphibious() && (p.y < 0.f)) {
 				continue;  // a land unit is not set down in water
 			}
+			// 12-02 (Nuclear Winter test: every area unload near the drop was refused
+			// at once): the engine's own test for where this unit can stand - slope
+			// for its move type, cliffs, buildings - the one a transport unload uses
+			if (!map->IsPossibleToBuildAt(cargo->GetCircuitDef()->GetDef(), p, UNIT_NO_FACING)) {
+				continue;
+			}
 			return p;
 		}
 	}
+	return -RgtVector;
+}
+
+namespace {
+// A factory's yard: footprint plus the lane in front of its door. dx/dz the door
+// direction, hx/hz half sizes after facing (CFactoryManager::ClearYards' box).
+struct SYardBox {
+	float x1, x2, z1, z2, hx, hz, dx, dz;
+};
+SYardBox YardBoxOf(CCircuitUnit* factory, const AIFloat3& fp)
+{
+	UnitDef* def = factory->GetCircuitDef()->GetDef();
+	const int facing = factory->GetUnit()->GetBuildingFacing();
+	float hx = def->GetXSize() * SQUARE_SIZE * 0.5f;
+	float hz = def->GetZSize() * SQUARE_SIZE * 0.5f;
+	if ((facing == UNIT_FACING_EAST) || (facing == UNIT_FACING_WEST)) std::swap(hx, hz);
+	float dx = 0.f, dz = 1.f;  // south +z, east +x, north -z, west -x
+	switch (facing) {
+		case UNIT_FACING_EAST:  dx = 1.f;  dz = 0.f;  break;
+		case UNIT_FACING_NORTH: dx = 0.f;  dz = -1.f; break;
+		case UNIT_FACING_WEST:  dx = -1.f; dz = 0.f;  break;
+		default: break;
+	}
+	const float lane = SQUARE_SIZE * 6;
+	SYardBox b{fp.x - hx, fp.x + hx, fp.z - hz, fp.z + hz, hx, hz, dx, dz};
+	if (dx > 0.f) b.x2 += lane; else if (dx < 0.f) b.x1 -= lane;
+	if (dz > 0.f) b.z2 += lane; else if (dz < 0.f) b.z1 -= lane;
+	return b;
+}
+}  // namespace
+
+CCircuitUnit* CTerrainManager::FactoryYardOf(CCircuitUnit* unit, int frame)
+{
+	if (unit == nullptr) return nullptr;
+	CFactoryManager* factoryMgr = circuit->GetFactoryManager();
+	const AIFloat3& p = unit->GetPos(frame);
+	// the biggest factory (a gantry) reaches ~120 elmos from its centre to its lane end
+	const std::vector<int> ids = circuit->GetCallback()->GetFriendlyUnitIdsIn(p, SQUARE_SIZE * 24, false);
+	for (int id : ids) {
+		CCircuitUnit* f = circuit->GetTeamUnit(id);
+		if ((f == nullptr) || (f == unit) || f->IsDead() || f->GetCircuitDef()->IsMobile()
+			|| (factoryMgr->GetFactoryDef(f->GetCircuitDef()) == nullptr) || f->GetUnit()->IsBeingBuilt()) continue;
+		const SYardBox b = YardBoxOf(f, f->GetPos(frame));
+		if ((p.x >= b.x1) && (p.x <= b.x2) && (p.z >= b.z1) && (p.z <= b.z2)) return f;
+	}
+	return nullptr;
+}
+
+AIFloat3 CTerrainManager::FindYardExit(CCircuitUnit* unit, CCircuitUnit* factory, int frame)
+{
+	if ((unit == nullptr) || (factory == nullptr)) return -RgtVector;
+	const AIFloat3& fp = factory->GetPos(frame);
+	const AIFloat3& p = unit->GetPos(frame);
+	const SYardBox b = YardBoxOf(factory, fp);
+	// to the side of the door nearer the unit, clear of the exit lane
+	const float sx = -b.dz, sz = b.dx;
+	const float side = ((p.x - fp.x) * sx + (p.z - fp.z) * sz) >= 0.f ? 1.f : -1.f;
+	const float halfLen = (b.dx != 0.f) ? b.hx : b.hz;
+	const float halfWid = (b.dx != 0.f) ? b.hz : b.hx;
+	const float r = unit->GetCircuitDef()->GetRadius();
+	const AIFloat3 wants[2] = {
+		AIFloat3(fp.x + b.dx * (halfLen + SQUARE_SIZE * 4 + r) + sx * side * (halfWid + SQUARE_SIZE * 4 + r), p.y,
+				 fp.z + b.dz * (halfLen + SQUARE_SIZE * 4 + r) + sz * side * (halfWid + SQUARE_SIZE * 4 + r)),
+		AIFloat3(fp.x + sx * side * (halfWid + SQUARE_SIZE * 6 + r), p.y,
+				 fp.z + sz * side * (halfWid + SQUARE_SIZE * 6 + r)),
+	};
+	SArea* area = unit->GetArea();
+	// strict, then planned ground allowed
+	for (int pass = 0; pass < 2; ++pass) {
+		for (const AIFloat3& want : wants) {
+			const AIFloat3 out = FindDropSpot(unit, want, SQUARE_SIZE * 24, {}, 0.f, -1.f, -1.f, pass == 1);
+			if (geom::is_valid(out) && CanMoveToPos(area, out)) return out;
+		}
+	}
+	// last: the lane-side point itself, the engine's pathing finds the way
+	AIFloat3 last = wants[0];
+	CorrectPosition(last);
+	last.y = circuit->GetMap()->GetElevationAt(last.x, last.z);
+	if (CanMoveToPos(area, last)) return last;
 	return -RgtVector;
 }
 
@@ -4325,8 +5201,19 @@ std::vector<CTerrainManager::SPackCandidate> CTerrainManager::ComputePackCandida
 	// planned slot counts as PLANNED_SLOT_PENALTY elmos further than it is.
 	constexpr float PLANNED_SLOT_PENALTY = 256.f;
 	std::vector<std::pair<AIFloat3, bool>> nanos;  // slot position, served (consumed)
+	// Each zone is a separate block: do not bridge the space between campuses.
+	// On packing asks only, O(N log Z) for N support slots in Z zones, then
+	// O(Z) per candidate. Derive from live slots so loss/load/group release need
+	// no additional cache lifetime. Consumed slots still define the formation.
+	layout_rank::SupportInteriors supportInteriors;
 	float reach = maxReach;
     auto addNano = [&](const SReservation& r) {
+		if (protectSupportRows && r.def != cdef) {
+			int2 a, b;
+			if (ReservationCells(r.def, r.pos, r.facing, a, b)) {
+				supportInteriors.Include(r.zone, {a.x, a.y, b.x, b.y});
+			}
+		}
 		nanos.emplace_back(r.pos, r.consumed);
 		if ((maxReach <= 0.f) && (r.def != nullptr)) {
             // Mixed land/naval support groups use the conservative shared reach.
@@ -4421,6 +5308,8 @@ std::vector<CTerrainManager::SPackCandidate> CTerrainManager::ComputePackCandida
 					continue;
 				}
 				nearSq = layout_rank::TurretDistanceSq(builtSq, plannedSq, PLANNED_SLOT_PENALTY);  // D-083 via D-094
+				const layout_rank::CellRect footprint{cx, cz, cx + dx, cz + dz};
+				if (supportInteriors.OverlapsInterior(footprint)) continue;
 				if (!IsSlotFree(int2(cx, cz), int2(cx + dx, cz + dz), zone, -1)) {
 					continue;
 				}
@@ -4834,6 +5723,17 @@ bool CTerrainManager::IsExitClear(CCircuitDef* cdef, const AIFloat3& pos, int fa
 			if (!blockingMap.IsInBounds(x, z) || (blockingMap.IsStruct(x, z) && !blockingMap.IsReserved(x, z))) {
 				return false;
 			}
+			// Owner, 2026-11-20 (Swirly Rock: TECH AI 8's gantry sited at 0:25 with an
+			// ally's mex spot 100 elmos in front; the ally's T2 mex there walled in a
+			// Sol and an Astraeus): a metal or geo spot in the exit counts as a standing
+			// extractor, like unbuildable terrain, built on or not. The spot mark is the
+			// permanent 2*BLOCK_VAL blocker count Init seeds (IsResourceSite), so a
+			// struct mark that a later DelStruct wiped cannot hide a standing mex either.
+			// Same test the factory corridors use (FactoryCorridors.cpp, D-460). O(1)
+			// per cell; no metal map has spot marks.
+			if (blockingMap.IsResourceSite(x, z)) {
+				return false;
+			}
 		}
 	}
 	// planned slots (any group) whose footprint overlaps the exit
@@ -5012,6 +5912,22 @@ int CTerrainManager::PackNearGroup(int zone, CCircuitDef* cdef, int nanoGroup, i
 		}
 		const int id = ReserveBuildingEx(cdef, pos, facing, 0, group, true, true, false, zone, true);
 		if (id >= 0) {
+			if (protectSupportRows) {
+				// Audit the admitted, snapped footprint against live group slots.
+				// Once per successful placement, not for every candidate/callback.
+				layout_rank::SupportInteriors interiors;
+				const auto members=groupSlots.find(nanoGroup);
+				if (members!=groupSlots.end()) for (int slot : members->second) {
+					const auto& support=reservations.at(slot);
+					int2 a,b;
+					if (support.def!=cdef && ReservationCells(support.def,support.pos,support.facing,a,b))
+						interiors.Include(support.zone,{a.x,a.y,b.x,b.y});
+				}
+				int2 a,b;
+				if (ReservationCells(cdef,reservations.at(id).pos,facing,a,b)
+					&& interiors.OverlapsInterior({a.x,a.y,b.x,b.y}))
+					circuit->LOG("[INVARIANT] INV-271 utility packing interrupted a support block slot=%i",id);
+			}
 			circuit->LOG("RESERVE: packed %s at (%.0f, %.0f) facing %i in zone %i, %.0f from a turret (id %i, group %i, %i candidates)",
 					cdef->GetDef()->GetName(), pos.x, pos.z, facing, zone, std::sqrt(c.nanoSq), id, group, int(candidates.size()));
 			return id;
@@ -5125,6 +6041,82 @@ std::string CTerrainManager::DescribeLayout() const
 		snprintf(buf, sizeof(buf), "slot:%s:%i:%i:%i:%i:%i:%c%s;", unitDef->GetName(), int(r.pos.x), int(r.pos.z), r.facing, w, d,
 				state, r.tenant ? "t" : "");
 		out += buf;
+	}
+	// Eco pads (PlanEconomyPad, FRONT's mini TECH pad): blueprint bays not held yet, because the
+	// opening's T1 eco or a unit still stands there (RestoreEconomyPad takes them later), as state
+	// 'q'. Without them the overlay shows a pad with holes. Only the opt-in observer pays:
+	// O(pads x <=84 sites x log R), no engine calls.
+	static const std::string padTag = ".minSupport";
+	for (const auto& kv : layoutInts) {
+		const std::string& key = kv.first;
+		if (key.size() <= padTag.size() || key.compare(key.size() - padTag.size(), padTag.size(), padTag) != 0) {
+			continue;
+		}
+		const std::string name = key.substr(0, key.size() - padTag.size());
+		if (GetLayoutInt(name + ".zone", 0) <= 0) {
+			continue;
+		}
+		CCircuitDef* defs[3] = {circuit->GetCircuitDefSafe(GetLayoutInt(name + ".defS", -1)),
+			circuit->GetCircuitDefSafe(GetLayoutInt(name + ".defR", -1)), circuit->GetCircuitDefSafe(GetLayoutInt(name + ".defC", -1))};
+		if (defs[0] == nullptr || defs[1] == nullptr || defs[2] == nullptr) {
+			continue;
+		}
+		const auto plan = PadPlanFromLayout(*this, name, defs[0], defs[1], defs[2]);
+		for (const auto* s : PadBlueprint(plan, GetLayoutInt(name + ".converters", 0))) {
+			CCircuitDef* def = defs[s->family];
+			const AIFloat3 pos = Pos2BuildPos(def, AIFloat3(s->slot.centre.x2 * 8.f, 0.f, s->slot.centre.z2 * 8.f), s->slot.facing);
+			if (FindSlotAt(def, pos) >= 0) {
+				continue;  // held: listed above
+			}
+			UnitDef* ud = def->GetDef();
+			const int w = (((s->slot.facing & 1) == 0) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
+			const int d = (((s->slot.facing & 1) == 1) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
+			snprintf(buf, sizeof(buf), "slot:%s:%i:%i:%i:%i:%i:q;", ud->GetName(), int(pos.x), int(pos.z), s->slot.facing, w, d);
+			out += buf;
+		}
+	}
+	return out;
+}
+
+std::string CTerrainManager::DescribeBuildIntents(int maxEntries) const
+{
+	// Build jobs placed when queued (script Enqueue at a chosen spot, native placement) that hold no
+	// registry slot: FRONT's eco ladder, converters, porc, tactical sites, AA and the like. TECH and AIR
+	// plan such sites ahead as registry slots; these only hold the ordinary site claim every job takes
+	// (ReserveBuildSite, shared with allies). State i = claim held, x = claim refused (the ground is
+	// taken by an ally's plan, a corridor or a clearing lease), so the job waits. Only jobs with a
+	// decided spot, not started (a started one stands on the map). Mex/geo spots are listed as
+	// resources already. Only the opt-in observer pays: O(tasks x log R), no engine calls.
+	std::string out;
+	if (maxEntries <= 0) {
+		return out;
+	}
+	char buf[160];
+	const int cell = SQUARE_SIZE * 2;
+	int count = 0;
+	CBuilderManager* builderMgr = circuit->GetBuilderManager();
+	for (int t = static_cast<int>(IBuilderTask::BuildType::FACTORY); t <= static_cast<int>(IBuilderTask::BuildType::CONVERT); ++t) {
+		const IBuilderTask::BuildType type = static_cast<IBuilderTask::BuildType>(t);
+		if (type == IBuilderTask::BuildType::GEO || type == IBuilderTask::BuildType::GEOUP) {
+			continue;
+		}
+		for (const IBuilderTask* task : builderMgr->GetTasks(type)) {
+			CCircuitDef* def = task->GetBuildDef();
+			const AIFloat3& pos = task->GetBuildPos();
+			if (def == nullptr || task->GetTarget() != nullptr || !geom::is_valid(pos) || FindSlotAt(def, pos) >= 0) {
+				continue;
+			}
+			UnitDef* ud = def->GetDef();
+			const int facing = task->GetFacing();
+			const int w = (((facing & 1) == 0) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
+			const int d = (((facing & 1) == 1) ? ud->GetXSize() : ud->GetZSize()) / 2 * cell;
+			snprintf(buf, sizeof(buf), "slot:%s:%i:%i:%i:%i:%i:%c;", ud->GetName(), int(pos.x), int(pos.z), facing, w, d,
+					task->HasBuildSiteClaim() ? 'i' : 'x');
+			out += buf;
+			if (++count >= maxEntries) {
+				return out;
+			}
+		}
 	}
 	return out;
 }
@@ -5286,7 +6278,9 @@ void CTerrainManager::LoadLayout(std::istream& is)
 	scopedSlots.clear();
     groupSlots.clear();
     activeLayoutZones.clear();
+    clearingZones.clear();
     lostSlots.clear();
+    refilledSlots.clear();
 	localReservations.Clear();
 	uint32_t groupNameCount = 0;
 	utils::binary_read(is, groupNameCount);
@@ -5467,6 +6461,9 @@ bool CTerrainManager::IsZoneAlly(const AIFloat3& pos) const
 	}
 	const int x = int(pos.x) / (GRID_RATIO_ALLY * BUILD_SQUARE_SIZE);
 	const int z = int(pos.z) / (GRID_RATIO_ALLY * BUILD_SQUARE_SIZE);
+	// A position off the map has no ally cell; unchecked, the lookup read outside gridAlly
+	// (access violation from a layout candidate past the map edge, Starwatcher 2026-10-26)
+	if (x < 0 || z < 0 || x >= blockingMap.columnsAlly || z >= blockingMap.rowsAlly) return false;
 	return blockingMap.IsZoneAlly(x, z);
 }
 
@@ -6742,7 +7739,9 @@ bool CTerrainManager::CanReachAt(CCircuitUnit* unit, const AIFloat3& destination
 bool CTerrainManager::CanReachAtSafe(CCircuitUnit* unit, const AIFloat3& destination, const float range, const float threat)
 {
 	if (unit == nullptr || !ValidReachDestination(destination, range)) return false;
-	if (circuit->GetThreatMap()->GetThreatAt(destination) > threat) {
+	// The unit's own layer: callers (script policy above all) run before or
+	// without SetThreatType, so the shared layer was whoever set it last.
+	if (circuit->GetThreatMap()->GetThreatAt(unit, destination) > threat) {
 		return false;
 	}
 	return CanReachAt(unit, destination, range);
@@ -6842,6 +7841,96 @@ void CTerrainManager::UpdateAreaUsers(int interval)
 	}), interval);
 }
 
+float CTerrainManager::GetOriginalElevationAt(float x, float z) const
+{
+	const FloatVec& orig = terrainData->GetOriginalHeightMap();
+	const int width = areaData->heightMapXSize;
+	if ((width <= 0) || orig.empty()) {
+		return circuit->GetMap()->GetElevationAt(x, z);
+	}
+	const int height = int(orig.size()) / width;
+	const int cx = std::clamp(int(x) / SQUARE_SIZE, 0, width - 1);
+	const int cz = std::clamp(int(z) / SQUARE_SIZE, 0, height - 1);
+	return orig[cz * width + cx];
+}
+
+// At most (2 * 200 / 8 + 1)^2 = 2601 cells for the engine's largest restore.
+CTerrainManager::STerrainDamage CTerrainManager::GetTerrainDamage(const AIFloat3& pos, float radius,
+		const SDamageQuery& query) const
+{
+	STerrainDamage damage;
+	const FloatVec& orig = terrainData->GetOriginalHeightMap();
+	const FloatVec& cur = areaData->heightMap;
+	const int width = areaData->heightMapXSize;
+	if ((width <= 0) || orig.empty() || (orig.size() != cur.size())) {
+		return damage;
+	}
+	const int height = int(orig.size()) / width;
+	const int step = std::max(1, query.step);
+	const int x1 = std::max(0, int((pos.x - radius) / SQUARE_SIZE));
+	const int x2 = std::min(width - 1, int((pos.x + radius) / SQUARE_SIZE));
+	const int z1 = std::max(0, int((pos.z - radius) / SQUARE_SIZE));
+	const int z2 = std::min(height - 1, int((pos.z + radius) / SQUARE_SIZE));
+	CMap* map = circuit->GetMap();
+	for (int z = z1; z <= z2; z += step) {
+		const float wz = z * SQUARE_SIZE + SQUARE_SIZE / 2;
+		for (int x = x1; x <= x2; x += step) {
+			const float wx = x * SQUARE_SIZE + SQUARE_SIZE / 2;
+			if (query.skip && query.skip(wx, wz)) {
+				continue;
+			}
+			const int i = z * width + x;
+			const float o = orig[i];
+			const float c = query.live ? map->GetElevationAt(wx, wz) : cur[i];
+			const float delta = c - o;
+			damage.raised = std::max(damage.raised, delta);
+			damage.dug = std::max(damage.dug, -delta);
+			const bool isLava = (c < query.lavaLevel) && (o >= query.lavaLevel + query.lavaMargin);
+			if (!isLava && (std::fabs(delta) < query.threshold)) {
+				continue;
+			}
+			if (isLava) {
+				++damage.lavaCells;
+			}
+			if (damage.cells++ == 0) {
+				damage.minX = damage.maxX = wx;
+				damage.minZ = damage.maxZ = wz;
+			} else {
+				damage.minX = std::min(damage.minX, wx);
+				damage.maxX = std::max(damage.maxX, wx);
+				damage.minZ = std::min(damage.minZ, wz);
+				damage.maxZ = std::max(damage.maxZ, wz);
+			}
+		}
+	}
+	return damage;
+}
+
+void CTerrainManager::FindDamagedSectors(const AIFloat3& center, float radius, float threshold, float lavaLevel,
+		std::vector<int>& out) const
+{
+	const int size = terrainData->convertStoP;
+	const int sx1 = std::max(0, int((center.x - radius) / size));
+	const int sx2 = std::min(terrainData->sectorXSize - 1, int((center.x + radius) / size));
+	const int sz1 = std::max(0, int((center.z - radius) / size));
+	const int sz2 = std::min(terrainData->sectorZSize - 1, int((center.z + radius) / size));
+	const float sqRadius = SQUARE(radius);
+	for (int z = sz1; z <= sz2; ++z) {
+		for (int x = sx1; x <= sx2; ++x) {
+			const int i = z * terrainData->sectorXSize + x;
+			const terrain::SSector& sector = areaData->sector[i];
+			if (sector.position.SqDistance2D(center) > sqRadius) {
+				continue;
+			}
+			if ((sector.dug >= threshold) || (sector.raised >= threshold)
+				|| ((sector.dug > 1.f) && (sector.minElevation < lavaLevel)))
+			{
+				out.push_back(i);
+			}
+		}
+	}
+}
+
 #ifdef DEBUG_VIS
 void CTerrainManager::UpdateVis()
 {
@@ -6932,5 +8021,457 @@ void CTerrainManager::LogTerrainAt(CCircuitDef* cdef, const AIFloat3& position)
 	}
 }
 #endif
+
+
+/*
+ * Owner 2026-11-23 (Pawn Retreat, AI 13 Boreas): fine ground reach. The area map
+ * (CanMoveToPos) is 128 elmo per cell, so a cliff face or a cliff-locked plateau
+ * top beside open ground passes it; the engine then stops the unit at the cliff
+ * foot and the AI re-sends the same MOVE every few seconds. This works on the
+ * engine slope map (16 elmo, 1 - cos slope, the unit of MoveDef maxSlope).
+ */
+namespace {
+constexpr int GR_CELL = SQUARE_SIZE * 2;      // slope map cell, elmo
+constexpr int GR_POCKET_R = 40;               // pocket test window half-size, cells (640 elmo)
+constexpr float GR_PAIR_MAX = 1200.f;         // cut test only for goals this near, elmo
+constexpr int GR_PAIR_MARGIN = 16;            // cut test window margin, cells (256 elmo)
+constexpr int GR_BUDGET = 24;                 // flood fills per frame per AI
+inline std::uint64_t GrKey(int kind, int mid, int a, int b, int c = 0, int d = 0) {
+	// kind 3 bits | mobile 7 | a 12 | b 12 | c 15 | d 15
+	return (std::uint64_t(kind & 7) << 61) | (std::uint64_t(mid & 127) << 54)
+			| (std::uint64_t(a & 4095) << 42) | (std::uint64_t(b & 4095) << 30)
+			| (std::uint64_t(c & 32767) << 15) | std::uint64_t(d & 32767);
+}
+}
+
+const char* CTerrainManager::GroundReachName(GroundReach r)
+{
+	switch (r) {
+		case GroundReach::OK:     return "ok";
+		case GroundReach::STEEP:  return "steep";
+		case GroundReach::POCKET: return "pocket";
+		case GroundReach::CUT:    return "cut";
+		case GroundReach::COARSE: return "area";
+	}
+	return "?";
+}
+
+bool CTerrainManager::GroundCellOk(const SMobileType* mt, int cx, int cz) const
+{
+	const FloatVec& slope = terrainData->GetSlopeMap();
+	const int sx = terrainData->GetSlopeMapXSize();
+	if ((sx <= 0) || slope.empty()) return true;
+	const int sz = int(slope.size()) / sx;
+	if ((cx < 0) || (cz < 0) || (cx >= sx) || (cz >= sz)) return false;
+	const float h = areaData->GetElevationAt(cx * GR_CELL + GR_CELL / 2, cz * GR_CELL + GR_CELL / 2);
+	if (h > mt->maxElevation) return false;
+	if (h < 0.f) {
+		if (mt->canHover || mt->canFloat) return true;  // on the water surface slope does not count
+		if (h < mt->minElevation) return false;
+	}
+	return slope[cz * sx + cx] <= mt->maxSlope;
+}
+
+bool CTerrainManager::CanStandAt(const CCircuitDef* cdef, const AIFloat3& pos) const
+{
+	if ((cdef == nullptr) || cdef->IsAbleToFly()) return true;
+	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
+	if ((mt == nullptr) || terrainData->GetSlopeMap().empty()) return true;
+	return GroundCellOk(mt, int(pos.x) / GR_CELL, int(pos.z) / GR_CELL);
+}
+
+bool CTerrainManager::GroundFlood(const CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& centre, float radius)
+{
+	floodW = floodH = 0;
+	if ((cdef == nullptr) || cdef->IsAbleToFly()) return false;
+	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
+	const int mapX = terrainData->GetSlopeMapXSize();
+	if ((mt == nullptr) || (mapX <= 0) || terrainData->GetSlopeMap().empty()) return false;
+	const int mapZ = int(terrainData->GetSlopeMap().size()) / mapX;
+	const int cx = int(centre.x) / GR_CELL, cz = int(centre.z) / GR_CELL, r = std::max(2, int(radius) / GR_CELL);
+	const int x0 = std::max(0, cx - r), z0 = std::max(0, cz - r);
+	const int x1 = std::min(mapX - 1, cx + r), z1 = std::min(mapZ - 1, cz + r);
+	if ((x1 < x0) || (z1 < z0)) return false;
+	// the seed: our own cell, or where the line from the centre to us leaves the window
+	AIFloat3 seed = from;
+	const float dx = from.x - centre.x, dz = from.z - centre.z, d = std::sqrt(dx * dx + dz * dz);
+	const float inner = float(r - 1) * GR_CELL;
+	if ((std::fabs(dx) > inner) || (std::fabs(dz) > inner)) {
+		const float k = inner / std::max(std::fabs(dx), std::fabs(dz));
+		seed = AIFloat3(centre.x + dx * k, 0.f, centre.z + dz * k);
+	}
+	(void)d;
+	int sx = std::clamp(int(seed.x) / GR_CELL, x0, x1), sz = std::clamp(int(seed.z) / GR_CELL, z0, z1);
+	bool found = GroundCellOk(mt, sx, sz);
+	for (int rr = 1; (rr <= 4) && !found; ++rr) {
+		for (int oz = -rr; (oz <= rr) && !found; ++oz) {
+			for (int ox = -rr; (ox <= rr) && !found; ++ox) {
+				const int nx = sx + ox, nz = sz + oz;
+				if ((nx < x0) || (nx > x1) || (nz < z0) || (nz > z1)) continue;
+				if (GroundCellOk(mt, nx, nz)) { sx = nx; sz = nz; found = true; }
+			}
+		}
+	}
+	if (!found) return false;
+	floodX0 = x0; floodZ0 = z0; floodW = x1 - x0 + 1; floodH = z1 - z0 + 1;
+	if (floodMark.size() < size_t(floodW * floodH)) floodMark.assign(floodW * floodH, 0);
+	if (++floodStamp >= (1 << 30)) { std::fill(floodMark.begin(), floodMark.end(), 0); floodStamp = 1; }
+	floodQueue.clear();
+	auto push = [&](int x, int z) {
+		const int i = (z - floodZ0) * floodW + (x - floodX0);
+		if ((floodMark[i] == floodStamp) || (floodMark[i] == -floodStamp)) return;
+		if (!GroundCellOk(mt, x, z)) { floodMark[i] = -floodStamp; return; }
+		floodMark[i] = floodStamp;
+		floodQueue.push_back(i);
+	};
+	push(sx, sz);
+	for (size_t q = 0; q < floodQueue.size(); ++q) {
+		const int i = floodQueue[q];
+		const int x = floodX0 + i % floodW, z = floodZ0 + i / floodW;
+		if (x > x0) push(x - 1, z);
+		if (x < x1) push(x + 1, z);
+		if (z > z0) push(x, z - 1);
+		if (z < z1) push(x, z + 1);
+	}
+	return true;
+}
+
+bool CTerrainManager::FloodReached(const AIFloat3& pos) const
+{
+	if ((floodW <= 0) || (floodH <= 0)) return false;
+	const int x = int(pos.x) / GR_CELL - floodX0, z = int(pos.z) / GR_CELL - floodZ0;
+	if ((x < 0) || (z < 0) || (x >= floodW) || (z >= floodH)) return false;
+	return floodMark[z * floodW + x] == floodStamp;
+}
+
+bool CTerrainManager::GroundReachBudget()
+{
+	const int frame = circuit->GetLastFrame();
+	if (frame != groundBudgetFrame) { groundBudgetFrame = frame; groundBudgetUsed = 0; }
+	if (groundBudgetUsed >= GR_BUDGET) return false;
+	++groundBudgetUsed;
+	return true;
+}
+
+int CTerrainManager::GroundBfs(const SMobileType* mt, int sx, int sz, int x0, int z0, int x1, int z1,
+		int gx, int gz, bool& touchedBorder)
+{
+	touchedBorder = false;
+	const int mapX = terrainData->GetSlopeMapXSize();
+	const int mapZ = int(terrainData->GetSlopeMap().size()) / std::max(1, mapX);
+	// The window edge counts as "ground goes on" only where it is not the map edge.
+	const bool openW = x0 > 0, openE = x1 < mapX - 1, openN = z0 > 0, openS = z1 < mapZ - 1;
+	x0 = std::max(0, x0); z0 = std::max(0, z0);
+	x1 = std::min(mapX - 1, x1); z1 = std::min(mapZ - 1, z1);
+	if ((sx < x0) || (sx > x1) || (sz < z0) || (sz > z1)) return 0;
+	const int w = x1 - x0 + 1, hgt = z1 - z0 + 1;
+	if (groundBfsMark.size() < size_t(w * hgt)) groundBfsMark.assign(w * hgt, 0);
+	if (++groundBfsStamp == 0) { std::fill(groundBfsMark.begin(), groundBfsMark.end(), 0); groundBfsStamp = 1; }
+	groundBfsQueue.clear();
+	auto push = [&](int x, int z) {
+		const int i = (z - z0) * w + (x - x0);
+		if (groundBfsMark[i] == groundBfsStamp) return;
+		groundBfsMark[i] = groundBfsStamp;
+		if (!GroundCellOk(mt, x, z)) return;
+		groundBfsQueue.push_back(i);
+	};
+	push(sx, sz);
+	for (size_t q = 0; q < groundBfsQueue.size(); ++q) {
+		const int i = groundBfsQueue[q];
+		const int x = x0 + i % w, z = z0 + i / w;
+		if ((x == gx) && (z == gz)) return 1;
+		if (((x == x0) && openW) || ((x == x1) && openE) || ((z == z0) && openN) || ((z == z1) && openS)) touchedBorder = true;
+		if (x > x0) push(x - 1, z);
+		if (x < x1) push(x + 1, z);
+		if (z > z0) push(x, z - 1);
+		if (z < z1) push(x, z + 1);
+	}
+	return 0;
+}
+
+CTerrainManager::GroundReach CTerrainManager::CheckGroundReach(CCircuitUnit* unit, const AIFloat3& from, const AIFloat3& to)
+{
+	if (unit == nullptr) return GroundReach::OK;
+	const CCircuitDef* cdef = unit->GetCircuitDef();
+	if (cdef->IsAbleToFly()) return GroundReach::OK;
+	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
+	if ((mt == nullptr) || terrainData->GetSlopeMap().empty()) return GroundReach::OK;
+	if (!CanMoveToPos(unit->GetArea(), to)) return GroundReach::COARSE;
+	const int frame = circuit->GetLastFrame();
+	const int mid = cdef->GetMobileId();
+	if (IsGroundGoalBad(unit, to)) return GroundReach::STEEP;
+
+	const int gx = int(to.x) / GR_CELL, gz = int(to.z) / GR_CELL;
+	if (!GroundCellOk(mt, gx, gz)) return GroundReach::STEEP;
+	int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	if ((fx == gx) && (fz == gz)) return GroundReach::OK;
+	if (!GroundCellOk(mt, fx, fz)) {  // standing on a slope edge: start from a passable neighbour
+		bool found = false;
+		for (int r = 1; (r <= 2) && !found; ++r) {
+			for (int dz = -r; (dz <= r) && !found; ++dz) {
+				for (int dx = -r; (dx <= r) && !found; ++dx) {
+					if (GroundCellOk(mt, fx + dx, fz + dz)) { fx += dx; fz += dz; found = true; }
+				}
+			}
+		}
+		if (!found) return GroundReach::OK;  // unknown: keep the old behaviour
+	}
+
+	if (frame - groundPurgeFrame > FRAMES_PER_SEC * 30) {
+		groundPurgeFrame = frame;
+		for (auto it = groundPairCache.begin(); it != groundPairCache.end(); ) it = (it->second.first < frame) ? groundPairCache.erase(it) : std::next(it);
+		for (auto it = groundPocketCache.begin(); it != groundPocketCache.end(); ) it = (it->second.first < frame) ? groundPocketCache.erase(it) : std::next(it);
+		for (auto it = groundBadGoals.begin(); it != groundBadGoals.end(); ) it = (it->second < frame) ? groundBadGoals.erase(it) : std::next(it);
+	}
+
+	// 1) near goal: the unit's own ground reaches it, or is closed off without it
+	if (from.SqDistance2D(to) <= SQUARE(GR_PAIR_MAX)) {
+		const std::uint64_t key = GrKey(1, mid, fx / 4, fz / 4, gx, gz);
+		auto it = groundPairCache.find(key);
+		if ((it != groundPairCache.end()) && (it->second.first >= frame)) {
+			if (it->second.second != int(GroundReach::OK)) return GroundReach(it->second.second);
+		} else {
+			if (!GroundReachBudget()) return GroundReach::OK;
+			bool border = false;
+			const int reached = GroundBfs(mt, fx, fz,
+					std::min(fx, gx) - GR_PAIR_MARGIN, std::min(fz, gz) - GR_PAIR_MARGIN,
+					std::max(fx, gx) + GR_PAIR_MARGIN, std::max(fz, gz) + GR_PAIR_MARGIN, gx, gz, border);
+			if (reached == 1) {
+				groundPairCache[key] = {frame + FRAMES_PER_SEC * 15, std::int8_t(GroundReach::OK)};
+				return GroundReach::OK;
+			}
+			if (!border) {  // the unit's ground is closed inside the window and the goal is not on it
+				groundPairCache[key] = {frame + FRAMES_PER_SEC * 15, std::int8_t(GroundReach::CUT)};
+				return GroundReach::CUT;
+			}
+			// the way round leaves the window: the pocket test decides
+			groundPairCache[key] = {frame + FRAMES_PER_SEC * 15, std::int8_t(GroundReach::OK)};
+		}
+	}
+
+	// 2) the goal's own patch: a closed pocket (cliff-locked) the unit is not in
+	const std::uint64_t pkey = GrKey(2, mid, 0, 0, gx, gz);
+	auto pit = groundPocketCache.find(pkey);
+	std::int8_t enclosed;
+	if ((pit != groundPocketCache.end()) && (pit->second.first >= frame)) {
+		enclosed = pit->second.second;
+	} else {
+		if (!GroundReachBudget()) return GroundReach::OK;
+		bool border = false;
+		GroundBfs(mt, gx, gz, gx - GR_POCKET_R, gz - GR_POCKET_R, gx + GR_POCKET_R, gz + GR_POCKET_R, -1, -1, border);
+		enclosed = border ? 0 : 1;
+		groundPocketCache[pkey] = {frame + FRAMES_PER_SEC * 120, enclosed};
+	}
+	if (enclosed == 0) return GroundReach::OK;
+	// closed: OK only when the unit stands in the same patch
+	if ((std::abs(fx - gx) > GR_POCKET_R) || (std::abs(fz - gz) > GR_POCKET_R)) return GroundReach::POCKET;
+	if (!GroundReachBudget()) return GroundReach::OK;
+	bool border = false;
+	return (GroundBfs(mt, gx, gz, gx - GR_POCKET_R, gz - GR_POCKET_R, gx + GR_POCKET_R, gz + GR_POCKET_R, fx, fz, border) == 1)
+			? GroundReach::OK : GroundReach::POCKET;
+}
+
+bool CTerrainManager::SnapGroundGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius)
+{
+	if (CheckGroundReach(unit, from, to) == GroundReach::OK) return false;
+	const SMobileType* mt = GetMobileTypeById(unit->GetCircuitDef()->GetMobileId());
+	if (mt == nullptr) return false;
+	const int gx = int(to.x) / GR_CELL, gz = int(to.z) / GR_CELL;
+	const int rmax = std::max(1, int(radius) / GR_CELL);
+	AIFloat3 best;
+	bool found = false;
+	int checks = 0;
+	for (int r = 1; (r <= rmax) && !found && (checks < 16); ++r) {
+		if ((r > 2) && (r % 2)) continue;  // past 32 elmo, rings 32 elmo apart
+		// candidates on this ring, best (near the goal, toward the unit) first
+		std::vector<std::pair<float, AIFloat3>> ring;
+		for (int dz = -r; dz <= r; ++dz) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if ((std::abs(dx) != r) && (std::abs(dz) != r)) continue;
+				if (!GroundCellOk(mt, gx + dx, gz + dz)) continue;
+				AIFloat3 p((gx + dx) * GR_CELL + GR_CELL / 2, to.y, (gz + dz) * GR_CELL + GR_CELL / 2);
+				if (!geom::is_in_map(p)) continue;
+				ring.emplace_back(std::sqrt(p.SqDistance2D(to)) + 0.25f * std::sqrt(p.SqDistance2D(from)), p);
+			}
+		}
+		std::sort(ring.begin(), ring.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+		for (const auto& c : ring) {
+			if (++checks > 16) break;
+			if (CheckGroundReach(unit, from, c.second) == GroundReach::OK) { best = c.second; found = true; break; }
+		}
+	}
+	if (!found) return false;
+	to = best;
+	return true;
+}
+
+bool CTerrainManager::SnapSteepGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius)
+{
+	if ((unit == nullptr) || unit->GetCircuitDef()->IsAbleToFly() || terrainData->GetSlopeMap().empty()) return false;
+	const SMobileType* mt = GetMobileTypeById(unit->GetCircuitDef()->GetMobileId());
+	if (mt == nullptr) return false;
+	const int gx = int(to.x) / GR_CELL, gz = int(to.z) / GR_CELL;
+	if (GroundCellOk(mt, gx, gz)) return false;
+	const int rmax = std::max(1, int(radius) / GR_CELL);
+	for (int r = 1; r <= rmax; ++r) {
+		float bestScore = std::numeric_limits<float>::max();
+		AIFloat3 best;
+		for (int dz = -r; dz <= r; ++dz) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if ((std::abs(dx) != r) && (std::abs(dz) != r)) continue;
+				if (!GroundCellOk(mt, gx + dx, gz + dz)) continue;
+				AIFloat3 p((gx + dx) * GR_CELL + GR_CELL / 2, to.y, (gz + dz) * GR_CELL + GR_CELL / 2);
+				if (!geom::is_in_map(p)) continue;
+				const float score = p.SqDistance2D(to) + 0.0625f * p.SqDistance2D(from);
+				if (score < bestScore) { bestScore = score; best = p; }
+			}
+		}
+		if (bestScore < std::numeric_limits<float>::max()) {
+			to = best;
+			return true;
+		}
+	}
+	return false;
+}
+
+const CTerrainManager::SGroundIslands* CTerrainManager::GetGroundIslands(int mobileId)
+{
+	const SMobileType* mt = GetMobileTypeById(mobileId);
+	const FloatVec& slope = terrainData->GetSlopeMap();
+	const int w = terrainData->GetSlopeMapXSize();
+	if ((mt == nullptr) || slope.empty() || (w <= 0)) return nullptr;
+	const int h = int(slope.size()) / w;
+	const int frame = circuit->GetLastFrame();
+	SGroundIslands& gi = groundIslands[mobileId];
+	if ((gi.builtFrame >= 0) && (frame - gi.builtFrame < FRAMES_PER_SEC * 180)
+			&& (gi.label.size() == size_t(w) * size_t(h))) {
+		return &gi;
+	}
+	gi.builtFrame = frame;
+	gi.label.assign(size_t(w) * size_t(h), 0);
+	gi.size.assign(1, 0);
+	std::vector<std::uint8_t> ok(size_t(w) * size_t(h));
+	for (int z = 0; z < h; ++z) {
+		for (int x = 0; x < w; ++x) ok[z * w + x] = GroundCellOk(mt, x, z) ? 1 : 0;
+	}
+	int next = 1;
+	for (int i0 = 0; i0 < w * h; ++i0) {
+		if (!ok[i0] || (gi.label[i0] != 0)) continue;
+		const std::uint16_t id = (next < 65535) ? std::uint16_t(next++) : std::uint16_t(65535);
+		if (gi.size.size() <= id) gi.size.resize(size_t(id) + 1, 0);
+		groundIslandQueue.clear();
+		groundIslandQueue.push_back(i0);
+		gi.label[i0] = id;
+		for (size_t q = 0; q < groundIslandQueue.size(); ++q) {
+			const int i = groundIslandQueue[q];
+			const int x = i % w, z = i / w;
+			auto push = [&](int j) {
+				if (ok[j] && (gi.label[j] == 0)) { gi.label[j] = id; groundIslandQueue.push_back(j); }
+			};
+			if (x > 0) push(i - 1);
+			if (x < w - 1) push(i + 1);
+			if (z > 0) push(i - w);
+			if (z < h - 1) push(i + w);
+		}
+		gi.size[id] += int(groundIslandQueue.size());
+	}
+	return &gi;
+}
+
+std::uint16_t CTerrainManager::GroundIslandAt(const CCircuitDef* cdef, const AIFloat3& pos)
+{
+	if ((cdef == nullptr) || cdef->IsAbleToFly()) return 65535;
+	const SGroundIslands* gi = GetGroundIslands(cdef->GetMobileId());
+	if (gi == nullptr) return 65535;
+	const std::vector<std::uint16_t>* lab = &gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab->size()) / std::max(1, w);
+	const int x = int(pos.x) / GR_CELL, z = int(pos.z) / GR_CELL;
+	if ((x < 0) || (z < 0) || (x >= w) || (z >= h)) return 0;
+	return (*lab)[z * w + x];
+}
+
+bool CTerrainManager::SnapIslandGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius, const char*& why)
+{
+	why = "";
+	if ((unit == nullptr) || unit->GetCircuitDef()->IsAbleToFly()) return false;
+	// Ships and submarines keep the steep-only snap (caller fallback): their "islands" are
+	// water bodies, and the island snap is for land units at cliffs (owner 2026-12-02).
+	const SMobileType* mt = GetMobileTypeById(unit->GetCircuitDef()->GetMobileId());
+	if ((mt == nullptr) || (!mt->canHover && (mt->maxElevation < 0.f))) return false;
+	const SGroundIslands* gi = GetGroundIslands(unit->GetCircuitDef()->GetMobileId());
+	if (gi == nullptr) return false;
+	const std::vector<std::uint16_t>& lab = gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab.size()) / std::max(1, w);
+	auto at = [&](int x, int z) -> std::uint16_t {
+		return ((x < 0) || (z < 0) || (x >= w) || (z >= h)) ? std::uint16_t(0) : lab[z * w + x];
+	};
+	// the unit's island: its own cell, or a standable neighbour when it stands on a slope edge
+	const int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	std::uint16_t home = at(fx, fz);
+	for (int r = 1; (r <= 2) && (home == 0); ++r) {
+		for (int dz = -r; (dz <= r) && (home == 0); ++dz) {
+			for (int dx = -r; (dx <= r) && (home == 0); ++dx) home = at(fx + dx, fz + dz);
+		}
+	}
+	if ((home == 0) || (home == 65535)) return false;  // unknown: keep the order
+	const int gx = int(to.x) / GR_CELL, gz = int(to.z) / GR_CELL;
+	const std::uint16_t goal = at(gx, gz);
+	if (goal == home) return false;
+	// The unit stands on a small island (wedged on a ledge, or the slope model is stricter
+	// than the engine here), or the goal's island is the bigger one: do not trap it; the
+	// steep-only snap (caller fallback) handles it as before.
+	const int homeSize = (home < gi->size.size()) ? gi->size[home] : 0;
+	const int goalSize = (goal < gi->size.size()) ? gi->size[goal] : 0;
+	if ((homeSize < 256) || ((goal != 0) && (goalSize >= homeSize))) return false;
+	why = (goal == 0) ? "steep" : "island";
+	// nearest cell of the unit's island around the goal, ring by ring
+	const int rmax = std::max(1, int(radius) / GR_CELL);
+	for (int r = 1; r <= rmax; ++r) {
+		float bestScore = std::numeric_limits<float>::max();
+		AIFloat3 best;
+		for (int dz = -r; dz <= r; ++dz) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if ((std::abs(dx) != r) && (std::abs(dz) != r)) continue;
+				if (at(gx + dx, gz + dz) != home) continue;
+				AIFloat3 p((gx + dx) * GR_CELL + GR_CELL / 2, to.y, (gz + dz) * GR_CELL + GR_CELL / 2);
+				if (!geom::is_in_map(p)) continue;
+				const float score = p.SqDistance2D(to) + 0.0625f * p.SqDistance2D(from);
+				if (score < bestScore) { bestScore = score; best = p; }
+			}
+		}
+		if (bestScore < std::numeric_limits<float>::max()) {
+			to = best;
+			return true;
+		}
+	}
+	// none near: walk the straight line from the goal back toward the unit
+	const float dist = std::sqrt(from.SqDistance2D(to));
+	const int steps = std::min(1024, int(dist / (GR_CELL / 2)) + 1);
+	for (int k = 1; k <= steps; ++k) {
+		const float t = float(k) / steps;
+		const AIFloat3 p(to.x + (from.x - to.x) * t, to.y, to.z + (from.z - to.z) * t);
+		const int px = int(p.x) / GR_CELL, pz = int(p.z) / GR_CELL;
+		if (at(px, pz) == home) {
+			to = AIFloat3(px * GR_CELL + GR_CELL / 2, to.y, pz * GR_CELL + GR_CELL / 2);
+			return true;
+		}
+	}
+	return false;
+}
+
+void CTerrainManager::MarkGroundGoalBad(CCircuitUnit* unit, const AIFloat3& to)
+{
+	if (unit == nullptr) return;
+	const int mid = unit->GetCircuitDef()->GetMobileId();
+	groundBadGoals[GrKey(3, mid, int(to.x) / 96, int(to.z) / 96)] = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
+}
+
+bool CTerrainManager::IsGroundGoalBad(CCircuitUnit* unit, const AIFloat3& to)
+{
+	if ((unit == nullptr) || groundBadGoals.empty()) return false;
+	const int mid = unit->GetCircuitDef()->GetMobileId();
+	auto it = groundBadGoals.find(GrKey(3, mid, int(to.x) / 96, int(to.z) / 96));
+	return (it != groundBadGoals.end()) && (it->second >= circuit->GetLastFrame());
+}
 
 } // namespace circuit

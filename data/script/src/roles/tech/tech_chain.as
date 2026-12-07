@@ -65,6 +65,7 @@ namespace TechChain
     int stallHave = -1;        // ... with this count ...
     int stallFrame = 0;        // ... since this frame; no progress for ChainStepStallSeconds skips it
     array<bool> skipped;
+    int mohoBlockedUntil = 0;  // no T1 mex left in range could be upgraded (terrain, approach, native refusal) until this frame
     int pendingStep = -1;      // an order for this step went out ...
     int pendingFrame = 0;      // ... at this frame; invisible to the queued and unfinished counts until its frame exists
     int pendingHave = -1;      // ... when the step's count was this; a higher count means it stood (played: a met order blocked the next for 120 s)
@@ -72,6 +73,17 @@ namespace TechChain
     array<int> staleHave;      // ... at this count
 
     bool Active() { return active && !done; }
+    bool AirLabFunded(float threshold) {
+        CCircuitDef@ lab = ai.GetCircuitDef(DefFor("aap"));
+        if (lab is null) return false;
+        // Existing units and funded offers are scalar checks. Only an unfunded
+        // offer scans Q active factory tasks to retain a committed order after
+        // spending. No army query, cache, extra polling or commands (air-lab-policy).
+        if (TechEconomyMath::AirLabFunded(Economy::GetMinMetalIncomeLast10s(),
+            aiEconomyMgr.metal.current, lab.costM, threshold, lab.count > 0)) return true;
+        return aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY), lab) > 0;
+    }
+
     // D-489: the active chain holds a step with this key that is not yet met
     // or skipped. O(steps), a dozen; called once per economy update.
     bool WantsStep(const string &in key)
@@ -171,6 +183,69 @@ namespace TechChain
             }
             u.SetBuildPriorityOverride(priority);
             if (priority >= 0) nukeLowPriority.insertLast(u.id);
+        }
+    }
+
+    // First antinuke still without an interceptor at AntiNukeHoldFromSeconds:
+    // from then until one is stocked (at most until AntiNukeBudgetUntilSeconds),
+    // every other build task, factory
+    // production included, drops to BAR's low build priority and uses what the
+    // antinuke leaves, as the first nuke stockpile does above. Its own builders,
+    // reclaim and repairs stay high; the stockpile is not a builder and stays
+    // high. Energy builds wait too: a metal stall made them outbid the frame.
+    // A nuke stockpile budget takes over.
+    array<Id> antiLowPriority;
+    int antiBudgetFrame = 0;
+    bool antiBudgetDone = false;
+    void ReleaseAntiNukeBudget()
+    {
+        for (uint i = 0; i < antiLowPriority.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(antiLowPriority[i]);
+            if (u !is null) u.SetBuildPriorityOverride(-1);
+        }
+        antiLowPriority.resize(0);
+    }
+    void AntiNukeBudget()
+    {
+        if (antiBudgetDone || !Global::RoleSettings::Tech::ExperimentalBuild || ai.frame < antiBudgetFrame) return;
+        antiBudgetFrame = ai.frame + SECOND;
+        CCircuitUnit@ anti = aiTerrainMgr.GetReservationUnit(aiTerrainMgr.GetLayoutInt("tech.antinuke.slot", -1));
+        if (antiLowPriority.length() == 0 && (anti is null || ai.frame < Global::RoleSettings::Tech::AntiNukeHoldFromSeconds * SECOND)) {
+            if (anti !is null && anti.GetBuildProgress() >= 1.0f && anti.GetStockpile() > 0) antiBudgetDone = true;   // armed in time: no hold
+            return;
+        }
+        if (anti !is null && anti.GetBuildProgress() >= 1.0f && anti.GetStockpile() > 0) antiBudgetDone = true;
+        if (anti is null || antiBudgetDone || nukeFundingSilo >= 0
+            || ai.frame >= Global::RoleSettings::Tech::AntiNukeBudgetUntilSeconds * SECOND) {
+            if (antiLowPriority.length() > 0) GenericHelpers::LogUtil("[TECH][AntiNuke] resource priority released"
+                + (antiBudgetDone ? " (interceptor stocked)" : ""), 1);
+            ReleaseAntiNukeBudget();
+            if (ai.frame >= Global::RoleSettings::Tech::AntiNukeBudgetUntilSeconds * SECOND) antiBudgetDone = true;
+            return;
+        }
+        const string antiName = anti.circuitDef.GetName();
+        if (antiLowPriority.length() == 0) GenericHelpers::LogUtil("[TECH][AntiNuke] other builders to low resource priority", 1);
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        antiLowPriority.resize(0);
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+            if (u is null || u.circuitDef.GetBuildSpeed() <= 0.0f) continue;
+            IUnitTask@ task = u.task;
+            int priority = -1;
+            if (task !is null && !task.IsExternalControlled() && !task.IsEnemyReclaim()
+                && task.GetType() != int(Task::Type::PLAYER) && task.GetType() != int(Task::Type::RETREAT)) {
+                priority = 0;
+                IBuilderTask@ work = cast<IBuilderTask>(task);
+                if (work !is null) {
+                    const int type = work.GetBuildType();
+                    CCircuitDef@ d = work.buildDef;
+                    // An assist names its frame; a repair of a standing unit names none.
+                    if (type == int(Task::BuildType::RECLAIM) || (type == int(Task::BuildType::REPAIR) && d is null)
+                        || (d !is null && d.GetName() == antiName)) priority = 1;
+                }
+            }
+            u.SetBuildPriorityOverride(priority);
+            if (priority >= 0) antiLowPriority.insertLast(u.id);
         }
     }
 
@@ -307,7 +382,7 @@ namespace TechChain
         if (!Active()) return false;
         for (uint i = 0; i < steps.length(); ++i) {
             Step@ s = steps[i];
-            if (s.key == "income" || (i < skipped.length() && skipped[i])) continue;
+            if (s.key == "income" || s.key == "airfunding" || (i < skipped.length() && skipped[i])) continue;
             if (NukeRush() && s.key == "lab" && TechBuild::WasIntoT2()) continue;
             if (NukeRush() && s.key == "alab" && nukeLabReleased) continue;
             if (NukeRush() && s.key == "mstor" && nukeStorageReleased) continue;
@@ -316,7 +391,7 @@ namespace TechChain
             // blocked the converters, energy floated 600 s and the chain held the
             // advanced fusion for the converters: none by 28 min): an upgrade is not
             // a dear order worth waiting on while the metal floats
-            if (s.key == "moho" && TechBuild::MetalFullLong()) continue;
+            if (s.key == "moho" && FusionBeforeMohos()) continue;
             CCircuitDef@ d = ai.GetCircuitDef(s.defName);
             if (d is null || d.costM < Global::RoleSettings::Tech::ChainParallelCostM) continue;
             if (Standing(s, d) >= s.target) continue;
@@ -510,6 +585,7 @@ namespace TechChain
         nukeEnergyDef = "";
         nukeSiloEnergyCount = 0;
         ReleaseStockpileBudget();
+        ReleaseAntiNukeBudget();
         powerSiteRetry = 0;
         if (MetalEconomy::Active()) return; // field growth has no finite mex/converter recipe
         stallStep = -1; stallHave = -1; stallFrame = 0; pendingStep = -1; staleSince.resize(0); staleHave.resize(0);
@@ -621,7 +697,13 @@ namespace TechChain
         // TECH's defaults so a later role switch cannot inherit its opening.
         if (requestedObjective.length() == 0) {
             Global::RoleSettings::Tech::MinimumT1ConstructorBots = wantCk;
-            Global::RoleSettings::Tech::MinimumT2ConstructorBots = wantAck;
+            // Owner 2026-11-23: TECH keeps 4 T2 constructors (2 mex upgraders, the antinuke/Pinpointer
+            // crew, the general T2 work). The recipe's 2 used to replace that minimum for the whole game:
+            // Bismuth Valley 12-04 (team 8 Legion, metal bank never half full so D-103 never added one)
+            // the advanced lab made 2, no defence crew existed, Pinpointers waited from 18:10 to 22:38.
+            // The nuke opening keeps its own count (it restores the saved minimum when it ends).
+            Global::RoleSettings::Tech::MinimumT2ConstructorBots = (objective == "nuke") ? wantAck
+                : AiMax(wantAck, Global::RoleSettings::Tech::MinimumT2ConstructorBots);
         }
         // The chain owns the mexes: the opening's rows stay quiet.
         RoleTech::Opening::Finish("the rush chain owns the opening");
@@ -637,9 +719,42 @@ namespace TechChain
     // gantry or a silo from IsAvailable.
     // D-100: the moho step is not met and a mex within ChainMexFarRadius is
     // still T1 with no upgrade under way: the fusion waits for the upgrades
+    // Owner 2026-12-02 (Scylla and Charybdis, TECH team 8): six upgrades one at a time held the
+    // fusion from 5:27 to 9:48 with the energy bank at 39-524 of 7,900 while the metal bank rose
+    // 2,000 -> 3,000 (never 90 % full, so the MetalFullLong escape never fired). The upgrades also
+    // yield when the energy bank is under ChainFusionFirstEnergyPercent and the metal bank is rising
+    // over the full PowerAheadSeconds window (ReactorMetalSurplus). O(1): reads the existing samples.
+    bool FusionBeforeMohos()
+    {
+        if (TechBuild::MetalFullLong()) return true;
+        const float stor = aiEconomyMgr.energy.storage;
+        return stor > 0.0f && aiEconomyMgr.energy.current < stor * Global::RoleSettings::Tech::ChainFusionFirstEnergyPercent
+            && TechBuild::ReactorMetalSurplus();
+    }
+    // Owner 2026-12-02: the chain's first fusion comes before any advanced fusion. True while the
+    // chain is running (not the nuke rush, whose fusion has its own supported site) and its fusion
+    // step is neither skipped nor standing. A frame of it counts as owed (it is assisted).
+    bool FusionOwed()
+    {
+        if (!Active() || NukeRush()) return false;
+        for (uint i = 0; i < steps.length(); ++i) {
+            Step@ s = steps[i];
+            if (s.key != "fusion" || (i < skipped.length() && skipped[i])) continue;
+            CCircuitDef@ d = ai.GetCircuitDef(s.defName);
+            if (d is null) return false;
+            CCircuitDef@ afus = ai.GetCircuitDef(DefFor("afus"));
+            if (afus !is null && afus.count - aiBuilderMgr.GetUnfinishedCount(afus) > 0) return false;
+            return Standing(s, d) < s.target;
+        }
+        return false;
+    }
+
     bool MohosPending()
     {
-        if (!Active() || TechBuild::MetalFullLong() || Global::RoleSettings::Tech::ChainMohoRadius <= 0.0f) return false;   // metal floating: the upgrades are not what it waits on
+        if (!Active() || FusionBeforeMohos() || Global::RoleSettings::Tech::ChainMohoRadius <= 0.0f) return false;   // metal floating (or energy empty with metal rising): the upgrades are not what it waits on
+        // played (Thermal Shock 2026-11-01): a mex no constructor could upgrade
+        // kept the fusion and advanced fusion out of the eco planner for good
+        if (ai.frame < mohoBlockedUntil) return false;
         for (uint i = 0; i < steps.length(); ++i) {
             Step@ s = steps[i];
             if (s.key != "moho" || (i < skipped.length() && skipped[i])) continue;
@@ -708,12 +823,19 @@ namespace TechChain
         }
     }
 
+    int EnergyStanding(CCircuitDef@ d)
+    {
+        if (d is null) return 0;
+        const float output = d.GetName() == DefFor("wind") ? WindExpected() : aiEconomyMgr.GetEnergyMake(d);
+        return TechEconomyMath::EnergyEquivalentCount(d.count - aiBuilderMgr.GetUnfinishedCount(d),
+            LocalGeothermal::Output(), output);
+    }
+
     int Standing(const Step@ s, CCircuitDef@ d)
     {
         int have = d.count - aiBuilderMgr.GetUnfinishedCount(d);
         if (s.key == "wind" || s.key == "solar" || s.key == "advsolar") {
-            const float output = s.key == "wind" ? WindExpected() : aiEconomyMgr.GetEnergyMake(d);
-            if (output > 0.0f) have += int(LocalGeothermal::Output() / output);
+            have = EnergyStanding(d);
         }
         if (s.key == "mex") {
             CCircuitDef@ m = ai.GetCircuitDef(DefFor("moho"));
@@ -741,6 +863,23 @@ namespace TechChain
             +" completed="+completed+" required="+required+" queued="+queued+" siteRetryUntil="+powerSiteRetry,1);
     }
     int powerSiteRetry = 0;
+    // The silo's generator count stands for production: the income those
+    // generators and the fusion would give, already reached (rezzed or shared
+    // power, a geo, a lost turbine site), satisfies it too.
+    int siloPowerLog = 0;
+    bool SiloPowerMet(CCircuitDef@ fusion, CCircuitDef@ buffer)
+    {
+        if (buffer is null || fusion is null) return false;
+        const float each = buffer.GetName() == DefFor("wind") ? WindExpected() : aiEconomyMgr.GetEnergyMake(buffer);
+        const float need = float(nukeSiloEnergyCount) * each + aiEconomyMgr.GetEnergyMake(fusion);
+        if (each <= 0.0f || aiEconomyMgr.energy.income < need) return false;
+        if (ai.frame >= siloPowerLog) {
+            siloPowerLog = ai.frame + 60 * SECOND;
+            GenericHelpers::LogUtil("[TECH][NukeRush] silo power met by income " + int(aiEconomyMgr.energy.income) + " >= " + int(need)
+                + " (" + (buffer.count - aiBuilderMgr.GetUnfinishedCount(buffer)) + "/" + nukeSiloEnergyCount + " " + buffer.GetName() + ")", 1);
+        }
+        return true;
+    }
     IUnitTask@ SupportedProject(CCircuitDef@ d, Task::BuildType type)
     {
         if (d.GetName() == DefFor("silo")) {
@@ -754,8 +893,11 @@ namespace TechChain
             // T2 workers skip T1 energy steps; enforce the completed production
             // buffer at admission too, rather than counting planned generators.
             CCircuitDef@ buffer = ai.GetCircuitDef(nukeEnergyDef);
-            if (buffer is null || buffer.count - aiBuilderMgr.GetUnfinishedCount(buffer) < nukeSiloEnergyCount) {
-                ProjectBlocked("energy-buffer",d,buffer is null ? 0 : buffer.count-aiBuilderMgr.GetUnfinishedCount(buffer),nukeSiloEnergyCount);
+            // D-523: the chain already credits completed local geothermal.
+            // Counting turbines alone here deadlocked Hera at 21/24 forever.
+            const int energyStanding = EnergyStanding(buffer);
+            if ((buffer is null || energyStanding < nukeSiloEnergyCount) && !SiloPowerMet(fusion, buffer)) {
+                ProjectBlocked("energy-buffer",d,energyStanding,nukeSiloEnergyCount);
                 return null;
             }
         }
@@ -796,9 +938,70 @@ namespace TechChain
             }
             projectBlocker="";
             powerSiteRetry = 0;
+            if (d.GetName() == DefFor("silo")) siloSiteFails = 0;
             return t;
         }
         ProjectBlocked("no-supported-site",d,nd.count-aiBuilderMgr.GetUnfinishedCount(nd),required);
+        if (d.GetName() == DefFor("silo")) return SiloSiteFallback(d, nd);
+        return null;
+    }
+
+    // Live Proving Grounds 12-05 AI 8 (TECH nuke rush): the packed search found no silo
+    // site within the completed turrets' reach for 8+ minutes; the chain held at the silo
+    // step and every constructor idled with the metal bank full. After a few failed
+    // searches, native placement puts the silo as near the turrets as the ground allows.
+    int siloSiteFails = 0;
+    IUnitTask@ SiloSiteFallback(CCircuitDef@ d, CCircuitDef@ nd)
+    {
+        if (++siloSiteFails < Global::RoleSettings::Tech::NukeRushSiloSiteFallbackTries) return null;
+        // the completed turrets' centre: one owned-unit pass per failed search (5 s apart)
+        float sx = 0.0f, sz = 0.0f; int n = 0;
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ t = ai.GetTeamUnit(ids[i]);
+            if (t is null || t.circuitDef !is nd || t.GetBuildProgress() < 1.0f) continue;
+            const AIFloat3 p = t.GetPos(ai.frame);
+            sx += p.x; sz += p.z; ++n;
+        }
+        AIFloat3 anchor = Layout::BaseCentre();
+        if (n > 0) { anchor.x = sx / float(n); anchor.z = sz / float(n); }
+        IUnitTask@ t = Builder::EnqueueNukeSilo(Global::AISettings::Side, anchor, SQUARE_SIZE * 32, 300 * SECOND);
+        GenericHelpers::LogUtil("[TECH][NukeRush] no packed silo site after " + siloSiteFails + " searches: native site near "
+            + n + " turrets at (" + int(anchor.x) + ", " + int(anchor.z) + ") " + (t is null ? "refused" : "ordered"), 1);
+        if (t !is null) { siloSiteFails = 0; projectBlocker = ""; powerSiteRetry = 0; }
+        return t;
+    }
+
+    // Later nuke-rush silos (owner, 2026-10-17): packed in the base layout's zones next to the
+    // completed turrets, like the opening silo, without the opening's fusion/turret prerequisites.
+    // Returns null when no zone has room; one failed search is shared for five seconds.
+    int packedSiloRetry = 0;
+    IUnitTask@ PackedSilo()
+    {
+        if (ai.frame < packedSiloRetry) return null;
+        CCircuitDef@ d = ai.GetCircuitDef(DefFor("silo"));
+        if (d is null || !d.IsAvailable(ai.frame)) return null;
+        packedSiloRetry = ai.frame + 5 * SECOND;
+        const bool compact = CompactEco::Active();
+        const int zoneCount = compact ? int(CompactEco::groups.length()) : Layout::ZoneCount();
+        for (int z = 0; z < zoneCount; ++z) {
+            const int slot = aiTerrainMgr.PackNearBuiltPower(compact ? CompactEco::zones[z] : Layout::ZoneAt(z), d,
+                compact ? CompactEco::groups[z] : Layout::nanoGroup,
+                compact ? Layout::LabFacing() : Layout::facing, Layout::TurretSeed(), 16.0f);
+            if (slot < 0) continue;
+            IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::BIG_GUN, Task::Priority::HIGH, d,
+                aiTerrainMgr.GetReservationPos(slot), 0.0f, true, 300 * SECOND));
+            if (t is null) { aiTerrainMgr.ReleaseReservation(slot); return null; }
+            if (!AiPinReservation(t, slot)) {
+                aiBuilderMgr.AbortTask(t);
+                aiTerrainMgr.ReleaseReservation(slot);
+                return null;
+            }
+            packedSiloRetry = 0;
+            GenericHelpers::LogUtil("[TECH][NukeRush] silo packed in layout zone " + z, 1);
+            return t;
+        }
+        GenericHelpers::LogUtil("[TECH][NukeRush] no packed silo site in " + zoneCount + " layout zones", 1);
         return null;
     }
 
@@ -809,6 +1012,19 @@ namespace TechChain
             const float radius = (s.radius > 0.0f) ? s.radius : Global::RoleSettings::Tech::OpeningMexRadius;
             // ally-aware (D-072): the allies' ground and the spots nearer their starts are theirs
             IUnitTask@ t = aiEconomyMgr.EnqueueMexWithin(u, Global::Map::StartPos, radius, 0, true);
+            // Owner 2026-12-01: never an ally's claimed spot (live AI 8 built on team 9's home spots).
+            // At most 4 re-asks, each excluding the refused spots; native picks the next nearest.
+            array<AIFloat3> allySpots;
+            for (int attempt = 0; attempt < 4 && t !is null; ++attempt) {
+                IBuilderTask@ order = cast<IBuilderTask>(t);
+                if (order is null || !OwnedEconomy::AllyClaimedSpot(order.GetBuildPos())) break;
+                const AIFloat3 at = order.GetBuildPos();
+                GenericHelpers::LogUtil("[TECH][Chain] mex at (" + int(at.x) + ", " + int(at.z) + ") is ally team "
+                    + aiEconomyMgr.MexSpotOwner(at) + "'s: skipped", 1);
+                allySpots.insertLast(at);
+                if (order.target is null && order.GetUnits().length() == 0) aiBuilderMgr.AbortTask(t);
+                @t = aiEconomyMgr.EnqueueMexAvoiding(u, Global::Map::StartPos, radius, true, allySpots);
+            }
             if (t is null && aiEconomyMgr.GetMexTaskCountWithin(Global::Map::StartPos, radius) == 0) {
                 s.exhausted = true;
                 GenericHelpers::LogUtil("[TECH][Chain] no open mex spot within " + int(radius) + ": mex step " + (i + 1) + " ends at " + Standing(s, d), 1);
@@ -843,11 +1059,13 @@ namespace TechChain
                 return null;
             }
             CCircuitUnit@ target = OwnedEconomy::NearestUpgradeTarget(u, d,
-                Global::Map::StartPos, Global::RoleSettings::MexUpgradeRadius);
+                Global::Map::StartPos, Global::RoleSettings::MexUpgradeRadius, true);
             // Never manufacture a position-only task: native admission checks
             // ownership, tier, live reachability and concurrent spot claims.
             // Rejection must let the income ladder consider energy instead.
-            return target is null ? null : aiEconomyMgr.EnqueueMexUpgrade(u, target);
+            IUnitTask@ up = (target is null) ? null : aiEconomyMgr.EnqueueMexUpgrade(u, target);
+            mohoBlockedUntil = (up is null) ? ai.frame + 30 * SECOND : 0;
+            return up;
         }
         if (key == "nano") {
             if (NukeRush()) return RushBootstrap::Work(u);
@@ -867,6 +1085,10 @@ namespace TechChain
         // D-103: both air plants placed by the layout (a turret stands); the old
         // spiral only when the layout has no site
         if (key == "ap" || key == "aap") {
+            if (CompactEco::Active()) {
+                IUnitTask@ ct = CompactEco::OrderFactory(d, u, 300 * SECOND);
+                if (ct !is null) return ct;
+            }
             IUnitTask@ lt = Layout::OrderFactory(d, 300 * SECOND);
             if (lt !is null) return lt;
             if (key == "ap") return Builder::EnqueueT1AirFactory(Global::AISettings::Side, Layout::BaseCentre(), SQUARE_SIZE * 32, 300 * SECOND);
@@ -891,6 +1113,9 @@ namespace TechChain
         // short timeouts: an order nobody reaches is released in two minutes,
         // and the chain simply orders again
         IUnitTask@ t = Layout::Place(type, Task::Priority::HIGH, d, 120 * SECOND, u);
+        // owner 2026-10-20: the chain's reactor is the one reactor commitment the
+        // economy rows and the dedicated air constructor see (they assist it)
+        if (t !is null && type == Task::BuildType::ENERGY && key == "afus") Builder::_SetEnergyBuildTask(t);
         if (t is null) {
             // Layout owns supported expansion and its bounded retry. An
             // unrestricted native fallback bypasses that ownership and corridors.
@@ -1021,6 +1246,7 @@ namespace TechChain
         bool unmet = false;   // some step is not met, whether or not this builder could help
         for (uint i = 0; i < steps.length(); ++i) {
             Step@ s = steps[i];
+            const bool unmetBefore = unmet;
             if (NukeRush() && nukeStorageReleased && s.key == "mstor") continue;
             // Disallow both starting AND assisting distant expansion with the
             // slow commander / local technology worker. Merely setting can=false
@@ -1039,10 +1265,16 @@ namespace TechChain
             if (s.key == "earlygantry") {
                 if (TechGantry::EarlyComplete()) continue;
                 unmet = true;
-                return TechGantry::EarlyWork(u);
+                // owner, 2026-10-19: a gantry still waiting (income, funding)
+                // lets this builder on to the later steps, so the economy keeps
+                // climbing (played: Hera Planum, no AFUS for 6.5 min, bank full)
+                IUnitTask@ early = TechGantry::EarlyWork(u);
+                if (early !is null) return early;
+                continue;
             }
-            if (s.key == "income") {
-                if (Economy::GetMinMetalIncomeLast10s() >= float(s.target)) continue;
+            if (s.key == "income" || s.key == "airfunding") {
+                if (s.key == "airfunding" ? AirLabFunded(float(s.target))
+                    : Economy::GetMinMetalIncomeLast10s() >= float(s.target)) continue;
                 unmet = true;
                 return Ladder(u, int(i), s);
             }
@@ -1089,7 +1321,13 @@ namespace TechChain
             // donations prevent the ordinary full-metal exception. Query only
             // on the fusion row; other TECH energy ordering remains unchanged.
             const bool requiredFusion = s.key == "fusion" && (NukeRush() || TechHeavyRush::RequiresFusion());
-            if (stallStep != int(i) || stallHave != have || unfinished > 0 || waitsForAirCon) { stallStep = int(i); stallHave = have; stallFrame = ai.frame; }
+            // A builder that cannot build this step only passes it on the way to
+            // a later one: it must not restart another step's clock (played:
+            // Thermal Shock 2026-11-01, the commander and T1 constructors went on
+            // to the advanced fusion step and reset the stuck mex-upgrade step's
+            // clock every few seconds; never skipped, no advanced fusion by 13 min)
+            if (stallStep != int(i) && !u.circuitDef.CanBuild(d)) {}
+            else if (stallStep != int(i) || stallHave != have || unfinished > 0 || waitsForAirCon) { stallStep = int(i); stallHave = have; stallFrame = ai.frame; }
             // Required nuke prerequisites are never skipped. A queued project
             // may inherit time spent waiting for its supporting turret bank;
             // that old clock must not skip fusion while its builder approaches.
@@ -1179,8 +1417,9 @@ namespace TechChain
             // not what the metal waits on (played: 9 upgrades one at a time, the
             // fusion 3 min later, 12,747 metal banked): an upgrade in flight keeps its
             // builder and the next builder goes on to the next step
-            if (s.key == "moho" && (unfinished > 0 || queued > 0 || pending) && TechBuild::MetalFullLong()) {
-                Trace("metal floats: an upgrade is in flight, on to the next step", int(i), s, have, u);
+            if (s.key == "moho" && (unfinished > 0 || queued > 0 || pending) && FusionBeforeMohos()) {
+                Trace(TechBuild::MetalFullLong() ? "metal floats: an upgrade is in flight, on to the next step"
+                    : "energy empty, metal rising: an upgrade is in flight, on to the fusion", int(i), s, have, u);
                 continue;
             }
             if (unfinished > 0) {
@@ -1219,6 +1458,33 @@ namespace TechChain
             IUnitTask@ t = Order(int(i), s, d, u);
             if (t !is null) { pendingStep = int(i); pendingFrame = ai.frame; pendingHave = have; Trace("ordered", int(i), s, have, u); return t; }
             if (s.key == "mex" && s.exhausted) continue;
+            // no mex this builder can upgrade: on to the fusion and advanced
+            // fusion rather than hold every T2 constructor here
+            if (s.key == "moho" && !NukeRush() && ai.frame < mohoBlockedUntil) {
+                // a blocked upgrade is waiting, not stalled: the step is never
+                // skipped for it, and every ask tries it again first, so the
+                // upgrades resume once the threat near the mex is gone
+                stallFrame = ai.frame;
+                // nor does it hold the chain open: with every other step met the
+                // chain completes (the strategic rows wait on that) and the
+                // economy rows take the remaining upgrades when they free up
+                unmet = unmetBefore;
+                Trace("no upgradable mex: on to the next step", int(i), s, have, u);
+                continue;
+            }
+            // Live Proving Grounds 12-05 AI 8: both T2 constructors waited at the silo step
+            // for 8+ min while 2 own T1 mexes stayed unupgraded (the rush's own upgrades stop at
+            // NukeRushMexUpgrades and its chain keeps the dedicated upgraders away). While the
+            // silo cannot be ordered, a T2 constructor upgrades an open mex instead.
+            if (NukeRush() && s.key == "silo" && ai.frame >= mohoBlockedUntil
+                && UnitHelpers::GetConstructorTier(u.circuitDef) == 2) {
+                CCircuitDef@ moho = ai.GetCircuitDef(DefFor("moho"));
+                if (moho !is null && u.circuitDef.CanBuild(moho)) {
+                    Step upgrade("moho", moho.GetName(), 1);
+                    IUnitTask@ up = Order(-1, @upgrade, moho, u);
+                    if (up !is null) { Trace("silo waits: upgrades an open mex", int(i), s, have, u); return up; }
+                }
+            }
             Trace("cannot order yet", int(i), s, have, u);
             return null;
         }
@@ -1298,7 +1564,8 @@ namespace TechChain
     {
         if (!Active()) return false;
         for (uint i = 0; i < steps.length(); ++i)
-            if (steps[i].key == "income" && Economy::GetMinMetalIncomeLast10s() < float(steps[i].target)) return true;
+            if ((steps[i].key == "income" && Economy::GetMinMetalIncomeLast10s() < float(steps[i].target))
+                || (steps[i].key == "airfunding" && !AirLabFunded(float(steps[i].target)))) return true;
         return false;
     }
 }

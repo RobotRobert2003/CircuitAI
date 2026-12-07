@@ -401,6 +401,36 @@ namespace UnitHelpers {
         return result;
     }
 
+    // T2 fortification walls (armfort/corfort/legforti) are BAR objects: neutral
+    // units that the engine's auto-targeting skips unless the shooter's fire
+    // state is 3 (fire at neutral), and then ranks below every real enemy. FRONT
+    // already gives T1 combat units fire state 3 for dragon's teeth; this gives
+    // the same to T2 mobile direct-fire units of every faction, in every role.
+    // Left out: artillery (would lob shells at walls from range), crawling
+    // bombs (would blow themselves up on a wall), stealth/spy/EMP units, and
+    // units whose profile fire state is not plain fire at will (2).
+    array<string> T2WallFireExcluded = {
+        "armmerl", "armmart", "armvader", "armspid", "armgremlin",
+        "cormart", "corvroc", "cortrem", "cormort", "corhrk", "corroach", "corsktl", "corspy",
+        "leghrk", "legbart", "leginf", "legavroc", "legamcluster", "legsnapper", "legaspy"
+    };
+
+    int ApplyT2WallFire()
+    {
+        array<string> ids = GetAllT2CombatUnits();
+        int applied = 0;
+        for (uint i = 0; i < ids.length(); ++i) {
+            if (T2WallFireExcluded.find(ids[i]) >= 0) continue;
+            CCircuitDef@ d = ai.GetCircuitDef(ids[i]);
+            if (d is null || !d.IsMobile() || d.IsAbleToFly()) continue;
+            if (d.IsRoleAny(Unit::Role::ARTY.mask)) continue;
+            if (d.GetFireState() != 2) continue;   // 3 already, or a deliberate hold/return
+            d.SetFireState(3);
+            ++applied;
+        }
+        return applied;
+    }
+
     // Armada T2 combat units (armalab + armavp buildoptions, combat only)
     array<string> GetArmadaT2CombatUnits() {
         array<string> ids = { 
@@ -1171,6 +1201,13 @@ namespace UnitHelpers {
         return ids;
     }
 
+    // Fusion reactors of all three factions, land and naval (not the advanced ones)
+    bool IsAnyFusionReactor(const string &in name)
+    {
+        return name == "armfus" || name == "corfus" || name == "legfus"
+            || name == "armuwfus" || name == "coruwfus" || name == "leganavalfusion";
+    }
+
     array<string> GetAllAdvancedFusionReactors() {
         array<string> ids;
         ids = { "armafus", "corafus", "legafus" };
@@ -1871,11 +1908,11 @@ namespace UnitHelpers {
     // T1 Air scout unit names per side (BAR ids; verified against behaviour.json)
     string GetT1AirScoutForSide(const string &in side)
     {
-        // Armada uses ARM Peewee scout plane
+        // Armada Blink (armpeep), as named in BAR's English unit list.
         if (side == "armada") return "armpeep";
-        // Cortex uses COR Fink scout plane
+        // Cortex Finch (corfink).
         if (side == "cortex") return "corfink";
-        // Legion: use fighter as early scout per profile config
+        // Legion Noctua (legfig) doubles as fighter and T1 scout.
         if (side == "legion") return "legfig";
         // Default to armada variant if unknown
         return "armpeep";

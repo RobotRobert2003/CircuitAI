@@ -47,13 +47,14 @@ using Field=control::ConfigField<CommanderConfig>;
 template<auto M> Field Combat(const char* n,float lo,float hi) { return {n,[](CommanderConfig& c)->float&{return c.combat.*M;},lo,hi}; }
 template<auto M> Field Safety(const char* n,float lo,float hi) { return {n,[](CommanderConfig& c)->float&{return c.safety.*M;},lo,hi}; }
 template<auto M> Field Cloak(const char* n,float lo,float hi) { return {n,[](CommanderConfig& c)->float&{return c.cloak.*M;},lo,hi}; }
+template<auto M> Field Doc(const char* n,float lo,float hi) { return {n,[](CommanderConfig& c)->float&{return c.doctrine.*M;},lo,hi}; }
 template<auto M> Field Group(const char* n,float lo,float hi) { return {n,[](CommanderConfig& c)->float&{return c.group.*M;},lo,hi}; }
 template<auto M> Field Front(const char* n,float lo,float hi) { return {n,[](CommanderConfig& c)->float&{return c.front.*M;},lo,hi}; }
 template<auto M> Field T3(const char* n,float lo,float hi) { return {n,[](CommanderConfig& c)->float&{return c.t3.*M;},lo,hi}; }
 template<auto M> Field Fall(const char* n,float lo,float hi) { return {n,[](CommanderConfig& c)->float&{return c.fallback.*M;},lo,hi}; }
 template<auto M> Field Work(const char* n,float lo,float hi) { return {n,[](CommanderConfig& c)->float&{return c.work.*M;},lo,hi}; }
 using CC=CommanderCombatConfig; using SC=CommanderSafetyConfig; using KC=CommanderCloakConfig;
-using GC=CommanderGroupConfig; using FC=CommanderFrontConfig; using TC=CommanderT3Config;
+using DC=CommanderDoctrineConfig; using GC=CommanderGroupConfig; using FC=CommanderFrontConfig; using TC=CommanderT3Config;
 using BC=CommanderFallbackConfig; using WC=CommanderWorkConfig;
 // D-472: the bank never sits at full storage while anything is built, so a
 // reserve above this share of storage counts as one the team cannot hold.
@@ -78,14 +79,32 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Combat<&CC::detectionMargin>("detection_margin",8,200),
         Combat<&CC::moveResendSeconds>("move_resend_seconds",0,3),
         Combat<&CC::afusDefenceRadius>("afus_defence_radius",0,5000),
+        Combat<&CC::priorityDGun>("priority_dgun",0,1),
         Combat<&CC::sensorMemory>("sensor_memory",0,120),
         Safety<&SC::jamSafe>("jam_safe",0,1),Safety<&SC::jamHeavyCost>("jam_heavy_cost",0,100000),
+        Safety<&SC::jamLeash>("jam_leash",0,1),Safety<&SC::jamLeashMargin>("jam_leash_margin",0,500),
+        Safety<&SC::jamLeashSearch>("jam_leash_search",0,10000),Safety<&SC::jamLeashMobileLead>("jam_leash_mobile_lead",0,500),
+        Safety<&SC::jamLeashHold>("jam_leash_hold",0,1),Safety<&SC::jamLeashHoldBehind>("jam_leash_hold_behind",0,3000),
         Safety<&SC::cloakEnergyRetreat>("cloak_energy_retreat",0,1),
         Safety<&SC::cloakRetreatDistance>("cloak_retreat_distance",128,2000),
         Safety<&SC::cloakEnergyRelease>("cloak_energy_release",0,600),
-        Safety<&SC::healthRetreat>("health_retreat",0,1),Safety<&SC::healthShotSeconds>("health_shot_seconds",0,5),
+        Safety<&SC::healthRetreat>("health_retreat",0,1),Safety<&SC::healthRecover>("health_recover",0,1),Safety<&SC::healthShotSeconds>("health_shot_seconds",0,5),
         Safety<&SC::decoyHealthRetreat>("decoy_health_retreat",0,1),Safety<&SC::decoyHealthRecover>("decoy_health_recover",0,1),
         Safety<&SC::decoyBait>("decoy_bait",0,1),
+        Safety<&SC::towerKeepOut>("tower_keep_out",0,1),Safety<&SC::towerMargin>("tower_margin",0,600),
+        Safety<&SC::porcKeepOut>("porc_keep_out",0,1),Safety<&SC::porcMaxRange>("porc_max_range",0,6000),
+        Safety<&SC::porcHeavyTech>("porc_heavy_tech",0,5),Safety<&SC::porcOutrange>("porc_outrange",0,1),
+        Safety<&SC::towerDiveChance>("tower_dive_chance",0,1),Safety<&SC::towerDiveCooldown>("tower_dive_cooldown",0,1800),
+        Safety<&SC::towerDiveHealth>("tower_dive_health",.3f,1),
+        Safety<&SC::shellLossRate>("shell_loss_rate",0,5000),Safety<&SC::shellWindow>("shell_window",1,20),
+        Safety<&SC::shellUnexplained>("shell_unexplained",0,1),Safety<&SC::shellDotRange>("shell_dot_range",0,3000),
+        Safety<&SC::shellStep>("shell_step",128,2000),Safety<&SC::shellZone>("shell_zone",0,2000),
+        Safety<&SC::shellZoneSeconds>("shell_zone_seconds",0,600),Safety<&SC::shellHold>("shell_hold",0,60),
+        Safety<&SC::droneRetreat>("drone_retreat",0,1),Safety<&SC::droneHold>("drone_hold",0,60),
+        Safety<&SC::droneStep>("drone_step",128,2000),
+        Safety<&SC::heavyNoChase>("heavy_no_chase",0,1),Safety<&SC::heavyMetal>("heavy_metal",0,100000),
+        Safety<&SC::heavyGroupRadius>("heavy_group_radius",0,2000),Safety<&SC::heavyLeash>("heavy_leash",0,400),
+        Safety<&SC::heavyHold>("heavy_hold",0,60),Safety<&SC::heavyMargin>("heavy_margin",0,600),
         // D-389 cloak posture
         Cloak<&KC::posture>("cloak_posture",0,1),Cloak<&KC::threatRadius>("threat_radius",400,4000),
         Cloak<&KC::horizon>("threat_horizon",0,15),Cloak<&KC::outrangeMargin>("outrange_margin",0,500),
@@ -100,11 +119,26 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Cloak<&KC::budget>("cloak_budget",0,1),Cloak<&KC::stillSeconds>("cloak_still_seconds",0,60),
         Cloak<&KC::period>("posture_period",3,300),Cloak<&KC::log>("cloak_log",0,1),
         Cloak<&KC::blipDps>("blip_dps",0,10000),Cloak<&KC::blipRange>("blip_range",0,3000),
+        // Owner 2026-11-06 retreat doctrine
+        Doc<&DC::doctrine>("doctrine",0,1),Doc<&DC::cloakRunway>("doctrine_cloak_runway",0,30),
+        Doc<&DC::cloakKeep>("doctrine_cloak_keep",0,30),Doc<&DC::hitHold>("doctrine_hit_hold",0,30),
+        Doc<&DC::rangedMargin>("doctrine_ranged_margin",0,1000),Doc<&DC::t3Close>("doctrine_t3_close",0,10),
+        Doc<&DC::t3Margin>("doctrine_t3_margin",0,1000),Doc<&DC::recloakSeconds>("doctrine_recloak_seconds",0,60),
+        Doc<&DC::t3OnlyShots>("doctrine_t3_only_shots",0,1),Doc<&DC::t3CloakWait>("doctrine_t3_cloak_wait",0,15),
+        Doc<&DC::outrangeTier>("doctrine_outrange_tier",1,3),Doc<&DC::spamMinutes>("doctrine_spam_minutes",0,120),
+        Doc<&DC::spamCount>("doctrine_spam_count",1,100),Doc<&DC::spamCost>("doctrine_spam_cost",0,2000),
+        Doc<&DC::spamRange>("doctrine_spam_range",.5f,6),Doc<&DC::spamHold>("doctrine_spam_hold",0,60),
+        Doc<&DC::jammerSearch>("doctrine_jammer_search",0,10000),Doc<&DC::step>("doctrine_step",128,2000),
+        Doc<&DC::supportHoldFire>("doctrine_support_hold_fire",0,1),
+        Doc<&DC::baseRadius>("doctrine_base_radius",0,6000),Doc<&DC::baseApproach>("doctrine_base_approach",0,2000),
         Group<&GC::combatDistance>("commander_group_combat_distance",0,4000),
         Group<&GC::combatMemory>("commander_group_combat_memory",0,120),
         Group<&GC::radius>("commander_group_radius",128,2000),
         Group<&GC::maintenance>("commander_group_maintenance",0,1),
         Group<&GC::lineReviewSeconds>("commander_group_line_review_seconds",1,60),
+        Group<&GC::rebaseGap>("commander_group_rebase_gap",0,4000),
+        Group<&GC::rebaseBehind>("commander_group_rebase_behind",0,2000),
+        Group<&GC::rebaseSeconds>("commander_group_rebase_seconds",0,120),
         Group<&GC::projectHoldSeconds>("commander_group_project_hold_seconds",0,120),
         Group<&GC::tacticalT2>("commander_group_tactical_t2",0,3),
         Group<&GC::tacticalMetal>("commander_group_tactical_metal",0,1000000),
@@ -116,6 +150,33 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Group<&GC::tacticalRetrySeconds>("commander_group_tactical_retry_seconds",1,600),
         Group<&GC::tacticalOrderSeconds>("commander_group_tactical_order_seconds",30,1200),
         Group<&GC::expansionJobs>("commander_group_expansion_jobs",1,6),
+        Group<&GC::padRadius>("commander_group_pad_radius",0,3000),             // owner 2026-11-30 pad caps
+        Group<&GC::padArtilleryMax>("commander_group_pad_artillery_max",0,20),
+        Group<&GC::padHltMax>("commander_group_pad_hlt_max",0,20),
+        Group<&GC::padNanoMax>("commander_group_pad_nano_max",0,20),
+        Group<&GC::highGround>("commander_group_high_ground",0,1),              // owner 2026-11-30 artillery high ground
+        Group<&GC::highGroundRadius>("commander_group_high_ground_radius",0,1000),
+        Group<&GC::highGroundGain>("commander_group_high_ground_gain",0,500),
+        Group<&GC::highGroundForward>("commander_group_high_ground_forward",-1000,1000),
+        Group<&GC::highGroundAir>("commander_group_high_ground_air",0,1),          // owner 2026-12-02 air-built high ground
+        Group<&GC::highGroundAirPendingSeconds>("commander_group_high_ground_air_pending_seconds",30,1800),
+        Group<&GC::highGroundAirServeSeconds>("commander_group_high_ground_air_serve_seconds",0,7200),
+        Group<&GC::highGroundAirRetrySeconds>("commander_group_high_ground_air_retry_seconds",0,7200),
+        Group<&GC::highGroundAirForward>("commander_group_high_ground_air_forward",-1000,2000),  // owner 2026-12-04
+        Group<&GC::highGroundAirPrefer>("commander_group_high_ground_air_prefer",-1,1000),
+        Group<&GC::highGroundFarRadius>("commander_group_high_ground_far_radius",-1,1500),
+        Group<&GC::highGroundFarGain>("commander_group_high_ground_far_gain",0,1000),
+        Group<&GC::launcherHeavy>("commander_group_launcher_heavy",0,1),        // owner 2026-11-30 heavy ahead of launcher
+        Group<&GC::launcherHeavyAhead>("commander_group_launcher_heavy_ahead",0,2000),
+        Group<&GC::launcherHeavyRadius>("commander_group_launcher_heavy_radius",0,2000),
+        Group<&GC::launcherHeavySearch>("commander_group_launcher_heavy_search",0,6000),
+        Group<&GC::launcherHeavyBank>("commander_group_launcher_heavy_bank",0,10),
+        Group<&GC::jammerRebuild>("commander_group_jammer_rebuild",0,1),         // owner 2026-11-30 front jammer rebuild
+        Group<&GC::jammerRebuildTarget>("commander_group_jammer_rebuild_target",0,1),
+        Group<&GC::jammerRebuildBehind>("commander_group_jammer_rebuild_behind",0,6000),
+        Group<&GC::jammerRebuildAhead>("commander_group_jammer_rebuild_ahead",0,3000),
+        Group<&GC::jammerRebuildSeconds>("commander_group_jammer_rebuild_seconds",1,120),
+        Group<&GC::jammerRebuildEnergy>("commander_group_jammer_rebuild_energy",0,100000),
         Group<&GC::artilleryT2Income>("commander_group_artillery_t2_income",0,100000),
         Group<&GC::artilleryT1Income>("commander_group_artillery_t1_income",0,100000),
         Group<&GC::artilleryBank>("commander_group_artillery_bank",0,1),
@@ -155,6 +216,22 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Group<&GC::jammerOutage>("commander_group_jammer_outage",0,600),
         Group<&GC::jammerIncome>("commander_group_jammer_income",0,100000),
         Group<&GC::sensorDefenseBand>("commander_group_sensor_defense_band",0,100),
+        Group<&GC::lightFloor>("commander_group_light_floor",0,10),
+        Group<&GC::droneAA>("commander_group_drone_aa",0,1),                    // owner 2026-12-02 group drone AA
+        Group<&GC::droneMin>("commander_group_drone_min",1,50),
+        Group<&GC::droneRadius>("commander_group_drone_radius",100,4000),
+        Group<&GC::droneSeconds>("commander_group_drone_seconds",1,60),
+        Group<&GC::droneMax>("commander_group_drone_max",0,10),
+        Group<&GC::droneCooldown>("commander_group_drone_cooldown",1,600),
+        Group<&GC::droneReach>("commander_group_drone_reach",100,4000),
+        Group<&GC::junoProbe>("commander_group_juno_probe",0,1),
+        Group<&GC::junoMetal>("commander_group_juno_metal",0,100000),
+        Group<&GC::junoEnergy>("commander_group_juno_energy",0,1000000),
+        Group<&GC::junoSeconds>("commander_group_juno_seconds",1,60),
+        Group<&GC::junoPorcRange>("commander_group_juno_porc_range",0,6000),
+        Group<&GC::junoBehind>("commander_group_juno_behind",0,1000),
+        Group<&GC::junoHoldSeconds>("commander_group_juno_hold_seconds",0,1800),
+        Group<&GC::junoMax>("commander_group_juno_max",0,20),
         Group<&GC::defenceMetal>("commander_group_defence_metal",0,100000),
         Group<&GC::defenceEnergy>("commander_group_defence_energy",0,1000000),
         Group<&GC::budgetSeconds>("commander_group_budget_seconds",0,120),
@@ -187,7 +264,10 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Front<&FC::radius>("front_radius",100,1000),Front<&FC::threat>("front_threat",0,50),
         Front<&FC::repairCombat>("front_repair_combat",0,1),
         Front<&FC::solarIncome>("front_solar_income",0,10000),Front<&FC::solarStorage>("front_solar_storage",0,1),
+        Front<&FC::solarMaxIncome>("front_solar_max_income",0,1000000),
         Front<&FC::solarRadius>("front_solar_radius",32,600),Front<&FC::solarDef>("front_solar_def",-1,100000),
+        Front<&FC::solarFusionStop>("front_solar_fusion_stop",0,1),Front<&FC::solarReclaim>("front_solar_reclaim",0,1),
+        Front<&FC::solarReclaimRadius>("front_solar_reclaim_radius",0,10000),
         Front<&FC::solarStall>("front_solar_stall",0,1),Front<&FC::keepOwnBuild>("front_keep_own_build",0,1),
         Front<&FC::assistBreakEnergy>("front_assist_break_energy",0,1),
         Front<&FC::assistCloseSeconds>("front_assist_close_seconds",0,120),
@@ -213,6 +293,7 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Fall<&BC::search>("fallback_search",300,10000),Fall<&BC::holdSeconds>("fallback_hold_seconds",0,30),
         Fall<&BC::porcRange>("fallback_porc_range",200,5000),
         // D-299 work ladder
+        Work<&WC::stationaryAssist>("stationary_assist",0,1),
         Work<&WC::radius>("work_radius",0,3000),Work<&WC::clearance>("work_clearance",0,2000),
         Work<&WC::repairHealth>("repair_health",.5f,1),Work<&WC::reclaimStorage>("reclaim_storage",.1f,1),
         Work<&WC::reclaimEnergy>("reclaim_energy",0,100000),
@@ -309,6 +390,19 @@ float CCommanderController::RetreatCloakReserve(CCircuitUnit* unit) const {
 bool CCommanderController::RetreatCloakStorable(CCircuitUnit* unit) const {
     return RetreatCloakReserve(unit)<=ai->GetEconomyManager()->GetEnergyStore()*ENERGY_RESERVE_STORABLE_SHARE;
 }
+// Owner 2026-11-01 (AI 13 stood beside its nano for 7 minutes): a moving cloak
+// reserve (1000 E/s x escape seconds + margin, ~4450 E) can exceed the team's
+// whole energy storage (~2000-2700 E for a FRONT before its fusion), so the
+// energy retreat latch could never clear. Its target is capped at 90% of what
+// storage can hold; posture and hide decisions keep the full reserve.
+bool CCommanderController::EnergyRetreatFunded(CCircuitUnit* unit) const {
+    if(!Handles(unit) || !unit->GetCircuitDef()->IsAbleToCloak()) return false;
+    Bind bound(this,PresetOfUnit(unit->GetId()));
+    const auto& cap=ai->GetMilitaryManager()->GetRangedWorld()->CapabilitiesFor(unit->GetCircuitDef());
+    auto* economy=ai->GetEconomyManager();
+    const float need=cap.cloakMoving*cfg->combat.escapeSeconds+cfg->combat.margin;
+    return economy->GetEnergyCur()>=std::min(need,.9f*economy->GetEnergyStore());
+}
 bool CCommanderController::EnergyRetreat(CCircuitUnit* unit) const {
     const State* s=states.Find(unit->GetId());
     return s && s->retreat.energy;
@@ -337,6 +431,29 @@ void CCommanderController::Damaged(CCircuitUnit* unit) {
     s.conceal.postureNext=0; // D-389: damage re-chooses the posture now
     const float previousReserve=reserve; reserve=std::max(0.f,reserve-std::max(s.budget,s.fundingBudget));
     Tick(unit,s,frame); reserve=std::max(previousReserve,reserve+std::max(s.budget,s.fundingBudget));
+}
+void CCommanderController::DamagedBy(CCircuitUnit* unit,CEnemyInfo* attacker) {
+    if(!Handles(unit)) return;
+    State* found=states.Find(unit->GetId());
+    if(!found) return;
+    const int frame=ai->GetLastFrame();
+    auto* ad=attacker?attacker->GetCircuitDef():nullptr;
+    if(ad && ad->IsDrone()) found->keep.droneHit=frame;
+    // Owner 2026-11-06 doctrine: fire the commander cannot answer. No enemy
+    // record: either a friendly (splash, ignored) or a shooter we never saw.
+    auto& d=found->doctrine;
+    if(!attacker) {
+        const int id=ai->GetDamageAttackerId();
+        if(id>=0 && ai->GetFriendlyUnit(id)) return;
+        d.unseenHit=frame; return;
+    }
+    const AIFloat3 at=attacker->GetPos();
+    if(OnMap(at)) d.hitFrom=at;
+    if(ad && ad->IsAbleToFly()) { d.airHit=frame; d.airDrone=ad->IsDrone(); return; }
+    if(!attacker->IsInLOS()) { d.unseenHit=frame; return; }
+    Bind bound(this,found->preset);
+    const float reach=LaserRange(unit->GetCircuitDef())+cfg->doctrine.rangedMargin;
+    if(OnMap(at) && at.SqDistance2D(unit->GetPos(frame))>SQUARE(reach)) d.rangedHit=frame;
 }
 void CCommanderController::MoveFailed(int id) {
     State* s=states.Find(id); if(!s) return;
@@ -382,7 +499,12 @@ bool CCommanderController::SetOption(const std::string& name,float value) {
         std::vector<int>* defs=name=="commander_group_geo_definition"?&geoDefs
             :name=="commander_group_geo_guard_definition"?&geoGuardDefs
             :name=="commander_group_geo_guard_front_definition"?&geoGuardFrontDefs
-            :name=="commander_group_geo_guard_side_definition"?&geoGuardSideDefs:nullptr;
+            :name=="commander_group_geo_guard_side_definition"?&geoGuardSideDefs
+            // owner 2026-11-30: the pad's T1.5 heavy laser towers, the T2 special launchers, their heavy porc
+            :name=="commander_group_pad_hlt_definition"?&padHltDefs
+            :name=="commander_group_pad_nano_definition"?&padNanoDefs
+            :name=="commander_group_launcher_definition"?&launcherDefs
+            :name=="commander_group_launcher_heavy_definition"?&launcherHeavyDefs:nullptr;
         if(defs) {
             if(value==-1) {defs->clear();return true;}
             if(value<0 || value!=std::floor(value) || value>100000 || !ai->GetCircuitDefSafe(int(value))) return false;
@@ -470,6 +592,8 @@ bool CCommanderController::SetOption(const std::string& name,float value) {
 void CCommanderController::Observe(CCircuitUnit* unit,int frame) {
     performance::Scope measured(ai,performance::COMMANDER_OBSERVE);
     contacts.clear(); threats.clear(); seeds.clear(); attackers.clear(); submergedContact=false; protectedAfus=-1;
+    ++observeSerial; // invalidates the lazy HeavyGroup memo
+    nearestDot=-1; visibleReachDps=0; dronesInReach=0; nearestDronePos={-1,0,-1};
     auto& claims=ai->GetAllyTeam()->GetCommanderShots(); claims.Prune(frame);
     auto world=ai->GetMilitaryManager()->GetRangedWorld();
     auto* api=ai->GetUnitAPI(); auto* def=unit->GetCircuitDef();
@@ -494,6 +618,9 @@ void CCommanderController::Observe(CCircuitUnit* unit,int frame) {
             const float damage=w.damage[std::min(size_t(std::max(0,armor)),w.damage.size()-1)]*w.alphaScale*hits;
             if(damage<=0) continue;
             const int reload=api->GetVisibleWeaponReload(id,w.index);
+            // Shelling attribution: damage this visible weapon can deal from where it stands.
+            if(commander::Length(c.pos-P(pos))<=w.range+def->GetRadius()+32.f)
+                visibleReachDps+=damage/std::max(.1f,w.reload);
             threats.push_back({c.pos,c.velocity,w.range,damage,w.reload,
                 std::max(0.f,float(reload-frame)/30.f),w.splash,w.speed*30.f,w.arc,w.heightMod,c.height,
                 !w.instant && w.speed>0.f,w.guided,(w.ballistic || w.high) && !w.guided,
@@ -519,6 +646,10 @@ void CCommanderController::Observe(CCircuitUnit* unit,int frame) {
         if(data.IsIgnore() && (!enemy->GetCircuitDef() || !enemy->GetCircuitDef()->IsIgnore()
             || enemy->GetUnit()->GetRulesParamFloat("ignoredByAI",0.f)>0.f)) continue;
         if(!enemy->IsInLOS()) {
+            {
+                const float dot=commander::Length(P(enemy->GetPos())-P(pos));
+                if(nearestDot<0 || dot<nearestDot) { nearestDot=dot; nearestDotPos=enemy->GetPos(); }
+            }
             // Radar uncertainty contributes danger, never a precision aim.
             threats.push_back({P(enemy->GetPos()),{},450,250,1,0,100,0,-1,0,enemy->GetPos().y,false,false});
             // Under water and out of sight: sonar shows an amphibious threat
@@ -559,6 +690,14 @@ void CCommanderController::Observe(CCircuitUnit* unit,int frame) {
             || enemy->GetUnit()->GetRulesParamFloat("disarmed",0)>0) continue;
         if(canHit(cap)) attackers.push_back({c.pos,c.cost});
         observeWeapons(id,c,cap);
+        // Owner 2026-11-02: a drone whose weapon reaches the commander.
+        if(ed->IsDrone()) {
+            const float d=commander::Length(c.pos-P(pos));
+            for(const auto& w:cap.weapons) if((w.category & def->GetCategory())!=0 && d<=w.range+def->GetRadius()+64.f) {
+                if(dronesInReach==0 || d<commander::Length(P(nearestDronePos)-P(pos))) nearestDronePos=ep;
+                ++dronesInReach; break;
+            }
+        }
     }
     // Bounded candidate seeds, but ScoreLine still scores every local contact.
     const auto order=[this](int a,int b) {
@@ -651,6 +790,23 @@ void CCommanderController::Observe(CCircuitUnit* unit,int frame) {
     }
 }
 
+bool CCommanderController::HeavyGroup(int index) {
+    if(cfg->safety.heavyNoChase<=0 || index<0 || size_t(index)>=contacts.size()) return false;
+    const auto& c=contacts[index];
+    if(!GroupMember(c)) return false;
+    if(groupMetalSerial!=observeSerial || groupMetal.size()!=contacts.size()) {
+        groupMetalSerial=observeSerial; groupMetal.assign(contacts.size(),-1.f);
+    }
+    float& metal=groupMetal[index];
+    if(metal<0) {
+        metal=0;
+        const float r2=SQUARE(cfg->safety.heavyGroupRadius);
+        for(const auto& o:contacts)
+            if(GroupMember(o) && commander::Dot(o.pos-c.pos,o.pos-c.pos)<=r2) metal+=o.cost;
+    }
+    return metal>=cfg->safety.heavyMetal;
+}
+
 float CCommanderController::Exposure(Point from,Point to,float seconds,float height,bool moving,float newVolleyRisk) const {
     float total=0;
     for(const auto& t:threats) {
@@ -694,13 +850,19 @@ void CCommanderController::Move(CCircuitUnit* unit,State& s,const AIFloat3& goal
     // Exact destination, ownership and live queue suffix must all agree. A
     // swallowed order or move failure is reissued; a moving target is new intent.
     if(!s.route.empty() && s.goal==goal && ai->GetUnitAPI()->HasRouteIntent(unit->GetId(),s.route,frame)) return;
+    // Owner 2026-10-24: at most one commander MOVE per second, whatever the
+    // goal (Darkside 2026-10-23: FRONT deploys re-moved every 26 frames to
+    // points 20-100 elmos apart). The next tick re-asks with fresh state.
+    if(frame<s.anyMoveSent+FRAMES_PER_SEC+6) return;
     // Owner 2026-10-19: the same goal is resent at most once per
     // move_resend_seconds, +1 s per resend in a row, at most 3 s. A goal the
     // engine keeps refusing was resent every tick (fallback line, All That
     // Glitters: one commander 6 MOVEs/s to the same point). A new goal
     // goes at once.
     if(cfg->combat.moveResendSeconds>0) {
-        if(s.moveGoal.SqDistance2D(goal)<16.f*16.f) {
+        // A goal within 96 elmos of the last one is the same intent: the
+        // front anchor jitters by tens of elmos between deploy samples (owner 2026-10-24).
+        if(s.moveGoal.SqDistance2D(goal)<96.f*96.f) {
             const float wait=std::min(3.f,cfg->combat.moveResendSeconds+s.moveResends);
             if(frame<s.moveSent+int(wait*FRAMES_PER_SEC)) return;
             ++s.moveResends;
@@ -714,11 +876,13 @@ void CCommanderController::Move(CCircuitUnit* unit,State& s,const AIFloat3& goal
     // and MoveFailed still preempt immediately and stalls retain their watchdog.
     const int lifetime=transit?std::clamp(int(std::sqrt(unit->GetPos(frame).SqDistance2D(goal))
         /std::max(1.f,unit->GetCircuitDef()->GetSpeed())*FRAMES_PER_SEC)+90,90,900):90;
-    s.goal=goal; s.route={{CMD_MOVE,0,frame+lifetime,goal.x,goal.y,goal.z}};
+    s.goal=goal; s.route={{CMD_MOVE,0,frame+lifetime,goal.x,goal.y,goal.z}}; s.anyMoveSent=frame;
     TRY_UNIT(ai,unit,unit->CmdMoveTo(goal,0,frame+lifetime);)
 }
 void CCommanderController::Conceal(CCircuitUnit* unit,State& s,bool value) {
-    const int fire=value?CCircuitDef::FireType::HOLD:CCircuitDef::FireType::OPEN;
+    // Owner 2026-11-06: a posture cloak holds fire too (no decloak on air or spam).
+    const bool holdCloak=s.conceal.postureCloak && cfg->doctrine.doctrine>0 && cfg->doctrine.supportHoldFire>0;
+    const int fire=value || holdCloak?CCircuitDef::FireType::HOLD:CCircuitDef::FireType::OPEN;
     writer.FireState(unit,fire,value?"conceal":"reveal");
     // D-389: an engagement's concealment combines with the posture's cloak
     // (formerly the D-380 fog cloak). The single writer sends the order.
@@ -738,10 +902,18 @@ void CCommanderController::Update() {
     // D-389: keep the side's combat snapshot alive while commanders read it.
     if(role.enabled && !states.Empty()) ai->GetAllyTeam()->GetCombatSnapshot().Want(frame);
     UpdateCommanderGroup();
+    if(frame>=keepOutFrame+FRAMES_PER_SEC) for(auto& entry:states) {
+        auto* unit=ai->GetTeamUnit(entry.id);
+        if(unit && !unit->IsDead()) { RefreshKeepOut(unit,frame); break; }
+    }
     for(auto& entry:states) {
         const int id=entry.id; auto& s=*entry.value;
         auto* unit=ai->GetTeamUnit(id); if(!unit || unit->IsDead()) continue;
         Bind bound(this,s.preset);
+        if(Handles(unit)) {
+            const auto leash=jamLeashCache.find(id);
+            if(leash==jamLeashCache.end() || frame>=leash->second.frame+FRAMES_PER_SEC) RefreshJamLeash(unit,frame);
+        }
         if(!Handles(unit)) {
             ai->GetAllyTeam()->GetCommanderShots().Release(ai->GetTeamId(),id);
             if(auto* task=dynamic_cast<CLeaseTask*>(unit->GetTask())) task->Resume(unit);
@@ -750,12 +922,18 @@ void CCommanderController::Update() {
         // Fixed three-frame active/idle observation cadence independent of the
         // total action population. Immediate own-shot/move-failure invalidation.
         if(frame>=s.fundingUntil || !ai->GetEnemyInfo(s.fundingTarget)) s.fundingBudget=0;
-        if(frame>=s.next) { s.next=frame+3; Tick(unit,s,frame); }
+        if(frame>=s.next) {
+            s.next=frame+3; Tick(unit,s,frame);
+            if(ai->GetTeamUnit(id)==unit) StationaryAssist(unit,s,frame);
+        }
         reserve+=std::max(s.budget,s.fundingBudget);
     }
 }
 void CCommanderController::Tick(CCircuitUnit* unit,State& s,int frame) {
     auto* current=unit->GetTask();
+    // 2026-10-22 (pending-all null-task guards): a unit with no live task
+    // handler waits for its next assignment instead of crashing the tick.
+    if(current==nullptr) return;
     auto* task=dynamic_cast<CLeaseTask*>(current);
     const bool trace=commanderTrace && frame%30<3;
     if(trace) ai->LOG("[CommanderTrace] unit=%i task=%i morph=%i stun=%i disarm=%i build=%i external=%i reclaim=%i transported=%.0f retry=%i",unit->GetId(),current?int(current->GetType()):-1,unit->IsMorphing(),unit->GetUnit()->IsParalyzed(),unit->IsDisarmed(frame),unit->GetUnit()->IsBeingBuilt(),current?current->IsExternalControlled():0,current?current->IsEnemyReclaim():0,unit->GetUnit()->GetRulesParamFloat("circuit_comm_transported",0),s.retry);
@@ -782,8 +960,10 @@ void CCommanderController::Tick(CCircuitUnit* unit,State& s,int frame) {
     // the states of a controlled commander; restore its default fire state here.
     {
         const int taskType=int(current->GetType());
-        if(s.retreat.lastTaskType==int(IUnitTask::Type::RETREAT) && taskType!=s.retreat.lastTaskType)
+        if(s.retreat.lastTaskType==int(IUnitTask::Type::RETREAT) && taskType!=s.retreat.lastTaskType) {
             writer.FireState(unit,unit->GetCircuitDef()->GetFireState(),"retreat_end");
+            if(!s.doctrine.active) s.doctrine.cloak=false;
+        }
         s.retreat.lastTaskType=taskType;
     }
     if(!task && s.mode!=Mode::SUPPORT) {
@@ -807,17 +987,29 @@ void CCommanderController::Tick(CCircuitUnit* unit,State& s,int frame) {
     const float range=unit->GetDGunRange()-12;
     Observe(unit,frame);
     if(trace) ai->LOG("[CommanderTrace] observation unit=%i contacts=%i seeds=%i threats=%i y=%.0f",unit->GetId(),int(contacts.size()),int(seeds.size()),int(threats.size()),pos.y);
+    // Owner 2026-11-06 retreat doctrine: fire it cannot answer, outranging
+    // T2/T3, spam and the T3 two-second rule come before every other owner.
+    if(Doctrine(unit,s,frame)) return;
     // Threat-only energy fallback precedes even jam-safe/T3 work. The latch
     // keeps a healthy commander in its retreat task until the cloak reserve
     // returns; no extra scan and no peaceful low-energy evacuation.
     const bool threatened=(s.lastDamage>=0 && frame-s.lastDamage<FRAMES_PER_SEC)
         || Exposure(P(pos),P(pos),cfg->combat.escapeSeconds,pos.y)>0.f;
+    // A latched retreat also ends after 20 s with no threat, so a team that
+    // keeps spending its bank cannot park the commander for the rest of the game.
+    if(s.retreat.energy && !threatened) {
+        if(s.retreat.energyCalm<0) s.retreat.energyCalm=frame;
+    } else s.retreat.energyCalm=-1;
+    const bool energyCalm=s.retreat.energy && s.retreat.energyCalm>=0
+        && frame-s.retreat.energyCalm>=20*FRAMES_PER_SEC;
     // D-472: the latch outlives the threat only while the reserve fits in the
     // team's storage. A commander whose base storage is gone could never fund
     // the reserve again and stayed in retreat for the rest of the game
     // (played: base destroyed, commander parked beside an ally, no rebuild).
     // Unstorable, it ends after cloak_energy_release seconds without threat;
     // a new threat latches it again (the D-373 entry rule is unchanged).
+    // Merge 2026-11-06: both releases apply (ours: 20 s calm, and the
+    // reserve target capped at 90% of storage by EnergyRetreatFunded).
     bool released=false;
     if(s.retreat.energy && !threatened && cfg->safety.cloakEnergyRelease>0
         && frame-s.retreat.energyThreat>=int(cfg->safety.cloakEnergyRelease*FRAMES_PER_SEC)
@@ -826,8 +1018,8 @@ void CCommanderController::Tick(CCircuitUnit* unit,State& s,int frame) {
         ai->LOG("[Commander] unit=%i cloak_energy_release frame=%i calm=%.0f reserve=%.0f storage=%.0f",unit->GetId(),frame,
             float(frame-s.retreat.energyThreat)/FRAMES_PER_SEC,RetreatCloakReserve(unit),ai->GetEconomyManager()->GetEnergyStore());
     }
-    if(cfg->safety.cloakEnergyRetreat>0 && def->IsAbleToCloak()
-        && !RetreatCloakFunded(unit) && (threatened || (s.retreat.energy && !released))) {
+    if(cfg->safety.cloakEnergyRetreat>0 && def->IsAbleToCloak() && !energyCalm
+        && !EnergyRetreatFunded(unit) && (threatened || (s.retreat.energy && !released))) {
         s.conceal.postureCloak=false;
         if(threatened || !s.retreat.energy) s.retreat.energyThreat=frame;
         CheckEnergyRelease(unit,s,frame);
@@ -876,17 +1068,26 @@ void CCommanderController::Tick(CCircuitUnit* unit,State& s,int frame) {
             ai->GetBuilderManager()->AssignTask(unit,ai->GetBuilderManager()->EnqueueRetreat());
         return;
     }
-    s.retreat.energy=false;s.retreat.energyGoal={-1,0,-1};
+    if(s.retreat.energy) ai->LOG("[Commander] unit=%i cloak_energy_retreat_end frame=%i bank=%.0f/%.0f calm=%i",
+        unit->GetId(),frame,ai->GetEconomyManager()->GetEnergyCur(),ai->GetEconomyManager()->GetEnergyStore(),int(energyCalm));
+    s.retreat.energy=false;s.retreat.energyGoal={-1,0,-1};s.retreat.energyCalm=-1;
     // D-389: the cloak posture replaces the D-380 fog cloak.
     {
         const int due=s.conceal.postureNext;
         UpdatePosture(unit,s,frame,s.lastDamage==frame);
         SyncSupportCloak(unit,s,frame,s.conceal.postureNext!=due);
     }
+    // Owner 2026-10-20: a Juggernaut, Titan, Behemoth or Sol Invictus in
+    // D-gun reach is shot first, ahead of the T3 plan and every withdrawal
+    // (decoys carry a fake D-gun and never take it).
+    if(!(cfg->safety.decoyBait>0 && ActualDecoy(def)) && PriorityDGun(unit,s,frame)) return;
     if(HealthControl(unit,s,frame)) {
         if(unit->GetTask() && unit->GetTask()->GetType()==IUnitTask::Type::RETREAT) RetreatConceal(unit,s,frame,threatened);
         return;
     }
+    // Owner 2026-11-01: out of scouted laser tower range and away from shelling,
+    // ahead of jam, T3 and ordinary engagement plans.
+    if(SafetyWithdraw(unit,s,frame)) return;
     if(cfg->safety.decoyBait>0 && ActualDecoy(def)) {
         // A fake D-gun must not inherit the real commander's kill/trade plans.
         // Retain ordinary lane construction and threat-based retreat concealment.
@@ -1065,6 +1266,9 @@ void CCommanderController::Tick(CCircuitUnit* unit,State& s,int frame) {
         if(i>0 && !commander::Survivable(hp,maxHp,risk,maxLoss)) continue;
         for(int index:seeds) {
             const auto& seed=contacts[index];
+            // Owner 2026-11-04: a member of a 600+ metal T1/T2 group is stepped
+            // toward only while it stands at most heavy_leash beyond D-gun reach.
+            if(i>0 && HeavyChaseBlocked(index,commander::Length(seed.pos-P(pos)),range)) continue;
             Point dir=seed.pos+seed.velocity*(commander::Length(seed.pos-P(candidate))/projectileSpeed)-P(candidate);
             auto line=commander::ScoreLine(contacts,P(candidate),dir,range,projectileSpeed,width,
                 cfg->combat.killReward,cfg->combat.friendlyMargin);
@@ -1213,11 +1417,14 @@ bool CCommanderController::Deploy(CCircuitUnit* unit,State& s,int frame) {
         // Recovery is hysteresis for an actual withdrawal, not the minimum
         // health for all front work. Otherwise 40-80% commanders idle forever.
         if(!role.frontReady || (cfg->safety.healthRetreat>0?HealthRetreat(unit):unit->GetHealthPercent()<cfg->combat.recover)
-            || unit->GetTask()->GetType()==IUnitTask::Type::RETREAT) return false;
+            || !unit->GetTask() || unit->GetTask()->GetType()==IUnitTask::Type::RETREAT) return false;
         // D-299: hold the last fallback line until its turret quota stands
         // (bounded by line_hold_seconds); the ladder offers that work.
         if(frame<s.work.lineUntil && !s.work.lineDone) return false;
-        const auto pos=unit->GetPos(frame),goal=FrontPosition(unit,s,frame);
+        const auto pos=unit->GetPos(frame);
+        // Owner 2026-11-01: the front goal never stands inside a keep-out zone.
+        // Owner 2026-11-25: and stays inside live friendly jammer cover (jam_leash).
+        const auto goal=KeepOutGoal(unit,JamLeashGoal(unit,FrontPosition(unit,s,frame)));
         if(commanderTrace && frame%300<3) ai->LOG("[CommanderTrace] front unit=%i own=%.0f bound=%.0f goal_progress=%.0f goal=%.0f,%.0f",
             unit->GetId(),ai->GetBattle()->GetFrontLaneProgress(pos),s.front.pushBound,s.front.pushGoalProgress,goal.x,goal.z);
         if(goal.x<0 || Exposure(P(pos),P(pos),1.f,pos.y)>unit->GetUnit()->GetHealth()*.12f) return false;
@@ -1259,9 +1466,12 @@ bool CCommanderController::Deploy(CCircuitUnit* unit,State& s,int frame) {
         // reclaim ladder task has no build definition and is still finishing
         // work (D-356: the moving anchor no longer abandons it).
         if(build && !build->IsDead() && CanResumeFrontTask(unit,build)) {
+            // An adopted task (AdoptFrontWork: the ghost radar, owner 2026-10-28) is kept out to its reach.
+            const float keep=(build==s.work.task?std::max(cfg->front.radius,s.work.reach):cfg->front.radius)
+                +unit->GetCircuitDef()->GetBuildDistance();
             const bool finishing=(build==s.work.task
                     || (build->GetBuildDef() && build->GetTarget() && !build->GetTarget()->IsFinished()))
-                && build->GetPosition().SqDistance2D(pos)<=std::pow(cfg->front.radius+unit->GetCircuitDef()->GetBuildDistance(),2.f);
+                && build->GetPosition().SqDistance2D(pos)<=keep*keep;
             const bool local=pos.SqDistance2D(goal)<=cfg->front.radius*cfg->front.radius*.25f
                 && build->GetPosition().SqDistance2D(goal)<=cfg->front.radius*cfg->front.radius;
             if(cfg->front.pushAhead>0 ? (finishing || local)
@@ -1300,6 +1510,8 @@ bool CCommanderController::Deploy(CCircuitUnit* unit,State& s,int frame) {
             if(!mex) mex=GroupAssist(unit);
             if(!mex && !GroupActive(unit)) mex=FrontWork(unit,WORK_MEX_DEFENCE,laser,0);
             if(!mex && !GroupActive(unit)) mex=FrontWork(unit,WORK_TERRITORY_LINE,laser,0);
+            // Owner 2026-11-25: no en-route work outside jammer cover (jam_leash).
+            if(auto* site=dynamic_cast<IBuilderTask*>(mex); site && JamLeashBlocks(unit,site->GetPosition())) mex=nullptr;
             if(mex) {
                 ai->GetBuilderManager()->AssignTask(unit,mex);
                 if(unit->GetTask()==mex) {
@@ -1422,7 +1634,7 @@ bool CCommanderController::Deploy(CCircuitUnit* unit,State& s,int frame) {
     if(!role.advance || unit->GetHealthPercent()<cfg->combat.recover
         || ai->GetFactoryManager()->GetFactoryCount()==0
         || ai->GetBuilderManager()->GetWorkerCount()<=cfg->front.workers
-        || unit->GetTask()->GetType()==IUnitTask::Type::RETREAT) return false;
+        || !unit->GetTask() || unit->GetTask()->GetType()==IUnitTask::Type::RETREAT) return false;
     // Strategic planning uses the existing published enemy-group snapshot once
     // a second. Local threat observation remains at three frames while deployed.
     if(frame<s.lastLog+30) return s.deployed && task;

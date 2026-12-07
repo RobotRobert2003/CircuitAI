@@ -7,6 +7,8 @@ namespace CompactEco {
     array<int> projects;
     array<int> expansionRetry;
     int failedSearchFrame = -100000;
+    int moduleBanks = 0;
+    int moduleRetryFrame = -100000;
     int searchCursor = 0;
     AIFloat3 searchOrigin(-1.0f, 0.0f, -1.0f);
 
@@ -20,6 +22,7 @@ namespace CompactEco {
         projects.resize(0);
         expansionRetry.resize(0);
         failedSearchFrame = -100000;
+        moduleBanks = 0; moduleRetryFrame = -100000;
         searchCursor = 0; searchOrigin = AIFloat3(-1.0f, 0.0f, -1.0f);
     }
 
@@ -37,6 +40,7 @@ namespace CompactEco {
             projects.insertLast(aiTerrainMgr.GetLayoutInt(ROOT + ".project" + index, -1));
             expansionRetry.insertLast(0);
         }
+        moduleBanks = aiTerrainMgr.GetLayoutInt(ROOT + ".module_banks", 0);
         // The cramped advanced lab owns its initial two support slots.
         Layout::nanoGroup = aiTerrainMgr.GetLayoutInt(Layout::BOX + ".nano_group", 0);
         Layout::labSlot = aiTerrainMgr.GetLayoutInt(Layout::BOX + ".lab_slot", -1);
@@ -115,12 +119,112 @@ namespace CompactEco {
     // same blocked prefix forever. Only capacity growth searches terrain.
     // Native owns claims, loss recovery and saved IDs; Clear/Adopt owns arrays.
     // A one-turret bank commits only if the requested economy footprint fits too.
+    bool ModulesOn() { return Global::RoleSettings::Tech::CompactEcoModuleColumns > 0 && Global::RoleSettings::Tech::CompactEcoModuleRows > 0; }
+    int ModuleTurrets() { return Global::RoleSettings::Tech::CompactEcoModuleColumns * Global::RoleSettings::Tech::CompactEcoModuleRows; }
+    bool IsModule(int group) { return ModulesOn() && aiTerrainMgr.GetGroupCount(group, false) * 4 >= ModuleTurrets() * 3; }
+
+    // owner 2026-11-01 (16+ turrets in reach of every AFUS and converter): a
+    // bank is a block of CompactEcoModuleColumns x Rows turrets, laid at once,
+    // with CompactEcoModuleHaloElmos of packing ground reserved around it. The
+    // nearest site whose block clears LayoutBoxMinScore and whose ground
+    // around it is at least half usable wins. At most CompactEcoModuleBudget
+    // sites scored per ask; a failed ask waits CompactEcoRetrySeconds.
+    // Round 2 (played: Coastlines Dry, one module then "no 4x4 turret module
+    // fits within 831 of (869, 3328)" while open ground lay east of the first
+    // module, and 55k E/s overflowed): the spiral runs around every module
+    // already laid first, then around the lab, each up to the budget, with
+    // the full halo; then again with CompactEcoModuleTightHaloElmos.
+    int GrowModule(CCircuitUnit@ worker, CCircuitDef@ requested, int &out buildingSlot)
+    {
+        buildingSlot = -1;
+        if (!ModulesOn() || moduleBanks >= Global::RoleSettings::Tech::CompactEcoModuleBanks || ai.frame < moduleRetryFrame) return 0;
+        array<AIFloat3> origins;
+        for (int index = int(groups.length()) - 1; index >= 0 && origins.length() < 3; --index) {   // the three newest modules
+            if (!IsModule(groups[index])) continue;
+            const AIFloat3 seed = aiTerrainMgr.GetReservationPos(seeds[index]);
+            if (seed.x >= 0.0f) origins.insertLast(seed);
+        }
+        origins.insertLast(SearchOrigin());
+        const int direction = Layout::LabFacing();
+        const int savedFacing = Layout::facing;
+        Layout::facing = direction;   // the box helpers measure along Layout::facing
+        array<float> halos = { Global::RoleSettings::Tech::CompactEcoModuleHaloElmos };
+        if (Global::RoleSettings::Tech::CompactEcoModuleTightHaloElmos > 0.0f
+            && Global::RoleSettings::Tech::CompactEcoModuleTightHaloElmos < halos[0])
+            halos.insertLast(Global::RoleSettings::Tech::CompactEcoModuleTightHaloElmos);
+        int found = 0;
+        for (uint h = 0; h < halos.length() && found == 0; ++h)
+            for (uint o = 0; o < origins.length() && found == 0; ++o)
+                found = TryModule(worker, requested, origins[o], halos[h], direction, buildingSlot);
+        Layout::facing = savedFacing;
+        if (found == 0) {
+            moduleRetryFrame = ai.frame + int(Global::RoleSettings::Tech::CompactEcoRetrySeconds) * SECOND;
+            const int count = AiMin((Global::RoleSettings::Tech::CompactEcoSearchRings * 2 + 1) * (Global::RoleSettings::Tech::CompactEcoSearchRings * 2 + 1),
+                Global::RoleSettings::Tech::CompactEcoModuleBudget);
+            GenericHelpers::LogUtil("[Layout][Compact] no " + Global::RoleSettings::Tech::CompactEcoModuleColumns + "x" + Global::RoleSettings::Tech::CompactEcoModuleRows
+                + " turret module fits within " + int(Global::RoleSettings::Tech::CompactEcoModuleStep * sqrt(float(count)) * 0.5f) + " of "
+                + origins.length() + " origin(s); single banks meanwhile", 1);
+        }
+        return found;
+    }
+
+    int TryModule(CCircuitUnit@ worker, CCircuitDef@ requested, const AIFloat3 &in origin, float halo, int direction, int &out buildingSlot)
+    {
+        const int cols = Global::RoleSettings::Tech::CompactEcoModuleColumns, rows = Global::RoleSettings::Tech::CompactEcoModuleRows;
+        const int acrossCells = cols * Layout::Across(Layout::nano, direction);
+        const int depthCells = rows * Layout::Along(Layout::nano, direction);
+        const float halfAcross = float(acrossCells) * SQUARE_SIZE, halfDepth = float(depthCells) * SQUARE_SIZE;
+        const AIFloat3 forward = Layout::Fwd(direction);
+        const int diameter = Global::RoleSettings::Tech::CompactEcoSearchRings * 2 + 1;
+        const int count = AiMin(diameter * diameter, Global::RoleSettings::Tech::CompactEcoModuleBudget);
+        const float margin = AiMax(halfAcross, halfDepth);
+        for (int index = 0; index < count; ++index) {
+            const AIFloat3 centre = origin + SearchOffset(index) * Global::RoleSettings::Tech::CompactEcoModuleStep;
+            if (centre.x < margin || centre.z < margin || centre.x >= AiTerrainWidth() - margin || centre.z >= AiTerrainHeight() - margin) continue;
+            if (!aiTerrainMgr.CanReachAt(worker, centre, worker.circuitDef.GetBuildDistance())) continue;
+            const float score = Layout::BoxScore(centre, acrossCells, depthCells);
+            if (score < Global::RoleSettings::Tech::LayoutBoxMinScore) continue;
+            const float ground = aiTerrainMgr.FlatFraction(centre, direction, halfAcross + halo, halfDepth + halo, Global::RoleSettings::Tech::LayoutBoxMaxSlope)
+                * aiTerrainMgr.BuildableFraction(Layout::nano, centre, halfAcross + halo, halfDepth + halo, direction);
+            if (ground < 0.5f) continue;
+            const int zone = aiTerrainMgr.ReserveZone(centre, direction, halfAcross + halo, halfDepth + halo, false);
+            if (zone <= 0) continue;
+            const int group = aiTerrainMgr.LayBand(zone, Layout::nano, centre + forward * halfDepth, direction, cols, rows, 0, false, true, false, 0);
+            if (group <= 0 || aiTerrainMgr.GetGroupCount(group, false) * 4 < ModuleTurrets() * 3) {
+                if (group > 0) aiTerrainMgr.ReleaseGroup(group);
+                aiTerrainMgr.ReleaseZone(zone);
+                continue;
+            }
+            const int slot = (requested is null) ? aiTerrainMgr.NextReachableSlot(worker, Layout::nano, zone, group, 8) : Pack(group, requested, worker);
+            const int seed = (requested is null && slot >= 0) ? slot : aiTerrainMgr.NextSlotAny(group, centre);
+            aiTerrainMgr.SetLayoutInt(ROOT + ".group" + groups.length(), group);
+            aiTerrainMgr.SetLayoutInt(ROOT + ".seed" + groups.length(), seed);
+            aiTerrainMgr.SetLayoutInt(ROOT + ".project" + groups.length(), slot);
+            groups.insertLast(group); zones.insertLast(zone); seeds.insertLast(seed); projects.insertLast(slot);
+            expansionRetry.insertLast(0);
+            aiTerrainMgr.SetLayoutInt(ROOT + ".count", int(groups.length()));
+            ++moduleBanks;
+            aiTerrainMgr.SetLayoutInt(ROOT + ".module_banks", moduleBanks);
+            RegisterFactories();
+            buildingSlot = slot;
+            GenericHelpers::LogUtil("[Layout][Compact] cluster=" + groups.length() + " group=" + group + " zone=" + zone
+                + " module of " + aiTerrainMgr.GetGroupCount(group, false) + " turrets, block ground " + int(score * 100.0f) + "%, around it "
+                + int(ground * 100.0f) + "% (halo " + int(halo) + ") at (" + int(centre.x) + ", " + int(centre.z) + ")", 1);
+            return group;
+        }
+        return 0;
+    }
+
     int Grow(CCircuitUnit@ worker, CCircuitDef@ requested, int &out buildingSlot)
     {
         buildingSlot = -1;
         if (Layout::nano is null || worker is null || worker.circuitDef is null
-            || groups.length() >= uint(Global::RoleSettings::Tech::CompactEcoMaxClusters)
-            || ai.frame - failedSearchFrame < int(Global::RoleSettings::Tech::CompactEcoRetrySeconds) * SECOND) return 0;
+            || groups.length() >= uint(Global::RoleSettings::Tech::CompactEcoMaxClusters)) return 0;
+        {
+            const int module = GrowModule(worker, requested, buildingSlot);
+            if (module > 0) return module;
+        }
+        if (ai.frame - failedSearchFrame < int(Global::RoleSettings::Tech::CompactEcoRetrySeconds) * SECOND) return 0;
         const int direction = Layout::LabFacing();
         const AIFloat3 forward = Layout::Fwd(direction);
         const AIFloat3 origin = SearchOrigin();
@@ -227,12 +331,36 @@ namespace CompactEco {
     IUnitTask@ Place(Task::BuildType type, Task::Priority priority, CCircuitDef@ definition, int timeout, CCircuitUnit@ worker)
     {
         if (worker is null || worker.circuitDef is null || !worker.circuitDef.CanBuild(definition)) return null;
-        int slot = Pack(Layout::nanoGroup, definition, worker);
-        for (uint index = 0; slot < 0 && index < groups.length(); ++index) slot = Pack(groups[index], definition, worker);
+        int slot = -1;
+        // owner 2026-11-01: the turret modules' ground first (16+ in reach)
+        for (uint index = 0; slot < 0 && index < groups.length(); ++index) if (IsModule(groups[index])) slot = Pack(groups[index], definition, worker);
+        // a module that fits is grown before a structure goes beside a lone turret
+        if (slot < 0 && ModulesOn()) GrowModule(worker, definition, slot);
+        if (slot < 0) slot = Pack(Layout::nanoGroup, definition, worker);
+        for (uint index = 0; slot < 0 && index < groups.length(); ++index) if (!IsModule(groups[index])) slot = Pack(groups[index], definition, worker);
         if (slot < 0) Grow(worker, definition, slot);
         // Small banks hold individual reactors/converters. Every footprint is
         // still within native-verified turret reach; no long set or loose spiral.
         return Order(slot, type, priority, definition, timeout, true);
+    }
+
+    // The air plants: no planned box means Layout::OrderFactory has no site and
+    // the old spiral searched the start, where the first lab stands (played:
+    // Coastlines Dry, armap aborted 10-13 times from min 18 to 45, no air
+    // constructor, so nothing ordered a third advanced fusion). A bank's
+    // ground, as for the reactors.
+    IUnitTask@ OrderFactory(CCircuitDef@ definition, CCircuitUnit@ worker, int timeout)
+    {
+        if (!Active() || definition is null || worker is null || worker.circuitDef is null || !worker.circuitDef.CanBuild(definition)) return null;
+        int slot = Pack(Layout::nanoGroup, definition, worker);
+        for (uint index = 0; slot < 0 && index < groups.length(); ++index) slot = Pack(groups[index], definition, worker);
+        if (slot < 0) return null;
+        const AIFloat3 p = aiTerrainMgr.GetReservationPos(slot);
+        IUnitTask@ task = aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::NOW, definition, p, null, 0.0f, false, true, timeout));
+        if (task is null) { aiTerrainMgr.ReleaseReservation(slot); return null; }
+        if (!AiPinReservation(task, slot)) { aiBuilderMgr.AbortTask(task); return null; }
+        GenericHelpers::LogUtil("[Layout][Compact] " + definition.GetName() + " on a bank's ground at (" + int(p.x) + ", " + int(p.z) + ")", 1);
+        return task;
     }
 
     IUnitTask@ SupportTask(CCircuitUnit@ worker)

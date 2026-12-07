@@ -233,6 +233,14 @@ public:
     bool OverlapsAnyOther(int owner, const Rect& rect) const {
         return tiers[0].OverlapsOther(owner, rect);
     }
+    // Planning-time admission: reclaim may overlap standing structures, never
+    // an existing build or district (including the requesting owner's plans).
+    bool CanClear(const Rect& rect) const {
+        if (!rect.Valid()) return false;
+        for (const auto& entry : entries)
+            if (std::get<1>(entry.first) != STRUCTURE && entry.second.Overlaps(rect)) return false;
+        return true;
+    }
     size_t Size() const { return entries.size(); }
     // D-343: visit the rectangles of other owners' entries of one kind that
     // overlap a window. O(entries); used only by bounded, planning-time naval
@@ -241,6 +249,16 @@ public:
         for (const auto& entry : entries) {
             if (std::get<0>(entry.first) != owner && (std::get<1>(entry.first) == kind || (kind == SLOT && std::get<1>(entry.first) == COMMITTED_SLOT) || (kind == ZONE && std::get<1>(entry.first) == COMMITTED_ZONE)) && entry.second.Overlaps(window))
                 visit(entry.second);
+        }
+    }
+    // Lolcannon clearing (owner 2026-11-24): every other owner's entry over a window that the
+    // asker's own queries see (its tier), with its key. O(entries); planning time only.
+    template <class Visit> void ForEachBlockingOther(int asker, const Rect& window, Visit&& visit) const {
+        for (const auto& entry : entries) {
+            const int owner = std::get<0>(entry.first), kind = std::get<1>(entry.first);
+            if (owner == asker || !entry.second.Overlaps(window)) continue;
+            if (Priority(asker) > LastTier(owner, kind)) continue;
+            visit(owner, kind, std::get<2>(entry.first), entry.second);
         }
     }
 private:

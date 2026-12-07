@@ -4,6 +4,7 @@ namespace DefensePlanner {
     bool loaded=false;
     int loadedRole=-1;
     bool loadedAdvancedOnly=false;
+    int generation=0; // bumped on every (re)load; CommanderGroupAirAA restates slot 17 after one
     void Option(int slot,const string& in key,float fallback,const string& in path) {
         aiBuilderMgr.SetDefenseRule(slot,key,aiSetupMgr.ConfigFloat(path+key,fallback));
     }
@@ -23,6 +24,8 @@ namespace DefensePlanner {
         Option(slot,"light",light,path);Option(slot,"heavy",heavy,path);Option(slot,"air",air,path);
         Option(slot,"static",stationary,path);Option(slot,"nuclear",nuclear,path);Option(slot,"plasma",plasma,path);
         Option(slot,"fallback_for",-1,path); // D-469: an earlier slot this rule stands in for
+        Option(slot,"surplus_step",0,path);Option(slot,"surplus_count",0,path);   // owner 2026-11-30: surplus series
+        Option(slot,"pad_limit",0,path);     // owner 2026-11-30: count cap in the group radius surplus cannot raise (0: none)
         // Local saturation is native. Keep a separate per-AI safety cap so
         // defenses left at an old front do not consume the new station's quota.
         const int total=int(aiSetupMgr.ConfigFloat(path+"total_limit",32));
@@ -35,7 +38,7 @@ namespace DefensePlanner {
         // Reconfigure on ownership/mode changes; never retain the T1 catalog or
         // zero startup defense caps when engineers are released (D-419).
         if(loaded && loadedRole==int(Global::AISettings::Role) && loadedAdvancedOnly==advancedOnly) return;
-        loaded=true;loadedRole=int(Global::AISettings::Role);loadedAdvancedOnly=advancedOnly;
+        loaded=true;loadedRole=int(Global::AISettings::Role);loadedAdvancedOnly=advancedOnly;++generation;
         const string path="commander/defense/";
         Option(-1,"surplus_metal",0,path); Option(-1,"surplus_energy_margin",100,path);
         Option(-1,"surplus_income",0,path); // D-476: spare metal/s that also admits surplus (0: bank only)
@@ -46,6 +49,7 @@ namespace DefensePlanner {
         Option(-1,"baseline_health",1000,path);Option(-1,"stable_seconds",60,path);Option(-1,"stable_distance",160,path);
         Option(-1,"urgent_band",4,path);
         Option(-1,"approach",0,path); // D-469: elmos past turret range an approaching ground army still counts
+        Option(-1,"surplus_t2_only",0,path);Option(-1,"surplus_front_window",0,path);   // owner 2026-11-30
         Option(-1,"seat_grace",5,path); // D-470: seconds a commander waits for a seat to start a choice it cannot build
         Option(-1,"shield_in_plasma_zone",1,path);Option(-1,"shield_safe_seconds",10,path);
         const string side=Global::AISettings::Side.length()>0?Global::AISettings::Side:ai.GetSideName();
@@ -57,15 +61,24 @@ namespace DefensePlanner {
         // Legion has no HLT row: the Cacophony moved up to slot 0, and the hive
         // in BAR's HLT slot fires drones the planner cannot model (0 damage).
         Rule(0,cor?"corhllt":leg?"legmg":"armbeamer","light",2,2,0,0,60,1,0,1,.15f,0,0,0,0);
+        // Owner 2026-11-30: the Cacophony counts as Legion's T1.5 heavy laser tower: it takes the hlt pad cap.
+        if(leg) Option(0,"pad_limit",0,"commander/defense/rules/hlt/");
         if(!leg) Rule(1,cor?"corhlt":"armhlt","hlt",2,3,20,500,90,2,0,1,.6f,0,0,0,0);
         Rule(2,cor?"corvipe":leg?"legapopupdef":"armpb","t2",2,4,50,1000,90,4,0,1,1,0,0,0,0);
         Rule(3,cor?"cordoom":leg?"legbastion":"armanni","heavy",2,3,120,2500,120,3,.75f,cor||leg?.5f:0,1,0,0,0,0);
-        Rule(4,cor?"cortoast":leg?"legacluster":"armamb","artillery",1,3,120,2500,120,2,.5f,0,0,0,1,0,0);
+        // Owner 2026-11-02: the T2 pop-up plasma artillery (Persecutor / Eviscerator / Rattlesnake) builds
+        // at the T2 pop-up's gates (+50/+1000, 90 s), against ground like the T2 row. No static weight:
+        // that would hold it until the group stood still 60 s.
+        Rule(4,cor?"cortoast":leg?"legacluster":"armamb","artillery",2,3,50,1000,90,3,0,1,1,0,0,0,0);
         Rule(5,cor?"corint":leg?"leglrpc":"armbrtha","lrpc",1,2,200,5000,240,2,1,0,0,0,1,0,0);
         Rule(6,cor?"corflak":leg?"legflak":"armflak","aa",2,3,50,1000,90,2,0,0,0,1,0,0,0);
         Rule(7,cor?"corfmd":leg?"legabm":"armamd","antinuke",3,2,50,1000,240,1,0,0,0,0,0,1,0);
         Rule(8,cor?"corgate":leg?"legdeflector":"armgate","shield",3,2,100,2500,150,1,0,0,0,0,0,0,1);
         Rule(15,UnitHelpers::GetStaticAALightNameForSide(side),"aa_light",2,3,0,0,60,1,0,0,0,1,0,0,0);
+        // Owner 2026-11-14: T1.5 AA (Ferret/Chainsaw, SAM/Eradicator, Rhapsis/Lupara,
+        // 50% each) at the urgent band, off (priority 0) until CommanderGroupAirAA sees
+        // a bomber raid near the commander; it switches the priority and the pick.
+        Rule(17,cor?"cormadsam":leg?"legrhapsis":"armferret","aa_t15",4,3,0,0,180,0,0,0,0,1,0,0,0);
         Rule(16,UnitHelpers::GetStaticLLTNameForSide(side),"llt",2,2,0,0,60,1,0,1,.15f,0,0,0,0);
         Option(16,"fallback_for",0,"commander/defense/rules/llt/");
         // Read coverage from every faction. A captured builder can be supported

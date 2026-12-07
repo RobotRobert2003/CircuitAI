@@ -14,6 +14,7 @@
 #include "util/DefinitionCounts.h"
 
 #include <map>
+#include <unordered_map>
 
 namespace circuit {
 
@@ -138,6 +139,8 @@ public:
 	virtual ~CFactoryManager();
 
 	void InitHandlers();
+	IUnitTask* ValidateTask(CCircuitUnit* unit, const char* event);
+	void DispatchIdle(CCircuitUnit* unit);
 	bool RegisterScriptFactory(CCircuitDef* def, const CCircuitDef* prototype);
 private:
 	void ReadConfig();
@@ -170,7 +173,17 @@ public:
 	float GetNewFacModE() const { return newFacModE; }
 	float GetFacModM() const { return facModM; }
 	float GetFacModE() const { return facModE; }
-	bool CanEnqueueTask() const { return factoryTasks.size() < factories.size() * 2; }
+	// Owner (2026-10-25): spam and edge-lane labs hold one repeat recruit each; those
+	// standing orders don't count against the 2-per-factory cap, so a gantry is not
+	// held idle by them. O(1): the repeat count is kept at Enqueue/DequeueTask.
+	// Owner (2026-11-02): the cap binds only T2 factories, as a group. A T1 lab or plant
+	// and a T3 gantry always enqueue; the T2 group may hold 2 pending recruits per T2
+	// factory, counting only recruits a standing T2 factory can build (a T1 bot wave
+	// behind rez orders no longer idles the T2 lab). O(tasks x factories), both small,
+	// on a factory's ask only; tech levels are cached per def (FactoryTechLevel).
+	bool CanEnqueueTask(const CCircuitUnit* factory) const;
+	float FactoryTechLevel(const CCircuitDef* cdef) const;  // BAR customparams.techlevel, 1 when absent
+	bool IsGantry(const CCircuitDef* cdef) const { return FactoryTechLevel(cdef) >= 3.f; }
 	const std::vector<CRecruitTask*>& GetTasks() const { return factoryTasks; }
     int GetPendingRecruitCount(const CCircuitDef* def) const;
     void RefreshPendingRecruit(CRecruitTask* task);
@@ -250,6 +263,25 @@ private:
 	bool factoryLost = false;
 	int factoryRecoveryLogNext = 0;
 	void UpdateEnemyReclaim();
+	// Owner 2026-12-01: one of our ground units standing still on a finished
+	// factory's yard (its footprint, or the lane in front of its door) blocks
+	// that factory's next unit. Every yardClearSeconds each factory's yard is
+	// checked; a unit seen there, not moving, for two periods (about 6 s, so a fresh unit gets its first order first) is walked
+	// off to the side of the door. Log "YARD:". 0 disables
+	// (economy.factory_yard_clear_seconds).
+	void ClearYards();
+	float yardClearSeconds = 3.f;
+	struct SYardSeen {
+		int factoryId;
+		int frame;
+		springai::AIFloat3 pos;
+		int kickFrame;
+		int kicks;
+		bool noExitLogged = false;  // 12-02: "no exit spot" said once per unit
+	};
+	std::unordered_map<int, SYardSeen> yardSeen;  // unit id -> last sighting on a yard
+	int yardKicks = 0;
+	int yardLogFrame = 0;
 	bool enemyReclaimEnabled = true;
 	int enemyReclaimMisses = 0;
 	std::vector<int> enemyReclaimUnits; // reused ID snapshot; callbacks may change assists
@@ -261,6 +293,8 @@ private:
 
 	std::map<CAllyUnit*, IBuilderTask*> unfinishedUnits;
 	std::vector<CRecruitTask*> factoryTasks;  // order matters
+	size_t repeatTaskCount = 0;  // repeat recruits in factoryTasks (spam labs)
+	mutable std::unordered_map<CCircuitDef::Id, float> techLevels;  // factory def -> techlevel (CanEnqueueTask)
 	std::unordered_map<CCircuitUnit::Id, CCircuitUnit::Id> lagStrays;  // factory -> its repeat-built unit
     DefinitionCounts<CRecruitTask*> pendingRecruits;
 	float metalRequire;

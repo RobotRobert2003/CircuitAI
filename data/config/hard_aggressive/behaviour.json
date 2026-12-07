@@ -1,6 +1,6 @@
     // Mono-space font required
 	{
-"nuclear": {"structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
+"nuclear": {"antinuke_factor": 0.65, "antinuke_factor_overnuke": 0.8, "structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
 "pulse": {"enabled": true, "priority": ["jammer_advanced", "jammer_static", "radar_advanced", "radar_static", "jammer_mobile", "radar_mobile"], "scatter": true, "pending_seconds": 45, "coverage_seconds": 90, "scatter_step": 384, "scatter_depth": 192},
 		//attack = 0.3 means enemy threat = enemy_threat*0.3																																																																																																																																																																																																																																																			[Reworked by [SMRT]Felnious[AI]]
 		//and attack group select only targets that have threat lower than the group's power. Power is like threat, but behaviour.json has separate modifiers for threat (enemy) and power (own).
@@ -1369,9 +1369,10 @@
 				"power": 1.0
 			},
 			"armfboy": {
+				"fire_state": 2,   // owner 2026-12-01: Fatboys fire at will always (always_fire_at_will keeps the ranged controller open)
 				"role": ["assault", "heavy"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "stage_when_blocked": true},
+				"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "stage_when_blocked": true},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1384,7 +1385,7 @@
 			"armfido": {
 				"role": ["skirmish"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1424,7 +1425,7 @@
 			"armsnipe": {
 				"role": ["anti_heavy"],
 				"attribute": ["siege", "ranged", "ret_hold"],
-				"ranged": {"commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.94, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true, "cloak_on_reload": true},
+				"ranged": {"outrange_assault": false, "ghost_porc_range": 3000, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.94, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true, "cloak_on_reload": true, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1503,7 +1504,13 @@
 				"power": 1.0
 			},
 			"armart": {
+				"fire_state": 2,
 				"role": ["artillery"],
+				"attribute": ["ranged"],
+				// Owner 2026-11-14: Shellshocker joins the ranged artillery controller (Inferno/Barrage procedure): firing sites at 99% of its own range (from its def), kites back, always fires at will;
+				// static porc (live or ghost) counts its reach + 16, mobiles + 48. Ghost images (last seen / radar ghosts) get at most 3 blind volleys each, heavy or not, only when nothing seen or on radar is in range; then it leaves that ghost until seen again.
+				// Owner 2026-11-15: buildings before commanders (too weak to hurt a commander's health pool): commander_priority 0.01 (was 100). Owner 2026-11-15 later: buildings before any unit in range that is not moving quickly (structures_over_slow 12: slow = at most min(25% of its top speed, 12) elmos/s); quick movers keep the normal score. Both keys need the DLL from these changes (older DLLs clamp 0.01 to 1 and skip the new key).
+				"ranged": {"ghost_volleys": 3, "always_fire_at_will": true, "commander_priority": 0.01, "structures_over_slow": 12, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.99, "spacing": 112, "safety_margin": 48, "static_margin": 16, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1540,7 +1547,7 @@
 				"role": ["anti_heavy"],
 				"retreat": 0.65,
 				"attribute": ["artillery", "ranged"],
-				"ranged": {"commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 256, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true},
+				"ranged": {"outrange_assault": false, "ghost_porc_range": 3000, "always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 256, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true, "move_floor_seconds": 1},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1632,6 +1639,7 @@
 				"power": 1.0
 			},
 			"armliche": {
+				"retreat": 0.0,  // owner 2026-11-20: capital ships fight to the end (a plane retreat with no pad hovered in the enemy base)
 				"role": ["bomber", "air"],
 				"attribute": ["heavy"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
@@ -1817,7 +1825,7 @@
 			"cormort": {
 				"role": ["artillery"],
 				"attribute":["skirmish", "ranged"],
-				"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "move_floor_seconds": 1},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1946,7 +1954,13 @@
 				"power": 1.0
 			},
 			"corwolv": {
+				"fire_state": 2,
 				"role": ["artillery"],
+				"attribute": ["ranged"],
+				// Owner 2026-11-14: Wolverine joins the ranged artillery controller (Inferno/Barrage procedure): firing sites at 99% of its own range (from its def), kites back, always fires at will;
+				// static porc (live or ghost) counts its reach + 16, mobiles + 48. Ghost images (last seen / radar ghosts) get at most 3 blind volleys each, heavy or not, only when nothing seen or on radar is in range; then it leaves that ghost until seen again.
+				// Owner 2026-11-15: buildings before commanders (too weak to hurt a commander's health pool): commander_priority 0.01 (was 100). Owner 2026-11-15 later: buildings before any unit in range that is not moving quickly (structures_over_slow 12: slow = at most min(25% of its top speed, 12) elmos/s); quick movers keep the normal score. Both keys need the DLL from these changes (older DLLs clamp 0.01 to 1 and skip the new key).
+				"ranged": {"ghost_volleys": 3, "always_fire_at_will": true, "commander_priority": 0.01, "structures_over_slow": 12, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.99, "spacing": 112, "safety_margin": 48, "static_margin": 16, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1997,14 +2011,14 @@
 			"corban": {
 				"role":	["skirmish"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"cortrem": {
 				"role": ["artillery", "heavy"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "bombardment", "range_fraction": 0.94, "spacing": 192, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"always_fire_at_will": true, "target_mode": "bombardment", "range_fraction": 0.94, "spacing": 192, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2162,6 +2176,7 @@
 				"power": 1.0
 			},
 			"corcrwh": {
+				"retreat": 0.0,  // owner 2026-11-20: capital ships fight to the end (a plane retreat with no pad hovered in the enemy base)
 				"target_min_cost": 300,
 				"role": ["heavy", "air"],
 				"attribute": ["anti_heavy"],

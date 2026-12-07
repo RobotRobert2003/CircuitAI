@@ -1,0 +1,296 @@
+{
+  "name": "defensive-brush-breakthrough",
+  "unit": "armstump",
+  "side": "armada",
+  "role": "FRONT",
+  "description": "Real T1 loss-and-growth admission followed by supplied late reinforcements. Verify 180% army+porc conversion, unchanged membership, frontline clearing and forward lane advance. Initial attackers start close enough to the sacrificial frontline economy to record the first-wave losses before the growth wave joins; admission remains real. A third eight-tank wave at 100 seconds makes actual observed growth robust against losses before the second wave joins; eight defender reinforcements arrive at 120 seconds.",
+  "map": "Comet Catcher Remake 1.8",
+  "map_key": "comet",
+  "starts": [
+    [
+      1000,
+      1000
+    ],
+    [
+      7200,
+      1000
+    ]
+  ],
+  "camera": [
+    2500,
+    1000,
+    2400
+  ],
+  "photos": [],
+  "enemy_destination": [
+    2200,
+    1000
+  ],
+  "hold_friendly": false,
+  "production": true,
+  "defensive_vehicle_seat": true,
+  "friendly_repair": true,
+  "command_breakdown": true,
+  "batch_spawn": true,
+  "min_spawn_spacing": 38,
+  "start_metal": 20000,
+  "groups": [
+    {
+      "unit": "corsolar", "team": 1, "count": 2,
+      "position": [7376,1904], "spacing": 100, "columns": 2,
+      "after_seconds": 10
+    },
+    {
+      "unit": "armvp",
+      "team": 0,
+      "count": 1,
+      "position": [
+        900,
+        1400
+      ],
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 20,
+      "position": [
+        1400,
+        1200
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armrectr",
+      "team": 0,
+      "count": 4,
+      "position": [
+        1000,
+        1400
+      ],
+      "spacing": 75,
+      "columns": 2,
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 8,
+      "position": [
+        3150,
+        1000
+      ],
+      "spacing": 130,
+      "columns": 4,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corraid",
+      "team": 1,
+      "count": 8,
+      "position": [
+        3500,
+        1000
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 20,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corraid",
+      "team": 1,
+      "count": 8,
+      "position": [
+        3450,
+        700
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 60,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 6,
+      "position": [
+        2800,
+        800
+      ],
+      "spacing": 170,
+      "columns": 3,
+      "after_seconds": 65,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3600,
+        1000
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2600,
+        1000
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3200,
+        1000
+      ],
+      "after_seconds": 62,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2800,
+        1000
+      ],
+      "after_seconds": 85,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armrad",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2400,
+        1500
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 40,
+      "position": [
+        1500,
+        1200
+      ],
+      "spacing": 70,
+      "columns": 6,
+      "after_seconds": 240,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corllt",
+      "team": 1,
+      "count": 3,
+      "position": [
+        4100,
+        1000
+      ],
+      "spacing": 200,
+      "columns": 3,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corsolar",
+      "team": 1,
+      "count": 4,
+      "position": [
+        5500,
+        1000
+      ],
+      "spacing": 180,
+      "columns": 2,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        5500,
+        1200
+      ],
+      "after_seconds": 200
+    },
+    {
+      "unit": "corraid",
+      "team": 1,
+      "count": 8,
+      "position": [
+        3300,
+        1000
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 100
+    },
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 8,
+      "position": [
+        1100,
+        1000
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 120
+    }
+  ],
+  "completion_after_seconds": 840,
+  "checks": "defensive-brush-breakthrough",
+  "defensive_hold_free": true,
+  "assertions": {
+    "min_kills": 1,
+    "min_shooters": 5,
+    "min_damage": 1000,
+    "casualty_scope": "brush_before_breakthrough"
+  },
+  "units": [
+    "armstump",
+    "armjanus",
+    "armsam",
+    "armbull",
+    "armlatnk",
+    "armmart"
+  ],
+  "fixture_coordinates": "eastward",
+  "defensive_breakthrough_ratio": 1.8,
+  "defensive_motion_observation": true,
+  "formation_observation": true,
+  "storage_scenario": "dg-brush-breakthrough",
+  "observe_children": true,
+  "commander_override_all_teams": true,
+  "commander_observation": true,
+  "commander_overrides": {
+    "cloak_posture": 0,
+    "front_cloak_income": 1000000,
+    "fallback": 0,
+    "health_retreat": 0
+  },
+  "require_enemy_commander_kill": true,
+  "observe_enemy_commander_deaths": true,
+  "adjacent_economy": {"centre": [7376,1904], "radius": 350, "minimum_kills": 2},
+  "opponent_posture": "Visible commanders with normal weapons, including d-guns, and no army-value fallback retreat. All invariant checks and the full 14-minute horizon remain. The independent report enforces20% starting-cohort losses for each pre-conversion Brush pass, then requires a commander kill and actual adjacent-backline economy kills during the committed assault; post-conversion losses remain reported without the former arbitrary20-unit whole-run cap. Earlier failed results remain retained."
+}

@@ -11,6 +11,12 @@ namespace Global { namespace Commander {
     float FrontRadarSpacing=500.f, FrontLaserSpacing=300.f;
     bool FrontRecovery=false;
     float FrontMexSeconds=0.f, FrontStallSeconds=10.f;
+    // Order throttles (owner 2026-10-19); 0 = off. Balanced sets them in commander.json.
+    float FrontDetourSeconds=0.f, T3DeclineGate=0.f;
+    float MoveResendSeconds=0.f, FallbackGoalHoldSeconds=0.f;
+    // merge smrt-test 2026-11-01: UncloakSeconds (owner 2026-10-24, cloak off at most once per 3 s) retired;
+    // Cent's D-389 cloak posture with the single command writer replaces the throttle.
+    float UncloakSeconds=3.f; // unused, kept so old map/settings overrides still compile
     float T3Intercept=1.f, T3Health=.2f, T3Distance=1000.f, DetectionMargin=32.f;
     float AfusDefenceRadius=0.f; // balanced opts into cloaked tier-priority base defence
     array<string> AfusDefenceUnits={"armafus","corafus","legafus"};

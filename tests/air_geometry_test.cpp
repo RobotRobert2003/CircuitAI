@@ -22,6 +22,11 @@ int main()
     assert(!ImmediateStrikeCandidate(4, 4, true, false, 100, 1800)); // mobile
     assert(!ImmediateStrikeCandidate(4, 4, true, true, 1801*1801, 1800));
     assert(!ImmediateStrikeCandidate(4, 4, true, true, 100, 0));
+    assert(WindGridQualifies(12, 96, 144, 12, 3));    // 3 x 4 touching winds
+    assert(!WindGridQualifies(12, 48, 240, 12, 3));   // 2 x 6: ordinary target
+    assert(!WindGridQualifies(11, 96, 96, 12, 3));    // too few
+    assert(!WindGridQualifies(12, 0, 528, 12, 3));    // one row of 12
+    assert(!WindGridQualifies(12, 96, 144, 0, 3));    // disabled
     // Cleanup admits support buildings but never confuses them with strategic
     // targets; mobile low-tier cleanup remains an explicit script opt-in.
     assert(OperationTargetClass(4, false, false, false, false, false));
@@ -35,6 +40,10 @@ int main()
     assert(OperationTargetClass(8, true, false, true, false, false));
     assert(!OperationTargetClass(8, true, true, true, false, false));
     assert(!OperationTargetClass(99, false, false, false, false, true));
+    assert(OperationTargetClass(9, true, false, true, false, false, -1, true));
+    assert(!OperationTargetClass(9, true, false, true, false, false, -1, false));
+    assert(!OperationTargetClass(9, false, false, true, false, false, -1, true));
+    assert(!OperationTargetClass(9, true, true, true, false, false, -1, true));
     assert(!OperationTargetClass(4, false, false, false, false, true, 5));
     assert(!OperationTargetClass(0, false, false, false, false, true, 5));
     assert(!OperationTargetClass(4, false, false, false, true, false, 2));
@@ -79,5 +88,11 @@ int main()
     assert(AttritionReserve(2460, 230, .5f) == 6);
     assert(AttritionReserve(820, 230, .5f) == 2);
     assert(AttritionReserve(820, 0, .5f) == 0);
+    // Finished before unfinished: tiers are 20x apart (weights x cost).
+    assert(UnfinishedStrikeScale(false, true) == 1.f && UnfinishedStrikeScale(true, false) == 1.f);
+    const float afus = 160000.f, fus = 8000.f, converter = 400.f;
+    assert(afus * UnfinishedStrikeScale(true, true) < fus);        // finished fusion leads unfinished AFUS
+    assert(afus * UnfinishedStrikeScale(true, true) > converter);  // unfinished AFUS still leads converters
+    assert(fus * UnfinishedStrikeScale(true, true) < converter);   // unfinished fusion below finished converters
     std::cout << "air geometry: 300 unique bounded slots and loss thresholds passed\n";
 }

@@ -56,6 +56,9 @@ bool CBReclaimTask::CanAssignTo(CCircuitUnit* unit) const
 	if (!IReclaimTask::CanAssignTo(unit)) {
 		return false;
 	}
+	if (((enemyWallId >= 0) || rezOnly) && !unit->GetCircuitDef()->IsAbleToResurrect()) {
+		return false;  // enemy walls and map metal (owner 2026-11-20) are rez bot jobs
+	}
 	CCircuitAI* circuit = manager->GetCircuit();
 	CCircuitDef* cdef = unit->GetCircuitDef();
 	const AIFloat3& pos = GetPosition();
@@ -101,14 +104,64 @@ void CBReclaimTask::RemoveAssignee(CCircuitUnit* unit)
     if (recoveryControlled && units.empty() && !IsDead()) manager->AbortTask(this);
 }
 
+bool CBReclaimTask::Execute(CCircuitUnit* unit)
+{
+	if (enemyWallId < 0) {
+		return IReclaimTask::Execute(unit);
+	}
+	CCircuitAI* circuit = manager->GetCircuit();
+	if (!circuit->IsOwnedUnit(unit)) return false;
+	CEnemyInfo* enemy = circuit->GetEnemyInfo(enemyWallId);
+	if (enemy == nullptr || enemy->IsHidden()) {
+		manager->AbortTask(this);
+		return false;
+	}
+	executors.insert(unit);
+	TRY_UNIT(circuit, unit,
+		unit->CmdPriority(ClampPriority());
+	)
+	const int frame = circuit->GetLastFrame();
+	TRY_UNIT(circuit, unit,
+		unit->CmdReclaimEnemy(enemy, UNIT_CMD_OPTION, frame + FRAMES_PER_SEC * 60);
+	)
+	return true;
+}
+
+static bool EnemyInKeepout(CCircuitAI* circuit, CCircuitUnit* unit, const AIFloat3& from, const AIFloat3& at)
+{
+	CEconomyManager* economyMgr = circuit->GetEconomyManager();
+	return economyMgr->IsPorcGuarded(unit)
+		&& ((economyMgr->EnemyPorcClearance(unit, at) < 0.f) || economyMgr->IsPorcPathBlocked(unit, from, at));
+}
+
 bool CBReclaimTask::Reevaluate(CCircuitUnit* unit)
 {
+	if (enemyWallId >= 0) {
+		// Wall gone, or its spot turned unsafe (porc or army arrived): drop it.
+		CCircuitAI* circuit = manager->GetCircuit();
+		CEnemyInfo* enemy = circuit->GetEnemyInfo(enemyWallId);
+		circuit->GetThreatMap()->SetThreatType(unit);
+		if (enemy == nullptr || enemy->IsHidden()
+			|| circuit->GetThreatMap()->GetThreatAt(position) > THREAT_MIN
+			|| circuit->GetBuilderManager()->IsUnderEnemyShortPorc(position))
+		{
+			manager->AbortTask(this);
+			return false;
+		}
+		return true;
+	}
 	if (recoveryControlled) return true; // Local commander/SEA selector owns target changes.
+	CCircuitAI* circuit = manager->GetCircuit();
+	// Owner 2026-11-04: porc seen (or a ghost placed) near a construction
+	// vehicle's reclaim circle since it was given: re-issue it shrunk, or leave.
+	if ((target == nullptr) && IsPorcAreaStale(unit)) {
+		Execute(unit);
+		return false;  // re-issued or left (the task may be dead): nothing more this round
+	}
 	if (!isMetal) {
 		return true;
 	}
 
-	CCircuitAI* circuit = manager->GetCircuit();
 	if (circuit->GetEconomyManager()->IsMetalFull()) {
 		manager->AbortTask(this);
 		return false;
@@ -123,6 +176,12 @@ bool CBReclaimTask::Reevaluate(CCircuitUnit* unit)
 			CEnemyInfo* enemy = circuit->GetEnemyInfo(enemyId);
 			if (enemy == nullptr) {
 				continue;
+			}
+			if (EnemyInKeepout(circuit, unit, pos, enemy->GetPos())) {
+				continue;  // owner 2026-11-15: rez bots, no target inside a keep-out
+			}
+			if (rezOnly && (circuit->GetThreatMap()->GetThreatAt(enemy->GetPos()) > THREAT_MIN)) {
+				continue;  // owner 2026-11-20: a rez bot on map metal stays on threat-free ground
 			}
 			CCircuitDef* edef = enemy->GetCircuitDef();
 			if ((edef == nullptr) || (edef->IsReclaimable()
@@ -140,6 +199,9 @@ bool CBReclaimTask::Reevaluate(CCircuitUnit* unit)
 		auto features = circuit->GetCallback()->GetFeaturesIn(pos, 500.0f);
 		if (!features.empty()) {
 			CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+			CEconomyManager* economyMgr = circuit->GetEconomyManager();
+			const bool porcGuarded = economyMgr->IsPorcGuarded(unit);  // owner 2026-11-04; rez bots 2026-11-15
+			const bool isRezBot = unit->GetCircuitDef()->IsAbleToResurrect();
 			circuit->GetThreatMap()->SetThreatType(unit);
 			float minSqDist = std::numeric_limits<float>::max();
 			Resource* metalRes = circuit->GetEconomyManager()->GetMetalRes();
@@ -147,6 +209,18 @@ bool CBReclaimTask::Reevaluate(CCircuitUnit* unit)
 				AIFloat3 featPos = feature->GetPosition();
 				CTerrainManager::CorrectPosition(featPos);  // Impulsed flying feature
 				if (!terrainMgr->CanReachAtSafe2(unit, featPos, unit->GetCircuitDef()->GetBuildDistance())) {
+					continue;
+				}
+				if (porcGuarded && ((economyMgr->EnemyPorcClearance(unit, featPos) < 0.f)
+					|| economyMgr->IsPorcPathBlocked(unit, pos, featPos)))
+				{
+					continue;  // a wreck in porc reach is no target for a construction vehicle or rez bot
+				}
+				// Owner 2026-11-20: a rez bot on map metal moves on to more map
+				// metal on threat-free ground; wrecks stay resurrect jobs.
+				if (isRezBot && ((circuit->GetThreatMap()->GetThreatAt(featPos) > THREAT_MIN)
+					|| circuit->GetCallback()->Feature_IsResurrectable(feature->GetFeatureId())))
+				{
 					continue;
 				}
 				FeatureDef* featDef = feature->GetDef();

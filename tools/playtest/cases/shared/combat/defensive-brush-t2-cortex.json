@@ -1,0 +1,266 @@
+{
+  "name": "defensive-brush-t2-cortex",
+  "unit": "armstump",
+  "side": "cortex",
+  "role": "FRONT",
+  "description": "Production-only cortex Brush Guard fixture. Real advancing T1 pressure admits the response; a high muster threshold holds the reserve while normal constructor providers fill two T1 and two T2 constructor requests. Verify the completed opening batch precedes the first new heavy tank and T1 combat stays stopped with T2 standing.",
+  "map": "Comet Catcher Remake 1.8",
+  "map_key": "comet",
+  "starts": [
+    [
+      1000,
+      1000
+    ],
+    [
+      7200,
+      1000
+    ]
+  ],
+  "camera": [
+    2500,
+    1000,
+    2400
+  ],
+  "photos": [],
+  "enemy_destination": [
+    3150,
+    1000
+  ],
+  "hold_friendly": false,
+  "production": true,
+  "defensive_vehicle_seat": true,
+  "friendly_repair": true,
+  "command_breakdown": true,
+  "batch_spawn": true,
+  "min_spawn_spacing": 38,
+  "start_metal": 20000,
+  "groups": [
+    {
+      "unit": "coravp",
+      "team": 0,
+      "count": 1,
+      "position": [
+        900,
+        1400
+      ],
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corraid",
+      "team": 0,
+      "count": 12,
+      "position": [
+        1400,
+        1200
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armrectr",
+      "team": 0,
+      "count": 4,
+      "position": [
+        1000,
+        1400
+      ],
+      "spacing": 75,
+      "columns": 2,
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 8,
+      "position": [
+        3150,
+        1000
+      ],
+      "spacing": 130,
+      "columns": 4,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corraid",
+      "team": 1,
+      "count": 8,
+      "position": [
+        4400,
+        1000
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 20,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corraid",
+      "team": 1,
+      "count": 16,
+      "position": [
+        4300,
+        700
+      ],
+      "spacing": 80,
+      "columns": 4,
+      "after_seconds": 60,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 6,
+      "position": [
+        2800,
+        800
+      ],
+      "spacing": 170,
+      "columns": 3,
+      "after_seconds": 65,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3600,
+        1000
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2600,
+        1000
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3200,
+        1000
+      ],
+      "after_seconds": 62,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2800,
+        1000
+      ],
+      "after_seconds": 85,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "correap",
+      "team": 0,
+      "count": 5,
+      "position": [
+        1200,
+        700
+      ],
+      "spacing": 90,
+      "columns": 3,
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armrad",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2400,
+        1500
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "corvp",
+      "team": 0,
+      "count": 1,
+      "position": [
+        900,
+        1800
+      ],
+      "after_seconds": 10,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2300,
+        1500
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 1,
+      "position": [
+        2300,
+        500
+      ],
+      "after_seconds": 12,
+      "rotate_grid_clockwise": true
+    }
+  ],
+  "completion_after_seconds": 660,
+  "checks": "defensive-brush-t2-cortex",
+  "defensive_hold_free": true,
+  "assertions": {
+    "min_kills": 0,
+    "min_shooters": 0,
+    "min_damage": 0,
+    "max_losses": 20
+  },
+  "units": [
+    "corraid",
+    "correap",
+    "corsala",
+    "corgol"
+  ],
+  "defensive_production": {
+    "correap": 6,
+    "corsala": 5,
+    "corvrad": 1,
+    "coreter": 1,
+    "corsent": 1,
+    "corgol": 1
+  },
+  "storage_scenario": "dg-brush-t2-cortex",
+  "defensive_production_probe": true,
+  "defensive_vehicle_factory": "corvp",
+  "constructor_minimum": {
+    "corcv": 2,
+    "coracv": 2
+  },
+  "defensive_opening": {
+    "unit": "corsala",
+    "count": 5,
+    "heavy": "correap"
+  },
+  "trace_spam": true,
+  "fixture_coordinates": "eastward"
+}

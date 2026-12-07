@@ -1,9 +1,293 @@
     // Mono-space font required
 	{
-"nuclear": {"structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
+"nuclear": {"antinuke_factor": 0.65, "antinuke_factor_overnuke": 0.8, "structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
 // D-296: non-spam land scouts raid the enemy backline (systems/combat/scout_raid.as).
 // Read once per AI by ScoutRaid::Active(); absent or false keeps native scouting.
 "scout_raid": {"enabled": true},
+// Owner 2026-11-24/29: T3 battle squads (control/group/BattleSquads.h, kernel/SquadFormation.h).
+// Script builds the squad (heavy_wave.as: T3 heavy, artillery and superheavy waves; tech_rush_squad.as:
+// the TECH t3rush opening) and hands it over once out. Every T3 squad gets 2 radar, 2 jammer and 2 flak
+// from a T2 lab (systems/production/squad_utility.as: bot lab -> bot ones, vehicle plant -> vehicle ones).
+// The screen (the heavy frontliners) stands in front, the utility trails it in the middle, the
+// artillery at the back, each gun at its own height-aware reach (range_fraction). Orders
+// advance/attack/hold/withdraw come from the metal balance near the squad (advantage_enter /
+// advantage_exit, structures x static_weight) scaled by trade momentum; a withdrawal moves
+// the rear first while the screen covers withdraw_screen_delay s. Below break_size armed
+// members a squad joins one of its template within 2 x merge_radius or walks home; two squads
+// out of a fight within merge_radius merge up to size_max. Unlisted types rank by role
+// (artillery back, support/AA middle, the rest in front). No template: no battle squad.
+// Owner 2026-11-30: the T2 squads are battle squads too (t2_artillery, t2_heavy).
+"squad_formations": {
+	// Owner 2026-11-30: the T2 squads (FRONT artillery / bot lab squads -> t2_artillery or t2_heavy,
+	// the FRONT T2 tank wave -> t2_heavy) as battle squads, triggers as coded in front_arty_squad.as / front_wave_escort.as.
+	"t2_artillery": {
+		"screen": ["armbull", "armzeus", "armfboy", "armmav", "corcan", "corsumo", "correap", "leginc", "legaheattank", "legstr"],
+		"utility": ["armjam", "armseer", "armyork", "armmark", "armaser", "armaak", "coreter", "corvrad", "corsent", "corvoyr", "corspec", "coraak",
+			"legavjam", "legavrad", "legvflak", "legaradk", "legajamk", "legadvaabot"],
+		"artillery": ["armmanni", "armmart", "armmerl", "armsnipe", "armsptk", "cormart", "corban", "corvroc", "cormort",
+			"legamcluster", "legmed", "legavroc", "legsrail", "leghrk"],
+		"utility_ahead": 110, "screen_ahead": 130, "spacing": 80, "row_width": 480, "row_depth": 72,
+		"utility_trail": 100, "artillery_trail": 160,   // owner 2026-11-30: utility and guns trail the heavies where they stand
+		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"threat_radius": 1600, "engage_radius": 2200, "static_weight": 1.5,
+		"advantage_enter": 1.2, "advantage_exit": 0.7,
+		"pace_step": 300, "pace_tolerance": 220, "wait_seconds": 20, "repath": 64, "withdraw_step": 500,
+		"withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
+		"momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0.4,
+		"break_size": 3, "size_max": 32, "merge_radius": 1500, "home_radius": 1200,
+		"ghost_margin": 50, "ghost_max_range": 1500, "period": 1, "log": 1
+	},
+	"t2_heavy": {
+		"screen": ["armbull", "armzeus", "armfboy", "armmav", "corcan", "corsumo", "correap", "leginc", "legaheattank", "legstr"],
+		"utility": ["armjam", "armseer", "armyork", "armmark", "armaser", "armaak", "coreter", "corvrad", "corsent", "corvoyr", "corspec", "coraak",
+			"legavjam", "legavrad", "legvflak", "legaradk", "legajamk", "legadvaabot"],
+		"artillery": [],
+		"utility_ahead": 110, "screen_ahead": 130, "spacing": 88, "row_width": 480, "row_depth": 80, "utility_trail": 100,
+		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"threat_radius": 1600, "engage_radius": 2200, "static_weight": 1.5,
+		"advantage_enter": 1.2, "advantage_exit": 0.7,
+		"pace_step": 300, "pace_tolerance": 220, "wait_seconds": 20, "repath": 64, "withdraw_step": 500,
+		"withdraw_screen_delay": 2, "order_min_seconds": 4,
+		"momentum_prior": 600, "momentum_half_life": 120,
+		"break_size": 2, "size_max": 32, "merge_radius": 1500, "home_radius": 1200, "period": 1, "log": 1,
+		// owner 2026-11-25: half the heavy squads dive through the front for the enemy backline, eco first
+		"dive_chance": 0.5
+	},
+    "commander_intercept": {
+        "range_fraction": 0.98, "spacing": 64, "row_depth": 64,
+        "pace_tolerance": 200, "repath": 24, "period": 0.5,
+        "intercept_patrol_seconds": 600, "intercept_patrol_radius": 120,
+        // owner 2026-12-06 (Forge): a wider fan round the commander, sideways D-gun dodges and real ATTACK windows
+        "intercept_fan": 2.2, "intercept_dodge": 90, "intercept_dodge_seconds": 3,
+        "intercept_attack_cycle": 6, "intercept_attack_seconds": 2.5,
+        "merge_radius": 0, "break_size": 0, "size_max": 64,
+        "ignored_cover": ["armllt", "corllt", "leglht"]
+    },
+    "brush_guard": {
+        "range_fraction": 0.98, "spacing": 56, "row_depth": 56,
+        "pace_tolerance": 140, "repath": 24, "period": 0.5,
+        "merge_radius": 0, "break_size": 0, "size_max": 64,
+        "engage_radius": 2200, "brush_angle": 0.65, "brush_seconds": 14,
+        "breakthrough_ratio": 1.8, "commander_priority": 0.25,
+          "advantage_enter": 1.1,
+        "brush_loss": 0.2, "brush_hurt": 0.65, "repair_done": 1.0,
+        "repair_behind": 500, "heavy_margin": 100, "guard_radius": 500,
+        "heavy_porc": ["armanni", "cordoom", "legbastion", "armamb", "cortoast", "legacluster"],
+            "artillery": ["armsam", "cormist", "legrail", "legbar", "armjanus", "corlevlr", "leghelios", "armlatnk", "corsala", "legaskirmtank", "armmart", "corgol", "legmed", "legamcluster"],
+        "utility": ["armseer", "armjam", "armyork", "corvrad", "coreter", "corsent", "legavrad", "legavjam", "legvflak"]
+    },
+    // Owner 2026-12-06: an ended commander intercept's survivors (systems/combat/defensive_groups.as Detach) as a
+    // caution attack down the lane they stand nearest. Every unit fires from its max reach (fire_first, true_reach,
+    // range_fraction) instead of closing in; the group paces as one (pace_step/pace_tolerance); it enters a fight
+    // only with a clear edge (advantage_enter 1.4, momentum_caution 1) and steps back from 1.5 x its value.
+    "lane_caution": {
+        "range_fraction": 0.98, "screen_range_fraction": 0.98, "true_reach": 1,
+        "fire_first": 1, "fire_approach": 0, "fire_hold_seconds": 12,
+        "spacing": 64, "row_width": 480, "row_depth": 64,
+        "pace_step": 250, "pace_tolerance": 160, "wait_seconds": 10, "repath": 48, "period": 0.5,
+        "threat_radius": 1600, "engage_radius": 1900, "seek_radius": 2000, "static_weight": 1.5,
+        "advantage_enter": 1.4, "advantage_exit": 0.9, "overwhelm_ratio": 1.5,
+        "momentum_prior": 300, "momentum_half_life": 120, "momentum_press": 0.3, "momentum_caution": 1.0, "momentum_fall_back": 0,
+        "withdraw_step": 400, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 12,
+        "stall_seconds": 30, "merge_radius": 0, "break_size": 0, "size_max": 64
+    },
+	// Owner 2026-12-02: T1 vehicle artillery group (systems/production/t1_veh_arty_group.as). Once 5 of our
+	// Shellshocker/Wolverine/Barrage/Lance stand, the T1 vehicle plant adds 5 Blitz/Incisor/Helios as the screen and
+	// 1 Whistler/Lasher (AA, middle) or, for Legion, 1 Lance (AA and long range, with the artillery).
+	"t1_vehicle_artillery": {
+		"screen": ["armflash", "corgator", "leghades", "leghelios"],
+		"utility": ["armsam", "cormist"],
+		"artillery": ["armart", "corwolv", "legbar", "legrail"],
+		"utility_ahead": 80, "screen_ahead": 80, "spacing": 64, "row_width": 400, "row_depth": 64,
+		"utility_trail": 90, "artillery_trail": 140,
+		"range_fraction": 0.98, "screen_range_fraction": 0.9, "min_screen_distance": 80,
+		"threat_radius": 1400, "engage_radius": 1900, "static_weight": 1.5,
+		"advantage_enter": 1.2, "advantage_exit": 0.7,
+		"pace_step": 300, "pace_tolerance": 200, "wait_seconds": 20, "repath": 64, "withdraw_step": 450,
+		"withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
+		"momentum_prior": 300, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0,
+		// owner 2026-12-05: bombard from 98% of the terrain-adjusted reach (range_fraction), the screen within
+		// screen_leash of the guns, withdraw only from 2.5 x our value (overwhelm_ratio), porc counted only
+		// while it reaches the guns (static_reach_margin, set below)
+		"overwhelm_ratio": 2.5, "screen_leash": 200,
+		// owner 2026-12-06: close to range, fire, and pull back only 300-500 elmos from where the guns stood
+		"withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		// owner 2026-12-06 (live 12-05: 50-81% of squad time advancing with nothing in engage radius, attack and
+		// advance flipping as targets left radar): aim at the nearest armed contact or armed ghost within
+		// seek_radius of the guns, keep a lost aim target_memory_seconds, a ghost at most ghost_target_seconds
+		// (then ignored ghost_ignore_seconds), ghost volleys from the guns (ghost_fire), a mobile counted as
+		// hostile only while it reaches a gun + mobile_reach_margin (set below), and a stalled squad re-sent (stall_seconds).
+		// No seeking while the armed mobiles in the seek area (plus porc reaching the guns) are at least
+		// overwhelm_ratio x our value.
+		"seek_radius": 2400, "target_memory_seconds": 10, "ghost_target_seconds": 40, "ghost_ignore_seconds": 120,
+		"ghost_fire": 1, "stall_seconds": 30,
+		// owner 2026-12-06 (Entrenched Plains): firing beats spacing. A member with a seen enemy in its reach holds
+		// and fires (ATTACK on structures, SET_TARGET on mobiles) instead of taking new formation slots; a gun whose
+		// aim structure is within reach + 300 is walked in by an ATTACK order (fire_approach).
+		"fire_first": 1, "fire_approach": 300, "fire_hold_seconds": 20,
+		// owner 2026-12-06 (Entrenched Plains, AI 14's 4 Shellshockers hung just outside reach 29-33 min): every reach
+		// is the true, height-aware one between the two positions (true_reach: longer downhill, shorter uphill), and an
+		// enemy counts as a threat only once a gun stands exactly inside its reach (both margins 0)
+		"true_reach": 1, "static_reach_margin": 0, "mobile_reach_margin": 0,
+		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
+		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
+	},
+	// Owner 2026-12-05: heavy rocket artillery escort (systems/production/rocket_arty_escort.as). Once 3 of our
+	// Ambassador/Negotiator/Boreas are alive outside a battle squad, the T2 vehicle plant builds 3 Bull/Tiger/Prometheus
+	// as an escort squad: the launchers are NOT members (their own controller keeps them), the tanks follow them
+	// (BattleSquads DecideEscort): screen_ahead in front of the launchers, out toward an armed enemy unit within
+	// escort_radius of them (at most escort_leash ahead), no merges, released once every launcher is gone.
+	// Owner 2026-12-06: widened to Tremor (2 Tigers each), Arbiter (Sumo) and Thanatos (Phalanx) from the T2 bot labs, one
+	// escort per launcher in the cluster (at most 12) plus a flak, radar and jammer of the plant (utility, halfway to the screen).
+	"t2_rocket_escort": {
+		"screen": ["armbull", "correap", "legaheattank", "corcan", "legshot"],
+		"utility": ["armyork", "armseer", "armjam", "corsent", "corvrad", "coreter", "legvflak", "legavrad", "legavjam",
+			"coraak", "corvoyr", "corspec", "legadvaabot", "legaradk", "legajamk"],
+		"artillery": [],
+		"screen_ahead": 140, "spacing": 88, "row_width": 420, "row_depth": 80,
+		"screen_range_fraction": 0.9,
+		"follow_radius": 1500, "escort_radius": 900, "escort_leash": 450,
+		"threat_radius": 1600, "engage_radius": 2000, "repath": 64,
+		"break_size": 1, "size_max": 16, "merge_radius": 0, "home_radius": 1200, "period": 1, "log": 1
+	},
+	// Owner 2026-12-06: the lane reserve (systems/combat/lane_reserve.as, control/group/ReserveSquads.cpp). A passive group
+	// 100 elmos behind the furthest front porc, inside our jammer: 25% of the eligible units we produce, at most 30% of our
+	// mobile army's metal. Mobile enemies within reserve_alert of the post or a front porc are pushed back from 98% of each
+	// member's true (height-aware) reach, then it returns; outnumbered overwhelm_ratio x (own + porc x static_weight) it
+	// holds at the post and fires. With no threat the listed guns - Thanatos leghrk, Arbiter corhrk, Sheldon cormort,
+	// Hound armfido (units.json 2026-12-06) - snipe enemy static artillery that reaches a front porc, the rest screening
+	// in front of them. listed_artillery_only: other role-arty units stand in the screen, not with the guns.
+	"lane_reserve": {
+		"artillery": ["leghrk", "corhrk", "cormort", "armfido"],
+		"utility": ["armjam", "armseer", "armyork", "armmark", "armaser", "armaak", "coreter", "corvrad", "corsent", "corvoyr", "corspec", "coraak",
+			"legavjam", "legavrad", "legvflak", "legaradk", "legajamk", "legadvaabot"],
+		"listed_artillery_only": 1,
+		"utility_ahead": 80, "screen_ahead": 100, "spacing": 60, "row_width": 540, "row_depth": 60,
+		"range_fraction": 0.98, "screen_range_fraction": 0.98, "min_screen_distance": 80, "porc_hold_margin": 64,
+		"static_weight": 1.5, "overwhelm_ratio": 1.6,
+		"reserve_alert": 1000, "reserve_leash": 1800, "reserve_calm_seconds": 4,
+		"snipe_radius": 2600, "snipe_leash": 1200, "snipe_min_range": 700,
+		// owner 2026-12-06: lane collapsed (no armed enemy porc or units within 1500 of the lane short of their base)
+		// and 20+ members -> advance down it until armed resistance reaches 80% of its metal, then withdraw
+		"collapse_size": 20, "collapse_band": 1500, "collapse_check_seconds": 5, "collapse_resist": 0.8,
+		"collapse_scan": 1800, "collapse_step": 700, "collapse_cooldown_seconds": 90, "collapse_base_skip": 1500,
+		"true_reach": 1, "fire_first": 1, "fire_approach": 200, "fire_hold_seconds": 12,
+		"repath": 48, "pace_tolerance": 200, "order_min_seconds": 2,
+		"break_size": 0, "size_max": 64, "merge_radius": 0, "home_radius": 1200, "period": 1, "log": 1
+	},
+	"t3_rush": {
+		// owner 2026-12-02: Legion Daedalus (16,500 hp, 1,000 range) in front, Myrmidon (9,200 hp, 1,100-1,380 range) at the back as the guns
+		"screen": ["armraz", "corshiva", "legerailtank"],
+		"utility": ["armmark", "armaser", "armaak", "armseer", "armjam", "armyork", "corvoyr", "corspec", "coraak", "corvrad", "coreter", "corsent",
+			"legaradk", "legajamk", "legadvaabot", "legavrad", "legavjam", "legvflak"],
+		"artillery": ["armvang", "corcat", "legeallterrainmech"],
+		"utility_ahead": 140, "screen_ahead": 160, "spacing": 120, "row_width": 600, "row_depth": 120,
+		"utility_trail": 120, "artillery_trail": 220,   // owner 2026-11-29: utility and guns trail the frontliners where they stand
+		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"threat_radius": 2200, "engage_radius": 2800, "static_weight": 1.5,
+		"advantage_enter": 1.1, "advantage_exit": 0.6,
+		"pace_step": 300, "pace_tolerance": 240, "wait_seconds": 25, "repath": 72, "withdraw_step": 600,
+		"withdraw_screen_delay": 2, "order_min_seconds": 5,
+		"momentum_prior": 2000, "momentum_half_life": 180,
+		"break_size": 3, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
+		"ghost_margin": 50, "ghost_max_range": 1800, "period": 1, "log": 1
+	},
+	// pure heavy: Titan / Juggernaut / Sol Invictus in front, radar, jammer and flak trailing them
+	"t3_heavy": {
+		"screen": ["armbanth", "corkorg", "legeheatraymech"],
+		"utility": ["armmark", "armaser", "armaak", "armseer", "armjam", "armyork", "corvoyr", "corspec", "coraak", "corvrad", "coreter", "corsent",
+			"legaradk", "legajamk", "legadvaabot", "legavrad", "legavjam", "legvflak"],
+		"artillery": [],
+		"utility_ahead": 0, "screen_ahead": 170, "utility_trail": 120,
+		"spacing": 150, "row_width": 600, "row_depth": 150, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"threat_radius": 2200, "engage_radius": 2600, "static_weight": 1.5,
+		"advantage_enter": 1.0, "advantage_exit": 0.6,
+		"pace_step": 350, "pace_tolerance": 260, "wait_seconds": 25, "repath": 80, "withdraw_step": 600,
+		"withdraw_screen_delay": 0, "order_min_seconds": 5,
+		"momentum_prior": 2000, "momentum_half_life": 180,
+		"break_size": 2, "size_max": 16, "merge_radius": 2000, "home_radius": 1500, "period": 1, "log": 1,
+		"dive_chance": 0.5
+	},
+	// mixed artillery: the heavy frontliner in front, utility trailing it, Vanguard / Catapult / Astraeus at the back
+	"t3_artillery": {
+		"screen": ["armbanth", "corkorg", "legeheatraymech"],
+		"utility": ["armmark", "armaser", "armaak", "armseer", "armjam", "armyork", "corvoyr", "corspec", "coraak", "corvrad", "coreter", "corsent",
+			"legaradk", "legajamk", "legadvaabot", "legavrad", "legavjam", "legvflak"],
+		"artillery": ["armvang", "corcat", "legelrpcmech"],
+		"utility_ahead": 140, "screen_ahead": 170, "spacing": 140, "row_width": 600, "row_depth": 140,
+		"utility_trail": 120, "artillery_trail": 220,
+		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"threat_radius": 2400, "engage_radius": 3000, "static_weight": 1.5,
+		"advantage_enter": 1.1, "advantage_exit": 0.6,
+		"pace_step": 300, "pace_tolerance": 260, "wait_seconds": 25, "repath": 80, "withdraw_step": 600,
+		"withdraw_screen_delay": 2, "order_min_seconds": 5,
+		"momentum_prior": 2000, "momentum_half_life": 180,
+		"break_size": 2, "size_max": 16, "merge_radius": 2000, "home_radius": 1500,
+		"ghost_margin": 50, "ghost_max_range": 2000, "period": 1, "log": 1
+	},
+	// superheavy (owner 2026-11-29): a 6-10 heavy T3 wave, Titan (+ Thor) / Juggernaut / Sol Invictus, utility trailing
+	"t3_superheavy": {
+		"screen": ["armbanth", "armthor", "corkorg", "legeheatraymech", "corjugg"],
+		"utility": ["armmark", "armaser", "armaak", "armseer", "armjam", "armyork", "corvoyr", "corspec", "coraak", "corvrad", "coreter", "corsent",
+			"legaradk", "legajamk", "legadvaabot", "legavrad", "legavjam", "legvflak"],
+		"artillery": [],
+		"utility_ahead": 0, "screen_ahead": 180, "utility_trail": 120,
+		"spacing": 160, "row_width": 640, "row_depth": 160, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"threat_radius": 2200, "engage_radius": 2600, "static_weight": 1.5,
+		"advantage_enter": 1.0, "advantage_exit": 0.6,
+		"pace_step": 350, "pace_tolerance": 260, "wait_seconds": 25, "repath": 80, "withdraw_step": 600,
+		"withdraw_screen_delay": 0, "order_min_seconds": 5,
+		"momentum_prior": 2000, "momentum_half_life": 180,
+		"break_size": 3, "size_max": 18, "merge_radius": 2000, "home_radius": 1500, "period": 1, "log": 1,
+		"dive_chance": 0.5
+	}
+},
+// Terrain restore (owner 2026-10-31, RestoreControl): builders pull craters
+// (nukes, commander blasts, bombs) and the lava in them back to the map's
+// original height with the engine's restore order. Looks at the base, at sites
+// a task could not build on, and at crater lava under our ground units.
+"restore": {
+	"enable": true,
+	"units": ["commander", "t1", "rez"],  // add "t2" to send T2 constructors too
+	"damage": 12,          // elmos off the original height that count as damage
+	"min_cells": 6,        // damaged 8x8-elmo cells a patch needs
+	"base_radius": 1500,   // base area kept restored
+	"max_active": 2,       // restores running at once
+	"reach": 2500,         // builders further away are not sent
+	"lava": true,          // restore crater lava (lava maps only)
+	"lava_margin": 4,      // the original ground must stand this far above the lava
+	"interval": 10,        // seconds between scans
+	"max_seconds": 90,     // a restore not done by then is aborted
+	"cooldown": 60,        // a patch tried, or too small, is left this long
+	"busy_penalty": 800,   // elmos added to a builder that is constructing
+	// Attack paths: around our ground army and along base -> unit lines, a
+	// crater now steeper than path_slope (where the ground was not), or crater
+	// lava, is restored by T1 constructors and rez bots (never the commander).
+	"path": true,
+	"path_radius": 400,    // elmos around each ground army unit (half along the lane)
+	"path_slope": 33,      // degrees; 33 = Thor (armthor HTANK7), lower when a unit's own limit is
+	"path_reach": 4000,    // builders sent this far for a path patch
+	"path_units": 300,     // ground army units looked at per scan
+	"path_memory": 300,    // seconds a place our army stood on or passed stays on our paths
+	"path_lane": true,     // the FRONT lane we attack down counts as our path
+	"max_per_task": 2,     // restorers per crater patch, all of one class (air cons, T1 ground cons or rez bots)
+	"porc_margin": 100,    // elmos beyond an enemy static weapon's range a front crater must be
+	"porc_range": 1500,    // ground weapons longer than this (Juno, nuke silos, LRPC) never count as porc
+	// A spot tried before waits cooldown, doubled per try up to retry_cap
+	// seconds; max_tries starts in a row put it straight on the cap.
+	"max_tries": 3,
+	"retry_cap": 600,
+	// Crater zones (owner 2026-11-12): our structure dies with a death blast of
+	// crater_min_aoe or more (advanced fusion 1280): half its blast + 64 (at most
+	// crater_max_radius) is restored down to crater_damage elmos, with up to
+	// crater_max_active patches on top of max_active, for crater_seconds.
+	"crater_damage": 5,
+	"crater_min_aoe": 400,
+	"crater_max_radius": 800,
+	"crater_seconds": 900,
+	"crater_max_active": 2,
+	"protect": true        // a restorer keeps its patch against ordinary builder/wait tasks
+},
 // D-388 / D-389: unit controllers (unit-controller-architecture.md). A preset names
 // its controller "type" and that controller's levers; "extends" inherits another
 // preset. "roles" gives every type of a role a default preset; a unit's own
@@ -140,13 +424,23 @@
 		// D-493: static artillery fire control (control/unit/artillery/). Every gun aims,
 		// once per aim_period, at an enemy construction turret or resurrection bot in range,
 		// then a heavy unit (heavy role or heavy_cost metal) within heavy_share of its range,
+		// (enemy artillery and commanders before heavies, owner 2026-11-23)
 		// then the known enemy structure with the longest range until it is dead; else the
 		// engine targets. Pop-up guns are armoured only while closed: under fire they cannot
 		// answer they drop a structure aim and close for close_seconds.
 		"artillery_battery": {
 			"type": "artillery",
 			"aim_period": 1, "reissue_seconds": 15, "order_seconds": 60,
-			"heavy_cost": 600, "heavy_share": 0.5, "close_under_fire": 0, "log": 1
+			"heavy_cost": 600, "heavy_share": 1.0, "close_under_fire": 0, "log": 1,
+			// Owner 2026-11-30 (All That Glitters, AI 10 Eviscerator shelled spam while Banishers at 800 and
+			// Sharpshooters at 900 were in range): heavies count across the whole range (was 0.5); with
+			// nothing above in reach, the priciest mobile of mid_cost metal before the engine's own pick;
+			// heavies within out_share of the range but out of reach are logged every out_log_seconds.
+			"mid_cost": 300, "out_log_seconds": 30, "out_share": 1.5,
+			// Owner 2026-11-19 (Ascendancy, AI 11 Agitator): never aim at a ghost image (structure out
+			// of LOS and radar); an aim with no shot fired for no_shot_seconds is released to the
+			// engine and that target skipped for skip_seconds. Visible targets are attacked as units.
+			"ghost_fire": 0, "no_shot_seconds": 10, "skip_seconds": 60
 		},
 		"artillery_popup": {"extends": "artillery_battery", "close_under_fire": 1, "close_seconds": 6, "hit_seconds": 2},
 		"artillery_fortified": {"extends": "artillery_battery"},
@@ -249,7 +543,7 @@
 				"static": 0.05,  // additional 64-elmo-cells for static units
 				"speed": [0.75, 4.0]  // [<64elmo_cells_speed_mod>, <max_64elmo_cells>]
 			},
-			"num_batch": 5, //repeat unit build if response factory build is called
+			"num_batch": 3, //repeat unit build if response factory build is called (was 5 until 2026-11-30)
 			"anti_cap": 2.0  // probability 0.0~1.0 of AntiCapture action
 		},
 	
@@ -293,7 +587,17 @@
             "coverage_seconds": 90,
             "scatter": true,
             "scatter_step": 384,
-            "scatter_depth": 192
+            "scatter_depth": 192,
+            // Probing shot (owner 2026-11-03): ghost images of enemy structures inside our radar
+            // coverage, out of LOS, with no radar contact within probe_clear_radius are probably
+            // jammed; a cluster of probe_min_ghosts or more (within probe_radius of its centre) is
+            // shot at its centre after every known radar/jammer, before the radar-hole inference.
+            // A probed spot is not probed again by any ally for probe_repeat_seconds.
+            "probe": true,
+            "probe_min_ghosts": 3,
+            "probe_radius": 700,
+            "probe_clear_radius": 400,
+            "probe_repeat_seconds": 600
 		},
 
 		// EMP weapons (Paralyzer). A paralyzer deals no health damage, so a shot
@@ -350,7 +654,10 @@
 			// Tactical launchers (Perdition 2300, Catalyst 2250) aim by scanning units in range
 			// and valuing the metal inside the blast; enemy-group centroids never came within
 			// reach of a launcher sat in a cluster (every logged tick: inRange=0).
-			"launcher_mobile_max_age": 30,     // seconds a mobile's last known position stays usable
+			"launcher_mobile_max_age": 0,      // seconds a mobile's last known position stays usable (0: radar/LOS now only)
+			// Owner 2026-11-24 (Hera Planum Perdition fired at empty ground): order to impact is 13-15 s.
+			"launcher_max_drift": 0.5,         // a mobile is a target only if its speed moves it < this x AoE by impact
+			"launcher_recheck_seconds": 1,     // a stocked launcher with an open order re-checks the aim this often
 			"launcher_min_targets": 1,         // raise to require a clump inside the blast
 			"launcher_structures_first": false // true ranks any structure above any mobile
 		},
@@ -375,7 +682,8 @@
 		// part; "min_tech" adds every armed mobile def at that BAR techlevel.
 		"commander_snipe": {
 			"enabled": true,
-			"units": ["armfboy", "corsumo", "leginc", "corgol", "legaheattank"],  // Fatboy, Mammoth, Incinerator, Tzar, Prometheus
+			"units": ["armfboy", "corsumo", "leginc", "corgol", "legaheattank",  // Fatboy, Mammoth, Incinerator, Tzar, Prometheus
+				"armham", "corthud", "leglob", "corstorm", "armrock", "legbal"],  // owner 2026-11-08: commander focus for the assault micro (Mace, Thug, Satyr, Aggravator, Rocketeer, Ballista)
 			"min_tech": 3,          // every T3 (0: listed units only)
 			"air": false,           // T3 aircraft keep their own targeting
 			"interval": 15,         // frames between scans
@@ -392,8 +700,12 @@
 			"units": ["armmerl", "corvroc", "legavroc",   // Ambassador, Negotiator, Boreas
 				"corhrk", "leghrk",                       // Arbiter, Thanatos (T2 rocket bots)
 				"armmship", "cormship",                   // Longbow, Messenger (rocket ships)
-				"cortrem"],                               // Tremor (owner 2026-11-07: Ambassador rules)
+				"cortrem",                                // Tremor (owner 2026-11-07: Ambassador rules)
+				"armvang"],                               // Vanguard (owner 2026-11-24: commanders, then porc_first)
 			"max_speed": 12,
+			// Owner 2026-11-24: right after commanders and before the heavy units, these porc in range, nearest first
+			// (also the Ambassador/Negotiator/Boreas live pick and the target lock).
+			"porc_first": ["armanni", "cordoom", "legbastion"],   // Pulsar, Bulwark, Bastion
 			// Owner 2026-11-01: next after a slow commander (and before any building), these
 			// heavy units in range when moving at most heavy_speed_fraction of their own top
 			// speed: Incinerator, Fatboy, Tzar, Starlight, Razorback, Mammoth, Demon, Prometheus
@@ -423,6 +735,59 @@
 			// lock_margin. Never walked toward; airborne dots and (for non-water weapons) underwater dots are skipped.
 			"radar_dots": true
 		},
+		// Owner 2026-11-03: tactical launchers (Paralyzer EMP, Catalyst, Perdition) shoot, before their ordinary pick,
+		// 1) primary: static shields (every faction's) and Pulsar / Bulwark / Bastion,
+		// 2) enemy commanders in radar/LOS moving at most commander_max_speed (the Paralyzer skips this: commanders
+		//    cannot be stunned), 3) tertiary: Persecutor / Rattlesnake / Eviscerator and tech level 3 enemies that are
+		//    static or move at most t3_max_speed. A priority target is aimed at its own position and the stockpile floor
+		//    does not apply. The Paralyzer still only takes what its shot can stun. DLL feature.
+		// sync_units: two or more of them reaching the same primary target hold until every one has a stocked missile,
+		// then all fire at it on the same frame; one stocked for sync_max_wait_seconds fires alone.
+		"launcher_priority": {
+			"enabled": true,
+			"units": ["armemp", "cortron", "legperdition"],   // Paralyzer, Catalyst, Perdition
+			// Owner 2026-11-12: enemy lolcannons (Ragnarok, Calamity, Starfall; techlevel 2, so tertiary_t3 missed them)
+			// are primary: 26-33.5k health, so the Catalyst/Perdition synced volley suits them.
+			// Owner 2026-11-13: heavy static artillery (Persecutor, Rattlesnake, Eviscerator) moved up from tertiary: FRONT
+			// tactical now places launcher sets for them (front_tactical.as), so they get the synced volley too.
+			"primary": ["armanni", "cordoom", "legbastion",   // Pulsar, Bulwark, Bastion
+				"armvulc", "corbuzz", "legstarfall",           // Ragnarok, Calamity, Starfall (lolcannons)
+				"cortoast", "armamb", "legacluster"],          // Persecutor, Rattlesnake, Eviscerator
+			"primary_shields": true,
+			"commander_max_speed": 12,
+			// Owner 2026-11-12: enemy Paralyzer / Catalyst / Perdition are tertiary (counter-battery; 3.3-4k health,
+			// one Catalyst or two Perdition missiles, so no synced volley).
+			"tertiary": ["armemp", "cortron", "legperdition"],  // Paralyzer, Catalyst, Perdition
+			"tertiary_t3": true,
+			"t3_max_speed": 3,
+			"sync_units": ["cortron", "legperdition"],
+			// Owner 2026-11-24: anti-porc Perditions burn the construction turrets in range that can reach a primary
+			// structure (heavy porc, shields: within the turret's build distance + nano_porc_margin) before the structure.
+			// Order for a Perdition (owner 2026-11-30): construction turrets, shields, commanders, other primary (Pulsar/Bulwark/Bastion...), tertiary, the rest.
+			// Not the Paralyzer or Catalyst. A turret pick never opens a synced volley.
+			"nano_first_units": ["legperdition"],
+			// Owner 2026-11-24: Perditions rank shields above Pulsar/Bulwark/Bastion (below the construction turrets, 11-25).
+			"shield_first_units": ["legperdition"],
+			// Owner 2026-11-30: Perditions rank slow commanders right after the shields, above Pulsar/Bulwark/Bastion.
+			"commander_first_units": ["legperdition"],
+			"nano_porc_margin": 64,
+			"sync_max_wait_seconds": 150,
+			"sync_recheck_seconds": 1,
+			// Owner 2026-11-03: same impact. A mixed volley is timed so every shot lands on the same frame: the one that
+			// takes longest from order to impact is ordered first, the others later by the difference; when it leaves,
+			// the rest are re-timed to its predicted impact. Frames (30 = 1 s) by distance, measured headless 2026-11-03.
+			// delay = order to launch (Perdition: delay_ready if it fired within ready_seconds, turret still open);
+			// the AI also learns a running correction of each def's delay from its own shots.
+			"sync_timing": {
+				"cortron": {"delay": [[1000, 108], [1500, 106], [2000, 117], [2200, 108]],
+					"flight": [[1000, 178], [1500, 195], [2000, 210], [2200, 216]]},
+				"legperdition": {"delay": [[1000, 173], [1500, 181], [2000, 204], [2200, 202]],
+					"flight": [[1000, 251], [1500, 242], [2000, 226], [2200, 215]],
+					"delay_ready": 95, "ready_seconds": 3.5}
+			},
+			"sync_settle_seconds": 9,   // a member aimed or fired this recently is still open and waits: it would launch far sooner than the table
+			"sync_pending_max_seconds": 20
+		},
 		// Owner 2026-11-03: Thanatos, Arbiter, Boreas, Negotiator and Ambassador were being lost to Persecutors,
 		// Rattlesnakes and Eviscerators (reach 1380-1390, theirs 1200-1310). Before going into the reach of one of
 		// these "threats" (seen, radar dot or ghost image), the unit 1) attacks seen / radar "porc" near it that can be
@@ -442,6 +807,21 @@
 			// Order matters: a threat whose snipe spot is outside every other threat's reach goes first, else the earliest here.
 			"threats": ["cortoast", "armamb", "legacluster", "armanni"],        // Persecutor, Rattlesnake, Eviscerator, Pulsar
 			"direct_threats": ["cordoom", "legbastion"],                        // Bulwark, Bastion
+			// Owner 2026-11-24 (Bismuth): with no clear firing spot, tier order, nearest first inside a tier (was "threats" order).
+			"fallback_tiers": [["armanni", "cordoom", "legbastion"], ["cortoast", "armamb", "legacluster"]],   // Pulsar = Bulwark = Bastion, then Persecutor = Rattlesnake = Eviscerator
+			"sync_hold_band": 150,        // synced volley: one attack command, waiting units stop this far outside own range until the release
+			// Owner 2026-11-30 (Project SD-129 ~28:00, two Pulsars): the first launcher fired a 1-unit "volley" and every later
+			// one walked in alone (14+ lost, no group volley). An outranged double heavy is now hit in waves: launchers wait
+			// with fire held at the hold ring (outside the threat's reach + threat_margin, and sync_hold_band outside their
+			// own range), backing out if inside its weapon range. A wave fires once sync_wave_min (at most the whole group,
+			// at least 3) are at the ring and none else is within sync_wave_band of it, or 3+ after sync_wave_wait_seconds
+			// or a hit; only launchers at the ring fire, the rest form the next wave. A launcher at the ring joins a fight
+			// with sync_join_engaged released launchers in range (0 off). Fewer than 3 on it for the wait: given up.
+			"sync_wave_min": 6,          // SD-129: uphill the wave walks ~450 inside a Pulsar's reach before it can fire (2 Pulsars: ~1 loss / 5 s)
+			"sync_wave_band": 500,
+			"sync_wave_wait_seconds": 20,
+			"sync_join_engaged": 2,
+			"call_radius": 400,           // owner 2026-11-30: a launcher that JOINED a snipe calls within 400; the one that started it within call_first_radius (was 3500). Owner 2026-11-24: "join me in attacking this target": a launcher on a snipe calls free Ambassadors/Negotiators/Boreas (and gathering ones on a worse or smaller group) within this radius, and every artillery with join_calls / artillery task takes the called threat when in range (after commanders)
 			"porc": ["armanni", "cordoom", "legbastion",          // Pulsar, Bulwark, Bastion
 				"armhlt", "corhlt", "corhllt", "armbeamer", "legmg",   // Overwatch, Warden, Twin Guard, Beamer, Cacophony
 				"armflak", "corflak", "legflak",                   // Arbalest, Birdshot, Pluto (T2 flak)
@@ -458,12 +838,15 @@
 			"prep_range_fraction": 0.99,  // prep firing spots at this fraction of own range
 			"snipe_range_fraction": 0.99,
 			"ghost_volleys_other": 1,     // owner 2026-11-04: blind volleys per unit at a ghost that is not a heavy (heavies: volleys)
+			"ghost_mid": ["armguard", "corpun", "legcluster"],  // owner 2026-11-25: Gauntlet, Agitator, Amputator ghosts get ghost_volleys_mid
+			"ghost_volleys_mid": 2,
 			// 2026-11-06: Ambassador / Negotiator / Boreas hit by spam (T1/T2 mobiles that are not heavy units, or unknown
 			// attackers) back off spam_retreat_distance (lowest-threat of away / +-45 / toward base); normal steps resume
 			// once at the point with spam_retreat_quiet_seconds without damage.
 			"spam_retreat": true,
 			"spam_retreat_distance": 500,
 			"spam_retreat_quiet_seconds": 4,
+			"spam_retreat_volley_wait_seconds": 6,   // 2026-11-19: hit going in on a double heavy: the group volley fires at once, retreat after its own volley or this long after the hit
 			// Owner 2026-11-08: the old CircuitAI path / FIGHT and APPROACH99 move these units only when no LOS,
 			// identified or unidentified slow (<= 12 elmos/s) radar contact is in range and no ghost structure
 			// in range is still owed its blind volleys (1, heavy porc 3); a skipped ghost is fired on before moving.
@@ -475,11 +858,18 @@
 			"hold_margin": 150,           // units that must enter a threat's reach gather this far outside it ...
 			"group_wait_seconds": 240,    // ... and go in together when all on that threat are there (settled 10 s); past this,
 			"min_group": 3,               // with min_group gathered; fewer: the threat is given up for repeat_seconds
-			"recruit_radius": 1200,       // owner 2026-11-04 15:23Z: from the first trigger on (and at the go-in), Boreas/Negotiator/Ambassador this close to the gather point (or a gathered member) join, FRONT squads included
+			// Owner 2026-11-19 (Stronghold, AI 10 Boreas idle at hold points): a double heavy has no gather step any more.
+			// It starts when 3 Boreas/Negotiators/Ambassadors are within recruit_radius of the triggering unit or of the
+			// threat; all of them go in at once with the synced volley, later ones join it (or fire on arrival after the
+			// release). hold_margin / group_* levers now apply only outside the double-heavy case.
+			"call_first_radius": 750,     // owner 2026-11-30: the launcher that starts a snipe calls (and recruits) free Ambassadors/Negotiators/Boreas within 750 of itself
+			"start_radius": 2000,         // a double heavy starts a snipe from this far (was recruit_radius; 2026-11-23 Smolders idle 1640-1730)
+			"recruit_radius": 750,        // owner 2026-11-30: 750 around the starting launcher only (was 2000 around it or the threat). 2026-11-19: was 1200 (larger search). Boreas/Negotiator/Ambassador this close to the triggering unit or the threat count for the 3 and join, FRONT squads included; 2026-11-23: also the start distance for a double heavy (was reach + trigger_distance only), and allied BARbs' launchers count for the 3 and join their synced volley
 			"double_heavy_overlap": 0.5,   // owner 2026-11-03: weapon-range half-discs of the aimed heavy and another (facing the hold point) sharing more than this of the smaller: go in only with 3+ gathered, together
 			"close_in_min_range": 1290,   // owner option 2026-11-03: below this range (Thanatos 1200, Arbiter 1210) prep porc
 			                              // only, no close-in on a threat that outranges the snipe spot
 			"group_settle_seconds": 10,
+			"group_go_seconds": 30,       // 2026-11-13: min_group gathered and settled this long after the first arrival go in without members still walking
 			"stage_max_seconds": 60       // a target or stage with no volley this long is given up
 		},
 		// read of "escort":  [number of builders with defenders, number of defenders for each builder, timeframe were only escorted builders are able to expand (=build mex, porc)]
@@ -512,9 +902,24 @@
 //####|| Evolving Commanders ||###########################################################################################
 //########################################################################################################################
 
+		// Owner 2026-11-23 (All That Smolders freeze): defaults for every ranged-controller hull without its own key.
+
+		// porc_hazards: the only structures that are static danger (direct-fire porc up to Pulsar, Bulwark, Bastion,
+
+		// Persecutor, Rattlesnake, Eviscerator); LRPC, tactical launchers, nukes and antinukes never are.
+
+		// top_targets: LRPC, tactical launchers, heavy porc and heavy static artillery come first (ghosts too).
+
+		"ranged_defaults": {
+
+			"porc_hazards": ["armllt", "armbeamer", "armhlt", "armguard", "armpb", "armclaw", "armamb", "armanni", "corllt", "corhllt", "corhlt", "corpun", "cormaw", "corvipe", "corexp", "cormexp", "cortoast", "cordoom", "leglht", "legmg", "legdtr", "legbombard", "legcluster", "legapopupdef", "legbastion", "legacluster"],
+
+			"top_targets": ["armbrtha", "corint", "leglrpc", "armvulc", "corbuzz", "legstarfall", "cortron", "armemp", "legperdition", "armanni", "cordoom", "legbastion", "cortoast", "armamb", "legacluster"]
+
+		},
+
 		"behaviour": {
 			"armdecom": {"role": ["builder"], "attribute": ["commander"], "controller": "commander"},
-	"legcluster": {"build": false}, // construction veto also applies without the Legion profile fragment
 			"armcom": {
 				"role": ["builder"],
 				"controller": "commander",
@@ -977,8 +1382,8 @@
 				"power": 1.0
 			},
 			"armguard": {
+				// owner 2026-11-01: FRONT builds forward Gauntlets (front_agitator.as); veto lifted, nothing native orders it
 				"controller": "artillery_battery",
-				"build": false, // never construct T1 static artillery
 				"role": ["static"],
 				"on": false,
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
@@ -1185,8 +1590,8 @@
 				"power": 1.0
 			},
 			"corpun": {
+				// owner 2026-11-01: FRONT builds forward agitators (front_agitator.as); veto lifted, nothing native orders it
 				"controller": "artillery_battery",
-				"build": false, // never construct T1 static artillery
 				"role": ["static"],
 				"on": false,
 				"limit": 3,
@@ -1374,7 +1779,7 @@
 			},
 			"armsolar" : {
 				"role": ["static"],
-				"limit": 4
+				"limit": 5
 			},
 			"armadvsol" : {
 				"role": ["static"],
@@ -1763,13 +2168,19 @@
 			},
 			"armrock": {
 				"role": ["skirmish"],
-				"controller": "rocketeer",  // D-432, D-500: support controller preset
+				// Owner 2026-11-08: shared assault micro (Mace, Thug, Satyr, Aggravator,
+				// Rocketeer, Ballista): local metal odds within 800, three cadences,
+				// heavy porc retreat, fire at will. Replaces the ranged controller.
+				"assault_micro": {},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"armham": {
 				"role": ["assault"],
-				"controller": "mace",  // D-432: skirmisher controller preset
+				// Owner 2026-11-08: shared assault micro (Mace, Thug, Satyr, Aggravator,
+				// Rocketeer, Ballista): local metal odds within 800, three cadences,
+				// heavy porc retreat, fire at will. Replaces the ranged controller.
+				"assault_micro": {"commander_no_retreat": true, "commander_blast": true},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1781,13 +2192,16 @@
 			},
 			"armwar": {
 				"role": ["riot", "anti_spam"],
-				"attribute": ["skirmish", "rare"],
+				"attribute": ["skirmish", "rare", "ranged"],
+				// Owner 2026-11-23: Centurion controller on the Sharpshooter ranged (kiting) controller: moves to 99% of its 325 laser (98-100%), steps back from anything shorter-ranged that closes and keeps shooting, always fires at will (it is there to kill spam). Commanders (in LOS or identified on radar) are the priority target (commander_priority 100) and count only their 300 laser + 16 as danger, not the 350 death blast (commander_reach_margin, needs this DLL): it backs off while a commander walks at it and follows to 99% range when the commander retreats. Anti-spam screen units keep their screen: Military::AiMakeTask asks AntiSpam before the ranged controller, which never takes an assigned unit.
+				// Owner 2026-11-24 (Flats and Forests: ~31 Centurions idle with nothing opposing them): push forward when unopposed. With nothing to shoot the march stops only for live listed porc, a commander (live reach or lost for 60 s), or a heavy army (1500+ metal of armed enemy mobiles within 800 of the leg); listed porc they have seen stays danger as a ghost (an unseen HLT outranges them: with ghosts off, 10 of 10 walked into one in the arena).
+				"ranged": {"ghost_porc_range": 3000, "march_heavy_army": 1500, "march_army_radius": 800, "always_fire_at_will": true, "commander_priority": 100, "target_mode": "skirmish", "advance_unknown_radar": true, "range_fraction": 0.99, "commander_reach_margin": 16, "spacing": 96, "safety_margin": 48, "static_margin": 12, "static_exact_reach": true, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0,
 				"retreat": 0
 			},
 			"armflea": {
-				"role": ["scout", "spam", "anti_spam"],
+				"role": ["scout", "spam"],
 				"attribute": ["rare"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "commander": 10.0, "vs": {"air": 0.0, "surf": 0.0, "water": 0.0, "commander": 10.0}},
 				"ignore": true,
@@ -1813,9 +2227,10 @@
 				"retreat": 0
 			},
 			"armfboy": {
+				"fire_state": 2,   // owner 2026-12-01: Fatboys fire at will always (always_fire_at_will keeps the ranged controller open)
 				"role": ["assault", "heavy"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "stage_when_blocked": true, "avoid_categories": "GROUNDSCOUT", "evasion_limit": 1.5, "press_static": 1, "commander_priority": 8},
+				"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "stage_when_blocked": true, "avoid_categories": "GROUNDSCOUT", "evasion_limit": 1.5, "press_static": 1, "commander_priority": 8},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1828,7 +2243,7 @@
 			"armfido": {
 				"role": ["skirmish"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1846,11 +2261,13 @@
 			"armmark": {
 				"role": ["assault", "radar"],
 				"attribute": ["support"],
+				"limit": 5,   // owner 2026-10-16: radar/jammer bots and vehicles capped at 5
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"armaser": {
 				"role": ["support", "jammer"],
+				"limit": 5,   // owner 2026-10-16: radar/jammer bots and vehicles capped at 5
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1868,7 +2285,7 @@
 			"armsnipe": {
 				"role": ["anti_heavy"],
 				"attribute": ["ranged", "ret_hold"],
-				"ranged": {"commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.94, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true, "cloak_on_reload": true},
+				"ranged": {"outrange_assault": false, "ghost_porc_range": 3000, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.94, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": true, "cloak_on_reload": true, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"retreat": 0.95,
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
@@ -1960,8 +2377,14 @@
 				"retreat": 0
 			},
 			"armart": {
+				"fire_state": 2,
 				"role": ["artillery"],
-				"attribute": ["siege"],
+				// Owner 2026-11-14: Shellshocker joins the ranged artillery controller (Inferno/Barrage procedure): firing sites at 99% of its own range (from its def), kites back, always fires at will;
+				// static porc (live or ghost) counts its reach + 16, mobiles + 48. Ghost images (last seen / radar ghosts) get at most 3 blind volleys each, heavy or not, only when nothing seen or on radar is in range; then it leaves that ghost until seen again.
+				// Owner 2026-11-15: buildings before commanders (too weak to hurt a commander's health pool): commander_priority 0.01 (was 100). Owner 2026-11-15 later: buildings before any unit in range that is not moving quickly (structures_over_slow 12: slow = at most min(25% of its top speed, 12) elmos/s); quick movers keep the normal score. Both keys need the DLL from these changes (older DLLs clamp 0.01 to 1 and skip the new key).
+				// owner 2026-11-24: screen_poke: with an allied combat unit between it and outranging porc, step in for a shot while loaded, back out while reloading.
+				"ranged": {"join_calls": true, "screen_poke": true, "ghost_volleys": 3, "always_fire_at_will": true, "commander_priority": 0.01, "structures_over_slow": 12, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.99, "spacing": 112, "safety_margin": 48, "static_margin": 16, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
+				"attribute": ["siege", "ranged"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1985,10 +2408,13 @@
 				"power": 1.0,
 				"retreat": 0
 			},
+			// Owner (2026-10-16): Gremlins sneak like spy bots. CScoutTask attacks any enemy whose local threat
+			// is below the scout's own power (FindTarget); spies' dummy weapon gives them none, so they only path
+			// round threats to scout points. Power 0 gives the Gremlin the same behaviour.
 			"armgremlin": {
 				"role": ["scout"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
-				"power": 1.0
+				"power": 0.0
 			},
 			"armbull": {
 				"role": ["assault"],
@@ -1999,7 +2425,7 @@
 			"armmanni": {
 				"role": ["anti_heavy", "assault"],
 				"attribute": ["artillery", "siege", "ranged"],
-				"ranged": {"commander_priority": 100, "hold_fireline": true, "target_mode": "precision", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 256, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true, "assist_radius": 3500, "assist_margin": 150, "assist_screen": true},
+				"ranged": {"outrange_assault": false, "ghost_porc_range": 3000, "always_fire_at_will": true, "commander_priority": 100, "hold_fireline": true, "target_mode": "precision", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 256, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": true, "assist_radius": 3500, "assist_margin": 150, "assist_screen": true, "move_floor_seconds": 1},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0,
 					"vs": { "spam": 0}
 				},
@@ -2007,8 +2433,13 @@
 				"retreat": 0.65
 			},
 			"armmart": {
+				// owner 2026-10-27: Mauser on the ranged controller (Tremor/Astraeus target logic): it fires
+				// from near max range at whatever its terrain-checked low arc reaches, radar dots included,
+				// and never walks in on an unidentified dot for vision. Firing sites stay outside known guns.
+				"fire_state": 2,
 				"role": ["artillery"],
-				"attribute": ["siege"],
+				"attribute": ["siege", "ranged"],
+				"ranged": {"join_calls": true, "target_mode": "bombardment", "range_fraction": 0.97, "spacing": 128, "safety_margin": 64, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "advance_unknown_radar": false, "low_trajectory": true, "move_floor_seconds": 1, "max_waypoints": 4},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2033,6 +2464,7 @@
 			},
 			"armjam": {
 				"role": ["support", "jammer"],
+				"limit": 5,   // owner 2026-10-16: radar/jammer bots and vehicles capped at 5
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2161,6 +2593,7 @@
 				"power": 1.0
 			},
 			"armliche": {
+				"retreat": 0.0,  // owner 2026-11-20: capital ships fight to the end (a plane retreat with no pad hovered in the enemy base)
 				"role": ["bomber", "air"],
 				"attribute": ["siege"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0,
@@ -2331,13 +2764,19 @@
 			},
 			"corstorm": {
 				"role": ["skirmish"],
-				"controller": "aggravator",  // D-430, D-432, D-500: support controller preset
+				// Owner 2026-11-08: shared assault micro (Mace, Thug, Satyr, Aggravator,
+				// Rocketeer, Ballista): local metal odds within 800, three cadences,
+				// heavy porc retreat, fire at will. Replaces the ranged controller.
+				"assault_micro": {},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"corthud": {
 				"role": ["assault"],
-				"controller": "thug",  // D-430, D-432: skirmisher controller preset
+				// Owner 2026-11-08: shared assault micro (Mace, Thug, Satyr, Aggravator,
+				// Rocketeer, Ballista): local metal odds within 800, three cadences,
+				// heavy porc retreat, fire at will. Replaces the ranged controller.
+				"assault_micro": {"commander_no_retreat": true, "commander_blast": true},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2373,7 +2812,7 @@
 			"cormort": {
 				"role": ["artillery"],
 				"attribute":["skirmish", "siege", "ranged"],
-				"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"join_calls": true, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "max_waypoints": 4, "move_floor_seconds": 1},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2469,7 +2908,11 @@
 				// Shared controller uses loaded rocket range/burst and bounded firing slots.
 			// Bombardment retains splash/static value; no precision-only heavy preference.
 			"attribute": ["siege", "ranged"],
-				"ranged": {"target_mode": "bombardment", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 192, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false},
+				// owner 2026-11-20 (Flats and Forests, AI 14 #12436): Catapults sat on hold fire all game with
+				// scouted spam as their set target. Spam (Rover, Rascal, Blitz, Alaris, Incisor, Goblin, Wheelie,
+				// Tick, Grunt, Pawn, and moving unidentified ground dots) is never a picked target; fire at will
+				// opens only while a non-spam target is in reach and no spam is (the pick still fires on hold).
+				"ranged": {"join_calls": true, "commander_first": true, "porc_first": ["armanni", "cordoom", "legbastion"], "ghost_volleys": 1, "ghost_volleys_heavy": 3, "porc_hazards": ["armllt", "armbeamer", "armhlt", "armguard", "armpb", "armclaw", "armamb", "armanni", "corllt", "corhllt", "corhlt", "corpun", "cormaw", "corvipe", "corexp", "cormexp", "cortoast", "cordoom", "leglht", "legmg", "legdtr", "legbombard", "legcluster", "legapopupdef", "legbastion", "legacluster"], "heavy_porc": ["armanni", "cordoom", "legbastion", "cortoast", "armamb", "legacluster"], "assault_min_group": 3, "assault_max_wait": 45, "target_mode": "bombardment", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 192, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "fire_at_will": true, "spam_units": ["armfav", "corfav", "armflash", "leghades", "corgator", "leggob", "legscout", "armflea", "corak", "armpw"], "spam_radar_dots": true},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2495,7 +2938,7 @@
 			// CORTEX T1 VEHICLE - corvp
 	
 			"corfav": {
-				"role": ["scout", "spam", "anti_spam"],
+				"role": ["scout", "spam"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2524,8 +2967,14 @@
 				"power": 1.0
 			},
 			"corwolv": {
+				"fire_state": 2,
 				"role": ["artillery"],
-				"attribute": ["siege"],
+				// Owner 2026-11-14: Wolverine joins the ranged artillery controller (Inferno/Barrage procedure): firing sites at 99% of its own range (from its def), kites back, always fires at will;
+				// static porc (live or ghost) counts its reach + 16, mobiles + 48. Ghost images (last seen / radar ghosts) get at most 3 blind volleys each, heavy or not, only when nothing seen or on radar is in range; then it leaves that ghost until seen again.
+				// Owner 2026-11-15: buildings before commanders (too weak to hurt a commander's health pool): commander_priority 0.01 (was 100). Owner 2026-11-15 later: buildings before any unit in range that is not moving quickly (structures_over_slow 12: slow = at most min(25% of its top speed, 12) elmos/s); quick movers keep the normal score. Both keys need the DLL from these changes (older DLLs clamp 0.01 to 1 and skip the new key).
+				// owner 2026-11-24: screen_poke: with an allied combat unit between it and outranging porc, step in for a shot while loaded, back out while reloading.
+				"ranged": {"join_calls": true, "screen_poke": true, "ghost_volleys": 3, "always_fire_at_will": true, "commander_priority": 0.01, "structures_over_slow": 12, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.99, "spacing": 112, "safety_margin": 48, "static_margin": 16, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
+				"attribute": ["siege", "ranged"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2565,7 +3014,11 @@
 				"retreat": 0
 			},
 			"cormart": {
+				// owner 2026-10-27: Quaker on the ranged controller, as the Mauser above.
+				"fire_state": 2,
 				"role": ["artillery"],
+				"attribute": ["ranged"],
+				"ranged": {"join_calls": true, "target_mode": "bombardment", "range_fraction": 0.97, "spacing": 128, "safety_margin": 64, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "advance_unknown_radar": false, "low_trajectory": true, "move_floor_seconds": 1, "max_waypoints": 4},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2586,7 +3039,7 @@
 				// breaks the 1 s target hold). Ranged hulls take this, not the commander_snipe lock.
 				"role":	["skirmish"],
 				"attribute": ["siege", "ranged"],
-				"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "commander_priority": 100},
+				"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "commander_priority": 100},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0,
 					"vs": { "spam": 0}
 				},
@@ -2601,12 +3054,14 @@
 			},
 			"corvrad": {
 				"role": ["assault", "radar"],
+				"limit": 5,   // owner 2026-10-16: radar/jammer bots and vehicles capped at 5
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"coreter": {
 				"role": ["support", "jammer"],
 				"attribute": ["support"],
+				"limit": 5,   // owner 2026-10-16: radar/jammer bots and vehicles capped at 5
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -2773,6 +3228,7 @@
 				"power": 1.0
 			},
 			"corcrwh": {
+				"retreat": 0.0,  // owner 2026-11-20: capital ships fight to the end (a plane retreat with no pad hovered in the enemy base)
 				"target_min_cost": 300,
 				"role": ["heavy", "air"],
 				"attribute": ["anti_heavy"],

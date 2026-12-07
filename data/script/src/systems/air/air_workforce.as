@@ -287,10 +287,13 @@ namespace AirWorkforce {
     int ConstructorTarget(CCircuitDef@ d, bool advanced) {
         if (d is null) return 0;
         const int present = AirProduction::Projected(d);
-        const int floor = advanced ? 2 : Global::RoleSettings::Air::OpeningAirConstructors;
+        const int floor = advanced ? 2 : AiMax(Global::RoleSettings::Air::OpeningAirConstructors,
+            AirEconomy::t2 == 0 ? Global::RoleSettings::Air::FirstLabMinT1Constructors : 0);
         const int ordinary = advanced ? Global::RoleSettings::Air::MaxT2EconomyBuilders : Global::RoleSettings::Air::MaxT1EconomyBuilders;
         const int cap = pressure ? AiMax(ordinary, Global::RoleSettings::Air::WorkforceSafetyConstructors) : ordinary;
         if (present < floor) return floor;
+        // BankFunding: a rich bank grows the T1 crew even before a project is short of power.
+        if (!advanced && AirEconomy::BankRich() && present < AiMin(cap, Global::RoleSettings::Air::BankRichT1Builders)) return present + 1;
         if (shortage < d.GetBuildSpeed() * .25f || present >= cap) return present;
         return present + 1; // reassess after each completed/funded investment
     }

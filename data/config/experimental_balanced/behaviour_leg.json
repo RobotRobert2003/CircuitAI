@@ -286,8 +286,8 @@
 				"power": 1.0
 			},
 			"legcluster": {
+				// owner 2026-11-01: FRONT builds forward Amputators (front_agitator.as); veto lifted, nothing native orders it
 				"controller": "artillery_battery",
-				"build": false, // never construct T1 static artillery
 				"role": ["static"],
 				"on": false,
 				"limit": 3,
@@ -492,7 +492,7 @@
 			},
 			"legsolar" : {
 				"role": ["static"],
-				"limit": 4
+				"limit": 5
 			},
 			"legadvsol" : {
 				"role": ["static"],
@@ -718,12 +718,20 @@
 			},
 			"legbal": {
 				"role": ["skirmish"],
+				// Owner 2026-11-08: shared assault micro (Mace, Thug, Satyr, Aggravator,
+				// Rocketeer, Ballista): local metal odds within 800, three cadences,
+				// heavy porc retreat, fire at will. Replaces the ranged controller.
+				"assault_micro": {},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"leglob": {
 				"role": ["skirmish", "spam"],
 				"attribute": ["raider"],
+				// Owner 2026-11-08: shared assault micro (Mace, Thug, Satyr, Aggravator,
+				// Rocketeer, Ballista): local metal odds within 800, three cadences,
+				// heavy porc retreat, fire at will. Replaces the ranged controller.
+				"assault_micro": {"commander_no_retreat": true, "commander_blast": true},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -785,6 +793,8 @@
 			},
 			"legbart": {
 				"role": ["artillery"],
+				"attribute": ["siege", "ranged"],   // owner 2026-11-23: Barrage-style controller (ghost volleys, max range), copy of legbar's policy
+				"ranged": {"ghost_volleys": 3, "always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.97, "spacing": 112, "safety_margin": 48, "static_margin": 12, "static_exact_reach": true, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -817,6 +827,19 @@
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
+			// owner 2026-10-16: radar/jammer bots and vehicles capped at 5 (legaradk/legajamk stay at 1)
+			"legavrad": {
+				"role": ["assault", "radar"],
+				"limit": 5,
+				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
+				"power": 1.0
+			},
+			"legavjam": {
+				"role": ["support", "jammer"],
+				"limit": 5,
+				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
+				"power": 1.0
+			},
 			"legaradk": {
 				"role": ["assault", "radar"],
 				"attribute": ["support"],
@@ -843,6 +866,7 @@
 			},
 			"legamph": {
 				"role": ["raider"],
+				"limit": 0,   // owner 2026-10-16: no Telchines from any role (Global::Military::NoTelchines)
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -864,12 +888,12 @@
 				// owner 2026-10-28: Myrmidon on the ranged controller (bombardment). Its cannons arc high
 				// (smart trajectory), so no terrain check: from near max range it shells radar dots and
 				// scouted non-spam, never walks in on an unidentified dot, and firing sites stay outside
-				// known guns. Spam (Astraeus roster) is never targeted and holds fire while in reach;
+				// known guns. Spam (Astraeus roster) is never a picked target (engine autofire may take it, 11-15);
 				// a commander in reach comes first (ranged hulls skip the commander_snipe lock).
-				"fire_state": 2,
+				"fire_state": 2,   // owner 2026-11-15: fire at will always (always_fire_at_will); engine autofire may take spam, picks stay on good targets for plasma and drones
 				"role": ["skirmish", "heavy", "assault", "anti_heavy"],
 				"attribute": ["siege", "ranged"],
-				"ranged": {"target_mode": "bombardment", "range_fraction": 0.97, "spacing": 160, "safety_margin": 64, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "advance_unknown_radar": false, "fire_at_will": true, "spam_units": ["armfav", "corfav", "armflash", "leghades", "corgator", "leggob", "legscout", "armflea", "corak", "armpw"], "commander_priority": 100, "move_floor_seconds": 1, "max_waypoints": 4},
+				"ranged": {"join_calls": true, "commander_first": true, "porc_first": ["armanni", "cordoom", "legbastion"], "ghost_volleys": 1, "ghost_volleys_heavy": 3, "heavy_porc": ["armanni", "cordoom", "legbastion", "cortoast", "armamb", "legacluster"], "assault_min_group": 3, "assault_max_wait": 45, "porc_hazards": ["armllt", "armbeamer", "armhlt", "armguard", "armpb", "armclaw", "armamb", "armanni", "corllt", "corhllt", "corhlt", "corpun", "cormaw", "corvipe", "corexp", "cormexp", "cortoast", "cordoom", "leglht", "legmg", "legdtr", "legbombard", "legcluster", "legapopupdef", "legbastion", "legacluster"], "ghost_porc_range": 3000, "always_fire_at_will": true, "target_mode": "bombardment", "range_fraction": 0.98, "spacing": 160, "safety_margin": 64, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "advance_unknown_radar": false, "fire_at_will": true, "spam_units": ["armfav", "corfav", "armflash", "leghades", "corgator", "leggob", "legscout", "armflea", "corak", "armpw"], "commander_priority": 100, "move_floor_seconds": 1, "max_waypoints": 4},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -883,13 +907,18 @@
 				// (the Medusa's ranged controller, terrain-checked); no chasing commanders behind ridges.
 				// Firing sites at max range; a reachable commander outranks everything (x100 breaks the
 				// target hold at once). Spam = Rover, Rascal, Blitz, Alaris, Incisor, Goblin, Wheelie,
-				// Tick, Grunt, Pawn: never targeted, and fire is held while one is in reach.
+				// Tick, Grunt, Pawn: never a picked target (fire hold on spam dropped 11-15, see fire_state).
+				// owner 2026-11-06: spam_radar_dots: an unidentified ground radar dot counts as spam too (never a
+				// picked target).
 				// low_trajectory: the cannon has the switchable default and fires low, so the ridge check applies.
 				// No hold_fireline: unlike the Medusa it backs off closing threats and keeps its health retreat.
-				"fire_state": 2,
+				// owner 2026-11-18: kite_min_tech 2 + kite_ignore_fast_dots: T1 mobiles (not commanders) and fast
+				// never-identified radar dots are no hazard, so it pushes to max range on its targets and never
+				// backs off them; it still backs off T2/T3 mobiles, commanders, buildings and porc (live or ghost).
+				"fire_state": 2,   // owner 2026-11-15: fire at will always (always_fire_at_will) so under lag the engine still fires; engine autofire may take spam, picks stay off spam
 				"role": ["artillery"],
 				"attribute": ["siege", "ranged"],
-				"ranged": {"target_mode": "bombardment", "range_fraction": 0.99, "spacing": 160, "safety_margin": 96, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "advance_unknown_radar": false, "low_trajectory": true, "fire_at_will": true, "spam_units": ["armfav", "corfav", "armflash", "leghades", "corgator", "leggob", "legscout", "armflea", "corak", "armpw"], "commander_priority": 100, "move_floor_seconds": 1, "max_waypoints": 4},
+				"ranged": {"join_calls": true, "always_fire_at_will": true, "target_mode": "bombardment", "range_fraction": 0.99, "spacing": 160, "safety_margin": 96, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "advance_unknown_radar": false, "low_trajectory": true, "fire_at_will": true, "spam_units": ["armfav", "corfav", "armflash", "leghades", "corgator", "leggob", "legscout", "armflea", "corak", "armpw"], "spam_radar_dots": true, "commander_priority": 100, "move_floor_seconds": 1, "max_waypoints": 4, "kite_min_tech": 2, "kite_ignore_fast_dots": true},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -900,10 +929,12 @@
 				// It engages non-spam from near max range; its rail is flat, so a shot needs a clear
 				// straight line over the terrain from where it stands. Radar dots stay allowed: its sight
 				// (750) is shorter than its range (1000). Same spam roster and commander rule as the Myrmidon.
-				"fire_state": 2,
+				"priority_min_tech": 2,   // owner 2026-11-23: structures, commanders and T2/T3 units before any T1 unit
+				"fire_state": 2,   // owner 2026-11-23: fire at will all the time (always_fire_at_will: never hold/return fire, spam included)
 				"role": ["assault"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "skirmish", "range_fraction": 0.97, "spacing": 128, "safety_margin": 64, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "advance_unknown_radar": false, "fire_at_will": true, "spam_units": ["armfav", "corfav", "armflash", "leghades", "corgator", "leggob", "legscout", "armflea", "corak", "armpw"], "commander_priority": 100, "low_trajectory": true, "move_floor_seconds": 1, "max_waypoints": 4},
+				"ranged": {"join_calls": true, "commander_first": true, "porc_first": ["armanni", "cordoom", "legbastion"], "ghost_volleys": 1, "ghost_volleys_heavy": 3, "heavy_porc": ["armanni", "cordoom", "legbastion", "cortoast", "armamb", "legacluster"], "assault_min_group": 3, "assault_max_wait": 45, "porc_hazards": ["armllt", "armbeamer", "armhlt", "armguard", "armpb", "armclaw", "armamb", "armanni", "corllt", "corhllt", "corhlt", "corpun", "cormaw", "corvipe", "corexp", "cormexp", "cortoast", "cordoom", "leglht", "legmg", "legdtr", "legbombard", "legcluster", "legapopupdef", "legbastion", "legacluster"], "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.98, "spacing": 128, "safety_margin": 64, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "advance_unknown_radar": false, "always_fire_at_will": true, "spam_no_hazard": true, "unknown_static_reach": 980, "spam_units": ["armfav", "corfav", "armflash", "leghades", "corgator", "leggob", "legscout", "armflea", "corak", "armpw"], "commander_priority": 100, "low_trajectory": true, "move_floor_seconds": 1, "max_waypoints": 4},
+				"retreat": 0.5,   // owner 2026-11-23: retreat at 50% health to be repaired (trade for the 98% radar reach)
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -959,12 +990,19 @@
 				"role": ["artillery", "anti_spam", "assault"],
 				"attribute": ["siege", "rare", "ranged"],
 				// Owner 2026-11-03: Sharpshooter (armsnipe) micro at max range - firing sites at 98% of this unit's own weapon range (from its def), kites back to it; always fires at will.
-				"ranged": {"always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.98, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
+				// Owner 2026-11-04: 99% of range; static porc (live or ghost) counts its reach + 16 instead of + 48 and a drift into it is a 16-elmo step out, mobiles keep + 48 and the full retreat; firing-site steps up to 300 are one straight MOVE (grid paths cut into Sentry reach).
+				// Owner 2026-11-12: porc (live or ghost) reach = its weapon range + 12, no structure radius (BAR weapons aim at the near edge of the target, targetborder 1, so a 490 Beamer/Twin Guard killed Barrages at 503-505 with + 0): 502. Firing ring 0.97 x 535 = 519, height measured to the ground under the tower (was to its mid point: ring 507). Was 490 + 43 radius + 16 = 549, past the ring, so Barrages never engaged. Ghost structures get 3 blind volleys each (Ambassador ghost fire; safety = real reach + 12, not the padded threat map). Headless 11-12: 3 Barrages kill a Twin Guard, a Beamer or a Beamer/Twin Guard/Beamer line with 0 losses (live DLL: never engaged).
+				// owner 2026-11-24: screen_poke: with an allied combat unit between it and outranging porc, step in for a shot while loaded, back out while reloading.
+				"ranged": {"join_calls": true, "screen_poke": true, "ghost_volleys": 3, "always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.97, "spacing": 112, "safety_margin": 48, "static_margin": 12, "static_exact_reach": true, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"legrail": {
 				"role": ["skirmish"],
+				"attribute": ["ranged"],
+				// Owner 2026-11-13: Lance joins the Barrage ranged controller: approaches and fires from 99% of its 650 ground railgun (643; the 750 AA railgun only targets VTOL), backs off when fired upon, 1 blind volley per ghost image in range only when no LOS unit, identified radar contact or radar dot is in range; porc reach + 12 exact, always fire at will.
+				// owner 2026-11-24: screen_poke: with an allied combat unit between it and outranging porc, step in for a shot while loaded, back out while reloading.
+				"ranged": {"screen_poke": true, "ghost_volleys_heavy": 3, "ghost_heavy": ["armhlt", "corhlt", "legmg", "armfhlt", "corfhlt"], "ghost_porc_range": 3000, "ghost_volleys": 1, "always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.99, "spacing": 112, "safety_margin": 48, "static_margin": 12, "static_exact_reach": true, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -995,7 +1033,7 @@
 			"legamcluster": {
 				"role": ["artillery"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "bombardment", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"join_calls": true, "target_mode": "bombardment", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1008,22 +1046,25 @@
 			"legmed": {
 				"role":	["assault"],
 				"attribute": ["siege", "ranged"],
-				"ranged": {"target_mode": "bombardment", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "bombardment", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "hold_fireline": true, "fire_at_will": true, "spam_max_cost": 75, "move_floor_seconds": 1, "max_waypoints": 4},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"legvcarry": {
 				"role":	["riot"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "carrier", "range_fraction": 0.94, "spacing": 160, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"ghost_porc_range": 3000, "target_mode": "carrier", "range_fraction": 0.94, "spacing": 160, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"leginf": {
+				"fire_state": 2,
 				"role": ["artillery"],
 				"attribute": ["siege", "ranged"],
 				// Owner 2026-11-03: Sharpshooter (armsnipe) micro at max range - firing sites at 98% of this unit's own weapon range (from its def), kites back to it; always fires at will.
-				"ranged": {"always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.98, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
+				// Owner 2026-11-04: 99% of range; static porc (live or ghost) counts its reach + 16 instead of + 48 and a drift into it is a 16-elmo step out, mobiles keep + 48 and the full retreat; firing-site steps up to 300 are one straight MOVE (grid paths cut into Sentry reach).
+				// Owner 2026-11-13: 1 blind volley at a ghost image of ordinary porc, 3 at a heavy one (artillery_snipe threats + direct_threats: Persecutor, Rattlesnake, Eviscerator, Pulsar, Bulwark, Bastion; ghost_volleys_heavy needs the DLL from this change), only when nothing seen or on radar is in range; still 99% of range on seen targets.
+				"ranged": {"join_calls": true, "ghost_volleys": 1, "ghost_volleys_heavy": 3, "always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.99, "spacing": 112, "safety_margin": 48, "static_margin": 16, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1108,6 +1149,7 @@
 				"power": 1.0
 			},
 			"legfort": {
+				"retreat": 0.0,  // owner 2026-11-20: capital ships fight to the end (a plane retreat with no pad hovered in the enemy base)
 				"target_min_cost": 300,
 				"role": ["heavy", "air"],
 				"attribute": ["siege"],

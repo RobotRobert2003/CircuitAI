@@ -26,6 +26,11 @@ class MapConfig {
     // the spots inside their start box, as 1-based spot numbers (P1 = StartSpots[0]).
     // Empty: TECH, AIR, SUPPORT, SEA, TACTICAL spots first, then FRONT, each in list order.
     array<int> StartPickOrder;
+    // Optional secondary spot set for big teams (owner 2026-11-30: 12v12 = 10 FRONT lanes + TECH + AIR
+    // per side). When an ally team has at least BigTeamSize AIs of ours, UseBigTeamSet swaps it in for
+    // StartSpots (start pick, roles and every later reader of the map's spots); empty = no secondary set.
+    StartSpot@[] BigTeamSpots;
+    uint BigTeamSize = 0;
     dictionary FactoryWeights; // optional: role -> (dictionary of factoryName -> weight)
     array<Objectives::StrategicObjective@> Objectives;  // optional list of strategic objectives
     // Optional TECH overrides. Zero keeps Global::RoleSettings::Tech defaults.
@@ -119,6 +124,24 @@ class MapConfig {
         dictionary@ roleDict;
         if (FactoryWeights.get(key, @roleDict)) return roleDict;
         return null;
+    }
+
+    void SetBigTeamSpots(StartSpot@[]@ spots, uint teamSize) {
+        BigTeamSpots.resize(0);
+        if (spots !is null)
+            for (uint i = 0; i < spots.length(); ++i) BigTeamSpots.insertLast(spots[i]);
+        BigTeamSize = teamSize;
+    }
+
+    // Swap the big-team set in for StartSpots when the ally team has aiCount >= BigTeamSize AIs.
+    // The set's own order is its pick order (TECH, AIR, then FRONT by role priority), so the
+    // 8v8 StartPickOrder is dropped. True when swapped.
+    bool UseBigTeamSet(uint aiCount) {
+        if (BigTeamSpots.length() == 0 || BigTeamSize == 0 || aiCount < BigTeamSize) return false;
+        StartSpots.resize(0);
+        for (uint i = 0; i < BigTeamSpots.length(); ++i) StartSpots.insertLast(BigTeamSpots[i]);
+        StartPickOrder.resize(0);
+        return true;
     }
 
     void AddObjective(Objectives::StrategicObjective@ o) {

@@ -78,11 +78,15 @@ private:
 	static void RegisterCRouteTask(asIScriptEngine* engine);
 	static void RegisterCFerryTask(asIScriptEngine* engine);
 	static void RegisterCAirWaveTask(asIScriptEngine* engine);
+	static void RegisterCEscortStrikeTask(asIScriptEngine* engine);
 	static void RegisterUnitTasks(asIScriptEngine* engine);
 
 	CMaskHandler::TypeMask AddRole(const std::string& name, int actAsRole);
 
 	void Log(const std::string& msg) const;
+	// Owner 2026-12-06: a unit's true (height-aware) reach from where it stands to the ground at `to` (its main
+	// weapon, CBattleAnalysis::EffectiveRange: uphill shorter, downhill longer); its flat max range if unknown.
+	float TrueReach(CCircuitUnit* unit, const springai::AIFloat3& to) const;
 	void PerfBegin(int phase) const;
 	void PerfEnd(int phase) const;
 	void PerfBeginLabel(const std::string& label) const;

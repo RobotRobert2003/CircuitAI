@@ -4,6 +4,7 @@
 namespace AirGrowth {
     int lastLog = -100000;
     int lastBlockedLog = -100000;
+    int lastAfusWhyLog = -100000;
     int afusGateLogged = -1;   // D-366: -1 unknown, else the last logged allowAdvancedFusion; one line per transition
     IUnitTask@ AssistReactor(CCircuitUnit@ u)
     {
@@ -11,6 +12,99 @@ namespace AirGrowth {
         // inside that disc. Ground gifts retain the ordinary travel limit.
         return AirBuild::Assist(u, true, null, false, UnitHelpers::IsAirConstructor(u.circuitDef)
             ? Global::RoleSettings::Air::HomeEconomyRadius * 2.0f : 1800.0f);
+    }
+    // Owner 2026-11-30 (half pad): TECH's eco scaling on the pad. After the first fusion
+    // (FirstFusion's timing) the second pad fusion, then one advanced fusion after
+    // another, each on the pad's next bay, one reactor at a time (TECH AfusAtOnce 1):
+    // the next is ordered once bank + EcoPadReactorFundSeconds of income share covers
+    // it; while one rises, idle T2 constructors assist it. Converters are not ordered
+    // here: they follow the reactors' energy (AirEcoLayout::PadConverterCap).
+    int padLog = -100000;
+    int firstLog = -100000;
+    // Owner 2026-12-02 (Glitters live: no fusion by minute 22 while TECH had 6 AFUS): the
+    // pad's first fusion is ordered as soon as a T2 constructor exists, ahead of the mex
+    // upgrades (rule pad.fusion.first), without the old gates: every owned mex upgraded
+    // (new T1 mexes kept it false) and the 8-minute preparation window of the 20-minute
+    // target. Funding: bank + EcoPadFirstFusionFundSeconds of the income share covers it.
+    // Ordering only; assisting the frame stays with pad.reactor after the mex upgrades.
+    IUnitTask@ PadFirstFusion(CCircuitUnit@ u)
+    {
+        if (!Global::RoleSettings::Air::EcoPadFirstFusionEarly || u is null || u.circuitDef is null
+            || !AirEcoLayout::PadActive() || AirEconomy::HasReactor() || UnitHelpers::GetConstructorTier(u.circuitDef) < 2) return null;
+        CCircuitDef@ fusion = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(Global::AISettings::Side));
+        if (fusion is null || !AirBuild::Can(u, fusion) || AirBuild::Busy(fusion, Task::BuildType::ENERGY) || AirBuild::ReactorPending()) {
+            if (fusion !is null && ai.frame - firstLog >= 30 * SECOND && !AirBuild::Busy(fusion, Task::BuildType::ENERGY) && !AirBuild::ReactorPending()) {
+                firstLog = ai.frame;
+                GenericHelpers::LogUtil("[AIR][Pad] first fusion blocked: available=" + fusion.IsAvailable(ai.frame) + " canBuild="
+                    + u.circuitDef.CanBuild(fusion) + " by=" + u.circuitDef.GetName(), 1);
+            }
+            return null;
+        }
+        const float share = Global::RoleSettings::Air::EcoPadFirstFusionIncomeShare;
+        const float horizon = Global::RoleSettings::Air::EcoPadFirstFusionFundSeconds;
+        if (!ProductionMath::Funded(AirEconomy::bankM, AirEconomy::metal * share, 150.0f, AirBuild::Committed(false), fusion.costM, horizon)
+            || !ProductionMath::Funded(AirEconomy::bankE, AirEconomy::energy * share, 500.0f, AirBuild::Committed(true), fusion.costE, horizon)) {
+            if (ai.frame - firstLog >= 30 * SECOND) {
+                firstLog = ai.frame;
+                GenericHelpers::LogUtil("[AIR][Pad] first fusion waits for funding: bank " + int(AirEconomy::bankM) + " M " + int(AirEconomy::bankE)
+                    + " E, income " + int(AirEconomy::metal) + " M " + int(AirEconomy::energy) + " E", 1);
+            }
+            return null;
+        }
+        IUnitTask@ t = AirLayout::Place(u, fusion, Task::BuildType::ENERGY, Task::Priority::HIGH, true);
+        if (t !is null)
+            GenericHelpers::LogUtil("[AIR][Pad] first fusion ordered early: M=" + int(AirEconomy::metal) + " E=" + int(AirEconomy::energy)
+                + " bank " + int(AirEconomy::bankM) + " mexesReady=" + AirEconomy::MexesReady(), 1);
+        return t;
+    }
+    IUnitTask@ PadReactor(CCircuitUnit@ u)
+    {
+        if (u is null || u.circuitDef is null || !AirEcoLayout::PadActive() || AirEconomy::recovery
+            || UnitHelpers::GetConstructorTier(u.circuitDef) < 2) return null;
+        // Without a completed reactor this rule only helps a frame under way (the order is
+        // pad.fusion.first's); the old flow (FirstFusion) keeps its gates when that is off.
+        if (!AirEconomy::HasReactor() && (!Global::RoleSettings::Air::EcoPadFirstFusionEarly
+            || !AirBuild::ReactorPending())) return null;
+        const string side = Global::AISettings::Side;
+        CCircuitDef@ fusion = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(side));
+        CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(side));
+        const int fusions = AirEconomy::CompletedFusions(), afus = AirEconomy::CompletedAfus();
+        const bool fusionNext = afus == 0 && fusions < Global::RoleSettings::Air::EcoPadFusions;
+        CCircuitDef@ d = fusionNext ? fusion : af;
+        if (d is null || !AirBuild::Can(u, d)) return null;
+        // One reactor at a time: help the one under way.
+        CCircuitUnit@ frame = null;
+        for (uint i = 0; i < 2 && frame is null; ++i) {
+            CCircuitDef@ kind = i == 0 ? af : fusion;
+            if (kind !is null) @frame = aiBuilderMgr.FindUnfinishedNear(Global::Map::StartPos, Global::RoleSettings::Air::HomeEconomyRadius, kind);
+        }
+        if (frame !is null || AirBuild::ReactorPending()) return frame is null ? null : AssistReactor(u);
+        // Played (Glitters 11-30 v1): MexesReady stayed false (new T1 mexes kept coming), so
+        // the second pad fusion never came; TECH's chain has no such gate. Mex upgrades run
+        // earlier in the rule order. A wanted advanced plant still goes first.
+        if (AirEconomy::PlantUnbanked()) return null;
+        if (!fusionNext) {
+            // AIR's advanced fusion cap stands at 0 until lifted (as in MakeTask below).
+            if (!d.IsBuildAllowed()) return null;
+            if (d.maxThisUnit <= d.count) d.maxThisUnit = d.count + 1;
+        }
+        const float share = Global::RoleSettings::Air::EcoPadReactorIncomeShare;
+        const float horizon = Global::RoleSettings::Air::EcoPadReactorFundSeconds;
+        if (!ProductionMath::Funded(AirEconomy::bankM, AirEconomy::metal * share, 150.0f, AirBuild::Committed(false), d.costM, horizon)
+            || !ProductionMath::Funded(AirEconomy::bankE, AirEconomy::energy * share, 500.0f, AirBuild::Committed(true), d.costE, horizon)) {
+            if (ai.frame - padLog >= 30 * SECOND) {
+                padLog = ai.frame;
+                GenericHelpers::LogUtil("[AIR][Pad] next " + d.GetName() + " waits for funding: bank " + int(AirEconomy::bankM)
+                    + " M " + int(AirEconomy::bankE) + " E, income " + int(AirEconomy::metal) + " M " + int(AirEconomy::energy)
+                    + " E, cost " + int(d.costM) + " M " + int(d.costE) + " E", 1);
+            }
+            return null;
+        }
+        IUnitTask@ t = AirLayout::Place(u, d, Task::BuildType::ENERGY, Task::Priority::HIGH, true);
+        if (t !is null)
+            GenericHelpers::LogUtil("[AIR][Pad] " + d.GetName() + " ordered: fusions " + fusions + " AFUS " + afus
+                + " M=" + int(AirEconomy::metal) + " E=" + int(AirEconomy::energy) + " bank " + int(AirEconomy::bankM), 1);
+        return t;
     }
     IUnitTask@ MakeTask(CCircuitUnit@ u)
     {
@@ -48,14 +142,36 @@ namespace AirGrowth {
         // D-366 (owner): AIR scales like SUPPORT (D-359): ordinary fusions, converters
         // alongside, until the energy-income gate; the advanced fusion only after it.
         const float afusGate = Global::RoleSettings::Air::AdvancedFusionEnergyIncome;
-        s.allowAdvancedFusion = afusGate <= 0.0f || s.eIncome >= afusGate;
+        // Owner 2026-11-24: or FusionsBeforeAfus ordinary fusions stand (TECH-like scaling).
+        const int fusionsFirst = Global::RoleSettings::Air::FusionsBeforeAfus;
+        s.allowAdvancedFusion = afusGate <= 0.0f || s.eIncome >= afusGate
+            || (fusionsFirst > 0 && AirEconomy::CompletedFusions() >= fusionsFirst);
+        // Played (Hera / Starwatcher 11-24): the advanced fusion's cap stood at 0 for AIR
+        // (maxThisUnit=0, count=0), so the chooser never offered it once the gate opened and
+        // no AIR built one in 41 minutes. Open the next one, as TECH's LiftCapForRole does.
+        if (s.allowAdvancedFusion && s.builderIsT2) {
+            CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(side));
+            if (af !is null && af.IsBuildAllowed() && af.maxThisUnit <= af.count) {
+                af.maxThisUnit = af.count + 1;
+                GenericHelpers::LogUtil("[AIR][Eco] advanced fusion cap lifted to " + af.maxThisUnit, 1);
+            }
+        }
         if (s.builderIsT2 && (s.allowAdvancedFusion ? 1 : 0) != afusGateLogged) {
             afusGateLogged = s.allowAdvancedFusion ? 1 : 0;
             GenericHelpers::LogUtil("[AIR][Eco] advanced fusion " + (s.allowAdvancedFusion ? "allowed" : "withheld")
-                + ": energy income " + int(s.eIncome) + " against gate " + int(afusGate), 1);
+                + ": energy income " + int(s.eIncome) + " against gate " + int(afusGate)
+                + ", fusions " + AirEconomy::CompletedFusions() + "/" + fusionsFirst, 1);
         }
         string why;
         string key = EcoPlanner::Decide(s, why);
+        if (s.builderIsT2 && s.allowAdvancedFusion && key != "afus" && ai.frame - lastAfusWhyLog >= 30 * SECOND) {
+            lastAfusWhyLog = ai.frame;
+            CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(side));
+            if (af !is null)
+                GenericHelpers::LogUtil("[AIR][Eco] advanced fusion not chosen: key=" + key + " by=" + u.circuitDef.GetName()
+                    + " canBuild=" + u.circuitDef.CanBuild(af) + " available=" + af.IsAvailable(ai.frame) + " count=" + af.count
+                    + " max=" + af.maxThisUnit + " since=" + af.sinceFrame + " M=" + int(s.mIncome) + " reactors=" + s.allowReactors, 1);
+        }
         if (key == "afus" && !s.allowAdvancedFusion)
             Invariants::Violation("INV-241", "afus-gate", "AIR chose an advanced fusion under its energy-income gate");
         // The growth goal outranks a full bank's ordinary 'no more energy' answer,
@@ -63,7 +179,13 @@ namespace AirGrowth {
         if (key.length() == 0 && s.builderIsT2 && !AirEconomy::GrowthComplete() && !s.energyBuilding)
             key = EcoPlanner::PickEnergy(s, why, "growth objective");   // ordinary fusions under the D-366 gate
         IUnitTask@ task = null;
-        if (key == "nano") @task = AirBuild::Nano(u);
+        // Owner 2026-12-02: an advanced solar asked while the first fusion rises helps the fusion instead.
+        if (key == "advsolar" && Global::RoleSettings::Air::FirstFusionHoldsAdvSolar && AirBuild::FirstFusionUnderway()) {
+            @task = AirBuild::AssistFirstFusion(u);
+            key = task is null ? "" : "assist.firstfusion";
+        }
+        if (task !is null) {}
+        else if (key == "nano") @task = AirBuild::Nano(u);
         else if (key == "assistnano") @task = AirBuild::Assist(u, false, ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(side)));
         else if (key == "assistenergy") @task = AssistReactor(u);
         else if (key.length() > 0) {
@@ -75,7 +197,7 @@ namespace AirGrowth {
             // time left 12,000 of 16,000 energy floating at +3,800 for ten minutes while
             // twenty builders idled (played). Reactors stay one at a time.
             const bool open = converter
-                ? aiBuilderMgr.GetQueuedBuildCount(int(kind), d) + aiBuilderMgr.GetUnfinishedCount(d) < Global::RoleSettings::Air::ConverterParallel
+                ? aiBuilderMgr.GetQueuedBuildCount(int(kind), d) + aiBuilderMgr.GetUnfinishedCount(d) < AirThinHome::ConverterParallel()
                 : !AirBuild::Busy(d, kind);
             // D-368: a reactor waits while the income wants a plant the bank does not yet
             // hold (production.ladder runs first and needs PlantBankFraction of the cost;

@@ -142,7 +142,16 @@ def summarize(directory):
     if len(kills) < checks.get('min_kills', 1): failures.append('insufficient target kills')
     if len(shooters) < checks.get('min_shooters', 1) and cfg['unit'] != 'legvcarry': failures.append('no verified shots')
     if len(shots) > checks.get('max_shots', float('inf')): failures.append('unexpected shots')
-    if len(losses) > checks.get('max_losses', 0): failures.append('ranged casualties')
+    casualty_scope=checks.get('casualty_scope','whole_run')
+    if casualty_scope=='brush_before_breakthrough':
+        from defensive_report import brush_losses_before_breakthrough
+        casualty_evidence=brush_losses_before_breakthrough(text)
+        failures+=casualty_evidence['failures']
+    elif casualty_scope=='whole_run':
+        casualty_evidence=dict(losses=len(losses),maximum=checks.get('max_losses',0))
+        if len(losses)>checks.get('max_losses',0):failures.append('ranged casualties')
+    else:
+        casualty_evidence={};failures.append('unknown casualty assertion scope')
     if len(allied_losses)>checks.get('max_allied_losses',float('inf')): failures.append('allied screen/support casualties')
     if len(unrelated) < checks.get('min_unrelated_losses', 0): failures.append('unrelated death not exercised')
     if len(cloaked) < checks.get('min_cloaked', 0): failures.append('cloak never observed')
@@ -200,6 +209,7 @@ def summarize(directory):
     if verdict and verdict != 'PASS': failures.append('original watch verdict: '+verdict)
     if re.search(r'\[INVARIANT\]|\[RangedArena\].*ERROR|Error in.*ranged_arena', text): failures.append('runtime/fixture error')
     result = dict(schema=14, case=cfg['name'], variant=cfg['variant'], seed=cfg['seed'], directory=str(directory),
+                  casualty_scope=casualty_scope,casualty_evidence=casualty_evidence,
                   completed_with_survival_grace=completed,
                   measurement_deadline_frame=cfg['minutes']*1800,
                   first_damage_seconds=first/30 if first else None, raw_damage_including_overkill=damage,

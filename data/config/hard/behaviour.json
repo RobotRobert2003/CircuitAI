@@ -1,6 +1,6 @@
     // Mono-space font required
 {
-"nuclear": {"structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
+"nuclear": {"antinuke_factor": 0.65, "antinuke_factor_overnuke": 0.8, "structures_only": true, "repeat_seconds": 300, "repeat_radius": 0, "overnuke_silos": 3, "overnuke_min": 6, "overnuke_max": 11, "overnuke_team_silos": 8, "overnuke_team_min": 12, "overnuke_team_max": 18, "overnuke_tier3_silos": 13, "overnuke_tier3_min": 19, "overnuke_tier3_max": 25, "overnuke_fire_all": true, "overnuke_stock": true, "overnuke_stock_seconds": 900, "overnuke_fire_below_health": 0.5},
 "pulse": {"enabled": true, "priority": ["jammer_advanced", "jammer_static", "radar_advanced", "radar_static", "jammer_mobile", "radar_mobile"], "scatter": true, "pending_seconds": 45, "coverage_seconds": 90, "scatter_step": 384, "scatter_depth": 192},
     //attack = 0.3 means enemy threat = enemy_threat*0.3
     //and attack group select only targets that have threat lower than the group's power. Power is like threat, but behaviour.json has separate modifiers for threat (enemy) and power (own).
@@ -1012,9 +1012,10 @@
 			}
 		},
 		"armfboy": {
+			"fire_state": 2,   // owner 2026-12-01: Fatboys fire at will always (always_fire_at_will keeps the ranged controller open)
 			"role": ["heavy"],
 			"attribute": ["ranged"],
-			"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "stage_when_blocked": true},
+			"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "stage_when_blocked": true},
 			"threat":{"air": 0.0, "water": 0.0, "surf": 1.5,
 				"vs":{"artillery": 2.0, "anti_air": 2.0, "vy": 0.7}
 			}
@@ -1030,7 +1031,7 @@
 		"armfido": {
 			"role": ["assault"],
 			"attribute": ["siege", "ranged"],
-			"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+			"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 			"slow_target": true,
 			"retreat": 0.5,
 			"threat":{"air": 0.0, "water": 0.0, "surf": 1.0},
@@ -1072,7 +1073,7 @@
 		"armsnipe": {
 			"role": ["anti_heavy_ass"],
 			"attribute": ["siege", "ranged", "ret_hold"],
-			"ranged": {"target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.94, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true, "cloak_on_reload": true},
+			"ranged": {"outrange_assault": false, "ghost_porc_range": 3000, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.94, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true, "cloak_on_reload": true, "max_waypoints": 2, "move_floor_seconds": 0.5},
 			"threat": {"air": 0.0, "water": 0.0,"vs": {"scout":0.5, "raider":0.5}},
             "retreat": 0.6
 		},
@@ -1208,7 +1209,7 @@
 			"role": ["anti_heavy_ass"],
 			"retreat": 0.65,
 			"attribute": ["siege", "ranged"],
-			"ranged": {"target_mode": "precision", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 256, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true},
+			"ranged": {"outrange_assault": false, "ghost_porc_range": 3000, "always_fire_at_will": true, "target_mode": "precision", "advance_unknown_radar": false, "range_fraction": 0.94, "spacing": 256, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": true, "move_floor_seconds": 1},
 			"threat":{"air":0.0, "water":0.0,
 				"vs":{"anti_air": 2.0, "raider": 0.5, "heavy":2.0}	
 			}
@@ -1300,9 +1301,9 @@
 			"retreat": 0.6
 		},
 		"armliche": {
+			"retreat": 0.0,  // owner 2026-11-20: capital ships fight to the end (a plane retreat with no pad hovered in the enemy base)
 			"role": ["bomber", "air"],
-			"power": 0.5,
-			"retreat": 0.6
+			"power": 0.5
 		},
 
 
@@ -1473,7 +1474,7 @@
 		"cormort": {
 			"role": ["assault"],
 			"attribute":["support", "ranged"],
-			"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},  //was siege too - but evtl not working correct
+			"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "move_floor_seconds": 1},  //was siege too - but evtl not working correct
 			"retreat": 0.85
 		},
 		"corhrk": {
@@ -1636,13 +1637,13 @@
 		"corban": {
 			"role":	["assault"], 
 			"attribute": ["siege", "ranged"],
-			"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+			"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 			"retreat": 0.5
 		},
 		"cortrem": {
 			"role": ["artillery"],
 			"attribute": ["siege", "ranged"],
-			"ranged": {"target_mode": "bombardment", "range_fraction": 0.94, "spacing": 192, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+			"ranged": {"always_fire_at_will": true, "target_mode": "bombardment", "range_fraction": 0.94, "spacing": 192, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 			"retreat": 0.5
 		},
 		"corvrad": {

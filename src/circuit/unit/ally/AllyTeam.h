@@ -16,10 +16,14 @@
 #include "control/kernel/CommanderCombat.h"
 #include "control/service/CombatSnapshot.h"
 #include "control/kernel/DefenseClaims.h"
+#include "control/kernel/DefensiveGroup.h"
 #include "resource/MetalField.h"
 #include "task/static/StrategicTargeting.h"
+#include "task/static/TierTargeting.h"
 
+#include <cstdlib>
 #include <memory>
+#include <string>
 #include <map>
 #include <unordered_set>
 
@@ -62,6 +66,7 @@ public:
 
 public:
 	CAllyTeam(const TeamIds& tids, const geom::CRegion* sb);
+    defensive::History defensivePressure; // ally lifetime; ids and values only
 	~CAllyTeam();
 
 	int GetSize() const { return teamIds.size(); }
@@ -159,19 +164,83 @@ public:
 	strategic::Ledger& GetNuclearHistory() { return nuclearHistory; }
 	// Nuke outcomes (owner 2026-11-06): every allied silo's pending launches, struck areas, presumed interceptors.
 	strategic::StrikeLedger& GetNuclearStrikes() { return nuclearStrikes; }
-	// One overnuke per ally team (owner 2026-11-01): every allied BARb's silos
-	// count towards the breakpoints and fire at the same target.
+	// Mobile antinuke memory (owner 2026-11-24): where scouted mobile interceptors were seen,
+	// sampled every 2 s by the authority AI (UpdateMobileAntis); nukes treat the spots as cover.
+	const strategic::MobileAntiMemory& GetMobileAntis() const { return mobileAntis; }
+	// Probing shots (owner 2026-11-03): spots a Juno probed, so no ally probes them again for a while.
+	strategic::Ledger& GetProbeHistory() { return probeHistory; }
+	// One overnuke per ally team (owner 2026-11-01): every allied BARb's silos, FRONT's
+	// grid included, count towards the breakpoints and fire at the same target.
 	strategic::Overnuke& GetOvernuke() { return overnuke; }
+	// Lolcannon likely kills (owner 2026-11-12, TierTargeting.h BlastLedger): ground
+	// rings and marks shared by every allied lolcannon.
+	tier::BlastLedger& GetLolBlasts() { return lolBlasts; }
+	// Team rolls (owner 2026-11-03, front nukerush): one draw per key for the
+	// whole ally team, made by whichever allied BARb asks first; every later
+	// ask, by any ally, gets the same answer.
+	bool TeamRoll(const std::string& key, float chance, bool& first)
+	{
+		auto it = teamRolls.find(key);
+		first = (it == teamRolls.end());
+		if (first) it = teamRolls.emplace(key, (float(rand()) / (float(RAND_MAX) + 1.f)) < chance).first;
+		return it->second;
+	}
+	// Owner 2026-11-23 (Smolders: AI 12's Ambassador idle next to AI 10's group on a
+	// Pulsar): artillery snipe launchers of every allied BARb, written by
+	// ArtySnipeStep each call (the state of the unit's previous call), so the
+	// double-heavy count of 3 and the synced volley span the whole ally team.
+	struct SAllySnipe {
+		int team = -1;
+		int threat = -1;
+		int stage = 0;
+		bool go = false;
+		bool syncWait = false;
+		bool atSpot = false;
+		int goFrame = -1;
+		int hitFrame = -1;
+		int holdSince = -1;  // 2026-11-30: at the synced-volley hold ring since (wave wait)
+		bool first = false;  // owner 2026-11-30: it started the snipe (calls within call_first_radius, else call_radius)
+		int lastCall = -1;
+		float x = 0.f, z = 0.f;
+		std::map<int, int> skip;  // threat id: frame it is skipped until (given up for repeat_seconds)
+	};
+	std::map<int, SAllySnipe>& GetAllySnipes() { return allySnipes; }  // launcher unit id: state
+	// threat id: (release frame, goFrame of the released group)
+	std::map<int, std::pair<int, int>>& GetAllySnipeReleases() { return allySnipeReleases; }
+	int& AllySnipePruneFrame() { return allySnipePrune; }
+	// Owner 2026-11-24 23:38Z ("join me in attacking this target"): a launcher on a
+	// snipe (stage 2+, published within staleFrames) calls on its threat. Callers on
+	// `threat` within `radius` of (x, z) (`radiusFirst` for the launcher that started it,
+	// owner 2026-11-30); exclude: a launcher not counted. O(registry).
+	int ArtyCallers(int threat, float x, float z, float radius, float radiusFirst, int frame, int staleFrames, int exclude = -1) const {
+		int n = 0;
+		for (const auto& kv : allySnipes) {
+			const SAllySnipe& a = kv.second;
+			if ((kv.first == exclude) || (a.threat != threat) || (a.stage < 2) || (frame - a.lastCall > staleFrames)) continue;
+			const float dx = a.x - x, dz = a.z - z;
+			const float r = a.first ? radiusFirst : radius;
+			if (dx * dx + dz * dz <= r * r) ++n;
+		}
+		return n;
+	}
 private:
+	std::map<int, SAllySnipe> allySnipes;
+	std::map<int, std::pair<int, int>> allySnipeReleases;
+	int allySnipePrune = -1;
+	std::map<std::string, bool> teamRolls;
     commander::ShotClaims commanderShots;
     CCombatSnapshot combatSnapshot;
     defense::Claims defenseClaims;
     int nuclearWarning=-1000000;
 public:
 private:
-	strategic::Ledger pulseClaims, nuclearHistory;
+	strategic::Ledger pulseClaims, nuclearHistory, probeHistory;
 	strategic::Overnuke overnuke;
 	strategic::StrikeLedger nuclearStrikes;
+	strategic::MobileAntiMemory mobileAntis;
+	std::unordered_map<const CCircuitDef*, float> mobileAntiCoverage;  // def -> coverage, 0 none
+	void UpdateMobileAntis();
+	tier::BlastLedger lolBlasts;
 	allied_layout::Reservations layoutReservations;
 	metal_field::Claims metalClaims;
 	void DelegateAuthority();

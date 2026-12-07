@@ -60,6 +60,7 @@ static IUnitTask* EnqueueGeo(CEconomyManager* economy, CCircuitUnit* builder,
         const auto& position = sites[index];
         const float distance = position.SqDistance2D(center);
         if (distance > best || (!airOnly && terrain->IsZoneAlly(position))
+            || !economy->IsMexSpotSafe(builder, position)  // owner 2026-11-04: geo safety
             || !terrain->CanReachAtSafe(builder, position, builder->GetCircuitDef()->GetBuildDistance())
             || (!flying && !economy->CanReachMex(builder, position))
             || (airOnly && !economy->IsGeoAirOnly(position))
@@ -72,7 +73,7 @@ static IUnitTask* EnqueueGeo(CEconomyManager* economy, CCircuitUnit* builder,
         if (occupied) continue;
         for (int id : circuit->GetCallback()->GetFriendlyUnitIdsIn(position, 32.f, false)) {
             auto* friendly = circuit->GetFriendlyUnit(id);
-            if (!friendly || !friendly->GetCircuitDef()->GetDef()->IsNeedGeo()) continue;
+            if (!friendly || !friendly->GetCircuitDef() || !friendly->GetCircuitDef()->GetDef()->IsNeedGeo()) continue;
             auto* owned = circuit->GetTeamUnit(id);
             if (!owned || !owned->IsFinished()
                 || economy->GetEnergyMake(owned->GetCircuitDef()) >= economy->GetEnergyMake(definition)) {
@@ -123,7 +124,8 @@ static IUnitTask* EnqueueFortifiedGeo(CEconomyManager* economy, CCircuitUnit* bu
 {
     AIFloat3 site;
     int facing = UNIT_NO_FACING;
-    const auto state = economy->CheckGeoFortify(builder, definition, spot, maxThreat, site, facing);
+    CCircuitUnit* frameUnit = nullptr;
+    const auto state = economy->CheckGeoFortify(builder, definition, spot, maxThreat, site, facing, &frameUnit);
     auto* circuit = economy->GetCircuit();
     auto* manager = circuit->GetBuilderManager();
     if (state == CEconomyManager::GeoFortify::BUSY) {
@@ -135,10 +137,7 @@ static IUnitTask* EnqueueFortifiedGeo(CEconomyManager* economy, CCircuitUnit* bu
         return nullptr;
     }
     if (state != CEconomyManager::GeoFortify::READY) return nullptr;
-    IBuilderTask* task = manager->Enqueue(TaskB::Spot(IBuilderTask::BuildType::GEO,
-        IBuilderTask::Priority::HIGH, definition, site, spot));
-    if (task != nullptr) task->SetFacing(facing);  // the facing the site test accepted
-    return task;
+    return economy->EnqueueGeoFortify(definition, spot, site, facing, frameUnit);
 }
 
 static CCircuitUnit* OwnGeoAt(CEconomyManager* economy, int spot) { return economy->OwnGeoAt(spot); }
@@ -171,6 +170,7 @@ static int CEconomyManager_MexCaptureOwner(CEconomyManager* mgr, const AIFloat3&
 static void SetMexOwnership(CEconomyManager* mgr, bool enabled, float seconds) { mgr->SetMexOwnership(enabled, seconds); }
 static void SetMexAllyStart(CEconomyManager* mgr, int team, const AIFloat3& pos, int commander) { mgr->SetMexAllyStart(team, pos, commander); }
 static bool CanReachMex(CEconomyManager* mgr, CCircuitUnit* unit, const AIFloat3& pos) { return mgr->CanReachMex(unit, pos); }
+static bool IsMexSpotSafe(CEconomyManager* mgr, CCircuitUnit* unit, const AIFloat3& pos) { return mgr->IsMexSpotSafe(unit, pos); }  // owner 2026-11-02
 // D-352 mex theatres: policy from the roster (claims, enemy classes, settings), queries for the roles and the widget.
 static void CEconomyManager_SetMexTheatres(CEconomyManager* mgr, bool enabled, float theatreSeconds, float homeRadius) { mgr->SetMexTheatres(enabled, theatreSeconds, homeRadius); }
 static void CEconomyManager_SetMexLaneSettings(CEconomyManager* mgr, float mergeRadius, float mergeShare, float bandRadius) { mgr->SetMexLaneSettings(mergeRadius, mergeShare, bandRadius); }
@@ -273,6 +273,10 @@ static IUnitTask* EnqueueMexUpgrade(CEconomyManager* mgr, CCircuitUnit* builder,
 {
     return mgr->EnqueueMexUpgrade(builder,target);
 }
+static IUnitTask* EnqueueLocalMexUpgrade(CEconomyManager* mgr, CCircuitUnit* builder, float radius)
+{
+    return mgr->EnqueueLocalMexUpgrade(builder, radius);
+}
 
 CEconomyScript::CEconomyScript(CScriptManager* scr, CEconomyManager* mgr)
 		: IModuleScript(scr, mgr)
@@ -290,6 +294,7 @@ CEconomyScript::CEconomyScript(CScriptManager* scr, CEconomyManager* mgr)
 	r = engine->RegisterGlobalProperty("CEconomyManager aiEconomyMgr", manager); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "IUnitTask@+ EnqueueWorkerEnergy(CCircuitUnit@)", asFUNCTION(EnqueueWorkerEnergy), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "IUnitTask@+ EnqueueLocalGeo(CCircuitUnit@, CCircuitDef@, const AIFloat3& in, float)", asFUNCTION(EnqueueLocalGeo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEconomyManager", "bool IsMexSpotSafe(CCircuitUnit@, const AIFloat3& in)", asFUNCTION(IsMexSpotSafe), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "IUnitTask@+ EnqueueAirGeo(CCircuitUnit@, CCircuitDef@, const AIFloat3& in, float)", asFUNCTION(EnqueueAirGeo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "bool IsGeoAirOnly(const AIFloat3& in)", asFUNCTION(IsGeoAirOnly), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "void SetGeoForward(int, bool)", asMETHOD(CEconomyManager, SetGeoForward), asCALL_THISCALL); ASSERT(r >= 0);  // D-488
@@ -304,6 +309,7 @@ CEconomyScript::CEconomyScript(CScriptManager* scr, CEconomyManager* mgr)
 	r = engine->RegisterObjectMethod("CEconomyManager", "float GetFieldYield(const CCircuitDef@, const AIFloat3& in)", asMETHOD(CEconomyManager, GetFieldYield), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "IUnitTask@+ EnqueueFieldUpgrade(CCircuitUnit@, const AIFloat3& in, float)", asFUNCTION(CEconomyManager_EnqueueFieldUpgrade), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "IUnitTask@+ EnqueueMexUpgrade(CCircuitUnit@, CCircuitUnit@)", asFUNCTION(EnqueueMexUpgrade), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEconomyManager", "IUnitTask@+ EnqueueLocalMexUpgrade(CCircuitUnit@, float)", asFUNCTION(EnqueueLocalMexUpgrade), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectProperty("CEconomyManager", "const SResourceInfo metal", asOFFSET(CEconomyManager, metal)); ASSERT(r >= 0);
 	r = engine->RegisterObjectProperty("CEconomyManager", "const SResourceInfo energy", asOFFSET(CEconomyManager, energy)); ASSERT(r >= 0);
 	r = engine->RegisterObjectProperty("CEconomyManager", "bool isMetalEmpty", asOFFSET(CEconomyManager, isMetalEmpty)); ASSERT(r >= 0);

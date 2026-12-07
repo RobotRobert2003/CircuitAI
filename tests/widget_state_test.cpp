@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using namespace circuit::widget_state;
 using namespace std::chrono_literals;
@@ -90,6 +91,24 @@ int main()
 	assert(!std::filesystem::exists(file.string() + ".tmp"));
 	std::filesystem::remove_all(dir);
 
+	// Widget -> AI command file (BAR PR #10241): token, ids, trailer, team, restart.
+	{
+		SCmdCursor cur;
+		std::vector<std::string> out;
+		const std::string a = "barbcmd|1|3|t1|2\nc|1|barb|layout|3|on\nc|2|barb|query|3\nend|2\n";
+		assert(ParseCommands(a, 3, cur, out) && out.size() == 2 && out[0] == "barb|layout|3|on" && cur.lastId == 2);
+		out.clear();
+		assert(ParseCommands(a, 3, cur, out) && out.empty());                    // nothing new
+		assert(!ParseCommands("barbcmd|1|3|t1|3\nc|3|x\n", 3, cur, out));        // torn: no trailer
+		assert(!ParseCommands(a, 4, cur, out) && cur.lastId == 2);                 // another team
+		const std::string b = "barbcmd|1|3|t1|3\nc|2|barb|query|3\nc|3|barb|layout|3|renew\r\nend|3\r\n";
+		assert(ParseCommands(b, 3, cur, out) && out.size() == 1 && out[0] == "barb|layout|3|renew");
+		out.clear();
+		const std::string c = "barbcmd|1|3|t2|1\nc|1|barb|layout|3|on\nend|1\n";    // widget restarted
+		assert(ParseCommands(c, 3, cur, out) && out.size() == 1 && cur.token == "t2" && cur.lastId == 1);
+		out.clear();
+		assert(!ParseCommands("barbcmd|2|3|t2|1\nend|1\n", 3, cur, out));        // other format
+	}
 	std::puts("widget_state_test: OK");
 	return 0;
 }

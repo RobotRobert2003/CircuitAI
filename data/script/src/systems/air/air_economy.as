@@ -2,6 +2,7 @@
 #include "../../manager/economy.as"
 #include "../../helpers/math/air_math.as"
 #include "air_workforce.as"
+#include "air_thin_home.as"
 #include "air_inventory.as"
 
 namespace AirEconomy {
@@ -31,6 +32,10 @@ namespace AirEconomy {
 
     bool Active() { return Global::AISettings::Role == AiRole::AIR && AirLayout::enabled; }
     bool TechGrowth() { return !MetalEconomy::Active() && aiTerrainMgr.GetLayoutInt("air.techGrowth", 0) != 0; }
+    // Banked metal (often allied overflow) funds work that own mex income alone would not.
+    bool BankRich() { return Global::RoleSettings::Air::BankFunding && !MetalEconomy::Active() && bankM >= Global::RoleSettings::Air::BankRichMetal; }
+    // Energy recovery no longer zeroes T2 lab support (turrets are mostly metal).
+    bool KeepT2Support() { return Global::RoleSettings::Air::BankFunding; }
     bool GrowthComplete() { return aiTerrainMgr.GetLayoutInt("air.massBombers", 0) != 0; }
     bool MassBombers() {
         CCircuitDef@ bomber = ai.GetCircuitDef(UnitHelpers::GetT2WaveBomberForSide(Global::AISettings::Side));
@@ -81,6 +86,17 @@ namespace AirEconomy {
                 && (u.circuitDef.GetName() == fusion || u.circuitDef.GetName() == advanced)) return true;
         }
         return false;
+    }
+    // Completed ordinary fusions (not advanced), from the cached owned list.
+    int CompletedFusions()
+    {
+        const string fusion = UnitHelpers::GetFusionNameForSide(Global::AISettings::Side);
+        int count = 0;
+        for (uint i = 0; i < owned.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(owned[i]);
+            if (u !is null && u.GetBuildProgress() >= 1.0f && u.circuitDef.GetName() == fusion) ++count;
+        }
+        return count;
     }
     bool PreparingFusion()
     {
@@ -164,6 +180,7 @@ namespace AirEconomy {
     void Reset()
     {
         AirWorkforce::Reset();
+        AirThinHome::Reset();
         sampleFrame = -1; stableSince = -1; lastLog = -100000;
         recovery = false; badSamples = 0; goodSamples = 0;
         armedAirMemory = 0.0f; armedAirFrame = -1;
@@ -209,9 +226,7 @@ namespace AirEconomy {
         work = f.GetBuildTime(); costM = f.costM; costE = f.costE;
         if (b !is null && (!advanced || MassBombers())) {
             // Forecast the current order mix, not the old fixed seven/three.
-            const float strikes = float(AirMath::BomberOrders(AirProduction::AvailableFighterValue(), EnemyAir(),
-                MassBombers() ? Global::RoleSettings::Air::MassBomberOrdersClear : Global::RoleSettings::Air::BomberOrdersClear,
-                MassBombers() ? Global::RoleSettings::Air::MassBomberOrdersParity : Global::RoleSettings::Air::BomberOrdersParity));
+            const float strikes = float(StrikeOrders(AirProduction::AvailableFighterValue()));
             const float fighters = 10.0f - strikes;
             work = (work * fighters + b.GetBuildTime() * strikes) / 10.0f;
             costM = (costM * fighters + b.costM * strikes) / 10.0f;
@@ -254,6 +269,22 @@ namespace AirEconomy {
     {
         CCircuitDef@ d = ai.GetCircuitDef(Fighter(t2 > 0));
         return float(HomeTarget()) * (d is null ? 150.0f : AiMax(d.costM, 1.0f));
+    }
+    // Bomber orders per ten. A home screen at its (capped) target keeps a bomber share
+    // however large the enemy air force grows: chasing value parity with fighters
+    // starved bombers for whole late games (owner 2026-11-30).
+    bool HomeFull(float homeValue) { return homeValue >= HomeValueTarget(); }
+    bool LateBombers() { return MassBombers() && metal >= Global::RoleSettings::Air::LateBomberMetal; }
+    int StrikeOrders(float homeValue)
+    {
+        const bool mass = MassBombers();
+        int orders = AirMath::BomberOrders(homeValue, EnemyAir(),
+            mass ? Global::RoleSettings::Air::MassBomberOrdersClear : Global::RoleSettings::Air::BomberOrdersClear,
+            mass ? Global::RoleSettings::Air::MassBomberOrdersParity : Global::RoleSettings::Air::BomberOrdersParity);
+        if (mass && HomeFull(homeValue))
+            orders = AiMax(orders, metal >= Global::RoleSettings::Air::LateBomberMetal
+                ? Global::RoleSettings::Air::LateBomberOrders : Global::RoleSettings::Air::MassBomberOrdersParity);
+        return orders;
     }
     void RefreshSupport()
     {
@@ -410,12 +441,29 @@ namespace AirEconomy {
     }
     bool BankedLab(CCircuitDef@ plant)
     {
-        return plant !is null && plant.costM > 0.0f && aiEconomyMgr.metal.current >= plant.costM;
+        return plant !is null && plant.costM > 0.0f && (aiEconomyMgr.metal.current >= plant.costM || FirstLabBanked(plant));
+    }
+    // Owner 2026-12-06 (Forge AIR: +11 metal and a bank stuck at ~1,100 of storage for ten minutes; the
+    // full-cost bank rule could never pass under that storage and the plant came at 16:40): the first
+    // advanced plant is admitted on a partial bank, the rest paid from income while it is built:
+    // min(FirstLabBankFraction x cost, FirstLabBankStorageFraction x storage) banked, metal income at
+    // least FirstLabBankMinMetal and energy income FirstLabBankMinEnergy, from FirstLabBankEarliestSeconds.
+    bool FirstLabBanked(CCircuitDef@ plant)
+    {
+        if (plant is null || plant.costM <= 0.0f || t2 > 0 || MetalEconomy::Active() || recovery) return false;
+        if (Global::RoleSettings::Air::FirstLabBankFraction <= 0.0f
+            || ai.frame < Global::RoleSettings::Air::FirstLabBankEarliestSeconds * SECOND) return false;
+        const float need = AiMin(plant.costM * Global::RoleSettings::Air::FirstLabBankFraction,
+            aiEconomyMgr.metal.storage * Global::RoleSettings::Air::FirstLabBankStorageFraction);
+        return aiEconomyMgr.metal.current >= need
+            && Economy::GetMinMetalIncomeLast10s() >= Global::RoleSettings::Air::FirstLabBankMinMetal
+            && Economy::GetMinEnergyIncomeLast10s() >= Global::RoleSettings::Air::FirstLabBankMinEnergy;
     }
     bool Transition(CCircuitDef@ plant)
     {
         if (MetalEconomy::Active()) return t2 == 0 ? MetalEconomy::AirScreenReady()
             : MetalEconomy::Funded(plant) && MetalMath::Sustainable(metal, energy, 30, 40) >= 15;
+        if (FirstLabBanked(plant)) return true;
         return plant !is null && (BankedLab(plant) || Economy::GetMinEnergyIncomeLast10s() >= Global::RoleSettings::Air::TransitionMinEnergy)
             && ProductionMath::LabIncomeReady(Economy::GetMinMetalIncomeLast10s(),
             Economy::IncomeWindowReady(), Global::RoleSettings::Air::TransitionMinMetal, aiEconomyMgr.metal.current, plant.costM);
@@ -458,7 +506,12 @@ namespace AirEconomy {
         // a wanted plant's bank share on top, so production yields to it (played: with
         // the reserve at 1,500 and the plant's 1,450, the bank sawed between the two
         // and the second plant came ten minutes after the income wanted it)
-        return Global::RoleSettings::Air::GrowthReserveMetal + (PlantWanted() ? PlantBankWanted() : 0.0f);
+        // owner 2026-12-02 (live Carrot replay: plants idle while the bank saved for a plant
+        // the 20-turret gate could not order yet): the next plant's share is held only once
+        // every standing plant has its turrets, and the base reserve drops above LateBomberMetal.
+        const float base = metal >= Global::RoleSettings::Air::LateBomberMetal
+            ? Global::RoleSettings::Air::LateGrowthReserveMetal : Global::RoleSettings::Air::GrowthReserveMetal;
+        return base + (PlantWanted() && ExistingT2SupportReady() ? PlantBankWanted() : 0.0f);
     }
     // D-368: the income wants more advanced plants than stand, are framed or ordered.
     bool PlantWanted() { return t2 > 0 && !MetalEconomy::Active() && PlantsHave() < PlantsWanted(); }
@@ -470,10 +523,21 @@ namespace AirEconomy {
     }
     // A wanted plant whose bank is not there yet: reactors wait for it (AirGrowth).
     bool PlantUnbanked() { return PlantWanted() && bankM < PlantBankWanted(); }
+    bool SavingForFirstFusion()
+    {
+        if (!Global::RoleSettings::Air::EcoPadFirstFusionEarly || t2 == 0 || !AirEcoLayout::PadActive()) return false;
+        // EcoPadSaveUntilAfus: the reduced aircraft share lasts until the first advanced fusion stands.
+        return Global::RoleSettings::Air::EcoPadSaveUntilAfus ? CompletedAfus() == 0 : !HasReactor();
+    }
     bool ProductionFunded()
     {
         if (MetalEconomy::Active()) return true;
-        const float share = t2 == 0 ? Global::RoleSettings::Air::TransitionProductionShare : Global::RoleSettings::Air::ProductionIncomeShare;
+        float share = t2 == 0 ? Global::RoleSettings::Air::TransitionProductionShare
+            : AirThinHome::ProductionShare(Global::RoleSettings::Air::ProductionIncomeShare);
+        // Owner 2026-12-02 (Glitters v1: 16 M/s, bank 0-500 from 11 to 16 min, the fusion
+        // waited for funding while aircraft took the income): from the first T2 plant until
+        // the pad's first fusion stands, aircraft get EcoPadFirstFusionProductionShare.
+        if (SavingForFirstFusion()) share = AiMin(share, Global::RoleSettings::Air::EcoPadFirstFusionProductionShare);
         // the live bank, as D-276 reads it: several fast births can pass between samples
         return AirMath::ProductionFunded(aiEconomyMgr.metal.current, ProductionReserve(), aiEconomyMgr.metal.pull, metal, share);
     }
@@ -517,8 +581,9 @@ namespace AirEconomy {
     }
     int NanoTarget(uint bay)
     {
-        if (bay >= power.length() || recovery) return 0;
+        if (bay >= power.length()) return 0;
         const bool advanced = UnitHelpers::IsT2AircraftPlant(AirLayout::bays[bay].defName);
+        if (recovery && !(advanced && KeepT2Support())) return 0;
         CCircuitDef@ plant = ai.GetCircuitDef(AirLayout::bays[bay].defName);
         CCircuitDef@ nano = ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(Global::AISettings::Side));
         if (plant is null || nano is null) return 0;
@@ -530,16 +595,45 @@ namespace AirEconomy {
         // Demand must survive missing/blocked reservations. Otherwise a locally
         // placed starter with no initial pins has target zero and never reaches
         // RepairSupport to allocate its first turret.
-        const int cap = limit;
+        const int cap = advanced ? T2SupportCap(bay, limit) : limit;
         const int production = ProductionMath::SupportTarget(work, plant.GetBuildSpeed(), nano.GetBuildSpeed(), Global::RoleSettings::Air::WarmFactoryGapSeconds, rate, cap);
         // A standing lab's prerequisite must remain a target even after income
         // dips below the transition threshold. Funding still gates each order.
         const int required = advanced && AirLayout::bays[bay].factoryId >= 0
             ? AiMin(cap, Global::RoleSettings::Air::T2PlantExpansionTurrets) : 0;
-        const int expansion = advanced && Transition(plant) ? AiMin(cap, Global::RoleSettings::Air::T2ExpansionSupport) : 0;
+        const int expansion = advanced && (Transition(plant) || BankRich()) ? AiMin(cap, Global::RoleSettings::Air::T2ExpansionSupport) : 0;
         const int opening = !advanced && CompletedConstructors() >= Global::RoleSettings::Air::OpeningAirConstructors
             ? AiMin(cap, OpeningNanoTarget()) : 0;
         return AiMax(required, AiMax(opening, AiMax(expansion, production)));
+    }
+    // Owner 2026-12-07 (turret metal ahead of what the plant can spend): a standing T2 air plant gets
+    // T2HalfSupportFraction of its bank until metal income (10 s minimum) reaches the income it had when
+    // its frame went down plus T2HalfSupportMetalAbove; then the whole bank, latched per plant.
+    // Layout ints keep the base and the latch across reloads. O(1).
+    int T2SupportCap(uint bay, int limit)
+    {
+        const float above = Global::RoleSettings::Air::T2HalfSupportMetalAbove;
+        const float fraction = Global::RoleSettings::Air::T2HalfSupportFraction;
+        if (above <= 0.0f || fraction <= 0.0f || fraction >= 1.0f || bay >= AirLayout::bays.length()) return limit;
+        AirLayout::Bay@ b = AirLayout::bays[bay];
+        if (b.factoryId < 0) return limit;
+        const string k = "air.halfSupport." + b.factoryId;
+        if (aiTerrainMgr.GetLayoutInt(k + ".open", 0) != 0) return limit;
+        int base10 = aiTerrainMgr.GetLayoutInt(k + ".base", -1);
+        const int half = AiMax(1, int(float(limit) * fraction + 0.5f));
+        if (base10 < 0) {
+            base10 = int(metal * 10.0f);
+            aiTerrainMgr.SetLayoutInt(k + ".base", base10);
+            GenericHelpers::LogUtil("[AIR][HalfSupport] plant " + b.factoryId + " " + b.defName + ": " + half + "/" + limit
+                + " turrets until M10 >= " + int(float(base10) / 10.0f + above) + " (now " + int(metal) + ")", 1);
+        }
+        if (metal >= float(base10) / 10.0f + above) {
+            aiTerrainMgr.SetLayoutInt(k + ".open", 1);
+            GenericHelpers::LogUtil("[AIR][HalfSupport] plant " + b.factoryId + ": full " + limit + " turrets at M10 " + int(metal)
+                + " (base " + int(float(base10) / 10.0f) + ", " + int(ai.frame / SECOND) + " s)", 1);
+            return limit;
+        }
+        return AiMin(limit, half);
     }
     int OpeningNanoTarget() { return AiMax(0, AiMin(5, AiMin(Global::RoleSettings::Air::T1NanoLimit, Global::RoleSettings::Air::OpeningNanoCount))); }
     int OpeningNanoCompleted()

@@ -4,6 +4,7 @@
 #include "terrain/RangedGeometry.h"
 #include "AIFloat3.h"
 #include <deque>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -48,6 +49,25 @@ public:
 		float tech = 1.f; // BAR customparams.techlevel, 1 when absent
 		float dps = 0.f;  // D-433: raw surface DPS of the type (CCircuitDef::GetSurfaceDps), per-type cached
 		bool los = false, armed = false, mobile = false;
+		// Owner 2026-11-02: an armed structure known only as a ghost image
+		// (out of radar and LOS, its spot not seen empty). Ghosts live in
+		// their own list/index (Ghosts, GhostHazards): a hazard for shooters
+		// that opt in (RangedPolicy::ghostPorcRange), never a target.
+		bool ghost = false;
+		// Owner 2026-11-06: an unidentified radar dot well above the ground
+		// (an aircraft). Only meaningful when def is null.
+		bool airDot = false;
+		// Owner 2026-11-06: for an unidentified dot, what this side last saw
+		// it as in LOS (within SEEN_DEF_FRAMES), else null. Used only by the
+		// spam rule; targeting still treats the dot as unidentified.
+		CCircuitDef* seenDef = nullptr;
+		// Owner 2026-11-23 (radar-only arena): an unidentified ground dot that has not
+		// moved for STILL_DOT_FRAMES. Treated as a structure for target priority by
+		// porc_hazards hulls (they hunt it instead of wandering). Only when def is null.
+		bool stillDot = false;
+		// Owner 2026-11-23: identity taken from a structure seen at this spot (live or
+		// ghost) for a still, never-identified dot; def is then set and los false.
+		bool inherited = false;
 	};
 	struct Friend {
 		int id; springai::AIFloat3 pos; float radius;
@@ -76,6 +96,12 @@ public:
 		CRangedObservation* owner;
 	};
 
+	// Owner 2026-11-23 (22:56Z): heavy porc assaults shared by every AI of the ally team, so
+	// all our artillery within 2000 of the same porc waits for and goes in with each other.
+	// Key porc id; waiting = unit id -> last frame. Pruned in CRangedWorld::AssaultJoin.
+	struct Assault { std::map<int,int> waiting; int first=-1, go=-1, last=-1; };
+	std::map<int,Assault> assaults;
+
 	CRangedObservation(CAllyTeam* allyTeam, CCircuitAI* reader);
 	CRangedObservation(const CRangedObservation&) = delete;
 	CRangedObservation& operator=(const CRangedObservation&) = delete;
@@ -97,6 +123,10 @@ public:
 	const ranged::SpatialIndex& StaticHazards() const { return staticHazards; }
 	const ranged::CellStore<float>& ClusterValues() const { return clusterValues; }
 	const ContactBounds& Bounds() const { return bounds; }
+	// Owner 2026-11-02 ghost porc, rebuilt with the contacts.
+	const std::vector<Contact>& Ghosts() const { return ghosts; }
+	const ranged::SpatialIndex& GhostHazards() const { return ghostHazards; }
+	float LargestGhostHazard() const { return largestGhostHazard; }
 	unsigned ContactGeneration() const { return contactGeneration; }
 	std::deque<Friend>& Friends() { return friends; }
 	const Allies& AlliesIndex() const { return allies; }
@@ -118,6 +148,8 @@ private:
 	void BuildContacts(CCircuitAI* reader, std::vector<Contact>& out, std::vector<int>& outObjectives,
 	                   ranged::SpatialIndex& outEnemies, ranged::SpatialIndex& outStatic,
 	                   ranged::CellStore<float>& outClusters, ContactBounds& outBounds);
+	// Owner 2026-11-02: the ghost porc pass, O(E) once per contact rebuild.
+	void BuildGhosts(CCircuitAI* reader);
 	void LoadCell(int x,int z);
 	// Reads (once per frame per unit) whether an allied unit is a ground
 	// friend and, if so, its corrected position. Returns null when it is not.
@@ -142,6 +174,22 @@ private:
 	ranged::CellStore<float> clusterValues;
 	ContactBounds bounds;
 	std::unordered_map<int,Metadata> metadata;
+	std::vector<Contact> ghosts;
+	ranged::SpatialIndex ghostHazards;
+	float largestGhostHazard = 0.f;
+	// Owner 2026-11-06: last LOS identity per enemy id (def, frame), for
+	// Contact::seenDef; entries older than SEEN_DEF_FRAMES are pruned once
+	// per SEEN_DEF_FRAMES, so the map holds only the enemies seen lately.
+	struct SeenDef { CCircuitDef* def=nullptr; int frame=-1; };
+	std::unordered_map<int,SeenDef> seenDefs;
+	int seenDefsPruned = 0;
+	// Owner 2026-11-23: still radar dots (id -> first pos, frame it was first seen there)
+	// and identified structures by 64-elmo cell (def, pos, last frame seen as live or ghost).
+	struct StillDot { springai::AIFloat3 pos; int since=-1; int seen=-1; };
+	std::unordered_map<int,StillDot> stillDots;
+	struct StaticSeen { CCircuitDef* def=nullptr; springai::AIFloat3 pos; int frame=-1; };
+	std::unordered_map<long long,StaticSeen> staticSeen;
+	int stillPruned = 0;
 
 	// Friends: shared per (frame, epoch), cells filled lazily.
 	int friendFrame = -1;

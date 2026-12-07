@@ -13,6 +13,12 @@ set(mySourceDirRel         "src/") # Common values are "" or "src"
 set(additionalSources      ${CMAKE_SOURCE_DIR}/rts/System/StringUtil.cpp)
 set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/task/fighter/GroundCohorts.cpp)
 set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/task/fighter/GroundFormations.cpp)
+set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/task/fighter/EscortStrikeTask.cpp)
+set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/task/fighter/DebugGoalTask.cpp)
+set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/task/fighter/AssaultMicro.cpp)
+set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/control/group/BattleSquads.cpp)
+set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/control/group/DefensiveSquads.cpp)
+set(additionalSources      ${additionalSources} ${CMAKE_CURRENT_SOURCE_DIR}/src/circuit/control/group/ReserveSquads.cpp)
 set(additionalSources      ${additionalSources} ${CMAKE_SOURCE_DIR}/rts/System/Misc/SpringTime.cpp)
 if (WIN32)  # spring::condition_variable_any requirement
 	set(additionalSources  ${additionalSources} ${CMAKE_SOURCE_DIR}/rts/System/Platform/Win/CriticalSection.cpp)

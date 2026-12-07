@@ -2,9 +2,9 @@
 namespace Global {
 namespace RoleSettings {        
         // Early allocation by reachable walking distance from starting commanders.
-        // At this game time, every ally may take unoccupied reachable spots.
+        // At this game time, every ally may take unoccupied reachable spots, beside an ally base too (owner 2026-10-30).
         bool MexOwnershipEnabled = false;
-        float MexOwnershipSeconds = 360.0f; // 0 disables early protection (D-352: 6 minutes, down from 10, land and water alike)
+        float MexOwnershipSeconds = 270.0f; // 0 disables early protection (owner 2026-10-30: 4:30, released before 5 minutes; D-352 had 6, land and water alike)
         // D-387: capture for the owner. A builder takes a spot an allied AI owns
         // instead of skipping it, and the finished extractor is given to that
         // owner; ownership names the recipient, not the builder. False restores
@@ -43,6 +43,23 @@ namespace RoleSettings {
         bool MexUpgradeFirst = true;
         float MexUpgradeRadius = 2500.0f;
         int MexUpgradeMaxConcurrent = 1;
+        // Early T2 mex upgraders (owner, 2026-11-13; systems/construction/early_mex_upgraders.as):
+        // the first T2 factory builds 1 dedicated T2 constructor (Max once SecondAt or more owned T1
+        // mexes are open) that only upgrades/assists upgrades of our T1 mexes until none is left safe
+        // to upgrade for ReleaseSeconds. LogSeconds: the "[MexUpT2] status" line (also when off).
+        bool EarlyMexUpgraders = true;
+        int EarlyMexUpgradersMax = 2;
+        int EarlyMexUpgradersSecondAt = 6;
+        int EarlyMexUpgradersReleaseSeconds = 60;
+        int EarlyMexUpgradersExtraRecruits = 2;   // factory orders past Max when another program takes one
+        int EarlyMexUpgradersLogSeconds = 60;
+        int EarlyMexUpgradersOrderFailSeconds = 10;  // an upgrade order dead this soon, mex still T1: its spot rests
+        int EarlyMexUpgradersBackoffSeconds = 120;
+        int EarlyMexUpgradersBackoffLimit = 3;       // refusals before a spot is left to native
+        // owner, 2026-11-13: ours done, the dedicated constructors upgrade allies' safe T1 mexes
+        bool EarlyMexUpgradersAllied = true;
+        float EarlyMexUpgradersAlliedT1MaxCost = 150.0f;   // T1 mexes ~50-60 metal; mohos ~600+
+        int EarlyMexUpgradersAlliedScanSeconds = 10;
 
        
 

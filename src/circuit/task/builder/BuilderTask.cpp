@@ -16,6 +16,7 @@
 #include "map/InfluenceMap.h"
 #include "module/EconomyManager.h"
 #include "module/BuilderManager.h"
+#include "module/RestoreControl.h"
 #include "module/MilitaryManager.h"
 #include "resource/MetalManager.h"
 #include "resource/EnergyGrid.h"
@@ -42,6 +43,7 @@
 
 #include <climits>
 #include <cmath>
+#include <unordered_set>
 
 namespace circuit {
 
@@ -55,9 +57,18 @@ namespace {
 thread_local int reevaluateSwapDepth = 0;
 constexpr int MAX_REEVALUATE_SWAP_DEPTH = 4;
 thread_local int reevaluateRefusedFrame = -1;
+// Owner 2026-11-20: long-range statics (heavy artillery, launchers) never get a site in known enemy porc reach;
+// a search with none left outside reach retries once from PORC_SITE_BACK_EXTRA elmos past the porc reach.
+constexpr float PORC_SITE_MIN_RANGE = 900.f;
+constexpr float PORC_SITE_BACK_EXTRA = 200.f;
+thread_local int porcSiteLogFrame = -1000000;  // PORC SITE log at most once per 10 s per thread
 }
 
 using namespace springai;
+
+// Units inside IBuilderTask::Reevaluate's policy call, across all AIs: engine
+// callbacks into the AI run on one thread, so only nesting can find one here.
+static std::unordered_set<CCircuitUnit*> reevaluatingUnits;
 
 IBuilderTask::BuildName IBuilderTask::buildNames = {
 	{"factory", IBuilderTask::BuildType::FACTORY},
@@ -153,6 +164,8 @@ bool IBuilderTask::CanAssignTo(CCircuitUnit* unit) const
 {
     const auto health = constructionHealth.find(unit);
     if (health != constructionHealth.end() && manager->GetCircuit()->GetLastFrame() < health->second.retryAfter) return false;
+    // Owner 2026-11-01: no commander work inside scouted laser tower range or recent shelling
+    if (manager->GetCircuit()->GetCommanderController()->KeepOutBlocks(unit, position)) return false;
 	// can unit build at all
 	const CCircuitDef* cdef = unit->GetCircuitDef();
 	if (((target == nullptr) || !cdef->IsAbleToAssist() || unit->IsAttrSolo()) && !cdef->CanBuild(buildDef)) {
@@ -162,6 +175,11 @@ bool IBuilderTask::CanAssignTo(CCircuitUnit* unit) const
 	CEconomyManager* economyMgr = manager->GetCircuit()->GetEconomyManager();
 	if (buildType == BuildType::MEXUP && economyMgr->IsMexNavigationEnabled()
 			&& !economyMgr->CanReachMex(unit, position)) return false;
+	// Owner 2026-11-02: mex upgrades (script NOW orders included) only where safe.
+	// Owner 2026-11-04: geothermal and advanced geothermal plants too.
+	if (((buildType == BuildType::MEXUP) || (buildType == BuildType::GEO))
+			&& !economyMgr->IsMexSpotSafe(unit, geom::is_valid(buildPos) ? buildPos : position)) return false;
+	if (IsPorcBlocked(unit)) return false;  // owner 2026-11-04: construction vehicles
 	if (cost.metal < buildPower.metal * buildDef->GetGoalBuildTime(economyMgr->GetAvgMetalIncome())) {  // upper metal bound
 		return false;
 	}
@@ -380,6 +398,8 @@ bool IBuilderTask::Execute(CCircuitUnit* unit)
 
 	const float searchRadius = (siteRadius > 0.f) ? siteRadius : 200 * SQUARE_SIZE;
 	FindBuildSite(unit, pos, searchRadius);
+	// Owner 2026-11-04: the site search can move the build up to 1600 elmos
+	if (geom::is_valid(buildPos) && DropIfPorc(unit, "site")) return false;
 
 	if (geom::is_valid(buildPos)) {
         if(!circuit->GetCommanderController()->GroupMayBuild(unit,buildDef,buildPos)) return false;
@@ -387,7 +407,9 @@ bool IBuilderTask::Execute(CCircuitUnit* unit)
 			if (!BuildAtSite(unit, 0, CmdTimeout(frame))) return false;
 		)
 	} else if (siteRadius > 0.f) {
-		// A placed site (the FRONT lolcannon): no room near it is a failed
+		// Terrain restore: a cratered placed site is restored on the next scan
+		static_cast<CBuilderManager*>(manager)->GetRestoreControl()->RequestSite(position, siteRadius, CRestoreControl::SITE);
+		// A placed site (the FRONT ghost radar): no room near it is a failed
 		// order, not a structure somewhere up to 1,600 elmos away.
 		circuit->LOG("SITE: aborting %s task, no site within %.0f of (%.0f, %.0f)",
 				buildDef->GetDef()->GetName(), siteRadius, position.x, position.z);
@@ -399,6 +421,8 @@ bool IBuilderTask::Execute(CCircuitUnit* unit)
 		manager->AbortTask(this);
 		return false;
 	} else {
+		// Terrain restore: no site at all may mean craters where we build
+		static_cast<CBuilderManager*>(manager)->GetRestoreControl()->RequestSite(position, 200.f, CRestoreControl::SITE);
 		if (geom::is_in_range(circuit->GetSetupManager()->GetBasePos(), position, searchRadius)) {  // base must be full
 			circuit->GetSetupManager()->FindNewBase(unit);
 		}
@@ -524,7 +548,12 @@ void IBuilderTask::RecoverConstruction(CCircuitUnit* unit, int retryFrames, int 
             }
         }
     }
-    if (construction::RetireUnstarted(target != nullptr, !units.empty(), validSite, reachable)) manager->AbortTask(this);
+    if (construction::RetireUnstarted(target != nullptr, !units.empty(), validSite, reachable)) {
+        if (circuit->GetCommanderController()->OwnsGroupProject(this))
+            circuit->LOG("[CommanderGroup] retire_unstarted def=%s valid=%i reachable=%i",
+                    buildDef->GetDef()->GetName(), int(validSite), int(reachable));
+        manager->AbortTask(this);
+    }
 }
 
 void IBuilderTask::OnUnitIdle(CCircuitUnit* unit)
@@ -550,6 +579,12 @@ void IBuilderTask::OnUnitIdle(CCircuitUnit* unit)
 		// (its own goal on the circle was blocked): walk to a free point first.
 		const float dist = std::sqrt(upos.SqDistance2D(GetPosition()));
 		if ((dist > EngageRange(unit)) && Approach(unit)) {
+			return;
+		}
+		if (approachThrottled) {  // not a failure: the build command goes out now
+			if (Execute(unit)) {
+				engaged.insert(unit);
+			}
 			return;
 		}
 	}
@@ -579,10 +614,22 @@ void IBuilderTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 		return;
 	}
 
+	// Owner 2026-11-02: a committed commander-group defense outlives one
+	// damaged worker; the group's next healthy worker resumes the site.
+	const bool committed = circuit->GetCommanderController()->CommittedGroupProject(this);
+	if (committed || circuit->GetCommanderController()->OwnsGroupProject(this)) {
+		circuit->LOG("[CommanderGroup] worker_damaged unit=%i def=%s committed=%i abort=%i",
+				unit->GetId(), (buildDef != nullptr) ? buildDef->GetDef()->GetName() : "none",
+				int(committed), int(canAutoAbort && (target == nullptr) && !committed));
+	}
+	// Drone AA (owner 2026-11-08): the order outlives a worker that retreats
+	// under drones; the next free builder takes it (UpdateDroneAA re-staffs it).
+	CMilitaryManager* militaryMgr = circuit->GetMilitaryManager();
+	const bool droneAA = (militaryMgr != nullptr) && militaryMgr->IsDroneAATask(this);
 	CRetreatTask* task = manager->EnqueueRetreat();
 	manager->AssignTask(unit, task);
 
-	if (canAutoAbort && (target == nullptr)) {
+	if (canAutoAbort && (target == nullptr) && !committed && !droneAA) {
 		manager->AbortTask(this);  // Doesn't call RemoveAssignee
 	}
 }
@@ -718,6 +765,10 @@ CCircuitUnit* IBuilderTask::GetNextAssignee()
 
 void IBuilderTask::Update(CCircuitUnit* unit)
 {
+	if ((unit == nullptr) || unit->IsDead() || IsDead()) return;
+	// Owner 2026-11-04: construction vehicles leave any job inside porc reach,
+	// a started frame or an experimental engagement included.
+	if (DropIfPorc(unit, "update")) return;
     if(auto* repair=dynamic_cast<CBRepairTask*>(this); repair && repair->IsStationaryCommander(unit)) {
         repair->UpdateStationary(unit);return;
     }
@@ -807,15 +858,27 @@ bool IBuilderTask::Approach(CCircuitUnit* unit)
 	if (!geom::is_valid(ap)) {
 		return false;
 	}
+	// Owner 2026-10-21 (SD-129): same-point re-sends keep the walk they
+	// have, and a per-AI budget caps approach MOVEs (CBuilderManager).
+	approachThrottled = false;
+	bool keepWalk = false;
+	CBuilderManager* budgetMgr = dynamic_cast<CBuilderManager*>(manager);
+	if ((budgetMgr != nullptr) && !budgetMgr->TakeApproachMove(unit, ap, keepWalk) && !keepWalk) {
+		approachThrottled = true;  // over budget: the caller gives the build command, the engine walks
+		return false;
+	}
 	ITravelAction* travelAct = unit->GetTravelAct();
 	if ((travelAct != nullptr) && !travelAct->IsFinished()) {
 		travelAct->StateFinish();
 	}
+	engaged.erase(unit);
+	approaching.insert(unit);
+	if (keepWalk) {
+		return true;
+	}
 	TRY_UNIT(circuit, unit,
 		unit->CmdMoveTo(ap, 0, INT_MAX);
 	)
-	engaged.erase(unit);
-	approaching.insert(unit);
 	const AIFloat3& upos = unit->GetPos(circuit->GetLastFrame());
 	circuit->LOG("EXP: approach: %s(%i) at (%.0f, %.0f) walks to (%.0f, %.0f), %.0f from the %s site (%.0f, %.0f)",
 			unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), upos.x, upos.z, ap.x, ap.z,
@@ -858,9 +921,129 @@ bool IBuilderTask::TryEngage(CCircuitUnit* unit)
 	return true;
 }
 
+bool IBuilderTask::DropIfUnsafe(CCircuitUnit* unit, const char* where)
+{
+	// Owner 2026-11-02: a constructor on a mex or mex upgrade leaves it when its
+	// spot comes under the threat map or a known (or ghost) enemy structure's
+	// reach. An unstarted order is dropped (its spot reopens and is offered
+	// again once safe); a started frame is left, the constructor falls back.
+	// Owner 2026-11-04: the same for geothermal and advanced geothermal plants.
+	if ((buildType != BuildType::MEX) && (buildType != BuildType::MEXUP) && (buildType != BuildType::GEO)) {
+		return DropIfPorc(unit, where);
+	}
+	if ((unit == nullptr) || unit->IsDead() || IsDead()) return false;
+	CEconomyManager* economyMgr = manager->GetCircuit()->GetEconomyManager();
+	int why = 0;
+	const AIFloat3 spot = geom::is_valid(buildPos) ? buildPos : position;  // copy: Abort resets buildPos
+	if (!geom::is_valid(spot) || economyMgr->IsMexSpotSafe(unit, spot, &why)) return false;
+	economyMgr->LogMexUnsafe(unit, spot, why, where, (buildType == BuildType::GEO) ? "GEO" : "MEX");
+	// FallbackTask dequeues the unit's current task: only when that is this one,
+	// otherwise it would cancel whatever unrelated work the unit now holds.
+	if ((target != nullptr) && (unit->GetTask() == this)) {
+		manager->FallbackTask(unit);
+	} else {
+		manager->AbortTask(this);  // idempotent; Stop clears travel actions and path queries
+	}
+	return true;  // the task may be dead now: callers must not touch it again
+}
+
+bool IBuilderTask::IsPorcBlocked(CCircuitUnit* unit) const
+{
+	// Not a job with a place of its own: patrol (FallbackTask's rest at the
+	// unit's own spot), combat and wait.
+	if ((buildType == BuildType::PATROL) || (buildType == BuildType::COMBAT) || (buildType == BuildType::WAIT)) return false;
+	if (IsDead() || (manager == nullptr)) return false;
+	CEconomyManager* economyMgr = manager->GetCircuit()->GetEconomyManager();
+	if ((economyMgr == nullptr) || !economyMgr->IsPorcGuarded(unit)) return false;
+	{
+		auto it = porcWalkBlocked.find(unit->GetId());
+		if ((it != porcWalkBlocked.end()) && (manager->GetCircuit()->GetLastFrame() < it->second)) return true;
+	}
+	// buildPos: the site, or the frame / reclaim target where one is set;
+	// position: the order's place (area reclaim centre, guard spot)
+	const AIFloat3 spot = geom::is_valid(buildPos) ? buildPos : position;
+	if (!geom::is_valid(spot)) return false;
+	if (economyMgr->EnemyPorcClearance(unit, spot) < 0.f) return true;
+	// Owner 2026-11-15: rez bots don't walk through a keep-out to reach the job
+	// either (the straight leg from where the bot stands; checked again on
+	// every Update, so a bot whose path bends into porc leaves the job).
+	return economyMgr->IsPorcPathBlocked(unit, unit->GetPos(manager->GetCircuit()->GetLastFrame()), spot);
+}
+
+bool IBuilderTask::DropIfPorc(CCircuitUnit* unit, const char* where)
+{
+	// Owner 2026-11-04: "Stop any t2 vehicle or t1 vehicle from going into
+	// scouted porc range (visible or ghosts) to build anything", reclaim
+	// included. The unit leaves the job; the job stays for others (bots,
+	// commanders) unless it was this unit's alone. Guards (owner): the task or
+	// the unit may already be dead or reassigned (a cancelled task, a dropped
+	// move order); nothing is touched then.
+	if ((unit == nullptr) || unit->IsDead() || IsDead()) return false;
+	if (unit->GetTask() != this) return false;  // reassigned: not ours to drop
+	if (!IsPorcBlocked(unit)) {
+		// Owner 2026-11-15: a rez bot standing inside a keep-out (porc seen
+		// since it set out) leaves the job and walks out. Owner 2026-11-18: a
+		// construction vehicle or T2 con too (Stronghold: T2 cons died inside
+		// Beamer/Annihilator reach on jobs whose own spot was outside it).
+		CEconomyManager* economyMgr = manager->GetCircuit()->GetEconomyManager();
+		if ((buildType == BuildType::PATROL) || (buildType == BuildType::COMBAT) || (buildType == BuildType::WAIT)
+			|| !economyMgr->IsPorcGuarded(unit)) return false;
+		const AIFloat3 at = unit->GetPos(manager->GetCircuit()->GetLastFrame());
+		if (!(economyMgr->EnemyPorcClearance(unit, at) < 0.f)) return false;
+		// Owner 2026-11-18: its path led it in; not this job again for a while
+		porcWalkBlocked[unit->GetId()] = manager->GetCircuit()->GetLastFrame() + FRAMES_PER_SEC * 60;
+		return LeavePorc(unit, at, where);
+	}
+	const AIFloat3 spot = geom::is_valid(buildPos) ? buildPos : position;  // copy: Abort resets buildPos
+	return LeavePorc(unit, spot, where);
+}
+
+bool IBuilderTask::LeavePorc(CCircuitUnit* unit, const AIFloat3& spot, const char* where)
+{
+	if ((unit == nullptr) || unit->IsDead() || IsDead() || (unit->GetTask() != this)) return false;
+	CCircuitAI* circuit = manager->GetCircuit();
+	const char* what = (buildDef != nullptr) ? buildDef->GetDef()->GetName()
+			: (buildType == BuildType::RECLAIM) ? "reclaim" : (buildType == BuildType::REPAIR) ? "repair"
+			: (buildType == BuildType::GUARD) ? "guard" : "task";
+	circuit->GetEconomyManager()->LogConPorc(unit, spot, where, what);
+	CBuilderManager* builderMgr = dynamic_cast<CBuilderManager*>(manager);
+	CEconomyManager* economyMgr = circuit->GetEconomyManager();
+	if ((units.size() > 1) && (builderMgr != nullptr)) {
+		builderMgr->LeaveTask(unit);  // others keep the job
+	} else {
+		manager->FallbackTask(unit);  // its own job: dropped, the unit patrols where it is
+	}
+	// Owner 2026-11-15: a rez bot inside a keep-out walks out of it (after the
+	// fallback, so its patrol order does not hold it there); 2026-11-18 every
+	// porc guarded con.
+	if (!unit->IsDead() && economyMgr->IsPorcGuarded(unit)
+		&& (economyMgr->EnemyPorcClearance(unit, unit->GetPos(circuit->GetLastFrame())) < 0.f))
+	{
+		economyMgr->MoveOutOfPorc(unit);
+	}
+	return true;  // the task may be dead now: callers must not touch it again
+}
+
+bool IBuilderTask::KeepsAssignee(const IUnitTask* next) const
+{
+	// Fixture (run_drone_aa.py --hives 2, 11-07): the FRONT energy seat's base
+	// mex rung re-tasked the drone AA constructor within 1-2 s of each order,
+	// so the light and T1.5 orders died unbuilt. Same rule as CBRestoreTask.
+	if (IsDead() || units.empty()) return false;
+	CMilitaryManager* militaryMgr = manager->GetCircuit()->GetMilitaryManager();
+	if ((militaryMgr == nullptr) || !militaryMgr->IsDroneAATask(this)) return false;
+	if (next != nullptr) {
+		const IUnitTask::Type type = next->GetType();
+		if ((type != Type::BUILDER) && (type != Type::WAIT) && (type != Type::IDLE)) return false;
+		if ((type == Type::BUILDER) && (static_cast<const IBuilderTask*>(next)->GetPriority() == Priority::NOW)) return false;
+	}
+	return true;
+}
+
 bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
 {
 	CCircuitAI* circuit = manager->GetCircuit();
+	if (((buildType == BuildType::MEXUP) || (buildType == BuildType::GEO)) && DropIfUnsafe(unit, "reevaluate")) return false;
 
 	// FIXME: Replace const 1000.0f with build time?
 	CEconomyManager* ecoMgr = circuit->GetEconomyManager();
@@ -965,6 +1148,15 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
 	if (unit->IsAttrNoDisrupt()) {
 		return true;
 	}
+	// Drone AA (owner 2026-11-04): the tower is the answer to the drones over
+	// this builder, so the negative influence they bring must not hand it back
+	// to policy. Fixture (run_drone_aa.py, 11-04): both first orders were
+	// swapped away within seconds (commander to FRONT work, constructor to its
+	// FRONT seat) and timed out unbuilt. The task's own timeout and retreat
+	// still end it.
+	if (circuit->GetMilitaryManager()->IsDroneAATask(this)) {
+		return true;
+	}
 	// D-490 (owner): a FRONT commander walking to its own construction (a mex,
 	// a turret) is not offered other work on the way; played, the policy's
 	// assist rung swapped it off a mex to help a constructor.
@@ -972,6 +1164,20 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
 		&& circuit->GetCommanderController()->KeepsOwnConstruction(unit, this)) {
 		return true;
 	}
+	// Crash (owner's game, 2026-10-23, Ascendancy, ~34:00): a re-evaluation that
+	// assigns a new task starts it at once, and its Start re-evaluates the same
+	// unit. When policy flips between two jobs (an interrupt guard and another
+	// build), each sent the unit back to the other: ~1800 nested assignments in
+	// one frame overflowed the stack. A unit already being re-evaluated further
+	// up keeps the task it was just given; policy sees it again next update.
+	if (reevaluatingUnits.find(unit) != reevaluatingUnits.end()) {
+		return true;
+	}
+	struct ReevaluationScope {
+		CCircuitUnit* unit;
+		~ReevaluationScope() { reevaluatingUnits.erase(unit); }
+	} scope{unit};
+	reevaluatingUnits.insert(unit);
 	HideAssignee(unit);
 	IUnitTask* task = manager->MakeTask(unit);
 	// D-114 crash (owner's game, build94, F43291): MakeTask runs the script's
@@ -1025,7 +1231,16 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
 	CCircuitDef* cdef = unit->GetCircuitDef();
 	const float range = IsExperimental() ? EngageRange(unit) : cdef->GetBuildDistance();  // D-064: the goal is the range circle
 	const AIFloat3& endPos = GetPosition();
-	if (canAutoAbort && (target == nullptr)
+	if (!geom::is_valid(endPos)) {
+		return;  // a cancelled site (buildPos reset): no path to an invalid point
+	}
+	// Drone AA (owner 2026-11-08): drones fill the surface threat map around
+	// the very site their tower answers, so that threat cannot abort it (fixture
+	// 11-08: a re-ordered Eradicator died here five times unbuilt); mobile
+	// ground enemies are checked by CMilitaryManager::UpdateDroneAA instead.
+	CMilitaryManager* militaryMgr = circuit->GetMilitaryManager();
+	const bool droneAA = (militaryMgr != nullptr) && militaryMgr->IsDroneAATask(this);
+	if (canAutoAbort && (target == nullptr) && !droneAA
 		&& !circuit->GetTerrainManager()->CanReachAtSafe(unit, endPos, range, cdef->GetPower()))
 	{
 		manager->AbortTask(this);
@@ -1065,6 +1280,11 @@ void IBuilderTask::ApplyPath(const CQueryPathSingle* query)
 {
 	const std::shared_ptr<CPathInfo>& pPath = query->GetPathInfo();
 	CCircuitUnit* unit = query->GetUnit();
+	// Owner 2026-11-04: a task dropped as unsafe (or the unit reassigned) while
+	// the path was computed must not walk the unit on to the abandoned site.
+	if ((unit == nullptr) || IsDead() || unit->IsDead() || (unit->GetTask() != this)) {
+		return;
+	}
 
 	ITravelAction* travelAct = unit->GetTravelAct();
 	if (travelAct == nullptr) {
@@ -1144,10 +1364,23 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
     const auto exclusions=manager->GetCircuit()->GetCommanderController()->DefenceExclusions(builder,buildDef,pos,searchRadius,this);
     auto* control=manager->GetCircuit()->GetCommanderController();
     const auto coverage=control->GroupJammerCoverage(builder,buildDef,pos,searchRadius,this);
-	CTerrainManager::TerrainPredicate predicate = [this, terrainMgr, builder, &exclusions, &coverage, control](const AIFloat3& p) {
+	// Owner 2026-11-20 ("a ghost image of a persecutor should block all attempts, and it should be relocated
+	// backwards"): a static defence site inside the reach of known enemy porc (seen or ghost; the list CON
+	// SAFETY drops constructors by) is refused by the search itself, for every non-commander builder CON SAFETY
+	// guards and for every long-range static (heavy artillery, launchers). Played before: the search moved
+	// FRONT PorcCluster / Tactical sites up to ~340 elmos into reach, CON SAFETY dropped them and the scripts
+	// ordered them again. Cost: EnemyPorcClearance is O(known enemy porc) on a list refreshed once a second;
+	// the per-candidate check runs only when such porc lies within the search radius of the order.
+	CEconomyManager* economyMgr = manager->GetCircuit()->GetEconomyManager();
+	const bool porcSite = (buildType == BuildType::DEFENCE) && (buildDef != nullptr) && (economyMgr != nullptr)
+		&& !builder->GetCircuitDef()->IsRoleComm()
+		&& (economyMgr->IsPorcGuarded(builder) || (buildDef->GetMaxRange() >= PORC_SITE_MIN_RANGE))
+		&& (economyMgr->EnemyPorcClearance(pos) < searchRadius);
+	CTerrainManager::TerrainPredicate predicate = [this, terrainMgr, builder, &exclusions, &coverage, control, porcSite, economyMgr](const AIFloat3& p) {
 		return commander::DefenceSpaced({p.x,p.z},exclusions)
             && control->GroupBuildSiteAllowed(builder,buildDef,p)
             && coverage.Allows({p.x,p.z})
+            && (!porcSite || (economyMgr->EnemyPorcClearance(p) >= 0.f))
             && manager->GetCircuit()->GetBuilderManager()->IsBuildPositionAllowed(buildDef, p)
             && terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance());
 	};
@@ -1164,7 +1397,22 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
 		return;
 	}
 	terrainMgr->BeginReservedSearch(pinnedReservation, pinRequired);
-	const AIFloat3 bp = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate);
+	AIFloat3 bp = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate);
+	// Owner 2026-11-20: nothing outside porc reach near the order -> one more search from the order's place
+	// pushed straight back out of the porc discs (away from the deepest one). Unpinned searches only: a pinned
+	// slot is the caller's site, and the commander group relocates its own blocks.
+	if (porcSite && !geom::is_valid(bp) && (pinnedReservation < 0)) {
+		AIFloat3 back;
+		if (economyMgr->PorcEscapePoint(nullptr, pos, PORC_SITE_BACK_EXTRA, back)) {
+			terrainMgr->BeginReservedSearch(pinnedReservation, pinRequired);
+			bp = terrainMgr->FindBuildSite(buildDef, back, searchRadius, facing, predicate);
+			const int lf = manager->GetCircuit()->GetLastFrame();
+			if (lf - porcSiteLogFrame >= FRAMES_PER_SEC * 10) { porcSiteLogFrame = lf;
+			manager->GetCircuit()->LOG("PORC SITE: %s %s moved back from (%.0f,%.0f) to (%.0f,%.0f): %s",
+				builder->GetCircuitDef()->GetDef()->GetName(), buildDef->GetDef()->GetName(), pos.x, pos.z,
+				back.x, back.z, geom::is_valid(bp) ? "site found" : "no site"); }
+		}
+	}
 	TakeReservation(terrainMgr);
 	pinFailed = pinRequired && (reservationId < 0);
 	SetBuildPos(bp);
@@ -1310,6 +1558,12 @@ void IBuilderTask::ExecuteChain(SBuildChain* chain)
 		CCircuitDef* bdef = units.empty() ? circuit->GetSetupManager()->GetCommChoice() : (*this->units.begin())->GetCircuitDef();
 		CBuilderManager* builderMgr = circuit->GetBuilderManager();
 		CEnemyManager* enemyMgr = circuit->GetEnemyManager();
+		// Owner 2026-11-30 (Mescaline: 4-9 nano turrets in one spot): a finished defence's chain adds a
+		// nano turret only while fewer than GetDefenceChainNanoMax() of that nano def of ours stand or are
+		// queued within GetDefenceChainNanoRadius() of it. Counted once per chain run (one friendly query
+		// and one pass over NANO tasks), then incremented per order.
+		const bool capNanos = (buildType == BuildType::DEFENCE) && (builderMgr->GetDefenceChainNanoMax() > 0);
+		int nanosNear = -1;
 
 		for (auto& queue : chain->hub) {
 			IBuilderTask* parent = nullptr;
@@ -1403,6 +1657,28 @@ void IBuilderTask::ExecuteChain(SBuildChain* chain)
 				AIFloat3 pos = buildPos + offset;
 				CTerrainManager::CorrectPosition(pos);
 				pos = terrainMgr->GetBuildPosition(bdef, pos);
+
+				if (capNanos && (bi.buildType == BuildType::NANO)) {
+					const float radius = builderMgr->GetDefenceChainNanoRadius();
+					if (nanosNear < 0) {
+						nanosNear = 0;
+						for (int id : circuit->GetCallback()->GetFriendlyUnitIdsIn(buildPos, radius, false)) {
+							CCircuitUnit* own = circuit->GetTeamUnit(id);
+							if ((own != nullptr) && (own->GetCircuitDef() == bi.cdef)) ++nanosNear;
+						}
+						for (IBuilderTask* queued : builderMgr->GetTasks(BuildType::NANO)) {
+							if (!queued->IsDead() && (queued->GetTarget() == nullptr) && (queued->GetBuildDef() == bi.cdef)
+								&& (queued->GetPosition().SqDistance2D(buildPos) <= SQUARE(radius))) ++nanosNear;
+						}
+					}
+					if (nanosNear >= builderMgr->GetDefenceChainNanoMax()) {
+						circuit->LOG("[BuildChain] nano_cap def=%s after=%s near=%i cap=%i at=%.0f,%.0f",
+							bi.cdef->GetDef()->GetName(), buildDef->GetDef()->GetName(), nanosNear,
+							builderMgr->GetDefenceChainNanoMax(), buildPos.x, buildPos.z);
+						continue;
+					}
+					++nanosNear;
+				}
 
 				IBuilderTask* task = builderMgr->Enqueue(TaskB::Common(bi.buildType, bi.priority, bi.cdef, pos, 0.f, parent == nullptr, 0));
 				if (parent == nullptr) {

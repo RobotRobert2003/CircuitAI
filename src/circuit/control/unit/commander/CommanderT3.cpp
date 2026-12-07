@@ -219,6 +219,10 @@ bool CCommanderController::Intercept(CCircuitUnit* unit,State& s,int frame) {
     if(cfg->t3.intercept<=0 || !cap.cloak) { s.fundingBudget=0; EndT3(unit,s,frame,"disabled"); return false; }
 
     const bool baseDefence=protectedAfus>=0;
+    // Owner 2026-11-06: the doctrine owns every T3 (shot in reach, 2-second
+    // approach, retreat); this plan keeps only the AFUS defence of T1/T2.
+    const bool doctrine=DoctrineOn(unit);
+    if(doctrine && !baseDefence) { EndT3(unit,s,frame,"doctrine"); s.t3.declined=-1; return false; }
     // Strategic pursuit stays in the published FRONT corridor. This is an
     // O(1) grid read; immediate shots above and escape/juke moves stay reactive.
     const auto inLane=[&](const AIFloat3& point) {
@@ -250,6 +254,7 @@ bool CCommanderController::Intercept(CCircuitUnit* unit,State& s,int frame) {
     float nearest=std::numeric_limits<float>::max();
     for(const auto& c:contacts) {
         if(c.friendly || c.blocker || (!c.t3 && !(baseDefence && c.combatTier>0 && c.targetable))) continue;
+        if(doctrine && c.t3) continue;
         auto* enemy=ai->GetEnemyInfo(c.id);
         if(!enemy || !enemy->GetCircuitDef()) continue;
         // A surface-only D-gun cannot hit aircraft or a definition outside
@@ -257,6 +262,9 @@ bool CCommanderController::Intercept(CCircuitUnit* unit,State& s,int frame) {
         const bool submerged=c.height<-c.radius*.4f;
         if(!c.targetable && !submerged) continue;
         const float distance=commander::Length(c.pos-P(pos));
+        // Owner 2026-11-04: the base-defence plan never walks toward a member of a
+        // 600+ metal T1/T2 group beyond D-gun reach + heavy_leash.
+        if(baseDefence && HeavyChaseBlocked(int(&c-contacts.data()),distance,unit->GetDGunRange())) continue;
         // No-disrupt work yields only to an imminent local threat. An already
         // owned combat task is not interrupted construction.
         if(!task && def->IsAttrNoDisrupt() && distance>def->GetMaxRange(CCircuitDef::RangeType::LAND)+c.radius) continue;
@@ -414,7 +422,7 @@ bool CCommanderController::Intercept(CCircuitUnit* unit,State& s,int frame) {
         for(const auto& [fid,ally]:ai->GetFriendlyUnits()) {
             auto* d=ally->GetCircuitDef();
             if(d && !d->IsMobile() && d->IsAttacker() && d->GetMaxRange()<=cfg->fallback.porcRange
-                && ally->GetLastPos().SqDistance2D(pos)<=SQUARE(cfg->fallback.search)) { s.t3.cornered=false; break; }
+                && ally->GetPos(frame).SqDistance2D(pos)<=SQUARE(cfg->fallback.search)) { s.t3.cornered=false; break; }  // D-304: GetPos fills the snapshot position
         }
         s.t3.splash=0;
         for(const auto& w:tcap.weapons) s.t3.splash=std::max(s.t3.splash,w.splash);
@@ -537,7 +545,9 @@ bool CCommanderController::Intercept(CCircuitUnit* unit,State& s,int frame) {
     const bool lockout=unit->GetUnit()->GetRulesParamFloat("cannotcloak",0)>0;
     // Before the first shot the plan needs concealment it can afford; known
     // detection hands the commander back to the fallback (it is visible).
-    if(!engaged && spendable<shot+cap.cloakMoving*cfg->combat.escapeSeconds) { Decline(unit,s,*target,frame,"funding"); return false; }
+    // Already detected: cloak buys nothing, so the shot alone is the funding
+    // (owner, White Fire 2026-10-20: 63 funding declines re-planned every 1-3 s).
+    if(!engaged && spendable<shot+(safeHere?cap.cloakMoving*cfg->combat.escapeSeconds:0.f)) { Decline(unit,s,*target,frame,"funding"); return false; }
     s.fundingBudget=0;
     // Revealed (radar, proximity, a hidden camera): press on only when the
     // remaining run-in in the open is survivable by the exposure model;
@@ -607,7 +617,10 @@ bool CCommanderController::Intercept(CCircuitUnit* unit,State& s,int frame) {
         std::max(0.f,targetReach+50.f-nearest)/std::max(1.f,cap.speed));
     const auto& explosion=DefinitionFor(targetDef);
     const int armor=def->GetDef()->GetArmorType();
-    const float blast=explosion.blastDamage.empty()?0.f:commander::BlastDamage(
+    // Owner 2026-10-20: the death blast only follows a killing shot (White Fire:
+    // a 2-shot Juggernaut was charged its blast on the first shot, 14 refusals).
+    const bool killing=target->health<=target->damage*1.15f;
+    const float blast=!killing || explosion.blastDamage.empty()?0.f:commander::BlastDamage(
         explosion.blastDamage[std::min(size_t(std::max(0,armor)),explosion.blastDamage.size()-1)],
         explosion.blastRadius,explosion.blastEdge,nearest-cap.radius);
     // D-gun volumetric hits can kill earlier than the conservative shot count.

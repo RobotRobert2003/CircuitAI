@@ -55,11 +55,11 @@ lab faces the way native would face it (toward the map centre) and the
 turrets are ordered behind that.
 
 The lane starts (cluster, then production) once FRONT has a finished T2
-factory and has held EdgeMinMetalIncome (65) and EdgeMinEnergyIncome for 10 s;
+factory and has held EdgeMinMetalIncome (60) and EdgeMinEnergyIncome for 10 s;
 below ReleaseFraction of them it pauses. The lab produces
 Spam::SpamUnitFor(lab) on repeat (native repeat recruit, as
 Spam::FactoryMakeTask) while the lane is on. Its units take the lane as their factory route
-(CmdFactoryRoute: the first rally, then the next two shift-queued) and join
+(Spam::SendFactoryRoute: a T1 lab gets the whole lane, owner 2026-12-06) and join
 the lab's Spam route task (Spam::RouteFor / MilitaryMakeTask), which holds
 them on the lane and at the far corner. The edge lab is not one of Spam's
 income-scaled pumps: it never counts toward LabsWanted, never takes a spread
@@ -80,6 +80,19 @@ namespace EdgeLanes {
     IUnitTask@ labTask;
     int labOrderFrame = -1;
     int labId = -1;
+    // Played 2026-10-20 (White Fire Remake, team 15): native placed each lane lab
+    // on the nearest free footprint, more than 96 elmos off the planned site, so
+    // Lab() never knew it; the order was sent again 273 times, 10 extra labs went
+    // up and the lane never spammed. The lab the order raised is now adopted, at
+    // most EdgeLabOrders orders are sent, and an order that dies with no frame
+    // waits EdgeLabRetrySeconds (EdgeLabDeadOrders of them end the lane)
+    int labOrders = 0;          // lab orders sent for this lane
+    int labDeadOrders = 0;      // lab orders that died with no frame
+    int labRetryFrame = -1;     // no new lab order before this frame
+    bool labGaveUp = false;
+    const int EdgeLabOrders = 2;
+    const int EdgeLabDeadOrders = 3;
+    const int EdgeLabRetrySeconds = 60;
     IUnitTask@ repeat;
     int planFrame = -100000;
     array<AIFloat3> badSites;   // sites whose turret spots the engine kept refusing
@@ -244,6 +257,45 @@ namespace EdgeLanes {
         for (uint i = 0; i < ps.length(); ++i) best = AiMin(best, MapHelpers::SqDist(p, ps[i]));
         return best;
     }
+    // From rim sample i1, follow the rim both ways through the back (back or behind
+    // samples), over short gaps; ends[0] the last sample reached going +1, ends[1] going -1.
+    // Owner, 2026-10-30 (Starwatcher): a gap is also a playable sample that is not back but
+    // not an ally's either - the map's corner sample, just past RimBackReach of every enemy
+    // start, cut the left edge lane's walk there, so it never crossed to the far corner.
+    // O(samples).
+    void Walk(const array<AIFloat3> &in rim, const array<bool> &in back, const array<bool> &in behind,
+        const array<AIFloat3> &in theirs, const array<AIFloat3> &in ours, int i1, array<int> &inout ends)
+    {
+        const int n = int(rim.length());
+        ends[0] = i1; ends[1] = i1;
+        for (int k = 0; k < 2; ++k) {
+            const int dir = (k == 0) ? 1 : -1;
+            int j = i1, gap = 0;
+            for (int c = 0; c < n; ++c) {
+                j = (j + dir + n) % n;
+                if (back[j] || behind[j]) { ends[k] = j; gap = 0; }
+                else if (gap < Global::Spam::RimGapSamples
+                    && (rim[j].x < 0.0f || NearestSq(rim[j], theirs) < NearestSq(rim[j], ours))) ++gap;
+                else {
+                    // owner, 2026-11-08 (The Tartar Steppe): the top-left corner is
+                    // unreachable for 5-6 samples, but the rim either side of it (pulled
+                    // in) stands ~600 apart. Bridge such a pocket: the next back/behind
+                    // sample within RimBridgeSamples whose point is within RimBridgeReach
+                    // of the walk's last one. O(RimBridgeSamples) per break.
+                    int next = -1, skipped = 0, q = j;
+                    for (int b = 1; b <= Global::Spam::RimBridgeSamples; ++b) {
+                        q = (q + dir + n) % n;
+                        if (q == i1) break;
+                        if ((back[q] || behind[q]) && MapHelpers::SqDist(rim[q], rim[ends[k]])
+                            <= Global::Spam::RimBridgeReach * Global::Spam::RimBridgeReach) { next = q; skipped = b; break; }
+                    }
+                    if (next < 0) break;
+                    c += skipped;   // the skipped samples count toward the one lap
+                    j = next; ends[k] = j; gap = 0;
+                }
+            }
+        }
+    }
     dictionary rimTurn;    // lane key -> +1 / -1, the random side for a lane ending mid-back
     // The lane's end on the enemy's back edge and its jackknife along it (turn.x < 0:
     // none). `toward`: a point on the lane's own line (sideways place); or, with
@@ -303,45 +355,51 @@ namespace EdgeLanes {
             behind[i] = true;
             if (de > reach) continue;
             back[i] = true;
-            const float sd = (p.x - s0.x) * nx + (p.z - s0.z) * nz;
-            // where the lane's line meets the back (a little deeper wins), or its far end on the lane's side
-            const float score = (sideSign != 0) ? -sd * float(sideSign) : abs(sd - ts) - 0.25f * al;
-            if (score < best) { best = score; i1 = i; }
         }
-        if (i1 < 0) return false;
-        end = rim[i1];
-        // follow the rim both ways through the back, over short gaps; the far end on the other side.
-        // Owner, 2026-10-30 (Starwatcher): a gap is also a playable sample that is not back but
-        // not an ally's either - the map's corner sample, just past RimBackReach of every enemy
-        // start, cut the left edge lane's walk there, so it never crossed to the far corner
-        array<int> ends = { i1, i1 };
-        for (int k = 0; k < 2; ++k) {
-            const int dir = (k == 0) ? 1 : -1;
-            int j = i1, gap = 0;
-            for (int c = 0; c < n; ++c) {
-                j = (j + dir + n) % n;
-                if (back[j] || behind[j]) { ends[k] = j; gap = 0; }
-                else if (gap < Global::Spam::RimGapSamples
-                    && (rim[j].x < 0.0f || NearestSq(rim[j], theirs) < NearestSq(rim[j], ours))) ++gap;
-                else {
-                    // owner, 2026-11-08 (The Tartar Steppe): the top-left corner is
-                    // unreachable for 5-6 samples, but the rim either side of it (pulled
-                    // in) stands ~600 apart. Bridge such a pocket: the next back/behind
-                    // sample within RimBridgeSamples whose point is within RimBridgeReach
-                    // of the walk's last one. O(RimBridgeSamples) per break.
-                    int next = -1, skipped = 0, q = j;
-                    for (int b = 1; b <= Global::Spam::RimBridgeSamples; ++b) {
-                        q = (q + dir + n) % n;
-                        if (q == i1) break;
-                        if ((back[q] || behind[q]) && MapHelpers::SqDist(rim[q], rim[ends[k]])
-                            <= Global::Spam::RimBridgeReach * Global::Spam::RimBridgeReach) { next = q; skipped = b; break; }
-                    }
-                    if (next < 0) break;
-                    c += skipped;   // the skipped samples count toward the one lap
-                    j = next; ends[k] = j; gap = 0;
-                }
+        // Owner, 2026-11-12 (Proving Grounds, team 8's left edge lane): the end can stand on
+        // a short piece of back rim cut off from the rest of the back edge (the bottom rim
+        // at (3128,12856), ~1,700 from the left edge's back across an unplayable south-west
+        // corner), so the walk found no turn and the lane had no jackknife and no return.
+        // A walk whose two ends stand within RimMinSweep of each other is such a piece: its
+        // samples are left out and the next best end is tried, at most RimEndTries ends;
+        // when none sweeps that far the longest walk is kept. Cost: O(tries * samples).
+        array<bool> skip(n);
+        for (int i = 0; i < n; ++i) skip[i] = false;
+        array<int> ends = { -1, -1 };
+        int bestI1 = -1;
+        float bestSweep = -1.0f;
+        array<int> bestEnds = { -1, -1 };
+        int tried = 0;
+        for (int attempt = 0; attempt < AiMax(1, Global::Spam::RimEndTries); ++attempt) {
+            i1 = -1;
+            best = 1.0e30f;
+            for (int i = 0; i < n; ++i) {
+                if (!back[i] || skip[i]) continue;
+                const AIFloat3 p = rim[i];
+                const float al = (p.x - s0.x) * ax + (p.z - s0.z) * az;
+                const float sd = (p.x - s0.x) * nx + (p.z - s0.z) * nz;
+                // where the lane's line meets the back (a little deeper wins), or its far end on the lane's side
+                const float score = (sideSign != 0) ? -sd * float(sideSign) : abs(sd - ts) - 0.25f * al;
+                if (score < best) { best = score; i1 = i; }
             }
+            if (i1 < 0) break;
+            Walk(rim, back, behind, theirs, ours, i1, ends);
+            ++tried;
+            // the longest chord from the end (the turn is one of the two walk ends)
+            const float sweep = sqrt(AiMax(MapHelpers::SqDist(rim[ends[0]], rim[i1]), MapHelpers::SqDist(rim[ends[1]], rim[i1])));
+            if (sweep > bestSweep) { bestSweep = sweep; bestI1 = i1; bestEnds[0] = ends[0]; bestEnds[1] = ends[1]; }
+            if (sweep >= Global::Spam::RimMinSweep) break;
+            // leave out the piece walked, from ends[1] (+1 steps) to ends[0]
+            const int span = (ends[0] - ends[1] + n) % n;
+            for (int k = 0; k <= span; ++k) skip[(ends[1] + k) % n] = true;
         }
+        if (bestI1 < 0) return false;
+        if (tried > 1)
+            GenericHelpers::LogUtil("[EdgeLanes] rim end " + ((sideSign != 0) ? ("for the " + Name(sideSign) + " side") : ("of lane " + key)) + " at (" + int(rim[bestI1].x) + ","
+                + int(rim[bestI1].z) + ") after " + tried + " end(s) tried: it sweeps " + int(bestSweep) + " of the back edge", (sideSign != 0) ? 1 : 2);
+        i1 = bestI1;
+        ends[0] = bestEnds[0]; ends[1] = bestEnds[1];
+        end = rim[i1];
         int t = sideSign;
         if (t == 0) {
             const float off = (end.x - s0.x) * nx + (end.z - s0.z) * nz - enemySide;
@@ -432,7 +490,10 @@ namespace EdgeLanes {
     // ---------------------------------------------------------------- which FRONTs
 
     // The FRONTs ordered by their sideways place: the leftmost takes -1, the
-    // rightmost +1; decided once the roster is complete (or after 3 minutes)
+    // rightmost +1; decided once the roster is complete (or after 3 minutes).
+    // Owner, 2026-11-01: the same order, read from each edge, is the lane's line of
+    // succession (Succession): orderLeft leftmost first, orderRight rightmost first
+    array<int> orderLeft, orderRight;
     int Decide()
     {
         if (decided) return lane;
@@ -458,10 +519,207 @@ namespace EdgeLanes {
         else if (left == 0) lane = -1;
         else if (right == 0) lane = 1;
         else lane = 0;
+        // both lines: by sideways place (team id breaks ties), O(F^2) with F <= 16 FRONTs, once
+        orderLeft.resize(0); orderRight.resize(0);
+        array<float> keyLeft, keyRight;
+        for (uint i = 0; i < teams.length(); ++i) {
+            uint at = 0;
+            while (at < keyLeft.length() && (keyLeft[at] < sides[i] || (keyLeft[at] == sides[i] && orderLeft[at] < teams[i]))) ++at;
+            orderLeft.insertAt(at, teams[i]); keyLeft.insertAt(at, sides[i]);
+            at = 0;
+            while (at < keyRight.length() && (keyRight[at] > sides[i] || (keyRight[at] == sides[i] && orderRight[at] < teams[i]))) ++at;
+            orderRight.insertAt(at, teams[i]); keyRight.insertAt(at, sides[i]);
+        }
+        // a lone FRONT holds only its own side's lane
+        if (teams.length() == 1) { if (lane < 0) orderRight.resize(0); else orderLeft.resize(0); }
         decided = true;
         GenericHelpers::LogUtil("[EdgeLanes] " + teams.length() + " FRONT(s); this one (team " + ai.teamId + ", "
-            + int(sides[0]) + " elmos sideways) " + ((lane == 0) ? "takes no edge lane" : ("takes the " + Name(lane) + " edge lane")), 1);
+            + int(sides[0]) + " elmos sideways) " + ((lane == 0) ? "takes no edge lane" : ("takes the " + Name(lane) + " edge lane"))
+            + "; succession left " + Teams(orderLeft) + ", right " + Teams(orderRight), 1);
         return lane;
+    }
+    string Teams(const array<int> &in ts)
+    {
+        string s = "";
+        for (uint i = 0; i < ts.length(); ++i) s += ((i == 0) ? "" : ",") + ts[i];
+        return (s.length() == 0) ? "none" : s;
+    }
+
+    // ---------------------------------------------------------------- succession
+
+    // Owner, 2026-11-01: a dead lane FRONT hands its lane to the next FRONT nearest
+    // that edge, which builds the lab, its two turrets and the edge porc itself once
+    // funded (EdgeMinMetalIncome, as the first); its lab's rally points come from the
+    // same rim geometry (RallyFor on the same side), so its units walk the same lane.
+    // When that one dies too the third takes it, and so on; a FRONT holds one lane.
+    //
+    // Every FRONT judges only itself (Judge: settings/shared/spam.as EdgeDead*),
+    // latches and broadcasts "edgelane|dead|<team>|<frame>"; a team with no metal
+    // income for 30 s counts as dead too (its AI may be gone). Every FRONT then
+    // replays the same deaths in (frame, team) order over the same two lines, so
+    // all agree on the holders without a hand-over exchange. Cost: Judge O(1) a
+    // second; Watch one team-economy refresh per living FRONT ally every 10 s;
+    // Holders O(D * F) per death, D deaths, F FRONTs (both at most 16).
+    dictionary deadFrame;            // team id string -> frame it was judged dead (the smallest heard)
+    bool selfDead = false;
+    bool hadCommander = false;
+    int lowSince = -1;               // own income under EdgeDeadMetalIncome since this frame
+    int starvedSince = -1;           // no mex and income under EdgeStarvedMetalIncome since this frame
+    int watchFrame = -1;
+    int resendFrame = -1;
+    dictionary noIncomeChecks;       // ally team id string -> 10 s checks in a row with no metal income
+    const string DeadPrefix = "edgelane|dead|";
+
+    int OwnMexes()
+    {
+        const string side = Global::AISettings::Side;
+        const array<string> names = { (side == "armada") ? "armmex" : ((side == "cortex") ? "cormex" : "legmex"), UnitHelpers::GetT2MexNameForSide(side) };
+        int n = 0;
+        for (uint i = 0; i < names.length(); ++i) {
+            CCircuitDef@ d = ai.GetCircuitDef(names[i]);
+            if (d !is null) n += AiMax(0, d.count - aiBuilderMgr.GetUnfinishedCount(d));
+        }
+        return n;
+    }
+
+    void MarkDead(int team, int frame, const string &in why)
+    {
+        int was = -1;
+        const string k = "" + team;
+        const bool known = deadFrame.exists(k);   // get's &out zeroes `was` when the key is missing
+        if (known && deadFrame.get(k, was) && was <= frame) return;
+        deadFrame.set(k, frame);
+        if (!known) GenericHelpers::LogUtil("[EdgeLanes] FRONT team " + team + " is dead at " + (frame / MINUTE) + ":"
+            + ((frame / SECOND) % 60 < 10 ? "0" : "") + ((frame / SECOND) % 60) + " (" + why + ")", 1);
+    }
+
+    // Once a second: are we dead? Latched
+    void Judge(float mi)
+    {
+        if (selfDead) {
+            if (ai.frame - resendFrame >= 2 * MINUTE) { resendFrame = ai.frame; AiSendMessage(DeadPrefix + ai.teamId + "|" + deadSelfFrame); }
+            return;
+        }
+        if (Builder::commander !is null) hadCommander = true;
+        const int mexes = OwnMexes();
+        if (mi < Global::Spam::EdgeDeadMetalIncome) { if (lowSince < 0) lowSince = ai.frame; } else lowSince = -1;
+        if (mexes == 0 && mi < Global::Spam::EdgeStarvedMetalIncome) { if (starvedSince < 0) starvedSince = ai.frame; } else starvedSince = -1;
+        if (ai.frame < Global::Spam::EdgeDeadAfterMinutes * MINUTE) return;
+        string why = "";
+        if (hadCommander && Builder::commander is null && lowSince >= 0 && mexes < Global::Spam::EdgeDeadMexes
+            && ai.frame - lowSince >= Global::Spam::EdgeDeadHoldSeconds * SECOND)
+            why = "commander lost, metal income " + int(mi) + " under " + int(Global::Spam::EdgeDeadMetalIncome) + " for "
+                + ((ai.frame - lowSince) / SECOND) + " s, " + mexes + " mexes";
+        else if (starvedSince >= 0 && ai.frame - starvedSince >= Global::Spam::EdgeStarvedHoldSeconds * SECOND)
+            why = "no mex and metal income " + int(mi) + " under " + int(Global::Spam::EdgeStarvedMetalIncome) + " for "
+                + ((ai.frame - starvedSince) / SECOND) + " s";
+        if (why.length() == 0) return;
+        selfDead = true;
+        deadSelfFrame = ai.frame;
+        resendFrame = ai.frame;
+        MarkDead(ai.teamId, ai.frame, "this one: " + why);
+        AiSendMessage(DeadPrefix + ai.teamId + "|" + ai.frame);
+    }
+    int deadSelfFrame = -1;
+
+    // Every 10 s: an allied FRONT with no metal income for 30 s is gone
+    void Watch()
+    {
+        if (ai.frame - watchFrame < 10 * SECOND) return;
+        watchFrame = ai.frame;
+        if (ai.frame < Global::Spam::EdgeDeadAfterMinutes * MINUTE) return;
+        array<int> fronts = orderLeft;
+        for (uint i = 0; i < orderRight.length(); ++i) if (fronts.find(orderRight[i]) < 0) fronts.insertLast(orderRight[i]);
+        for (uint i = 0; i < fronts.length(); ++i) {
+            const int t = fronts[i];
+            const string k = "" + t;
+            if (t == ai.teamId || deadFrame.exists(k)) continue;
+            int n = 0;
+            noIncomeChecks.get(k, n);
+            TeamEconomy::UpdateTeam(t);
+            n = TeamEconomy::Alive(t) ? 0 : n + 1;
+            noIncomeChecks.set(k, n);
+            if (n < 3) continue;
+            MarkDead(t, ai.frame, "no metal income for 30 s");
+            AiSendMessage(DeadPrefix + t + "|" + ai.frame);
+        }
+    }
+
+    // Team::HandleMessage: an allied FRONT judged dead (by itself or by an ally)
+    bool HandleMessage(const string &in msg, int fromTeamId)
+    {
+        if (msg.findFirst(DeadPrefix) != 0) return false;
+        array<string>@ p = msg.split("|");
+        if (p.length() < 4) return true;
+        MarkDead(int(parseInt(p[2])), int(parseInt(p[3])), "reported by team " + fromTeamId);
+        return true;
+    }
+
+    // The holder of each lane, -1 none: the first of its line, replaying every death
+    // in (frame, team) order, a dead holder's lane going to the next living FRONT on
+    // its line that holds no lane. Every FRONT computes the same from the same deaths.
+    void Holders(int &out left, int &out right)
+    {
+        array<string>@ keys = deadFrame.getKeys();
+        array<int> dt, df;
+        for (uint i = 0; i < keys.length(); ++i) {
+            const int t = int(parseInt(keys[i]));
+            int f = 0;
+            deadFrame.get(keys[i], f);
+            uint at = 0;
+            while (at < df.length() && (df[at] < f || (df[at] == f && dt[at] < t))) ++at;
+            dt.insertAt(at, t); df.insertAt(at, f);
+        }
+        array<int> dead;
+        left = (orderLeft.length() > 0) ? orderLeft[0] : -1;
+        right = (orderRight.length() > 0) ? orderRight[0] : -1;
+        if (left == right) right = -1;   // never with two or more FRONTs; Decide keeps one line for a lone one
+        for (uint d = 0; d < dt.length(); ++d) {
+            dead.insertLast(dt[d]);
+            if (left == dt[d]) left = NextHolder(orderLeft, dead, right);
+            if (right == dt[d]) right = NextHolder(orderRight, dead, left);
+        }
+    }
+    int NextHolder(const array<int> &in order, const array<int> &in dead, int other)
+    {
+        for (uint i = 0; i < order.length(); ++i)
+            if (order[i] != other && dead.find(order[i]) < 0) return order[i];
+        return -1;
+    }
+
+    // Once a second (Update): judge ourselves, watch the allies, follow the holders
+    int holderLeft = -2, holderRight = -2;
+    void Succession(float mi)
+    {
+        if (!Global::Spam::EdgeHandoffEnabled || !decided) return;
+        Judge(mi);
+        Watch();
+        int l, r;
+        Holders(l, r);
+        if (l == holderLeft && r == holderRight) return;
+        const bool first = holderLeft == -2;
+        holderLeft = l; holderRight = r;
+        const int now = (l == ai.teamId) ? -1 : ((r == ai.teamId) ? 1 : 0);
+        if (!first) GenericHelpers::LogUtil("[EdgeLanes] lane holders now: left team " + l + ", right team " + r, 1);
+        if (now == lane) return;
+        if (lane != 0) {
+            // ours went to the next FRONT: stop the lab; its units on the lane keep going
+            GenericHelpers::LogUtil("[EdgeLanes] this one (team " + ai.teamId + ") gives up the " + Name(lane) + " edge lane"
+                + (selfDead ? " (dead)" : ""), 1);
+            if (repeat !is null && !repeat.IsDead()) repeat.Abort();
+            @repeat = null;
+            lane = 0;
+        }
+        if (now != 0 && !selfDead && labId < 0 && site.x < 0.0f) {
+            lane = now;
+            planFrame = -100000;
+            rally.resize(0);
+            const int rank = (now < 0) ? orderLeft.find(ai.teamId) : orderRight.find(ai.teamId);
+            const uint count = (now < 0) ? orderLeft.length() : orderRight.length();
+            GenericHelpers::LogUtil("[EdgeLanes] this one (team " + ai.teamId + ") takes the " + Name(lane) + " edge lane, FRONT "
+                + (rank + 1) + " of " + count + " nearest that edge; it builds once mi >= "
+                + int(Global::Spam::EdgeMinMetalIncome) + " held 10 s", 1);
+        }
     }
 
     // ---------------------------------------------------------------- economy
@@ -472,6 +730,8 @@ namespace EdgeLanes {
         if (!Enabled()) { funded = false; return; }
         const float mi = Economy::GetMinMetalIncomeLast10s();
         const float ei = Economy::GetMinEnergyIncomeLast10s();
+        Decide();
+        Succession(mi);   // owner, 2026-11-01: a dead lane FRONT's lane goes to the next FRONT on that edge
         const float keep = funded ? Global::Spam::ReleaseFraction : 1.0f;
         // owner, 2026-10-17: start only with a finished T2 factory and the
         // income held for 10 s (the sliding minimum); once on, ReleaseFraction pauses
@@ -490,7 +750,7 @@ namespace EdgeLanes {
             @repeat = null;
         }
         if (lab !is null && repeat !is null && routeSent != Spam::routesVersion) {
-            lab.CmdFactoryRoute(Spam::RouteOf(lab));
+            Spam::SendFactoryRoute(lab, Spam::RouteOf(lab));
             routeSent = Spam::routesVersion;
         }
         if (repeat !is null) {
@@ -500,7 +760,7 @@ namespace EdgeLanes {
         ReleaseArrived(lab);
         Report(lab);
     }
-    // Owner, 2026-10-17: a unit that reached the lane's end (the far corner)
+    // Owner, 2026-10-17: a unit that reached the lane's end (its last rally)
     // leaves the route task and goes back to the ordinary military logic
     // (native attack/raid tasks). It stops getting route orders, and Spam never
     // pulls it back onto a lane. Checked every 2 s, O(units on the lane).
@@ -514,16 +774,14 @@ namespace EdgeLanes {
         CRouteTask@ task = null;
         if (!Spam::routeByFactory.get("" + lab.id, @task) || task is null || task.IsDead()) return;
         array<CCircuitUnit@>@ us = task.GetUnits();
-        const float r = Global::Spam::EdgeReleaseRadius;
         int n = 0;
         for (uint i = 0; i < us.length(); ++i) {
             CCircuitUnit@ u = us[i];
-            if (u is null || MapHelpers::SqDist(u.GetPos(ai.frame), rally[rally.length() - 1]) > r * r) continue;
-            const string key = "" + u.id;
-            released.set(key, true);
-            Spam::routedUnits.delete(key);   // INV-043: leaving the lane on purpose
-            IUnitTask@ normal = aiMilitaryMgr.DefaultMakeTask(u);
-            if (normal !is null && aiMilitaryMgr.TransferUnit(u, normal)) ++n;
+            // owner, 2026-10-24: only once the route task counts it arrived, within
+            // Spam::LaneEndRadius (150) of its own final move order
+            if (u is null || !task.IsAtEnd(u)) continue;
+            released.set("" + u.id, true);
+            if (Spam::Release(u, "edge")) ++n;
         }
         if (n > 0) GenericHelpers::LogUtil("[EdgeLanes] " + Name(lane) + " lane: released " + n
             + " unit(s) at the lane's end to normal attacks", 1);
@@ -587,7 +845,20 @@ namespace EdgeLanes {
             labId = -1;
         }
         CCircuitDef@ d = LabDef();
-        if (d is null || site.x < 0.0f) return null;
+        if (d is null) return null;
+        // the frame our own order raised, wherever native put it
+        IBuilderTask@ bt = (labTask is null || labTask.IsDead()) ? null : cast<IBuilderTask>(labTask);
+        if (bt !is null && bt.target !is null && bt.target.circuitDef is d) {
+            labId = bt.target.id;
+            if (MapHelpers::SqDist(bt.target.GetPos(ai.frame), site) > 96.0f * 96.0f) {
+                GenericHelpers::LogUtil("[EdgeLanes] the " + Name(lane) + " lane lab " + labId + " went up at (" + int(bt.target.GetPos(ai.frame).x) + ","
+                    + int(bt.target.GetPos(ai.frame).z) + "), " + int(sqrt(MapHelpers::SqDist(bt.target.GetPos(ai.frame), site))) + " from the planned site; adopted", 1);
+                site = bt.target.GetPos(ai.frame);
+                rally.resize(0);
+            }
+            return bt.target;
+        }
+        if (site.x < 0.0f) return null;
         CCircuitUnit@ f = aiBuilderMgr.FindOwnNear(site, 96.0f, d);
         if (f is null) @f = aiBuilderMgr.FindUnfinishedNear(site, 96.0f, d);
         if (f !is null) labId = f.id;
@@ -677,10 +948,38 @@ namespace EdgeLanes {
         return (t.GetUnits().length() < 2) ? t : null;
     }
 
+    // The cluster's own orders: the turret and lab orders and the repairs of their frames
+    array<IUnitTask@> helpTasks;
+    bool OwnsTask(IUnitTask@ t)
+    {
+        if (t is null || t.IsDead()) return false;
+        if (t is turretTask[0] || t is turretTask[1] || t is labTask) return true;
+        for (uint i = 0; i < helpTasks.length(); ++i) if (t is helpTasks[i]) return true;
+        return false;
+    }
+    IUnitTask@ Help(CCircuitUnit@ frame)
+    {
+        for (int i = int(helpTasks.length()) - 1; i >= 0; --i)
+            if (helpTasks[i] is null || helpTasks[i].IsDead()) helpTasks.removeAt(i);
+        IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, frame, 30 * SECOND));
+        if (t !is null) helpTasks.insertLast(t);
+        return t;
+    }
+
     // Builder::AiMakeTask asks here before Spam
     IUnitTask@ BuilderTask(CCircuitUnit@ u)
     {
-        if (!Enabled() || !funded || u is null || !u.circuitDef.IsMobile() || UnitHelpers::IsCommander(u.circuitDef)) return null;
+        if (!Enabled() || u is null || !u.circuitDef.IsMobile() || UnitHelpers::IsCommander(u.circuitDef)) return null;
+        // A builder on a cluster order keeps it. Native re-asks a builder every few
+        // seconds and swaps when the answer is another kind; this used to answer null
+        // for any builder already on a construction, so FRONT's reclaim and eco
+        // ladder took it. Played 2026-10-19 (All That Simmers): team 15's turret 1
+        // builder went to reclaim a solar in the same frame, the order sat 120 s
+        // unbuilt and the right lane never had a turret; team 12's lab builder went
+        // to help an advanced fusion in the same frame.
+        if (decided && lane == 0) return null;   // no lane, or ours went to the next FRONT (Succession)
+        if (OwnsTask(u.task)) return u.task;
+        if (!funded) return null;
         if (Decide() == 0) return null;
         IBuilderTask@ current = u.task is null ? null : cast<IBuilderTask>(u.task);
         if (current !is null && Task::BuildType(current.GetBuildType()) < Task::BuildType::REPAIR) return null;
@@ -697,7 +996,7 @@ namespace EdgeLanes {
             CCircuitUnit@ t = aiBuilderMgr.FindOwnNear(turretSite[i], 56.0f, nano);
             if (t !is null && t.GetBuildProgress() >= 1.0f) { ++standing; turretFrame[i] = -1; turretFails[i] = 0; turretOrder[i] = -1; continue; }
             if (t is null) @t = aiBuilderMgr.FindUnfinishedNear(turretSite[i], 56.0f, nano);
-            if (t !is null) { turretOrder[i] = -1; return aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, t, 30 * SECOND)); }
+            if (t !is null) { turretOrder[i] = -1; return Help(t); }
             IUnitTask@ joined = Join(turretTask[i]);
             if (joined !is null) return joined;
             if (turretTask[i] !is null && !turretTask[i].IsDead()) { pending = true; continue; }
@@ -720,7 +1019,7 @@ namespace EdgeLanes {
         // 2. the lab, once both turrets stand (or the turret orders gave up)
         CCircuitUnit@ f = Lab();
         if (f !is null) {
-            if (f.GetBuildProgress() < 1.0f) return aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, f, 30 * SECOND));
+            if (f.GetBuildProgress() < 1.0f) return Help(f);
             return null;   // it stands; its turrets assist it
         }
         if (pending) return null;   // a turret order still lives: the cluster waits
@@ -750,6 +1049,23 @@ namespace EdgeLanes {
         }
         IUnitTask@ joined = Join(labTask);
         if (joined !is null) return joined;
+        if (labTask !is null && labTask.IsDead()) {
+            // the order ended and Lab() found no lab of it: native had no site
+            @labTask = null;
+            ++labDeadOrders;
+            labRetryFrame = ai.frame + EdgeLabRetrySeconds * SECOND;
+            GenericHelpers::LogUtil("[EdgeLanes] the " + Name(lane) + " lane lab order ended with no lab (" + labDeadOrders + " of "
+                + EdgeLabDeadOrders + "); next try in " + EdgeLabRetrySeconds + " s", 1);
+        }
+        if (labDeadOrders >= EdgeLabDeadOrders || labOrders >= EdgeLabOrders) {
+            if (!labGaveUp) {
+                labGaveUp = true;
+                GenericHelpers::LogUtil("[EdgeLanes] the " + Name(lane) + " lane lab: " + labOrders + " order(s), " + labDeadOrders
+                    + " with no lab; no more lane lab orders", 1);
+            }
+            return null;
+        }
+        if (ai.frame < labRetryFrame) return null;
         if (labTask !is null && !labTask.IsDead()) {
             if (ai.frame - labOrderFrame < 300 * SECOND) return null;
             aiBuilderMgr.AbortTask(labTask);   // the order never became a frame: plan again
@@ -764,6 +1080,8 @@ namespace EdgeLanes {
         if (lab.maxThisUnit <= lab.count) lab.maxThisUnit = lab.count + 1;
         if (!lab.IsAvailable(ai.frame)) return null;
         @labTask = aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::HIGH, lab, site, product, 0.0f, false, true, 300 * SECOND));
+        if (labTask is null) return null;
+        ++labOrders;
         labOrderFrame = ai.frame;
         GenericHelpers::LogUtil("[EdgeLanes] " + u.circuitDef.GetName() + " " + u.id + " orders the " + Name(lane) + " lane "
             + lab.GetName() + " at (" + int(site.x) + "," + int(site.z) + ") (" + standing + " of 2 turrets stand)", 1);
@@ -785,7 +1103,7 @@ namespace EdgeLanes {
         if (d.maxThisUnit < d.count + 50) d.maxThisUnit = d.count + 50;
         if (!d.IsAvailable(ai.frame)) return null;
         if (Spam::RouteFor(factory) is null) return null;
-        factory.CmdFactoryRoute(Spam::RouteOf(factory));
+        Spam::SendFactoryRoute(factory, Spam::RouteOf(factory));
         routeSent = Spam::routesVersion;
         @repeat = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::NORMAL, d,
             factory.GetPos(ai.frame), 64.f, true));

@@ -691,7 +691,10 @@ namespace RezReplenish {
         for (uint i = 0; i < giftQueue.length() && recipient < 0; ++i)
             if (GiftReadyFor(giftQueue[i], allowed) > 0) recipient = giftQueue[i];
         if (recipient < 0) return;
-        CCircuitUnit@ u = ai.GetTeamUnit(rezIds[rezIds.length() - 1]);   // the newest
+        int giftIndex=int(rezIds.length())-1;
+        while (giftIndex>=0 && DefensiveGroups::CrewOwner(rezIds[giftIndex]) !is null) --giftIndex;
+        if (giftIndex<0) return;
+        CCircuitUnit@ u = ai.GetTeamUnit(rezIds[giftIndex]);   // newest free bot
         if (u is null || u.circuitDef is null) return;
         const int unitId = u.id;
         const string name = u.circuitDef.GetName();
@@ -702,7 +705,7 @@ namespace RezReplenish {
         ++giftsGiven;
         const int64 left = _Get(giftPending, recipient, 1) - 1;
         _Set(giftPending, recipient, left);
-        rezIds.removeLast();
+        rezIds.removeAt(uint(giftIndex));
         --rezFinished; --rezAll; lastRezAll = rezAll;
         AiSendMessage(MSG + "|sent|" + unitId + "|" + name, recipient);
         GenericHelpers::LogUtil("[RezRep] give unit=" + unitId + " def=" + name + " to=" + recipient + " left=" + left

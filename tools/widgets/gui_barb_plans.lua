@@ -70,7 +70,14 @@ end
 -- variables directly. Here they are locals mirrored from WG.barb once a
 -- second (refreshTeams); the closures see each reassignment. Without the hub
 -- the roster is empty and nothing is requested from any AI.
-local spEcho, spGetGameFrame, spSendSkirmishAIMessage = Spring.Echo, Spring.GetGameFrame, Spring.SendSkirmishAIMessage
+local spEcho, spGetGameFrame = Spring.Echo, Spring.GetGameFrame
+-- BAR PR #10241 (2026-11-30): user widgets cannot call Spring.SendSkirmishAIMessage; the hub's
+-- SendAI writes the AI's command file instead (gui_barb_team_link.lua, cmdOutbox).
+local function spSendSkirmishAIMessage(team, msg)
+	local h = WG.barb
+	if h and h.SendAI then return h.SendAI(team, msg) end
+	return Spring.SendSkirmishAIMessage(team, msg)
+end
 local aiOrder, ais = {}, {}
 local selected, selectedAlly = nil, nil
 
@@ -1364,27 +1371,25 @@ territory = (function()   -- declared before the lanes module, which calls terri
         local r, g, b = Spring.GetTeamColor(team)
         return r or 1, g or 1, b or 1, alpha
     end
-    local function ring(x, y, z, radius, n)
-        gl.BeginEnd(GL.LINE_LOOP, function()
-            for a = 0, (n or 20) - 1 do local t = a / (n or 20) * 2 * math.pi; gl.Vertex(x + math.cos(t) * radius, y, z + math.sin(t) * radius) end
-        end)
+    -- Memory (owner 2026-11-01 fix, re-applied on Cent's split widgets 2026-11-17):
+    -- these draw every frame for every spot (170+ on a big map). A function()
+    -- passed to gl.BeginEnd is a new closure per call, ~50 KB of garbage per
+    -- frame (BAR's "allocates 6-15 MB per second" warning). The emitters are
+    -- created once and take their values through gl.BeginEnd's extra arguments.
+    local function polyVerts(x, y, z, radius, sides, turn)
+        for a = 0, sides - 1 do local t = turn + a / sides * 2 * math.pi; gl.Vertex(x + math.cos(t) * radius, y, z + math.sin(t) * radius) end
     end
-    local function disc(x, y, z, radius)
-        gl.BeginEnd(GL.TRIANGLE_FAN, function()
-            gl.Vertex(x, y, z)
-            for a = 0, 20 do local t = a / 20 * 2 * math.pi; gl.Vertex(x + math.cos(t) * radius, y, z + math.sin(t) * radius) end
-        end)
+    local function discVerts(x, y, z, radius)
+        gl.Vertex(x, y, z)
+        for a = 0, 20 do local t = a / 20 * 2 * math.pi; gl.Vertex(x + math.cos(t) * radius, y, z + math.sin(t) * radius) end
     end
-    local function poly(x, y, z, radius, sides, turn)
-        gl.BeginEnd(GL.LINE_LOOP, function()
-            for a = 0, sides - 1 do local t = (turn or 0) + a / sides * 2 * math.pi; gl.Vertex(x + math.cos(t) * radius, y, z + math.sin(t) * radius) end
-        end)
+    local function crossVerts(x, y, z, r)
+        gl.Vertex(x - r, y, z - r); gl.Vertex(x + r, y, z + r); gl.Vertex(x - r, y, z + r); gl.Vertex(x + r, y, z - r)
     end
-    local function cross(x, y, z, r)
-        gl.BeginEnd(GL.LINES, function()
-            gl.Vertex(x - r, y, z - r); gl.Vertex(x + r, y, z + r); gl.Vertex(x - r, y, z + r); gl.Vertex(x + r, y, z - r)
-        end)
-    end
+    local function ring(x, y, z, radius, n) gl.BeginEnd(GL.LINE_LOOP, polyVerts, x, y, z, radius, n or 20, 0) end
+    local function disc(x, y, z, radius) gl.BeginEnd(GL.TRIANGLE_FAN, discVerts, x, y, z, radius) end
+    local function poly(x, y, z, radius, sides, turn) gl.BeginEnd(GL.LINE_LOOP, polyVerts, x, y, z, radius, sides, turn or 0) end
+    local function cross(x, y, z, r) gl.BeginEnd(GL.LINES, crossVerts, x, y, z, r) end
     local SPOT = 44
     -- Membership checks reuse the lane selection; no geometry rebuild or
     -- per-frame filtered arrays. Territory spots remain a separate layer.
@@ -2049,6 +2054,9 @@ do
     local colours = {zone={0.18,0.55,0.9,0.5}, corridor={0.45,0.8,1,0.6},
         p={0.3,0.8,1,0.9}, h={0.35,0.55,0.75,0.6}, c={1,0.85,0.35,0.95},
         s={0.4,1,0.8,0.95}, b={0.3,0.55,0.7,0.35}, t={1,0.65,0.3,0.8},
+        q={0.8,0.8,0.9,0.45},   -- a pad's blueprint bay not held yet (its ground still blocked)
+        i={1,0.45,0.85,0.85},   -- a queued job's site claim (FRONT eco ladder, converters, porc, tactical, AA)
+        x={1,0.25,0.2,0.9},     -- a queued job whose site claim was refused (it waits)
         resource={1,0.55,0.25,0.9}}
     local dirs = {[0]={0,1}, {1,0}, {0,-1}, {-1,0}}
     local function dispose(d) if d and d.list then gl.DeleteList(d.list); d.list=nil end end
@@ -2536,7 +2544,7 @@ function tabUI.drawBlueprints(K, left, right, top, bottom)
 		{ I.close, "Hide", "plansOff", A.plansOff, "Hide blueprints and stop requesting snapshots", mode == nil },
 	})
 	y = K.statusLine(left, right, y, blueprints.Status(), nil, nil)
-	y = K.statusLine(left, right, y, "cyan = planned, grey = held or built, yellow = claimed, mint = under construction", nil, "planLegend")
+	y = K.statusLine(left, right, y, "cyan = planned, grey = held or built, yellow = claimed, mint = under construction, pale = pad bay waiting, pink = queued job, red = job blocked", nil, "planLegend")
 	y = K.statusLine(left, right, y, "orange X = protected metal or geo, arrows = factory exit; updates within 4 game seconds", nil, nil)
 	return y
 end

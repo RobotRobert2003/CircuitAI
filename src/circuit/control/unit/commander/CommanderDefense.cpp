@@ -21,6 +21,7 @@
 #include "Weapon.h"
 #include "WeaponMount.h"
 #include <cstdlib>
+#include <limits>
 
 namespace circuit {
 using springai::AIFloat3;
@@ -50,13 +51,16 @@ bool CCommanderController::SetDefenseRule(int slot,const std::string& key,float 
             key=="baseline_health"?&defenseSettings.baselineHealth:key=="stable_seconds"?&defenseSettings.stableSeconds:
             key=="stable_distance"?&defenseSettings.stableDistance:key=="urgent_band"?&defenseSettings.urgentBand:
             key=="shield_in_plasma_zone"?&defenseSettings.shieldInPlasmaZone:key=="shield_safe_seconds"?&defenseSettings.shieldSafeSeconds:
-            key=="approach"?&defenseSettings.approach:key=="seat_grace"?&defenseSettings.seatGrace:nullptr;
+            key=="approach"?&defenseSettings.approach:key=="seat_grace"?&defenseSettings.seatGrace:
+            key=="surplus_t2_only"?&defenseSettings.surplusT2Only:key=="surplus_front_window"?&defenseSettings.surplusFrontWindow:nullptr;  // owner 2026-11-30
         if(!field) return false;
         *field=value;
     } else {
         if(slot<0 || slot>=dp::MAX_RULES) return false;
         auto& r=defenseRules[slot];
-        int* integer=key=="def"?&r.def:key=="band"?&r.band:key=="limit"?&r.limit:key=="fallback_for"?&r.fallbackFor:nullptr;
+        int* integer=key=="def"?&r.def:key=="band"?&r.band:key=="limit"?&r.limit:key=="fallback_for"?&r.fallbackFor:
+            key=="pad_limit"?&r.padLimit:  // owner 2026-11-30: pad cap surplus cannot raise
+            key=="surplus_step"?&r.surplusStep:key=="surplus_count"?&r.surplusCount:nullptr;  // owner 2026-11-30: surplus series
         if(integer) {
             if(value!=std::floor(value) || (key=="def" && !ai->GetCircuitDefSafe(int(value)))) return false;
             // D-469: an earlier slot, so one in-order pass has its reason.
@@ -404,6 +408,24 @@ IUnitTask* CCommanderController::GroupPlannedDefense(CCircuitUnit* unit,CCircuit
     // D-469: this pass's reason per slot, for rules that stand in for an
     // earlier slot; a skipped slot stays DISABLED and opens no fallback.
     std::array<dp::Reason,dp::MAX_RULES> reasons;reasons.fill(dp::Reason::DISABLED);
+    // Owner 2026-11-30: surplus porc follows one series per pad (the group radius): the rule with the lowest
+    // surplus_step whose count there is under its surplus_count (2 T2 artillery, then 1 T2 pop-up, then 1
+    // heavy), and only while the anchor is within surplus_front_window of the held front. Profiles with no
+    // surplus_step keep every rule's surplus. MAX_RULES compares plus one lane projection per decision.
+    bool seriesMode=false;int surplusSlot=-1;
+    for(int i=0,step=std::numeric_limits<int>::max();i<dp::MAX_RULES;++i) {
+        const auto& r=defenseRules[i];
+        if(r.surplusStep<=0) continue;
+        seriesMode=true;
+        if(r.def>=0 && r.priority>0 && defenseCounts[i]<r.surplusCount && r.surplusStep<step) {step=r.surplusStep;surplusSlot=i;}
+    }
+    bool surplusFront=true;
+    if(defenseSettings.surplusFrontWindow>0) {
+        auto* battle=ai->GetBattle();
+        const float held=battle->GetLaneHeldProgress();
+        surplusFront=battle->GetFrontLaneLength()>0 && held>=0
+            && battle->GetFrontLaneProgress(anchor->GetPos(frame))>=held-defenseSettings.surplusFrontWindow;
+    }
     // One rule against one builder set. False: not offered this pass
     // (disabled, unavailable, placement retry, closed fallback, unstable).
     const auto assess=[&](int i,const DefenseBuilders& seats,std::array<dp::Reason,dp::MAX_RULES>& why,
@@ -424,8 +446,10 @@ IUnitTask* CCommanderController::GroupPlannedDefense(CCircuitUnit* unit,CCircuit
             && dp::Residual(defenseDemand[k].health,defenseActive[k],defensePending[k])>0
             && defenseDemand[k].value>=def->GetCostM()*rule.valueRatio);
         result.band=dp::UrgencyBand(rule.band,int(defenseSettings.urgentBand),immediate,benefit);
-        const auto surplus=dp::EvaluateSurplus(defenseSettings,rule,project,economy,defenseCounts[i]);
-        if(dp::Better(surplus,result)) result=surplus;
+        if(surplusFront && (!seriesMode || i==surplusSlot)) {  // owner 2026-11-30: the surplus series + front window
+            const auto surplus=dp::EvaluateSurplus(defenseSettings,rule,project,economy,defenseCounts[i]);
+            if(dp::Better(surplus,result)) result=surplus;
+        }
         why[i]=result.reason;
         return true;
     };
@@ -509,6 +533,8 @@ IUnitTask* CCommanderController::GroupPlannedDefense(CCircuitUnit* unit,CCircuit
             def->GetDef()->GetName(),own->GetDef()->GetName(),waited);
         selected=defenseOwnChoice;best=defenseOwnEvaluation;def=own;ownChoice=true;
     }
+    // Owner 2026-11-30: surplus porc is built by T2 group seats only.
+    if(best.surplus && defenseSettings.surplusT2Only>0 && !T2Seat(unit)) return skip("surplus_t2_only");
     const auto project=DefenseProject(def,DefenseFactsFor(def),seats);
     const auto admission=best.surplus
         ?dp::EvaluateSurplus(defenseSettings,defenseRules[selected],project,economy,defenseCounts[selected])
@@ -526,6 +552,9 @@ IUnitTask* CCommanderController::GroupPlannedDefense(CCircuitUnit* unit,CCircuit
     for(const auto& offset:offsets) if(auto* task=GroupBuild(unit,def,center+offset,false,selected,best.surplus)) {
         ai->LOG("[DefensePlanner] choice=%s band=%i ready=%.1f score=%.5f surplus=%i own=%i",def->GetDef()->GetName(),best.band,best.ready,best.score,int(best.surplus),int(ownChoice));
         TrackGroupJob(task,supportAnchor<0); defenseNext=defenseDecisionNext=0;
+        // Owner 2026-11-02: gates passed with enemies seen in the planner radius
+        // (this second's assessment) commits the job; see GroupProjectAllowed.
+        CommitExpansionJob(task,!best.surplus && defenseLocalDanger);
         return task;
     }
     defenseReason+=" placement_blocked";

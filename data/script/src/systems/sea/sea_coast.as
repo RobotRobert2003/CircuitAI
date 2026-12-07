@@ -400,7 +400,7 @@ namespace SeaCoast {
         @t=Metal(u); if (t !is null) return t;
         return aiBuilderMgr.Enqueue(TaskB::Wait(5*SECOND));
     }
-    IUnitTask@ Produce(CCircuitUnit@ factory) {
+    IUnitTask@ Produce(CCircuitUnit@ factory,bool constructorsOnly=false) {
         if (!Active() || factory is null) return null;
         const string side=UnitHelpers::GetSideForUnitName(factory.circuitDef.GetName());
         const bool t1=factory.circuitDef.GetName()==UnitHelpers::GetT1BotLabForSide(side);
@@ -412,6 +412,7 @@ namespace SeaCoast {
         Task::RecruitType kind=Task::RecruitType::BUILDPOWER;
         const int desired=t1 ? AiMin(8,3+int(aiEconomyMgr.metal.income/30)) : 2;
         if (product is null || product.count+aiFactoryMgr.GetPendingRecruitCount(product)>=desired) {
+            if (constructorsOnly) return null;
             array<string> combat;
             if (t1) { combat.insertLast(side=="armada" ? "armham" : side=="cortex" ? "corthud" : "legcen"); combat.insertLast(side=="armada" ? "armrock" : side=="cortex" ? "corstorm" : "legbal"); }
             else { combat.insertLast(side=="armada" ? "armmav" : side=="cortex" ? "corcan" : "leginc"); combat.insertLast(side=="armada" ? "armfido" : side=="cortex" ? "cormort" : "legshot"); }
@@ -427,7 +428,7 @@ namespace SeaCoast {
             Open(product); IUnitTask@ task=SeaFactories::Recruit(factory,product,kind);
             if (task !is null) return task;
         }
-        return aiFactoryMgr.Enqueue(TaskS::Wait(false,2*SECOND));
+        return constructorsOnly ? null : aiFactoryMgr.Enqueue(TaskS::Wait(false,2*SECOND));
     }
     void Garrison() {
         if (sectors.length()==0 || ai.frame% (5*SECOND)!=0) return;

@@ -169,8 +169,11 @@ void CControllerRegistry::Update() {
 	for (auto& g : groups) g->Update();  // D-430: after the members decided this frame
 }
 
-void CControllerRegistry::Damaged(CCircuitUnit* unit) {
-	if (IUnitController* c = Controlling(unit->GetId())) c->Damaged(unit);
+void CControllerRegistry::Damaged(CCircuitUnit* unit, CEnemyInfo* attacker) {
+	if (IUnitController* c = Controlling(unit->GetId())) {
+		c->DamagedBy(unit, attacker);
+		c->Damaged(unit);
+	}
 }
 
 void CControllerRegistry::WeaponFired(int unitId, int weaponDefId) {

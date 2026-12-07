@@ -13,9 +13,12 @@
 #include "unit/OwnedDefinitionIndex.h"
 #include "unit/ally/AllyTeam.h"
 #include "util/Defines.h"
+#include "util/LogLevel.h"
+#include "util/Utils.h"
 
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <map>
 #include <set>
 #include <vector>
@@ -49,7 +52,8 @@ namespace circuit {
 #define ERROR_LOAD				(ERROR_UNKNOWN + EVENT_LOAD)
 #define ERROR_SAVE				(ERROR_UNKNOWN + EVENT_SAVE)
 #define ERROR_ENEMY_CREATED		(ERROR_UNKNOWN + EVENT_ENEMY_CREATED)
-#define LOG(fmt, ...)	GetLog()->DoLog(utils::string_format(std::string(fmt), ##__VA_ARGS__).c_str())
+// Level-gated (util/LogLevel.h): a gated line is dropped before it is formatted.
+#define LOG(fmt, ...)	LogLevelled(fmt, ##__VA_ARGS__)
 
 class CGameAttribute;
 class CSetupManager;
@@ -168,8 +172,12 @@ public:
 	void GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId);
 	// D-387: one unit; forgotten locally only when the engine accepts it.
 	bool GiveUnitIfAccepted(CCircuitUnit* unit, int newTeamId);
+	// True while a unit handed to another team runs through UnitDestroyed: the
+	// modules forget it, but it was not lost (the brace must not react, Carrot 12-02).
+	bool IsGivingUnit() const { return givingUnit; }
 	void Garbage(CCircuitUnit* unit, const char* reason);
 	CCircuitUnit* GetTeamUnit(ICoreUnit::Id unitId) const;
+	bool IsOwnedUnit(const CCircuitUnit* unit) const;
 	const Units& GetTeamUnits() const { return teamUnits; }
     unsigned int GetOwnedUnitRevision() const { return ownedUnitRevision; }
     const std::set<int>& GetOwnedUnitIdsForDef(const CCircuitDef* def) const {
@@ -207,6 +215,10 @@ private:
 	void UpdateActions();
 
 	Units teamUnits;  // owner
+	bool givingUnit = false;  // see IsGivingUnit
+	// Simulation-thread pointer index: validate before dereferencing borrowed
+	// handles. Updated with teamUnits; O(U) memory and average O(1) checks.
+	std::unordered_set<const CCircuitUnit*> ownedUnits;
     OwnedDefinitionIndex ownedDefinitions;
     unsigned int ownedUnitRevision = 0;
 	EnemyInfos enemyInfos;  // owner
@@ -246,7 +258,7 @@ public:
 	/*const */CircuitDefs& GetCircuitDefs() /*const */{ return defsById; }
 	CCircuitDef* GetCircuitDef(const char* name);
 	bool IsValidUnitDefId(CCircuitDef::Id unitDefId) const {
-		return /*(unitDefId > 0) && */((size_t)unitDefId < defsById.size());
+		return (unitDefId > 0) && (static_cast<size_t>(unitDefId) <= defsById.size());
 	}
 	CCircuitDef* GetCircuitDef(CCircuitDef::Id unitDefId) {
 		return &defsById[unitDefId - 1];
@@ -301,6 +313,13 @@ public:
 	CGameAttribute* GetGameAttribute() const { return gameAttribute.get(); }
 	const std::shared_ptr<CScheduler>& GetScheduler() { return scheduler; }
 	int GetLastFrame()    const { return lastFrame; }
+	// Owner 2026-11-06: the attacker id of the UnitDamaged event being dispatched
+	// (-1 unknown); lets the commander tell friendly fire from an unseen shooter.
+	int GetDamageAttackerId() const { return damageAttackerId; }
+	// Owner 2026-11-07: weapon def id and engine direction (towards the
+	// shooter) of the same UnitDamaged event; -1 / zero when unknown.
+	int GetDamageWeaponId() const { return damageWeaponId; }
+	const springai::AIFloat3& GetDamageDir() const { return damageDir; }
 	int GetSkirmishAIId() const { return skirmishAIId; }
 	int GetTeamId()       const { return teamId; }
 	int GetAllyTeamId()   const { return allyTeamId; }
@@ -311,6 +330,13 @@ public:
 	CEngine*              GetEngine()     const { return engine.get(); }
 	springai::Cheats*     GetCheats()     const { return cheats.get(); }
 	springai::Log*        GetLog()        const { return log.get(); }
+	template<typename F, typename... Args>
+	void LogLevelled(const F& fmt, Args... args) const {
+		if (!loglevel::Pass(fmt)) {
+			return;
+		}
+		log->DoLog(utils::string_format(std::string(fmt), args...).c_str());
+	}
 	springai::Game*       GetGame()       const { return game.get(); }
 	CMap*                 GetMap()        const { return map.get(); }
 	springai::Lua*        GetLua()        const { return lua.get(); }
@@ -387,6 +413,9 @@ private:
 	bool isResigned : 1;
 	bool isSlave : 1;
 	int lastFrame;
+	int damageAttackerId = -1;
+	int damageWeaponId = -1;
+	springai::AIFloat3 damageDir;
 	int skirmishAIId;
 	int teamId;
 	int allyTeamId;
@@ -437,6 +466,7 @@ private:
 	std::vector<std::shared_ptr<IModule>> modules;
 
 	friend class CInitScript;
+	friend class CWidgetState;  // widget command file -> LuaMessage
 	CInitScript* script;  // owner
 	struct SCategoryInfo {
 		int air;  // over surface

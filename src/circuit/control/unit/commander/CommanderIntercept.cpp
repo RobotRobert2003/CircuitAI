@@ -12,6 +12,7 @@
 #include "spring/SpringCallback.h"
 #include "spring/SpringUnit.h"
 #include "spring/SpringMap.h"
+#include "terrain/TerrainManager.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
 #include "Log.h"
@@ -25,6 +26,7 @@ namespace circuit {
 using springai::AIFloat3;
 using commander::Point;
 static Point P(const AIFloat3& p) { return {p.x,p.z}; }
+static AIFloat3 F(Point p,float y=0) { return {p.x,y,p.z}; }
 
 const CCommanderController::Definition& CCommanderController::DefinitionFor(CCircuitDef* def) {
     auto [it,inserted]=definitions.try_emplace(def->GetId());
@@ -108,7 +110,7 @@ bool CCommanderController::CloakSafe(CCircuitUnit* unit,Point from,Point to,floa
     return false;
 }
 
-bool CCommanderController::Fire(CCircuitUnit* unit,State& s,const commander::Line& line,int frame,bool acceptT3Risk,bool acceptJamRisk) {
+bool CCommanderController::Fire(CCircuitUnit* unit,State& s,const commander::Line& line,int frame,bool acceptT3Risk,bool acceptJamRisk,bool forced) {
     const auto pos=unit->GetPos(frame); const float range=unit->GetDGunRange()-12;
     auto* def=unit->GetCircuitDef();
     if(acceptT3Risk) {
@@ -148,7 +150,7 @@ bool CCommanderController::Fire(CCircuitUnit* unit,State& s,const commander::Lin
     // line shot or fallback shot must not bypass T3 death-blast protection.
     // O(local contacts), only when issuing a shot; definitions are AI-owned
     // immutable caches. Predict the same intersections used by shot claims.
-    if(cfg->t3.trade<=0 && !acceptT3Risk && !acceptJamRisk) {
+    if(cfg->t3.trade<=0 && !acceptT3Risk && !acceptJamRisk && !forced) {
         const auto& cap=ai->GetMilitaryManager()->GetRangedWorld()->CapabilitiesFor(def);
         const int armor=std::max(0,def->GetDef()->GetArmorType());
         float blast=0; bool t3=false;
@@ -164,7 +166,8 @@ bool CCommanderController::Fire(CCircuitUnit* unit,State& s,const commander::Lin
             const auto& explosion=DefinitionFor(targetDef);
             if(!explosion.t3 && !s.t3.afus) continue;
             t3=true;
-            if(!explosion.blastDamage.empty()) blast+=commander::BlastDamage(
+            // Owner 2026-10-20: only a killing hit sets off the death blast.
+            if(!explosion.blastDamage.empty() && c.health<=c.damage*1.15f) blast+=commander::BlastDamage(
                 explosion.blastDamage[std::min(size_t(armor),explosion.blastDamage.size()-1)],
                 explosion.blastRadius,explosion.blastEdge,commander::Length(hit-P(pos))-cap.radius);
         }
@@ -196,6 +199,180 @@ bool CCommanderController::Fire(CCircuitUnit* unit,State& s,const commander::Lin
     s.route.clear(); Transition(unit,s,Mode::PENDING,frame);
     TRY_UNIT(ai,unit,unit->GetUnit()->DGunPosition(aim,0,frame+30);)
     ai->LOG("[Commander] unit=%i shot_pending target=%i kills=%i value=%.1f energy=%.1f",unit->GetId(),line.target,line.kills,line.value,ai->GetEconomyManager()->GetEnergyCur());
+    return true;
+}
+
+
+// Owner 2026-10-20 (ported onto the D-388 controller in the 2026-11-01 merge):
+// a Juggernaut, Titan, Behemoth or Sol Invictus in D-gun reach is shot first,
+// ahead of the T3 plan and every withdrawal. priority_dgun 0 turns it off.
+bool CCommanderController::PriorityDGun(CCircuitUnit* unit,State& s,int frame) {
+    if(!priorityResolved) {
+        priorityResolved=true;
+        // Juggernaut, Titan, Behemoth, Sol Invictus (and its archaic version).
+        for(const char* name:{"corkorg","armbanth","corjugg","legeheatraymech","legeheatraymech_old"})
+            if(auto* d=ai->GetCircuitDef(name)) priorityDefs.insert(d->GetId());
+    }
+    // Our own pending override shot: WeaponFired clears pending on dispatch.
+    if(s.priorityShot>=0) {
+        if(s.pending<0 || unit->GetDGunReloadFrame()>frame) {
+            if(s.pending>=0) { s.fired=frame; s.pending=-1; }
+            ai->LOG("[CommanderPriority] unit=%i target=%i action=fired aim=%.1fs frame=%i",
+                unit->GetId(),s.priorityTarget,float(frame-s.priorityShot)/FRAMES_PER_SEC,frame);
+            s.priorityShot=-1;
+        } else if(frame-s.pending>30) {
+            ai->LOG("[CommanderPriority] unit=%i target=%i action=timeout frame=%i",unit->GetId(),s.priorityTarget,frame);
+            s.pending=-1; s.leaseUntil=0; s.priorityShot=-1;
+            ai->GetAllyTeam()->GetCommanderShots().Release(ai->GetTeamId(),unit->GetId());
+        } else return true;
+    }
+    // Owner 2026-11-04: a member of an enemy T1/T2 group worth heavy_metal or
+    // more is shot here too once in D-gun reach, ahead of the keep-out
+    // withdrawal its disc starts; one at most heavy_leash beyond reach is
+    // stepped toward (short leash), never farther. A health retreat keeps only T3 shots.
+    const bool listedOn=cfg->combat.priorityDGun>0 && !priorityDefs.empty();
+    const bool heavyOn=cfg->safety.heavyNoChase>0 && !HealthRetreat(unit);
+    if(!listedOn && !heavyOn) return false;
+    const AIFloat3 pos=unit->GetPos(frame);
+    if(pos.y<0.f) return false; // BAR D-guns do not fire submerged
+    auto* def=unit->GetCircuitDef();
+    const float range=unit->GetDGunRange()-12;
+    const float speed=std::max(1.f,def->GetDGunDef()->GetDef()->GetProjectileSpeed()*30.f);
+    const float width=std::min(24.f,std::max(4.f,def->GetDGunDef()->GetAoe()*.25f));
+    // Nearest listed unit in reach: the shot's lane must pass through its body
+    // (half its radius past the D-gun's end), on the surface, and no friendly
+    // commander in the lane. Other friendlies in the lane are accepted losses.
+    // Out of reach but within t3_distance, the nearest one is closed on
+    // directly instead (no hidden-station, funding or screen declines).
+    const commander::Contact* target=nullptr; commander::Line best; float nearest=1e9f; bool bestListed=false;
+    const commander::Contact* chase=nullptr; float chaseDistance=std::min(cfg->combat.scan,cfg->t3.distance);
+    const commander::Contact* leash=nullptr; float leashDistance=1e9f;
+    for(const auto& c:contacts) {
+        if(c.friendly || c.blocker || !c.targetable) continue;
+        auto* enemy=ai->GetEnemyInfo(c.id);
+        if(!enemy || !enemy->GetCircuitDef()) continue;
+        const bool listed=listedOn && priorityDefs.count(enemy->GetCircuitDef()->GetId())>0;
+        if(!listed && !(heavyOn && !c.reserved && HeavyGroup(int(&c-contacts.data())))) continue;
+        const float distance=commander::Length(c.pos-P(pos));
+        if(distance>range+c.radius*.5f) {
+            // A listed T3 is closed on from t3_distance; a heavy group member
+            // only from at most heavy_leash beyond reach.
+            // Owner 2026-11-06: under the doctrine a T3 is closed on only by its 2-second rule.
+            if(listed && distance<chaseDistance && !DoctrineOn(unit)) { chaseDistance=distance; chase=&c; }
+            else if(!listed && distance<=range+c.radius*.5f+cfg->safety.heavyLeash && distance<leashDistance
+                && std::abs(c.height-std::max(0.f,pos.y))<=range*.5f) { leashDistance=distance; leash=&c; }
+            continue;
+        }
+        // A listed T3 outranks any heavy T1/T2; within a class, the nearest.
+        if(target && (bestListed && !listed)) continue;
+        if(target && bestListed==listed && distance>=nearest) continue;
+        if(std::abs(c.height-std::max(0.f,pos.y))>range*.5f) continue;
+        const Point lead=c.pos+c.velocity*(distance/speed);
+        commander::Line line; line.direction=commander::Normal(lead-P(pos));
+        if(commander::Length(line.direction)<.5f) continue;
+        if(!listed) {
+            // A heavy T1/T2 is not worth friendly losses: any friendly in the
+            // swept lane vetoes it (the ordinary line rule), and the lane must hit it.
+            const auto scored=commander::ScoreLine(contacts,P(pos),lead-P(pos),range,speed,width,
+                cfg->combat.killReward,cfg->combat.friendlyMargin,c.id);
+            if(scored.blocked || !scored.requiredHit) continue;
+        }
+        bool commanderInLane=false;
+        for(const auto& f:contacts) {
+            if(!f.friendly || !f.blocker) continue;
+            const float along=commander::Dot(f.pos-P(pos),line.direction);
+            const Point d=f.pos+f.velocity*(std::max(0.f,along)/speed)-P(pos);
+            if(commander::Dot(d,line.direction)>=0 && commander::Intersects(d,line.direction,range,f.radius+width+cfg->combat.friendlyMargin)) {
+                commanderInLane=true; break;
+            }
+        }
+        if(commanderInLane) continue;
+        line.target=c.id; line.value=c.cost; line.requiredHit=true;
+        target=&c; best=line; nearest=distance; bestListed=listed;
+    }
+    if(!target) {
+        s.priorityInReach=-1;
+        if(chase!=nullptr) return PriorityApproach(unit,s,*chase,chaseDistance,frame);
+        // The short leash: only with the D-gun ready to fire on arrival.
+        return leash!=nullptr && unit->IsDGunReady(frame,ai->GetEconomyManager()->GetEnergyCur())
+            && PriorityApproach(unit,s,*leash,leashDistance,frame,true);
+    }
+    if(s.priorityTarget!=target->id || s.priorityInReach<0) {
+        s.priorityTarget=target->id; s.priorityInReach=frame;
+        ai->LOG("[CommanderPriority] unit=%i target=%i def=%s action=in_reach distance=%.0f range=%.0f heavy=%i frame=%i",
+            unit->GetId(),target->id,ai->GetEnemyInfo(target->id)->GetCircuitDef()->GetDef()->GetName(),nearest,range,int(!bestListed),frame);
+    }
+    // Actual bank only: the shot outranks every other commander's reserve.
+    const float bank=ai->GetEconomyManager()->GetEnergyCur();
+    if(!unit->IsDGunReady(frame,bank)) {
+        if(frame%30<3) ai->LOG("[CommanderPriority] unit=%i target=%i action=wait reason=%s energy=%.0f frame=%i",
+            unit->GetId(),target->id,unit->GetDGunReloadFrame()>frame?"reload":"energy",bank,frame);
+        return false;
+    }
+    auto* task=dynamic_cast<CLeaseTask*>(unit->GetTask());
+    if(!task) {
+        auto* current=unit->GetTask();
+        task=ai->GetBuilderManager()->EnqueueLease(this,current);
+        ai->GetBuilderManager()->AssignTask(unit,task);
+        if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); return false; }
+        s.started=frame; s.conceal.requested=unit->GetUnit()->IsCloaked(); s.failed=0; ++operation;
+        writer.MoveState(unit,CCircuitDef::MoveType::HOLD_POS,"priority");
+        TRY_UNIT(ai,unit,unit->CmdStop();)
+    }
+    if(task->GetAssignees().size()!=1 || !task->GetAssignees().count(unit) || unit->GetDGunAct()) {
+        ai->LOG("[INVARIANT] INV-214 commander priority shot has competing owner unit=%i",unit->GetId());
+        task->Resume(unit); return true;
+    }
+    // Heavy T1/T2 priority targets use the ordinary blast-safety check. Only
+    // an actual T3 target satisfies the immediate-T3 invariant in Fire().
+    if(!Fire(unit,s,best,frame,target->t3)) return false;
+    s.priorityShot=frame;
+    ai->LOG("[CommanderPriority] unit=%i target=%i action=fire distance=%.0f in_reach=%.1fs energy=%.0f frame=%i",
+        unit->GetId(),target->id,nearest,float(frame-s.priorityInReach)/FRAMES_PER_SEC,bank,frame);
+    return true;
+}
+
+bool CCommanderController::PriorityApproach(CCircuitUnit* unit,State& s,const commander::Contact& target,float distance,int frame,bool shortLeash) {
+    auto* def=unit->GetCircuitDef();
+    const auto& cap=ai->GetMilitaryManager()->GetRangedWorld()->CapabilitiesFor(def);
+    const float shot=def->GetDGunDef()->GetCostE(),bank=ai->GetEconomyManager()->GetEnergyCur();
+    if(bank<shot) return false; // nothing to shoot with on arrival: ordinary withdrawal
+    const AIFloat3 pos=unit->GetPos(frame);
+    const float range=unit->GetDGunRange()-12;
+    const float speed=std::max(1.f,cap.speed);
+    // Meet it where it will be: lead by our travel time, stand range-40 off
+    // its centre on our side (the T3 plan's own station distance).
+    // A short-leash step (heavy group, owner 2026-11-04) never leads a target
+    // moving away: it closes on where the member stands, at most heavy_leash.
+    const Point lead=shortLeash?target.pos:target.pos+target.velocity*std::min(3.f,distance/speed);
+    AIFloat3 goal=F(lead+commander::Normal(P(pos)-lead)*std::max(0.f,range-40.f));
+    goal.y=ai->GetMap()->GetElevationAt(goal.x,goal.z);
+    if(goal.y<0 || !OnMap(goal) || !ai->GetTerrainManager()->CanReachAt(unit,goal,64)) {
+        if(shortLeash) return false; // never walk onto a heavy group member
+        goal=F(target.pos); goal.y=ai->GetMap()->GetElevationAt(goal.x,goal.z);
+        if(goal.y<0 || !OnMap(goal) || !ai->GetTerrainManager()->CanReachAt(unit,goal,64)) return false;
+    }
+    auto* task=dynamic_cast<CLeaseTask*>(unit->GetTask());
+    if(!task) {
+        auto* current=unit->GetTask();
+        task=ai->GetBuilderManager()->EnqueueLease(this,current);
+        ai->GetBuilderManager()->AssignTask(unit,task);
+        if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); return false; }
+        s.started=frame; s.conceal.requested=unit->GetUnit()->IsCloaked(); s.failed=0; ++operation;
+        writer.MoveState(unit,CCircuitDef::MoveType::HOLD_POS,"priority");
+        TRY_UNIT(ai,unit,unit->CmdStop();)
+    }
+    if(task->GetAssignees().size()!=1 || !task->GetAssignees().count(unit) || unit->GetDGunAct()) {
+        ai->LOG("[INVARIANT] INV-214 commander priority approach has competing owner unit=%i",unit->GetId());
+        task->Resume(unit); return true;
+    }
+    // Cloak the walk in when the bank also covers the shot; otherwise walk in
+    // visible. Either way the commander keeps closing.
+    const bool cloak=cap.cloak && bank>=shot+cap.cloakMoving*(distance/speed+1.f);
+    Conceal(unit,s,cloak); Transition(unit,s,Mode::APPROACH,frame);
+    Move(unit,s,goal,frame);
+    if(frame%30<3) ai->LOG("[CommanderPriority] unit=%i target=%i action=%s distance=%.0f goal=%.0f,%.0f cloak=%i frame=%i",
+        unit->GetId(),target.id,shortLeash?"leash_approach":"approach",distance,goal.x,goal.z,int(cloak),frame);
     return true;
 }
 

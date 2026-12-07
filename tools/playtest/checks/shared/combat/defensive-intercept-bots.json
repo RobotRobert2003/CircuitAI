@@ -1,0 +1,68 @@
+{
+  "stop_minute": 10,
+  "expect": [
+    {
+      "key": "loaded",
+      "pattern": "\\[RangedArena\\].*loaded",
+      "scope": "any",
+      "by_minute": 1
+    },
+    {
+      "key": "admitted",
+      "pattern": "\\[DefensiveGroups\\] opened comm-(?P<target>\\d+) squad=\\d+ members=[1-9]",
+      "scope": "any",
+      "by_minute": 2
+    },
+    {
+      "key": "donor accepted",
+      "pattern": "\\[DefensiveGroups\\] comm-(?P<target>\\d+) bot support accepted for team=0",
+      "scope": "any",
+      "by_minute": 3,
+      "same_as": "admitted"
+    },
+    {
+      "key": "donor produced",
+      "pattern": "\\[DefensiveGroups\\] comm-\\d+ bot support builds armpw",
+      "scope": "any",
+      "by_minute": 4,
+      "after_key": "donor accepted"
+    },
+    {
+      "key": "traded batch",
+      "pattern": "\\[DefensiveGroups\\] comm-(?P<target>\\d+) traded bot support count=8 team=0",
+      "scope": "any",
+      "by_minute": 8,
+      "same_as": "admitted"
+    },
+    {
+      "key": "gift joined",
+      "pattern": "\\[DefensiveGroups\\] comm-(?P<target>\\d+) bot gift joined id=\\d+",
+      "scope": "any",
+      "by_minute": 9,
+      "same_as": "admitted",
+      "after_key": "traded batch"
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Fix compilation errors",
+      "scope": "any"
+    },
+    {
+      "key": "crash",
+      "pattern": "Access violation|has crashed|Fatal:",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[RangedArena\\].*ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "invariant",
+      "pattern": "\\[INVARIANT\\]",
+      "scope": "any"
+    }
+  ]
+}

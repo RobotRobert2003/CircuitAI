@@ -79,17 +79,53 @@ public:
     void SetRowSpacing(float spacing); // opt-in rows; legacy routes use zero
 	void SetTraversal(bool preserveWaypoints, float radius, bool fightAtEnd);
     void SetHoldPosition(bool enabled) { holdPosition = enabled; }
+    void SetFormationControl(bool enabled) { formationControl = enabled; }
 	// Opt-in looping engine patrol; ordinary routes retain their traversal.
 	void SetPatrol(bool enabled) { patrol = enabled; dirty = !route.empty(); }
+	/*
+	 * Opt-in (spam lanes): a unit keeps the queue it was given to its end.
+	 * A route change applies to units joining after it; units already on the
+	 * lane keep their own lane points (per-unit routes) and get no new orders.
+	 * Joining mid-field or going idle re-issues the queue from the next
+	 * waypoint ahead (AheadIndex), never from the first one.
+	 */
+	void SetResumeAhead(bool enabled) { resumeAhead = enabled; }
+	// Spam lanes (Spam:: marks its factory routes): the debug goal
+	// (CDebugGoalTask, debug-widget-test) never takes a unit on one
+	void SetSpam(bool enabled) { spam = enabled; }
+	bool IsSpam() const { return spam; }
+	// Owner 2026-12-02: spam and edge lanes are exempt from the 2-waypoint cap
+	// (MAX_MOVE_WAYPOINTS): each unit gets its whole lane in one queued order,
+	// as before 11-30. Script lever (Spam:: sets it on its factory routes).
+	void SetMoveCapExempt(bool enabled) { moveCapExempt = enabled; }
+	bool IsMoveCapExempt() const { return moveCapExempt; }
 	int GetRouteVersion() const { return version; }
 	unsigned int GetRouteSize() const { return route.size(); }
+	const std::vector<springai::AIFloat3>& GetRoute() const { return route; }  // 2026-11-24: spotters keep off spam lanes
 	bool IsAtEnd(CCircuitUnit* unit) const;
+	// Owner 2026-12-06 (battle squads, ghost_fire): every member with RangedPolicy ghost_volleys fires
+	// that many stationary volleys at ghost porc already in its reach while nothing seen is in range
+	// (GhostFireStep, as the ranged controller does). Off: only the listed rocket artillery (ghost_units).
+	void SetGhostVolleys(bool enabled) { ghostVolleys = enabled; }
+	// Owner 2026-12-06: diagnostics for the squad stall log: the route's range micro, ghost volley or
+	// artillery snipe holds this unit (its route orders wait). O(log U).
+	bool IsEngaging(CCircuitUnit* unit) const { return engaging.count(unit) != 0; }
+	bool IsSniping(CCircuitUnit* unit) const { return sniping.count(unit) != 0; }
+	// Owner 2026-12-06 (battle squads, fire_first): a member its squad holds where it stands to fire on
+	// a target in its reach (or sent in with one ATTACK order). While held the route issues it nothing:
+	// Update (range micro, ghost volleys, snipe, top-ups), idle recovery and route changes skip it, so the
+	// squad's own fire order is not replaced. The squad releases it and then sends its slot. O(log U).
+	void SetHeld(CCircuitUnit* unit, bool hold) { if (hold) held.insert(unit); else held.erase(unit); }
+	bool IsHeld(CCircuitUnit* unit) const { return held.count(unit) != 0; }
 
 private:
 	void IssueRoute(CCircuitUnit* unit, unsigned int fromIdx);
 	// One move straight to the end of the route, lane waypoints skipped.
 	void IssueDirect(CCircuitUnit* unit);
 	unsigned int NearestAheadIndex(CCircuitUnit* unit) const;
+	// The next waypoint along the route: the far end of the leg the unit is
+	// nearest to (its near end when the unit is before that leg). O(route size).
+	unsigned int AheadIndex(CCircuitUnit* unit) const;
 	// The route point `idx` as seen from `unit`'s lane.
 	springai::AIFloat3 LanePoint(CCircuitUnit* unit, unsigned int idx) const;
 	int LaneOf(CCircuitUnit* unit) const;
@@ -107,9 +143,11 @@ private:
 	// fires on ghost porc in range after ghost_idle_seconds (GhostFireStep).
 	std::unordered_map<int, SGhostFire> ghostFire;
 	std::unordered_map<int, bool> ghostSupport;
+	bool ghostVolleys = false;  // owner 2026-12-06: SetGhostVolleys
 	// Owner 2026-11-03: units the artillery snipe owns (ArtySnipeStep); route
 	// orders (script SetUnitRoute included) wait until it hands them back.
 	std::set<CCircuitUnit*> sniping;
+	std::set<CCircuitUnit*> held;  // owner 2026-12-06: SetHeld (battle squad fire_first)
 	int laneCount;
 	float laneSpacing;
     float rowSpacing = 0.f;
@@ -121,10 +159,13 @@ private:
 	int version;
 	bool dirty;
 	float arriveRadius;
+	bool spam = false;
 	bool preserveWaypoints = false;
 	bool fightAtEnd = false;
 	bool patrol = false;
+	bool resumeAhead = false;
     bool holdPosition = false;
+    bool formationControl = false; // movement and targets owned by a defensive formation
     bool airControl = false;
     bool seaControl = false;
     bool compactMoves = false; // policy opt-in; other roles keep their commands
@@ -136,6 +177,33 @@ private:
         bool hold = false, naval = false;
     };
     std::map<CCircuitUnit*, Dispatch> dispatches;
+    // Spam lanes (resumeAhead), owner 2026-11-07: how many of the unit's own
+    // dispatched moves are still queued - 1 means the final waypoint is the
+    // current one. Read from the live queue's length while it still ends at our
+    // final move, and only ever lowered for one dispatch; reset when a new queue is sent.
+    // IsAtEnd needs it: a retrace lane's final point can lie within the
+    // arrival radius of an earlier waypoint (the edge lane's first one), and
+    // distance alone released units there with 2-3 waypoints still to go.
+    mutable std::map<CCircuitUnit*, unsigned int> movesLeft;
+    void ObserveProgress(CCircuitUnit* unit) const;
+    // The route index the unit is heading to by movesLeft (0 when unknown)
+    unsigned int ProgressIndex(CCircuitUnit* unit) const;
+    // Owner 2026-11-30 (MAX_MOVE_WAYPOINTS): a dispatch carries at most 2
+    // route points. windowEnd = route index one past the last point sent
+    // (patrol: the index of the last point sent). TopUp sends the next 2 as
+    // the unit starts its last queued leg (patrol: reaches the last point).
+    std::map<CCircuitUnit*, unsigned int> windowEnd;
+    bool WindowOpen(CCircuitUnit* unit) const;  // route points beyond the dispatch remain
+    bool TopUp(CCircuitUnit* unit);
+    // Owner 2026-12-02 (Carrot Mountains, AI 14): AI orders reach the unit as
+    // network packets, so its live queue shows the OLD orders until the echo.
+    // A dispatch waits here (unit -> last point sent) until the live queue ends
+    // at that point; TopUp does nothing meanwhile (ECHO_WAIT_FRAMES fallback).
+    // Without it a stale "1 order left" re-fired TopUp and skipped 2 points.
+    std::map<CCircuitUnit*, springai::AIFloat3> echoPending;
+    bool AwaitingEcho(CCircuitUnit* unit, int queued, int frame);
+    bool moveCapExempt = false;
+    bool CapExempt(CCircuitUnit* unit) const;  // unit (air, all-terrain) or task (spam lanes)
     struct IssueTrace { int frame=-1, count=0, reported=-30; };
     std::map<CCircuitUnit*, IssueTrace> issueTrace;
     void TraceIssue(CCircuitUnit* unit, unsigned int fromIndex, bool direct);

@@ -8,14 +8,46 @@ local batchPending,batchCount,batchFrame={},0,0
 local priorDamage,damageHook
 local camera,photos=nil,{}
 local commandTypes,unitCommands={},{}
+local priorPreferred={}
+local priorCommanderReach={}
 local factorySamples,factoryIds={},{}
 local openingFactory,openingProducts=nil,0
 local completed=false
 local fixtureReady=false
 local commanderShooters,commanderShooterCount={},0
+local survivalGifts,survivalHealthFrame={},{}
+local survivalReleaseFrame
 local combatInputs,combatInputCount={},0
 local frontArrived,frontMexes=false,0
 local function log(s) Spring.Echo("[RangedArena] frame="..Spring.GetGameFrame().." "..s) end
+-- Correctness-only exposure audit. Test the opposing weapons against the
+-- actual hull, independently of AI ranges, chosen targets and phase labels.
+local function motionExposed(id,team)
+    if not cfg.brush_motion_exposure then return -1 end
+    for enemy,u in pairs(tracked) do
+        if not Spring.AreTeamsAllied(team,u.team) and Spring.ValidUnitID(enemy) and not Spring.GetUnitIsDead(enemy) then
+            for weapon in ipairs(UnitDefs[u.def].weapons or {}) do
+                if Spring.GetUnitWeaponTestTarget(enemy,weapon,id) and Spring.GetUnitWeaponTestRange(enemy,weapon,id) then return 1 end
+            end
+        end
+    end
+    return 0
+end
+-- Supplied correctness precondition only. Keep the target alive long enough
+-- to measure a terrain timeout or actual donated-bot arrival. Real damage,
+-- AI orders and ownership remain observable; natural games leave this unset.
+local function survivalTarget(def,team)
+    local fixture=cfg.commander_survival_fixture
+    return fixture and team==fixture.team and UnitDefs[def].name==fixture.unit
+end
+local function survivalHold(id,f)
+    local fixture=cfg.commander_survival_fixture
+    local deadline=fixture.until_seconds and fixture.until_seconds*30 or survivalReleaseFrame
+    if deadline and f>=deadline then return end
+    if survivalHealthFrame[id]==f then return end
+    survivalHealthFrame[id]=f
+    Spring.SendLuaRulesMsg("$dev$:sethealth "..id..":100")
+end
 -- KI-756 opt-in (jam_state_observation): the engine's own jam map against the
 -- nominal disc for a commander. nominal = inside radarDistanceJam of an active
 -- allied jammer; engine = GetPositionLosState's inJammer for its ally team.
@@ -107,8 +139,8 @@ local function anchorGroup(g)
     local spec,id=g.relative_to,nil
     for candidate,u in pairs(tracked) do
         if u.team==spec.team and UnitDefs[u.def].name==spec.unit then
-            if id then log("ERROR ambiguous_spawn_anchor="..spec.unit);return false end
-            id=candidate
+            if id and spec.select~="lowest_id" then log("ERROR ambiguous_spawn_anchor="..spec.unit);return false end
+            id=not id and candidate or math.min(id,candidate)
         end
     end
     if not id then log("ERROR missing_spawn_anchor="..spec.unit);return false end
@@ -139,6 +171,14 @@ local function damage(id,def,team,amount,paralyzer,weapon,projectile,attacker,at
         if attacker and attacker>=0 then attackerDef=Spring.GetUnitDefID(attacker);attackerTeam=Spring.GetUnitTeam(attacker) else attacker=nil end
     end
     child(id);child(attacker)
+    if survivalTarget(def,team) and amount>0 then
+        local f=Spring.GetGameFrame()
+        if survivalGifts[attacker] and not survivalReleaseFrame then
+            survivalReleaseFrame=f+(cfg.commander_survival_fixture.release_delay_seconds or 8)*30
+            log("survival_fixture_bot_damage target="..id.." attacker="..attacker.." release="..survivalReleaseFrame)
+        end
+        survivalHold(id,f)
+    end
     -- Opt-in supplied siege acceptance: observing fire is insufficient if the
     -- artillery walked into a scouted turret first. No orders or extra polling.
     if cfg.no_static_damage and team==0 and UnitDefs[def].name==cfg.unit
@@ -146,7 +186,8 @@ local function damage(id,def,team,amount,paralyzer,weapon,projectile,attacker,at
         and (UnitDefs[attackerDef].speed or 0)==0 and amount>0 then
         log("ERROR artillery_hit_by_static id="..id.." attacker="..UnitDefs[attackerDef].name)
     end
-    if cfg.natural and tracked[attacker] and team~=0 and not tracked[id] then
+    local enemyCommander=cfg.observe_enemy_commander_deaths and UnitDefs[def].customParams and UnitDefs[def].customParams.iscommander
+    if (cfg.natural or enemyCommander) and tracked[attacker] and team~=0 and not tracked[id] then
         local x,_,z=Spring.GetUnitPosition(id)
         tracked[id]={team=team,def=def}
         log("spawn id="..id.." team="..team.." unit="..UnitDefs[def].name.." x="..math.floor(x or 0).." z="..math.floor(z or 0))
@@ -178,6 +219,17 @@ local function command(id,def,team,cmd,params,options,tag,player,fromSynced,from
     if team==0 and cmd==34923 and cfg.trace_orders~=false then
         local x,_,z=Spring.GetUnitPosition(id)
         log("priority id="..id.." unit="..UnitDefs[def].name.." target="..tostring(params[1]).." x="..math.floor(x).." z="..math.floor(z))
+        if cfg.defensive_motion_observation and #params==1 then
+            local target=params[1]
+            local td=UnitDefs[Spring.GetUnitDefID(target) or -1]
+            if td and td.customParams and td.customParams.iscommander then
+                local inRange=false
+                for weapon in ipairs(UnitDefs[def].weapons or {}) do
+                    if Spring.GetUnitWeaponTestRange(id,weapon,target) then inRange=true end
+                end
+                log(string.format("defensive_priority id=%d target=%d inrange=%d",id,target,inRange and 1 or 0))
+            end
+        end
     end
 end
 function widget:Initialize()
@@ -200,6 +252,14 @@ function widget:Initialize()
 end
 function widget:UnitDamaged(...) if not damageHook then damage(...) end end
 function widget:UnitCommand(...) command(...) end
+function widget:UnitGiven(id,def,newTeam,oldTeam)
+    local fixture=cfg.commander_survival_fixture
+    if fixture and oldTeam==fixture.donor_team and newTeam==fixture.receiver_team then survivalGifts[id]=true end
+    if not cfg.transfer_observation then return end
+    local u=tracked[id] or {def=def}
+    tracked[id]=u;u.team=newTeam;u.child=false
+    log("given id="..id.." from="..oldTeam.." to="..newTeam.." unit="..UnitDefs[def].name)
+end
 function widget:UnitCreated(id,def,team,builder)
     -- Explicit fixture transition, deferred to GameFrame rather than mutating
     -- units inside the creation callback. Natural cases leave this unset.
@@ -259,6 +319,14 @@ function widget:UnitCreated(id,def,team,builder)
         tracked[id]={team=team,def=def};log("spawn id="..id.." team="..team.." unit="..UnitDefs[def].name.." x="..math.floor(pending.x).." z="..math.floor(pending.z));pending=nil
     elseif builder and (tracked[builder] or (cfg.builders and team==0)) then
         tracked[id]={team=team,def=def,child=true,parent=builder};log("child id="..id.." parent="..builder.." unit="..UnitDefs[def].name)
+        if cfg.placement_fixture and team==0 then
+            local facing=Spring.GetUnitBuildFacing(id)
+            local x,_,z=Spring.GetUnitPosition(id)
+            log("placement_frame unit="..UnitDefs[def].name.." facing="..tostring(facing).." x="..math.floor(x).." z="..math.floor(z))
+            if cfg.placement_fixture=="factory-facing" and UnitDefs[def].name=="armavp" and (facing~=0 or z<3500) then
+                log("ERROR factory faced behind forward site")
+            end
+        end
     end
 end
 function widget:UnitDestroyed(id,def,team,attacker,attackerDef,attackerTeam)
@@ -308,9 +376,10 @@ function widget:UnitDestroyed(id,def,team,attacker,attackerDef,attackerTeam)
             if left==0 then log("enemy_mobiles_cleared") end
         end
     end
+    priorPreferred[id]=nil
 end
 function widget:UnitFinished(id,def,team)
-    if (cfg.production or cfg.natural or cfg.commander_front_work or cfg.expansion_mex_observation) and tracked[id] then
+    if (cfg.production or cfg.builders or cfg.natural or cfg.commander_front_work or cfg.expansion_mex_observation) and tracked[id] then
         log("finished id="..id.." team="..team.." unit="..UnitDefs[def].name.." cost="..UnitDefs[def].metalCost)
         if cfg.observe_factory_assist and tracked[id].parent then
             log("construction_completed unit="..tracked[id].parent.." target="..id.." team="..team.." def="..UnitDefs[def].name)
@@ -321,6 +390,95 @@ function widget:UnitFinished(id,def,team)
     end
 end
 function widget:GameFrame(f)
+    local survival=cfg.commander_survival_fixture
+    if survival and f%15==0 then
+        for id,u in pairs(tracked) do if survivalTarget(u.def,u.team) then
+            local hp,maxhp=Spring.GetUnitHealth(id)
+            if hp and hp<maxhp then survivalHold(id,f) end
+        end end
+        local deadline=survival.until_seconds and survival.until_seconds*30 or survivalReleaseFrame
+        if deadline and f>=deadline and not survival.released then
+            survival.released=true;log("survival_fixture_released")
+        end
+    end
+    -- SET_TARGET can be consumed by a synced gadget before UnitCommand is
+    -- emitted. Correctness fixtures observe preference changes every frame;
+    -- ordinary one-second velocity samples cannot identify selection time.
+    if cfg.defensive_priority_observation then
+        local commanders={}
+        if cfg.commander_selection_range_audit then
+            for id,u in pairs(tracked) do
+                local d=UnitDefs[u.def]
+                if u.team~=0 and d and d.customParams and d.customParams.iscommander then commanders[#commanders+1]=id end
+            end
+        end
+        for id,u in pairs(tracked) do if u.team==0 and caseUnits[UnitDefs[u.def].name] then
+            if cfg.commander_selection_range_audit then
+                local previous=priorCommanderReach[id] or {};priorCommanderReach[id]=previous
+                for _,commander in ipairs(commanders) do
+                    local reachable=false
+                    for weapon in ipairs(UnitDefs[u.def].weapons or {}) do
+                        if Spring.GetUnitWeaponTestRange(id,weapon,commander) then reachable=true end
+                    end
+                    if previous[commander]~=reachable then
+                        log(string.format("defensive_reach id=%d target=%d inrange=%d",id,commander,reachable and 1 or 0))
+                        previous[commander]=reachable
+                    end
+                end
+            end
+            local target=Spring.GetUnitRulesParam(id,"unitTargetID") or -1
+            if target>=0 and priorPreferred[id]~=target then
+                local td=UnitDefs[Spring.GetUnitDefID(target) or -1]
+                if td and td.customParams and td.customParams.iscommander then
+                    local inRange=false
+                    for weapon in ipairs(UnitDefs[u.def].weapons or {}) do
+                        if Spring.GetUnitWeaponTestRange(id,weapon,target) then inRange=true end
+                    end
+                    log(string.format("defensive_priority id=%d target=%d inrange=%d source=first-observation",id,target,inRange and 1 or 0))
+                end
+            end
+            priorPreferred[id]=target
+        end end
+    end
+    -- Correctness-only guard observation. Ask the engine's weapon geometry,
+    -- independently of the AI's hazard predicate. Never enabled in cost runs.
+    if cfg.heavy_guard_observation and f%30==0 and ((f>=300*30 and f<=380*30)
+        or (cfg.heavy_guard_return_seconds and f>=cfg.heavy_guard_return_seconds*30
+            and f<=(cfg.heavy_guard_return_seconds+60)*30)) then
+        local units,covered=0,0
+        for id,u in pairs(tracked) do
+            local d=UnitDefs[u.def]
+            if u.team==0 and d.name=="armstump" then
+                local x,y,z=Spring.GetUnitPosition(id)
+                if x then
+                    units=units+1
+                    local inside=false
+                    for enemy,e in pairs(tracked) do
+                        if e.team~=0 and UnitDefs[e.def].name=="armanni" and Spring.GetUnitPosition(enemy) then
+                            for weapon in ipairs(UnitDefs[e.def].weapons or {}) do
+                                local inRange=Spring.GetUnitWeaponTestRange(enemy,weapon,x,y,z)
+                                if inRange==nil then log("ERROR heavy_guard_range_unavailable") end
+                                inside=inside or inRange
+                            end
+                        end
+                    end
+                    if inside then covered=covered+1 end
+                end
+            end
+        end
+        log("heavy_guard units="..units.." in_range="..covered)
+    end
+    if cfg.placement_fixture=="gantry-corridor" and not cfg.gantryTransitSeen and f%30==0 then
+        for id,u in pairs(tracked) do
+            if u.team==0 and UnitDefs[u.def].name=="armthor" then
+                local x,_,z=Spring.GetUnitPosition(id)
+                if x and math.abs(x-4000)<150 and z>=3952 then
+                    cfg.gantryTransitSeen=true
+                    log("gantry_t3_arrived unit="..id)
+                end
+            end
+        end
+    end
     if cfg.expansion_mex_observation and f%90==0 then
         local sx,sz=cfg.starts[1][1],cfg.starts[1][2]
         local done=0
@@ -512,6 +670,22 @@ function widget:GameFrame(f)
         Spring.SelectUnitArray(ids,false);Spring.SendCommands("destroy");Spring.SelectUnitArray({},false)
         log("fixture_units_removed unit="..cfg.remove_unit_name.." count="..#ids)
     end
+    -- Declared fixture: damage a noncombat ally, then let only the held
+    -- commander provide repair. Synced health must be observed before PASS.
+    if cfg.stationary_assist_fixture and not cfg.stationary_assist_fixture.construction and f%3==0 and f>=25*30 then
+        local spec=cfg.stationary_assist_fixture
+        for id,u in pairs(tracked) do
+            if u.team==0 and UnitDefs[u.def].name==spec.target_unit then
+                local hp,maxhp=Spring.GetUnitHealth(id)
+                if not spec.sent then
+                    spec.sent=true
+                    Spring.SendLuaRulesMsg("$dev$:sethealth "..id..":40")
+                elseif not spec.applied and hp and maxhp and hp/maxhp<.5 then
+                    spec.applied=true;log("stationary_assist_damage_applied target="..id)
+                end
+            end
+        end
+    end
     -- Read-only repair evidence: health gain while command 40 holds a fixed
     -- builder position. Fixture only, never enabled by production AI data.
     if cfg.repair_observation and f%3==0 then
@@ -524,10 +698,12 @@ function widget:GameFrame(f)
                 if c and c.id==40 and c.params and #c.params==5 and cfg.repair_observation then
                     local x,_,z=Spring.GetUnitPosition(id)
                     local hp=Spring.GetUnitHealth(c.params[1])
+                    local _,_,_,_,progress=Spring.GetUnitHealth(c.params[1])
                     if prior and prior.target==c.params[1] then
                         if (x-prior.x)^2+(z-prior.z)^2>64 then log("ERROR stationary_repair_moved unit="..id) end
                         if hp and hp>prior.hp+20+(f-prior.frame)/3 and not prior.healed then
                             prior.healed=true;log("stationary_repair_healed unit="..id.." target="..prior.target)
+                            if progress and progress<1 then log("stationary_construction_assisted unit="..id.." target="..prior.target) end
                         end
                     elseif hp then cfg.repair_samples[id]={x=x,z=z,hp=hp,frame=f,target=c.params[1]} end
                 else cfg.repair_samples[id]=nil end
@@ -576,8 +752,12 @@ function widget:GameFrame(f)
             g.queued=true
             for i=1,(anchorGroup(g) and g.count or 0) do
                 local columns=g.columns or 4;local spacing=g.spacing or 120
-                local x=g.position[1]+((i-1)%columns)*spacing
-                local z=g.position[2]+math.floor((i-1)/columns)*spacing
+                local dx,dz=((i-1)%columns)*spacing,math.floor((i-1)/columns)*spacing
+                -- Optional rigid fixture rotation preserves relative geometry
+                -- when its attack axis is moved inside a non-square map.
+                if g.rotate_grid_clockwise then dx,dz=dz,-dx end
+                local x=g.position[1]+dx
+                local z=g.position[2]+dz
                 local px,y,pz=site(g,x,z)
                 if px then queue[#queue+1]={g=g,x=px,y=y,z=pz} end
             end
@@ -702,10 +882,34 @@ function widget:GameFrame(f)
                     end
                     lastReload[key]=reload
                 end
-                if f%(cfg.formation_observation and 30 or 150)==0 then
+                if f%(cfg.defensive_motion_observation and 15 or cfg.formation_observation and 30 or 150)==0 then
                     local x,_,z=Spring.GetUnitPosition(id)
                     local health=Spring.GetUnitHealth(id)
                     local host=Spring.GetUnitRulesParam(id,"carrier_host_unit_id") or -1
+                    if cfg.defensive_motion_observation and caseUnits[d.name] then
+                        local vx,_,vz=Spring.GetUnitVelocity(id)
+                        local speed=math.sqrt((vx or 0)^2+(vz or 0)^2)*30
+                        local preferred=Spring.GetUnitRulesParam(id,"unitTargetID") or -1
+                        local pd=preferred>=0 and UnitDefs[Spring.GetUnitDefID(preferred)] or nil
+                        local commander=pd and pd.customParams and pd.customParams.iscommander
+                        local inRange=false
+                        if commander then
+                            for weapon in ipairs(d.weapons or {}) do
+                                if Spring.GetUnitWeaponTestRange(id,weapon,preferred) then inRange=true end
+                            end
+                        end
+                        local states=Spring.GetUnitStates(id) or {}
+                        local queuedMoves=0
+                        local motionQueue=Spring.GetUnitCommands(id,2) or {}
+                        for _,command in ipairs(motionQueue) do
+                            if command.id==CMD.MOVE then queuedMoves=queuedMoves+1 end
+                        end
+                        local first,next=motionQueue[1],motionQueue[2]
+                        log(string.format("defensive_motion id=%d speed=%.2f max=%.2f command=%d fire=%d preferred=%d commander=%d inrange=%d exposed=%d queued_moves=%d firstx=%.1f firstz=%.1f nextx=%.1f nextz=%.1f",
+                            id,speed,d.speed or 0,Spring.GetUnitCurrentCommand(id) or -1,states.firestate or -1,preferred,commander and 1 or 0,inRange and 1 or 0,motionExposed(id,u.team),queuedMoves,
+                            first and first.id==CMD.MOVE and first.params[1] or -1,first and first.id==CMD.MOVE and first.params[3] or -1,
+                            next and next.id==CMD.MOVE and next.params[1] or -1,next and next.id==CMD.MOVE and next.params[3] or -1))
+                    end
                     log("unit id="..id.." unit="..d.name.." x="..math.floor(x).." z="..math.floor(z).." hp="..math.floor(health).." cloak="..tostring(Spring.GetUnitIsCloaked(id) or false).." target="..tostring(Spring.GetUnitRulesParam(id,"unitTargetID") or -1).." command="..tostring(Spring.GetUnitCurrentCommand(id) or -1).." host="..host)
                     if cfg.trace_spam and u.parent then
                         local commands=Spring.GetUnitCommands(id,-1) or {}

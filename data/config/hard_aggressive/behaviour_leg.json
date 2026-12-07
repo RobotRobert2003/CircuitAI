@@ -912,12 +912,17 @@
 				"role": ["artillery"],
 				"attribute": ["ranged"],
 				// Owner 2026-11-03: Sharpshooter (armsnipe) micro at max range - firing sites at 98% of this unit's own weapon range (from its def), kites back to it; always fires at will.
-				"ranged": {"always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.98, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
+				// Owner 2026-11-04: 99% of range; static porc (live or ghost) counts its reach + 16 instead of + 48 and a drift into it is a 16-elmo step out, mobiles keep + 48 and the full retreat; firing-site steps up to 300 are one straight MOVE (grid paths cut into Sentry reach).
+				// Owner 2026-11-12: porc (live or ghost) reach = its weapon range + 12, no structure radius (BAR weapons aim at the near edge of the target, targetborder 1, so a 490 Beamer/Twin Guard killed Barrages at 503-505 with + 0): 502. Firing ring 0.97 x 535 = 519, height measured to the ground under the tower (was to its mid point: ring 507). Was 490 + 43 radius + 16 = 549, past the ring, so Barrages never engaged. Ghost structures get 3 blind volleys each (Ambassador ghost fire; safety = real reach + 12, not the padded threat map). Headless 11-12: 3 Barrages kill a Twin Guard, a Beamer or a Beamer/Twin Guard/Beamer line with 0 losses (live DLL: never engaged).
+				"ranged": {"ghost_volleys": 3, "always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.97, "spacing": 112, "safety_margin": 48, "static_margin": 12, "static_exact_reach": true, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"legrail": {
 				"role": ["skirmish"],
+				"attribute": ["ranged"],
+				// Owner 2026-11-13: Lance joins the Barrage ranged controller: approaches and fires from 99% of its 650 ground railgun (643; the 750 AA railgun only targets VTOL), backs off when fired upon, 1 blind volley per ghost image in range only when no LOS unit, identified radar contact or radar dot is in range; porc reach + 12 exact, always fire at will.
+				"ranged": {"ghost_porc_range": 3000, "ghost_volleys": 1, "always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.99, "spacing": 112, "safety_margin": 48, "static_margin": 12, "static_exact_reach": true, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -959,14 +964,14 @@
 			"legmed": {
 				"role":	["assault"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "bombardment", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"ghost_porc_range": 3000, "target_mode": "bombardment", "range_fraction": 0.94, "spacing": 128, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"legvcarry": {
 				"role":	["riot"],
 				"attribute": ["ranged"],
-				"ranged": {"target_mode": "carrier", "range_fraction": 0.94, "spacing": 160, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+				"ranged": {"ghost_porc_range": 3000, "target_mode": "carrier", "range_fraction": 0.94, "spacing": 160, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -974,7 +979,9 @@
 				"role": ["artillery"],
 				"attribute": ["ranged"],
 				// Owner 2026-11-03: Sharpshooter (armsnipe) micro at max range - firing sites at 98% of this unit's own weapon range (from its def), kites back to it; always fires at will.
-				"ranged": {"always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.98, "spacing": 112, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
+				// Owner 2026-11-04: 99% of range; static porc (live or ghost) counts its reach + 16 instead of + 48 and a drift into it is a 16-elmo step out, mobiles keep + 48 and the full retreat; firing-site steps up to 300 are one straight MOVE (grid paths cut into Sentry reach).
+				// Owner 2026-11-13: 1 blind volley at a ghost image of ordinary porc, 3 at a heavy one (artillery_snipe threats + direct_threats: Persecutor, Rattlesnake, Eviscerator, Pulsar, Bulwark, Bastion; ghost_volleys_heavy needs the DLL from this change), only when nothing seen or on radar is in range; still 99% of range on seen targets.
+				"ranged": {"ghost_volleys": 1, "ghost_volleys_heavy": 3, "always_fire_at_will": true, "commander_priority": 100, "target_mode": "precision", "advance_unknown_radar": true, "range_fraction": 0.99, "spacing": 112, "safety_margin": 48, "static_margin": 16, "direct_move_radius": 300, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "max_waypoints": 2, "move_floor_seconds": 0.5},
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1050,6 +1057,7 @@
 				"power": 1.0
 			},
 			"legfort": {
+				"retreat": 0.0,  // owner 2026-11-20: capital ships fight to the end (a plane retreat with no pad hovered in the enemy base)
 				"target_min_cost": 300,
 				"role": ["heavy", "air"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},

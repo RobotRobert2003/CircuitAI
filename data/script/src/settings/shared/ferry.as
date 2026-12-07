@@ -7,6 +7,7 @@ namespace Ferry {
         float DropSurfaceThreat = 1.0f;
         float DropAirThreat = 1.0f;
         int AwaitTransportSeconds = 120;
+        int PickupTimeoutSeconds = 300;   // 12-02: a run still before its pickup this long is ended and the queue moves on
         float ParkDistance = 450.0f;      // D-112: gifts wait this far behind our start (away from the map centre)
         float ParkSpacing = 80.0f;        // D-112: gifts park this far apart
         int ParkWaitSeconds = 900;        // D-112: a gift's park (renewed at every ask)
@@ -52,5 +53,23 @@ namespace Ferry {
         // AIR orders another. Only a safety net: the normal path clears the
         // latch the moment the unit appears.
         float OrderTimeoutSeconds = 120.0f;
+
+        // Trapped constructor airlift (owner 2026-12-06, systems/team/trapped_lift.as):
+        // an idle own light transport lifts a builder penned in by structures
+        // (Scylla and Charybdis: two legack in a converter-block pocket) and sets
+        // it down on open ground nearby, one at a time.
+        bool TrappedLiftEnabled = true;
+        int TrappedScanSeconds = 5;            // builder scan cadence
+        float TrappedRadius = 160.0f;          // "stayed put": within this of one spot...
+        int TrappedSeconds = 45;               // ...for this long
+        int TrappedFarChecks = 6;              // scans that found its build site out of reach
+        float TrappedSiteMargin = 64.0f;       // out of reach = beyond build distance + this
+        array<float> TrappedDropRings = {320.0f, 448.0f, 576.0f};   // drop search rings, nearest first
+        float TrappedDropOpen = 0.75f;         // a ring point needs this share of open buildable ground
+        float TrappedMinDrop = 256.0f;         // the landing is at least this far from the trap
+        float TrappedAirThreat = 0.5f;         // routed flight AA limit (native requires < 1)
+        int TrappedRunSeconds = 150;           // a run with no pickup by then is ended
+        int TrappedCooldownSeconds = 120;      // a lifted builder is not lifted again for this long
+        int TrappedMaxLifts = 3;               // lifts per builder per game
     }
 }
