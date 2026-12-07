@@ -7390,6 +7390,7 @@ AIFloat3 CTerrainManager::GetBuildPosition(CCircuitDef* cdef, const AIFloat3& po
 	SImmobileType* immobileType = GetImmobileTypeById(cdef->GetImmobileId());
 	if (mobileType != nullptr) {  // a factory or mobile unit
 		SAreaSector* AS = GetAlternativeSector(nullptr, iS, mobileType);
+		if (AS == nullptr || AS->S == nullptr) return -RgtVector;
 		if (immobileType != nullptr) {  // a factory
 			SSector* sector = GetAlternativeSector(AS->area, iS, immobileType);
 			return (sector == nullptr) ? -RgtVector : sector->position;
@@ -7397,7 +7398,8 @@ AIFloat3 CTerrainManager::GetBuildPosition(CCircuitDef* cdef, const AIFloat3& po
 			return AS->S->position;
 		}
 	} else if (immobileType != nullptr) {  // buildings
-		return GetClosestSector(immobileType, iS)->position;
+		SSector* sector = GetClosestSector(immobileType, iS);
+		return sector == nullptr ? -RgtVector : sector->position;
 	} else {
 		return pos;  // flying units
 	}
@@ -7544,33 +7546,43 @@ SSector* CTerrainManager::GetClosestSector(SImmobileType* sourceIT, const int de
 SAreaSector* CTerrainManager::GetAlternativeSector(SArea* sourceArea, const int sourceSIndex, SMobileType* destinationMT)
 {
 	std::vector<SAreaSector>& TMSectors = GetSectorList(sourceArea);
-	auto iMS = TMSectors[sourceSIndex].sectorAlternativeM.find(destinationMT);
-	if (iMS != TMSectors[sourceSIndex].sectorAlternativeM.end()) {  // It's already been determined
+	if (sourceSIndex < 0 || size_t(sourceSIndex) >= TMSectors.size()) return nullptr;
+	SAreaSector& sourceSector = TMSectors[sourceSIndex];
+	if (sourceSector.S == nullptr) return nullptr;
+	auto iMS = sourceSector.sectorAlternativeM.find(destinationMT);
+	if (iMS != sourceSector.sectorAlternativeM.end()) {  // It's already been determined
 		return iMS->second;
 	}
 
 	if (destinationMT == nullptr) {  // flying unit movetype
-		return &TMSectors[sourceSIndex];
+		return &sourceSector;
 	}
 
-	if ((sourceArea != nullptr) && (sourceArea != TMSectors[sourceSIndex].area)) {
-		return GetAlternativeSector(sourceArea, GetSectorIndex(GetClosestSector(sourceArea, sourceSIndex)->S->position), destinationMT);
+	if ((sourceArea != nullptr) && (sourceArea != sourceSector.area)) {
+		SAreaSector* closest = GetClosestSector(sourceArea, sourceSIndex);
+		return closest == nullptr || closest->S == nullptr ? nullptr
+			: GetAlternativeSector(sourceArea, GetSectorIndex(closest->S->position), destinationMT);
 	}
 
-	const AIFloat3& position = TMSectors[sourceSIndex].S->position;
+	const AIFloat3& position = sourceSector.S->position;
 	SAreaSector* bestAS = nullptr;
 	SArea* largestArea = destinationMT->areaLargest;
 	float bestDistance = -1.0;
 	float bestMidDistance = -1.0;
 	const std::vector<SArea>& TMAreas = destinationMT->area;
 	for (auto& area : TMAreas) {
-		if (area.areaUsable || !largestArea->areaUsable) {
+		if (area.areaUsable || largestArea == nullptr || !largestArea->areaUsable) {
 			SAreaSector* CAS = GetClosestSector(const_cast<SArea*>(&area), sourceSIndex);
+			if (CAS == nullptr || CAS->S == nullptr) continue;
 			float midDistance; // how much of a gap exists between the two areas (source & destination)
-			if ((sourceArea == nullptr) || (sourceArea == TMSectors[GetSectorIndex(CAS->S->position)].area)) {
+			const int closestIndex = GetSectorIndex(CAS->S->position);
+			if (closestIndex < 0 || size_t(closestIndex) >= TMSectors.size()) continue;
+			if ((sourceArea == nullptr) || (sourceArea == TMSectors[closestIndex].area)) {
 				midDistance = 0.0;
 			} else {
-				midDistance = CAS->S->position.distance2D(GetClosestSector(sourceArea, GetSectorIndex(CAS->S->position))->S->position);
+				SAreaSector* sourceClosest = GetClosestSector(sourceArea, closestIndex);
+				if (sourceClosest == nullptr || sourceClosest->S == nullptr) continue;
+				midDistance = CAS->S->position.distance2D(sourceClosest->S->position);
 			}
 			if ((bestMidDistance < 0) || (midDistance < bestMidDistance)) {
 				bestMidDistance = midDistance;
@@ -7587,26 +7599,32 @@ SAreaSector* CTerrainManager::GetAlternativeSector(SArea* sourceArea, const int 
 		}
 	}
 
-	TMSectors[sourceSIndex].sectorAlternativeM[destinationMT] = bestAS;
+	sourceSector.sectorAlternativeM[destinationMT] = bestAS;
 	return bestAS;
 }
 
 SSector* CTerrainManager::GetAlternativeSector(SArea* destinationArea, const int sourceSIndex, SImmobileType* destinationIT)
 {
 	std::vector<SAreaSector>& TMSectors = GetSectorList(destinationArea);
-	auto iMS = TMSectors[sourceSIndex].sectorAlternativeI.find(destinationIT);
-	if (iMS != TMSectors[sourceSIndex].sectorAlternativeI.end()) {  // It's already been determined
+	if (sourceSIndex < 0 || size_t(sourceSIndex) >= TMSectors.size()) return nullptr;
+	SAreaSector& sourceSector = TMSectors[sourceSIndex];
+	auto iMS = sourceSector.sectorAlternativeI.find(destinationIT);
+	if (iMS != sourceSector.sectorAlternativeI.end()) {  // It's already been determined
 		return iMS->second;
 	}
 
 	SSector* closestS = nullptr;
 	if (destinationArea != nullptr) {
-		if (destinationArea != TMSectors[sourceSIndex].area) {
-			closestS = GetAlternativeSector(destinationArea, GetSectorIndex(GetClosestSector(destinationArea, sourceSIndex)->S->position), destinationIT);
+		if (destinationArea != sourceSector.area) {
+			SAreaSector* closest = GetClosestSector(destinationArea, sourceSIndex);
+			closestS = closest == nullptr || closest->S == nullptr ? nullptr
+				: GetAlternativeSector(destinationArea, GetSectorIndex(closest->S->position), destinationIT);
 		} else {
+			if (size_t(sourceSIndex) >= areaData->sector.size()) return nullptr;
 			const AIFloat3& position = areaData->sector[sourceSIndex].position;
 			float closestDistance = std::numeric_limits<float>::max();
 			for (auto& iS : destinationArea->sector) {
+				if (iS.second == nullptr || iS.second->S == nullptr) continue;
 				float sqDist = iS.second->S->position.SqDistance2D(position);  // TODO: Consider SqDistance() instead of 2D
 				if (sqDist < closestDistance) {
 					closestS = iS.second->S;
@@ -7616,7 +7634,7 @@ SSector* CTerrainManager::GetAlternativeSector(SArea* destinationArea, const int
 		}
 	}
 
-	TMSectors[sourceSIndex].sectorAlternativeI[destinationIT] = closestS;
+	sourceSector.sectorAlternativeI[destinationIT] = closestS;
 	return closestS;
 }
 
