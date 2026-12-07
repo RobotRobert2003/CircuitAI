@@ -28,6 +28,7 @@
 #include "shared/t1_veh_arty_group.as"
 #include "shared/rocket_arty_escort.as"
 #include "shared/lane_reserve.as"
+#include "shared/t3_shift.as"
 #include "roles/tech.as"
 #include "roles/air.as"
 #include "roles/front.as"

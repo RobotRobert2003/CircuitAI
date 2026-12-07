@@ -19,6 +19,7 @@
 #include "../systems/production/t1_veh_arty_group.as"
 #include "../systems/production/rocket_arty_escort.as"
 #include "../systems/combat/lane_reserve.as"
+#include "../systems/production/t3_shift.as"   // owner 2026-12-06: T2 -> T3 once Brush Guard / lane reserve is stocked
 
 namespace Military {
 
@@ -270,6 +271,7 @@ namespace Military {
         T1VehArtyGroup::Load();
         RocketArtyEscort::Load();
         LaneReserve::Load();   // owner 2026-12-06: a new reserve opens with the next recruit
+        T3Shift::Load();
         TechRushSquad::Load();
         SquadUtility::Load();
         FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy

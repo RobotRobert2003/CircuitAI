@@ -448,6 +448,16 @@ namespace DefensiveGroups {
                             return task is null ? aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND)) : task;
                         }
                     }
+                    // Owner 2026-12-06 (T3 shift, systems/production/t3_shift.as): once Brush Guard or the lane
+                    // reserve is well stocked, the T2 plant builds only Jaguar/Salamander/Gladiator for the group
+                    // after its utility; no more heavies, opening batch or heavy support. The gantry takes over.
+                    if (T3Shift::On()) {
+                        CCircuitDef@ cheap=T3Shift::Cheap(f);
+                        if (cheap !is null) {
+                            IUnitTask@ task=Recruit(op,f,cheap.GetName());
+                            return task is null ? aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND)) : task;
+                        }
+                    }
                     const int faction=Global::DefensiveGroups::Heavy.find(main);
                     if (faction<0 || uint(faction)>=Global::DefensiveGroups::T2Opening.length()
                         || uint(faction)>=Global::DefensiveGroups::T2OpeningCount.length()) return null;
@@ -484,6 +494,23 @@ namespace DefensiveGroups {
             }
         }
         return null;
+    }
+    // T3 shift (owner 2026-12-06, systems/production/t3_shift.as): a launched Brush Guard this AI
+    // answers with at least minMembers living members of ours. "" = none, else a short description.
+    // O(operations x members).
+    string BrushStocked(int minMembers) {
+        if (!Enabled()) return "";
+        for (uint i=0; i<operations.length(); ++i) {
+            Operation@ op=operations[i];
+            if (op.kind!=2 || !op.launched || op.squad<0) continue;
+            int alive=0;
+            for (uint k=0; k<op.members.length(); ++k) {
+                CCircuitUnit@ u=ai.GetTeamUnit(op.members[k]);
+                if (u !is null && ai.IsOwnedUnit(u) && aiMilitaryMgr.BattleSquadOf(u.id)==op.squad) ++alive;
+            }
+            if (alive>=minMembers) return op.key+" launched, "+alive+" members";
+        }
+        return "";
     }
     void UnitAdded(CCircuitUnit@ u) {
         if (u is null || u.circuitDef is null || u.GetBuildProgress()<1.0f) return;
