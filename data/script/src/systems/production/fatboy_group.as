@@ -57,14 +57,53 @@ namespace FatboyGroup {
     array<string> slotNames;   // their names, for the cap holds
     array<int> members;        // ids we handed to the squad
     AIFloat3 rally;
+    // Recruits still in the lab queue when the squad launched at its deadline join the launched squad
+    // as they come out (the lab interleaves other work), until lateUntil; their cap holds stay till then.
+    int lateSquad = -1;
+    int latePlant = -1;
+    int lateStarted = -1;
+    int lateUntil = -1;
+    array<int> lateSlots;
+    array<string> lateNames;
 
     bool Enabled() {
         return Global::FatboyGroup::Enabled && BattleSquads::Has(Global::FatboyGroup::Template);
     }
 
+    // A recruit this group is still waiting for: other owners (the commander group's jammer seat) must leave it.
+    bool Wants(CCircuitUnit@ unit) {
+        if (unit is null || unit.circuitDef is null || members.find(unit.id) >= 0) return false;
+        const int producer = unit.GetProducerId();
+        if (squad >= 0 && producer == plantId && unit.GetProductionFrame() >= started && slots.find(unit.circuitDef.id) >= 0) return true;
+        return lateSquad >= 0 && producer == latePlant && unit.GetProductionFrame() >= lateStarted && lateSlots.find(unit.circuitDef.id) >= 0;
+    }
+
+    void LateAdded(CCircuitUnit@ unit) {
+        if (lateSquad < 0 || unit.GetProducerId() != latePlant || unit.GetProductionFrame() < lateStarted) return;
+        const int k = lateSlots.find(unit.circuitDef.id);
+        if (k < 0) return;
+        if (aiMilitaryMgr.BattleSquadSize(lateSquad) < 0) { DropLate(); return; }
+        if (!aiMilitaryMgr.BattleSquadAdd(lateSquad, unit)) return;
+        SquadUtility::Unhold(lateNames[uint(k)]);
+        lateSlots.removeAt(uint(k));
+        lateNames.removeAt(uint(k));
+        members.insertLast(unit.id);
+        GenericHelpers::LogUtil("[FatboyGroup] squad " + lateSquad + ": " + unit.circuitDef.GetName() + " " + unit.id
+            + " joined after launch, " + lateSlots.length() + " still to come", 1);
+        if (lateSlots.length() == 0) lateSquad = -1;
+    }
+
+    void DropLate() {
+        SquadUtility::UnholdAll(lateNames);
+        lateSlots.resize(0);
+        lateNames.resize(0);
+        lateSquad = -1;
+    }
+
     void UnitAdded(CCircuitUnit@ unit) {
         if (unit is null || unit.circuitDef is null) return;
         if (unit.circuitDef.GetName() == "armfboy" && fatboys.find(unit.id) < 0) fatboys.insertLast(unit.id);
+        if (members.find(unit.id) < 0) LateAdded(unit);
         if (squad < 0 || unit.GetProducerId() != plantId || unit.GetProductionFrame() < started) return;
         if (members.find(unit.id) >= 0) return;
         const int k = slots.find(unit.circuitDef.id);
@@ -142,6 +181,7 @@ namespace FatboyGroup {
         squad = aiMilitaryMgr.BattleSquadCreate(Global::FatboyGroup::Template, "fatboy group " + (groups + 1), rally);
         if (squad < 0) return null;
         ++groups;
+        DropLate();   // a new group's recruits must not be mistaken for the last group's stragglers
         plantId = u.id; started = ai.frame;
         slots.resize(0); slotNames.resize(0); members.resize(0);
         string guns = "";
@@ -187,6 +227,10 @@ namespace FatboyGroup {
 
     // AiUpdate: launch once every recruit is out or at the deadline. O(1).
     void Update() {
+        if (lateSquad >= 0 && (ai.frame > lateUntil || aiMilitaryMgr.BattleSquadSize(lateSquad) < 0)) {
+            GenericHelpers::LogUtil("[FatboyGroup] squad " + lateSquad + ": " + lateSlots.length() + " late recruit(s) given up", 1);
+            DropLate();
+        }
         if (squad < 0) return;
         const int alive = aiMilitaryMgr.BattleSquadSize(squad);
         if (alive < 0) {
@@ -206,14 +250,23 @@ namespace FatboyGroup {
         BattleSquads::Track(squad, rally);
         BattleSquads::KeepLane(squad);   // owner 2026-12-07: attacks down its lane as the artillery groups do
         GenericHelpers::LogUtil("[FatboyGroup] squad " + squad + " launches with " + alive + " unit(s) after "
-            + ((ai.frame - started) / SECOND) + " s (" + (slots.length() == 0 ? "complete" : slots.length() + " never came, deadline") + ")", 1);
-        Drop();
+            + ((ai.frame - started) / SECOND) + " s (" + (slots.length() == 0 ? "complete" : slots.length() + " still queued, they follow") + ")", 1);
+        if (slots.length() > 0) {
+            DropLate();
+            lateSquad = squad; latePlant = plantId; lateStarted = started;
+            lateUntil = ai.frame + AiMax(30, Global::FatboyGroup::GatherMaxSeconds) * SECOND;
+            lateSlots = slots; lateNames = slotNames;   // holds move with them
+            slots.resize(0); slotNames.resize(0);
+        } else {
+            Drop();
+        }
         squad = -1;
     }
 
     void Load() {
         if (squad >= 0) aiMilitaryMgr.BattleSquadRelease(squad);
         Drop();
+        DropLate();
         squad = -1; members.resize(0); nextCheck = 0;
     }
 }

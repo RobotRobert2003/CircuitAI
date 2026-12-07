@@ -208,7 +208,8 @@ namespace Military {
 	void AiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
         if (DefensiveGroups::RecruitTask(unit) !is null) return;
-        if(CommanderGroup::OnAdded(unit)) return;
+        // an artillery group's own radar/jammer recruit stays with that group (owner 2026-12-07)
+        if(!FatboyGroup::Wants(unit) && !RocketArtyEscort::Wants(unit) && CommanderGroup::OnAdded(unit)) return;
 		Team::Ferry::OnUnitAdded(unit);   // claim a transport, ours or a gift
 		T3Unstick::UnitAdded(unit);       // watch T3 units for getting penned in (owner 2026-10-20)
 		GremlinEcoFire::UnitAdded(unit);  // Gremlins fire only at enemy economy
