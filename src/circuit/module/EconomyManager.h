@@ -228,8 +228,13 @@ public:
 	// D-488: whether def can be ordered at a forward vent for builder, as a
 	// GeoFortify code; site and facing are set for READY.
 	enum class GeoFortify : int { READY = 0, BUILT, ALLY, UNREACHABLE, BUSY, REFUSED_PLANT, REFUSED, UNAVAILABLE, ENEMY };
+	// frameOut (optional): our own unfinished fortified frame at the vent, set
+	// with READY when the order is to resume it (owner 2026-12-06).
 	GeoFortify CheckGeoFortify(CCircuitUnit* builder, CCircuitDef* def, int spot, float maxThreat,
-			springai::AIFloat3& site, int& facing);
+			springai::AIFloat3& site, int& facing, CCircuitUnit** frameOut = nullptr);
+	// The fortified geo order for a READY vent; frameUnit: the frame it resumes.
+	IBuilderTask* EnqueueGeoFortify(CCircuitDef* def, int spot, const springai::AIFloat3& site, int facing,
+			CCircuitUnit* frameUnit);
 	bool IsMexExpansionAllowed(const springai::AIFloat3& pos, bool allyAware);
 	bool IsMexNavigationEnabled() const { return mexNavigationEnabled; }
 	bool IsMexOwnershipActive() const;

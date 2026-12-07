@@ -106,8 +106,14 @@ CCircuitDef* CCommanderController::FrontGeoDef(CCircuitDef* def,AIFloat3& pos,in
     // would stack an advanced geo (more energy) on it, and the swap below would
     // turn that into a second fortified geo.
     const AIFloat3& vent=ai->GetEnergyManager()->GetSpots()[spot];
+    // Owner 2026-12-06: the one exception is the order resuming our own
+    // fortified frame (same definition, still being built).
     for(int id:ai->GetCallback()->GetFriendlyUnitIdsIn(vent,GEO_VENT_RADIUS,false))
-        if(auto* plant=ai->GetFriendlyUnit(id); plant && fortifiedDef(plant->GetCircuitDef())) return nullptr;
+        if(auto* plant=ai->GetFriendlyUnit(id); plant && fortifiedDef(plant->GetCircuitDef())) {
+            auto* own=ai->GetTeamUnit(id);
+            if(own && plant->GetCircuitDef()==def && !own->IsFinished()) return def;
+            return nullptr;
+        }
     if(fortifiedDef(def)) return def;
     if(DefTier(def)<2) return def;  // a T1 geo may stand until ForwardGeo replaces it
     // A vent where swapped orders kept ending unbuilt keeps the asked geo
@@ -170,6 +176,7 @@ IUnitTask* CCommanderController::GroupGeoWork(CCircuitUnit* unit,CCircuitUnit* a
     int chosen=-1,chosenFacing=UNIT_NO_FACING;
     AIFloat3 chosenSite;
     CCircuitUnit* chosenPlant=nullptr;
+    CCircuitUnit* chosenFrame=nullptr;
     float best=std::numeric_limits<float>::max();
     for(size_t i=0;i<vents.size();++i) {
         const AIFloat3& pos=vents[i];
@@ -178,7 +185,8 @@ IUnitTask* CCommanderController::GroupGeoWork(CCircuitUnit* unit,CCircuitUnit* a
         if(sq>=best) continue;
         AIFloat3 site;
         int fits=UNIT_NO_FACING;
-        const auto state=eco->CheckGeoFortify(unit,def,int(i),cfg->front.threat,site,fits);
+        CCircuitUnit* standing=nullptr;  // our own fortified frame to resume (owner 2026-12-06)
+        const auto state=eco->CheckGeoFortify(unit,def,int(i),cfg->front.threat,site,fits,&standing);
         CCircuitUnit* plant=nullptr;
         if(state==CEconomyManager::GeoFortify::REFUSED_PLANT && cfg->group.geoReclaim>0) {
             plant=eco->OwnGeoAt(int(i));
@@ -192,7 +200,7 @@ IUnitTask* CCommanderController::GroupGeoWork(CCircuitUnit* unit,CCircuitUnit* a
             }
             continue;
         }
-        best=sq; chosen=int(i); chosenSite=site; chosenFacing=fits; chosenPlant=plant;
+        best=sq; chosen=int(i); chosenSite=site; chosenFacing=fits; chosenPlant=plant; chosenFrame=standing;
     }
     if(chosen<0) { geoNext=frame+GEO_IDLE_SECONDS*FRAMES_PER_SEC; return nullptr; }
     geoJobPos=vents[chosen];
@@ -202,9 +210,7 @@ IUnitTask* CCommanderController::GroupGeoWork(CCircuitUnit* unit,CCircuitUnit* a
             chosenPlant->GetCircuitDef()->GetDef()->GetName(),geoJobPos.x,geoJobPos.z);
         return geoJob;
     }
-    auto* geoTask=builder->Enqueue(TaskB::Spot(BT::GEO,IBuilderTask::Priority::HIGH,def,chosenSite,chosen));
-    if(geoTask) geoTask->SetFacing(chosenFacing);
-    geoJob=geoTask;
+    geoJob=eco->EnqueueGeoFortify(def,chosen,chosenSite,chosenFacing,chosenFrame);
     if(geoJob) ai->LOG("[CommanderGroup] geo_fortify unit=%i def=%s x=%.0f z=%.0f",unit->GetId(),def->GetDef()->GetName(),
         chosenSite.x,chosenSite.z);
     return geoJob;

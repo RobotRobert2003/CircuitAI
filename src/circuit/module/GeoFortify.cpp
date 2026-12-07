@@ -11,6 +11,8 @@
 #include "spring/SpringMap.h"
 #include "CircuitAI.h"
 
+#include "Log.h"
+
 namespace circuit {
 using springai::AIFloat3;
 namespace {
@@ -99,8 +101,9 @@ bool CEconomyManager::FindGeoSite(CCircuitDef* def, int spot, AIFloat3& site, in
 // Cost: one friendly query at the vent, the queued GEO tasks, and at most
 // 2 x GEO_FACINGS engine site tests. Script calls it a few times a second at most.
 CEconomyManager::GeoFortify CEconomyManager::CheckGeoFortify(CCircuitUnit* builder, CCircuitDef* def, int spot,
-		float maxThreat, AIFloat3& site, int& facing)
+		float maxThreat, AIFloat3& site, int& facing, CCircuitUnit** frameOut)
 {
+	if (frameOut != nullptr) *frameOut = nullptr;
 	const auto& spots = circuit->GetEnergyManager()->GetSpots();
 	const int frame = circuit->GetLastFrame();
 	if (!builder || !def || spot < 0 || std::size_t(spot) >= spots.size() || !def->GetDef()->IsNeedGeo()
@@ -111,13 +114,21 @@ CEconomyManager::GeoFortify CEconomyManager::CheckGeoFortify(CCircuitUnit* build
 	// An enemy unit seen on the vent (its plant, or its guard): not ours to build on.
 	if (circuit->GetCallback()->IsEnemyUnitsIn(vent, GEO_PLANT_RADIUS, false)) return GeoFortify::ENEMY;
 	bool plant = false;
+	CCircuitUnit* resume = nullptr;
 	for (int id : circuit->GetCallback()->GetFriendlyUnitIdsIn(vent, GEO_PLANT_RADIUS, false)) {
 		CAllyUnit* friendly = circuit->GetFriendlyUnit(id);
 		if (!friendly || !friendly->GetCircuitDef()->GetDef()->IsNeedGeo()) continue;
+		CCircuitUnit* own = circuit->GetTeamUnit(id);
 		// By id: allied AIs share the unit table, each with its own definitions
 		// (Forge, b46: three AIs reclaimed their own Cerberus for a Cerberus).
-		if (friendly->GetCircuitDef()->GetId() == def->GetId()) return GeoFortify::BUILT;
-		CCircuitUnit* own = circuit->GetTeamUnit(id);
+		if (friendly->GetCircuitDef()->GetId() == def->GetId()) {
+			// Owner 2026-12-06 (Swirly Rock): a frame is not a plant. Our own
+			// unfinished fortified geo, left when its constructor fell back from
+			// threat (the job then ended), is resumed: READY at the frame. It
+			// used to read BUILT, so no constructor ever came back to it.
+			if (own && !own->IsDead() && !own->IsFinished()) { resume = own; continue; }
+			return GeoFortify::BUILT;
+		}
 		if (!own) return GeoFortify::ALLY;  // an ally's plant is never touched
 		if (!own->IsFinished()) return GeoFortify::BUSY;
 		plant = true;
@@ -132,8 +143,38 @@ CEconomyManager::GeoFortify CEconomyManager::CheckGeoFortify(CCircuitUnit* build
 		|| circuit->GetThreatMap()->GetThreatAt(builder, vent) > maxThreat) {
 		return GeoFortify::UNREACHABLE;
 	}
+	if (resume != nullptr) {
+		site = resume->GetPos(frame);
+		// The geo safety a constructor on the frame obeys (IsMexSpotSafe, owner
+		// 2026-11-04): no resume it would walk away from on arrival.
+		if (!IsMexSpotSafe(builder, site)) return GeoFortify::UNREACHABLE;
+		facing = resume->GetUnit()->GetBuildingFacing();
+		if (frameOut != nullptr) *frameOut = resume;
+		return GeoFortify::READY;
+	}
 	if (!FindGeoSite(def, spot, site, facing)) return plant ? GeoFortify::REFUSED_PLANT : GeoFortify::REFUSED;
 	return GeoFortify::READY;
+}
+
+// The fortified geo order at a READY vent. With frameUnit (our standing frame,
+// CheckGeoFortify's frameOut) the order owns that frame, like a task whose
+// worker raised it: its workers repair it to completion, and UnitFinished ends
+// the task. Cost: one Enqueue.
+IBuilderTask* CEconomyManager::EnqueueGeoFortify(CCircuitDef* def, int spot, const AIFloat3& site, int facing,
+		CCircuitUnit* frameUnit)
+{
+	auto* builder = circuit->GetBuilderManager();
+	IBuilderTask* task = builder->Enqueue(TaskB::Spot(IBuilderTask::BuildType::GEO,
+		IBuilderTask::Priority::HIGH, def, site, spot));
+	if (task == nullptr) return nullptr;
+	task->SetFacing(facing);  // the facing the site test accepted, or the frame's
+	if ((frameUnit != nullptr) && !frameUnit->IsDead() && !frameUnit->IsFinished()) {
+		task->UpdateTarget(frameUnit);
+		builder->MarkUnfinishedUnit(frameUnit, task);
+		circuit->LOG("[ForwardGeo] resume frame=%i def=%s x=%.0f z=%.0f", frameUnit->GetId(),
+			def->GetDef()->GetName(), site.x, site.z);
+	}
+	return task;
 }
 
 } // namespace circuit

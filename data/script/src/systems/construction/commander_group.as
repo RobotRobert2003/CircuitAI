@@ -117,6 +117,7 @@ namespace CommanderGroup {
                     || FrontPorcClusterCounter::IsDedicated(members[i]))?-1:members[i]));   // owner 2026-11-23: cluster seat never takes native group work
         // owner 2026-11-01: the group's T1 constructor also builds forward agitators (front_agitator.as GroupPull);
         // while it is on one, native group work must not take it back, so it is unpublished meanwhile
+        FrontAgitator::HelpReclaim();   // owner 2026-12-06: construction turrets in reach help reclaim the furthest-back agitator
         CCircuitUnit@ con=ai.GetTeamUnit(FrontConstructors::seats[2]);
         if(Eligible(con) && !FrontPorcClusterCounter::Holds(con.id)) {
             IUnitTask@ agit=FrontAgitator::GroupPull(con);
