@@ -809,6 +809,16 @@ namespace Front {
             bool AirBuildTrade = true;
             int AirBuildReaskSeconds = 20;
             int AirBuildJobSeconds = 900;
+            // owner 2026-12-07 (live game, AI 12 Persecutor built below the high ground at (4961,6774)): an AIR with no free
+            // air constructor of the tier no longer refuses at once. While it owns an aircraft plant of that tier it answers
+            // "wait", queues the request (oldest first), builds up to AirBuildWaitExtraCons constructors over its own count
+            // rule, and trades the first one free. The FRONT holds the gun for up to AirBuildWaitSeconds (+ ack) before the
+            // ground site. AirBuildWaitSeconds <= 0: refuse at once (old behaviour).
+            int AirBuildWaitSeconds = 150;
+            int AirBuildWaitExtraCons = 2;
+            // a commander group ask within AirBuildMergeRadius of a pending ask of the same tier rides on that ask (one gun,
+            // one crew) instead of asking the AIR again; 0: every ask is sent
+            float AirBuildMergeRadius = 400.0f;
             float PorcClusterT2JoinRadius = 1200.0f;      // a T2 seat this near the group centre has reached it
             float PorcClusterT2MinMetalIncome = 65.0f;    // 10 s minimum, exclusive ("> 65")
             // owner 2026-11-18: a T1 gun this rule built is flagged; once the T2 gate passes and a T2 seat is at the group,

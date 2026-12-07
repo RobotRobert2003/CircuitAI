@@ -15,6 +15,9 @@
 // One request per key; no answer in AirBuildAckSeconds: the next AIR (HeavyAirEscort::PickAir); none, a refusal from
 // every AIR or a failed build: the key ends "failed" and its caller builds on the ground site, with no new request
 // for that key for AirBuildRetrySeconds. A built gun "serves" its key for AirBuildServeSeconds.
+// Owner 2026-12-07: an AIR with no free air constructor of the tier answers "wait" (it builds one); the request then
+// holds for the AIR's wait plus AirBuildAckSeconds before it counts as unanswered. A commander group ask within
+// AirBuildMergeRadius of a pending ask of the same tier rides on it (alsoNative): one gun, one crew, one answer each.
 // Cost: requests are rare (one per artillery placement that finds air-only ground); Tick walks the live requests
 // (a handful) once a second; one message per request, ack and end.
 #include "../../global.as"
@@ -33,6 +36,8 @@ namespace AirBuildRequest {
         bool nanoDone = false;
         int nanoTries = 0;
         int nativeKey = -1;        // "cp:" keys: the native ask's key
+        array<int> alsoNative;     // owner 2026-12-07: native asks merged into this one (answered with it)
+        int waitUntil = -1;        // owner 2026-12-07: the AIR said "wait": no ack timeout before this frame
         // owner 2026-12-05 (AirBuildTrade): the AIR traded us its air constructors; we own the order and the crew
         bool traded = false;
         CCircuitDef@ gun;
@@ -91,6 +96,19 @@ namespace AirBuildRequest {
         return null;
     }
     bool Pending(const string &in key) { return Find(key, -1) !is null; }
+    // owner 2026-12-07: a live request of `tier` whose site lies within AirBuildMergeRadius of `site` (null: none,
+    // merging off, or no valid site). One pass over the live requests (a handful).
+    Req@ NearPending(int tier, const AIFloat3 &in site) {
+        const float radius = Global::RoleSettings::Front::AirBuildMergeRadius;
+        if (radius <= 0.0f || site.x < 0.0f || site.z < 0.0f) return null;
+        const int t = tier >= 2 ? 2 : 1;
+        for (uint i = 0; i < reqs.length(); ++i) {
+            Req@ r = reqs[i];
+            if (r is null || r.tier != t) continue;
+            if (MapHelpers::SqDist(r.site, site) <= radius * radius) return r;
+        }
+        return null;
+    }
 
     bool Send(Req@ r) {
         const int air = HeavyAirEscort::PickAir(r.site, r.tried);
@@ -125,6 +143,8 @@ namespace AirBuildRequest {
         else failed.set(r.key, int64(ai.frame));
         if (r.nativeKey >= 0) aiBuilderMgr.CommanderAirResult(r.nativeKey, built);   // native keeps its own state
         else { endedKeys.insertLast(r.key); endedBuilt.insertLast(built); }
+        for (uint m = 0; m < r.alsoNative.length(); ++m)
+            if (r.alsoNative[m] >= 0) aiBuilderMgr.CommanderAirResult(r.alsoNative[m], built);
         Log(r.key + ": air request " + r.serial + (built ? " built" : " failed") + " (" + why + ")"
             + (built ? "" : "; the gun goes on the ground site next"));
         const int at = reqs.findByRef(r);
@@ -149,7 +169,7 @@ namespace AirBuildRequest {
             if (kind == "ack" && ids.length() > 0) {   // traded: they are ours already, kept for the next air-only gun
                 array<string>@ parts = ids.split(",");
                 for (uint i = 0; i < parts.length(); ++i) { const int id = parseInt(parts[i]); if (id >= 0 && spare.find(id) < 0) spare.insertLast(id); }
-            } else if (kind == "ack") AiSendMessage("barbairbuild|cancel|" + serial, fromTeam);
+            } else if (kind == "ack" || kind == "wait") AiSendMessage("barbairbuild|cancel|" + serial, fromTeam);
             return;
         }
         if (kind == "ack" && ids.length() > 0) {
@@ -161,6 +181,14 @@ namespace AirBuildRequest {
             Log(r.key + ": AIR team " + fromTeam + " traded us air constructors " + ids + " to build " + arg + " (request " + serial + ")");
         }
         else if (kind == "ack") { r.ackFrame = ai.frame; Log(r.key + ": AIR team " + fromTeam + " builds " + arg + " by air (request " + serial + ")"); }
+        else if (kind == "wait") {   // owner 2026-12-07: none free now; the AIR builds one and answers within <arg> s
+            int secs = parseInt(arg);
+            if (secs <= 0) secs = Global::RoleSettings::Front::AirBuildWaitSeconds;
+            if (secs > 600) secs = 600;
+            r.waitUntil = ai.frame + (secs + Global::RoleSettings::Front::AirBuildAckSeconds) * SECOND;
+            Log(r.key + ": AIR team " + fromTeam + " has no free air constructor now; it builds one, we wait up to " + secs
+                + " s before the ground site (request " + serial + ")");
+        }
         else if (kind == "nack" && r.traded) {   // a re-ask for a lost crew: the job stands, the next ask comes in AirBuildReaskSeconds
             r.tried.insertLast(fromTeam); Log(r.key + ": AIR team " + fromTeam + " refused a new crew (" + arg + ")");
             if (!Send(r)) Log(r.key + ": no AIR has a free air constructor now; asking again in " + Global::RoleSettings::Front::AirBuildReaskSeconds + " s");
@@ -178,6 +206,14 @@ namespace AirBuildRequest {
             const int nk = aiBuilderMgr.CommanderAirAskKey(i);
             const string key = "cp:" + nk;
             if (Pending(key)) continue;
+            // owner 2026-12-07: one gun, one ask: a pending ask of the tier this near takes this one along
+            Req@ near = NearPending(aiBuilderMgr.CommanderAirAskTier(i), aiBuilderMgr.CommanderAirAskSite(i));
+            if (near !is null) {
+                if (near.alsoNative.find(nk) < 0 && near.nativeKey != nk) near.alsoNative.insertLast(nk);
+                Log(key + ": rides on " + near.key + " (request " + near.serial + ", same tier within "
+                    + int(Global::RoleSettings::Front::AirBuildMergeRadius) + ")");
+                continue;
+            }
             if (!Try(key, aiBuilderMgr.CommanderAirAskTier(i), aiBuilderMgr.CommanderAirAskSite(i))) {
                 aiBuilderMgr.CommanderAirResult(nk, false);   // no AIR: the group builds on the ground site
                 continue;
@@ -190,7 +226,8 @@ namespace AirBuildRequest {
             Req@ r = reqs[i];
             if (r is null) { reqs.removeAt(i); continue; }
             if (r.traded) { Work(r); continue; }
-            if (r.ackFrame < 0 && ai.frame - r.sentFrame > Global::RoleSettings::Front::AirBuildAckSeconds * SECOND) {
+            if (r.ackFrame < 0 && ai.frame - r.sentFrame > Global::RoleSettings::Front::AirBuildAckSeconds * SECOND
+                && ai.frame > r.waitUntil) {   // owner 2026-12-07: an AIR that said "wait" gets its wait
                 r.tried.insertLast(r.team);
                 Log(r.key + ": AIR team " + r.team + " did not answer request " + r.serial);
                 if (!Send(r)) End(r, false, "no AIR answered");
@@ -301,6 +338,7 @@ namespace AirBuildRequest {
         if (r.crew.length() > 0) return;
         if (TakeSpare(r) > 0) { Log(r.key + ": spare traded air constructors take over request " + r.serial); return; }
         if (ai.frame - r.lastAsk < Global::RoleSettings::Front::AirBuildReaskSeconds * SECOND) return;
+        if (ai.frame < r.waitUntil) return;   // owner 2026-12-07: the AIR is building us a crew
         r.lastAsk = ai.frame;
         r.tried.resize(0);
         r.serial = ++serialNext;   // a fresh serial: a late ack of the old one is kept as spare

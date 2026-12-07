@@ -2038,6 +2038,9 @@ namespace Builder {
 		// owner, 2026-12-05: an AIR's air constructor traded to this FRONT for a high-ground gun stays on that gun
 		// until it stands (air_build_request.as CrewWork; one pass over a handful of requests, none when empty)
 		if (Global::AISettings::Role == AiRole::FRONT) { IUnitTask@ ab = AirBuildRequest::CrewWork(u); if (ab !is null) return ab; }
+		// owner, 2026-12-07: an AIR's free air constructor that a FRONT's waiting high-ground gun request can use waits
+		// for the next AirArtillery Tick (<= 1 s) instead of starting a frame (air_artillery.as HoldsFor)
+		if (Global::AISettings::Role == AiRole::AIR && AirArtillery::HoldsFor(u)) return aiBuilderMgr.Enqueue(TaskB::Wait(SECOND));
 		// owner, 2026-11-18: crew released from a lolcannon site abandoned for its casualties fly home first
 		{ IUnitTask@ ev = LolCannon::EvacWork(u); if (ev !is null) return ev; }
 		// owner, 2026-11-24: a builder that sees enemy air drops one AA turret, then resumes (air_sight_aa.as)

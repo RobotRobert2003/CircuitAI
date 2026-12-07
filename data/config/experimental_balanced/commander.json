@@ -129,6 +129,9 @@
         // spot it out-climbs by at least _prefer elmos (-1: ground always wins)
         "commander_group_high_ground_air_forward": 300,
         "commander_group_high_ground_air_prefer": 64,
+        // owner 2026-12-07: while an air ask of the gun's tier is pending this near (its air spot or asking site), no
+        // group candidate orders that gun on the ground (0: off)
+        "commander_group_high_ground_air_block_radius": 400,
         // owner 2026-12-04: adjacent high ground out to far_radius counts when it stands far_gain more above the site
         "commander_group_high_ground_far_radius": 550,       // owner 2026-12-05: 550
         "commander_group_high_ground_far_gain": 64,
