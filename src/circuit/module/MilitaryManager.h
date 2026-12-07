@@ -577,6 +577,9 @@ public:
 	struct SArtySnipeInfo {
 		bool isEnabled = false;
 		std::unordered_set<CCircuitDef::Id> defs;     // the artillery that snipes
+		// Owner 2026-12-07 (join_units): artillery that never starts a snipe of its own but is
+		// recruited and answers "join me" calls like the launchers (Vanguard, Catapult, any faction).
+		std::unordered_set<CCircuitDef::Id> joinDefs;
 		std::unordered_set<CCircuitDef::Id> threats;  // what it snipes
 		std::unordered_map<CCircuitDef::Id, int> threatRank;  // fallback tier ("fallback_tiers", else position in "threats"): lower goes first
 		float syncHoldBand = 150.f;  // synced volley: wait this far outside own range (owner 2026-11-24)
@@ -671,6 +674,7 @@ public:
 		int nextScan = -1;      // stage 0: threat scans at most every 0.5 s per unit
 		int recruitScan = -1;   // stage 2 gathering: recruitment scans at most every 0.5 s
 		int callScan = -1;      // owner 2026-11-24: join-a-call scan at most every 0.5 s
+		int joinNext = -1;      // owner 2026-12-07: a free ranged joiner (Catapult) runs the snipe step at most every 0.5 s
 		int callLogged = -1;    // owner 2026-11-24: last called threat logged by FindTarget
 		int lockId = -1;        // owner 2026-11-04 16:58Z: locked target (enemy id), -1 none
 		int lockOrderUntil = -1;  // next re-issue of the lock's attack / step-in order

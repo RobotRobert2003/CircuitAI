@@ -637,6 +637,11 @@
 		"artillery_snipe": {
 			"enabled": true,
 			"units": ["leghrk", "corhrk", "legavroc", "corvroc", "armmerl"],   // Thanatos, Arbiter, Boreas, Negotiator, Ambassador
+			// Owner 2026-12-07: Vanguard and Catapult (any allied BARb's) are rallied by a launcher on a snipe like the
+			// launchers above: recruited within recruit_radius, answer "join me" calls within call_radius / call_first_radius,
+			// count for the 3 and the waves, then fire on the group's target with its synced volley. They never start a
+			// snipe themselves. Only while in an artillery or route task (heavy waves and battle squads keep theirs).
+			"join_units": ["armvang", "corcat"],                                // Vanguard, Catapult
 			// Test 2026-11-03: Pulsar (1400) outranges all five, so as a direct threat they walked into it one by one;
 			// it gets the Persecutor treatment (prep porc, gather, go in together, from 99% range).
 			// Order matters: a threat whose snipe spot is outside every other threat's reach goes first, else the earliest here.

@@ -32,8 +32,8 @@ the lolcannon program (lolcannon.as), TECH only:
           beside it, every cannon footprint must reserve and MinTurrets of
           the turret slots. TECH keeps the reservations and pins its orders.
   crew    CrewShare (75%) of our T1 and T2 constructors, ground and air (not
-          commanders, not a lolcannon crew, not a player's unit), nearest the
-          site first, taken off every other task (Builder AiMakeTask asks here
+          commanders, not a lolcannon crew, not a player's unit), quickest to the
+          site first (distance / speed), taken off every other task (Builder AiMakeTask asks here
           right after the lolcannon). T2 constructors order the cannons and
           the cover; T1 build the turrets and help every frame.
   order   Turrets (6) construction turrets first; the cannons once
@@ -50,6 +50,23 @@ Owner 2026-12-06: with the lolcannons on and AfterGantries (1) > 0, every TECH
 builds the block (no roll) once its first gantry stands and MetalIncomeGate (500)
 holds, before the lolcannon program's 600 gate; heavy-defence anchor as above.
 AfterLolCannons is now 0 (was 2: the block almost never came).
+
+Owner 2026-12-07 (Tartar Steppe, TECH team 8, 33-34 min): 54 air constructors
+idled while slow T2 bots walked to the block and a T2 air constructor (coraca)
+stood by. Three causes, three changes:
+  - one coraca ordered cannons 1, 2 and 3 in 0.1 s: native re-asks a builder
+    every few seconds and keeps its task when the answer is the same build type,
+    so each re-ask placed a new cannon order nobody took. A crew member on one
+    of the block's live orders now keeps it (HoldsOurOrder).
+  - the cannons went to whichever T2 constructor asked first, usually a bot
+    minutes away. DispatchGuns (once a second) now gives each free cannon slot to
+    the crew T2 constructor that can reach it safely in the least time
+    (distance / speed): a T2 air constructor beats the bots. The crew is
+    claimed by travel time too, so air constructors join first.
+  - Help handed an in-flight cannon order to a constructor the site was unsafe
+    for (enemy AA for air), which the order then dropped; Help now checks Safe.
+  T1 air constructors cannot build the cannon and repair its frame as soon as
+  one stands (Help, unchanged).
 
 Owner 2026-11-11 (off since 2026-12-06): with the lolcannons on (LolCannon::Enabled) and
 AfterLolCannons > 0, every TECH builds the block, with no roll and no
@@ -447,7 +464,7 @@ namespace LrpcBlock {
         return !LolCannon::IsCrew(u.id) && !Team::Ferry::IsGift(u.id) && !Team::Recovery::IsGift(u.id);
     }
 
-    // CrewShare of our T1 and T2 constructors, nearest the site first. O(our units)
+    // CrewShare of our T1 and T2 constructors, quickest to the site first. O(our units)
     // plus an insertion sort of the free constructors, every CrewOrderSeconds.
     void ClaimCrew()
     {
@@ -463,7 +480,8 @@ namespace LrpcBlock {
             ++total;
             if (crew.exists(Key(u.id))) { ++crewCount; continue; }
             if (!Free(u)) continue;
-            const float d = MapHelpers::SqDist(u.GetPos(ai.frame), site);
+            // owner 2026-12-07: by travel time, not distance: air constructors join before far bots
+            const float d = Eta(u, site);
             uint at = cand.length();
             while (at > 0 && cd[at - 1] > d) --at;
             cand.insertAt(at, u); cd.insertAt(at, d);
@@ -549,10 +567,7 @@ namespace LrpcBlock {
         int flying = Flying(g);
         if (all + flying >= int(pos[g].length())) return null;
         for (uint k = 0; k < pos[g].length() && flying < atOnce; ++k) {
-            if ((tasks[g][k] !is null && !tasks[g][k].IsDead()) || miss[g][k] >= 3) continue;
-            if (aiBuilderMgr.FindOwnNear(pos[g][k], 40.0f, d) !is null) continue;
-            if (tasks[g][k] !is null) { ++miss[g][k]; @tasks[g][k] = null; }   // its last order ended with nothing standing
-            if (miss[g][k] >= 3) continue;
+            if (!SlotOpen(g, k, d)) continue;
             // held back while the spot is under threat or out of reach (not a miss: the
             // front moves); GiveUpSeconds bounds the wait
             string unsafe;
@@ -565,6 +580,17 @@ namespace LrpcBlock {
             return tasks[g][k];
         }
         return null;
+    }
+
+    // Slot k of group g wants an order: no live order, nothing of it standing there, fewer
+    // than three misses. Counts the miss of a last order that ended with nothing standing.
+    bool SlotOpen(int g, uint k, CCircuitDef@ d)
+    {
+        if (d is null || k >= tasks[g].length() || k >= miss[g].length() || k >= pos[g].length()) return false;
+        if ((tasks[g][k] !is null && !tasks[g][k].IsDead()) || miss[g][k] >= 3) return false;
+        if (aiBuilderMgr.FindOwnNear(pos[g][k], 40.0f, d) !is null) return false;
+        if (tasks[g][k] !is null) { ++miss[g][k]; @tasks[g][k] = null; }   // its last order ended with nothing standing
+        return miss[g][k] < 3;
     }
 
     int nextUnsafeLog = 0;
@@ -594,9 +620,90 @@ namespace LrpcBlock {
         CCircuitUnit@ unf = aiBuilderMgr.FindUnfinishedNear(site, Global::LrpcBlock::CountRadius, d);
         if (unf !is null) return aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, unf, 30 * SECOND));
         if (!u.circuitDef.CanBuild(d)) return null;
-        for (uint k = 0; k < tasks[g].length(); ++k)
-            if (tasks[g][k] !is null && !tasks[g][k].IsDead()) return tasks[g][k];
+        // owner 2026-12-07: only an order whose spot u can reach safely; native drops a
+        // builder the site is unsafe for (enemy AA for an air constructor), which left it idle
+        for (uint k = 0; k < tasks[g].length() && k < pos[g].length(); ++k) {
+            if (tasks[g][k] is null || tasks[g][k].IsDead()) continue;
+            string unsafe;
+            if (Safe(u, pos[g][k], unsafe)) return tasks[g][k];
+        }
         return null;
+    }
+
+    // Seconds for u to reach p at its full speed (a crawler counts as 1 elmo/s).
+    float Eta(CCircuitUnit@ u, const AIFloat3 &in p)
+    {
+        if (u is null || u.circuitDef is null) return 1.0e9f;
+        return sqrt(MapHelpers::SqDist(u.GetPos(ai.frame), p)) / AiMax(1.0f, u.circuitDef.GetSpeed());
+    }
+
+    // u works on one of the block's live orders. O(slots), at most 13.
+    bool HoldsOurOrder(CCircuitUnit@ u)
+    {
+        if (u is null || u.task is null) return false;
+        for (int g = 0; g < 5; ++g)
+            for (uint k = 0; k < tasks[g].length(); ++k)
+                if (tasks[g][k] !is null && !tasks[g][k].IsDead() && tasks[g][k] is u.task) return true;
+        return false;
+    }
+
+    // Owner 2026-12-07 (Tartar Steppe): each free cannon slot goes to the crew T2 constructor
+    // that reaches it safely soonest (distance / speed), so a T2 air constructor near the block
+    // starts the frame instead of waiting for T2 bots to walk in; the T1 crew then repairs it.
+    // Once a second in BUILD with a free slot: O(crew) to list the T2 candidates (a handful),
+    // an insertion sort of them, and at most GunsAtOnce x candidates Safe tests.
+    int nextDispatchLog = 0;
+    void DispatchGuns()
+    {
+        if (phase != BUILD || !GunsMayStart()) return;
+        CCircuitDef@ d = Def(GUN);
+        if (d is null || site.x < 0.0f) return;
+        int done, all;
+        Count(GUN, done, all);
+        int flying = Flying(GUN);
+        const int atOnce = AiMax(1, Global::LrpcBlock::GunsAtOnce);
+        if (flying >= atOnce || all + flying >= int(pos[GUN].length())) return;
+        array<string>@ keys = crew.getKeys();
+        if (keys is null) return;
+        array<CCircuitUnit@> cand; array<float> eta;
+        CCircuitUnit@ bestBot = null; float bestBotEta = -1.0f;
+        for (uint i = 0; i < keys.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(parseInt(keys[i]));
+            if (u is null || u.circuitDef is null || Tier(u.circuitDef) != 2 || !u.circuitDef.CanBuild(d)) continue;
+            if (u.task !is null && u.task.GetType() == int(Task::Type::PLAYER)) continue;
+            if (HoldsOurOrder(u)) continue;
+            const float e = Eta(u, site);
+            if (!u.circuitDef.IsAbleToFly() && (bestBotEta < 0.0f || e < bestBotEta)) { @bestBot = u; bestBotEta = e; }
+            uint at = cand.length();
+            while (at > 0 && eta[at - 1] > e) --at;
+            cand.insertAt(at, u); eta.insertAt(at, e);
+        }
+        if (cand.length() == 0) return;
+        for (uint k = 0; k < pos[GUN].length() && flying < atOnce && cand.length() > 0; ++k) {
+            if (!SlotOpen(GUN, k, d)) continue;
+            int pick = -1;
+            string unsafe = "";
+            for (uint c = 0; c < cand.length(); ++c) {
+                string why;
+                if (Safe(cand[c], pos[GUN][k], why)) { pick = int(c); break; }
+                if (unsafe.isEmpty()) { unsafe = why; NoteUnsafe(GUN, k, cand[c], why); }
+            }
+            if (pick < 0) continue;
+            CCircuitUnit@ u = cand[pick];
+            const float e = eta[pick];
+            @tasks[GUN][k] = OrderAt(TypeOf(GUN), d, pos[GUN][k], res[GUN][k]);
+            if (tasks[GUN][k] is null) { ++miss[GUN][k]; continue; }
+            res[GUN][k] = -1;   // pinned: the order owns the spot now
+            ++flying;
+            cand.removeAt(pick); eta.removeAt(pick);
+            aiBuilderMgr.AssignTask(u, tasks[GUN][k]);
+            const bool took = (u.task !is null && u.task is tasks[GUN][k]);
+            GenericHelpers::LogUtil("[LrpcBlock] " + u.circuitDef.GetName() + " " + u.id + (u.circuitDef.IsAbleToFly() ? " (air" : " (ground")
+                + ", " + int(e) + " s away) starts " + What(GUN) + " " + d.GetName() + " " + (k + 1) + " of " + pos[GUN].length()
+                + " at (" + int(pos[GUN][k].x) + ", " + int(pos[GUN][k].z) + ")"
+                + ((bestBot !is null && bestBot !is u) ? "; nearest ground T2 " + bestBot.circuitDef.GetName() + " " + bestBot.id + " " + int(bestBotEta) + " s away" : "")
+                + (took ? "" : "; NOT taken (its task kept it), the crew joins it"), 1);
+        }
     }
 
     bool GunsMayStart()
@@ -611,12 +718,15 @@ namespace LrpcBlock {
     IUnitTask@ BuilderTask(CCircuitUnit@ u)
     {
         if (!On() || (phase != BUILD && phase != COVER) || u is null || u.circuitDef is null || !crew.exists(Key(u.id))) return null;
+        // owner 2026-12-07: a member on one of the block's live orders keeps it. Native re-asks a
+        // builder every few seconds and keeps its task when the answer has the same build type, so
+        // an Order here placed a fresh order nobody took (Tartar Steppe: one coraca, 3 cannon orders in 0.1 s)
+        if (HoldsOurOrder(u)) return u.task;
         IUnitTask@ t = null;
         if (phase == BUILD) {
             const bool guns = GunsMayStart();
-            // T2 constructors order the cannons once the turrets allow, the turrets
-            // before that; T1 the turrets; then everyone helps the frames
-            if (guns) @t = Order(u, GUN, Global::LrpcBlock::GunsAtOnce);
+            // the cannons are started by DispatchGuns (the quickest safe T2 constructor), the
+            // turrets before that by the T1 crew; then everyone helps the frames and orders
             if (t is null) @t = Order(u, NANO, 3);
             if (t is null) @t = Help(u, NANO);
             if (t is null && guns) @t = Help(u, GUN);
@@ -828,6 +938,7 @@ namespace LrpcBlock {
             return;
         }
         if (phase == BUILD) {
+            DispatchGuns();
             int done;
             const bool gunsDone = GroupDone(GUN, done);
             if (gunsDone && done == 0) { GiveUp("no cannon could be ordered (" + Tally() + ")"); return; }

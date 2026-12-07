@@ -256,6 +256,27 @@ void CArtilleryTask::Update()
 void CArtilleryTask::Execute(CCircuitUnit* unit)
 {
 	if (ranged) {
+		// Owner 2026-12-07: a ranged hull listed in artillery_snipe join_units (Catapult) answers
+		// recruitment and "join me" calls: while on a snipe the snipe step owns it, the ranged
+		// controller resumes when it ends. Free: the step (call scan, registry entry) runs at most
+		// every 0.5 s, O(ally snipe registry) each.
+		CCircuitAI* circuit = manager->GetCircuit();
+		const CCircuitDef* cdef = unit->GetCircuitDef();
+		CMilitaryManager* military = circuit->GetMilitaryManager();
+		if ((cdef != nullptr) && (military != nullptr)) {
+			const CMilitaryManager::SArtySnipeInfo& si = military->GetArtySnipeInfo();
+			if (si.isEnabled && (si.joinDefs.count(cdef->GetId()) > 0)) {
+				const int frame = circuit->GetLastFrame();
+				CMilitaryManager::SArtySnipeState& st = military->GetArtySnipeState(unit->GetId(), frame);
+				if ((st.stage != 0) || (frame >= st.joinNext)) {
+					if (st.stage == 0) st.joinNext = frame + FRAMES_PER_SEC / 2;
+					if (ArtySnipeStep(circuit, unit, frame)) {
+						position = unit->GetPos(frame);
+						return;
+					}
+				}
+			}
+		}
 		ranged->Update(unit);
 		auto* selected=manager->GetCircuit()->GetEnemyInfo(ranged->Target());
 		if (selected!=GetTarget()) SetTarget(selected);
@@ -676,7 +697,8 @@ static int RecruitArtillery(CCircuitAI* circuit, const std::vector<AIFloat3>& an
 		CCircuitUnit* r = kv.second;
 		if ((r == nullptr) || r->IsDead() || r->IsDestroying() || !r->IsFinished() || (r->GetId() == exclude)) continue;  // exclude: the counting unit itself
 		const CCircuitDef* rdef = r->GetCircuitDef();
-		if ((rdef == nullptr) || (info.defs.count(rdef->GetId()) == 0)
+		// owner 2026-12-07: join_units (Vanguard, Catapult) are recruited like the launchers
+		if ((rdef == nullptr) || ((info.defs.count(rdef->GetId()) == 0) && (info.joinDefs.count(rdef->GetId()) == 0))
 			|| (rdef->GetMaxRange(CCircuitDef::RangeType::LAND) < info.closeMinRange)) continue;
 		const AIFloat3 rp = r->GetPos(frame);
 		bool close = false;
@@ -2072,7 +2094,13 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 	CMilitaryManager* military = circuit->GetMilitaryManager();
 	const CMilitaryManager::SArtySnipeInfo& info = military->GetArtySnipeInfo();
 	CCircuitDef* cdef = unit->GetCircuitDef();
-	const bool isSnipe = info.isEnabled && (info.defs.count(cdef->GetId()) > 0);
+	// Owner 2026-12-07: "can Ambassadors engaging heavy porc or heavy static artillery rally nearby
+	// Catapults or Vanguards, of any faction, onto the same priority targets, as they do other
+	// Ambassadors, Negotiators and Boreas?" join_units are snipe members that never start a snipe
+	// of their own: own-team recruitment (RecruitArtillery) and allied "join me" calls (the ally
+	// registry below) take them; then the group's rules (sync volley, same target) apply.
+	const bool isJoiner = info.isEnabled && (info.joinDefs.count(cdef->GetId()) > 0);
+	const bool isSnipe = info.isEnabled && ((info.defs.count(cdef->GetId()) > 0) || isJoiner);
 	const CMilitaryManager::SArtyCommInfo& commInfo = military->GetArtyCommInfo();
 	const bool isPriority = commInfo.isEnabled && (commInfo.defs.count(cdef->GetId()) > 0);
 	// 2026-11-07: ghost pickers (Arbiter, Tremor, Vanguard) need the volley count and
@@ -2448,6 +2476,9 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
 	}
 	if (!isSnipe || (range < info.closeMinRange)) {
 		return false;  // owner 21:36Z: Thanatos/Arbiter: default target choice + GhostFireStep only
+	}
+	if (isJoiner && (st.stage == 0)) {
+		return false;  // owner 2026-12-07: a joiner never starts a snipe; its own controller keeps it until called
 	}
 	auto skipped = [&st, frame](int id) {
 		auto it = st.skipUntil.find(id);

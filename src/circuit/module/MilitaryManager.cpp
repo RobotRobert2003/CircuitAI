@@ -866,6 +866,9 @@ void CMilitaryManager::ReadConfig()
 			}
 		};
 		readDefs("units", artySnipeInfo.defs);
+		// Owner 2026-12-07: rally-only members (never start a snipe; recruited and called like the launchers)
+		readDefs("join_units", artySnipeInfo.joinDefs);
+		for (const CCircuitDef::Id id : artySnipeInfo.defs) artySnipeInfo.joinDefs.erase(id);  // a launcher is never only a joiner
 		readDefs("threats", artySnipeInfo.threats);
 		{
 			int rank = 0;
@@ -936,8 +939,9 @@ void CMilitaryManager::ReadConfig()
 		artySnipeInfo.isEnabled = !artySnipeInfo.defs.empty()
 				&& (!artySnipeInfo.threats.empty() || !artySnipeInfo.directThreats.empty());
 	}
-	circuit->LOG("CONFIG %s: artillery snipe %s | defs=%u threats=%u direct=%u porc=%u margin=%.0f trigger=%.0f volleys=%i",
+	circuit->LOG("CONFIG %s: artillery snipe %s | defs=%u join=%u threats=%u direct=%u porc=%u margin=%.0f trigger=%.0f volleys=%i",
 			cfgName.c_str(), artySnipeInfo.isEnabled ? "enabled" : "disabled", unsigned(artySnipeInfo.defs.size()),
+			unsigned(artySnipeInfo.joinDefs.size()),
 			unsigned(artySnipeInfo.threats.size()), unsigned(artySnipeInfo.directThreats.size()),
 			unsigned(artySnipeInfo.porc.size()),
 			artySnipeInfo.threatMargin, artySnipeInfo.triggerDistance, artySnipeInfo.volleys);
