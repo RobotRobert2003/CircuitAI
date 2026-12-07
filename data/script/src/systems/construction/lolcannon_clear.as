@@ -238,6 +238,13 @@ namespace LolCannonClear {
     // gun as soon as its footprint is free. Never dispatch builds until handoff.
     int clearingZone = 0, earlyGun = -1, nextReserve = 0;
     const CCircuitDef@ clearingGun = null;
+    // owner 2026-12-06: a round given up (LolCannon low-income abandon) lets go of the gun
+    // reservation it took early too; ReleaseProtection keeps it for the hand-over otherwise
+    void DropEarlyGun()
+    {
+        if (earlyGun >= 0) aiTerrainMgr.ReleaseReservation(earlyGun);
+        earlyGun = -1;
+    }
     void ReleaseProtection()
     {
         if (clearingZone > 0) aiTerrainMgr.ReleaseZone(clearingZone);

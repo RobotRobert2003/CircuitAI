@@ -200,6 +200,13 @@ namespace LolCannon {
     // build the cannon orders it when the starter has not after StarterTakeoverSeconds, is more
     // than StarterFarElmos from the site, or is a ground stand-in and that member flies
     int StarterTakeoverSeconds = 20;
+    // owner 2026-12-06 (Rosetta, AI 8): metal income under LowIncomeMetal and energy income under
+    // LowIncomeEnergy, both for LowIncomeSeconds, abandons the program in any phase and releases
+    // the whole crew to the constructor pool (the role's rebuild rules take them)
+    bool LowIncomeAbandon = true;
+    float LowIncomeMetal = 100.0f;
+    float LowIncomeEnergy = 2000.0f;
+    int LowIncomeSeconds = 10;
     float StarterFarElmos = 1500.0f;
     // owner 2026-12-05 (All That Glitters 11-27): a crew member with nothing to build waits at
     // the site's home side (StageBack towards home), sent there when it idles more than
