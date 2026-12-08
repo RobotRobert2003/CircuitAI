@@ -184,6 +184,9 @@ namespace Factory {
 		// builds one escort per launcher (2 per Tremor) plus a flak, radar and jammer (rocket_arty_escort.as)
 		IUnitTask@ rocketEscort = RocketArtyEscort::FactoryMakeTask(u);
 		if (rocketEscort !is null) return rocketEscort;
+		// owner, 2026-12-07: 2+ free Fatboys together -> this Armada T2 bot lab builds 4 Sharpshooters, 1 radar, 2 jammers, 2 flak (fatboy_group.as)
+		IUnitTask@ fatboyGroup = FatboyGroup::FactoryMakeTask(u);
+		if (fatboyGroup !is null) return fatboyGroup;
 		IUnitTask@ recovery = Team::Recovery::FactoryMakeTask(u);
 		if (recovery !is null) return recovery;
 		if (SeaFactories::Hold(u)) return aiFactoryMgr.Enqueue(TaskS::Wait(true, SECOND));
@@ -221,6 +224,10 @@ namespace Factory {
 		// Emergency AIR production must reach its role before optional spam.
 		if (AirBaseResponse::Emergency() && (UnitHelpers::IsT1AircraftPlant(u.circuitDef.GetName())
 			|| UnitHelpers::IsT2AircraftPlant(u.circuitDef.GetName()))) return AirProduction::MakeTask(u);
+		// owner, 2026-12-06: Brush Guard / lane reserve well stocked -> T2 vehicle plants build only Jaguar/Salamander/
+		// Gladiator (utility, constructors and escorts above still come first) and the gantry takes over (t3_shift.as)
+		@t = T3Shift::FactoryMakeTask(u);
+		if (t !is null) return t;
 		@t = BattleGroupAir::Produce(u);   // D-509: the anti-air escort a battle group is short of
 		if (t !is null) return t;
 		@t = BattleGroupCrew::Produce(u);  // D-514: the repair bot a battle group is short of

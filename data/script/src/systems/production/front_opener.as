@@ -16,17 +16,29 @@ namespace FrontOpener {
     float unitPower = 0.0f;
     AIFloat3 rally;
     bool closed = true;
+    bool mass = false;   // owner 2026-12-07: a FrontTankMass batch (an air emergency may take it over), not the opener
     Task::FightType launch = Task::FightType::RAID; // the squad the gather becomes once full
 
-    // D-471: Cortex has its own chance; Legion and any other side use the shared one.
+    // D-471: Cortex has its own chance; owner 2026-12-07: Legion too; any other side uses the shared one.
     float TankChance(const string &in side) {
-        return side == "cortex" ? Global::RoleSettings::Front::VehicleTankOpenerChanceCortex
-            : Global::RoleSettings::Front::VehicleTankOpenerChance;
+        if (side == "cortex") return Global::RoleSettings::Front::VehicleTankOpenerChanceCortex;
+        if (side == "legion") return Global::RoleSettings::Front::VehicleTankOpenerChanceLegion;
+        return Global::RoleSettings::Front::VehicleTankOpenerChance;
     }
     bool Enabled() {
         return Global::RoleSettings::Front::VehicleTankOpenerChance > 0.0f
             || Global::RoleSettings::Front::VehicleTankOpenerChanceCortex > 0.0f
+            || Global::RoleSettings::Front::VehicleTankOpenerChanceLegion > 0.0f
             || Global::RoleSettings::Front::VehicleOpenerHoldArmada;
+    }
+    // Owner (2026-12-07): a Legion vehicle opener batch is all Alaris (leghades) or all Helios
+    // (leghelios), one draw per game at VehicleTankOpenerHeliosShareLegion; never Wheelies.
+    string LegionTank() {
+        const float share = Global::RoleSettings::Front::VehicleTankOpenerHeliosShareLegion;
+        if (share <= 0.0f) return "leghades";
+        if (share >= 1.0f) return "leghelios";
+        const array<float> weights = {1.0f - share, share};
+        return AiDice(weights) == 1 ? "leghelios" : "leghades";
     }
     bool WasQueued(const string &in part) {
         return Enabled() && aiTerrainMgr.GetLayoutInt("front.opener." + part) != 0;
@@ -46,9 +58,12 @@ namespace FrontOpener {
         }
         const float chance = TankChance(side);
         if (chance <= 0.0f || !UnitHelpers::IsT1VehicleLab(name)) return null;
-        const string tank = side == "cortex" ? "corgator" : (side == "legion" ? "leghades" : "");
+        const string tank = side == "cortex" ? "corgator" : (side == "legion" ? LegionTank() : "");
         if (tank == "") return null;
         CCircuitDef@ def = ai.GetCircuitDef(tank);
+        // A Helios the plant cannot build falls back to the Alaris before the batch reverts to scouts
+        if (side == "legion" && tank == "leghelios" && (def is null || !factory.circuitDef.CanBuild(def)
+            || !def.IsAvailable(ai.frame) || def.power <= 0.0f)) @def = ai.GetCircuitDef("leghades");
         if (def is null || !factory.circuitDef.CanBuild(def) || !def.IsAvailable(ai.frame)
             || def.power <= 0.0f) return null;
         // Forced 0/1 settings are deterministic and consume no random draw.
@@ -73,8 +88,8 @@ namespace FrontOpener {
     // gatherSeconds > 0: this batch's own release deadline (FrontTankMass); else VehicleTankGatherSeconds.
     // promote: RAID (the opener, T1 masses) or ATTACK (T2 masses sent at the enemy as one squad)
     void Begin(CCircuitUnit@ factory, CCircuitDef@ def, int count, int gatherSeconds = -1,
-               Task::FightType promote = Task::FightType::RAID) {
-        launch = promote;
+               Task::FightType promote = Task::FightType::RAID, bool tankMass = false) {
+        launch = promote; mass = tankMass;
         factoryId = factory.id; defId = def.id;
         started = ai.frame;
         deadline = started + AiMax(1, gatherSeconds > 0 ? gatherSeconds : Global::RoleSettings::Front::VehicleTankGatherSeconds) * SECOND;
@@ -97,6 +112,21 @@ namespace FrontOpener {
         if (gather !is null && !gather.IsDead()) aiMilitaryMgr.SetGatherPower(gather, 0.0f);
         @gather = null; // native manager retains the task until survivor release
         recruits.resize(0); members.resize(0); departed.resize(0);
+    }
+    // Owner 2026-12-07 (AirEmergencyDefense::TakeBatch): the caller has moved the gathered members;
+    // the batch closes and its unstarted recruits (no factory on them yet) are cancelled. Returns the
+    // number cancelled. Closed first, so RecruitRemoved callbacks from the aborts change nothing. O(R).
+    int HandOver() {
+        array<IUnitTask@> pending = recruits;
+        Close();
+        int cancelled = 0;
+        for (uint i = 0; i < pending.length(); ++i) {
+            IUnitTask@ t = pending[i];
+            if (t is null || t.IsDead() || t.GetUnits().length() > 0) continue;
+            aiFactoryMgr.AbortTask(t);
+            ++cancelled;
+        }
+        return cancelled;
     }
     void RecruitRemoved(IUnitTask@ task, bool done) {
         if (closed) return;

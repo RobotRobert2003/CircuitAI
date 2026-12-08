@@ -7,6 +7,7 @@
 
 #include "task/fighter/EngagementTask.h"
 #include "task/fighter/RangedEngagement.h"
+#include "task/fighter/ArtilleryTask.h"  // ArtySnipeStep (join_units)
 #include "task/RetreatTask.h"
 #include "module/MilitaryManager.h"
 #include "setup/SetupManager.h"
@@ -84,6 +85,30 @@ void CEngagementTask::Update()
 void CEngagementTask::Execute(CCircuitUnit* unit)
 {
 	if (!ranged) return;
+	{
+		// Owner 2026-12-07: a ranged hull listed in artillery_snipe join_units (Catapult) answers
+		// recruitment and "join me" calls: while on a snipe the snipe step owns it, the ranged
+		// controller resumes when it ends. Free: the step (call scan, registry entry) runs at most
+		// every 0.5 s, O(ally snipe registry) each. (Moved here from CArtilleryTask's former
+		// ranged path when smrt-test-sea's CEngagementTask took over ranged hulls, D-440.)
+		CCircuitAI* circuit = manager->GetCircuit();
+		const CCircuitDef* cdef = unit->GetCircuitDef();
+		CMilitaryManager* military = circuit->GetMilitaryManager();
+		if ((cdef != nullptr) && (military != nullptr)) {
+			const CMilitaryManager::SArtySnipeInfo& si = military->GetArtySnipeInfo();
+			if (si.isEnabled && (si.joinDefs.count(cdef->GetId()) > 0)) {
+				const int frame = circuit->GetLastFrame();
+				CMilitaryManager::SArtySnipeState& st = military->GetArtySnipeState(unit->GetId(), frame);
+				if ((st.stage != 0) || (frame >= st.joinNext)) {
+					if (st.stage == 0) st.joinNext = frame + FRAMES_PER_SEC / 2;
+					if (ArtySnipeStep(circuit, unit, frame)) {
+						position = unit->GetPos(frame);
+						return;
+					}
+				}
+			}
+		}
+	}
 	ranged->Update(unit);
 	auto* selected = manager->GetCircuit()->GetEnemyInfo(ranged->Target());
 	if (selected != GetTarget()) SetTarget(selected);

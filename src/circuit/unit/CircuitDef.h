@@ -203,6 +203,14 @@ public:
 	void ClearRangedPolicy() { rangedPolicy = RangedPolicy(); rangedControlled = false; }
 	const AssaultPolicy& GetAssaultPolicy() const { return assaultPolicy; }
 	void SetAssaultPolicy(const AssaultPolicy& value) { assaultPolicy = value; }
+	// Owner 2026-12-07 (Juggernaut corkorg, Titan armbanth): behaviour "engage_weapon" {"rank": 2,
+	// "range_fraction": 0.98}. The hull engages at `rank`-th longest distinct ground weapon reach
+	// (rank 2 = their beam laser, not the longer rockets), standing at range_fraction of that
+	// weapon's true height-aware reach (CRangedWorld::EngageWeapon, CEngageMicro, CBattleSquads).
+	// Rank 0 (default) = off.
+	int GetEngageRank() const { return engageRank; }
+	float GetEngageFraction() const { return engageFraction; }
+	void SetEngage(int rank, float fraction) { engageRank = rank; engageFraction = fraction; }
 
 	bool IsHoldFire()   const { return fireState == FireType::HOLD; }
 	bool IsReturnFire() const { return fireState == FireType::RETURN; }
@@ -422,6 +430,8 @@ public:
 private:
 	RangedPolicy rangedPolicy;
 	AssaultPolicy assaultPolicy;
+	int engageRank = 0;
+	float engageFraction = .98f;
 	bool rangedControlled = false;  // D-430: a policy was installed (attribute or controller preset)
 	static RoleName* roleNames;
 	static AttrName* attrNames;

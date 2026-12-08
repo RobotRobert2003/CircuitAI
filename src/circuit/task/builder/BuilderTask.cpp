@@ -1382,7 +1382,8 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
             && coverage.Allows({p.x,p.z})
             && (!porcSite || (economyMgr->EnemyPorcClearance(p) >= 0.f))
             && manager->GetCircuit()->GetBuilderManager()->IsBuildPositionAllowed(buildDef, p)
-            && terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance());
+            && (siteIgnoreThreat ? terrainMgr->CanReachAt(builder, p, builder->GetCircuitDef()->GetBuildDistance())
+                : terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance()));
 	};
 	if (reservationId >= 0) {
 		// A retry: the slot served before is handed back before another search,

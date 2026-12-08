@@ -215,6 +215,9 @@ protected:
 	bool pinFailed;
 	bool layoutOwned;
 	float siteRadius;  // > 0: the site search stays this close to position, and an empty search aborts the task
+	// Owner 2026-12-08: air-built high-ground guns: the site search does not refuse spots under threat (the AA that
+	// covers the high ground slid a Rattlesnake order 260 elmos down to low ground); the script's crew rules handle fire
+	bool siteIgnoreThreat = false;
 	void TakeReservation(CTerrainManager* terrainMgr);  // after a FindBuildSite that may have served one
 public:
 	bool PinReservation(int id);

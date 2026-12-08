@@ -152,6 +152,21 @@ bool CUnitAPI::QueueHasMoveAt(int unitId, float x, float z, float tolerance) con
     return false;
 }
 
+bool CUnitAPI::HeadMove(int unitId, float& x, float& z) const
+{
+    if (sAICallback == nullptr) return false;
+    const int count = sAICallback->Unit_getCurrentCommands(skirmishAIId, unitId);
+    if (count <= 0) return false;
+    const int id = sAICallback->Unit_CurrentCommand_getId(skirmishAIId, unitId, 0);
+    if (id != CMD_MOVE && id != CMD_FIGHT && id != CMD_PATROL) return false;
+    float params[4] = {};
+    if (sAICallback->Unit_CurrentCommand_getParams(skirmishAIId, unitId, 0, params, 4) < 3) return false;
+    if (!std::isfinite(params[0]) || !std::isfinite(params[2])) return false;
+    x = params[0];
+    z = params[2];
+    return true;
+}
+
 bool CUnitAPI::HasRouteIntent(int unitId, const std::vector<routecommand::Command>& issued, int frame) const
 {
     const int count = sAICallback->Unit_getCurrentCommands(skirmishAIId, unitId);

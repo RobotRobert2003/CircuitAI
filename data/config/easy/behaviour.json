@@ -456,7 +456,7 @@
 	"armfido": {
 		"role": ["skirmish"],
 		"attribute": ["ranged"],
-		"ranged": {"ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
+		"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false},
 		"slow_target": true
 	},
 	"armvader": {
@@ -793,7 +793,7 @@
 	"cormort": {
 		"role": ["artillery"],
 		"attribute": ["skirmish", "ranged"],
-		"ranged": {"target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "move_floor_seconds": 1},
+		"ranged": {"always_fire_at_will": true, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 96, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "move_floor_seconds": 1},
 	},
 	"corhrk": {
 		"role": ["artillery"]

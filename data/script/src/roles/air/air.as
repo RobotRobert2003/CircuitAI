@@ -544,6 +544,8 @@ namespace RoleAir {
                 && energyIncome >= Global::RoleSettings::Air::ThirdT1AirConstructorEnergyIncome) {
                 desiredT1Builders = maxT1Builders;
             }
+            // owner 2026-12-07: a FRONT's high-ground gun request waits for a T1 air constructor: build it (capped)
+            desiredT1Builders += AirArtillery::WantedT1();
             if (t1BuildersTotal < desiredT1Builders
                 && t1BuilderDef !is null && t1BuilderDef.IsAvailable(ai.frame)) {
                 return aiFactoryMgr.Enqueue(
@@ -583,6 +585,8 @@ namespace RoleAir {
             }
             // owner 2026-12-01: T2 air constructors lent to a FRONT's high-ground artillery (AirArtillery) are replaced at once
             minT2Cons += AirArtillery::LentT2();
+            // owner 2026-12-07: a FRONT's high-ground gun request waits for a T2 air constructor: build it (capped)
+            minT2Cons += AirArtillery::WantedT2();
             if (minT2Cons > 0) {
                 array<string> t2AirCons; t2AirCons = { "armaca", "coraca", "legaca" };
                 int haveT2Cons = UnitDefHelpers::SumUnitDefCounts(t2AirCons);

@@ -237,6 +237,7 @@ namespace RoleFront {
         FrontGantryClear::Tick();     // owner 2026-11-18: a gantry site cleared of our rear porc / eco (front_gantry_clear.as)
         FrontT2LabCrew::Tick();       // owner 2026-11-23: first T2 factory crew release + [FRONT][T2Lab] gate line
         FrontEcoPad::Tick();          // owner 2026-11-30: mini TECH eco pad after the second fusion; native AFUS orders moved onto it
+        FrontReclaim::HelpTurrets();  // owner 2026-12-07: construction turrets in reach help reclaim retired T1 eco (front_reclaim.as)
         // Delay dynamic quota adjustments until 5 minutes into the game to avoid
         // early-game oscillations while armies and caches are still forming.
         if (ai.frame < FRONT_DYNAMIC_QUOTA_DELAY_FRAMES) {
@@ -1081,6 +1082,7 @@ namespace RoleFront {
         CommanderGroupAirAA::TaskRemoved(task, done);
         FrontOverflow::TaskRemoved(task, done);
         FrontEcoPad::TaskRemoved(task, done);
+        FrontReclaim::TaskRemoved(task, done);   // owner 2026-12-07: turrets take over a reclaim its constructor left
         Front_GantryTaskRemoved(task);
     }
 
@@ -1257,7 +1259,8 @@ namespace RoleFront {
     // The gantry's metal income: the ladder's (Front::EcoLadderGantryMetalIncome) or, without the ladder,
     // Front::MetalIncomeForGantry (owner, 2026-10-25: 225 in every profile)
     float Front_GantryMetalIncome() {
-        return FrontEcoLadder::On() ? Global::RoleSettings::Front::EcoLadderGantryMetalIncome : Global::RoleSettings::Front::MetalIncomeForGantry;
+        // owner 2026-12-06: with Brush Guard / the lane reserve well stocked the gantry goes up at +100 (t3_shift.as)
+        return T3Shift::GantryMetalIncome(FrontEcoLadder::On() ? Global::RoleSettings::Front::EcoLadderGantryMetalIncome : Global::RoleSettings::Front::MetalIncomeForGantry);
     }
     // Owner (2026-10-25): every FRONT orders its gantry once metal income passes the gate. With the ladder,
     // at its gantry step, or before it once income is there (a FRONT at +225 whose advanced fusion never
