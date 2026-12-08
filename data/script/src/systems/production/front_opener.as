@@ -16,6 +16,7 @@ namespace FrontOpener {
     float unitPower = 0.0f;
     AIFloat3 rally;
     bool closed = true;
+    bool mass = false;   // owner 2026-12-07: a FrontTankMass batch (an air emergency may take it over), not the opener
     Task::FightType launch = Task::FightType::RAID; // the squad the gather becomes once full
 
     // D-471: Cortex has its own chance; owner 2026-12-07: Legion too; any other side uses the shared one.
@@ -87,8 +88,8 @@ namespace FrontOpener {
     // gatherSeconds > 0: this batch's own release deadline (FrontTankMass); else VehicleTankGatherSeconds.
     // promote: RAID (the opener, T1 masses) or ATTACK (T2 masses sent at the enemy as one squad)
     void Begin(CCircuitUnit@ factory, CCircuitDef@ def, int count, int gatherSeconds = -1,
-               Task::FightType promote = Task::FightType::RAID) {
-        launch = promote;
+               Task::FightType promote = Task::FightType::RAID, bool tankMass = false) {
+        launch = promote; mass = tankMass;
         factoryId = factory.id; defId = def.id;
         started = ai.frame;
         deadline = started + AiMax(1, gatherSeconds > 0 ? gatherSeconds : Global::RoleSettings::Front::VehicleTankGatherSeconds) * SECOND;
@@ -111,6 +112,21 @@ namespace FrontOpener {
         if (gather !is null && !gather.IsDead()) aiMilitaryMgr.SetGatherPower(gather, 0.0f);
         @gather = null; // native manager retains the task until survivor release
         recruits.resize(0); members.resize(0); departed.resize(0);
+    }
+    // Owner 2026-12-07 (AirEmergencyDefense::TakeBatch): the caller has moved the gathered members;
+    // the batch closes and its unstarted recruits (no factory on them yet) are cancelled. Returns the
+    // number cancelled. Closed first, so RecruitRemoved callbacks from the aborts change nothing. O(R).
+    int HandOver() {
+        array<IUnitTask@> pending = recruits;
+        Close();
+        int cancelled = 0;
+        for (uint i = 0; i < pending.length(); ++i) {
+            IUnitTask@ t = pending[i];
+            if (t is null || t.IsDead() || t.GetUnits().length() > 0) continue;
+            aiFactoryMgr.AbortTask(t);
+            ++cancelled;
+        }
+        return cancelled;
     }
     void RecruitRemoved(IUnitTask@ task, bool done) {
         if (closed) return;

@@ -9,10 +9,10 @@
 // AirEmergencyDefenseFronts FRONTs whose start positions are nearest the spot
 // take it (the same roster and ranking on every FRONT, ties to the lower team
 // id). Their non-spam T1/T2 land labs make one fast-defense unit per ask
-// (FactoryMakeTask, before every other FRONT provider); the units join a ground
-// CRouteTask that moves to a point AirEmergencyDefenseApproach short of the
-// spot and patrols between it and the spot (the gunship group's move/patrol
-// shape). When the emergency ends the labs fall back to their normal providers
+// (FactoryMakeTask, before every other FRONT provider); the units join the
+// emergency's squad (since 2026-12-07 a battlegroup, see Battlegroup below; it was
+// a CRouteTask patrol between a point AirEmergencyDefenseApproach short of the
+// spot and the spot). When the emergency ends the labs fall back to their normal providers
 // on their next ask (each recruit is one unit, nothing is aborted) and the
 // squad keeps patrolling the spot. A later emergency near a standing squad
 // reuses that squad.
@@ -44,6 +44,19 @@
 // rejoining through its lab's owed count; SendHeavies clears it for a TECH heavy
 // a later emergency sends again. Cost: ReleaseDue runs in Tick (every
 // ReportSampleSeconds), O(assigned units), only while any unit is assigned.
+//
+// Battlegroup (owner, 2026-12-07; AirEmergencyDefenseTemplate): each squad is a
+// native battle squad (control/group/BattleSquads.h) in Brush Guard site defense
+// (BattleSquadDefense mode 2) on the spot, so the response seeks, brushes, peels
+// and repairs as one group instead of a move-and-patrol route. The squad holds at
+// its rally until launched (a big attack: assembled or GroupMaxWaitSeconds; a small
+// one: at once). Members still leave one by one on the release clock
+// (BattleSquadRemove). Script keeps who answers, what the labs build, the report,
+// reuse and release; the native squad owns the members' orders.
+// Tank masses (owner, 2026-12-07; AirEmergencyDefenseTakeTankMass): an answering
+// FRONT's open FrontTankMass batch gives its gathered units to the squad, its
+// unstarted recruits are cancelled and it closes (TakeBatch); only the game opener
+// batch keeps its lab Busy. Cost: O(batch members + recruits) once per answer.
 namespace AirEmergencyDefense {
     const string MSG = "airemg";
     const int RefreshSeconds = 3;
@@ -126,20 +139,19 @@ namespace AirEmergencyDefense {
     class Squad {
         int serial = 0;
         AIFloat3 site;
-        CRouteTask@ task;
+        int bsq = -1;              // owner 2026-12-07: its native battle squad, -1 none yet (or gone)
+        bool launched = false;     // the battle squad holds at its rally until launched
         array<int> members;
-        bool patrolOnly = false;   // its emergency ended: left on patrol
+        bool patrolOnly = false;   // its emergency ended: the squad keeps guarding the spot
         // defense report (owner 2026-11-12), reset for each emergency the squad answers
         int airTeam = -1;
         int startFrame = -1, endFrame = -1, firstArrival = -1, lastReport = -100000;
         int joined = 0, lost = 0, arrived = 0;
         float enemyStart = -1.0f, enemyPeak = 0.0f, enemyNow = 0.0f;
         bool finalDone = true;
-        // owner 2026-11-12: big attacks get groups, not a trickle. Units wait on
-        // `rally` (hold at a point toward home) and move to `task` together.
-        CRouteTask@ rally;
+        // owner 2026-11-12: big attacks get groups, not a trickle. The battle squad is created
+        // held at `rallyAt` (toward home) and launched once the group is assembled.
         AIFloat3 rallyAt(-1.0f, 0.0f, -1.0f);
-        array<int> waiting;
         int waitSince = -1;
         int groups = 0;
     }
@@ -159,33 +171,77 @@ namespace AirEmergencyDefense {
     dictionary memberOf;           // unit id string -> squad serial
     dictionary joinedAt;           // unit id string -> frame it was assigned (release clock, owner 2026-12-02)
     dictionary released;           // unit id string -> true: released to normal control, never rejoins by itself
-    dictionary forgottenTask;      // unit id string -> CRouteTask@ of a squad forgotten over MaxSquads (still patrolling)
     int nextSerial = 1;
+    bool templateWarned = false;
+
+    // dictionary numbers are int64 (an int out-argument can read garbage, as-dictionary-int64)
+    int DictInt(dictionary@ d, const string &in key, int fallback)
+    {
+        int64 v = 0;
+        return d.get(key, v) ? int(v) : fallback;
+    }
 
     int ReleaseFrames() { return AiMax(0, Global::RoleSettings::Front::AirEmergencyDefenseReleaseSeconds) * SECOND; }
 
-    // Hand one squad member back to normal army control.
-    // A member away on another task (retreat, player order) is only marked: its next
-    // task ask goes through the normal chain, nothing pulls it out of the retreat.
-    bool Release(CCircuitUnit@ u, const string &in ukey, bool onPatrol)
+    // The squad's battle squad, if it still exists natively (a launched squad whose members all
+    // died is dropped by the native update; the next member creates a new one).
+    bool BattleAlive(Squad@ s)
     {
-        int serial = -1;
-        memberOf.get(ukey, serial);
+        if (s is null || s.bsq < 0) return false;
+        if (aiMilitaryMgr.BattleSquadSize(s.bsq) >= 0) return true;
+        s.bsq = -1; s.launched = false;
+        return false;
+    }
+
+    // Take one unit out of its emergency squad's bookkeeping and the native battle squad.
+    // Returns the squad it was in (null when none).
+    Squad@ Forget(CCircuitUnit@ u, const string &in ukey)
+    {
+        const int serial = DictInt(memberOf, ukey, -1);
         memberOf.delete(ukey);
         joinedAt.delete(ukey);
-        released.set(ukey, true);
         Squad@ s = serial >= 0 ? SquadBySerial(serial) : null;
-        if (s !is null) {
-            onPatrol = (s.task !is null && u.task is s.task) || (s.rally !is null && u.task is s.rally);
-            const int k = s.members.find(u.id);
-            if (k >= 0) s.members.removeAt(k);
-            const int w = s.waiting.find(u.id);
-            if (w >= 0) s.waiting.removeAt(w);
-        }
-        if (!onPatrol) return true;
+        if (s is null) return null;
+        const int k = s.members.find(u.id);
+        if (k >= 0) s.members.removeAt(k);
+        if (BattleAlive(s) && aiMilitaryMgr.BattleSquadOf(u.id) == s.bsq) aiMilitaryMgr.BattleSquadRemove(s.bsq, u);
+        return s;
+    }
+
+    // Is this unit a member of one of our emergency squads? O(1).
+    bool Owns(CCircuitUnit@ u) { return u !is null && memberOf.exists("" + u.id); }
+
+    // DefensiveGroups (Commander Intercept) takes a member: it leaves the squad for good.
+    void Detach(CCircuitUnit@ u)
+    {
+        if (u is null) return;
+        const string ukey = "" + u.id;
+        Forget(u, ukey);
+        released.set(ukey, true);
+    }
+
+    // Hand one squad member back to normal army control (owner 2026-12-02).
+    // A member away on another task (retreat, player order) is only marked: its next
+    // task ask goes through the normal chain, nothing pulls it out of the retreat.
+    // A member the normal chain has no task for stays in the squad, its clock restarted.
+    bool Release(CCircuitUnit@ u, const string &in ukey)
+    {
+        const int serial = DictInt(memberOf, ukey, -1);
+        Squad@ s = serial >= 0 ? SquadBySerial(serial) : null;
+        IUnitTask@ t = u.task;
+        const bool onSquad = s !is null && BattleAlive(s) && aiMilitaryMgr.BattleSquadOf(u.id) == s.bsq
+            && t !is null && !t.IsExternalControlled() && t.GetType() != int(Task::Type::PLAYER)
+            && t.GetType() != int(Task::Type::RETREAT);
+        Forget(u, ukey);
+        released.set(ukey, true);
+        if (!onSquad) return true;
         IUnitTask@ normal = Military::AiMakeTask(u);
         if (normal is null) @normal = aiMilitaryMgr.DefaultMakeTask(u);
-        return normal !is null && aiMilitaryMgr.TransferUnit(u, normal);
+        if (normal !is null && aiMilitaryMgr.TransferUnit(u, normal)) return true;
+        // nothing else for it: back into the squad, the clock restarts
+        released.delete(ukey);
+        if (s !is null) AddMember(s, u, false);
+        return false;
     }
 
     // Tick: release every member assigned ReleaseSeconds ago or more. O(assigned units).
@@ -197,27 +253,18 @@ namespace AirEmergencyDefense {
         string ids = "";
         array<string>@ keys = joinedAt.getKeys();
         for (uint i = 0; i < keys.length(); ++i) {
-            int at = 0;
-            if (!joinedAt.get(keys[i], at)) continue;
+            const int at = DictInt(joinedAt, keys[i], -1);
+            if (at < 0) continue;
             CCircuitUnit@ u = ai.GetTeamUnit(parseInt(keys[i]));
-            if (u is null || u.circuitDef is null) { joinedAt.delete(keys[i]); forgottenTask.delete(keys[i]); continue; }
-            const bool member = memberOf.exists(keys[i]);
-            if (!member) {
-                // a forgotten squad's unit: ours only while it is still on that squad's patrol
-                CRouteTask@ ft = null;
-                if (!forgottenTask.get(keys[i], @ft) || ft is null || u.task !is ft) {
-                    joinedAt.delete(keys[i]); forgottenTask.delete(keys[i]); continue;
-                }
-            }
+            if (u is null || u.circuitDef is null || !memberOf.exists(keys[i])) { joinedAt.delete(keys[i]); continue; }
             if (ai.frame - at < after) continue;
-            forgottenTask.delete(keys[i]);
-            if (Release(u, keys[i], !member)) { ++n; if (n <= 6) ids += (ids == "" ? "" : ", ") + u.circuitDef.GetName() + " " + u.id; }
+            if (Release(u, keys[i])) { ++n; if (n <= 6) ids += (ids == "" ? "" : ", ") + u.circuitDef.GetName() + " " + u.id; }
             else ++kept;
         }
         if (n > 0 || kept > 0)
             GenericHelpers::LogUtil(Tag() + " released " + n + " unit(s) to normal army control after "
                 + after / SECOND + " s in an emergency squad" + (ids == "" ? "" : ": " + ids + (n > 6 ? ", ..." : ""))
-                + (kept > 0 ? "; " + kept + " got no normal task and keep patrolling" : ""), 1);
+                + (kept > 0 ? "; " + kept + " got no normal task and stay in the squad" : ""), 1);
         // forget released ids of dead units (bounded by the units released)
         if (released.getSize() > 64) {
             array<string>@ r = released.getKeys();
@@ -336,7 +383,52 @@ namespace AirEmergencyDefense {
         GenericHelpers::LogUtil(Tag() + " emergency " + e.serial + ": this FRONT's labs switch to fast defense"
             + (takeover == "" ? "" : " (" + takeover + ")") + "; " + why
             + (T3Enabled() && StandingGantries() > 0 ? "; " + StandingGantries() + " T3 gantry(s) build the T3 response" : ""), 1);
-        Join(e);
+        Squad@ s = Join(e);
+        if (s !is null) TakeBatch(e, s);
+    }
+
+    // Owner 2026-12-07 (Pawn Retreat: every answering lab was held by an open tank-mass batch and sent
+    // nothing): this FRONT's open FrontTankMass batch gives its gathered units to the squad, its
+    // unstarted recruits are cancelled and it closes, so its lab builds the response from its next ask.
+    // The game opener batch is left alone. O(batch members + recruits), at most once per batch.
+    void TakeBatch(Emergency@ e, Squad@ s)
+    {
+        if (!Global::RoleSettings::Front::AirEmergencyDefenseTakeTankMass || e is null || s is null) return;
+        if (FrontOpener::closed || !FrontOpener::mass) return;
+        CCircuitUnit@ lab = ai.GetTeamUnit(FrontOpener::factoryId);
+        if (lab !is null && !EmergencyLab(lab)) return;   // the edge lab and retiring labs keep their own work
+        // a T2 mass with its escort wave (FrontWaveEscort) is a gathering T2 squad: it keeps its lab, as before
+        for (uint i = 0; i < FrontWaveEscort::waves.length(); ++i) {
+            FrontWaveEscort::Wave@ w = FrontWaveEscort::waves[i];
+            if (w !is null && w.factoryId == FrontOpener::factoryId && int(w.tanks.length()) < w.expected) return;
+        }
+        array<CCircuitUnit@> ready;
+        int skipped = 0;
+        for (uint i = 0; i < FrontOpener::members.length(); ++i) {
+            if (FrontOpener::departed[i]) continue;
+            CCircuitUnit@ u = ai.GetTeamUnit(FrontOpener::members[i]);
+            if (u is null || u.circuitDef is null || u.GetBuildProgress() < 1.0f) continue;
+            IUnitTask@ t = u.task;
+            if (t !is null && (t.IsExternalControlled() || t.GetType() == int(Task::Type::PLAYER)
+                || t.GetType() == int(Task::Type::RETREAT))) { ++skipped; continue; }
+            if (!aiTerrainMgr.CanReachAt(u, e.site, 250.0f)) { ++skipped; continue; }
+            ready.insertLast(u);
+        }
+        int handed = 0;
+        string names = "";
+        for (uint i = 0; i < ready.length(); ++i) {
+            CCircuitUnit@ u = ready[i];
+            IUnitTask@ task = AddMember(s, u, true);
+            if (task is null) continue;
+            if (u.task !is task) aiMilitaryMgr.TransferUnit(u, task);
+            ++handed;
+            if (handed <= 6) names += (names == "" ? "" : ", ") + u.circuitDef.GetName() + " " + u.id;
+        }
+        const int cancelled = FrontOpener::HandOver();
+        GenericHelpers::LogUtil(Tag() + " emergency " + e.serial + ": tank-mass batch at lab " + FrontOpener::factoryId
+            + " handed over: " + handed + " gathered unit(s) join squad " + s.serial + (names == "" ? "" : " (" + names
+            + (handed > 6 ? ", ..." : "") + ")") + ", " + cancelled + " unstarted recruit(s) cancelled"
+            + (skipped > 0 ? ", " + skipped + " kept back (retreat, player order or cannot reach)" : ""), 1);
     }
 
     /************************************************************************
@@ -410,8 +502,6 @@ namespace AirEmergencyDefense {
     {
         const int limit = Global::RoleSettings::Front::AirEmergencyDefenseTechHeavyLimit;
         if (heavyIds.getSize() == 0 || limit == 0) return 0;
-        CRouteTask@ task = EnsureTask(s);
-        if (task is null) return 0;
         int sent = 0, skipped = 0, spare = 0;
         string skips = "";
         array<CCircuitUnit@> ready;
@@ -437,16 +527,14 @@ namespace AirEmergencyDefense {
             used[best] = true;
             if (limit > 0 && sent >= limit) { ++spare; continue; }
             CCircuitUnit@ u = ready[best];
-            if (!aiMilitaryMgr.TransferUnit(u, task)) continue;
+            released.delete("" + u.id);   // a heavy released earlier, sent again by this emergency
+            joinedAt.set("" + u.id, ai.frame);
+            IUnitTask@ task = AddMember(s, u, true);
+            if (task is null) { joinedAt.delete("" + u.id); released.set("" + u.id, true); continue; }
+            if (u.task !is task && !aiMilitaryMgr.TransferUnit(u, task)) { Forget(u, "" + u.id); continue; }
             // a heavy held for a heavy wave leaves the wave: the wave stops waiting for it
             // (HeavyWave::UnitRemoved lowers the power the gather waits for; no-op for non-members)
             HeavyWave::UnitRemoved(u);
-            s.members.insertLast(u.id);
-            memberOf.set("" + u.id, s.serial);
-            joinedAt.set("" + u.id, ai.frame);
-            released.delete("" + u.id);   // a heavy released earlier, sent again by this emergency
-            if (!s.finalDone) ++s.joined;
-            u.SetFireState(2);
             ++sent;
             GenericHelpers::LogUtil(Tag() + " squad " + s.serial + ": heavy " + u.circuitDef.GetName() + " " + u.id
                 + " sent to (" + int(e.site.x) + "," + int(e.site.z) + ") (" + s.members.length() + ")", 1);
@@ -478,8 +566,7 @@ namespace AirEmergencyDefense {
             def, f.GetPos(ai.frame), 64.f), true);
         if (task is null) return null;
         const string key = "" + f.id;
-        int prior = -1, count = 0;
-        if (owed.get(key, prior) && prior == e.serial) owedCount.get(key, count); else count = 0;
+        const int count = DictInt(owed, key, -1) == e.serial ? AiMax(0, DictInt(owedCount, key, 0)) : 0;
         owed.set(key, e.serial); owedCount.set(key, count + 1);
         GenericHelpers::LogUtil(Tag() + " emergency " + e.serial + ": gantry " + f.circuitDef.GetName() + " " + f.id
             + " makes " + def.GetName(), 1);
@@ -738,37 +825,39 @@ namespace AirEmergencyDefense {
         }
     }
 
-    // Drops dead members; forgets (and aborts) empty finished squads over the cap.
+    // Drops dead members and members another owner took; forgets empty finished squads, and
+    // over the cap the oldest finished ones (their battle squads are released to normal control).
     void Prune()
     {
         for (uint i = 0; i < squads.length(); ++i) {
             Squad@ s = squads[i];
             if (s is null) continue;
+            const bool alive = BattleAlive(s);
             for (int k = int(s.members.length()) - 1; k >= 0; --k) {
                 CCircuitUnit@ u = ai.GetTeamUnit(s.members[k]);
-                if (u is null || (u.task !is s.task && (s.rally is null || u.task !is s.rally))) {
-                    // another owner took it (or it died): no release clock, it is not ours any more
+                if (u is null || !alive || aiMilitaryMgr.BattleSquadOf(u.id) != s.bsq) {
+                    // dead, its battle squad gone, or another owner took it: not ours any more (no release clock)
                     memberOf.delete("" + s.members[k]); joinedAt.delete("" + s.members[k]); s.members.removeAt(k);
                 }
             }
         }
-        // finished squads with nobody left go; over the cap, the oldest finished
-        // ones are forgotten (their units keep patrolling on their own task)
         for (int i = int(squads.length()) - 1; i >= 0; --i) {
             Squad@ s = squads[i];
             if (s !is null && (!s.finalDone || !(s.patrolOnly && s.members.length() == 0))) continue;
-            if (s !is null && s.task !is null && !s.task.IsDead()) s.task.Abort();
-            if (s !is null && s.rally !is null && !s.rally.IsDead()) s.rally.Abort();
+            if (s !is null && BattleAlive(s)) aiMilitaryMgr.BattleSquadRelease(s.bsq);
             squads.removeAt(i);
         }
         for (uint i = 0; i < squads.length() && int(squads.length()) > Global::RoleSettings::Front::AirEmergencyDefenseMaxSquads; ) {
-            if (squads[i].patrolOnly && squads[i].finalDone) {
-                for (uint k = 0; k < squads[i].members.length(); ++k) {
-                    const string mk = "" + squads[i].members[k];
-                    memberOf.delete(mk);
-                    // still on its patrol: its release clock runs on (ReleaseDue checks the task is still this one)
-                    if (joinedAt.exists(mk) && squads[i].task !is null) forgottenTask.set(mk, @squads[i].task);
+            Squad@ s = squads[i];
+            if (s.patrolOnly && s.finalDone) {
+                for (uint k = 0; k < s.members.length(); ++k) {
+                    const string mk = "" + s.members[k];
+                    memberOf.delete(mk); joinedAt.delete(mk); released.set(mk, true);
                 }
+                GenericHelpers::LogUtil(Tag() + " squad " + s.serial + " forgotten (over "
+                    + Global::RoleSettings::Front::AirEmergencyDefenseMaxSquads + " squads): " + s.members.length()
+                    + " unit(s) back to normal army control", 1);
+                if (BattleAlive(s)) aiMilitaryMgr.BattleSquadRelease(s.bsq);
                 squads.removeAt(i);
             } else ++i;
         }
@@ -794,22 +883,63 @@ namespace AirEmergencyDefense {
         return route;
     }
 
+    // The spot moved (or a reused squad answers a new one): the battle squad defends the new spot.
     void Route(Squad@ s)
     {
-        if (s is null || s.task is null || s.task.IsDead()) return;
-        s.task.SetRoute(Points(s.site));
+        if (!BattleAlive(s)) return;
+        aiMilitaryMgr.BattleSquadDefense(s.bsq, 2, -1, s.site);
     }
 
-    CRouteTask@ EnsureTask(Squad@ s)
+    // The squad's battle squad, created on its first member: held at the rally for a big attack,
+    // else launched at once on the approach point. -1 when the template is missing.
+    int EnsureBattle(Squad@ s, bool big)
     {
-        if (s is null) return null;
-        if (s.task !is null && !s.task.IsDead()) return s.task;
-        @s.task = cast<CRouteTask>(cast<IFighterTask>(aiMilitaryMgr.Enqueue(TaskF::Route())));
-        if (s.task is null) return null;
-        s.task.SetLanes(5, 80.0f, 1.0f);
-        s.task.SetPatrol(true);
-        s.task.SetRoute(Points(s.site));
-        return s.task;
+        if (s is null) return -1;
+        if (BattleAlive(s)) return s.bsq;
+        const string tmpl = Global::RoleSettings::Front::AirEmergencyDefenseTemplate;
+        if (!BattleSquads::Has(tmpl)) {
+            if (!templateWarned) GenericHelpers::LogUtil(Tag() + " no battle squad template '" + tmpl
+                + "' in this profile: emergency squads cannot form", 1);
+            templateWarned = true;
+            return -1;
+        }
+        const array<AIFloat3> route = Points(s.site);
+        const AIFloat3 rally = big ? RallyPoint(s) : route[0];
+        s.bsq = aiMilitaryMgr.BattleSquadCreate(tmpl, "Air Emergency", rally);
+        if (s.bsq < 0) return -1;
+        aiMilitaryMgr.BattleSquadDefense(s.bsq, 2, -1, s.site);
+        s.rallyAt = rally;
+        s.launched = !big;
+        if (s.launched) { aiMilitaryMgr.BattleSquadLaunch(s.bsq); s.waitSince = -1; ++s.groups; }
+        else s.waitSince = ai.frame;
+        GenericHelpers::LogUtil(Tag() + " squad " + s.serial + ": battlegroup " + s.bsq + " (" + tmpl + ") defends ("
+            + int(s.site.x) + "," + int(s.site.z) + ")" + (big ? ", big attack (" + int(s.enemyPeak)
+            + " metal): holds at the rally (" + int(rally.x) + "," + int(rally.z) + ") until assembled" : ", launched"), 1);
+        return s.bsq;
+    }
+
+    // Adds u to the squad (and its battle squad); returns the task it should run, null when it
+    // cannot join. `count`: a new joiner for the report.
+    IUnitTask@ AddMember(Squad@ s, CCircuitUnit@ u, bool count)
+    {
+        if (s is null || u is null) return null;
+        const bool big = !s.patrolOnly && s.enemyPeak >= Global::RoleSettings::Front::AirEmergencyDefenseGroupMetal;
+        const int bsq = EnsureBattle(s, big);
+        if (bsq < 0) return null;
+        if (aiMilitaryMgr.BattleSquadOf(u.id) != bsq && !aiMilitaryMgr.BattleSquadAdd(bsq, u)) return null;
+        const string ukey = "" + u.id;
+        const bool fresh = s.members.find(u.id) < 0;
+        if (fresh) s.members.insertLast(u.id);
+        memberOf.set(ukey, s.serial);
+        if (!joinedAt.exists(ukey)) joinedAt.set(ukey, ai.frame);   // the release clock starts on assignment
+        u.SetFireState(2);
+        if (fresh && count) {
+            if (!s.finalDone) ++s.joined;
+            GenericHelpers::LogUtil(Tag() + " squad " + s.serial + ": " + u.circuitDef.GetName() + " " + u.id
+                + " joins battlegroup " + bsq + " (" + s.members.length() + ")" + (s.patrolOnly ? ", emergency over: guards the spot"
+                : (!s.launched ? ", waits at the rally" : "")), 1);
+        }
+        return aiMilitaryMgr.BattleSquadTask(u);
     }
 
     // The live emergency of this FRONT nearest to pos, null when none.
@@ -835,7 +965,8 @@ namespace AirEmergencyDefense {
         const string key = "" + f.id;
         if (EdgeLanes::IsEdgeLab(f) || Spam::repeatTask.exists(key)) return true;
         if (Spam::active && Spam::SpamUnitFor(f.circuitDef).length() > 0) return true;
-        if (FrontOpener::OwnsFactory(f)) return true;
+        // owner 2026-12-07: a tank-mass batch is handed over (TakeBatch); only the game opener holds its lab
+        if (FrontOpener::OwnsFactory(f) && (!FrontOpener::mass || !Global::RoleSettings::Front::AirEmergencyDefenseTakeTankMass)) return true;
         for (uint i = 0; i < FrontArtySquad::squads.length(); ++i) {
             FrontArtySquad::Squad@ s = FrontArtySquad::squads[i];
             if (s !is null && !s.released && (s.factoryId == f.id || s.botLabId == f.id)) return true;
@@ -857,7 +988,13 @@ namespace AirEmergencyDefense {
         const bool t2 = UnitHelpers::IsT2BotLab(fname) || UnitHelpers::IsT2VehicleLab(fname);
         if (!t1 && !t2) return null;
         Emergency@ e = ActiveFor(f.GetPos(ai.frame));
-        if (e is null || Busy(f)) return null;
+        if (e is null) return null;
+        // a tank-mass batch that opened at this lab after the answer: handed over here
+        if (!FrontOpener::closed && FrontOpener::mass && FrontOpener::factoryId == f.id) {
+            Squad@ js = Join(e);
+            if (js !is null) TakeBatch(e, js);
+        }
+        if (Busy(f)) return null;
         const array<string>@ names = @Global::RoleSettings::Front::AirEmergencyDefenseUnits;
         if (names is null || names.length() == 0) return null;
         const string key = "" + f.id;
@@ -877,8 +1014,7 @@ namespace AirEmergencyDefense {
         IUnitTask@ task = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH,
             def, f.GetPos(ai.frame), 64.f));
         if (task is null) return null;
-        int prior = -1, count = 0;
-        if (owed.get(key, prior) && prior == e.serial) owedCount.get(key, count); else count = 0;
+        const int count = DictInt(owed, key, -1) == e.serial ? AiMax(0, DictInt(owedCount, key, 0)) : 0;
         owed.set(key, e.serial); owedCount.set(key, count + 1);
         GenericHelpers::LogUtil(Tag() + " emergency " + e.serial + ": " + fname + " " + f.id
             + " makes " + def.GetName(), 1);
@@ -886,18 +1022,20 @@ namespace AirEmergencyDefense {
     }
 
     // Military::AiMakeTask (first after the commander group): a unit from an
-    // emergency recruit joins its squad, and a squad member keeps its task.
+    // emergency recruit joins its squad's battlegroup, and a member keeps its squad task.
     IUnitTask@ MilitaryMakeTask(CCircuitUnit@ u)
     {
         if (u is null || u.circuitDef is null) return null;
         if (owed.getSize() == 0 && memberOf.getSize() == 0) return null;
         const string ukey = "" + u.id;
         if (released.getSize() > 0 && released.exists(ukey)) return null;   // owner 2026-12-02: back to normal control for good
-        int serial = -1;
-        if (!memberOf.get(ukey, serial)) {
+        int serial = DictInt(memberOf, ukey, -1);
+        bool fresh = false;
+        if (serial < 0) {
             const string fkey = "" + u.GetProducerId();
-            int count = 0;
-            if (!owed.get(fkey, serial) || !owedCount.get(fkey, count) || count <= 0) return null;
+            serial = DictInt(owed, fkey, -1);
+            const int count = DictInt(owedCount, fkey, 0);
+            if (serial < 0 || count <= 0) return null;
             const string uname = u.circuitDef.GetName();
             if (Global::RoleSettings::Front::AirEmergencyDefenseUnits.find(uname) < 0
                 && Global::RoleSettings::Front::AirEmergencyDefenseT3Units.find(uname) < 0) return null;
@@ -906,91 +1044,55 @@ namespace AirEmergencyDefense {
             // a T2 squad or wave already claimed it: theirs
             if (FrontArtySquad::SquadOf(u.id) !is null || FrontWaveEscort::EscortWave(u.id) !is null
                 || aiMilitaryMgr.BattleSquadOf(u.id) >= 0) return null;   // owner 2026-11-24: battle squads too
+            fresh = true;
         }
         Squad@ s = SquadBySerial(serial);
-        CRouteTask@ task = EnsureTask(s);
-        if (task is null) { memberOf.delete(ukey); return null; }
-        if (s.members.find(u.id) < 0) {
-            s.members.insertLast(u.id);
-            if (!s.finalDone) ++s.joined;
-            memberOf.set(ukey, s.serial);
-            if (!joinedAt.exists(ukey)) joinedAt.set(ukey, ai.frame);   // the release clock starts on assignment
-            u.SetFireState(2);
-            // a big attack: wait for the group at the rally point
-            const bool big = !s.patrolOnly && s.enemyPeak >= Global::RoleSettings::Front::AirEmergencyDefenseGroupMetal;
-            CRouteTask@ rally = big ? EnsureRally(s) : null;
-            if (rally !is null) {
-                if (s.waiting.length() == 0) s.waitSince = ai.frame;
-                s.waiting.insertLast(u.id);
-            }
-            GenericHelpers::LogUtil(Tag() + " squad " + s.serial + ": " + u.circuitDef.GetName() + " " + u.id
-                + " joins (" + s.members.length() + ")" + (s.patrolOnly ? ", emergency over: straight to patrol"
-                : (rally !is null ? ", big attack (" + int(s.enemyPeak) + " metal): waits at the rally, " + s.waiting.length() + " waiting" : "")), 1);
+        if (s is null) { memberOf.delete(ukey); joinedAt.delete(ukey); return null; }
+        if (!fresh) {
+            const int other = aiMilitaryMgr.BattleSquadOf(u.id);
+            // another battle squad took it: theirs now
+            if (other >= 0 && (!BattleAlive(s) || other != s.bsq)) { Forget(u, ukey); return null; }
         }
-        if (s.waiting.find(u.id) >= 0) {
-            CRouteTask@ rally = EnsureRally(s);
-            if (rally !is null) return rally;
-            s.waiting.removeAt(s.waiting.find(u.id));
-        }
+        IUnitTask@ task = AddMember(s, u, fresh);
+        if (task is null) { if (fresh) { memberOf.delete(ukey); joinedAt.delete(ukey); } return null; }
         return task;
     }
 
     // The rally point: GroupRally short of the spot toward this FRONT's start (at most 60% of the way).
-    CRouteTask@ EnsureRally(Squad@ s)
+    AIFloat3 RallyPoint(Squad@ s)
     {
-        if (s is null) return null;
-        if (s.rallyAt.x < 0.0f) {
-            const AIFloat3 home = Global::Map::StartPos;
-            const float d = sqrt(MapHelpers::SqDist(s.site, home));
-            const float a = AiMin(Global::RoleSettings::Front::AirEmergencyDefenseGroupRally, d * 0.6f);
-            AIFloat3 p = s.site;
-            if (d > 1.0f) { p.x += (home.x - s.site.x) / d * a; p.z += (home.z - s.site.z) / d * a; }
-            p.x = AiMax(64.0f, AiMin(float(AiTerrainWidth()) - 64.0f, p.x));
-            p.z = AiMax(64.0f, AiMin(float(AiTerrainHeight()) - 64.0f, p.z));
-            s.rallyAt = p;
-            if (s.rally !is null && !s.rally.IsDead()) { array<AIFloat3> pts = {p}; s.rally.SetRoute(pts); }
-        }
-        if (s.rally !is null && !s.rally.IsDead()) return s.rally;
-        @s.rally = cast<CRouteTask>(cast<IFighterTask>(aiMilitaryMgr.Enqueue(TaskF::Route())));
-        if (s.rally is null) return null;
-        s.rally.SetTraversal(false, 96.0f, false);
-        s.rally.SetLanes(5, 80.0f, 1.0f);
-        array<AIFloat3> pts = {s.rallyAt};
-        s.rally.SetRoute(pts);
-        return s.rally;
+        const AIFloat3 home = Global::Map::StartPos;
+        const float d = sqrt(MapHelpers::SqDist(s.site, home));
+        const float a = AiMin(Global::RoleSettings::Front::AirEmergencyDefenseGroupRally, d * 0.6f);
+        AIFloat3 p = s.site;
+        if (d > 1.0f) { p.x += (home.x - s.site.x) / d * a; p.z += (home.z - s.site.z) / d * a; }
+        p.x = AiMax(64.0f, AiMin(float(AiTerrainWidth()) - 64.0f, p.x));
+        p.z = AiMax(64.0f, AiMin(float(AiTerrainHeight()) - 64.0f, p.z));
+        return p;
     }
 
-    // Tick: send the waiting group in once it is assembled and strong enough,
-    // after GroupMaxWaitSeconds, or when the emergency is over.
+    // Tick: launch a held battlegroup once it is assembled and strong enough, after
+    // GroupMaxWaitSeconds, or when the emergency is over. O(members).
     void ReleaseGroup(Squad@ s)
     {
-        if (s is null || s.waiting.length() == 0) return;
+        if (s is null || s.launched || !BattleAlive(s)) return;
         int assembled = 0;
         float metal = 0.0f;
         const float r = Global::RoleSettings::Front::AirEmergencyDefenseGroupRadius;
-        for (int k = int(s.waiting.length()) - 1; k >= 0; --k) {
-            CCircuitUnit@ u = ai.GetTeamUnit(s.waiting[k]);
-            if (u is null || s.rally is null || u.task !is s.rally) { s.waiting.removeAt(k); continue; }
-            if (MapHelpers::SqDist(u.GetPos(ai.frame), s.rallyAt) <= r * r) { ++assembled; metal += u.circuitDef.costM; }
+        const AIFloat3 at = aiMilitaryMgr.BattleSquadPosition(s.bsq);   // the held squad's anchor (its rally)
+        for (uint k = 0; k < s.members.length(); ++k) {
+            CCircuitUnit@ u = ai.GetTeamUnit(s.members[k]);
+            if (u !is null && MapHelpers::SqDist(u.GetPos(ai.frame), at) <= r * r) { ++assembled; metal += u.circuitDef.costM; }
         }
-        if (s.waiting.length() == 0) { s.waitSince = -1; return; }
-        const int age = ai.frame - s.waitSince;
+        const int age = s.waitSince >= 0 ? ai.frame - s.waitSince : 0;
         string why = "";
         if (s.patrolOnly) why = "emergency over";
         else if (age >= AiMax(1, Global::RoleSettings::Front::AirEmergencyDefenseGroupMaxWaitSeconds) * SECOND) why = "deadline";
         else if (assembled >= Global::RoleSettings::Front::AirEmergencyDefenseGroupMin
             && metal >= Global::RoleSettings::Front::AirEmergencyDefenseGroupCostRatio * s.enemyNow) why = "assembled";
-        if (why == "") return;
-        CRouteTask@ task = EnsureTask(s);
-        if (task is null) return;
-        int sent = 0;
-        for (uint k = 0; k < s.waiting.length(); ++k) {
-            CCircuitUnit@ u = ai.GetTeamUnit(s.waiting[k]);
-            if (u !is null && aiMilitaryMgr.TransferUnit(u, task)) ++sent;
-        }
-        s.waiting.resize(0); s.waitSince = -1;
-        if (sent > 0) ++s.groups;
-        GenericHelpers::LogUtil(Tag() + " squad " + s.serial + ": group " + s.groups + " of " + sent
+        if (why == "" || !aiMilitaryMgr.BattleSquadLaunch(s.bsq)) return;
+        s.launched = true; s.waitSince = -1; ++s.groups;
+        GenericHelpers::LogUtil(Tag() + " squad " + s.serial + ": battlegroup " + s.bsq + " of " + s.members.length()
             + " goes in (" + assembled + " at the rally, " + int(metal) + " metal vs enemy " + int(s.enemyNow)
             + ", waited " + age / SECOND + " s, " + why + ")", 1);
     }
@@ -998,18 +1100,16 @@ namespace AirEmergencyDefense {
     void UnitRemoved(CCircuitUnit@ u)
     {
         if (u !is null && heavyIds.getSize() > 0) heavyIds.delete("" + u.id);
-        if (u !is null && joinedAt.getSize() > 0) { joinedAt.delete("" + u.id); forgottenTask.delete("" + u.id); }
+        if (u !is null && joinedAt.getSize() > 0) joinedAt.delete("" + u.id);
         if (u !is null && released.getSize() > 0) released.delete("" + u.id);
         if (u is null || memberOf.getSize() == 0) return;
         const string ukey = "" + u.id;
-        int serial = -1;
-        if (!memberOf.get(ukey, serial)) return;
+        const int serial = DictInt(memberOf, ukey, -1);
+        if (serial < 0) return;
         memberOf.delete(ukey);
         Squad@ s = SquadBySerial(serial);
         if (s is null) return;
         const int k = s.members.find(u.id);
         if (k >= 0) { s.members.removeAt(k); if (!s.finalDone) ++s.lost; }
-        const int w = s.waiting.find(u.id);
-        if (w >= 0) s.waiting.removeAt(w);
     }
 }

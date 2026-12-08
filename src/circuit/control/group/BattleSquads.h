@@ -275,6 +275,10 @@ public:
     int Following(int squad) const;
     bool Follows(int squad, int unitId) const;
     bool Release(int squad, const char* why);
+    // Owner 2026-12-07 (air emergency battlegroup): one member leaves the squad; its task is left as it
+    // is for the caller to replace. During Update (a script callback from a decision) the member is only
+    // tombstoned (id -1) and pruned by the next decision, so the decision loop never sees an erase. O(M).
+    bool Remove(int squad, int unitId);
     // The squad's route for a member (null when the unit is in no squad). O(1) expected.
     IUnitTask* TaskFor(CCircuitUnit* unit);
     int SquadOf(int unitId) const;
@@ -479,6 +483,7 @@ private:
     std::vector<int> pressureIndex;           // id -> current snapshot slot, rebuilt on each pressure query
     std::vector<int> counted;                 // reused: contact ids already summed by PathEnemy
     std::vector<std::pair<int, std::string>> releases;  // applied after the update loop
+    bool updating = false;                    // inside Update: Remove tombstones instead of erasing
     int nextId = 1;
     std::map<std::pair<int,int>, defensive::Growth> growing;
     defensive::ForceMemory brushForce;

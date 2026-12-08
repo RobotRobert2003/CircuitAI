@@ -131,9 +131,11 @@ namespace DefensiveGroups {
     bool Eligible(CCircuitUnit@ u,bool allowAir) {
         if (u is null || u.circuitDef is null || !u.circuitDef.IsMobile() || u.circuitDef.IsAbleToFly()
             || u.circuitDef.GetBuildSpeed()>0.0f || u.GetBuildProgress()<1.0f) return false;
-        if (aiMilitaryMgr.BattleSquadOf(u.id)>=0 || CommanderGroup::Owns(u.id)
+        // owner 2026-12-07: air emergency squads are battlegroups; Intercept may still take their members
+        const bool air=AirEmergencyDefense::Owns(u);
+        if ((aiMilitaryMgr.BattleSquadOf(u.id)>=0 && !(allowAir && air)) || CommanderGroup::Owns(u.id)
             || FrontArtySquad::SquadOf(u.id) !is null || FrontWaveEscort::EscortWave(u.id) !is null) return false;
-        if (!allowAir && AirEmergencyDefense::memberOf.exists(""+u.id)) return false;
+        if (!allowAir && air) return false;
         IUnitTask@ task=u.task;
         if (task is null) return true;
         const int type=task.GetType();
@@ -143,21 +145,8 @@ namespace DefensiveGroups {
         // Add deliberately transfers this otherwise ungrouped responder.
         return true;
     }
-    void DetachAir(CCircuitUnit@ u) {
-        const string key=""+u.id;
-        int64 serial=-1; // dictionary numbers use int64 out-arguments
-        if (AirEmergencyDefense::memberOf.get(key,serial)) {
-            AirEmergencyDefense::Squad@ s=AirEmergencyDefense::SquadBySerial(int(serial));
-            if (s !is null) {
-                const int m=s.members.find(u.id), w=s.waiting.find(u.id);
-                if (m>=0) s.members.removeAt(uint(m));
-                if (w>=0) s.waiting.removeAt(uint(w));
-            }
-        }
-        AirEmergencyDefense::memberOf.delete(key); AirEmergencyDefense::joinedAt.delete(key);
-        AirEmergencyDefense::forgottenTask.delete(key);
-        AirEmergencyDefense::released.set(key,true);
-    }
+    // Leaves its air emergency battlegroup for good (AirEmergencyDefense::Detach removes it natively).
+    void DetachAir(CCircuitUnit@ u) { AirEmergencyDefense::Detach(u); }
     bool Add(Operation@ op,CCircuitUnit@ u,bool factoryRecruit=false) {
         if (!Eligible(u,op.kind==1)) return false;
         const AIFloat3 at=u.GetPos(ai.frame);
@@ -169,8 +158,12 @@ namespace DefensiveGroups {
         // 32:00 through MilitaryTask): a filled Brush Guard takes no standing unit on any path. A factory
         // recruit's ticket was already counted against the cap, so it still joins.
         if (!factoryRecruit && op.kind==2 && BrushFull(op)) return false;
+        // an air emergency member leaves its battlegroup first, or the add is refused (one squad per unit)
+        if (op.kind==1 && AirEmergencyDefense::Owns(u)) {
+            if (aiMilitaryMgr.BattleSquadSize(op.squad)<0) return false;
+            DetachAir(u);
+        }
         if (!aiMilitaryMgr.BattleSquadAdd(op.squad,u)) return false;
-        if (op.kind==1) DetachAir(u);
         op.members.insertLast(u.id);
         if (op.kind==2) ++op.recruited;
         if (factoryRecruit && op.kind==2 && Global::DefensiveGroups::T2Opening.find(u.circuitDef.GetName())>=0) {

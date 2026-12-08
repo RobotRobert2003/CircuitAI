@@ -323,6 +323,29 @@ bool CBattleSquads::Release(int squad, const char* why)
     return true;
 }
 
+bool CBattleSquads::Remove(int squad, int unitId)
+{
+    const auto owner = squadOf.find(unitId);
+    if (owner == squadOf.end() || owner->second != squad) return false;
+    squadOf.erase(owner);
+    const auto it = squads.find(squad);
+    if (it == squads.end()) return true;
+    Squad& s = it->second;
+    for (auto m = s.members.begin(); m != s.members.end(); ++m) {
+        if (m->id != unitId) continue;
+        if (s.defense != 0) {
+            CCircuitUnit* unit = ai->GetTeamUnit(unitId);
+            if (unit != nullptr && unit->GetTask() == s.route) unit->ClearPriorityTarget();
+        }
+        if (updating) m->id = -1;   // pruned by the next decision (GetTeamUnit(-1) is null)
+        else s.members.erase(m);
+        break;
+    }
+    if (templates[s.tmpl].log > 0.f)
+        ai->LOG("SQUAD: remove squad=%i unit=%i members=%u frame=%i", squad, unitId, unsigned(s.members.size()), ai->GetLastFrame());
+    return true;
+}
+
 // The squad's members go back to their ordinary tasks: the route ends, its
 // units go idle and MakeTask finds them in no squad.
 void CBattleSquads::Drop(int squadId, const char* why)
@@ -647,11 +670,13 @@ void CBattleSquads::Update()
 {
     if (squads.empty()) return;
     const int frame = ai->GetLastFrame();
+    updating = true;
     for (auto& [id, s] : squads) {
         if (frame < s.nextFrame) continue;
         s.nextFrame = frame + std::max(1, int(templates[s.tmpl].period * FRAMES_PER_SEC));
         Decide(s, frame);
     }
+    updating = false;
     // Releases change the squad map: applied once the loop is over.
     std::vector<std::pair<int, std::string>> done;
     done.swap(releases);

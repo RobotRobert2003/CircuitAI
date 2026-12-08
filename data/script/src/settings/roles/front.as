@@ -962,6 +962,18 @@ int TacticalTradeDonorKeep = 1;            // a donor gives an idle T2 construct
             // to normal army control (Military::AiMakeTask). A released unit never rejoins a squad by itself; a
             // TECH heavy can be sent again by a later emergency. 0 = never released (the old behaviour).
             int AirEmergencyDefenseReleaseSeconds = 600;
+            // Battlegroup (owner 2026-12-07, Pawn Retreat): every emergency squad is a native battle squad of this
+            // behaviour.json "squad_formations" template in Brush Guard site defense (BattleSquadDefense mode 2) on
+            // the spot: it seeks and brushes the enemy within the template's engage/seek radius of the spot, peels
+            // on losses and repairs, instead of the old move-and-patrol route. A big attack (GroupMetal) holds the
+            // squad at the rally until it is assembled (GroupMin, GroupCostRatio) or GroupMaxWaitSeconds; a small
+            // one launches at once. No such template in the profile: this AI does not answer (logged once).
+            string AirEmergencyDefenseTemplate = "brush_guard";
+            // Tank masses (owner 2026-12-07, Pawn Retreat: three answering labs were each held by an open tank-mass
+            // batch and sent nothing): a FRONT that answers hands its open FrontTankMass batch's gathered units to the
+            // emergency squad, cancels the batch's unstarted recruits and closes it, so the lab builds the response.
+            // The game opener batch still holds its lab. false: tank masses hold their lab (the old rule).
+            bool AirEmergencyDefenseTakeTankMass = true;
         }
 }
 }
