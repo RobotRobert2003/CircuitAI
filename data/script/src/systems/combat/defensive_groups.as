@@ -162,6 +162,9 @@ namespace DefensiveGroups {
         if (!Eligible(u,op.kind==1)) return false;
         const AIFloat3 at=u.GetPos(ai.frame);
         if (op.kind!=1 && !aiTerrainMgr.CanReachAt(u,op.site,250.0f)) return false;
+        // Owner 2026-12-08: no unit type over MixMaxShare of the group. A factory recruit was
+        // counted as pending when it was queued, so only standing/gifted units are checked here.
+        if (!factoryRecruit && !MixAllows(op,u.circuitDef.GetName())) return false;
         if (!aiMilitaryMgr.BattleSquadAdd(op.squad,u)) return false;
         if (op.kind==1) DetachAir(u);
         op.members.insertLast(u.id);
@@ -204,9 +207,12 @@ namespace DefensiveGroups {
         if (op.squad<0) return null;
         aiMilitaryMgr.BattleSquadDefense(op.squad,kind,target,site);
         operations.insertLast(op);
-        for (uint i=0; i<army.length(); ++i) {
+        // Two passes (owner 2026-12-08 mix share): a unit refused on the first pass because its type was
+        // over MixMaxShare can join once other types have come in. O(2 x army x members).
+        for (int pass=0; pass<2; ++pass) for (uint i=0; i<army.length(); ++i) {
             CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
             if (u is null || (kind==2 && !BrushUnit(u.circuitDef.GetName()))) continue;
+            if (aiMilitaryMgr.BattleSquadOf(u.id)==op.squad) continue;
             // Standing units near the threatened front; production can reinforce from farther away.
             if (u.GetPos(ai.frame).SqDistance2D(site)>5000.0f*5000.0f) continue;
             if (BrushFull(op)) break;
@@ -305,10 +311,55 @@ namespace DefensiveGroups {
         }
         return false;
     }
+    // Owner 2026-12-08 unit mix: living members still in the squad plus pending recruits. O(members + tickets).
+    int MixTotal(Operation@ op) {
+        int count=PendingAll(op);
+        for (uint i=0; i<op.members.length(); ++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(op.members[i]);
+            if (u !is null && aiMilitaryMgr.BattleSquadOf(u.id)==op.squad) ++count;
+        }
+        return count;
+    }
+    // True when one more n keeps n at or under MixMaxShare of the group (with the new unit counted),
+    // or the group would still be under MixMinGroup. O(members + tickets).
+    bool MixAllows(Operation@ op,const string &in n) {
+        const float share=Global::DefensiveGroups::MixMaxShare;
+        if (share<=0.0f || share>=1.0f) return true;
+        const int total=MixTotal(op)+1;
+        if (total<Global::DefensiveGroups::MixMinGroup) return true;
+        return float(Count(op,n)+1)<=share*float(total)+0.001f;
+    }
+    // Recruit the least-represented unit this factory can build from `names` then MixFill (ties keep that
+    // order), skipping types over the share. O((names + fill) x (members + tickets)) per factory ask.
+    IUnitTask@ RecruitDiverse(Operation@ op,CCircuitUnit@ f,const array<string> &in names,const string &in skip="") {
+        array<string> pool; array<int> have;
+        const uint own=names.length(), all=own+Global::DefensiveGroups::MixFill.length();
+        for (uint i=0; i<all; ++i) {
+            const string n=i<own ? names[i] : Global::DefensiveGroups::MixFill[i-own];
+            if (n==skip || pool.find(n)>=0) continue;
+            CCircuitDef@ d=ai.GetCircuitDef(n);
+            if (d is null || !f.circuitDef.CanBuild(d) || !MixAllows(op,n)) continue;
+            pool.insertLast(n); have.insertLast(Count(op,n));
+        }
+        while (pool.length()>0) {
+            uint best=0;
+            for (uint i=1; i<pool.length(); ++i) if (have[i]<have[best]) best=i;
+            IUnitTask@ task=Recruit(op,f,pool[best]);
+            if (task !is null) return task;
+            pool.removeAt(best); have.removeAt(best);
+        }
+        return null;
+    }
     IUnitTask@ Recruit(Operation@ op,CCircuitUnit@ f,const string &in n) {
         CCircuitDef@ d=ai.GetCircuitDef(n);
         if (d is null || !f.circuitDef.CanBuild(d) || (op.kind!=1 && !Reachable(d,f.GetPos(ai.frame),op.site))) return null;
         if (BrushFull(op)) return null;
+        if (!MixAllows(op,n)) {
+            // Owner 2026-12-08: over the share, build the least-represented other fighter instead.
+            // RecruitDiverse only calls back with types under the share, so this does not recurse twice.
+            const array<string> none;
+            return RecruitDiverse(op,f,none,n);
+        }
         SquadUtility::Hold(d,1);
         if (!d.IsAvailable(ai.frame)) { SquadUtility::Unhold(n); return null; }
         IUnitTask@ task=aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER,Task::Priority::HIGH,d,f.GetPos(ai.frame),64.0f),true);
@@ -442,6 +493,12 @@ namespace DefensiveGroups {
                     }
                     continue;
                 }
+                if (!gantry) {
+                    // Owner 2026-12-08: ground labs mix the response list with MixFill, least-represented first.
+                    IUnitTask@ task=RecruitDiverse(op,f,names);
+                    if (task !is null) return task;
+                    continue;
+                }
                 int64 turn=0; if (!factoryTurn.get(""+f.id,turn)) turn=0;
                 for (uint k=0; k<names.length(); ++k) {
                     const uint slot=(uint(turn)+k)%names.length();
@@ -451,13 +508,9 @@ namespace DefensiveGroups {
             } else if (!Global::DefensiveGroups::BrushVehicleOnly && (UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n))) {
                 // Owner 2026-12-06: a bot FRONT answering a push without a commander
                 // builds the same fast-defense rotation as a Commander Intercept.
-                const array<string>@ names=Global::RoleSettings::Front::AirEmergencyDefenseUnits;
-                int64 turn=0; if (!factoryTurn.get(""+f.id,turn)) turn=0;
-                for (uint k=0; k<names.length(); ++k) {
-                    const uint slot=(uint(turn)+k)%names.length();
-                    IUnitTask@ task=Recruit(op,f,names[slot]);
-                    if (task !is null) { factoryTurn.set(""+f.id,int64(slot+1)); return task; }
-                }
+                // Owner 2026-12-08: mixed with MixFill (Thug, Karkinos, ...), least-represented first.
+                IUnitTask@ task=RecruitDiverse(op,f,Global::RoleSettings::Front::AirEmergencyDefenseUnits);
+                if (task !is null) return task;
             } else if (Vehicle(n)) {
                 if (op.artyFactory==f.id) {
                     op.artyFactory=-1;

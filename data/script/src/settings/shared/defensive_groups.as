@@ -15,7 +15,33 @@ namespace Global { namespace DefensiveGroups {
     // Owner 2026-12-07: a Brush Guard is filled once one AI has admitted this many units to it (standing units
     // plus factory recruits, all paths). Then it never recruits again: losses are not replaced and the AI's
     // factories return to normal battlegroup and unit production while the group fights on. 0 = no cap.
-    int BrushMaxMembers = 30;
+    // Owner 2026-12-08: raised 30 -> 45 ("raise brush guard cap to 45 units").
+    int BrushMaxMembers = 45;
+    // Owner 2026-12-08 (King's Assault: AI 14 fed 55 Grunts to one Brush Guard and 49 to one Commander
+    // Intercept): "no more than 60% of the total count grunts, and fill in rest with thugs and other units
+    // from t1 & t2" (Legion: Alaris, mix in Karkinos). No single unit type may make up more than MixMaxShare
+    // of a Brush Guard or Commander Intercept (living members plus pending recruits). The share is enforced
+    // once the group, counting the new unit, reaches MixMinGroup units; smaller groups take anything.
+    // Standing units over the share stay with the normal army; a factory whose pick is over the share builds
+    // the least-represented MixFill unit it can build instead.
+    float MixMaxShare = 0.6f;
+    int MixMinGroup = 5;
+    // T1 and T2 ground fighters that bot labs (rotated together with AirEmergencyDefenseUnits) and vehicle
+    // plants (when their pick is over the share) fill groups with. Each factory uses the ones it can build.
+    // Names checked against language/en/units.json 2026-12-08:
+    // Cortex: Thug corthud, Aggravator corstorm, Grunt corak, Fiend corpyro, Brute corraid, Incisor corgator,
+    //   Pounder corlevlr, Lasher cormist, Sumo corcan, Termite cortermite, Tiger correap.
+    // Armada: Mace armham, Centurion armwar, Rocketeer armrock, Pawn armpw, Stout armstump, Blitz armflash,
+    //   Janus armjanus, Whistler armsam, Welder armzeus, Sprinter armfast, Gunslinger armmav, Bull armbull,
+    //   Jaguar armlatnk.
+    // Legion: Karkinos legkark, Satyr leglob, Phobos legcen, Ballista legbal, Decurion leggat, Helios leghelios,
+    //   Alaris leghades, Lance legrail, Hoplite legstr, Phalanx legshot, Gladiator legaskirmtank.
+    array<string> MixFill = { "corthud", "corstorm", "corak", "corpyro", "corraid", "corgator", "corlevlr", "cormist",
+        "corcan", "cortermite", "correap",
+        "armham", "armwar", "armrock", "armpw", "armstump", "armflash", "armjanus", "armsam", "armzeus", "armfast",
+        "armmav", "armbull", "armlatnk",
+        "legkark", "leglob", "legcen", "legbal", "leggat", "leghelios", "leghades", "legrail", "legstr", "legshot",
+        "legaskirmtank" };
     int MinGroup = 5;                 // same muster as air emergency
     float GroupCostRatio = 0.5f;
     float BrushCostRatio = 1.1f;       // unused since 2026-12-06: Brush Guard launches on the Intercept ratios below
