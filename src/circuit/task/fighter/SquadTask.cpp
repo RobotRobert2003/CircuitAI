@@ -314,10 +314,11 @@ bool ISquadTask::UpdateCasualtyRecovery()
 	const bool enoughMembers =
 		int(casualtyRecovery->members.size()) >= casualtyRecovery->target;
 	const bool rebuilt = casualtyRecovery->RebuiltLongEnough(frame);
-	const bool quiet = enoughMembers && squad_recovery::QuietElapsed(
+	const bool quiet = squad_recovery::QuietElapsed(
 		casualtyRecovery->lastContactFrame, frame,
 		casualtyRecovery->policy.quietSeconds);
-	if ((compact || quiet || rebuilt) && enoughMembers
+	const bool resume = quiet || rebuilt || (compact && enoughMembers);
+	if (resume
 		&& static_cast<CMilitaryManager*>(manager)
 			->ReleaseSquadCasualtyRecovery(this, quiet || rebuilt)) {
 		// The transfer may have emptied and aborted this task.

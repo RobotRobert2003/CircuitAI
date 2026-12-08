@@ -34,7 +34,8 @@ namespace SeaProtection {
             ? AiMax(1,Global::RoleSettings::Sea::FlagshipJammerEscort*int(flagships.length())) : 1;
     }
     int AADemand() {
-        return AiMax(0,Global::RoleSettings::Sea::FlagshipAAEscort*int(flagships.length()));
+        return AiMin(Global::RoleSettings::Sea::RR04MaximumAA,
+            AiMax(0,Global::RoleSettings::Sea::FlagshipAAEscort*int(flagships.length())));
     }
     bool Available(CCircuitUnit@ u) {
         return u !is null && u.GetBuildProgress()>=1 && Handles(u.circuitDef)

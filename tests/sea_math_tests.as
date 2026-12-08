@@ -446,6 +446,15 @@ void test_fleet_ratio_counts_pending_and_disables_zero_weights() {
     Check(SeaMath::CompositionDeficit(6,2)==SeaMath::CompositionDeficit(3,1));
     Check(SeaMath::CompositionDeficit(0,0)<SeaMath::CompositionDeficit(100,1));
 }
+void test_aa_quota_earns_one_per_frigate_screen_and_destroyer_pair() {
+    Check(SeaMath::AAProductionTarget(3,0,0,3,5)==3);
+    Check(SeaMath::AAProductionTarget(3,3,0,3,5)==3);
+    Check(SeaMath::AAProductionTarget(3,2,1,3,5)==3);
+    Check(SeaMath::AAProductionTarget(3,3,1,3,5)==4);
+    Check(SeaMath::AAProductionTarget(3,6,1,3,5)==4);
+    Check(SeaMath::AAProductionTarget(3,6,2,3,5)==5);
+    Check(SeaMath::AAProductionTarget(3,99,99,3,5)==5);
+}
 void test_scout_retention_never_delays_threat_or_task_recovery() {
     Check(SeaMath::RetainScoutTravel(true,true,true,true,false));
     Check(!SeaMath::RetainScoutTravel(false,true,true,true,false));

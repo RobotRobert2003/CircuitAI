@@ -166,6 +166,25 @@ namespace SeaComposition {
             CCircuitDef@ frigate=ai.GetCircuitDef(side=="armada" ? "armpship" : side=="cortex" ? "corpship" : "legnavyfrigate");
             if (frigate !is null) frigates+=DictIntOr(localCounts,""+frigate.id)+aiFactoryMgr.GetPendingRecruitCount(frigate);
         }
+        if (advanced && antiAir !is null) {
+            CCircuitDef@ frigate=ai.GetCircuitDef(side=="armada" ? "armpship"
+                : side=="cortex" ? "corpship" : "legnavyfrigate");
+            CCircuitDef@ t1Destroyer=ai.GetCircuitDef(UnitHelpers::GetNavalDestroyerNameForSide(side));
+            CCircuitDef@ t2Destroyer=ai.GetCircuitDef(UnitHelpers::GetNavalT2DestroyerNameForSide(side));
+            const int screens=frigate is null ? 0
+                : frigate.count+aiFactoryMgr.GetPendingRecruitCount(frigate);
+            const int destroyers=(t1Destroyer is null ? 0
+                : t1Destroyer.count+aiFactoryMgr.GetPendingRecruitCount(t1Destroyer))
+                +(t2Destroyer is null ? 0
+                    : t2Destroyer.count+aiFactoryMgr.GetPendingRecruitCount(t2Destroyer));
+            const int aaTarget=SeaMath::AAProductionTarget(
+                Global::RoleSettings::Sea::RR04MinimumAA,screens,destroyers,perShip,
+                Global::RoleSettings::Sea::RR04MaximumAA);
+            if (antiAir.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(antiAir)
+                && SeaCombat::AACommissioned()+aiFactoryMgr.GetPendingRecruitCount(antiAir)<aaTarget)
+                return antiAir;
+            return selected;
+        }
         if (antiAir !is null && antiAir.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(antiAir) && !SeaCombat::SmallBoatFull(antiAir)
             && DictIntOr(localCounts,""+antiAir.id)+aiFactoryMgr.GetPendingRecruitCount(antiAir)<(frigates+perShip-1)/perShip)
             return SeaCombat::NoteSmallBoat(antiAir);

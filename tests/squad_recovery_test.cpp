@@ -61,6 +61,8 @@ int main()
 	assert(fleet.active);
 	assert(fleet.target == 14);
 	for (int id = 13; id <= 24; ++id) fleet.Add(id);
+	fleet.Add(25);
+	assert(fleet.members.size() == 14);
 	fleet.rallyX=500.f; fleet.rallyZ=700.f; fleet.rallyMemberCount=14;
 	assert(!fleet.TryResume(false));
 	assert(fleet.active);
@@ -79,6 +81,17 @@ int main()
 	assert(!QuietElapsed(-1, 2000, 45));
 	assert(!QuietElapsed(300, 1649, 45));
 	assert(QuietElapsed(300, 1650, 45));
+
+	SState quietFallback;
+	quietFallback.policy = first;
+	quietFallback.policy.overfillShare = 0.f;
+	for (int id = 1; id <= 10; ++id) quietFallback.Add(id);
+	for (int id = 1; id <= 8; ++id) quietFallback.Destroy(id);
+	assert(quietFallback.active);
+	assert(quietFallback.target == 10);
+	assert(!quietFallback.TryResume(true));
+	assert(quietFallback.TryResume(true,true));
+	assert(!quietFallback.active && quietFallback.committed == 2);
 
 	assert(RequiresPack(460.f,700.f,6,7,128.f));
 	assert(!RequiresPack(460.f,700.f,7,7,128.f));

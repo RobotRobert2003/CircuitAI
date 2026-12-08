@@ -318,11 +318,30 @@ namespace SeaFactories {
             if (extra !is null) assaultCount+=extra.count;
         }
         const bool seaWon=assaultCount>=Global::RoleSettings::Sea::RR04SeaWonAssaultSubs;
-        int heavyAir=0;
-        for (int i=0;i<aiBattle.GetAirContactCount();++i)
-            if (aiBattle.GetAirContactCost(i)>=Global::RoleSettings::Sea::RR04HeavyAirCost) ++heavyAir;
-        IUnitTask@ task=RR04Count(yard,UnitHelpers::GetNavalAAShipNameForSide(side),
-            AiMax(Global::RoleSettings::Sea::RR04MinimumAA,heavyAir*Global::RoleSettings::Sea::RR04AAPerHeavyAir));
+        CCircuitDef@ aa=ai.GetCircuitDef(UnitHelpers::GetNavalAAShipNameForSide(side));
+        CCircuitDef@ frigate=ai.GetCircuitDef(side=="armada" ? "armpship"
+            : side=="cortex" ? "corpship" : "legnavyfrigate");
+        CCircuitDef@ t1Destroyer=ai.GetCircuitDef(UnitHelpers::GetNavalDestroyerNameForSide(side));
+        CCircuitDef@ t2Destroyer=ai.GetCircuitDef(UnitHelpers::GetNavalT2DestroyerNameForSide(side));
+        const int frigates=frigate is null ? 0
+            : frigate.count+aiFactoryMgr.GetPendingRecruitCount(frigate);
+        const int destroyers=(t1Destroyer is null ? 0
+            : t1Destroyer.count+aiFactoryMgr.GetPendingRecruitCount(t1Destroyer))
+            +(t2Destroyer is null ? 0
+                : t2Destroyer.count+aiFactoryMgr.GetPendingRecruitCount(t2Destroyer));
+        const int aaTarget=SeaMath::AAProductionTarget(
+            Global::RoleSettings::Sea::RR04MinimumAA,frigates,destroyers,
+            Global::RoleSettings::Sea::FrigatesPerAntiAirShip,
+            Global::RoleSettings::Sea::RR04MaximumAA);
+        const int commissioned=SeaCombat::AACommissioned();
+        const int pending=aa is null ? 0 : aiFactoryMgr.GetPendingRecruitCount(aa);
+        IUnitTask@ task=null;
+        if (aa !is null && commissioned+pending<aaTarget) {
+            GenericHelpers::LogUtil("[SEA][AATarget] target="+aaTarget
+                +" commissioned="+commissioned+" pending="+pending
+                +" frigates="+frigates+" destroyers="+destroyers,1);
+            @task=RR04Count(yard,aa.GetName(),aaTarget);
+        }
         if (task !is null) return task;
         if (!seaWon) {
             @task=RR04Count(yard,UnitHelpers::GetNavalT2DestroyerNameForSide(side),

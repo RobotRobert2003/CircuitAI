@@ -214,6 +214,12 @@ namespace SeaMath {
     float CompositionDeficit(int completedAndPending, float ratio) {
         return ratio>0 ? -float(completedAndPending)/ratio : -1e30f;
     }
+    int AAProductionTarget(int opening, int frigates, int destroyers, int perShip, int maximum) {
+        if (maximum<=0) return 0;
+        const int base=AiMax(0,AiMin(opening,maximum));
+        if (base==maximum || perShip<=0 || frigates<perShip || destroyers<=0) return base;
+        return AiMin(maximum,base+AiMin(frigates/perShip,destroyers));
+    }
     bool PreT2SubmarineBaseline(bool advanced, bool t2Finished, int surfaceShips, int minimum) {
         return advanced || t2Finished || minimum<=0 || surfaceShips>=minimum;
     }

@@ -1,0 +1,28 @@
+{
+  "name": "sea-aa-opening-quota-cortex",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-aa-opening-quota-cortex.json",
+  "rr04_t1_production_observer": true,
+  "rr04_t2_factory_fixture": true,
+  "native_task_observer": true,
+  "settings": {
+    "RR04MinimumAA": "3",
+    "RR04MaximumAA": "5",
+    "FrigatesPerAntiAirShip": "3"
+  },
+  "remove_units": [
+    {"team": 0, "unit": "corarch", "count": 1, "second": 75}
+  ],
+  "groups": [
+    {"unit": "corasy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "coracsub", "team": 0, "count": 3, "position": [2500, 4200], "columns": 3, "spacing": 120},
+    {"unit": "corarch", "team": 0, "count": 3, "position": [2800, 4400], "columns": 3, "spacing": 100},
+    {"unit": "corpship", "team": 0, "count": 3, "position": [3200, 4400], "columns": 3, "spacing": 100},
+    {"unit": "corroy", "team": 0, "count": 1, "position": [3500, 4400]},
+    {"unit": "corarch", "team": 0, "count": 1, "position": [2900, 4500], "after_seconds": 90},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [12925, 4000]}
+  ]
+}

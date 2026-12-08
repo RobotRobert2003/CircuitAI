@@ -359,7 +359,7 @@ namespace Main {
         Global::RoleSettings::Sea::TechSaveTrickle = 1;
         Global::RoleSettings::Sea::TechSaveContestedTrickle = 1;
         Global::RoleSettings::Sea::TechSaveContestedScreenMetal = 1400.0f;
-        Global::RoleSettings::Sea::TechMinimumMetalIncome = 30.0f;
+        Global::RoleSettings::Sea::TechMinimumMetalIncome = 20.0f;
         Global::RoleSettings::Sea::TechMinimumScreenShips = 5;
         Global::RoleSettings::Sea::TechContestedYardTargetSeconds = 240.0f;
         Global::RoleSettings::Sea::TechContestedMinimumTurrets = 0;
@@ -444,6 +444,9 @@ namespace Main {
         Global::RoleSettings::Sea::AssaultSubResponse = true;
         Global::RoleSettings::Sea::AssaultSubResponseMinimum = 10;
         Global::RoleSettings::Sea::AssaultSubResponseRatio = 2.0f;
+        Global::RoleSettings::Sea::RR04MinimumAA = 3;
+        Global::RoleSettings::Sea::RR04MaximumAA = 5;
+        Global::RoleSettings::Sea::FrigatesPerAntiAirShip = 3;
         Global::RoleSettings::Sea::T2ConstructionShips = 3;
         Global::RoleSettings::Sea::T2EconomyTemplate = true;
         // Keep the 2x2 grid for compact fallback sites.

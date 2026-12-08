@@ -139,6 +139,7 @@ struct SState {
 
 	void Add(int unit)
 	{
+		if (active && int(members.size()) >= target) return;
 		members.insert(unit);
 		if (!active) committed = std::max(committed, int(members.size()));
 	}
@@ -180,9 +181,9 @@ struct SState {
 		return QuietElapsed(rebuiltFrame, frame, policy.quietSeconds);
 	}
 
-	bool TryResume(bool compact)
+	bool TryResume(bool compact, bool allowUnderTarget = false)
 	{
-		if (!active || !compact || int(members.size()) < target) return false;
+		if (!active || !compact || (!allowUnderTarget && int(members.size()) < target)) return false;
 		active = false;
 		committed = int(members.size());
 		destroyed = 0;

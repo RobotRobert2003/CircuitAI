@@ -1,0 +1,16 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "recovery-trigger", "pattern": "SEA_RECOVERY_WAIT: members=2 target=12 compact=(0|1) quiet=0", "scope": "any", "by_minute": 2},
+    {"key": "quiet-resume", "pattern": "SEA_RECOVERY: fleet resume live=2 target=12 committed=12 compact=(0|1) .* attack=", "scope": "any", "after_key": "recovery-trigger", "by_minute": 3},
+    {"key": "survivors-attack", "pattern": "\\[SEA\\]\\[NativeSurface\\] owner=native ships=2 attack=2 defend=0 route=0", "scope": "any", "after_key": "quiet-resume", "by_minute": 4}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "route-owner", "pattern": "\\[SEA\\]\\[NativeSurface\\] route-owner violation", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

@@ -267,6 +267,7 @@ namespace Sea {
             int DefendVictorySeconds = 5;
             float StaticDefenceRangeMargin = 128.0f;
             int RR04MinimumAA = 2;
+            int RR04MaximumAA = 5;
             float RR04HeavyAirCost = 2000.0f;
             int RR04AAPerHeavyAir = 3;
             int RR04MinimumCruisers = 3;

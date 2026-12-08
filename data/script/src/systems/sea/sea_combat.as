@@ -87,6 +87,9 @@ namespace SeaCombat {
             Invariants::Violation("INV-229",d.GetName(),"SEA small boat selected over budget "+cap);
         scoutRecruited=ai.frame; return d;
     }
+    void MilitaryAdded(CCircuitUnit@ u, Unit::UseAs usage) {
+        TrackAAUnit(u);
+    }
     void MilitaryRemoved(CCircuitUnit@ u, Unit::UseAs usage) {
         if (u !is null) lightAssaultUnits.delete(""+u.id);
         SeaNativeWaves::Removed(u);
@@ -102,8 +105,35 @@ namespace SeaCombat {
     }
     dictionary lightAssaultUnits;
     bool LightAssaultUnit(int id) { return lightAssaultUnits.exists(""+id); }
+    bool T2AAUnit(const CCircuitDef@ d) {
+        return d !is null
+            && d.GetName()==UnitHelpers::GetNavalAAShipNameForSide(Global::AISettings::Side);
+    }
+    void TrackAAUnit(CCircuitUnit@ unit) {
+        if (unit is null || !T2AAUnit(unit.circuitDef)) return;
+        const string seen="sea.aa.seen."+unit.id;
+        if (aiTerrainMgr.GetLayoutInt(seen,0)!=0) return;
+        aiTerrainMgr.SetLayoutInt(seen,1);
+        const int commissioned=aiTerrainMgr.GetLayoutInt("sea.aa.commissioned",0);
+        if (commissioned<Global::RoleSettings::Sea::RR04MinimumAA)
+            aiTerrainMgr.SetLayoutInt("sea.aa.opening."+unit.id,1);
+        aiTerrainMgr.SetLayoutInt("sea.aa.commissioned",commissioned+1);
+        GenericHelpers::LogUtil("[SEA][AA] commissioned="+(commissioned+1)
+            +" opening="+(commissioned<Global::RoleSettings::Sea::RR04MinimumAA ? 1 : 0)
+            +" unit="+unit.id,1);
+    }
+    int AACommissioned() {
+        const int saved=aiTerrainMgr.GetLayoutInt("sea.aa.commissioned",0);
+        CCircuitDef@ aa=ai.GetCircuitDef(
+            UnitHelpers::GetNavalAAShipNameForSide(Global::AISettings::Side));
+        return aa is null ? saved : AiMax(saved,aa.count);
+    }
+    bool OpeningAAUnit(CCircuitUnit@ unit) {
+        return unit !is null && T2AAUnit(unit.circuitDef)
+            && aiTerrainMgr.GetLayoutInt("sea.aa.opening."+unit.id,0)!=0;
+    }
     bool MainFleetUnit(CCircuitUnit@ u) {
-        return u !is null && !LightAssaultUnit(u.id)
+        return u !is null && !LightAssaultUnit(u.id) && !OpeningAAUnit(u)
             && (SeaOperations::NativeSurfaceUnit(u) || SeaRR04Combat::IsAA(u.circuitDef));
     }
     bool PacketHull(CCircuitUnit@ u) {
@@ -261,6 +291,7 @@ namespace SeaCombat {
     }
     IUnitTask@ MilitaryTask(CCircuitUnit@ u) {
         if (u is null) return null;
+        TrackAAUnit(u);
         if (Active() && Global::RoleSettings::Sea::RespectCarrierControl
             && u.GetRulesParam("carrier_host_unit_id",-1)>=0) {
             if (u.task !is null && u.task.IsExternalControlled()) return u.task;
@@ -768,6 +799,9 @@ namespace SeaCombat {
         }
         array<FleetTask@> targets;
         for (uint i=0;i<groups.length();++i) {
+            // Recovery admits only its missing replacements. Healthy packet
+            // members beyond that cap must not inherit the DEFEND task.
+            if (groups[i].recovery) continue;
             FleetTask@ best=null;
             for (uint t=0;t<targets.length();++t)
                 if (targets[t].body==groups[i].body) { @best=targets[t]; break; }
@@ -943,6 +977,7 @@ namespace SeaCombat {
         ownSubmarines=0;
         for (uint i=0;i<owned.length();++i) {
             CCircuitUnit@ u=ai.GetTeamUnit(owned[i]);
+            TrackAAUnit(u);
             EnforceNativeSurfaceOwnership(u);
             if (u !is null && u.GetBuildProgress()>=1
                 && Global::RoleSettings::Sea::CombatSubmarineDefinitions.find(u.circuitDef.GetName())>=0)
