@@ -2,6 +2,7 @@
 #define SRC_CIRCUIT_TASK_FIGHTER_NAVALFORMATION_H_
 
 #include <algorithm>
+#include <cmath>
 
 namespace circuit::naval_formation {
 
@@ -26,6 +27,12 @@ inline SSlot Slot(int index, int members, int maximumColumns,
 		(column - float(rowMembers - 1) * 0.5f) * laneSpacing,
 		float(row) * rowSpacing
 	};
+}
+
+inline float AdvanceFraction(float distance, float maximumLeg)
+{
+	return maximumLeg>0.f && std::isfinite(distance) && distance>maximumLeg
+		? maximumLeg/distance : 1.f;
 }
 
 } // namespace circuit::naval_formation

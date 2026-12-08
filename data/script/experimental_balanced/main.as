@@ -450,6 +450,7 @@ namespace Main {
         Global::RoleSettings::Sea::RR04MaximumAA = 5;
         Global::RoleSettings::Sea::FrigatesPerAntiAirShip = 3;
         Global::RoleSettings::Sea::T2ConstructionShips = 3;
+        Global::RoleSettings::Sea::SeaplaneBranchChance = .45f;
         Global::RoleSettings::Sea::T2EconomyTemplate = true;
         // Keep the 2x2 grid for compact fallback sites.
         Global::RoleSettings::Sea::EconomyTurretSide = 2;

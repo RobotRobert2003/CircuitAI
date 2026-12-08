@@ -455,6 +455,16 @@ void test_aa_quota_earns_one_per_frigate_screen_and_destroyer_pair() {
     Check(SeaMath::AAProductionTarget(3,6,2,3,5)==5);
     Check(SeaMath::AAProductionTarget(3,99,99,3,5)==5);
 }
+void test_seaplane_branch_uses_a_persistable_45_percent_roll() {
+    Check(SeaMath::SeaplaneBranch(0,.45f));
+    Check(SeaMath::SeaplaneBranch(449,.45f));
+    Check(!SeaMath::SeaplaneBranch(450,.45f));
+    Check(!SeaMath::SeaplaneBranch(999,.45f));
+    Check(!SeaMath::SeaplaneBranch(-1,.45f));
+    Check(!SeaMath::SeaplaneBranch(1000,.45f));
+    Check(!SeaMath::SeaplaneBranch(0,0.0f));
+    Check(SeaMath::SeaplaneBranch(999,1.0f));
+}
 void test_scout_retention_never_delays_threat_or_task_recovery() {
     Check(SeaMath::RetainScoutTravel(true,true,true,true,false));
     Check(!SeaMath::RetainScoutTravel(false,true,true,true,false));

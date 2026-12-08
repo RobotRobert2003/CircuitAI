@@ -188,6 +188,7 @@ void ISquadTask::CopyCasualtyRecoveryFrom(const ISquadTask& other)
 	navalFormationColumns = other.navalFormationColumns;
 	navalFormationLaneSpacing = other.navalFormationLaneSpacing;
 	navalFormationRowSpacing = other.navalFormationRowSpacing;
+	navalFormationLegLength = other.navalFormationLegLength;
 	recoveryNextMoveFrame = other.recoveryNextMoveFrame;
 	recoveryPatrolStep = other.recoveryPatrolStep;
 }
@@ -231,13 +232,15 @@ void ISquadTask::SetMinimumAttackShips(int minimumShips)
 	minimumAttackShips=std::max(0,minimumShips);
 }
 
-void ISquadTask::SetNavalFormation(int columns, float laneSpacing, float rowSpacing)
+void ISquadTask::SetNavalFormation(int columns, float laneSpacing, float rowSpacing, float legLength)
 {
 	navalFormationColumns=std::clamp(columns,0,12);
 	navalFormationLaneSpacing=std::isfinite(laneSpacing)
 		? std::clamp(laneSpacing,0.f,256.f) : 0.f;
 	navalFormationRowSpacing=std::isfinite(rowSpacing)
 		? std::clamp(rowSpacing,0.f,256.f) : 0.f;
+	navalFormationLegLength=std::isfinite(legLength)
+		? std::max(0.f,legLength) : 0.f;
 }
 
 bool ISquadTask::AttackPackReady() const
@@ -806,7 +809,8 @@ void ISquadTask::Attack(const int frame, const bool isGround)
 				navalFormationLaneSpacing,navalFormationRowSpacing);
 			unit->DriveNavalStandoff(GetTarget(), timeout, capture ? &seaDecision : nullptr,
 				navalFormationColumns>0 ? &formationAnchor : nullptr,
-				formation.across,formation.behind-rowCentre);
+				formation.across,formation.behind-rowCentre,navalFormationLegLength);
+			unit->CmdWantedSpeed(FormationMoveSpeed());
 		}
 		return;
 	}

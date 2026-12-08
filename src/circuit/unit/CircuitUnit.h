@@ -253,10 +253,12 @@ public:
 	void Attack(CEnemyInfo* enemy, bool isGround, int timeout, bool queueFight = true);
 	bool KeepWeaponRange(CEnemyInfo* enemy, int timeout, bool setTarget = true,
 		const springai::AIFloat3* formationAnchor = nullptr,
-		float formationAcross = 0.f, float formationBehind = 0.f);
+		float formationAcross = 0.f, float formationBehind = 0.f,
+		float formationLegLength = 0.f);
 	bool DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDecision* diagnostic = nullptr,
 		const springai::AIFloat3* formationAnchor = nullptr,
-		float formationAcross = 0.f, float formationBehind = 0.f);
+		float formationAcross = 0.f, float formationBehind = 0.f,
+		float formationLegLength = 0.f);
 	void Attack(const springai::AIFloat3& position, CEnemyInfo* enemy, bool isGround, bool isStatic, int timeout);
 	void Attack(const springai::AIFloat3& position, CEnemyInfo* enemy, int tile, bool isGround, bool isStatic, int timeout);
 	void Guard(CCircuitUnit* target, int timeout);

@@ -571,6 +571,7 @@ namespace Sea {
             int MaxSupportPerBerth = 64; // finite useful local footprint, not a construction quota
             int ReservedSupportPerFactory = 64; // dense rear/sides; terrain can yield a smaller footprint
             bool SeaplanesAfterT2 = true;
+            float SeaplaneBranchChance = .45f;
             float SeaplaneMinimumMetalIncome = 80.0f; // minimum over the shared last-ten-second window
             float SeaplaneMinimumEnergyIncome = 1500.0f;
             float SeaplaneMetalReserve = 500.0f; // retained in addition to the full platform cost

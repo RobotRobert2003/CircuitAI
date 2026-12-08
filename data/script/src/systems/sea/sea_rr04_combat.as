@@ -107,7 +107,8 @@ namespace SeaRR04Combat {
             && !aiMilitaryMgr.SetSquadNavalFormation(task,
                 Global::RoleSettings::Sea::FleetFormationColumns,
                 Global::RoleSettings::Sea::FleetLaneSpacing,
-                Global::RoleSettings::Sea::FleetRowSpacing)) {
+                Global::RoleSettings::Sea::FleetRowSpacing,
+                Global::RoleSettings::Sea::FleetLegLength)) {
             GenericHelpers::LogUtil("[SEA][Formation] policy failed unit="+unit.id,1);
         }
         if (!trackLosses || Global::RoleSettings::Sea::SquadCasualtyLossShare<=0.0f) return task;

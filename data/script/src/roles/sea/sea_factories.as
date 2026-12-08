@@ -6,9 +6,41 @@ namespace SeaFactories {
         CCircuitDef@ d=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));
         return d !is null && d.count>aiBuilderMgr.GetUnfinishedCount(d);
     }
+    const int TechBranchUnknown=0, TechBranchGantry=1, TechBranchSeaplane=2;
+    int TechBranch(const string &in side) {
+        int branch=aiTerrainMgr.GetLayoutInt("sea.tech.branch",TechBranchUnknown);
+        if (branch==TechBranchGantry || branch==TechBranchSeaplane) return branch;
+        CCircuitDef@ platform=ai.GetCircuitDef(UnitHelpers::GetSeaplanePlatformNameForSide(side));
+        CCircuitDef@ gantry=ai.GetCircuitDef(SeaInvasion::Gantry(side));
+        const bool havePlatform=platform !is null && platform.count
+            +aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),platform)>0;
+        const bool haveGantry=gantry !is null && gantry.count
+            +aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),gantry)>0;
+        if (havePlatform) {
+            branch=TechBranchSeaplane;
+        } else if (haveGantry) {
+            branch=TechBranchGantry;
+        } else if (platform is null || !platform.IsAvailable(ai.frame)) {
+            branch=TechBranchGantry;
+        } else if (gantry is null || !gantry.IsAvailable(ai.frame)) {
+            branch=TechBranchSeaplane;
+        } else {
+            const float chance=AiMax(0.0f,AiMin(1.0f,
+                Global::RoleSettings::Sea::SeaplaneBranchChance));
+            branch=SeaMath::SeaplaneBranch(AiRandom(0,999),chance)
+                ? TechBranchSeaplane : TechBranchGantry;
+        }
+        aiTerrainMgr.SetLayoutInt("sea.tech.branch",branch);
+        GenericHelpers::LogUtil("[SEA][TechBranch] seaplane="
+            +(branch==TechBranchSeaplane ? 1 : 0)+" chance="
+            +int(Global::RoleSettings::Sea::SeaplaneBranchChance*100),1);
+        return branch;
+    }
+    bool AirBranch(const string &in side) { return TechBranch(side)==TechBranchSeaplane; }
+    bool GantryBranch(const string &in side) { return TechBranch(side)==TechBranchGantry; }
     bool NeedSeaplane(const string &in side) {
         CCircuitDef@ d=ai.GetCircuitDef(UnitHelpers::GetSeaplanePlatformNameForSide(side));
-        return d !is null && d.IsAvailable(ai.frame) && SeaMath::SeaplaneNext(Global::RoleSettings::Sea::SeaplanesAfterT2,
+        return AirBranch(side) && d !is null && d.IsAvailable(ai.frame) && SeaMath::SeaplaneNext(Global::RoleSettings::Sea::SeaplanesAfterT2,
             T2Finished(side),d.count,aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),d));
     }
     bool FactoryAllowed(const CCircuitDef@ d, bool capacityExpansion=false) {
@@ -31,7 +63,9 @@ namespace SeaFactories {
                     Global::RoleSettings::Sea::FlagshipRequiredCruisers,
                     Global::RoleSettings::Sea::FlagshipRequiredBattleships)) return false;
             }
-            if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return T2Finished(side) && SeaEconomy::SeaplaneReady(ai.GetCircuitDef(d.id));
+            if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return AirBranch(side)
+                && T2Finished(side) && SeaEconomy::SeaplaneReady(ai.GetCircuitDef(d.id));
+            if (UnitHelpers::IsWaterGantry(d.GetName())) return GantryBranch(side);
             if (UnitHelpers::IsT2Shipyard(d.GetName())) return T2Finished(side) || SeaEconomy::TechCommitted() || SeaEconomy::TechReady(ai.GetCircuitDef(d.id));
             return UnitHelpers::IsT1Shipyard(d.GetName()) || (SeaInvasion::Active() && SeaInvasion::Factory(d) && T2Finished(side));
         }
@@ -40,7 +74,9 @@ namespace SeaFactories {
         if (d is null || !Global::RoleSettings::Sea::SeaplanesAfterT2) return true;
         const string side=UnitHelpers::GetSideForUnitName(d.GetName());
         if (UnitHelpers::IsT2Shipyard(d.GetName()) && d.count==0 && !SeaEconomy::TechCommitted() && !SeaEconomy::TechReady(ai.GetCircuitDef(d.id))) return false;
-        if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return T2Finished(side) && SeaEconomy::SeaplaneReady(d);
+        if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return AirBranch(side)
+            && T2Finished(side) && SeaEconomy::SeaplaneReady(d);
+        if (UnitHelpers::IsWaterGantry(d.GetName())) return GantryBranch(side);
         // A lost opening yard must remain recoverable. Other discretionary
         // factory purchases wait for the post-T2 platform commitment.
         return (UnitHelpers::IsT1Shipyard(d.GetName()) && d.count==0) || !NeedSeaplane(side);

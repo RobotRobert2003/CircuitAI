@@ -43,7 +43,7 @@ public:
 	void CopyNavalCombatPolicyFrom(const ISquadTask& other);
 	void SetStaticDefencePolicy(int minimumShips, float rangeMargin);
 	void SetMinimumAttackShips(int minimumShips);
-	void SetNavalFormation(int columns, float laneSpacing, float rowSpacing);
+	void SetNavalFormation(int columns, float laneSpacing, float rowSpacing, float legLength);
 
 	const std::map<float, std::set<CCircuitUnit*>>& GetRangeUnits() const { return rangeUnits; }
 
@@ -119,6 +119,7 @@ protected:
 	int navalFormationColumns = 0;
 	float navalFormationLaneSpacing = 0.f;
 	float navalFormationRowSpacing = 0.f;
+	float navalFormationLegLength = 0.f;
 	int recoveryNextMoveFrame = -1;
 	int recoveryPatrolStep = 0;
 	bool handlingDestroyedUnit = false;

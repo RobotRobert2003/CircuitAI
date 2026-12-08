@@ -157,7 +157,7 @@ public:
 	bool SetSquadMinimumAttackShips(IUnitTask* task, int minimumShips);
 	bool SetSquadAttackPermission(IUnitTask* task, bool enabled);
 	bool SetSquadNavalFormation(IUnitTask* task, int columns,
-		float laneSpacing, float rowSpacing);
+		float laneSpacing, float rowSpacing, float legLength);
 	bool SetScoutStaticAvoidance(IUnitTask* task, bool enabled, float margin);
 	bool ReleaseGather(IUnitTask* task, const std::vector<int>& unitIds);
 	void SetSeaDebug(bool enabled, int leaseFrames);

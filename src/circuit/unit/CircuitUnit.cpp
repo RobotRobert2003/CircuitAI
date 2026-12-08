@@ -16,6 +16,7 @@
 #include "terrain/TerrainManager.h"  // Only for CorrectPosition
 #include "spring/SpringMap.h"
 #include "spring/SpringUnit.h"
+#include "task/fighter/NavalFormation.h"
 #include "spring/CustomCommand.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
@@ -870,7 +871,8 @@ bool CanSetNavalTarget(const CCircuitAI* circuit, const CCircuitDef* own,
 } // namespace
 
 bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout, bool setTarget,
-	const AIFloat3* formationAnchor, float formationAcross, float formationBehind)
+	const AIFloat3* formationAnchor, float formationAcross, float formationBehind,
+	float formationLegLength)
 {
 	if (IsMicroBlocked()) return true;
 	if (circuitDef->GetStandoff() <= 0.f || enemy == nullptr || enemy->IsHidden()
@@ -916,6 +918,12 @@ bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout, bool setTarge
 			goal.z = there.z + radial.z * rangeLimit;
 		}
 	}
+	if (formationAnchor != nullptr && formationLegLength > 0.f) {
+		const AIFloat3 remaining = goal - here;
+		const float step = naval_formation::AdvanceFraction(
+			remaining.Length2D(), formationLegLength);
+		if (step < 1.f) goal = here + remaining * step;
+	}
 	CTerrainManager::CorrectPosition(goal);
 	goal.y = circuit->GetMap()->GetElevationAt(goal.x, goal.z);
 	TRY_UNIT(circuit, this,
@@ -947,7 +955,8 @@ bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout, bool setTarge
 }
 
 bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDecision* diagnostic,
-	const AIFloat3* formationAnchor, float formationAcross, float formationBehind)
+	const AIFloat3* formationAnchor, float formationAcross, float formationBehind,
+	float formationLegLength)
 {
 	if (!IsNavalStandoffUnit(circuitDef) || manager == nullptr) {
 		if (diagnostic != nullptr) {
@@ -1039,7 +1048,7 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 	if (selected != nullptr) {
 		const bool inRange = here.SqDistance2D(selected->GetPos()) <= SQUARE(selectedRange);
 		KeepWeaponRange(selected, timeout, inRange,
-			formationAnchor, formationAcross, formationBehind);
+			formationAnchor, formationAcross, formationBehind, formationLegLength);
 		record(selected, selectedRange, true, "hull outcome", retained
 			? "selected: latched target retained; new-target scans not evaluated"
 			: inRange
@@ -1050,7 +1059,7 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 	// Outside firing range the fleet advances with MOVE only. SET_TARGET is not
 	// issued until the selected unit is physically inside this hull's weapon.
 	const bool result = fallback != nullptr && KeepWeaponRange(fallback, timeout, false,
-		formationAnchor, formationAcross, formationBehind);
+		formationAnchor, formationAcross, formationBehind, formationLegLength);
 	record(fallback, 0.f, false, "hull outcome", result ? "task fallback approach requested"
 		: "no legal target or usable fallback");
 	return result;

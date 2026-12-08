@@ -1,0 +1,18 @@
+{
+  "name": "sea-tech-branch-gantry-cortex",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/economy/sea-tech-branch-gantry-cortex.json",
+  "rr04_t1_production_observer": true,
+  "rr04_t2_factory_fixture": true,
+  "settings": {
+    "SeaplaneBranchChance": "0.0f"
+  },
+  "groups": [
+    {"unit": "corasy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "coracsub", "team": 0, "count": 2, "position": [2500, 4200], "columns": 2, "spacing": 120},
+    {"unit": "corcrus", "team": 0, "count": 3, "position": [3100, 4400], "columns": 3, "spacing": 120}
+  ]
+}

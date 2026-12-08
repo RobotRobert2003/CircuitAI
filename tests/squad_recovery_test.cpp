@@ -104,6 +104,10 @@ int main()
 	assert(circuit::naval_formation::Columns(1,5)==1);
 	assert(circuit::naval_formation::Columns(7,5)==5);
 	assert(circuit::naval_formation::Columns(30,0)==1);
+	assert(circuit::naval_formation::AdvanceFraction(0.f,500.f)==1.f);
+	assert(circuit::naval_formation::AdvanceFraction(400.f,500.f)==1.f);
+	assert(circuit::naval_formation::AdvanceFraction(1000.f,500.f)==.5f);
+	assert(circuit::naval_formation::AdvanceFraction(1000.f,0.f)==1.f);
 	const circuit::naval_formation::SSlot firstRowLeft=
 		circuit::naval_formation::Slot(0,7,5,72.f,96.f);
 	const circuit::naval_formation::SSlot firstRowRight=
