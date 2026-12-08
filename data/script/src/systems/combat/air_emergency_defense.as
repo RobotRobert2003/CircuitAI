@@ -195,12 +195,24 @@ namespace AirEmergencyDefense {
 
     // Take one unit out of its emergency squad's bookkeeping and the native battle squad.
     // Returns the squad it was in (null when none).
-    Squad@ Forget(CCircuitUnit@ u, const string &in ukey)
+    // The squad a member belongs to: by its serial, else by its battle squad. O(squads).
+    Squad@ SquadOfMember(CCircuitUnit@ u, const string &in ukey)
     {
         const int serial = DictInt(memberOf, ukey, -1);
+        Squad@ s = serial >= 0 ? SquadBySerial(serial) : null;
+        if (s !is null) return s;
+        const int bsq = aiMilitaryMgr.BattleSquadOf(u.id);
+        if (bsq < 0) return null;
+        for (uint i = 0; i < squads.length(); ++i)
+            if (squads[i] !is null && squads[i].bsq == bsq) return squads[i];
+        return null;
+    }
+
+    Squad@ Forget(CCircuitUnit@ u, const string &in ukey)
+    {
+        Squad@ s = SquadOfMember(u, ukey);
         memberOf.delete(ukey);
         joinedAt.delete(ukey);
-        Squad@ s = serial >= 0 ? SquadBySerial(serial) : null;
         if (s is null) return null;
         const int k = s.members.find(u.id);
         if (k >= 0) s.members.removeAt(k);
@@ -226,8 +238,7 @@ namespace AirEmergencyDefense {
     // A member the normal chain has no task for stays in the squad, its clock restarted.
     bool Release(CCircuitUnit@ u, const string &in ukey)
     {
-        const int serial = DictInt(memberOf, ukey, -1);
-        Squad@ s = serial >= 0 ? SquadBySerial(serial) : null;
+        Squad@ s = SquadOfMember(u, ukey);
         IUnitTask@ t = u.task;
         const bool onSquad = s !is null && BattleAlive(s) && aiMilitaryMgr.BattleSquadOf(u.id) == s.bsq
             && t !is null && !t.IsExternalControlled() && t.GetType() != int(Task::Type::PLAYER)
@@ -712,6 +723,10 @@ namespace AirEmergencyDefense {
                 + " (" + old.members.length() + " units) patrolling (" + int(old.site.x) + "," + int(old.site.z) + ")", 1);
             if (!old.finalDone) Final(old);
             old.serial = e.serial; old.site = e.site; old.patrolOnly = false;
+            // its members follow the new serial (memberOf is by serial; a stale one made the release
+            // clock miss the squad, so the unit stayed in the battlegroup after "released")
+            for (uint k = 0; k < old.members.length(); ++k)
+                if (memberOf.exists("" + old.members[k])) memberOf.set("" + old.members[k], old.serial);
             StartReport(old, e);
             Route(old);
             return old;
