@@ -307,6 +307,19 @@ namespace AirArtillery {
         jobs.removeAt(i);
     }
 
+    // owner 2026-12-08: the unplaced order's build spot slid off the asked high ground (engine FindBuildSite moved it)
+    bool SlidOff(IBuilderTask@ bt, const AIFloat3 &in site, string &out why) {
+        if (bt is null || bt.IsDead() || bt.target !is null) return false;
+        const AIFloat3 p = bt.GetBuildPos();
+        if (p.x < 0.0f || p.z < 0.0f || site.x < 0.0f) return false;
+        const float drift = Global::RoleSettings::Front::AirBuildSiteDrift;
+        const float drop = aiTerrainMgr.GetOriginalElevation(site) - aiTerrainMgr.GetOriginalElevation(p);
+        if (MapHelpers::SqDist(p, site) <= drift * drift && drop < Global::RoleSettings::Front::AirBuildSiteDrop) return false;
+        why = "order moved off the high ground to (" + int(p.x) + "," + int(p.z) + "), " + int(sqrt(MapHelpers::SqDist(p, site)))
+            + " away, " + int(drop) + " lower";
+        return true;
+    }
+
     // AIR: keep each crew on its job, replace lost members, report each job's end once.
     void Tick() {
         if (waiting.length() > 0) ServeWaiting();
@@ -315,6 +328,8 @@ namespace AirArtillery {
             if (j is null) { jobs.removeAt(i); continue; }
             IBuilderTask@ bt = cast<IBuilderTask>(j.task);
             if (bt !is null && !bt.IsDead() && bt.target !is null) j.target = bt.target.id;
+            string slid;
+            if (j.target < 0 && SlidOff(bt, j.site, slid)) { End(uint(i), "fail", slid); continue; }
             if (j.task is null || j.task.IsDead() || ai.frame > j.until) {
                 CCircuitUnit@ g = j.target >= 0 ? ai.GetTeamUnit(j.target) : null;
                 if (g !is null && g.circuitDef !is null && g.GetBuildProgress() >= 1.0f) End(uint(i), "done", "" + g.id);

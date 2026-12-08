@@ -327,6 +327,8 @@ namespace AirBuildRequest {
         CCircuitUnit@ frame = r.target >= 0 ? ai.GetTeamUnit(r.target) : null;
         if (frame !is null && frame.GetBuildProgress() >= 1.0f) { End(r, true, "traded crew built " + frame.circuitDef.GetName() + " " + frame.id); return; }
         if (frame is null) r.target = -1;   // never placed, or the frame was destroyed: the order starts over on the site
+        string slid;
+        if (frame is null && AirArtillery::SlidOff(bt, r.site, slid)) { End(r, false, slid); return; }   // owner 2026-12-08
         if (ai.frame > r.until) { End(r, false, "not finished in " + Global::RoleSettings::Front::AirBuildJobSeconds + " s"); return; }
         Hazard(r, frame);
         int live = 0;
