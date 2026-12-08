@@ -215,7 +215,9 @@ void CAttackTask::Update()
 			CCircuitAI* circuit = manager->GetCircuit();
 			int frame = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
 			for (CCircuitUnit* unit : units) {
-				unit->GetTravelAct()->StateWait();
+				if (ITravelAction* travelAct = unit->GetTravelAct(); travelAct != nullptr) {
+					travelAct->StateWait();
+				}
 				unit->Gather(groupPos, frame);
 			}
 		}
@@ -610,7 +612,9 @@ bool CAttackTask::HoldForStaticDefence()
 	}
 	if (!found) hold=leadPos;
 	for (CCircuitUnit* unit : units) {
-		unit->GetTravelAct()->StateWait();
+		if (ITravelAction* travelAct = unit->GetTravelAct(); travelAct != nullptr) {
+			travelAct->StateWait();
+		}
 		TRY_UNIT(circuit, unit,
 			unit->CmdSetTarget(nullptr);
 			unit->CmdStop();
@@ -638,7 +642,9 @@ bool CAttackTask::HoldForAttackPack()
 		: AIFloat3(recovery->homeX,0.f,recovery->homeZ);
 	home=circuit->GetTerrainManager()->GetMovePosition(leader->GetArea(),home);
 	for (CCircuitUnit* unit : units) {
-		unit->GetTravelAct()->StateWait();
+		if (ITravelAction* travelAct = unit->GetTravelAct(); travelAct != nullptr) {
+			travelAct->StateWait();
+		}
 		TRY_UNIT(circuit, unit,
 			unit->CmdSetTarget(nullptr);
 			unit->CmdStop();
@@ -772,10 +778,11 @@ void CAttackTask::Fallback()
 	// should never happen
 	CCircuitAI* circuit = manager->GetCircuit();
 	for (CCircuitUnit* unit : units) {
-		if (unit->GetTravelAct()->GetState() == IAction::State::WAIT) {
+		ITravelAction* travelAct = unit->GetTravelAct();
+		if (travelAct == nullptr || travelAct->GetState() == IAction::State::WAIT) {
 			continue;
 		}
-		unit->GetTravelAct()->StateWait();
+		travelAct->StateWait();
 		TRY_UNIT(circuit, unit,
 			unit->CmdStop();
 		)
