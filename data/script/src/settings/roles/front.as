@@ -819,6 +819,21 @@ namespace Front {
             // a commander group ask within AirBuildMergeRadius of a pending ask of the same tier rides on that ask (one gun,
             // one crew) instead of asking the AIR again; 0: every ask is sent
             float AirBuildMergeRadius = 400.0f;
+            // owner 2026-12-07: "With actual enemies shooting or anti air in range of building constructor, the job should
+            // be finished with nanos in range. If no nanos are building in range, the search should be run a second time
+            // rejecting spots within 100 elmos of the previous spot." Traded crew on a placed frame: a crew member lost
+            // AirBuildHitDrop of its health in a second, or AirBuildThreatMax+ air threat (1 = a seen enemy AA range,
+            // aiBattle.AirThreatAlong) at a crew member or the site, is danger for AirBuildDangerHoldSeconds. In danger,
+            // with a finished nano turret of ours in range of the frame, the crew flies home and the nanos finish it.
+            // No nano in range (and none being built, the nano order older than AirBuildNanoGraceSeconds): the nano site
+            // search runs once more, skipping ring points within AirBuildNanoAvoidRadius of the previous nano site.
+            bool AirBuildThreatCheck = true;
+            float AirBuildThreatMax = 1.0f;
+            float AirBuildThreatPadding = 64.0f;
+            float AirBuildHitDrop = 0.02f;
+            int AirBuildDangerHoldSeconds = 20;
+            int AirBuildNanoGraceSeconds = 60;
+            float AirBuildNanoAvoidRadius = 100.0f;
             float PorcClusterT2JoinRadius = 1200.0f;      // a T2 seat this near the group centre has reached it
             float PorcClusterT2MinMetalIncome = 65.0f;    // 10 s minimum, exclusive ("> 65")
             // owner 2026-11-18: a T1 gun this rule built is flagged; once the T2 gate passes and a T2 seat is at the group,

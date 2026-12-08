@@ -378,10 +378,13 @@ namespace FrontPorcClusterCounter {
         ++r.nanoTries;
         // within the nano's build range of the gun, where our constructor can stand and build it
         const float d = nano.GetBuildDistance() * 0.7f;
+        // owner 2026-12-07: the second search (crew under fire, no nano in range) skips the previous nano site's surroundings
+        const float avoid = r.nanoAvoid.x >= 0.0f ? Global::RoleSettings::Front::AirBuildNanoAvoidRadius : 0.0f;
         AIFloat3 best(-1.0f, 0.0f, -1.0f);
         for (int k = 0; k < 12 && best.x < 0.0f; ++k) {
             const float a = 6.2831853f * float(k) / 12.0f;
             AIFloat3 p(r.site.x + d * cos(a), 0.0f, r.site.z + d * sin(a));
+            if (avoid > 0.0f && MapHelpers::SqDist(p, r.nanoAvoid) < avoid * avoid) continue;
             if (!OnMap(p) || !aiTerrainMgr.CanReachAtSafe(con, p, con.circuitDef.GetBuildDistance())) continue;
             best = p;
         }
@@ -389,9 +392,9 @@ namespace FrontPorcClusterCounter {
         if (nano.maxThisUnit >= 0 && nano.maxThisUnit <= nano.count) nano.maxThisUnit = nano.count + 1;
         IUnitTask@ o = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::NANO, Task::Priority::HIGH, nano, best, 48.0f, true, OrderTimeoutSeconds * SECOND));
         if (o is null) return;
-        r.nanoDone = true;
+        r.nanoDone = true; r.nanoAt = best; r.nanoFrame = ai.frame;
         Log("T1 " + con.circuitDef.GetName() + " " + con.id + " orders " + nano.GetName() + " at " + At(best) + " for the air-built gun at "
-            + At(r.site) + " (" + r.key + ", request " + r.serial + ")");
+            + At(r.site) + " (" + r.key + ", request " + r.serial + (r.nanoRedone ? ", second search" : "") + ")");
         Launch(con, o, false, 3, -1, r.key, best);
     }
     bool Busy(CCircuitUnit@ u) {
