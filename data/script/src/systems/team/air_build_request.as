@@ -57,6 +57,7 @@ namespace AirBuildRequest {
         int nanoFrame = -1;
         AIFloat3 nanoAvoid = AIFloat3(-1.0f, 0.0f, -1.0f);  // the second search skips ring points near this
         bool nanoRedone = false;   // the second search ran (once per request)
+        int lost = 0;              // traded air constructors killed on this request (AirBuildMaxLost)
     }
     array<Req@> reqs;
     dictionary served;             // key -> frame an AIR's gun stood there
@@ -338,12 +339,15 @@ namespace AirBuildRequest {
                 const int owner = ai.GetFriendlyUnitTeam(r.crew[k]);
                 if (owner >= 0 && owner != ai.teamId && ai.frame - r.crewFrame < 15 * SECOND) continue;   // still being handed over
                 Log(r.key + ": traded air constructor " + r.crew[k] + (owner < 0 ? " lost" : " never arrived") + " (request " + r.serial + ")");
+                if (owner < 0) ++r.lost;
                 r.crew.removeAt(k);
                 continue;
             }
             if (!Usable(u)) { r.crew.removeAt(k); continue; }   // a player took it over
             ++live;
         }
+        const int maxLost = Global::RoleSettings::Front::AirBuildMaxLost;
+        if (maxLost > 0 && r.lost >= maxLost) { End(r, false, "lost " + r.lost + " air constructors to enemy fire"); return; }   // owner 2026-12-08
         if (live > 0 && r.crewOff) SendHome(r);
         else if (live > 0) {
             IUnitTask@ t = Order(r);
