@@ -370,7 +370,7 @@ namespace DefensiveGroups {
         if (task is null) { SquadUtility::Unhold(n); return null; }
         Ticket@ ticket=Ticket(); ticket.key=op.key; ticket.name=n; ticket.factory=f.id; ticket.frame=ai.frame; @ticket.task=task;
         tickets.insertLast(ticket);
-        Log(op.key+" factory="+f.id+" builds "+n);
+        Log(op.key+" factory="+f.id+" builds "+n+" mix="+Count(op,n)+"/"+MixTotal(op));
         return task;
     }
     int CountKinds(Operation@ op,const array<string> &in names) {
