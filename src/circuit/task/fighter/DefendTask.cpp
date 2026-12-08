@@ -52,6 +52,14 @@ CDefendTask::~CDefendTask()
 {
 }
 
+void CDefendTask::SetNavalCombat(const SNavalCombat& value)
+{
+	ISquadTask::SetNavalCombat(value);
+	if (value.defend && geom::is_valid(value.home)) {
+		position = value.home;
+	}
+}
+
 void CDefendTask::SetAttackFocus(const AIFloat3& pos, float radius)
 {
     attackFocus = geom::is_valid(pos) ? pos : AIFloat3(-1.f, 0.f, -1.f);
@@ -122,7 +130,7 @@ void CDefendTask::Start(CCircuitUnit* unit)
 			unit->CmdFightTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
 					circuit->GetLastFrame() + FRAMES_PER_SEC * 60);
 		}
-		unit->CmdWantedSpeed(NO_SPEED_LIMIT);
+		unit->CmdWantedSpeed(FormationMoveSpeed());
 	)
 }
 
@@ -216,6 +224,7 @@ void CDefendTask::Update()
 					unit->CmdSetTarget(nullptr);
 					if (unit->GetPos(frame).SqDistance2D(rally) > SQUARE(96.f)) {
 						unit->CmdMoveTo(rally, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
+						unit->CmdWantedSpeed(FormationMoveSpeed());
 					}
 				}
 			}
@@ -525,7 +534,7 @@ void CDefendTask::ApplyFrontPos(const CQueryPathMulti* query)
 
 	if (!pPath->path.empty()) {
 		if (pPath->path.size() > 2) {
-			ActivePath();
+			ActivePath(FormationMoveSpeed());
 		}
 	} else {
 		FallbackBasePos();
@@ -559,7 +568,7 @@ void CDefendTask::ApplyBasePos(const CQueryPathSingle* query)
 
 	if (!pPath->path.empty()) {
 		if (pPath->path.size() > 2) {
-			ActivePath();
+			ActivePath(FormationMoveSpeed());
 		}
 	} else {
 		Fallback();

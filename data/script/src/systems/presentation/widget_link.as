@@ -176,7 +176,9 @@ namespace WidgetLink {
         monitorFrame = ai.frame;
         // The native store skips an unchanged value, so a quiet army writes nothing.
         if (passiveSea) SetState("monitorcodes", Line("monitorcodes", aiMilitaryMgr.DescribeMonitorCodes()));
-        SetState("groups", Line("groups", aiMilitaryMgr.DescribeGroups(MonitorMinTaskMembers)));
+        string groups=aiMilitaryMgr.DescribeGroups(MonitorMinTaskMembers);
+        if (SeaCombat::Active()) groups+="N,"+int(SeaCombat::enemySeenMetal)+";";
+        SetState("groups", Line("groups", groups));
         if (monitor) SetState("unitinfo", monitorUnit < 0 ? ""
             : Line("unitinfo", aiMilitaryMgr.DescribeUnitGroups(monitorUnit)));
     }

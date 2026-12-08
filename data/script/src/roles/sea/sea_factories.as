@@ -81,8 +81,7 @@ namespace SeaFactories {
         CCircuitDef@ definition=LightAssaultDef();
         const int completed=definition is null ? 0
             : AiMax(0,definition.count-aiBuilderMgr.GetUnfinishedCount(definition));
-        if (completed>=AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount)) return true;
-        return false;
+        return completed>=AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount);
     }
     int LightAssaultQueued() {
         CCircuitDef@ definition=LightAssaultDef();
@@ -434,11 +433,8 @@ namespace SeaFactories {
         array<string> names;
         if (!advanced && Global::RoleSettings::Sea::EnableEarlyRezSub) {
             CCircuitDef@ rez=ai.GetCircuitDef(side=="armada" ? "armrecl" : side=="cortex" ? "correcl" : "legnavyrezsub");
-            const int fleetShips=SeaCombat::ResurrectionShipCount(aiBattle.WaterBody(yard.GetPos(ai.frame),false));
-            const int target=AiMax(SeaRecovery::Demand(rez),SeaMath::RecoveryShipCount(fleetShips,
-                Global::RoleSettings::Sea::RezSubShipsPerUnit,
-                Global::RoleSettings::Sea::RezSubFleetShipCap,
-                Global::RoleSettings::Sea::RezSubMaximum));
+            const int target=AiMax(SeaRecovery::Demand(rez),SeaMath::RecoveryCount(aiEconomyMgr.metal.income,SeaCombat::fleet,
+                Global::RoleSettings::Sea::MetalIncomePerRezSub,Global::RoleSettings::Sea::FleetMetalPerRezSub));
             if (rez !is null && rez.count+aiFactoryMgr.GetPendingRecruitCount(rez)<target
                 && aiFactoryMgr.GetPendingRecruitCount(rez)==0) {
                 // A free requesting yard is available capacity. Fund both the
@@ -540,8 +536,6 @@ namespace SeaFactories {
             }
             // Shared by both economic implementations; counter emergencies
             // above retain precedence over discretionary utility hulls.
-            if (SeaCombat::VictoryProductionCapped(yard))
-                return aiFactoryMgr.Enqueue(TaskS::Wait(false,3*SECOND));
             IUnitTask@ utility=Utility(yard); if (utility !is null) return utility;
             if (!advanced && Global::RoleSettings::Sea::RR04Combat) {
                 IUnitTask@ ratio=RR04T1Ratio(yard,side);

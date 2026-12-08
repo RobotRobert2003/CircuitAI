@@ -70,6 +70,7 @@ namespace SeaPatrol {
     }
     bool Available(CCircuitUnit@ u) {
         if (u is null || u.GetBuildProgress()<1 || !Handles(u.circuitDef)
+            || SeaCombat::LightAssaultUnit(u.id) || SeaFactories::LightAssaultHull(u.circuitDef)
             || u.GetRulesParam("carrier_host_unit_id",-1)>=0) return false;
         if (u.task is null) return true;
         return u.task.GetType()!=int(Task::Type::PLAYER) && u.task.GetType()!=int(Task::Type::RETREAT)

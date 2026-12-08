@@ -84,6 +84,9 @@ protected:
 	bool UpdateCasualtyRecovery();
 	// a live straggler leaves the squad and gets a new task (never Garbage'd)
 	void ReleaseStragglers(const std::vector<CCircuitUnit*>& stragglers, const char* why);
+	float FormationMoveSpeed() const {
+		return navalFormationColumns>0 ? lowestSpeed : NO_SPEED_LIMIT;
+	}
 	void ActivePath(float speed = NO_SPEED_LIMIT);
 	NSMicroPather::HitFunc GetHitTest() const;
 	void Attack(const int frame);

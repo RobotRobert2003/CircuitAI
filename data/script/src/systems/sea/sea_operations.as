@@ -132,7 +132,7 @@ namespace SeaOperations {
             || u.GetRulesParam("carrier_host_unit_id",-1)>=0) return false;
         const CCircuitDef@ d=u.circuitDef;
         if (!Global::RoleSettings::Sea::FleetOperations && !SeaSubmarines::Handles(d)) return false;
-        if (SeaProtection::Handles(d)) return false;
+        if (SeaProtection::Handles(d) || SeaCombat::LightAssaultUnit(u.id)) return false;
         if (SeaPatrol::Handles(d)) return false;
         if (NativeSurfaceUnit(u)) return false;
         // Explicit roster membership excludes amphibious land. Siege hulls
@@ -1098,7 +1098,6 @@ namespace SeaOperations {
         if (int(contactSnapshot.length())>contacts) contactSnapshot.resize(contacts);
         SeaSubmarines::BuildSquads(contacts);
         SeaSquads::Build(contacts);
-        int reroutes=0; // working-copy same-target cap; the rotating total-route budget also remains
         // D-348: at most FleetRoutesPerTick combat re-routes per census, and the
         // loop starts at a rotating offset so the budget never starves the same
         // groups. Skipped groups are reconsidered on the next census (1 s).
@@ -1263,6 +1262,9 @@ namespace SeaOperations {
                 const bool urgent=intercept || alliedHome
                     || submarine && (flags&2)!=0 && (flags&128)==0
                     || mobile && homeSq<1600.0f*1600.0f && dist<2400.0f*2400.0f;
+                if (submarine && !urgent && !SeaSquads::OwnsLanePosition(g.body,p)) {
+                    SeaDebug::Reject(row,"submarine outside assigned lane"); continue;
+                }
                 if (!urgent && (scout || squad) && SeaSquads::SectorActive(g)
                     && !SeaSquads::OwnsTarget(g,p)) { SeaDebug::Reject(row,"outside assigned sector"); continue; }
                 if (squad && preferredFlagship<0 && SeaSquads::SectorActive(g)
@@ -1853,15 +1855,8 @@ namespace SeaOperations {
             // immediate. Firing never waits on the queue (priority fire is
             // independent), so this only thins MOVE orders, not reactions.
             if (target>=0 && target==g.target && ai.frame-g.ordered<Global::RoleSettings::Sea::FleetRerouteSeconds*SECOND) continue;
-            // Working-copy cap applies only to same-target route attempts.
-            // Keep the existing fair total-route budget and count after the
-            // existing admission checks, so rejected goals do not consume it.
-            const bool sameTarget = target>=0 && target==g.target;
-            if (sameTarget && Global::RoleSettings::Sea::FleetReroutesPerTick>0
-                && reroutes>=Global::RoleSettings::Sea::FleetReroutesPerTick) continue;
             if (routeBudget<=0) continue;
             --routeBudget;
-            if (sameTarget) ++reroutes;
             if (Route(g,goal,false,scout,false,transit,target<0)) {
                 g.target=target;
                 if (squad && !targetUrgent && SeaSquads::IsLead(g)) SeaSquads::SetTarget(g,target,goal);

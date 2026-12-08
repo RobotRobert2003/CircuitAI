@@ -12,6 +12,7 @@
 #include "unit/CircuitDef.h"
 #include "unit/CircuitUnit.h"
 #include "unit/action/TravelAction.h"
+#include "unit/enemy/EnemyManager.h"
 #include "CircuitAI.h"
 
 #include "UnitDef.h"
@@ -209,7 +210,7 @@ std::string DescribeGroups(CCircuitAI* ai, int minTaskMembers)
 			out += "," + std::string(status.activity) + "," + status.reason
 				+ "," + std::to_string(status.target)
 				+ "," + NameOf(TASK_STATE_NAMES, int(task->GetState()))
-				+ "," + status.motion + ";";
+				+ "," 				+ status.motion + "," + Num(ai->GetEnemyManager()->GetEnemyMobileCost(), 0) + ";";
 		}
 	}
 	return out;

@@ -21,6 +21,7 @@ public:
 	virtual bool CanAssignTo(CCircuitUnit* unit) const override;
 	virtual void AssignTo(CCircuitUnit* unit) override;
 	virtual void RemoveAssignee(CCircuitUnit* unit) override;
+	virtual void SetNavalCombat(const SNavalCombat& value) override;
 
 	virtual void Start(CCircuitUnit* unit) override;
 	virtual void Update() override;

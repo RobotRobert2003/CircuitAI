@@ -24,8 +24,6 @@ struct SPolicy {
 	{
 		return enabled == other.enabled
 			&& lossShare == other.lossShare
-			&& largeFleetShips == other.largeFleetShips
-			&& largeFleetLossShare == other.largeFleetLossShare
 			&& overfillShare == other.overfillShare
 			&& regroupRadius == other.regroupRadius
 			&& moveSeconds == other.moveSeconds
@@ -129,14 +127,13 @@ struct SState {
 	float homeX = -1.f, homeZ = -1.f;
 	float rallyX = -1.f, rallyZ = -1.f;
 	std::set<int> members;
-	std::set<int> definitions;
 	int committed = 0;
 	int destroyed = 0;
 	int target = 0;
 	bool active = false;
 	bool triggered = false;
 	int nextDiagnosticFrame = -1;
-	int nextReconcileFrame = -1;
+	int rebuiltFrame = -1;
 	int lastContactFrame = -1;
 	size_t rallyMemberCount = 0;
 
@@ -173,6 +170,16 @@ struct SState {
 		if (active) lastContactFrame = frame;
 	}
 
+	bool RebuiltLongEnough(int frame)
+	{
+		if (!active || int(members.size()) < target) {
+			rebuiltFrame = -1;
+			return false;
+		}
+		if (rebuiltFrame < 0) rebuiltFrame = frame;
+		return QuietElapsed(rebuiltFrame, frame, policy.quietSeconds);
+	}
+
 	bool TryResume(bool compact)
 	{
 		if (!active || !compact || int(members.size()) < target) return false;
@@ -184,6 +191,7 @@ struct SState {
 		rallyZ = -1.f;
 		rallyMemberCount = 0;
 		lastContactFrame = -1;
+		rebuiltFrame = -1;
 		return true;
 	}
 };

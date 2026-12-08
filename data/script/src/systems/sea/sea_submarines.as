@@ -397,7 +397,8 @@ namespace SeaSubmarines {
             const int sectorIndex=shorelineSectors[uint(group.search++ + group.serial)%shorelineSectors.length()];
             SeaPatrol::Sector@ sector=SeaPatrol::sectors[sectorIndex];
             if (sector.body!=group.body || !SeaControl::NeedsGuard(sectorIndex)
-                || !SeaControl::Surveyed(sectorIndex)) continue; // scouts establish the approach first
+                || !SeaControl::Surveyed(sectorIndex)
+                || !SeaSquads::OwnsLanePosition(group.body,sector.pos)) continue; // scouts establish the approach first
             ++surveyedCandidates;
             bool covered=false;
             const float spacing=Global::RoleSettings::Sea::ShoreStationCoverageRadius;

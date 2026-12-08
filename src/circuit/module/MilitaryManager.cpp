@@ -1568,9 +1568,11 @@ bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller,
 		if (attack == nullptr || attack->IsDead()) return false;
 		attack->SetSupportAsCombat(true);
 		attack->CopyCasualtyRecoveryFrom(*caller);
-		attack->SetNavalCombat(caller->GetNavalCombat());
 	}
 	if (attack == nullptr || attack->IsDead()) return false;
+	auto mission = caller->GetNavalCombat();
+	mission.defend = false;
+	attack->SetNavalCombat(mission);
 
 	// Transfer the complete validated fleet before clearing the latch. Every
 	// replacement therefore joins the surviving attack task in one callback;
@@ -1673,7 +1675,7 @@ bool CMilitaryManager::SetSquadAttackPermission(IUnitTask* task, bool enabled)
 {
 	auto* squad=dynamic_cast<CDefendTask*>(task);
 	if (squad == nullptr || squad->IsDead() || squad->IsGather()
-		|| squad->GetManager()!=this || squad->GetAssignees().empty()) return false;
+		|| squad->GetManager()!=this) return false;
 	squad->SetAttackPermission(enabled);
 	return true;
 }
@@ -1727,7 +1729,7 @@ bool CMilitaryManager::SetNavalCombat(IUnitTask* task, const AIFloat3& home,
 		|| !std::isfinite(homeRadius) || homeRadius <= 0.f) return false;
 	auto* attack = dynamic_cast<CAttackTask*>(task);
 	auto* gather = dynamic_cast<CDefendTask*>(task);
-	if (attack == nullptr && (gather == nullptr || !gather->IsGather())) return false;
+	if (attack == nullptr && gather == nullptr) return false;
 	const SNavalCombat context{home, localRadius, homeRadius, defend};
 	if (attack != nullptr) attack->SetNavalCombat(context);
 	else gather->SetNavalCombat(context);

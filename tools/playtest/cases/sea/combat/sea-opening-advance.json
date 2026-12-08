@@ -1,0 +1,14 @@
+{
+  "name": "sea-opening-advance",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [14500, 4000]],
+  "checks": "sea/combat/sea-opening-advance.json",
+  "patrol_observer": true,
+  "settings": {"ScoutOpeningChance": "1.0f", "ScoutOpeningCount": "5"},
+  "groups": [
+    {"unit": "armdecade", "team": 0, "count": 5, "position": [3100, 4400], "columns": 2, "spacing": 64},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [12925, 4000]}
+  ]
+}

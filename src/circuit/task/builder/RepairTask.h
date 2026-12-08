@@ -27,6 +27,7 @@ public:
     void InviteStationaryCommander(int unitId) { invitedCommander=unitId; stationaryCommander=unitId; }
     bool IsStationaryCommander(CCircuitUnit* unit) const { return unit->GetId()==stationaryCommander; }
     void UpdateStationary(CCircuitUnit* unit);
+	void SetRepairArea(const springai::AIFloat3& centre, float radius);
 
 	virtual void Start(CCircuitUnit* unit) override;
 
@@ -35,11 +36,14 @@ public:
 
 private:
 	virtual bool Reevaluate(CCircuitUnit* unit) override;
+	virtual bool Execute(CCircuitUnit* unit) override;
 
 	virtual bool Load(std::istream& is) override;
 
 	int invitedCommander = -1;
     int stationaryCommander = -1;
+	springai::AIFloat3 repairAreaCentre = springai::AIFloat3(-1.f, 0.f, -1.f);
+	float repairAreaRadius = 0.f;
 };
 
 } // namespace circuit

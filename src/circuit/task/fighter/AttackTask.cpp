@@ -616,6 +616,7 @@ bool CAttackTask::HoldForStaticDefence()
 			unit->CmdStop();
 			if (found) unit->CmdMoveTo(hold,UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
 				frame+FRAMES_PER_SEC*30);
+			if (found) unit->CmdWantedSpeed(FormationMoveSpeed());
 		)
 	}
 	if (CapturesSeaDecision()) seaDecision.activity=
@@ -642,6 +643,7 @@ bool CAttackTask::HoldForAttackPack()
 			unit->CmdSetTarget(nullptr);
 			unit->CmdStop();
 			unit->Gather(home,frame+FRAMES_PER_SEC*30);
+			unit->CmdWantedSpeed(FormationMoveSpeed());
 		)
 	}
 	return true;
@@ -724,7 +726,7 @@ void CAttackTask::ApplyFrontPos(const CQueryPathMulti* query)
 
 	if (!pPath->path.empty()) {
 		if (pPath->path.size() > 2) {
-			ActivePath();
+			ActivePath(FormationMoveSpeed());
 		}
 	} else {
 		FallbackBasePos();
@@ -758,7 +760,7 @@ void CAttackTask::ApplyBasePos(const CQueryPathSingle* query)
 
 	if (!pPath->path.empty()) {
 		if (pPath->path.size() > 2) {
-			ActivePath();
+			ActivePath(FormationMoveSpeed());
 		}
 	} else {
 		Fallback();

@@ -236,7 +236,9 @@ local function parseGroups(payload)
 	local s = { frame = tonumber(records[2]) or 0, battleGroups = {}, cohorts = {}, tasks = {}, groups = {}, byKey = {}, byUnit = {} }
 	for i = 3, #records do
 		local f = split(records[i], ",")
-		if f[1] == "G" and #f >= 25 then
+		if f[1] == "N" then
+			s.enemyNavalMetal = tonumber(f[2])
+		elseif f[1] == "G" and #f >= 25 then
 			s.battleGroups[#s.battleGroups + 1] = {
 				key = tonumber(f[2]), template = f[3], partner = tonumber(f[4]),
 				order = f[5], scriptOrder = f[6], ownOrder = f[7], screenStance = f[8], rearStance = f[9],
@@ -274,7 +276,7 @@ local function parseGroups(payload)
 				id = f[2], fight = f[3], leader = tonumber(f[4]) or -1, x = tonumber(f[5]) or 0, z = tonumber(f[6]) or 0,
 				power = tonumber(f[7]) or 0, members = members(f[8]),
 				activity = f[9], reason = f[10], target = tonumber(f[11]) or -1, state = f[12],
-				motion = f[13] or "-",
+				motion = f[13] or "-", enemyMobileMetal = tonumber(f[14]),
 			}
 		end
 	end
@@ -797,6 +799,8 @@ local function detailRows(g)
 			{ "Goal", string.format("%d, %d", d.x, d.z) },
 			{ "Target", d.target >= 0 and ("#" .. d.target) or "-" },
 			{ "Task state", d.state or "-" },
+			{ "Known enemy mobile (M)", d.enemyMobileMetal and string.format("%d", d.enemyMobileMetal) or "-" },
+			{ "Seen naval (M)", snapshot.enemyNavalMetal and string.format("%d", snapshot.enemyNavalMetal) or "-" },
 		}, nil
 	end
 end

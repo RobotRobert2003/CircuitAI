@@ -2479,6 +2479,17 @@ float CBuilderManager::GetRecoveryMetal(CCircuitUnit* worker, float radius)
     return value;
 }
 
+bool CBuilderManager::SetRepairArea(IUnitTask* task, const AIFloat3& centre, float radius)
+{
+	auto* repair=dynamic_cast<CBRepairTask*>(task);
+	if (repair == nullptr || repair->IsDead() || repair->GetManager()!=this
+		|| !geom::is_valid(centre) || !std::isfinite(radius) || radius<=0.f) {
+		return false;
+	}
+	repair->SetRepairArea(centre,radius);
+	return true;
+}
+
 bool CBuilderManager::ReceiveResurrectionClaim(const char* message)
 {
     constexpr const char* prefix = "barb-resurrection ";

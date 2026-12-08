@@ -42,7 +42,7 @@ int main()
 	differentQuiet.quietSeconds = 60;
 	assert(first.SameAs(same));
 	assert(!first.SameAs(different));
-	assert(!first.SameAs(differentLargeFleet));
+	assert(first.SameAs(differentLargeFleet));
 	assert(!first.SameAs(differentQuiet));
 
 	assert(EffectiveLossShare(first,30)==.75f);
@@ -64,6 +64,14 @@ int main()
 	fleet.rallyX=500.f; fleet.rallyZ=700.f; fleet.rallyMemberCount=14;
 	assert(!fleet.TryResume(false));
 	assert(fleet.active);
+	assert(!fleet.RebuiltLongEnough(400));
+	fleet.NoteContact(1749);
+	assert(!fleet.RebuiltLongEnough(1749));
+	assert(fleet.RebuiltLongEnough(1750));
+	fleet.Remove(24);
+	assert(!fleet.RebuiltLongEnough(1751));
+	fleet.Add(24);
+	assert(!fleet.RebuiltLongEnough(1752));
 	assert(fleet.TryResume(true));
 	assert(!fleet.active);
 	assert(fleet.committed == 14);

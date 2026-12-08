@@ -157,8 +157,6 @@ namespace Main {
 		Global::RoleSettings::Air::BomberTiersEnabled = true;
         Global::Commander::AfusDefenceRadius = Global::Commander::BaseRadius;
         Global::Commander::FrontRecovery = true;
-        Global::RoleSettings::Sea::FleetRerouteSeconds = 3; // owner 2026-10-19: SEA cohort chasing one target re-routes at most every 3 s
-        Global::RoleSettings::Sea::FleetReroutesPerTick = 8;     // and at most 8 such re-routes per tick (Glacial Gap lag)
         Global::Commander::FrontMexSeconds = 1.f;
         Global::RoleSettings::Tech::EcoFlakEnabled = true;
         Global::LolCannon::Enabled = true; // Ragnarok/Calamity/Starfall only via the gated FRONT/TECH program (owner 2026-10-21)
@@ -303,7 +301,6 @@ namespace Main {
 
 	void AiMessage(const string& in msg, int fromTeamId)  // AiSendMessage from an allied BARb instance
 	{
-		if (SeaCombat::HandleMessage(msg, fromTeamId)) return;
 		if (SeaSquads::HandleMessage(msg, fromTeamId)) return;
 		Team::HandleMessage(msg, fromTeamId);
 	}
@@ -322,15 +319,14 @@ namespace Main {
         // submarine cohorts that native surface tasks cannot represent.
         Global::RoleSettings::Sea::NativeSurfaceCombat = true;
         Global::RoleSettings::Sea::RR04Combat = true;
-        Global::RoleSettings::Sea::RR04ScoutMusterSize = 1;
-        Global::RoleSettings::Sea::RR04ScoutMusterSeconds = 0;
         Global::RoleSettings::Sea::RR04ScoutAvoidStaticDefences = true;
         Global::RoleSettings::Sea::ScoutStaticDefenceMargin = 256.0f;
         Global::RoleSettings::Sea::StaticDefenceMinimumShips = 7;
-        Global::RoleSettings::Sea::MinimumAttackShips = 1;
+        Global::RoleSettings::Sea::MinimumAttackShips = 3;
+        Global::RoleSettings::Sea::DefendAttackRatio = 1.15f;
+        Global::RoleSettings::Sea::DefendVictorySeconds = 5;
         Global::RoleSettings::Sea::StaticDefenceRangeMargin = 128.0f;
         Global::RoleSettings::Sea::FleetFormationColumns = 5;
-        Global::RoleSettings::Sea::FleetFormationLeash = 600.0f;
         Global::RoleSettings::Sea::FleetLaneSpacing = 56.0f;
         Global::RoleSettings::Sea::FleetRowSpacing = 64.0f;
         Global::RoleSettings::Sea::MilitaryAttackThreshold = 150.0f;
@@ -342,13 +338,10 @@ namespace Main {
         Global::RoleSettings::Sea::AssaultSubResponseRatio = 2.0f;
         Global::RoleSettings::Sea::NativeSurfaceMetalWaves = false;
         Global::RoleSettings::Sea::NativeSurfaceReinforcements = false;
-        Global::RoleSettings::Sea::SmallBoatBase = 1;
-        Global::RoleSettings::Sea::SmallBoatAirMax = 3;
-        Global::RoleSettings::Sea::SmallBoatAirFleetMetal = 1500.0f;
-        Global::RoleSettings::Sea::ScoutSteadyTarget = 1;
+        Global::RoleSettings::Sea::SmallBoatBase = 3;
         Global::RoleSettings::Sea::ScoutReplacementSeconds = 0.0f;
         Global::RoleSettings::Sea::NativeSurfaceRallyFraction = 0.25f;
-        Global::RoleSettings::Sea::NativeSurfaceWaveMinShips = 1;
+        Global::RoleSettings::Sea::NativeSurfaceWaveMinShips = 5;
         Global::RoleSettings::Sea::NativeSurfaceWaveMaximumShips = 30;
         Global::RoleSettings::Sea::NativeSurfaceWaveStagingMinimumSeconds = 30;
         Global::RoleSettings::Sea::NativeSurfaceWaveStagingMaximumSeconds = 45;
@@ -362,23 +355,7 @@ namespace Main {
         Global::RoleSettings::Sea::ConverterParallelProjects = 1;
         Global::RoleSettings::Sea::T1ConverterPatchSize = 6;
         Global::RoleSettings::Sea::AssistEconomyProjects = true;
-        Global::RoleSettings::Sea::NativeSurfaceEnemyMetalRatio = 1.05f;
-        Global::RoleSettings::Sea::NativePacketAlliedCoordination = true;
-        Global::RoleSettings::Sea::NativePacketSummarySeconds = 2;
-        Global::RoleSettings::Sea::NativePacketSummaryExpirySeconds = 8;
-        Global::RoleSettings::Sea::NativePacketAllyWaitSeconds = 45;
-        Global::RoleSettings::Sea::NativePacketResumeQuietSeconds = 45;
-        Global::RoleSettings::Sea::NativePacketLowContactSeconds = 30;
         Global::RoleSettings::Sea::T1YardMinimumSupport = 2;
-        Global::RoleSettings::Sea::NativePacketResumeShipShare = 0.60f;
-        Global::RoleSettings::Sea::NativePacketCombinedEnemyRatio = 1.10f;
-        Global::RoleSettings::Sea::NativePacketRallyLaneFraction = 0.15f;
-        Global::RoleSettings::Sea::NativePacketFallbackLaneStep = 0.15f;
-        Global::RoleSettings::Sea::FleetThreatRangeMargin = 500.0f;
-        Global::RoleSettings::Sea::AirNavalSupportExpirySeconds = 20;
-        Global::RoleSettings::Sea::VictoryQuietSeconds = 180;
-        Global::RoleSettings::Sea::VictorySurfaceReserve = 36;
-        Global::RoleSettings::Sea::InvasionSecureCoverage = 0.985f;
         Global::RoleSettings::Sea::TechSaveTrickle = 1;
         Global::RoleSettings::Sea::TechSaveContestedTrickle = 1;
         Global::RoleSettings::Sea::TechSaveContestedScreenMetal = 1400.0f;
@@ -389,14 +366,15 @@ namespace Main {
         Global::RoleSettings::Sea::TechYardTargetSeconds = 240.0f;
         Global::RoleSettings::Sea::TechMinimumTurrets = 0;
         Global::RoleSettings::Sea::TechSaveMaxSeconds = 360.0f;
+        Global::RoleSettings::Sea::NativeSurfaceEnemyMetalRatio = 1.05f;
         Global::RoleSettings::Sea::NativeSurfaceSmallContactMetal = 1200.0f;
-        Global::RoleSettings::Sea::NativeSurfaceSmallContactMinShips = 1;
+        Global::RoleSettings::Sea::NativeSurfaceSmallContactMinShips = 5;
         Global::RoleSettings::Sea::NativeSurfaceWaveTimeoutSeconds = 120;
-        Global::RoleSettings::Sea::NativeSurfaceUrgentMinShips = 1;
+        Global::RoleSettings::Sea::NativeSurfaceUrgentMinShips = 3;
         Global::RoleSettings::Sea::NativeSurfaceUrgentHomeMetal = 1.0f;
         Global::RoleSettings::Sea::SquadControl = true;
         Global::RoleSettings::Sea::SquadOpposingStarts = true;
-        Global::RoleSettings::Sea::SquadMinShips = 1;
+        Global::RoleSettings::Sea::SquadMinShips = 5;
         Global::RoleSettings::Sea::LightAssaultNoRetreat = true;
         Global::RoleSettings::Sea::SquadBreakoutShips = 20;
         Global::RoleSettings::Sea::SquadBreakoutStartSeconds = 900;
@@ -409,12 +387,10 @@ namespace Main {
         Global::RoleSettings::Sea::SquadCasualtyLossShare = 0.75f;
         Global::RoleSettings::Sea::SquadLargeFleetShips = 30;
         Global::RoleSettings::Sea::SquadLargeFleetLossShare = 0.50f;
-        Global::RoleSettings::Sea::SquadCasualtyOverfillShare = 0.10f;
+        Global::RoleSettings::Sea::SquadCasualtyOverfillShare = 0.0f;
         Global::RoleSettings::Sea::SquadCasualtyRegroupRadius = 100.0f;
-        Global::RoleSettings::Sea::SquadReleaseCohesionRadius = 100.0f;
+        Global::RoleSettings::Sea::SquadReleaseCohesionRadius = 160.0f;
         Global::RoleSettings::Sea::SquadCasualtyMoveSeconds = 12;
-        Global::RoleSettings::Sea::ForwardRepairHealth = 0.50f;
-        Global::RoleSettings::Sea::SquadronPushHealth = 0.50f;
         Global::RoleSettings::Sea::SquadRegroupArrivalRadius = 100.0f;
         Global::RoleSettings::Sea::SquadLegReleaseShare = .85f;
         Global::RoleSettings::Sea::SquadPressureSeconds = 3;
@@ -428,9 +404,6 @@ namespace Main {
         Global::RoleSettings::Sea::SquadMinPower = 150.0f;
         Global::RoleSettings::Sea::ScoutOpeningChance = 0.5f;
         Global::RoleSettings::Sea::ScoutOpeningCount = 5;
-        Global::RoleSettings::Sea::RezSubShipsPerUnit = 5;
-        Global::RoleSettings::Sea::RezSubFleetShipCap = 0;
-        Global::RoleSettings::Sea::RezSubMaximum = 50;
         Global::RoleSettings::Sea::PreferStrongestInRange = true;
         Global::RoleSettings::Sea::SquadAttackScale = 1.0f;
         Global::RoleSettings::Sea::SquadFightWorthShare = 1.05f;
@@ -468,6 +441,9 @@ namespace Main {
         Global::RoleSettings::Sea::FrigateDestroyerScreen = true;
         Global::RoleSettings::Sea::PreferStrongestInRange = true;
         Global::RoleSettings::Sea::T1SubmarinesAfterT2Fusions = 2;
+        Global::RoleSettings::Sea::AssaultSubResponse = true;
+        Global::RoleSettings::Sea::AssaultSubResponseMinimum = 10;
+        Global::RoleSettings::Sea::AssaultSubResponseRatio = 2.0f;
         Global::RoleSettings::Sea::T2ConstructionShips = 3;
         Global::RoleSettings::Sea::T2EconomyTemplate = true;
         // Keep the 2x2 grid for compact fallback sites.
@@ -475,6 +451,7 @@ namespace Main {
         Global::RoleSettings::Sea::T2EconomyCaretakerTarget = 9;
         Global::RoleSettings::Sea::T2EconomyArmadaFusionTarget = 4;
         Global::RoleSettings::Sea::T2EconomyOtherFusionTarget = 6;
+        Global::RoleSettings::Sea::T1CaretakerTarget = 10;
         Global::RoleSettings::Sea::MaxFlagships = 10;
         Global::RoleSettings::Sea::FlagshipJammerEscort = 1;
         Global::RoleSettings::Sea::FlagshipAAEscort = 5;
@@ -486,18 +463,14 @@ namespace Main {
         Global::RoleSettings::Sea::OpeningMexRadius = 1400.0f;
         Global::RoleSettings::Sea::RecoverySplitRoles = true;
         Global::RoleSettings::Sea::RecoveryScanSeconds = 5;
+        Global::RoleSettings::Sea::RecoveryDynamicRoleAssist = true;
+        Global::RoleSettings::Sea::RecoveryRepairAreaRadius = 500.0f;
+        Global::RoleSettings::Sea::CommanderEnergyStore = true;
+        Global::RoleSettings::Sea::CommanderEnergyIncome = 500.0f;
         Global::RoleSettings::Sea::RepairRequireRecovery = true;
         Global::RoleSettings::Sea::RecoveryMetalLowFraction = 0.25f;
         Global::RoleSettings::Sea::RecoveryMetalResumeFraction = 0.25f;
         Global::RoleSettings::Sea::TidalEnergyIncomeMinimum = 2400.0f;
-        // Ally clear message protocol (owner, 2026-10-17; src/systems/team/ally_clear.as), used here by T3 unstick
-        Global::Team::AllyClearEnabled = true;
-        // T3 unstick (owner, 2026-10-20): a T3 that stops moving while ordered out is freed by reclaiming the T1 porc,
-        // T1 eco, T1 construction turrets, T2 flak and T2 pop-up artillery around it (src/settings/shared/t3_unstick.as, off there)
-        Global::T3Unstick::Enabled = true;
-        // Gantry front clear (owner, 2026-11-27): TECH clears the reserved ground in front of an activated gantry of our own and
-        // allied SMRTBARbs' structures before its T3s need T3 unstick (src/roles/tech/tech_gantry_front.as, off there)
-        Global::GantryFrontClear::Enabled = true;
         Global::RoleSettings::Tech::EarlyGantryEnabled = true;
         // Gantry turrets (owner, 2026-10-26; tested 2026-10-27 in 69 headless 8v8 games): every builder and
         // turret builds the gantry block's turret frames first, the block opens at 80% of the gantry's income gate, and

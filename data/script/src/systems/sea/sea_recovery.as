@@ -286,6 +286,47 @@ namespace SeaRecovery {
         GenericHelpers::LogUtil("[SEA][Recovery] sub="+u.id+" resurrection commit expired",1);
         return false;
     }
+    bool ConfigureRepairArea(CCircuitUnit@ worker,IBuilderTask@ task) {
+        const float radius=Global::RoleSettings::Sea::RecoveryRepairAreaRadius;
+        if (worker is null || task is null || task.IsDead()
+            || task.GetBuildType()!=int(Task::BuildType::REPAIR) || radius<=0) return false;
+        CCircuitUnit@ target=task.target;
+        if (target is null || target.GetHealthPercent()>=1.0f
+            || aiTerrainMgr.CanMoveTo(worker,target.GetPos(ai.frame))==false) return false;
+        AIFloat3 centre=target.GetPos(ai.frame), hold;
+        if (target.task !is null && target.task.GetType()==int(Task::Type::RETREAT)
+            && SeaRetreat::holds.get(""+target.id,hold)) centre=hold;
+        return aiBuilderMgr.SetRepairArea(task,centre,radius);
+    }
+    IUnitTask@ FindRepairWork(CCircuitUnit@ u,float radius,SeaDebug::Decision@ debug=null) {
+        IUnitTask@ task=aiBuilderMgr.FindRecoveryTask(u,1,radius,null,1,false,
+            Global::RoleSettings::Sea::RecoveryRepairCombatClearance);
+        if (task is null || !OwnsRecoveryTask(u,task)) return null;
+        IBuilderTask@ repair=cast<IBuilderTask>(task);
+        if (repair is null || Global::RoleSettings::Sea::RecoveryRepairAreaRadius>0
+            && !ConfigureRepairArea(u,repair)) {
+            if (!task.IsDead()) task.Abort();
+            return null;
+        }
+        if (debug !is null) debug.reason="native combat repair area selected";
+        return task;
+    }
+    IUnitTask@ FindSalvageWork(CCircuitUnit@ u,float radius,SeaDebug::Decision@ debug=null) {
+        IUnitTask@ task=null;
+        if (lowMetal) @task=aiBuilderMgr.FindRecoveryTask(u,0,radius,null);
+        if (task !is null && OwnsRecoveryTask(u,task)) {
+            if (debug !is null) debug.reason="native reclaim job selected: metal low";
+            return task;
+        }
+        if (lowMetal || !SeaMath::RecoveryResurrectAllowed(lowMetal)) return null;
+        @task=aiBuilderMgr.FindRecoveryTask(u,2,radius,null,
+            AiMax(1,Global::RoleSettings::Sea::RecoveryResurrectionGroupSize),true);
+        if (task !is null && OwnsRecoveryTask(u,task)) {
+            if (debug !is null) debug.reason="native resurrection job selected";
+            return task;
+        }
+        return null;
+    }
     IUnitTask@ Make(CCircuitUnit@ u) {
         if (Protected(u)) return u is null ? null : u.task;
         SeaDebug::Decision@ debug;
@@ -298,6 +339,7 @@ namespace SeaRecovery {
         const bool split=Global::RoleSettings::Sea::RecoverySplitRoles;
         const bool repair=RepairUnit(u);
         const bool salvage=!split || !repair;
+        const bool dynamicAssist=Global::RoleSettings::Sea::RecoveryDynamicRoleAssist;
         if (debug !is null) debug.metrics="repair_role="+repair+";salvage_role="+salvage
             +";low_metal="+lowMetal+";search_radius="+SeaDebug::Number(Global::RoleSettings::Sea::RecoverySearchRadius)
             +";native_candidate_search=not_exposed";
@@ -307,11 +349,15 @@ namespace SeaRecovery {
             // A live native recovery task owns its target, command and
             // completion. Re-selecting it every two seconds repeats full
             // friendly/wreck scans only to receive the same task again.
-            if (repair && kind==int(Task::BuildType::REPAIR) && OwnsRecoveryTask(u,current)) {
-                if (debug !is null) debug.reason="retain native repair task";
-                return current;
+            if (kind==int(Task::BuildType::REPAIR)
+                && (repair || dynamicAssist) && OwnsRecoveryTask(u,current)) {
+                if (Global::RoleSettings::Sea::RecoveryRepairAreaRadius<=0
+                    || ConfigureRepairArea(u,current)) {
+                    if (debug !is null) debug.reason="retain native repair area";
+                    return current;
+                }
             }
-            if (salvage && (kind==int(Task::BuildType::RECLAIM)
+            if ((salvage || dynamicAssist) && (kind==int(Task::BuildType::RECLAIM)
                 || kind==int(Task::BuildType::RESURRECT)) && OwnsRecoveryTask(u,current)) {
                 if (debug !is null) debug.reason="retain native reclaim/resurrection task";
                 return current;
@@ -321,25 +367,21 @@ namespace SeaRecovery {
             && Resurrecting(u) && OwnsRecoveryTask(u,u.task)) return u.task;
         const float radius=Global::RoleSettings::Sea::RecoverySearchRadius;
         IUnitTask@ t=null;
-        // Safe fleet repairs precede resource recovery. Native admission checks
-        // current sensor contacts and reach; no repair job follows a fighting
-        // ship into a combat zone simply because it used to be safe.
-        if (!split || repair) @t=aiBuilderMgr.FindRecoveryTask(u,1,radius,null,1,false,
-            Global::RoleSettings::Sea::RecoveryRepairCombatClearance);
-        if (t !is null && OwnsRecoveryTask(u,t)) {
-            if (debug !is null) debug.reason="native repair job selected";
-            return t;
+        if (!split || repair) {
+            @t=FindRepairWork(u,radius,debug);
+            if (t !is null) return t;
         }
-        @t=null;
-        if (salvage && lowMetal) @t=aiBuilderMgr.FindRecoveryTask(u,0,radius,null);
-        if (t !is null && OwnsRecoveryTask(u,t)) {
-            if (debug !is null) debug.reason="native reclaim job selected: metal low";
-            return t;
+        if (!split || salvage) {
+            @t=FindSalvageWork(u,radius,debug);
+            if (t !is null) return t;
         }
-        @t=null;
-        // Below the metal floor reclamation is the only recovery work. If no
-        // wreck can be reclaimed, replace a live resurrection with standby
-        // instead of spending metal that is already below the gate.
+        if (dynamicAssist && split && repair) {
+            @t=FindSalvageWork(u,radius,debug);
+            if (t !is null) return t;
+        } else if (dynamicAssist && split && salvage) {
+            @t=FindRepairWork(u,radius,debug);
+            if (t !is null) return t;
+        }
         if (salvage && lowMetal) {
             if (debug !is null) debug.reason="standby: metal low, no reclaim job; resurrection prohibited";
             if (u.task !is null && u.task.GetType()==int(Task::Type::WAIT)) return u.task;
@@ -348,15 +390,6 @@ namespace SeaRecovery {
                 if (old !is null && old.GetBuildType()==int(Task::BuildType::WAIT)) return old;
             }
             return aiBuilderMgr.Enqueue(TaskB::Wait(5*SECOND));
-        }
-        // Each wreck has one native task shared by a bounded crew, so subs
-        // focus their resurrection power without GUARD chains or repeated MOVE.
-        // Rank by full vessel cost, not its partially reclaimed scrap value.
-        if (salvage) @t=aiBuilderMgr.FindRecoveryTask(u,2,radius,null,
-            AiMax(1,Global::RoleSettings::Sea::RecoveryResurrectionGroupSize),true);
-        if (t !is null && OwnsRecoveryTask(u,t)) {
-            if (debug !is null) debug.reason="native resurrection job selected";
-            return t;
         }
         // A short wait is recovery standby, never factory assistance (these
         // subs cannot assist construction). New opportunities interrupt it.
@@ -459,7 +492,9 @@ namespace SeaRecovery {
                     GenericHelpers::LogUtil("[SEA][Recovery] sub="+u.id+" task="+kind+" lowMetal="+lowMetal,1);
                     bool allowed=kind==int(Task::BuildType::WAIT) || kind==int(Task::BuildType::REPAIR)
                         || kind==int(Task::BuildType::RECLAIM) || kind==int(Task::BuildType::RESURRECT);
-                    if (Global::RoleSettings::Sea::RecoverySplitRoles && kind!=int(Task::BuildType::WAIT))
+                    if (Global::RoleSettings::Sea::RecoverySplitRoles
+                        && !Global::RoleSettings::Sea::RecoveryDynamicRoleAssist
+                        && kind!=int(Task::BuildType::WAIT))
                         allowed=RepairUnit(u) ? kind==int(Task::BuildType::REPAIR)
                             : kind==int(Task::BuildType::RECLAIM) || kind==int(Task::BuildType::RESURRECT);
                     if (!allowed) Invariants::Violation("INV-153",""+u.id,"SEA recovery task incompatible with recovery seat");

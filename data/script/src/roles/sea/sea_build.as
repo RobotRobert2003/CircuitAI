@@ -6,6 +6,8 @@
 namespace SeaBuild {
     int lastTick=-1;
     int openingLog=-100000;
+    int overflowStorageLog=-100000;
+    int overflowStorageAttempt=-100000;
     array<AIFloat3> openingMexClosed;
     array<AIFloat3> openingMexClaimed;
     bool openingMexLoaded=false;
@@ -197,18 +199,30 @@ namespace SeaBuild {
     }
     bool ReserveSupport(CCircuitDef@ nano, const AIFloat3 &in centre, int facing, CCircuitDef@ factory=null, const string &in owner="") {
         if (nano is null || factory is null || owner=="") return false;
+        const int minimum=UnitHelpers::IsT1Shipyard(factory.GetName())
+            ? AiMax(0,Global::RoleSettings::Sea::T1CaretakerTarget) : 0;
+        if (minimum>0) SeaEcoLayout::Preplan();
         for (uint i=0;i<SeaLayout::patches.length();++i) {
             SeaLayout::Patch@ p=SeaLayout::patches[i];
             if (p.owner!=owner || p.slots.length()==0) continue;
+            if (minimum>0 && int(p.slots.length())>minimum) {
+                SeaLayout::ReleaseSupport(owner); break;
+            }
             if (!p.active && LayoutHelpers::ActivationState(p.slots)==1) {
                 SeaLayout::ReleaseSupport(owner); break; // untouched blocked bank is replanned
+            }
+            if (!p.active && int(p.slots.length())<minimum) {
+                SeaLayout::ReleaseSupport(owner); break;
             }
             return false;
         }
         int64 retry=0;
         if (supportRetry.get(owner,retry) && ai.frame<retry) return false;
         supportRetry.set(owner,int64(ai.frame+10*SECOND));
-        const int count=AiMax(4,AiMin(128,AiMin(Global::RoleSettings::Sea::MaxSupportPerBerth,Global::RoleSettings::Sea::ReservedSupportPerFactory)));
+        const int ceiling=minimum>0 ? minimum
+            : AiMin(Global::RoleSettings::Sea::MaxSupportPerBerth,
+                Global::RoleSettings::Sea::ReservedSupportPerFactory);
+        const int count=AiMax(0,AiMin(128,ceiling));
         const string key="sea.support."+owner;
         const int n=aiTerrainMgr.PlanNavalSupport(key,nano,factory,centre,facing,count,4,Global::RoleSettings::Sea::ExitMargin);
         if (n>0) {
@@ -555,8 +569,12 @@ namespace SeaBuild {
             CCircuitDef@ product=SeaEconomy::Product(yard.id);
             if (product is null || product.GetBuildTime()<=0) continue;
             const float local=SeaEconomy::LocalPower(yard);
+            const bool t1=UnitHelpers::IsT1Shipyard(yard.circuitDef.GetName());
+            if (t1 && CompletedSupport(yard)>=Global::RoleSettings::Sea::T1CaretakerTarget) continue;
             float target=SeaEconomy::SupportTarget(yard,product);
             if (SeaEconomy::capacityPressure) target=AiMax(target,local+nano.GetBuildSpeed());
+            if (t1 && CompletedSupport(yard)<Global::RoleSettings::Sea::T1CaretakerTarget)
+                target=AiMax(target,local+nano.GetBuildSpeed());
             const int completedSupport=CompletedSupport(yard);
             if (UnitHelpers::IsT1Shipyard(yard.circuitDef.GetName())
                 && completedSupport<Global::RoleSettings::Sea::T1YardMinimumSupport) {
@@ -568,7 +586,6 @@ namespace SeaBuild {
             if (!SeaMath::SupportNeeded(target,local,yard.circuitDef.GetBuildSpeed(),nano.GetBuildSpeed(),
                 Global::RoleSettings::Sea::MaxSupportPerBerth)) continue;
             const float fill=local/target;
-            const bool t1=UnitHelpers::IsT1Shipyard(yard.circuitDef.GetName());
             const bool home=t1 && Factory::primaryT1Shipyard is yard;
             if ((t1 && !selectedT1) || (t1==selectedT1 && ((home && !selectedHome)
                 || (home==selectedHome && fill<bestFill)))) {
@@ -616,6 +633,9 @@ namespace SeaBuild {
         return count;
     }
     int AvailableSupportSlot(CCircuitUnit@ u,CCircuitDef@ nano,CCircuitUnit@ yard) {
+        if (UnitHelpers::IsT1Shipyard(yard.circuitDef.GetName())
+            && CompletedSupport(yard)>=Global::RoleSettings::Sea::T1CaretakerTarget)
+            return -1;
         for (uint p=0;p<SeaLayout::patches.length();++p) {
             SeaLayout::Patch@ patch=SeaLayout::patches[p]; if (patch.name!=nano.GetName()) continue;
             for (uint s=0;s<patch.slots.length();++s) {
@@ -639,6 +659,58 @@ namespace SeaBuild {
             patch.active=true; SeaLayout::SavePatch(index); break;
         }
         return task;
+    }
+    IUnitTask@ IncomeEnergyStorage(CCircuitUnit@ u) {
+        if (!Global::RoleSettings::Sea::CommanderEnergyStore
+            || u is null || !UnitHelpers::IsCommander(u.circuitDef)
+            || aiEconomyMgr.energy.income
+                <Global::RoleSettings::Sea::CommanderEnergyIncome) return null;
+        const string side=UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
+        CCircuitDef@ yard=ai.GetCircuitDef(UnitHelpers::GetT1ShipyardForSide(side));
+        if (yard is null || yard.count<=aiBuilderMgr.GetUnfinishedCount(yard)) return null;
+        CCircuitDef@ store=ai.GetCircuitDef(UnitHelpers::GetNavalEnergyStorageNameForSide(side));
+        if (store is null) return null;
+        int existingStores=0;
+        array<string> storeNames=UnitHelpers::GetAllEnergyStorages();
+        for (uint storageIndex=0;storageIndex<storeNames.length();++storageIndex) {
+            CCircuitDef@ existing=ai.GetCircuitDef(storeNames[storageIndex]);
+            if (existing is null) continue;
+            existingStores+=SeaEconomy::Have(existing)
+                +aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::STORE),existing);
+        }
+        if (existingStores>=1) return null;
+        if (ai.frame-overflowStorageAttempt<10*SECOND) return null;
+        CCircuitUnit@ t1Yard=null;
+        for (uint i=0;i<SeaEconomy::productionFactories.length();++i) {
+            CCircuitUnit@ candidate=ai.GetTeamUnit(SeaEconomy::productionFactories[i]);
+            if (candidate !is null && candidate.circuitDef is yard
+                && candidate.GetBuildProgress()>=1
+                && (t1Yard is null || MapHelpers::SqDist(candidate.GetPos(ai.frame),u.GetPos(ai.frame))
+                    <MapHelpers::SqDist(t1Yard.GetPos(ai.frame),u.GetPos(ai.frame)))) @t1Yard=candidate;
+        }
+        const bool buildable=store.IsAvailable(ai.frame) && u.circuitDef.CanBuild(store);
+        const bool funded=SeaEconomy::Fund(store,u.circuitDef.GetBuildSpeed());
+        if (ai.frame-overflowStorageLog>=10*SECOND) {
+            overflowStorageLog=ai.frame;
+            GenericHelpers::LogUtil("[SEA][IncomeStorage] eligible income="
+                +int(aiEconomyMgr.energy.income)+" E/s"
+                +" store="+store.GetName()+" have="+existingStores
+                +" buildable="+(buildable ? 1 : 0)+" funded="+(funded ? 1 : 0)
+                +" yard="+(t1Yard is null ? -1 : t1Yard.id),1);
+        }
+        if (t1Yard is null || !buildable || !funded) return null;
+        overflowStorageAttempt=ai.frame;
+        IUnitTask@ storage=aiBuilderMgr.Enqueue(TaskB::Common(
+            Task::BuildType::STORE,Task::Priority::NOW,store,
+            t1Yard.GetPos(ai.frame),768.0f,true,120*SECOND));
+        if (storage is null) {
+            GenericHelpers::LogUtil("[SEA][IncomeStorage] placement failed store="+store.GetName(),1);
+            return null;
+        }
+        SeaEconomy::Admit(store,false,false);
+        GenericHelpers::LogUtil("[SEA][Opening] income energy storage near T1 yard income="
+            +int(aiEconomyMgr.energy.income),1);
+        return storage;
     }
     IUnitTask@ CommanderOpening(CCircuitUnit@ u) {
         const int tidals=Global::RoleSettings::Sea::OpeningTidals;
@@ -803,6 +875,8 @@ namespace SeaBuild {
         if (!SeaLayout::Enabled() || u is null || !UnitHelpers::IsCommander(u.circuitDef)) return null;
         if (u.task !is null && (u.task.IsEnemyReclaim() || u.task.GetType()==int(Task::Type::PLAYER)
             || u.task.GetType()==int(Task::Type::RETREAT))) return u.task;
+        IUnitTask@ incomeStorage=IncomeEnergyStorage(u);
+        if (incomeStorage !is null) return incomeStorage;
         IUnitTask@ opening=CommanderOpening(u);
         if (opening !is null) return opening;
         IBuilderTask@ current=cast<IBuilderTask>(u.task);

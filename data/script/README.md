@@ -2,6 +2,20 @@
 
 See the [canonical document](../../../rjm.bar.docs/projects/circuitai/scripting/README.md) in `rjm.bar.docs/projects/circuitai/`.
 
+### SEA fleet recovery and opening attacks
+
+The light assault launches at the configured opening count and uses the assigned
+enemy coast as its destination between contacts. Scout patrol and fleet
+consolidation leave the released boats on that mission. Casualty recovery counts
+ships assigned to the recovering fleet, not every friendly hull of the same
+type. Once rebuilt, the fleet can resume when compact, after quiet, or after
+holding the rebuild target for `SquadCasualtyQuietSeconds` despite incoming fire.
+
+The unit monitor reports known enemy mobile metal across the map and SEA's
+remembered naval metal. Neither is the local engagement estimate: SEA compares
+friendly health-adjusted metal and hostile contacts near the engagement, not
+the whole enemy army.
+
 ## TECH flank launch and bounded route dispatch
 
 The dedicated TECH flank lab is a two-stage route owner. Its completed factory

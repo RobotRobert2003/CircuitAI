@@ -1,0 +1,15 @@
+{
+  "stop_minute": 8,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "t1-support-cap", "pattern": "\\[SEA\\]\\[Capacity\\] reserved owner=.* slots=10 ", "scope": "test", "by_minute": 6},
+    {"key": "t2-grid-preplan", "pattern": "\\[SEA\\]\\[EcoBlock\\] (template|planned).* (fusion[s]?=|turrets=)", "scope": "test", "by_minute": 7}
+  ],
+  "forbid": [
+    {"key": "t1-overreserve", "pattern": "\\[SEA\\]\\[Capacity\\] reserved owner=.* slots=(1[1-9]|[2-9][0-9]) ", "scope": "test"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "test"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "test"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "test"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

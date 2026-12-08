@@ -1,0 +1,19 @@
+{
+  "stop_minute": 6,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "assigned-lane", "pattern": "\\[SEA\\]\\[Endpoint\\].* goal=12925,4000", "scope": "test", "by_minute": 1},
+    {"key": "forward-rally", "pattern": "\\[SEA\\]\\[Packet\\] forward-rally body=0 fraction=20 home=.* rally=.* goal=", "scope": "any", "by_minute": 2},
+    {"key": "no-target-release", "pattern": "\\[SEA\\]\\[Packet\\] defend-state body=0 own=0 enemy=0 winning=0 ships=[3-9]\\d*", "scope": "any", "after_key": "forward-rally", "by_minute": 2},
+    {"key": "large-attack", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=([5-9][5-9]|[6-9][0-9]) .*armaas", "scope": "any", "by_minute": 6},
+    {"key": "large-owner", "pattern": "\\[SEA\\]\\[NativeSurface\\] owner=native ships=6[0-4] attack=([5-9][5-9]|6[0-4]) defend=[0-5] route=0", "scope": "any", "by_minute": 6}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "route-owner", "pattern": "\\[SEA\\]\\[NativeSurface\\] route-owner violation", "scope": "any"},
+    {"key": "late-regroup", "pattern": "\\[SEA\\]\\[Packet\\] maintenance regroup body=\\d+ ships=([3-9][0-9]|[1-9][0-9][0-9]) ", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "test"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

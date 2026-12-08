@@ -38,6 +38,15 @@ CBRepairTask::~CBRepairTask()
 {
 }
 
+void CBRepairTask::SetRepairArea(const AIFloat3& centre, float radius)
+{
+	repairAreaCentre = geom::is_valid(centre) ? centre : AIFloat3(-RgtVector);
+	repairAreaRadius = std::isfinite(radius) ? std::clamp(radius, 128.f, 1000.f) : 0.f;
+	if (repairAreaRadius > 0.f && geom::is_valid(repairAreaCentre)) {
+		position = buildPos = repairAreaCentre;
+	}
+}
+
 bool CBRepairTask::CanAssignTo(CCircuitUnit* unit) const
 {
 	if (unit->GetCircuitDef()->IsRoleComm() && unit->GetId() != invitedCommander) {
@@ -59,6 +68,34 @@ void CBRepairTask::Start(CCircuitUnit* unit)
 	if (targetId != -1) {
 		Update(unit);
 	}
+}
+
+bool CBRepairTask::Execute(CCircuitUnit* unit)
+{
+	if (repairAreaRadius <= 0.f || !geom::is_valid(repairAreaCentre)) {
+		return IRepairTask::Execute(unit);
+	}
+	executors.insert(unit);
+	CCircuitAI* circuit = manager->GetCircuit();
+	const int frame = circuit->GetLastFrame();
+	const AIFloat3 here = unit->GetPos(frame);
+	const float reach = unit->GetCircuitDef()->GetBuildDistance();
+	std::array<float,5> params = {
+		float(targetId),repairAreaCentre.x,repairAreaCentre.y,
+		repairAreaCentre.z,repairAreaRadius
+	};
+	TRY_UNIT(circuit, unit,
+		unit->CmdPriority(ClampPriority());
+		unit->CmdSetTarget(nullptr);
+		if (here.SqDistance2D(repairAreaCentre) > SQUARE(reach)) {
+			unit->CmdMoveTo(repairAreaCentre, UNIT_CMD_OPTION, frame + FRAMES_PER_SEC * 30);
+		} else {
+			SendCustomCommand(circuit->GetSkirmishAIId(),unit->GetId(),40,params,0,
+				frame + FRAMES_PER_SEC * 30);
+		}
+	)
+	unit->SetTaskState(CCircuitUnit::ETaskState::EXECUTE);
+	return true;
 }
 
 // Engine repair-with-area rejects a target outside this fixed local disc
@@ -93,6 +130,10 @@ void CBRepairTask::UpdateStationary(CCircuitUnit* unit)
 
 void CBRepairTask::OnUnitIdle(CCircuitUnit* unit)
 {
+	if (repairAreaRadius > 0.f && geom::is_valid(repairAreaCentre)) {
+		Execute(unit);
+		return;
+	}
 	// D-211: allied repairs deliberately store only targetId (SetRepTarget).
 	// Resolve it just as Execute/Reevaluate do; an ally can disappear before
 	// the idle event. The 8v8 recovery fixture exercises cross-team repair.
@@ -131,6 +172,10 @@ void CBRepairTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 
 bool CBRepairTask::Reevaluate(CCircuitUnit* unit)
 {
+	if (repairAreaRadius > 0.f && geom::is_valid(repairAreaCentre)) {
+		position = buildPos = repairAreaCentre;
+		return true;
+	}
 	CCircuitAI* circuit = manager->GetCircuit();
 	CEconomyManager* economyMgr = circuit->GetEconomyManager();
 	// FIXME: Replace const 1000.0f with build time?

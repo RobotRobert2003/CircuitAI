@@ -13,13 +13,11 @@
     "RR04Combat": "true",
     "FleetOperations": "false",
     "MinimumAttackShips": "3",
-    "SquadMinShips": "5"
+    "SquadMinShips": "3"
   },
-  "remove_units": [
-    {"team": 1, "unit": "armroy", "count": 6, "second": 90}
-  ],
   "groups": [
-    {"unit": "armroy", "team": 0, "count": 5, "position": [3000, 4400], "columns": 5, "spacing": 120},
-    {"unit": "armroy", "team": 1, "count": 6, "position": [4700, 4400], "columns": 3, "spacing": 120}
+    {"unit": "armfrad", "team": 0, "count": 1, "position": [3200, 4400]},
+    {"unit": "armroy", "team": 1, "count": 5, "position": [3300, 4400], "columns": 1, "spacing": 0},
+    {"unit": "armroy", "team": 0, "count": 3, "position": [3000, 4400], "columns": 3, "spacing": 120}
   ]
 }

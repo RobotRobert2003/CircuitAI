@@ -263,6 +263,8 @@ namespace Sea {
             float ScoutStaticDefenceMargin = 256.0f;
             int StaticDefenceMinimumShips = 7;
             int MinimumAttackShips = 3;
+            float DefendAttackRatio = 1.15f;
+            int DefendVictorySeconds = 5;
             float StaticDefenceRangeMargin = 128.0f;
             int RR04MinimumAA = 2;
             float RR04HeavyAirCost = 2000.0f;
@@ -336,6 +338,9 @@ namespace Sea {
             float FleetRowSpacing = 96.0f;
             int FleetFormationColumns = 0;
             float FleetFormationLeash = 0.0f;
+            float FleetRallyLaneFraction = .20f;
+            int FleetRallyWaitSeconds = 60;
+            float FleetEnemyBaseHelpRadius = 1000.0f;
             float FleetCohortRadius = 720.0f;
             int FleetCohortMaximum = 24;
             float FleetPursuitLeash = 1000.0f;
@@ -375,6 +380,7 @@ namespace Sea {
             float SquadCasualtyOverfillShare = 0.0f;
             float SquadCasualtyRegroupRadius = 256.0f;
             int SquadCasualtyMoveSeconds = 12;
+            int SquadCasualtyQuietSeconds = 45;
             float SquadMinPower = 150.0f;        // native quota.attack equivalent (behaviour.json power)
             float SquadAttackScale = 1.0f;       // x strongest reachable enemy group influence
             float SquadFightWorthShare = 1.0f;   // required own/enemy metal share for launch
@@ -541,6 +547,7 @@ namespace Sea {
             float ExitMargin = 48.0f;
             float HarborFogBuffer = 192.0f; // current allied LOS beyond the factory nose, admission only
             int CommanderHandoffTurrets = 4; // completed, in range; frames/reservations never count
+            int T1CaretakerTarget = 0; // completed and reserved caretaker pads for each T1 shipyard
             int T1YardMinimumSupport = 0; // completed static caretakers before relying on mobile assist
             int CapacityObservationSeconds = 10;
             float CapacityHighMetal = 0.85f;
@@ -618,6 +625,10 @@ namespace Sea {
             float RecoverySearchRadius = 24000.0f;
             int RecoveryResurrectionGroupSize = 4;
             int RecoveryScanSeconds = 5;
+            bool RecoveryDynamicRoleAssist = false;
+            float RecoveryRepairAreaRadius = 0.0f;
+            bool CommanderEnergyStore = false;
+            float CommanderEnergyIncome = 500.0f;
             float RecoveryRepairCombatClearance = 600.0f;
             // Target = 1 + min(income / MetalIncomePerRezSub, fleet / FleetMetalPerRezSub), rounded down.
             float MetalIncomePerRezSub = 60.0f;

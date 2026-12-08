@@ -551,6 +551,20 @@ namespace SeaLayout {
             }
             return null;
         }
+        if (UnitHelpers::IsT1Shipyard(name) && Global::RoleSettings::Sea::T1CaretakerTarget>0) {
+            CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(UnitHelpers::GetSideForUnitName(name)));
+            SeaBuild::ReserveSupport(nano,b.centre,b.facing,d,b.key);
+            if (SeaBuild::SupportFootprint(nano,b.centre)<Global::RoleSettings::Sea::T1CaretakerTarget) {
+                if (b.supportSince<0) b.supportSince=ai.frame;
+                if (ai.frame-b.supportSince>=10*SECOND && aiTerrainMgr.GetReservationState(b.slot)==0) {
+                    ReleaseSupport(b.key);
+                    aiTerrainMgr.ReleasePersistentBuilding(b.slot); aiTerrainMgr.ReleaseZone(b.exitZone);
+                    b.slot=-1; b.exitZone=0; b.supportSince=-1; Save(b);
+                }
+                return null;
+            }
+            b.supportSince=-1;
+        }
         if (UnitHelpers::IsSeaplanePlatform(name)) {
             CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(UnitHelpers::GetSideForUnitName(name)));
             const int required=AiMax(4,AiMin(20,Global::RoleSettings::Sea::MaxSupportPerBerth));

@@ -17,9 +17,10 @@
     "NativeSurfaceMetalWaves": "false",
     "MilitaryAttackThreshold": "1.0f",
     "SquadCasualtyLossShare": "0.75f",
-    "SquadCasualtyOverfillShare": "0.10f",
+    "SquadCasualtyOverfillShare": "0.0f",
     "SquadCasualtyRegroupRadius": "256.0f",
-    "SquadCasualtyMoveSeconds": "12"
+    "SquadCasualtyMoveSeconds": "12",
+    "SquadCasualtyQuietSeconds": "300"
   },
   "remove_units": [
     {"team": 0, "unit": "corroy", "count": 10, "second": 75}

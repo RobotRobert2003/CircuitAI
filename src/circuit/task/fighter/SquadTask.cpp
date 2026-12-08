@@ -65,7 +65,6 @@ void ISquadTask::AssignTo(CCircuitUnit* unit)
 	// waiting for ATTACK promotion made a surviving unit's losses invisible.
 	if (casualtyRecovery != nullptr) {
 		casualtyRecovery->Add(unit->GetId());
-		casualtyRecovery->definitions.insert(cdef->GetId());
 	}
 
 	const float range = cdef->GetMinRange();
@@ -115,10 +114,10 @@ void ISquadTask::RemoveAssignee(CCircuitUnit* unit)
 					int(casualtyRecovery->members.size()), casualtyRecovery->target,
 					casualtyRecovery->homeX, casualtyRecovery->homeZ);
 			}
+		} else {
+			// A transfer is not a loss. A receiving fleet task re-adds the ID.
+			casualtyRecovery->Remove(unit->GetId());
 		}
-		// An ordinary task hand-off is not a casualty and cannot shrink the
-		// fleet roster. Surviving IDs remain valid while they move between
-		// DEFEND, ATTACK, IDLE or NIL ownership.
 	}
 
 	CCircuitDef* cdef = unit->GetCircuitDef();
@@ -267,18 +266,6 @@ bool ISquadTask::UpdateCasualtyRecovery()
 	if (units.empty() || leader == nullptr) return true;
 	CCircuitAI* circuit = manager->GetCircuit();
 	const int frame = circuit->GetLastFrame();
-	if (frame >= casualtyRecovery->nextReconcileFrame) {
-		for (const auto& entry : circuit->GetTeamUnits()) {
-			CCircuitUnit* member = entry.second;
-			if (member != nullptr
-				&& casualtyRecovery->definitions.find(
-					member->GetCircuitDef()->GetId()) != casualtyRecovery->definitions.end()) {
-				casualtyRecovery->Add(entry.first);
-			}
-		}
-		casualtyRecovery->nextReconcileFrame =
-			frame + casualtyRecovery->policy.moveSeconds * FRAMES_PER_SEC;
-	}
 	const int claimed=static_cast<CMilitaryManager*>(manager)
 		->ClaimSquadCasualtyRecovery(this);
 	if (claimed>0) {
@@ -326,15 +313,15 @@ bool ISquadTask::UpdateCasualtyRecovery()
 	const bool compact=squad_recovery::ChainConnected(positions,regroupRadius);
 	const bool enoughMembers =
 		int(casualtyRecovery->members.size()) >= casualtyRecovery->target;
+	const bool rebuilt = casualtyRecovery->RebuiltLongEnough(frame);
 	const bool quiet = enoughMembers && squad_recovery::QuietElapsed(
 		casualtyRecovery->lastContactFrame, frame,
 		casualtyRecovery->policy.quietSeconds);
-	if ((compact || quiet) && enoughMembers
+	if ((compact || quiet || rebuilt) && enoughMembers
 		&& static_cast<CMilitaryManager*>(manager)
-			->ReleaseSquadCasualtyRecovery(this, quiet)) {
-		recoveryNextMoveFrame = -1;
-		state = State::ROAM;
-		return false;
+			->ReleaseSquadCasualtyRecovery(this, quiet || rebuilt)) {
+		// The transfer may have emptied and aborted this task.
+		return true;
 	}
 	if (frame >= casualtyRecovery->nextDiagnosticFrame) {
 		manager->GetCircuit()->LOG(
@@ -379,6 +366,7 @@ bool ISquadTask::UpdateCasualtyRecovery()
 			unit->CmdSetTarget(nullptr);
 			unit->Gather(best,
 				nextFrame + casualtyRecovery->policy.moveSeconds * FRAMES_PER_SEC * 2);
+			unit->CmdWantedSpeed(FormationMoveSpeed());
 		)
 	}
 	return true;

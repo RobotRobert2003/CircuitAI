@@ -288,15 +288,15 @@ function widget:GameFrame(f)
             if event.count and event.count>0 and #ids>event.count then
                 while #ids>event.count do table.remove(ids) end
             end
-            Spring.SelectUnitArray(ids,false)
-            Spring.SendCommands(event.include_untracked and "remove" or "destroy")
-            Spring.SelectUnitArray({},false)
-            if event.include_untracked then event.removed_ids=ids;event.verify_frame=f+90 end
+            for _,id in ipairs(ids) do expectedRemoved[id]=f end
+            Spring.SendLuaRulesMsg("$dev$:"..(event.include_untracked and "removeunits " or "destroyunits ")..table.concat(ids," "))
+            event.removed_ids=ids
+            event.verify_frame=f+90
             log("fixture_removed team="..event.team.." unit="..event.unit.." count="..#ids)
         end
         if event.verify_frame and f>=event.verify_frame then
             for _,id in ipairs(event.removed_ids) do
-                if Spring.GetUnitDefID(id) then log("ERROR fixture_removal_failed id="..id) end
+                if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then log("ERROR fixture_removal_failed id="..id) end
             end
             event.verify_frame=nil
         end

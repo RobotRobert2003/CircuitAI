@@ -76,10 +76,6 @@ namespace SeaRR04Combat {
         const AIFloat3 position=unit.GetPos(ai.frame);
         const int body=aiBattle.WaterBody(position,false);
         AIFloat3 best=Global::Map::StartPos;
-        if (body>=0 && aiBattle.WaterBody(best,false)!=body) {
-            const AIFloat3 water=SeaSquads::EnemyWater(body,best);
-            if (water.x>=0) best=water;
-        }
         const AIFloat3 homeAnchor=best;
         float nearest=1e30f;
         for (uint i=0;i<SeaEconomy::productionFactories.length();++i) {
@@ -92,7 +88,7 @@ namespace SeaRR04Combat {
         }
         return best;
     }
-    IUnitTask@ ConfigureCasualtyRecovery(CCircuitUnit@ unit,IUnitTask@ task) {
+    IUnitTask@ ConfigureCasualtyRecovery(CCircuitUnit@ unit,IUnitTask@ task,bool trackLosses=true) {
         if (task is null || unit is null) return task;
         const bool combatMember=SeaOperations::NativeSurfaceUnit(unit)
             || SeaSubmarines::Handles(unit.circuitDef);
@@ -114,13 +110,13 @@ namespace SeaRR04Combat {
                 Global::RoleSettings::Sea::FleetRowSpacing)) {
             GenericHelpers::LogUtil("[SEA][Formation] policy failed unit="+unit.id,1);
         }
-        if (Global::RoleSettings::Sea::SquadCasualtyLossShare<=0.0f) return task;
+        if (!trackLosses || Global::RoleSettings::Sea::SquadCasualtyLossShare<=0.0f) return task;
         if (!aiMilitaryMgr.SetSquadCasualtyRecovery(task,RecoveryHome(unit),
             Global::RoleSettings::Sea::SquadCasualtyLossShare,
             Global::RoleSettings::Sea::SquadCasualtyOverfillShare,
             Global::RoleSettings::Sea::SquadCasualtyRegroupRadius,
             Global::RoleSettings::Sea::SquadCasualtyMoveSeconds,
-            Global::RoleSettings::Sea::NativePacketResumeQuietSeconds)) {
+            Global::RoleSettings::Sea::SquadCasualtyQuietSeconds)) {
             GenericHelpers::LogUtil("[SEA][Recovery] configuration failed unit="+unit.id
                 +" def="+unit.circuitDef.GetName(),1);
         }
@@ -256,14 +252,25 @@ namespace SeaRR04Combat {
         return ConfigureScout(aiMilitaryMgr.DefaultMakeTask(unit));
     }
     IUnitTask@ MakeTask(CCircuitUnit@ unit) {
-        if (IsAA(unit.circuitDef)) return GuardTarget(unit,false);
         if (IsAntiNuke(unit.circuitDef)) return GuardTarget(unit,true);
         if (SeaOperations::PatrolScout(unit.circuitDef)) return Scout(unit);
-        if (SeaOperations::NativeSurfaceUnit(unit)) {
+        if (SeaOperations::NativeSurfaceUnit(unit) || IsAA(unit.circuitDef)) {
             IUnitTask@ task=aiMilitaryMgr.Enqueue(
                 TaskF::Defend(Task::FightType::ATTACK,aiMilitaryMgr.quota.attack));
-            if (task !is null && aiMilitaryMgr.SetSquadSupportAsCombat(task,true))
-                return ConfigureCasualtyRecovery(unit,task);
+            if (task !is null && aiMilitaryMgr.SetSquadSupportAsCombat(task,true)) {
+                @task=ConfigureCasualtyRecovery(unit,task);
+                if (!aiMilitaryMgr.SetSquadAttackPermission(task,false)) {
+                    if (!task.IsDead()) task.Abort();
+                    return null;
+                }
+                if (!aiMilitaryMgr.SetNavalCombat(task,RecoveryHome(unit),
+                    Global::RoleSettings::Sea::TaskForceRadius,
+                    Global::RoleSettings::Sea::AlliedHarborDefenseRadius,true)) {
+                    if (!task.IsDead()) task.Abort();
+                    return null;
+                }
+                return task;
+            }
             if (task !is null && !task.IsDead()) task.Abort();
             GenericHelpers::LogUtil("[SEA][RR04Combat] failed to create fleet squad unit="+unit.id,1);
             return null;

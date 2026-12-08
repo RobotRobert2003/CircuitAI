@@ -39,7 +39,7 @@ namespace SeaEcoLayout {
     }
     void Reset() {
         ready=false; blocks.resize(0); exits.deleteAll(); cursor=0; nextSearch=0; backoff=10; dynamic=false; dynamicCursor=0;
-        templateCursor=0; nextTemplate=0; templateFallback=false;
+        templateCursor=0; nextTemplate=0;
     }
     void Init() {
         if (ready) return;
@@ -172,12 +172,13 @@ namespace SeaEcoLayout {
     // LayBand's legacy spacing swaps rectangular dimensions on odd facings.
     // For those bands, place each centre explicitly with the same group ID.
     int TemplateBand(int zone, CCircuitDef@ d, const AIFloat3 &in front, int facing, int cols, int rows) {
-        const int x=d.GetFootprintX(), z=d.GetFootprintZ();
+        const float x=float(d.GetFootprintX())*16.0f, z=float(d.GetFootprintZ())*16.0f;
         if (facing%2==0 || x==z) return aiTerrainMgr.LayBand(zone,d,front,facing,cols,rows,0,true,true,false);
         int group=0;
         for (int r=0;r<rows;++r) for (int c=0;c<cols;++c) {
-            const AIFloat3 line=LayoutHelpers::Offset(front,facing,float(2*c-cols+1)*float(x)*8.0f,
-                (float(x)-float(2*r+1)*float(z))*8.0f);
+            const AIFloat3 line=LayoutHelpers::Offset(front,facing,
+                (float(c)-float(cols-1)*.5f)*x,
+                -(float(r)+.5f)*z);
             group=aiTerrainMgr.LayBand(zone,d,line,facing,1,1,0,true,true,false,group);
         }
         return group;
@@ -223,16 +224,18 @@ namespace SeaEcoLayout {
                 fusionFront-shape.fusionDepth+8.0f*float(fusion.GetFootprintZ()));
             fits=aiTerrainMgr.CountGroupSlotsWithin(b.group,target,nano.GetBuildDistance())>0;
         }
-        fits=fits && aiTerrainMgr.NextReachableSlot(builder,fusion,b.zone,b.fusionBand,2*shape.fusionRows)>=0
-            && aiTerrainMgr.NextReachableSlot(builder,converter,b.zone,b.converterBand,4)>=0;
-        if (!fits || SeaLayout::NewlyBlocked(paths,harbor)) { aiTerrainMgr.ReleaseZone(b.zone); return false; }
+        if (builder !is null)
+            fits=fits && aiTerrainMgr.NextReachableSlot(builder,fusion,b.zone,b.fusionBand,2*shape.fusionRows)>=0
+                && aiTerrainMgr.NextReachableSlot(builder,converter,b.zone,b.converterBand,4)>=0;
+        if (!fits || SeaLayout::NewlyBlocked(paths,harbor)) {
+            aiTerrainMgr.ReleaseZone(b.zone); return false;
+        }
         blocks.insertLast(b); SeaLayout::geometryFrame=-1; SeaLayout::Invalidate(); Save(blocks.length()-1);
         GenericHelpers::LogUtil("[SEA][EcoBlock] template centre="+int(p.x)+","+int(p.z)+" facing="+facing
             +" nanos=9 converters=4 fusions="+(2*shape.fusionRows)+" zone="+b.zone,1);
         return true;
     }
     int templateCursor=0, nextTemplate=0;
-    bool templateFallback=false;
     AIFloat3 clearingTemplate(-1,0,-1);
     int clearingFacing=-1, clearingBody=-1;
     bool PlanTemplate(CCircuitUnit@ builder) {
@@ -244,7 +247,7 @@ namespace SeaEcoLayout {
         CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(side));
         CCircuitDef@ converter=ai.GetCircuitDef(UnitHelpers::GetAdvNavalEnergyConverterNameForSide(side));
         CCircuitDef@ fusion=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(side));
-        if (nano is null || converter is null || fusion is null) { templateFallback=true; return false; }
+        if (nano is null || converter is null || fusion is null) return false;
         const int fusionTarget=side=="armada"
             ? Global::RoleSettings::Sea::T2EconomyArmadaFusionTarget
             : Global::RoleSettings::Sea::T2EconomyOtherFusionTarget;
@@ -269,14 +272,13 @@ namespace SeaEcoLayout {
                 for (int sign=-1;sign<=1;sign+=2) {
                     const AIFloat3 p=LayoutHelpers::Offset(b.centre,b.facing,float(sign)*(b.halfAcross+width*.5f),0);
                     if (MapHelpers::SqDist(p,harbor)<=radius*radius && TryTemplate(p,harbor,b.facing,body,builder,nano,converter,fusion,shape)) {
-                        templateFallback=false; return true;
+                        return true;
                     }
                 }
                 break;
             }
         }
-        // Eight probes per second, both axes at each site. A failed sweep
-        // re-enables compact packing rather than gating the economy on open water.
+        // Eight probes per second, trying both module axes at each site.
         for (int k=0;k<8;++k) {
             const int c=templateCursor++, site=c/2, col=site%7;
             const int facing=(direction+c%2)%4;
@@ -287,14 +289,21 @@ namespace SeaEcoLayout {
             const float hx=(facing%2==0 ? width : depth)*.5f, hz=(facing%2==0 ? depth : width)*.5f;
             p.x=floor((p.x-hx)/16.0f)*16.0f+hx; p.z=floor((p.z-hz)/16.0f)*16.0f+hz;
             if (MapHelpers::SqDist(p,harbor)<=radius*radius && TryTemplate(p,harbor,facing,body,builder,nano,converter,fusion,shape)) {
-                templateCursor=0; templateFallback=false; return true;
+                templateCursor=0; return true;
             }
         }
         if (templateCursor>=56) {
-            templateCursor=0; templateFallback=true; nextTemplate=ai.frame+30*SECOND;
-            GenericHelpers::LogUtil("[SEA][EcoBlock] T2 template did not fit; trying compact packing",1);
+            templateCursor=0; nextTemplate=ai.frame+30*SECOND;
+            GenericHelpers::LogUtil("[SEA][EcoBlock] T2 template did not fit; retrying later",1);
         }
         return false;
+    }
+    bool Preplan() {
+        if (!Global::RoleSettings::Sea::T2EconomyTemplate) return false;
+        for (uint i=0;i<blocks.length();++i)
+            if (blocks[i].zone>0
+                && (blocks[i].fusionBand>0 || blocks[i].fusion>=0)) return false;
+        return PlanTemplate(null);
     }
     bool Plan() {
         Init();
@@ -375,7 +384,7 @@ namespace SeaEcoLayout {
             if (zone==0) zone=aiTerrainMgr.ReserveExitCone(factory,Global::RoleSettings::Sea::ExitLength,Global::RoleSettings::Sea::ExitMargin);
             if (zone>0) { exits.set(""+factory.id,zone); aiTerrainMgr.SetLayoutInt(key,zone); }
         }
-        bool any=false;
+        bool any=false, templateReserved=false;
         for (uint i=0;i<blocks.length();++i) {
             Block@ b=blocks[i]; if (b.zone==0) continue;
             if (!b.active && (b.fusionBand>0 ? aiTerrainMgr.GetZoneActivationState(b.zone)==1
@@ -385,7 +394,9 @@ namespace SeaEcoLayout {
                 aiTerrainMgr.ReleaseZone(b.zone); b.zone=0; Save(i); continue;
             }
             any=true;
+            templateReserved=templateReserved || b.fusionBand>0;
         }
+        if (Harbor().x>=0 && !templateReserved) Preplan();
         if (!any && !Global::RoleSettings::Sea::T2EconomyTemplate) Plan();
     }
     IUnitTask@ Nano(CCircuitUnit@ u, Block@ b, CCircuitDef@ work, bool preparing=false, int minimum=0) {
@@ -513,8 +524,7 @@ namespace SeaEcoLayout {
             IUnitTask@ task=PlaceTemplate(u,d,kind,reactor,held);
             if (task !is null || held) return task;
             if (PlanTemplate(u)) return PlaceTemplate(u,d,kind,reactor,held);
-            // T2 conversion and reactors have one exact geometry owner. Never
-            // spill into the old T1/compact block when the template is busy.
+            // T2 conversion and reactors have one exact geometry owner.
             return null;
         }
         for (uint i=0;i<blocks.length();++i) {

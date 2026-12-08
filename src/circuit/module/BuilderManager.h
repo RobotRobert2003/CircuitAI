@@ -403,6 +403,7 @@ public:
 	// mode 0: metal features, 1: completed naval repair (optional def filter),
 	// 2: naval wreck resurrection. Script orders the independent queries.
 	IBuilderTask* FindRecoveryTask(CCircuitUnit* unit, int mode, float radius, const CCircuitDef* preferred, int groupLimit = 1, bool highestValue = false, float combatClearance = 0.f);
+	bool SetRepairArea(IUnitTask* task, const springai::AIFloat3& centre, float radius);
     float GetRecoveryMetal(CCircuitUnit* worker, float radius);
     bool ReceiveResurrectionClaim(const char* message);
     // Rez bots only reclaim (never resurrect) inside the weapon reach of

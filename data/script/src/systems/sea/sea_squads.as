@@ -280,52 +280,6 @@ namespace SeaSquads {
         return SeaMath::SquadWaveMinimum(s.attacking,
             Global::RoleSettings::Sea::SquadMinShips,s.nextWaveShips);
     }
-    float SquadronAverageHealth(const dictionary& in serials) {
-        float total=0;
-        int count=0;
-        array<string>@ keys=serials.getKeys();
-        for (uint i=0;i<keys.length();++i) {
-            SeaOperations::Cohort@ cohort=SeaOperations::BySerial(int(parseInt(keys[i])));
-            if (cohort is null) continue;
-            for (uint j=0;j<cohort.ids.length();++j) {
-                CCircuitUnit@ unit=ai.GetTeamUnit(cohort.ids[j]);
-                if (unit is null) continue;
-                total+=unit.GetHealthPercent();
-                ++count;
-            }
-        }
-        return count>0 ? total/float(count) : 0;
-    }
-    bool SquadronHealthTripped(Squad@ s) {
-        if (s is null) return false;
-        array<string>@ keys=s.joined.getKeys();
-        for (uint i=0;i<keys.length();++i) {
-            SeaOperations::Cohort@ cohort=SeaOperations::BySerial(int(parseInt(keys[i])));
-            if (cohort is null) continue;
-            for (uint j=0;j<cohort.ids.length();++j) {
-                CCircuitUnit@ unit=ai.GetTeamUnit(cohort.ids[j]);
-                if (unit !is null
-                    && unit.GetHealthPercent()<=Global::RoleSettings::Sea::SquadronPushHealth)
-                    return true;
-            }
-        }
-        return false;
-    }
-    bool CombatRetreatAllowed(Squad@ s) {
-        if (s is null) return true;
-        array<string>@ keys=s.joined.getKeys();
-        for (uint i=0;i<keys.length();++i) {
-            SeaOperations::Cohort@ cohort=SeaOperations::BySerial(int(parseInt(keys[i])));
-            if (cohort is null) continue;
-            for (uint j=0;j<cohort.ids.length();++j) {
-                CCircuitUnit@ unit=ai.GetTeamUnit(cohort.ids[j]);
-                if (unit !is null && unit.task !is null
-                    && (!aiMilitaryMgr.IsSquadCombatRetreat(unit.task)
-                        || SeaCombat::LightAssaultUnit(unit.id))) return false;
-            }
-        }
-        return true;
-    }
     void Publish(Squad@ s) {
         if (s is null || !s.present
             || ai.frame-s.summaryFrame<Global::RoleSettings::Sea::FleetSummarySeconds*SECOND) return;
@@ -355,6 +309,21 @@ namespace SeaSquads {
     }
     bool Failsafe(SeaOperations::Cohort@ g) {
         Squad@ s=Of(g); return s !is null && s.failsafe;
+    }
+    bool CombatRetreatAllowed(Squad@ s) {
+        if (s is null) return true;
+        array<string>@ keys=s.joined.getKeys();
+        for (uint i=0;i<keys.length();++i) {
+            SeaOperations::Cohort@ cohort=SeaOperations::BySerial(int(parseInt(keys[i])));
+            if (cohort is null) continue;
+            for (uint j=0;j<cohort.ids.length();++j) {
+                CCircuitUnit@ unit=ai.GetTeamUnit(cohort.ids[j]);
+                if (unit !is null && unit.task !is null
+                    && (!aiMilitaryMgr.IsSquadCombatRetreat(unit.task)
+                        || SeaCombat::LightAssaultUnit(unit.id))) return false;
+            }
+        }
+        return true;
     }
     bool FleetLegRelease(SeaOperations::Cohort@ g) {
         Squad@ s=Of(g);
@@ -633,7 +602,7 @@ namespace SeaSquads {
         AIFloat3 axisStart,axisEnd; int rank=0,count=1;
         if (!CoverageLanes::Axis(axisStart,axisEnd)) return false;
         CoverageLanes::Seat(AiRole::SEA,axisStart,axisEnd,rank,count);
-        selected=SeaMath::OpposingSector(rank,count,int(endpoints.length()));
+        selected=SeaMath::AssignedSector(rank,count,int(endpoints.length()));
         if (selected<0 || selected>=int(endpoints.length())) return false;
         endpoint=endpoints[selected];
         @cached=EndpointAssignment(); cached.goal=endpoint; cached.selected=selected;
@@ -701,16 +670,35 @@ namespace SeaSquads {
             s.stageRetry=ai.frame+30*SECOND;
         } else s.stageRetry=0;
     }
+    bool OwnsLanePosition(int body,const AIFloat3 &in target) {
+        array<AIFloat3> endpoints; AIFloat3 endpoint(-1,0,-1); int selected=-1;
+        if (!DedicatedAssignment(body,endpoint,endpoints,selected)
+            || selected<0 || selected>=int(endpoints.length())) return true;
+        int nearest=0; float distance=MapHelpers::SqDist(target,endpoints[0]);
+        for (uint i=1;i<endpoints.length();++i) {
+            const float candidate=MapHelpers::SqDist(target,endpoints[i]);
+            if (candidate<distance) { distance=candidate; nearest=int(i); }
+        }
+        if (nearest==selected) return true;
+        const float helpRadius=Global::RoleSettings::Sea::FleetEnemyBaseHelpRadius;
+        return helpRadius>0.f
+            && MapHelpers::SqDist(endpoints[selected],endpoints[nearest])<=helpRadius*helpRadius;
+    }
     bool OwnsPosition(int body,const AIFloat3 &in target) {
+        if (!squads.exists(""+body)) return OwnsLanePosition(body,target);
         Squad@ s;
         if (!squads.get(""+body,@s) || s is null
-            || s.assignedEndpoint<0 || s.sectorEndpoints.length()==0) return true;
+            || s.assignedEndpoint<0 || s.sectorEndpoints.length()==0) return OwnsLanePosition(body,target);
         int nearest=s.assignedEndpoint; float distance=MapHelpers::SqDist(target,s.sectorEndpoints[nearest]);
         for (uint i=0;i<s.sectorEndpoints.length();++i) {
             const float candidate=MapHelpers::SqDist(target,s.sectorEndpoints[i]);
             if (candidate<distance) { distance=candidate; nearest=int(i); }
         }
-        return nearest==s.assignedEndpoint;
+        if (nearest==s.assignedEndpoint) return true;
+        const float helpRadius=Global::RoleSettings::Sea::FleetEnemyBaseHelpRadius;
+        return helpRadius>0.f
+            && MapHelpers::SqDist(s.sectorEndpoints[s.assignedEndpoint],
+                s.sectorEndpoints[nearest])<=helpRadius*helpRadius;
     }
     bool OwnsTarget(SeaOperations::Cohort@ g,const AIFloat3 &in target) {
         Squad@ s=Of(g);
@@ -984,15 +972,7 @@ namespace SeaSquads {
     // Gathered cohorts join the attack. A fresh launch picks the strongest
     // gathered cohort as lead; a later wave reinforces the running attack.
     void Launch(Squad@ s,const string &in why) {
-        const float regroupHealth=s.falling.getSize()>0
-            ? SquadronAverageHealth(s.falling) : SquadronAverageHealth(s.joined);
-        if (!SeaMath::SquadWaveReady(s.attacking,s.gatheredShips,0,RequiredShips(s))
-            || (s.falling.getSize()>0
-                && regroupHealth<=Global::RoleSettings::Sea::SquadronPushHealth)) {
-            if (s.falling.getSize()>0)
-                Log(s,"health hold "+int(regroupHealth*100)+"%");
-            return;
-        }
+        if (!SeaMath::SquadWaveReady(s.attacking,s.gatheredShips,0,RequiredShips(s))) return;
         const bool fresh=!s.attacking;
         for (uint j=0;j<s.gatheredSerials.length();++j) s.joined.set(""+s.gatheredSerials[j],true);
         if (fresh) {
@@ -1361,9 +1341,6 @@ namespace SeaSquads {
             if (combatRetreat && !s.failsafe && s.attacking && SeaMath::SquadRebuild(s.joinedLiveShips,s.committedShips,
                 Global::RoleSettings::Sea::SquadMinShips,Global::RoleSettings::Sea::SquadLossShare)) {
                 Abort(s,"casualties"); continue;
-            }
-            if (combatRetreat && s.attacking && SquadronHealthTripped(s)) {
-                Abort(s,"fleet health"); continue;
             }
             // A flagship leads while present; otherwise keep the strongest
             // joined cohort with normal hysteresis.
