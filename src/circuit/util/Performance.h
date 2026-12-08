@@ -21,9 +21,13 @@ enum Phase {
     COMMANDER_OBSERVE, COMMANDER_DECISION,
     COMMANDER_T3, COMMANDER_FALLBACK, COMMANDER_DEPLOY, COMMANDER_HANDOVER, // D-294 attribution
     COMMANDER_DAMAGE, // immediate damage callback; separate root from scheduled decision
+    SKIRMISHER_CONTROLLER, BATTLE_GROUP_DECISION, // D-430: skirmisher unit controller loop, line group controller
+    SUPPORT_CONTROLLER, // D-432: support unit controller loop
     FACTORY_CORRIDOR, // D-451: factory-corridor admission, cache checks, refresh and prune
     RANGED_HISTORY, // D-462: per-AI contact history pass, nested in RANGED_SNAPSHOT
     ARTILLERY_UPDATE, ARTILLERY_QUERY, // D-493: artillery controller pass, one gun's snapshot query
+    ESCORT_CONTROLLER, // D-509: anti-air escort controller loop
+    REZZER_CONTROLLER, // D-514: repair crew controller loop
     AIR_STRIKE_TARGET,
     PHASE_COUNT
 };

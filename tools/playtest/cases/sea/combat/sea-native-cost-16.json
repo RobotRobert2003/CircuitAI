@@ -1,0 +1,28 @@
+{
+  "name":"sea-native-cost-16",
+  "map":"Glacial Gap v1.1",
+  "map_key":"glacial",
+  "profile":"experimental_balanced",
+  "checks":"sea-native-cost-16",
+  "ally_spots":"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16",
+  "isolated_allies":true,
+  "starts":[[2300,4400],[2800,4400],[3300,4400],[3800,4400],[4300,4400],[4800,4400],[5300,4400],[5800,4400],[6300,4400],[6800,4400],[7300,4400],[7800,4400],[8300,4400],[8800,4400],[9300,4400],[9800,4400]],
+  "groups":[
+    {"unit":"armcrus","team":0,"count":30,"position":[2300,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":1,"count":30,"position":[2800,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":2,"count":30,"position":[3300,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":3,"count":30,"position":[3800,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":4,"count":30,"position":[4300,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":5,"count":30,"position":[4800,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":6,"count":30,"position":[5300,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":7,"count":30,"position":[5800,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":8,"count":30,"position":[6300,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":9,"count":30,"position":[6800,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":10,"count":30,"position":[7300,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":11,"count":30,"position":[7800,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":12,"count":30,"position":[8300,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":13,"count":30,"position":[8800,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":14,"count":30,"position":[9300,4400],"columns":6,"spacing":70},
+    {"unit":"armcrus","team":15,"count":30,"position":[9800,4400],"columns":6,"spacing":70}
+  ]
+}

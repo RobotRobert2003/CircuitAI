@@ -11,6 +11,7 @@
 #include "module/TaskModule.h"
 #include "setup/DefenceData.h"
 #include "task/fighter/FighterTask.h"
+#include "task/fighter/SquadRecovery.h"
 #include "task/static/DebugStrike.h"
 #include "task/static/StrategicTargeting.h"
 #include "unit/CircuitDef.h"
@@ -37,6 +38,9 @@ class CRangedWorld;
 class CAssaultMicro;
 class CEngageMicro;
 class CBattleSquads;
+class CLeaseTask;
+class IUnitController;
+class ISquadTask;
 
 namespace TaskF {
 	struct SFightTask {
@@ -45,6 +49,7 @@ namespace TaskF {
 		IFighterTask::FightType promote;
 		float power;
 		CCircuitUnit* vip;
+		bool persistent;
 	};
 
 	static inline SFightTask Common(IFighterTask::FightType type)
@@ -63,6 +68,13 @@ namespace TaskF {
 		SFightTask ti{};
 		ti.type = IFighterTask::FightType::GUARD;
 		ti.vip = vip;
+		ti.persistent = false;
+		return ti;
+	}
+	static inline SFightTask PersistentGuard(CCircuitUnit* vip)
+	{
+		SFightTask ti = Guard(vip);
+		ti.persistent = true;
 		return ti;
 	}
 	static inline SFightTask Defend(IFighterTask::FightType promote, float power)
@@ -126,10 +138,40 @@ public:
 	IFighterTask* Enqueue(const TaskF::SFightTask& ti);
 	IFighterTask* EnqueueGather(const TaskF::SFightTask& ti, const springai::AIFloat3& pos, int deadline);
 	bool SetGatherPower(IUnitTask* task, float power);
+	bool SetGatherPosition(IUnitTask* task, const springai::AIFloat3& pos);
+    bool SetGatherFocus(IUnitTask* task, const springai::AIFloat3& focus, float radius);
+	bool SetNavalCombat(IUnitTask* task, const springai::AIFloat3& home, float localRadius, float homeRadius, bool defend);
+	bool SetSquadSupportAsCombat(IUnitTask* task, bool enabled);
+	bool IsSquadSupportAsCombat(const IUnitTask* task) const;
+	bool SetSquadCombatRetreat(IUnitTask* task, bool enabled);
+	bool IsSquadCombatRetreat(const IUnitTask* task) const;
+	bool SetSquadCasualtyRecovery(IUnitTask* task, const springai::AIFloat3& home,
+		float lossShare, float overfillShare, float regroupRadius, int moveSeconds,
+		int quietSeconds);
+	bool SetSquadLargeFleetRecovery(IUnitTask* task, int fleetShips, float lossShare);
+	int ClaimSquadCasualtyRecovery(ISquadTask* caller);
+	bool ReleaseSquadCasualtyRecovery(ISquadTask* caller, bool allowDispersed);
+	bool GroupSquadStaticDefence(ISquadTask* caller);
+	int CountSquadStaticDefenceShips(const ISquadTask* caller) const;
+	bool SetSquadStaticDefencePolicy(IUnitTask* task, int minimumShips, float rangeMargin);
+	bool SetSquadMinimumAttackShips(IUnitTask* task, int minimumShips);
+	bool SetSquadAttackPermission(IUnitTask* task, bool enabled);
+	bool SetSquadNavalFormation(IUnitTask* task, int columns,
+		float laneSpacing, float rowSpacing);
+	bool SetScoutStaticAvoidance(IUnitTask* task, bool enabled, float margin);
+	bool ReleaseGather(IUnitTask* task, const std::vector<int>& unitIds);
+	void SetSeaDebug(bool enabled, int leaseFrames);
+	bool IsSeaDebugEnabled() const;
+	int AllocateSeaDebugId() { return ++seaDebugSerial; }
+	std::string DescribeSeaDebug() const;
 	IUnitTask* EnqueueExternalControl(const std::string& ownerRule);
 	IUnitTask* EnqueueEscortStrike();  // AirLiches: strikers that guard a raid (CEscortStrikeTask)
 	IUnitTask* EnqueueCargoHold(int transportId);
 	virtual CRetreatTask* EnqueueRetreat() override;
+	// D-430: the lease a unit controller (the ranged controller) holds its
+	// unit through while it acts on it directly; the builder manager has
+	// the same for commanders. Never resumes implicitly on removal.
+	CLeaseTask* EnqueueLease(IUnitController* controller, IUnitTask* previous);
 
 	/*
 	 * Pulse-weapon target policy (Juno). A pulse weapon does no damage: its
@@ -857,6 +899,13 @@ public:
 	bool IsListedPorc(const CCircuitDef* d) const { return rangedPorcDefs.empty() || (d != nullptr && rangedPorcDefs.count(d->GetId()) > 0); }
 	float GetAttackWaitSeconds() const { return attackWaitSeconds; }
 	float GetAttackScale() const { return attackScale; }
+	/*
+	 * Influence of the strongest enemy group the unit's movement area can
+	 * reach, else the legacy map-wide second-strongest group. The same bar a
+	 * DEFEND squad must reach to promote when attackScale > 0; exposed so SEA
+	 * script squads gate on identical numbers. O(enemy groups).
+	 */
+	float GetReachableGroupThreat(CCircuitUnit* leader) const;
 	void UpdateDefence();
 	void MakeBaseDefence(const springai::AIFloat3& pos);
 
@@ -889,6 +938,17 @@ public:
 	float GetRangeUnitCountCompensatorScale();
 	IUnitTask* TryMakeRangedTask(CCircuitUnit* unit);
 	std::shared_ptr<CRangedWorld> GetRangedWorld();
+	// The unit monitor reads the world without creating it (GroupMonitor.h).
+	const CRangedWorld* PeekRangedWorld() const { return rangedWorld.get(); }
+	// Unit monitor widget feed (control/group/GroupMonitor.h): on request only.
+	std::string DescribeGroups(int minTaskMembers) const;
+	std::string DescribeUnitGroups(int unitId) const;
+	std::string DescribeMonitorCodes() const;  // D-508: the decode table of the two above
+	// D-509: the anti-air escort type this factory should start now for the
+	// battle groups, or null (CBattleGroupController::AirRequest).
+	CCircuitDef* BattleGroupAirRequest(CCircuitUnit* factory) const;
+	// D-514: the repair crew type this factory should start for a battle group, or null.
+	CCircuitDef* BattleGroupCrewRequest(CCircuitUnit* factory) const;
 	bool HasRangedUnits() const;
 	// Owner 2026-11-24: battle squads (control/group/BattleSquads.h); null before InitMilitary.
 	CBattleSquads* GetBattleSquads() const { return battleSquads.get(); }
@@ -948,6 +1008,9 @@ private:
 	EHandlers destroyedHandler;
 
 	std::vector<std::set<IFighterTask*>> fightTasks;
+	std::vector<std::shared_ptr<squad_recovery::SState>> seaCasualtyRecoveries;
+	int seaDebugUntil = -1;
+	int seaDebugSerial = 0;
 
 	CDefenceData* defence;
 	unsigned int defenceIdx;

@@ -1,0 +1,15 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "local-defend", "pattern": "\\[SEA\\]\\[Packet\\] defend-state .* winning=0 ships=3", "by_minute": 1},
+    {"key": "local-win", "pattern": "\\[SEA\\]\\[Packet\\] defend-state .* winning=1 ships=3", "after_key": "local-defend", "by_minute": 2},
+    {"key": "three-attack", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=3 ", "after_key": "local-win", "by_minute": 4}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

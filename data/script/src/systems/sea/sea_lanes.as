@@ -10,10 +10,11 @@
 SEA LANES
 
 One lane per finished naval factory (T1/T2 shipyard, underwater gantry) this
-SEA AI owns:
-    factory exit mouth -> closest last known enemy on the same water body
-    (optional) -> final destination
-The final destination is the water next to the nearest enemy start on the same
+SEA AI owns. Every factory opening joins the AI's shared mouth, then follows
+the same route for that seat and water body:
+    shared mouth -> closest last known enemy on the same water body (optional)
+    -> final destination
+The final destination is the water next to the assigned enemy start on the same
 water body (kind 0). When no enemy start touches this sea it is a landing
 beach near the nearest enemy start, for hovers and amphibious units (kind 1):
 the water edge, then the land cell.
@@ -131,9 +132,34 @@ namespace SeaLanes {
             dest.insertLast(p);
         }
     }
+    AIFloat3 SharedMouth(CCircuitUnit@ factory,int body) {
+        AIFloat3 best=Mouth(factory); int id=factory is null ? 2147483647 : factory.id;
+        for (uint i=0;i<SeaEconomy::productionFactories.length();++i) {
+            CCircuitUnit@ other=ai.GetTeamUnit(SeaEconomy::productionFactories[i]);
+            if (!NavalFactory(other)) continue;
+            const AIFloat3 at=Mouth(other);
+            if (aiBattle.WaterBody(at,false)!=body || other.id>=id) continue;
+            id=other.id; best=at;
+        }
+        return best;
+    }
+    void AppendFactoryApproach(array<AIFloat3> &inout points,CCircuitUnit@ factory,
+        const AIFloat3 &in sharedMouth,int body) {
+        points.insertLast(Opening(factory));
+        const AIFloat3 local=Mouth(factory);
+        if (MapHelpers::SqDist(local,sharedMouth)<=16.0f*16.0f) {
+            if (MapHelpers::SqDist(points[points.length()-1],local)>1.0f) points.insertLast(local);
+            return;
+        }
+        array<AIFloat3>@ approach=aiBattle.GetTerrainRoute(local,sharedMouth,5,10,1,3,1000000);
+        if (approach !is null) CoverageLanes::NavalOffshoreRoute(approach,body);
+        Append(points,approach);
+        if (points.length()==1) points.insertLast(sharedMouth);
+    }
     void Compute(Lane@ lane, CCircuitUnit@ factory) {
         const AIFloat3 mouth = Mouth(factory);
         const int body = aiBattle.WaterBody(mouth, false);
+        const AIFloat3 sharedMouth=SharedMouth(factory,body);
         lane.frame = ai.frame; lane.contact = -1; lane.kind = -1;
         if (body < 0) {lane.points.resize(0);lane.geometryKey="";return;}
         // Closest last known enemy on this water body (live or remembered).
@@ -142,56 +168,78 @@ namespace SeaLanes {
         for (int i = 0; i < contacts; ++i) {
             if ((aiBattle.GetSeaForceFlags(i) & 1) != 0 || aiBattle.GetSeaForceBody(i) != body) continue;
             const AIFloat3 p = aiBattle.GetSeaForcePos(i);
-            const float d = MapHelpers::SqDist(mouth, p);
+            if (Global::RoleSettings::Sea::NativeSurfaceCombat
+                && Global::RoleSettings::Sea::NativeSurfaceMetalWaves
+                && !SeaNativeWaves::OwnsContact(body,p)) continue;
+            const float d = MapHelpers::SqDist(sharedMouth, p);
             if (d < best) { best = d; contact = p; }
         }
         // Final: the nearest enemy start with water on this sea, else a beach.
         array<AIFloat3> starts = Lanes::EnemyStarts();
         int kind = -1; float bestStart = 1e30f; AIFloat3 water, land;
-        for (int pass = 0; pass < 2 && kind < 0; ++pass) {
-            for (uint i = 0; i < starts.length(); ++i) {
-                AIFloat3 w, l;
-                const int k = Final(body, starts[i], w, l);
-                if (k != pass) continue;
-                const float d = MapHelpers::SqDist(mouth, w);
-                if (d < bestStart) { bestStart = d; kind = k; water = w; land = l; }
+        AIFloat3 nativeFocus; float nativeRadius=0;
+        const bool nativeSeat=Global::RoleSettings::Sea::NativeSurfaceCombat
+            && Global::RoleSettings::Sea::NativeSurfaceMetalWaves
+            && SeaNativeWaves::AssignedFocus(body,nativeFocus,nativeRadius);
+        if (nativeSeat) { water=nativeFocus; kind=0; }
+        else if (SeaSquads::AssignedGoalForBody(body,water)) kind=0;
+        else {
+            for (int pass = 0; pass < 2 && kind < 0; ++pass) {
+                for (uint i = 0; i < starts.length(); ++i) {
+                    AIFloat3 w, l;
+                    const int k = Final(body, starts[i], w, l);
+                    if (k != pass) continue;
+                    const float d = MapHelpers::SqDist(sharedMouth, w);
+                    if (d < bestStart) { bestStart = d; kind = k; water = w; land = l; }
+                }
             }
         }
         CoverageLanes::Load();
         AIFloat3 axisFrom,axisTo;
+        if(nativeSeat) {
+            const string key="native:"+body+":"+int(sharedMouth.x)+":"+int(sharedMouth.z)+":"
+                +int(water.x)+":"+int(water.z)+":"+int(nativeRadius);
+            if(key!=lane.geometryKey) {
+                lane.geometryKey=key;
+                lane.points.resize(0);
+                AppendFactoryApproach(lane.points,factory,sharedMouth,body);
+                AIFloat3 from=sharedMouth;
+                if(contact.x>=0) {
+                    array<AIFloat3>@ contactRoute=aiBattle.GetTerrainRoute(from,contact,5,10,1,3,1000000);
+                    if(contactRoute !is null) CoverageLanes::NavalOffshoreRoute(contactRoute,body);
+                    Append(lane.points,contactRoute);
+                    if(contactRoute !is null && contactRoute.length()>0) from=contact;
+                }
+                array<AIFloat3>@ finalRoute=aiBattle.GetTerrainRoute(from,water,5,10,1,3,1000000);
+                if(finalRoute !is null) CoverageLanes::NavalOffshoreRoute(finalRoute,body);
+                Append(lane.points,finalRoute);
+            }
+            lane.contactPos=contact;lane.kind=kind;lane.contact=-1;
+            if(contact.x>=0) {
+                float nearest=CoverageLanes::halfWidth*CoverageLanes::halfWidth;
+                for(uint i=0;i<lane.points.length();++i) {
+                    const float d=lane.points[i].SqDistance2D(contact);
+                    if(d<nearest){nearest=d;lane.contact=int(i);}
+                }
+            }
+            return;
+        }
         if(CoverageLanes::enabled && kind>=0 && CoverageLanes::Axis(axisFrom,axisTo)) {
-            // Divide each connected sea among SEA seats, then subdivide that
-            // seat among its factories. Unequal factory counts cannot steal
-            // another player's band. Contacts mark the route; they do not
-            // collapse every lane onto the same nearest enemy.
-            int rank=0,count=1,localRank=0,localCount=0;
-            const float own=CoverageLanes::Side(Global::Map::StartPos,axisFrom,axisTo);
-            array<Team::Roster::Entry@>@ peers=Team::Roster::WithRole(AiRole::SEA);
-            for(uint i=0;i<peers.length();++i) {
-                if(peers[i].teamId==ai.teamId || !aiEconomyMgr.IsTeamAlive(peers[i].teamId))continue;
-                AIFloat3 peerWater,peerLand;
-                if(Final(body,peers[i].startPos,peerWater,peerLand)!=0)continue;
-                ++count;const float side=CoverageLanes::Side(peers[i].startPos,axisFrom,axisTo);
-                if(side<own || (side==own && peers[i].teamId<ai.teamId))++rank;
-            }
-            const float ownFactory=CoverageLanes::Side(mouth,axisFrom,axisTo);
-            for(uint i=0;i<lanes.length();++i) {
-                CCircuitUnit@ other=ai.GetTeamUnit(lanes[i].factory);
-                if(!NavalFactory(other))continue;
-                const AIFloat3 p=Mouth(other);if(aiBattle.WaterBody(p,false)!=body)continue;
-                ++localCount;const float side=CoverageLanes::Side(p,axisFrom,axisTo);
-                if(side<ownFactory || (side==ownFactory && other.id<factory.id))++localRank;
-            }
-            localCount=AiMax(1,localCount);
-            const float share=(float(rank)+(float(localRank)+.5f)/float(localCount))/float(count);
-            const string key=""+body+":"+rank+":"+count+":"+localRank+":"+localCount+":"+int(mouth.x)+":"+int(mouth.z)+":"+int(water.x)+":"+int(water.z)+":"+int(axisFrom.x)+":"+int(axisFrom.z)+":"+int(axisTo.x)+":"+int(axisTo.z);
+            // Every factory uses this AI's one seat route through the body;
+            // local openings join that route at the shared mouth.
+            int rank=0,count=1;
+            CoverageLanes::Seat(AiRole::SEA,axisFrom,axisTo,rank,count);
+            const float share=(float(rank)+.5f)/float(count);
+            const string key=""+body+":"+rank+":"+count+":"+int(water.x)+":"+int(water.z)
+                +":"+int(axisFrom.x)+":"+int(axisFrom.z)+":"+int(axisTo.x)+":"+int(axisTo.z);
             if(key!=lane.geometryKey) {
                 // Failed static geometry is cached until an input changes too.
                 lane.geometryKey=key;
-                array<AIFloat3>@ route=CoverageLanes::Route(mouth,water,axisFrom,axisTo,Lanes::NAVAL,share,count*localCount);
+                array<AIFloat3>@ route=CoverageLanes::Route(sharedMouth,water,axisFrom,axisTo,Lanes::NAVAL,share,count);
                 lane.points.resize(0);
                 if(route !is null && route.length()>1) {
-                    lane.points.insertLast(Opening(factory));Append(lane.points,route);
+                    AppendFactoryApproach(lane.points,factory,sharedMouth,body);
+                    Append(lane.points,route);
                     if(kind==1)lane.points.insertLast(land);
                 }
             }
@@ -208,17 +256,20 @@ namespace SeaLanes {
         lane.geometryKey="";lane.points.resize(0);
         // Drawn from the factory opening; routed from the first open water
         // beyond it (the route search needs a navigable start).
-        lane.points.insertLast(Opening(factory));
-        if (MapHelpers::SqDist(lane.points[0], mouth) > 16.0f * 16.0f) lane.points.insertLast(mouth);
-        AIFloat3 from = mouth;
+        AppendFactoryApproach(lane.points,factory,sharedMouth,body);
+        AIFloat3 from = sharedMouth;
         if (contact.x >= 0) {
-            Append(lane.points, aiBattle.GetTerrainRoute(from, contact, 5, 10, 1, 3, 1000000));
+            array<AIFloat3>@ contactRoute=aiBattle.GetTerrainRoute(from,contact,5,10,1,3,1000000);
+            if (contactRoute !is null) CoverageLanes::NavalOffshoreRoute(contactRoute,body);
+            Append(lane.points,contactRoute);
             lane.contact = int(lane.points.length()) - 1;
             from = contact;
         }
         lane.contactPos = contact;
         if (kind >= 0) {
-            Append(lane.points, aiBattle.GetTerrainRoute(from, water, 5, 10, 1, 3, 1000000));
+            array<AIFloat3>@ finalRoute=aiBattle.GetTerrainRoute(from,water,5,10,1,3,1000000);
+            if (finalRoute !is null) CoverageLanes::NavalOffshoreRoute(finalRoute,body);
+            Append(lane.points,finalRoute);
             if (kind == 1) lane.points.insertLast(land);
         }
         lane.kind = kind;
@@ -263,6 +314,9 @@ namespace SeaLanes {
                 for (int i = 0; i < contacts; ++i) {
                     if ((aiBattle.GetSeaForceFlags(i) & 1) != 0 || aiBattle.GetSeaForceBody(i) != body) continue;
                     const AIFloat3 p = aiBattle.GetSeaForcePos(i); const float d = MapHelpers::SqDist(mouth, p);
+                    if (Global::RoleSettings::Sea::NativeSurfaceCombat
+                        && Global::RoleSettings::Sea::NativeSurfaceMetalWaves
+                        && !SeaNativeWaves::OwnsContact(body,p)) continue;
                     if (d < best) { best = d; contact = p; }
                 }
                 due = (contact.x < 0) != (l.contactPos.x < 0)

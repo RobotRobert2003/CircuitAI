@@ -10,7 +10,7 @@
 #include "spring/SpringCallback.h"
 #include "AISCommands.h"
 #include <cstring>
-#include "control/core/ControlledTask.h"
+#include "control/core/LeaseTask.h"
 #include "task/RetreatTask.h"
 #include "terrain/BattleAnalysis.h"
 #include "terrain/TerrainManager.h"
@@ -90,9 +90,9 @@ bool CCommanderController::HealthControl(CCircuitUnit* unit,State& s,int frame) 
             auto line=commander::ScoreLine(contacts,P(pos),lead-P(pos),range,speed,width,
                 cfg->combat.killReward,cfg->combat.friendlyMargin,c.id);
             if(!line.requiredHit || line.blocked || unit->GetDGunReloadFrame()>frame+int(window*FRAMES_PER_SEC)) continue;
-            auto* task=dynamic_cast<CControlledTask*>(unit->GetTask());
+            auto* task=dynamic_cast<CLeaseTask*>(unit->GetTask());
             if(!task) {
-                task=ai->GetBuilderManager()->EnqueueControlled(this,nullptr);
+                task=ai->GetBuilderManager()->EnqueueLease(this,nullptr);
                 ai->GetBuilderManager()->AssignTask(unit,task);
                 if(unit->GetTask()!=task) {ai->GetBuilderManager()->AbortTask(task);break;}
             }
@@ -340,9 +340,9 @@ bool CCommanderController::DoctrineShot(CCircuitUnit* unit,State& s,int frame,bo
         if(score>bestScore) { bestScore=score; best=line; best.target=c.id; best.requiredHit=true; target=&c; }
     }
     if(!target) { t3Miss(t3Why); return false; }
-    auto* task=dynamic_cast<CControlledTask*>(unit->GetTask());
+    auto* task=dynamic_cast<CLeaseTask*>(unit->GetTask());
     if(!task) {
-        task=ai->GetBuilderManager()->EnqueueControlled(this,unit->GetTask());
+        task=ai->GetBuilderManager()->EnqueueLease(this,unit->GetTask());
         ai->GetBuilderManager()->AssignTask(unit,task);
         if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); t3Miss("task_refused"); return false; }
         s.started=frame; s.conceal.requested=unit->GetUnit()->IsCloaked(); s.failed=0; ++operation;
@@ -422,7 +422,7 @@ AIFloat3 CCommanderController::DoctrineGoal(CCircuitUnit* unit,State& s,const AI
 bool CCommanderController::Doctrine(CCircuitUnit* unit,State& s,int frame) {
     auto& d=s.doctrine;
     auto* current=unit->GetTask();
-    auto* task=dynamic_cast<CControlledTask*>(current);
+    auto* task=dynamic_cast<CLeaseTask*>(current);
     const auto release=[&](const char* why,bool resume) {
         if(!d.active) return false;
         ai->LOG("[CommanderDoctrine] unit=%i action=end reason=%s was=%s frame=%i",unit->GetId(),why,d.reason,frame);
@@ -571,7 +571,7 @@ bool CCommanderController::Doctrine(CCircuitUnit* unit,State& s,int frame) {
         }
         if(goal.y>=0 && OnMap(goal) && ai->GetTerrainManager()->CanReachAt(unit,goal,64)) {
             if(!task) {
-                task=ai->GetBuilderManager()->EnqueueControlled(this,current);
+                task=ai->GetBuilderManager()->EnqueueLease(this,current);
                 ai->GetBuilderManager()->AssignTask(unit,task);
                 if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); return false; }
                 s.started=frame; s.conceal.requested=cloaked; s.failed=0; ++operation;
@@ -599,7 +599,7 @@ bool CCommanderController::Doctrine(CCircuitUnit* unit,State& s,int frame) {
     // 3. Retreat (or stand still cloaked).
     if(!task) {
         // Drop the work that held us here; the ladder offers new work later.
-        task=ai->GetBuilderManager()->EnqueueControlled(this,nullptr);
+        task=ai->GetBuilderManager()->EnqueueLease(this,nullptr);
         ai->GetBuilderManager()->AssignTask(unit,task);
         if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); return false; }
         s.started=frame; s.conceal.requested=cloaked; ++operation;

@@ -9,6 +9,7 @@
 #define SRC_CIRCUIT_TASK_FIGHTER_FIGHTERTASK_H_
 
 #include "task/UnitTask.h"
+#include "task/fighter/SeaDecision.h"
 #include "util/Defines.h"
 
 namespace circuit {
@@ -19,7 +20,7 @@ class CEnemyInfo;
 
 class IFighterTask: public IUnitTask {
 public:
-	enum class FightType: char {RALLY = 0, GUARD, DEFEND, SCOUT, RAID, ATTACK, BOMB, MELEE, ARTY, AA, AH, SUPPORT, SUPER, ROUTE, FERRY, WAVE, GOAL, _SIZE_};  // GOAL: CDebugGoalTask (debug-widget-test)
+	enum class FightType: char {RALLY = 0, GUARD, DEFEND, SCOUT, RAID, ATTACK, BOMB, MELEE, ARTY, AA, AH, SUPPORT, SUPER, ROUTE, FERRY, WAVE, GOAL, ENGAGE, _SIZE_};  // GOAL: CDebugGoalTask (debug-widget-test); ENGAGE: D-440 CEngagementTask, mirrored in data/script/src/task.as
 	using FT = std::underlying_type<FightType>::type;
 
 protected:
@@ -45,6 +46,12 @@ public:
 	const springai::AIFloat3& GetPosition() const { return position; }
 
 	float GetAttackPower() const { return attackPower; }
+	const SSeaDecision& GetSeaDecision() const { return seaDecision; }
+	int GetSeaDebugId() const { return seaDebugId; }
+	void SetSeaDebugId(int id) { seaDebugId = id; }
+	void ClearSeaDecision() { seaDecision = SSeaDecision{}; }
+	bool CapturesSeaDecision() const;
+	std::string DescribeSeaTask() const;
 	CEnemyInfo* GetTarget() const { return target; }
 	void ClearTarget() { target = nullptr; }  // Only for ~CEnemyUnit
 
@@ -67,6 +74,8 @@ protected:
 	static F3Vec enemyPositions;  // NOTE: micro-opt
 
 	int attackFrame;
+	SSeaDecision seaDecision;
+	int seaDebugId = 0;
 
 private:  // NOTE: Never assign directly, use SetTarget() to avoid access to a dead target
 	CEnemyInfo* target;

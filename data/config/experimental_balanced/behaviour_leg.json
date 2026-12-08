@@ -749,11 +749,14 @@
 			"legrezbot": {
 				"role": ["support"],
 				"attribute": ["rare"],
+				"controller": "t1_rezzer",  // D-514: repair crew of the battle group
+				"retreat": 0.4,  // D-514: was the builder default (0.8 to 0.89)
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"legaabot": {
 				"role": ["anti_air"],
+				"controller": "t1_aa",  // D-509: anti-air escort of the battle group
 				"threat": {"air": 1.0, "surf": 0.0, "water": 0.0, "default": 1.0},
 				"power": 1.0
 			},
@@ -1179,19 +1182,23 @@
 				"power": 1.0
 			},
 			"legnavyfrigate": {
+				"standoff": 0.90,
 				"role": ["assault", "air"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"legnavydestro": {
+				"standoff": 0.90,
 				"role": ["assault", "skirmish", "raider"],
 				"attribute": ["rare"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
 			"legnavyartyship": {
+				"standoff": 0.90,
 				"role": ["artillery"],
 				"attribute": ["support"],
+				"build": false,
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
@@ -1200,6 +1207,30 @@
 				"attribute": ["anti_sub"],
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
+			},
+			"leganavycruiser": {
+				"standoff": 0.90,
+				"role": ["assault", "skirmish", "naval", "anti_sub"]
+			},
+			"leganavybattleship": {
+				"standoff": 0.90,
+				"role": ["heavy", "assault", "naval"]
+			},
+			"leganavyartyship": {
+				"standoff": 0.90,
+				"role": ["artillery", "naval"]
+			},
+			"leganavymissileship": {
+				"standoff": 0.90,
+				"role": ["artillery", "naval"]
+			},
+			"leganavyflagship": {
+				"standoff": 0.90,
+				"role": ["super", "assault", "naval"]
+			},
+			"leganavyantiswarm": {
+				"standoff": 0.90,
+				"role": ["assault", "skirmish", "naval"]
 			},
 	
 			// LEGION HOVERS
@@ -1232,5 +1263,12 @@
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			}
+		},
+
+		// D-509: with Legion loaded the battle group's anti-air escorts include its AA bot
+		// (an array replaces the base list: behaviour.json t1_cortex_group ranks.air)
+		"formations": {
+			"t1_cortex_group": {"ranks": {"air": {"units": ["armjeth", "corcrash", "legaabot"]},
+				"repair": {"units": ["armrectr", "cornecro", "legrezbot"]}}}  // D-514
 		}
 	}

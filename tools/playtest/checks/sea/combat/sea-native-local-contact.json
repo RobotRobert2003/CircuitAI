@@ -1,0 +1,19 @@
+{
+  "stop_minute":5,
+  "expect":[
+    {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"wave","pattern":"\\[SEA\\]\\[NativeWave\\].*release=.*ships=5/5","scope":"any","by_minute":2},
+    {"key":"mid-sea-seen","pattern":"\\[SeaArena\\].*detected.*unit=corroy","scope":"any","after_key":"wave","by_minute":3},
+    {"key":"sector","pattern":"\\[SEA\\]\\[NativeWaveFocus\\] team=0 .*radius=472","scope":"any","by_minute":1},
+    {"key":"selected","pattern":"\\[SEA\\]\\[Target\\] unit=\\d+ def=armcrus target=(?P<victim>\\d+)","scope":"any","after_key":"wave","by_minute":3},
+    {"key":"damage","pattern":"\\[SeaArena\\].*enemy id=(?P<victim>\\d+) team=1 unit=corroy .*share=0\\.[0-6]\\d\\d","scope":"any","same_as":"selected","after_key":"selected","by_minute":4},
+    {"key":"kill","pattern":"\\[SeaArena\\].*death id=(?P<victim>\\d+) team=1 .*unit=corroy","scope":"any","same_as":"selected","after_key":"damage","by_minute":5}
+  ],
+  "forbid":[
+    {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+    {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"},
+    {"key":"route-owner","pattern":"\\[SEA\\]\\[NativeSurface\\] route-owner violation","scope":"any"},
+    {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+    {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

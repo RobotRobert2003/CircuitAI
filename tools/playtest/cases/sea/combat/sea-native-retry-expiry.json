@@ -1,0 +1,22 @@
+{
+  "name": "sea-native-retry-expiry",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300,4400],[12925,4000]],
+  "checks": "sea-native-retry-expiry",
+  "patrol_observer": true,
+  "settings": {
+    "NativeSurfaceWaveMinPower":"1.0f",
+    "MilitaryAttackThreshold":"1.0f",
+    "NativeSurfaceWaveTimeoutSeconds":"30"
+  },
+  "remove_units": [{"team":0,"unit":"armpship","second":140}],
+  "groups":[
+    {"unit":"armsy","team":0,"count":1,"position":[2300,4400]},
+    {"unit":"armroy","team":0,"count":3,"position":[2700,4400],"columns":3,"spacing":140},
+    {"unit":"armpship","team":0,"count":2,"position":[2750,4550],"columns":2,"spacing":140},
+    {"unit":"armpship","team":0,"count":2,"position":[2750,4550],"columns":2,"spacing":140,"after_seconds":160},
+    {"unit":"corsy","team":1,"count":1,"position":[12925,4000]}
+  ]
+}

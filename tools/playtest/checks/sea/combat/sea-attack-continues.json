@@ -1,0 +1,17 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "six-attack", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=6 ", "scope": "any", "by_minute": 2},
+    {"key": "losses", "pattern": "\\[SeaArena\\].*fixture_removed team=0 unit=armroy count=4", "scope": "any", "after_key": "six-attack", "by_minute": 2},
+    {"key": "two-continue", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=2 ", "scope": "any", "after_key": "losses", "by_minute": 4}
+  ],
+  "forbid": [
+    {"key": "minimum-return", "pattern": "hold below minimum attack ships|attack admission waits for minimum pack ships=2", "scope": "any", "after_key": "six-attack"},
+    {"key": "maintenance-stop", "pattern": "\\[SEA\\]\\[Packet\\] maintenance regroup body=", "scope": "any", "after_key": "six-attack"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

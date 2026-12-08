@@ -1,0 +1,20 @@
+{
+  "name": "sea-aa-legion-t1-guard",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "storage_scenario": "sea-aa-legion-t1-guard",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-aa-legion-t1-guard.json",
+  "native_task_observer": true,
+  "settings": {
+    "RR04Combat": "true",
+    "NativeSurfaceCombat": "true",
+    "FleetOperations": "false"
+  },
+  "groups": [
+    {"unit": "legsy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "legnavydestro", "team": 0, "count": 1, "position": [3000, 4400]},
+    {"unit": "legnavyaaship", "team": 0, "count": 3, "position": [3100, 4400], "columns": 3, "spacing": 80}
+  ]
+}

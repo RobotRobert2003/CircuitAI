@@ -1,0 +1,25 @@
+{
+  "name": "sea-rr04-t2-heavy-stream-cortex",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-rr04-t2-heavy-stream-cortex.json",
+  "settings": {
+    "RR04MinimumAA": 0,
+    "RR04MinimumCruisers": 0,
+    "RR04MissileShips": 0,
+    "RR04HeavyFleetMetal": 0.0
+  },
+  "rr04_t1_production_observer": true,
+  "rr04_t2_factory_fixture": true,
+  "groups": [
+    {"unit": "corasy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "coracsub", "team": 0, "count": 3, "position": [2500, 4200], "columns": 3, "spacing": 120},
+    {"unit": "corantiship", "team": 0, "count": 1, "position": [2700, 4600]},
+    {"unit": "corsjam", "team": 0, "count": 1, "position": [2800, 4600]},
+    {"unit": "cormls", "team": 0, "count": 1, "position": [2900, 4600]},
+    {"unit": "corfship", "team": 0, "count": 5, "position": [3000, 4400], "columns": 5, "spacing": 100},
+    {"unit": "corshark", "team": 0, "count": 5, "position": [3000, 4700], "columns": 5, "spacing": 100}
+  ]
+}

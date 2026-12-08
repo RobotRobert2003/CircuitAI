@@ -1,0 +1,25 @@
+{
+  "name": "sea-attack-continues",
+  "map": "Supreme Isthmus v1.7",
+  "map_key": "supreme",
+  "storage_scenario": "sea-attack-continues",
+  "profile": "experimental_balanced",
+  "starts": [[7492, 1220], [4814, 11077]],
+  "checks": "sea/combat/sea-attack-continues.json",
+  "native_task_observer": true,
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "FleetOperations": "false",
+    "MilitaryAttackThreshold": "1.0f",
+    "MinimumAttackShips": "3",
+    "SquadMinShips": "5",
+    "SquadCasualtyLossShare": "0.75f"
+  },
+  "remove_units": [
+    {"team": 0, "unit": "armroy", "count": 4, "second": 90}
+  ],
+  "groups": [
+    {"unit": "armroy", "team": 0, "count": 6, "position": [6000, 1200], "columns": 3, "spacing": 140}
+  ]
+}

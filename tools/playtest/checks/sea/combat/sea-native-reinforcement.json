@@ -1,0 +1,22 @@
+{
+  "stop_minute": 8,
+  "expect": [
+    {"key": "loaded", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "first-wave", "pattern": "\\[SEA\\]\\[NativeWave\\].*release=.*ships=5/5", "scope": "any", "by_minute": 2},
+    {"key": "repair-departure", "pattern": "\\[NativeReinforceTest\\] one repair departure unit=\\d+", "scope": "any", "after_key": "first-wave", "by_minute": 2},
+    {"key": "repair-health", "pattern": "\\[NativeReinforceTest\\] repair health verified unit=\\d+", "scope": "any", "after_key": "repair-departure", "by_minute": 2},
+    {"key": "cruiser-joined", "pattern": "\\[SEA\\]\\[NativeReinforce\\].*joined unit=\\d+ def=armcrus .*distance=\\d+", "scope": "any", "after_key": "first-wave", "by_minute": 8},
+    {"key": "battleship-joined", "pattern": "\\[SEA\\]\\[NativeReinforce\\].*joined unit=\\d+ def=armbats .*distance=\\d+", "scope": "any", "after_key": "first-wave", "by_minute": 8},
+    {"key": "all-arrived", "pattern": "\\[NativeReinforceTest\\] all 3 late hulls rendezvoused", "scope": "any", "after_key": "first-wave", "by_minute": 8}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "transfer", "pattern": "\\[SEA\\]\\[NativeReinforce\\].*failed", "scope": "any"},
+    {"key": "premature-recall", "pattern": "\\[SEA\\]\\[NativeWave\\].*recall wave=", "scope": "any"},
+    {"key": "observer", "pattern": "\\[NativeReinforceTest\\].*ERROR|Error in.*sea_native_reinforcement_watch", "scope": "any"},
+    {"key": "route-owner", "pattern": "\\[SEA\\]\\[NativeSurface\\] route-owner violation", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

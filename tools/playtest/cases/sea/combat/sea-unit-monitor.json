@@ -1,0 +1,19 @@
+{
+  "name": "sea-unit-monitor",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "storage_scenario": "sea-unit-monitor",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-unit-monitor.json",
+  "unit_monitor_observer": true,
+  "settings": {
+    "RR04Combat": "true",
+    "NativeSurfaceCombat": "true",
+    "FleetOperations": "false"
+  },
+  "groups": [
+    {"unit": "armroy", "team": 0, "count": 6, "position": [3000, 4400], "columns": 3, "spacing": 80},
+    {"unit": "armaas", "team": 0, "count": 1, "position": [3150, 4400]}
+  ]
+}

@@ -169,6 +169,9 @@ inline void SBlockingMap::DelReservationUnderlay(int x, int z)
 
 inline bool SBlockingMap::IsZoneAlly(int xAlly, int zAlly) const
 {
+	if (xAlly < 0 || zAlly < 0 || xAlly >= columnsAlly || zAlly >= rowsAlly) {
+		return false;
+	}
 	const SBlockCellAlly& cell = gridAlly[zAlly * columnsAlly + xAlly];
 	return (cell.allyCount > 0) && (cell.ownCount == 0);
 }

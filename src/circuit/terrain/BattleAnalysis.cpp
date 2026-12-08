@@ -1515,7 +1515,9 @@ int CBattleAnalysis::GetSeaForceCount() {
             |(d->IsMex()?64:0)|(!observed?128:0)
             |(d->IsMobile() && d->IsAmphibious() && submerged?256:0)
             |(d->IsMobile() && d->IsSurfer()?512:0);
-        seaForces.push_back({p,d->GetCostM(),e->GetId(),d->GetId(),flags,body});
+        int owner=-1;
+        if (e->IsInLOS() && e->GetUnit()!=nullptr) owner=e->GetUnit()->GetTeam();
+        seaForces.push_back({p,d->GetCostM(),e->GetId(),d->GetId(),flags,body,owner});
     }
     std::sort(seaForces.begin(),seaForces.end(),[](const NavalForce& a,const NavalForce& b){return a.id<b.id;});
     return int(seaForces.size());

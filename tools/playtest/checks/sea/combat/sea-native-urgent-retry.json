@@ -1,0 +1,20 @@
+{
+  "stop_minute":7,
+  "expect":[
+    {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"first-wave","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*wave=2 release=.*ships=5/5","scope":"any","by_minute":2},
+    {"key":"losses","pattern":"\\[SeaArena\\].*fixture_removed team=0 unit=armpship count=2","scope":"any","by_minute":3},
+    {"key":"recall","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*recall wave=2 .*next=0 destroyed=2","scope":"any","after_key":"losses","by_minute":3},
+    {"key":"urgent-before-expiry","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*wave=3 release=home defense ships=3/3 .*staged=0","scope":"any","after_key":"recall","by_minute":3.3},
+    {"key":"home-target","pattern":"\\[SEA\\]\\[Target\\] unit=\\d+ def=armcrus target=(?P<victim>\\d+)","scope":"any","after_minute":2.7,"after_key":"urgent-before-expiry","by_minute":6},
+    {"key":"home-kill","pattern":"\\[SeaArena\\].*death id=(?P<victim>\\d+) team=1 .*unit=corroy","scope":"any","same_as":"home-target","after_key":"home-target","by_minute":6.5},
+    {"key":"return-to-objective","pattern":"\\[SEA\\]\\[NativeWave\\] body=0 home defense=false wave=3","scope":"any","after_minute":3.3,"after_key":"home-kill","by_minute":7}
+  ],
+  "forbid":[
+    {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+    {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"},
+    {"key":"route-owner","pattern":"\\[SEA\\]\\[NativeSurface\\] route-owner violation","scope":"any"},
+    {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+    {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

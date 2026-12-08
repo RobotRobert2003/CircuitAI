@@ -1,0 +1,13 @@
+{
+  "stop_minute": 1.5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "gate", "pattern": "\\[RR04GateProbe\\] before=0 queued=0 during=0 after=0", "scope": "any", "by_minute": 1}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "probe", "pattern": "\\[RR04(?:T1Ratio|Gate)Probe\\] ERROR", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"}
+  ]
+}

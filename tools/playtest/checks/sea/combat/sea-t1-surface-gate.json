@@ -1,0 +1,15 @@
+{
+  "stop_minute": 7,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "surface-before-second-fusion", "pattern": "\\[SeaArena\\].* finished .*team=0 unit=arm(pship|roy)", "scope": "any", "by_minute": 3},
+    {"key": "second-fusion", "pattern": "\\[SeaArena\\].* spawn .*team=0 unit=armuwfus", "scope": "any", "after_key": "surface-before-second-fusion", "by_minute": 3.5},
+    {"key": "sub-stream-after-second-fusion", "pattern": "\\[SEA\\]\\[SubStream\\] recruit=armsub", "scope": "any", "after_key": "second-fusion", "by_minute": 5.5}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena|Removed widget: SEA combat arena", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

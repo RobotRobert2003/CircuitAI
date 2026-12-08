@@ -25,6 +25,8 @@ public:
 	virtual void Update() override;
 
 	virtual void OnUnitIdle(CCircuitUnit* unit) override;
+    void SetAttackFocus(const springai::AIFloat3& pos, float radius);
+	void SetNavalCombat(const SNavalCombat& value) override;
 
 private:
 	void FindTarget();
@@ -33,9 +35,22 @@ private:
 	void ApplyFrontPos(const CQueryPathMulti* query);
 	void FallbackBasePos();
 	void ApplyBasePos(const CQueryPathSingle* query);
+    void FallbackFocusPos();
+    void ApplyFocusPos(const CQueryPathSingle* query, unsigned revision);
+    bool HoldForStaticDefence();
+    bool HoldForAttackPack();
 	void Fallback();
 
 	float minPower;
+    springai::AIFloat3 attackFocus = springai::AIFloat3(-1.f, 0.f, -1.f);
+    float attackFocusRadius = 0.f;
+	unsigned navalRevision = 0;
+    bool staticDefenceWait = false;
+    bool staticDefenceOrder = false;
+    int staticDefenceNextFrame = -1;
+    int attackPackNextFrame = -1;
+    float staticDefenceRange = 0.f;
+    springai::AIFloat3 staticDefenceTarget = springai::AIFloat3(-1.f, 0.f, -1.f);
 };
 
 } // namespace circuit

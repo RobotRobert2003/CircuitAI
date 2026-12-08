@@ -6,6 +6,8 @@
  */
 
 #include "task/fighter/SquadTask.h"
+#include "task/fighter/NavalFormation.h"
+#include "task/fighter/StaticDefencePolicy.h"
 #include "task/IdleTask.h"
 #include "map/InfluenceMap.h"
 #include "map/ThreatMap.h"
@@ -18,6 +20,7 @@
 #include "CircuitAI.h"
 #include "util/Utils.h"
 
+#include "AISCommands.h"
 #include "Log.h"
 
 #include <cmath>
@@ -46,11 +49,24 @@ ISquadTask::~ISquadTask()
 {
 }
 
+bool ISquadTask::IsSupportFollower(const CCircuitDef* def) const
+{
+	// Task-scoped policy is set before assignment, carried into promotion,
+	// and checked on merge; ordinary support squads retain their behavior.
+	return !supportAsCombat && def->IsRoleSupport();
+}
+
 void ISquadTask::AssignTo(CCircuitUnit* unit)
 {
 	IFighterTask::AssignTo(unit);
-
 	CCircuitDef* cdef = unit->GetCircuitDef();
+	// Casualties must be counted in every SEA-owned combat phase. A fleet can
+	// spend most of a fight in DEFEND while its packet holds or approaches;
+	// waiting for ATTACK promotion made a surviving unit's losses invisible.
+	if (casualtyRecovery != nullptr) {
+		casualtyRecovery->Add(unit->GetId());
+	}
+
 	const float range = cdef->GetMinRange();
 	rangeUnits[range].insert(unit);
 
@@ -65,11 +81,11 @@ void ISquadTask::AssignTo(CCircuitUnit* unit)
 		highestRange = std::max(highestRange, cdef->GetMaxRange());
 		lowestSpeed  = std::min(lowestSpeed,  cdef->GetSpeed());
 		highestSpeed = std::max(highestSpeed, cdef->GetSpeed());
-		if (cdef->IsRoleSupport()) {
+		if (IsSupportFollower(cdef)) {
 			return;
 		}
 		if ((leader->GetArea() == nullptr) ||
-			leader->GetCircuitDef()->IsRoleSupport() ||
+			IsSupportFollower(leader->GetCircuitDef()) ||
 			((unit->GetArea() != nullptr) && (unit->GetArea()->percentOfMap < leader->GetArea()->percentOfMap)))
 		{
 			leader = unit;
@@ -80,6 +96,29 @@ void ISquadTask::AssignTo(CCircuitUnit* unit)
 void ISquadTask::RemoveAssignee(CCircuitUnit* unit)
 {
 	IFighterTask::RemoveAssignee(unit);
+	if (casualtyRecovery != nullptr
+		&& casualtyRecovery->members.find(unit->GetId()) != casualtyRecovery->members.end()) {
+		if (handlingDestroyedUnit) {
+			if (casualtyRecovery->Destroy(unit->GetId())) {
+				casualtyRecovery->NoteContact(manager->GetCircuit()->GetLastFrame());
+			}
+			if (casualtyRecovery->triggered) {
+				casualtyRecovery->triggered = false;
+				recoveryNextMoveFrame = manager->GetCircuit()->GetLastFrame();
+				recoveryPatrolStep = 0;
+				SetTarget(nullptr);
+				state = State::REGROUP;
+				manager->GetCircuit()->LOG(
+					"SEA_RECOVERY: fleet lost=%i/%i live=%i target=%i home=%.0f,%.0f",
+					casualtyRecovery->destroyed, casualtyRecovery->committed,
+					int(casualtyRecovery->members.size()), casualtyRecovery->target,
+					casualtyRecovery->homeX, casualtyRecovery->homeZ);
+			}
+		} else {
+			// A transfer is not a loss. A receiving fleet task re-adds the ID.
+			casualtyRecovery->Remove(unit->GetId());
+		}
+	}
 
 	CCircuitDef* cdef = unit->GetCircuitDef();
 	const float range = cdef->GetMinRange();
@@ -107,7 +146,7 @@ void ISquadTask::Merge(ISquadTask* task)
 	const std::shared_ptr<CPathInfo>& lPath = leader->GetTravelAct()->GetPath();
 	for (CCircuitUnit* unit : rookies) {
 		unit->SetTask(this);
-		if (unit->GetCircuitDef()->IsRoleSupport()) {
+		if (IsSupportFollower(unit->GetCircuitDef())) {
 			continue;
 		}
 		unit->GetTravelAct()->SetPath(lPath);
@@ -122,8 +161,215 @@ void ISquadTask::Merge(ISquadTask* task)
 	for (const auto& kv : rangers) {
 		rangeUnits[kv.first].insert(kv.second.begin(), kv.second.end());
 	}
-
 	FindLeader(rookies.begin(), rookies.end());
+	if (navalFormationColumns>0 && pPath != nullptr
+		&& pPath->posPath.size()>=2) ActivePath(lowestSpeed);
+}
+
+void ISquadTask::OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
+{
+	handlingDestroyedUnit = true;
+	IFighterTask::OnUnitDestroyed(unit, attacker);
+	handlingDestroyedUnit = false;
+}
+
+void ISquadTask::SetCasualtyRecovery(
+	const std::shared_ptr<squad_recovery::SState>& recovery)
+{
+	casualtyRecovery = recovery;
+}
+
+void ISquadTask::CopyCasualtyRecoveryFrom(const ISquadTask& other)
+{
+	casualtyRecovery = other.casualtyRecovery;
+	staticDefenceMinimumShips = other.staticDefenceMinimumShips;
+	staticDefenceRangeMargin = other.staticDefenceRangeMargin;
+	minimumAttackShips = other.minimumAttackShips;
+	navalFormationColumns = other.navalFormationColumns;
+	navalFormationLaneSpacing = other.navalFormationLaneSpacing;
+	navalFormationRowSpacing = other.navalFormationRowSpacing;
+	recoveryNextMoveFrame = other.recoveryNextMoveFrame;
+	recoveryPatrolStep = other.recoveryPatrolStep;
+}
+
+void ISquadTask::CopyNavalCombatPolicyFrom(const ISquadTask& other)
+{
+	SetNavalCombat(other.navalCombat);
+	supportAsCombat = other.supportAsCombat;
+	combatRetreat = other.combatRetreat;
+}
+
+void ISquadTask::SetStaticDefencePolicy(int minimumShips, float rangeMargin)
+{
+	staticDefenceMinimumShips = std::isfinite(rangeMargin) && minimumShips > 0
+		? minimumShips : 0;
+	staticDefenceRangeMargin = staticDefenceMinimumShips > 0
+		? std::max(0.f, rangeMargin) : 0.f;
+}
+
+bool ISquadTask::RequiresStaticDefencePack(float staticRange) const
+{
+	const int live=casualtyRecovery == nullptr
+		? int(units.size()) : std::max(int(units.size()),int(casualtyRecovery->members.size()));
+	return static_defence::RequiresPack(lowestRange, staticRange, live,
+		staticDefenceMinimumShips, staticDefenceRangeMargin);
+}
+
+bool ISquadTask::StaticDefencePackReady(float staticRange) const
+{
+	return staticDefenceMinimumShips>0 && !RequiresStaticDefencePack(staticRange);
+}
+
+bool ISquadTask::RequiresStaticDefencePack(float staticRange,int liveShips) const
+{
+	return static_defence::RequiresPack(lowestRange,staticRange,liveShips,
+		staticDefenceMinimumShips,staticDefenceRangeMargin);
+}
+
+void ISquadTask::SetMinimumAttackShips(int minimumShips)
+{
+	minimumAttackShips=std::max(0,minimumShips);
+}
+
+void ISquadTask::SetNavalFormation(int columns, float laneSpacing, float rowSpacing)
+{
+	navalFormationColumns=std::clamp(columns,0,12);
+	navalFormationLaneSpacing=std::isfinite(laneSpacing)
+		? std::clamp(laneSpacing,0.f,256.f) : 0.f;
+	navalFormationRowSpacing=std::isfinite(rowSpacing)
+		? std::clamp(rowSpacing,0.f,256.f) : 0.f;
+}
+
+bool ISquadTask::AttackPackReady() const
+{
+	return static_defence::AttackPackReady(int(units.size()),minimumAttackShips);
+}
+
+bool ISquadTask::CanMergeCasualtyRecovery(const ISquadTask& other) const
+{
+	if (casualtyRecovery == other.casualtyRecovery) return true;
+	return casualtyRecovery != nullptr && other.casualtyRecovery != nullptr
+		&& casualtyRecovery->policy.SameAs(other.casualtyRecovery->policy)
+		&& std::abs(casualtyRecovery->homeX - other.casualtyRecovery->homeX) <= SQUARE_SIZE * 8
+		&& std::abs(casualtyRecovery->homeZ - other.casualtyRecovery->homeZ) <= SQUARE_SIZE * 8;
+}
+
+void ISquadTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
+{
+	if (!combatRetreat) return;
+	IFighterTask::OnUnitDamaged(unit, attacker);
+}
+
+bool ISquadTask::UpdateCasualtyRecovery()
+{
+	if (!combatRetreat || casualtyRecovery == nullptr || !casualtyRecovery->active) return false;
+	if (units.empty() || leader == nullptr) return true;
+	CCircuitAI* circuit = manager->GetCircuit();
+	const int frame = circuit->GetLastFrame();
+	const int claimed=static_cast<CMilitaryManager*>(manager)
+		->ClaimSquadCasualtyRecovery(this);
+	if (claimed>0) {
+		manager->GetCircuit()->LOG(
+			"SEA_RECOVERY_CLAIM: ships=%i task=%i recovery=1",
+			claimed, int(GetSeaDebugId()));
+	}
+	std::vector<std::pair<float,float>> positions;
+	std::vector<CCircuitUnit*> recoveryUnits;
+	positions.reserve(casualtyRecovery->members.size());
+	recoveryUnits.reserve(casualtyRecovery->members.size());
+	for (const int id : casualtyRecovery->members) {
+		CCircuitUnit* member = manager->GetCircuit()->GetTeamUnit(id);
+		if (member == nullptr) continue;
+		const AIFloat3 pos=member->GetPos(frame);
+		positions.emplace_back(pos.x,pos.z);
+		recoveryUnits.push_back(member);
+	}
+	// Lock recovery to the first reachable survivor medoid. Replacements join
+	// this forward rally; admitting each new hull must not move the whole fleet
+	// toward the yard and issue a fresh formation order to every member.
+	if (casualtyRecovery->rallyX<0.f || casualtyRecovery->rallyZ<0.f) {
+		auto best=squad_recovery::EasiestRendezvous(positions);
+		double bestCost=std::numeric_limits<double>::max();
+		CTerrainManager* terrainMgr=circuit->GetTerrainManager();
+		for (const auto& candidate:positions) {
+			const AIFloat3 point(candidate.first,0.f,candidate.second);
+			bool reachable=true;
+			double cost=0;
+			for (size_t i=0;i<recoveryUnits.size();++i) {
+				CCircuitUnit* member=recoveryUnits[i];
+				if (!terrainMgr->CanMoveToPos(member->GetArea(),point)) { reachable=false; break; }
+				const double dx=positions[i].first-candidate.first;
+				const double dz=positions[i].second-candidate.second;
+				cost+=dx*dx+dz*dz;
+			}
+			if (reachable && cost<bestCost) { bestCost=cost; best=candidate; }
+		}
+		casualtyRecovery->rallyX=bestCost<1e30 ? best.first : casualtyRecovery->homeX;
+		casualtyRecovery->rallyZ=bestCost<1e30 ? best.second : casualtyRecovery->homeZ;
+		casualtyRecovery->rallyMemberCount=recoveryUnits.size();
+	}
+	const AIFloat3 recoveryRally(casualtyRecovery->rallyX,0.f,casualtyRecovery->rallyZ);
+	const float regroupRadius = casualtyRecovery->policy.regroupRadius;
+	const bool compact=squad_recovery::ChainConnected(positions,regroupRadius);
+	const bool enoughMembers =
+		int(casualtyRecovery->members.size()) >= casualtyRecovery->target;
+	const bool rebuilt = casualtyRecovery->RebuiltLongEnough(frame);
+	const bool quiet = enoughMembers && squad_recovery::QuietElapsed(
+		casualtyRecovery->lastContactFrame, frame,
+		casualtyRecovery->policy.quietSeconds);
+	if ((compact || quiet || rebuilt) && enoughMembers
+		&& static_cast<CMilitaryManager*>(manager)
+			->ReleaseSquadCasualtyRecovery(this, quiet || rebuilt)) {
+		// The transfer may have emptied and aborted this task.
+		return true;
+	}
+	if (frame >= casualtyRecovery->nextDiagnosticFrame) {
+		manager->GetCircuit()->LOG(
+			"SEA_RECOVERY_WAIT: members=%i target=%i compact=%i quiet=%i outside=%i distance=%.0f",
+			int(casualtyRecovery->members.size()), casualtyRecovery->target,
+			int(compact), int(quiet), -1, 0.f);
+		casualtyRecovery->nextDiagnosticFrame = frame + 30 * FRAMES_PER_SEC;
+	}
+	const int nextFrame = circuit->GetLastFrame();
+	if (nextFrame < recoveryNextMoveFrame) return true;
+	recoveryNextMoveFrame = nextFrame + casualtyRecovery->policy.moveSeconds * FRAMES_PER_SEC;
+	++recoveryPatrolStep;
+
+	// Recovery is exceptional rather than a per-frame path. At most eight
+	// same-area candidates are checked per surviving unit per bounded interval;
+	// no worker, allocation or target scan is added to the ordinary combat loop.
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	std::sort(recoveryUnits.begin(),recoveryUnits.end(),[](CCircuitUnit* a,CCircuitUnit* b) {
+		return a->GetId()<b->GetId();
+	});
+	const int columns=std::max(1,std::min(navalFormationColumns>0 ? navalFormationColumns : 5,
+		int(recoveryUnits.size())));
+	for (int slot=0;slot<int(recoveryUnits.size());++slot) {
+		CCircuitUnit* unit=recoveryUnits[slot];
+		const float column=float(slot%columns)-float(std::min(columns,
+			int(recoveryUnits.size())-slot/columns*columns)-1)*.5f;
+		const float lane=navalFormationLaneSpacing>0.f ? navalFormationLaneSpacing : 72.f;
+		const float row=navalFormationRowSpacing>0.f ? navalFormationRowSpacing : 96.f;
+		AIFloat3 formation(recoveryRally.x+column*lane,recoveryRally.y,
+			recoveryRally.z+float(slot/columns)*row);
+		AIFloat3 best = terrainMgr->GetMovePosition(unit->GetArea(), formation);
+		// GetMovePosition has already corrected a slot into this hull's reachable
+		// move layer. Rechecking the static area snapshot here can strand a ship
+		// when the fleet formation crosses a refreshed area boundary: no MOVE is
+		// emitted even though the engine can route the corrected point.
+		if (!geom::is_valid(best)) continue;
+		// Recovery also gathers ships that do not yet have a travel action.
+		if (ITravelAction* travelAct = unit->GetTravelAct(); travelAct != nullptr) {
+			travelAct->StateWait();
+		}
+		TRY_UNIT(circuit, unit,
+			unit->CmdSetTarget(nullptr);
+			unit->Gather(best,
+				nextFrame + casualtyRecovery->policy.moveSeconds * FRAMES_PER_SEC * 2);
+			unit->CmdWantedSpeed(FormationMoveSpeed());
+		)
+	}
+	return true;
 }
 
 const AIFloat3& ISquadTask::GetLeaderPos(int frame) const
@@ -140,7 +386,7 @@ void ISquadTask::FindLeader(decltype(units)::iterator itBegin, decltype(units)::
 			highestRange = std::max(highestRange, ass->GetCircuitDef()->GetMaxRange());
 			lowestSpeed  = std::min(lowestSpeed,  ass->GetCircuitDef()->GetSpeed());
 			highestSpeed = std::max(highestSpeed, ass->GetCircuitDef()->GetSpeed());
-			if (!ass->GetCircuitDef()->IsRoleSupport()) {
+			if (!IsSupportFollower(ass->GetCircuitDef())) {
 				leader = ass;
 				++itBegin;
 				break;
@@ -153,11 +399,11 @@ void ISquadTask::FindLeader(decltype(units)::iterator itBegin, decltype(units)::
 		highestRange = std::max(highestRange, ass->GetCircuitDef()->GetMaxRange());
 		lowestSpeed  = std::min(lowestSpeed,  ass->GetCircuitDef()->GetSpeed());
 		highestSpeed = std::max(highestSpeed, ass->GetCircuitDef()->GetSpeed());
-		if (ass->GetCircuitDef()->IsRoleSupport() || (ass->GetArea() == nullptr)) {
+		if (IsSupportFollower(ass->GetCircuitDef()) || (ass->GetArea() == nullptr)) {
 			continue;
 		}
 		if ((leader->GetArea() == nullptr) ||
-			leader->GetCircuitDef()->IsRoleSupport() ||
+			IsSupportFollower(leader->GetCircuitDef()) ||
 			(ass->GetArea()->percentOfMap < leader->GetArea()->percentOfMap))
 		{
 			leader = ass;
@@ -190,13 +436,16 @@ ISquadTask* ISquadTask::CheckMergeTask()
 
 	const std::set<IFighterTask*>& tasks = static_cast<CMilitaryManager*>(manager)->GetTasks(fightType);
 	for (const IFighterTask* candidate : tasks) {
-		if ((candidate == this)
-			|| (candidate->GetAttackPower() < attackPower)
-			|| !candidate->CanAssignTo(leader))
-		{
+		if (candidate == this) {
 			continue;
 		}
 		const ISquadTask* candy = static_cast<const ISquadTask*>(candidate);
+		const bool recoveryCandidate = candy->IsCasualtyRecoveryActive();
+		if (!CanMergeCasualtyRecovery(*candy)
+			|| !candidate->CanAssignTo(leader)
+			|| (!recoveryCandidate && candidate->GetAttackPower() < attackPower)) {
+			continue;
+		}
 
 		const AIFloat3& tp = candy->GetLeaderPos(frame);
 		const AIFloat3& taskPos = geom::is_valid(tp) ? tp : pos;
@@ -257,6 +506,14 @@ void ISquadTask::ReleaseStragglers(const std::vector<CCircuitUnit*>& stragglers,
 
 bool ISquadTask::IsMustRegroup()
 {
+	// SEA packet policy admits a compact fleet before ATTACK and joins
+	// reinforcements to the live task. Combat-time cohesion is decided there
+	// against local enemy metal; the generic naval formation must not park a
+	// winning fleet just because its members are pursuing different contacts.
+	if (navalFormationColumns > 0) {
+		state = State::ROAM;
+		return false;
+	}
 	if ((State::ENGAGE == state) || (updCount % 16 != 15)) {
 		return false;
 	}
@@ -386,8 +643,63 @@ bool ISquadTask::IsMustRegroup()
 
 void ISquadTask::ActivePath(float speed)
 {
-	for (CCircuitUnit* unit : units) {
-		unit->GetTravelAct()->SetPath(pPath, speed);
+	// A merged or externally controlled assignee can have cleared its action
+	// list while this path query was in flight. Never hand a completed path to
+	// a different owner or to a unit without a live travel action.
+	const auto setPath = [this, speed](CCircuitUnit* unit,
+			const std::shared_ptr<CPathInfo>& path) {
+		if ((unit == nullptr) || (unit->GetTask() != this)) {
+			return;
+		}
+		ITravelAction* travelAct = unit->GetTravelAct();
+		if (travelAct != nullptr) {
+			travelAct->SetPath(path, speed);
+		}
+	};
+	if (navalFormationColumns<=0 || pPath->posPath.size()<2 || units.size()<=1) {
+		for (CCircuitUnit* unit : units) setPath(unit, pPath);
+		return;
+	}
+	std::vector<CCircuitUnit*> ordered(units.begin(),units.end());
+	std::sort(ordered.begin(),ordered.end(),[this](CCircuitUnit* a,CCircuitUnit* b) {
+		if (a==leader) return b!=leader;
+		if (b==leader) return false;
+		return a->GetId()<b->GetId();
+	});
+	const int columns=naval_formation::Columns(int(ordered.size()),navalFormationColumns);
+	CTerrainManager* terrainMgr=manager->GetCircuit()->GetTerrainManager();
+	for (int slot=0;slot<int(ordered.size());++slot) {
+		CCircuitUnit* unit=ordered[slot];
+		if (unit == nullptr) continue;
+		const naval_formation::SSlot formation=naval_formation::Slot(
+			slot,int(ordered.size()),columns,
+			navalFormationLaneSpacing,navalFormationRowSpacing);
+		std::shared_ptr<CPathInfo> formed=std::make_shared<CPathInfo>(pPath->isEndPos);
+		formed->path=pPath->path;
+		formed->start=pPath->start;
+		formed->posPath.reserve(pPath->posPath.size());
+		AIFloat3 previousValid=unit->GetLastPos();
+		bool valid=true;
+		for (size_t point=0;point<pPath->posPath.size();++point) {
+			const AIFloat3& original=pPath->posPath[point];
+			const AIFloat3& previous=pPath->posPath[point>0 ? point-1 : 0];
+			const AIFloat3& next=pPath->posPath[point+1<pPath->posPath.size() ? point+1 : point];
+			AIFloat3 direction=next-previous;
+			const float length=std::sqrt(direction.SqLength2D());
+			if (length<1.f) direction=AIFloat3(1.f,0.f,0.f);
+			else direction=AIFloat3(direction.x/length,0.f,direction.z/length);
+			AIFloat3 candidate(original.x-direction.z*formation.across-direction.x*formation.behind,
+				original.y, original.z+direction.x*formation.across-direction.z*formation.behind);
+			CTerrainManager::CorrectPosition(candidate);
+			if (!terrainMgr->CanMoveToPos(unit->GetArea(),candidate)
+				|| !terrainMgr->IsDirectPassable(unit->GetArea(),previousValid,candidate)) {
+				valid=false;
+				break;
+			}
+			formed->posPath.push_back(candidate);
+			previousValid=candidate;
+		}
+		setPath(unit, valid ? formed : pPath);
 	}
 }
 
@@ -443,6 +755,60 @@ void ISquadTask::Attack(const int frame)
 
 void ISquadTask::Attack(const int frame, const bool isGround)
 {
+	const auto ownedTravel = [this](CCircuitUnit* unit) -> ITravelAction* {
+		if ((unit == nullptr) || (unit->GetTask() != this)) {
+			return nullptr;
+		}
+		return unit->GetTravelAct();
+	};
+
+	// Standoff-capable naval squads never queue ATTACK. Each hull advances on
+	// MOVE and acquires the highest-metal eligible unit in its own range via
+	// BAR SET_TARGET, retaining that target while it remains shootable.
+	CCircuitDef* leaderDef = leader->GetCircuitDef();
+	if (leaderDef->GetStandoff() > 0.f
+			&& (leaderDef->IsFloater() || leaderDef->IsSurfer())) {
+		const bool capture = CapturesSeaDecision();
+		if (capture) {
+			seaDecision.microCandidates.clear();
+			seaDecision.microFrame = frame;
+		}
+		const int timeout = frame + FRAMES_PER_SEC * 10;
+		std::vector<CCircuitUnit*> ordered(units.begin(),units.end());
+		std::sort(ordered.begin(),ordered.end(),[this](CCircuitUnit* a,CCircuitUnit* b) {
+			if (a==leader) return b!=leader;
+			if (b==leader) return false;
+			return a->GetId()<b->GetId();
+		});
+		const int columns=naval_formation::Columns(
+			int(ordered.size()),std::max(1,navalFormationColumns));
+		const int rows=(int(ordered.size())-1)/columns+1;
+		const float rowCentre=float(rows-1)*.5f*navalFormationRowSpacing;
+		const AIFloat3 formationAnchor=leader->GetPos(frame);
+		for (int slot=0;slot<int(ordered.size());++slot) {
+			CCircuitUnit* unit=ordered[slot];
+			ITravelAction* travelAct = ownedTravel(unit);
+			if (travelAct == nullptr) continue;
+			if (unit->Blocker() != nullptr) {
+				if (capture) {
+					seaDecision.microCandidates.emplace_back();
+					SSeaCandidate& row = seaDecision.microCandidates.back();
+					row.ownHull = unit->GetId(); row.phase = "hull outcome";
+					row.x = -1.f; row.z = -1.f;
+					row.reason = "blocked by action owner; standoff not evaluated";
+				}
+				continue;
+			}
+			travelAct->StateWait();
+			const naval_formation::SSlot formation=naval_formation::Slot(
+				slot,int(ordered.size()),columns,
+				navalFormationLaneSpacing,navalFormationRowSpacing);
+			unit->DriveNavalStandoff(GetTarget(), timeout, capture ? &seaDecision : nullptr,
+				navalFormationColumns>0 ? &formationAnchor : nullptr,
+				formation.across,formation.behind-rowCentre);
+		}
+		return;
+	}
 	const AIFloat3& tPos = GetTarget()->GetPos();
 	const bool isRepeatAttack = (frame >= attackFrame + FRAMES_PER_SEC * 3);
 	attackFrame = isRepeatAttack ? frame : attackFrame;
@@ -454,10 +820,12 @@ void ISquadTask::Attack(const int frame, const bool isGround)
 	if (leader->GetCircuitDef()->IsPlane() || (std::fabs(dir.y) > leader->GetCircuitDef()->GetMaxRange() * 0.5f)) {
 		if (isRepeatAttack) {
 			for (CCircuitUnit* unit : units) {
+				ITravelAction* travelAct = ownedTravel(unit);
+				if (travelAct == nullptr) continue;
 				if (unit->Blocker() != nullptr) {
 					continue;  // Do not interrupt current action
 				}
-				unit->GetTravelAct()->StateWait();
+				travelAct->StateWait();
 
 				unit->Attack(GetTarget(), isGround, frame + FRAMES_PER_SEC * 60);
 			}
@@ -503,10 +871,12 @@ void ISquadTask::Attack(const int frame, const bool isGround)
 
 		int iterNum = 0;
 		for (CCircuitUnit* unit : kv.second) {
+			ITravelAction* travelAct = ownedTravel(unit);
+			if (travelAct == nullptr) continue;
 			if (unit->Blocker() != nullptr) {
 				continue;  // Do not interrupt current action
 			}
-			unit->GetTravelAct()->StateWait();
+			travelAct->StateWait();
 
 			if (isRepeatAttack
 				|| (unit->GetTarget() != GetTarget())

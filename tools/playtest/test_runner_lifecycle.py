@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,9 +17,36 @@ import t3_matrix
 import run_commander_regression
 import run_commander_performance
 import ranged_arena
+import run_sea
 
 
 class RunnerTests(unittest.TestCase):
+    def test_sea_match_launches_selected_engine(self):
+        with patch.object(run_sea.subprocess, 'run', return_value=Mock(returncode=0)) as run:
+            self.assertEqual(run_sea.run_match(['playtest'], Path('game'), True, 'checks', 8,
+                                             False, 'recoil_2026.09.03'), 0)
+        launch = run.call_args_list[0].args[0]
+        self.assertEqual(launch[launch.index('--engine') + 1], 'recoil_2026.09.03')
+
+    def test_sea_match_stops_after_watch_or_launch_failure(self):
+        for failed, error in (('launch', RuntimeError), ('watch', RuntimeError),
+                              ('watch', KeyboardInterrupt), (None, None)):
+            with self.subTest(failed=failed, error=error):
+                def invoke(command, **kwargs):
+                    if 'watch' not in command and not kwargs.get('check'):
+                        raise AssertionError('launch and stop must check failures')
+                    if error is not None and failed in command:
+                        raise error(failed)
+                    return Mock(returncode=1 if 'watch' in command else 0)
+                with patch.object(run_sea.subprocess,'run',side_effect=invoke) as run:
+                    if error is not None:
+                        with self.assertRaisesRegex(error,failed):
+                            run_sea.run_match(['playtest'],Path('game'),True,'checks',8,False)
+                    else:
+                        self.assertEqual(run_sea.run_match(['playtest'],Path('game'),True,'checks',8,False),1)
+                self.assertEqual(run.call_args.args[0],['playtest','stop','--dir','game'])
+                self.assertTrue(run.call_args.kwargs['check'])
+
     def judge(self, initial, checks, batches=(), alive=True, step=1, **options):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
@@ -186,6 +214,28 @@ class RunnerTests(unittest.TestCase):
         with patch.object(engine_process,'EngineProcess',return_value=process):
             with self.assertRaisesRegex(RuntimeError,'identity changed'):engine_process.attach(record,Path.cwd())
         process.terminate.assert_not_called();process.close.assert_called_once()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process handles')
+    def test_exited_process_with_retained_handle_is_not_an_attach_failure(self):
+        with subprocess.Popen([sys.executable, '-c', 'input()'], stdin=subprocess.PIPE) as child:
+            process=engine_process.EngineProcess(child.pid)
+            try:record=process.identity(Path.cwd())
+            finally:process.close()
+            child.communicate(input=b'\n',timeout=10)
+            self.assertIsNone(engine_process.attach(record,Path.cwd()))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process handles')
+    def test_image_query_failure_for_live_process_is_not_treated_as_exit(self):
+        api=Mock()
+        api.OpenProcess.return_value=1
+        api.GetProcessTimes.return_value=1
+        api.QueryFullProcessImageNameW.return_value=0
+        api.WaitForSingleObject.return_value=258
+        with patch.object(engine_process.ctypes,'WinDLL',return_value=api), \
+             patch.object(engine_process.ctypes,'get_last_error',return_value=31):
+            with self.assertRaises(OSError) as error:engine_process.EngineProcess(17)
+        self.assertEqual(error.exception.winerror,31)
+        api.CloseHandle.assert_called_once()
 
 
 class MatrixTests(unittest.TestCase):

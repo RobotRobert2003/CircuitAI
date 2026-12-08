@@ -374,7 +374,8 @@ void CRouteTask::Update()
         // last queued leg (MAX_MOVE_WAYPOINTS).
         if (!changed && !resume && TopUp(unit)) continue;
         bool retry=retryUnits.count(unit) && circuit->GetLastFrame()-lastIssue[unit]>=FRAMES_PER_SEC;
-        if (ManagedControl() && retry && circuit->GetCallback()->Unit_HasCommands(unit->GetId())) {
+        if ((ManagedControl() || maxDispatchWaypoints > 0) && retry
+            && circuit->GetCallback()->Unit_HasCommands(unit->GetId())) {
             // Idle events can describe an order just replaced by another
             // callback. Preserve that live queue; only repair an empty one.
             retryUnits.erase(unit);
@@ -453,6 +454,33 @@ void CRouteTask::SetRepairThreshold(float value)
 
 bool CRouteTask::SetSeaTarget(int id) { return SetPriorityTarget(id, false); }
 bool CRouteTask::SetNavalTarget(int id) { return SetPriorityTarget(id, true); }
+bool CRouteTask::SetNavalAttack(int id)
+{
+    if (!seaControl || id < 0) return false;
+    CCircuitAI* circuit = manager->GetCircuit();
+    CEnemyInfo* enemy = circuit->GetEnemyInfo(id);
+    if (enemy == nullptr || enemy->GetCircuitDef() == nullptr || !enemy->IsInRadarOrLOS()
+        || enemy->GetCircuitDef()->IsAbleToFly() || enemy->GetUnit() == nullptr) return false;
+    const auto data = enemy->GetData()->GetData();
+    if (data.losStatus & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL
+        | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD)) return false;
+
+    if (seaTarget >= 0) {
+        for (CCircuitUnit* unit : units) IssuePriorityTarget(unit, -1, navalTarget, landTarget);
+        seaTarget = -1;
+        landTarget = false;
+    }
+    const int timeout = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
+    for (CCircuitUnit* unit : units) {
+        if (!unit->GetCircuitDef()->HasSubToWater() && !unit->GetCircuitDef()->HasSurfToWater()
+            && !unit->GetCircuitDef()->HasSurfToLand() && !unit->GetCircuitDef()->HasSubToLand()) continue;
+        TRY_UNIT(circuit, unit,
+            unit->GetUnit()->Attack(enemy->GetUnit(),
+                UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);
+        )
+    }
+    return true;
+}
 
 void CRouteTask::IssuePriorityTarget(CCircuitUnit* unit, int id, bool naval, bool land)
 {
@@ -494,6 +522,7 @@ bool CRouteTask::SetPriorityTarget(int id, bool naval)
         if (data.losStatus & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL
             | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD)) return false;
         if (data.IsIgnore() && (!enemy->GetCircuitDef()->IsIgnore()
+            || enemy->GetUnit() == nullptr
             || enemy->GetUnit()->GetRulesParamFloat("ignoredByAI", 0.f) > 0.f)) return false;
     }
     if (id == seaTarget && naval == navalTarget && !landTarget) return true;
@@ -523,6 +552,7 @@ bool CRouteTask::SetLandTarget(int id)
         if (data.losStatus & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL
             | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD)) return false;
         if (data.IsIgnore() && (!enemy->GetCircuitDef()->IsIgnore()
+            || enemy->GetUnit() == nullptr
             || enemy->GetUnit()->GetRulesParamFloat("ignoredByAI", 0.f) > 0.f)) return false;
     }
     if (id == seaTarget && (id < 0 || landTarget)) return true;
@@ -837,15 +867,18 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
     // Only ordinary MOVE legs participate; joining endpoints, reversals and
     // all PATROL/FIGHT transitions retain their original dispatch path.
     if (!patrol && !fightAtEnd && fromIdx < route.size()) {
+        const auto& points = RouteFor(unit);
+        const size_t dispatchEnd = routecommand::DispatchWindowEnd(
+            fromIdx, points.size(), maxDispatchWaypoints);
         std::vector<AIFloat3> projected;
-        projected.reserve(route.size()-fromIdx);
-        for (unsigned int i=fromIdx; i<route.size(); ++i) projected.push_back(LanePoint(unit,i));
+        projected.reserve(dispatchEnd-fromIdx);
+        for (size_t i=fromIdx; i<dispatchEnd; ++i) projected.push_back(LanePoint(unit,i));
         const std::vector<AIFloat3> original = (seaControl && compactMoves) ? projected : std::vector<AIFloat3>{};
         if (seaControl && compactMoves) CompactNavalPolyline(unit, projected);
         // Owner 2026-11-30: at most MAX_MOVE_WAYPOINTS points per dispatch;
         // TopUp sends the next ones. windowEnd maps the last point sent back
         // to its route index (compaction keeps original points, so nearest).
-        unsigned int end = unsigned(route.size());
+        unsigned int end = unsigned(dispatchEnd);
         if (!CapExempt(unit) && projected.size() > MAX_MOVE_WAYPOINTS) {  // air, all-terrain, spam lanes: full route
             projected.resize(MAX_MOVE_WAYPOINTS);
             if (original.empty()) {
@@ -939,18 +972,23 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
 		if (ManagedControl()) issuedVersion[unit] = version;
 		return;
 	}
-	// A short patrol loops whole; other routes send 2 points (MAX_MOVE_WAYPOINTS).
-	const unsigned int end = (patrol || exempt) ? n : std::min(n, fromIdx + MAX_MOVE_WAYPOINTS);
+	// A short patrol loops whole; other routes retain the legacy 2-point cap
+	// unless script explicitly supplies a dispatch window (TECH flanks).
+	const auto& points = RouteFor(unit);
+	const size_t dispatchLimit = (patrol || exempt) ? 0
+		: (maxDispatchWaypoints > 0 ? maxDispatchWaypoints : MAX_MOVE_WAYPOINTS);
+	const unsigned int end = unsigned(routecommand::DispatchWindowEnd(
+		fromIdx, points.size(), dispatchLimit));
 	windowEnd[unit] = end;
 	TRY_UNIT(circuit, unit,
 		unit->CmdWantedSpeed(NO_SPEED_LIMIT);
-		for (unsigned int i = fromIdx; i < end; ++i) {
+		for (size_t i = fromIdx; i < end; ++i) {
 			// Owner 2026-12-07 (SetStallSkip): a point two units could not reach is left out
 			// (never the first order sent, never the route's end).
 			if ((stallFrames > 0) && (i != fromIdx) && (i + 1 < n) && IsBlockedPoint(route[i])) continue;
 			const short options = (i == fromIdx) ? 0 : UNIT_COMMAND_OPTION_SHIFT_KEY;
 			if (patrol && i > fromIdx) unit->CmdPatrolTo(LanePoint(unit, i), options, timeout);
-			else if (fightAtEnd && i + 1 == route.size()) unit->CmdFightTo(LanePoint(unit, i), options, timeout);
+			else if (fightAtEnd && i + 1 == points.size()) unit->CmdFightTo(LanePoint(unit, i), options, timeout);
 			else unit->CmdMoveTo(LanePoint(unit, i), options, timeout);
 		}
 	)

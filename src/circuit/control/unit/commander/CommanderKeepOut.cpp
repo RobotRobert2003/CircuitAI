@@ -46,7 +46,7 @@
 #include "module/BuilderManager.h"
 #include "module/MilitaryManager.h"
 #include "module/EconomyManager.h"
-#include "control/core/ControlledTask.h"
+#include "control/core/LeaseTask.h"
 #include "setup/SetupManager.h"
 #include "spring/SpringCallback.h"
 #include "spring/SpringMap.h"
@@ -343,7 +343,7 @@ bool CCommanderController::SafetyWithdraw(CCircuitUnit* unit,State& s,int frame)
     s.keep.losses.erase(std::remove_if(s.keep.losses.begin(),s.keep.losses.end(),
         [&](const auto& l){return l.first<frame-window;}),s.keep.losses.end());
 
-    auto* task=dynamic_cast<CControlledTask*>(current);
+    auto* task=dynamic_cast<CLeaseTask*>(current);
     // Ends a withdrawal. Resuming the controlled task ends this tick too: the
     // rest of Tick must not touch the task it read before the hand-back.
     const auto release=[&](const char* why,bool resume) {
@@ -422,7 +422,7 @@ bool CCommanderController::SafetyWithdraw(CCircuitUnit* unit,State& s,int frame)
     if(zone && zone->tower && !shelled && !droned && !s.keep.active && TowerDive(unit,s,*zone,frame)) {
         // The dive is held under a controlled task like any engagement.
         if(!task) {
-            task=ai->GetBuilderManager()->EnqueueControlled(this,nullptr);
+            task=ai->GetBuilderManager()->EnqueueLease(this,nullptr);
             ai->GetBuilderManager()->AssignTask(unit,task);
             if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); s.keep.diveTarget=-1; return false; }
             s.started=frame; ++operation;
@@ -433,7 +433,7 @@ bool CCommanderController::SafetyWithdraw(CCircuitUnit* unit,State& s,int frame)
     }
     if(!task) {
         // Drop the work that walked us in; the ladder offers new work outside.
-        task=ai->GetBuilderManager()->EnqueueControlled(this,nullptr);
+        task=ai->GetBuilderManager()->EnqueueLease(this,nullptr);
         ai->GetBuilderManager()->AssignTask(unit,task);
         if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); return false; }
         s.started=frame; s.conceal.requested=unit->GetUnit()->IsCloaked(); ++operation;

@@ -1,0 +1,14 @@
+{
+ "stop_minute":4,
+ "expect":[
+  {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+  {"key":"hold","pattern":"\\[SEA\\]\\[Squad\\] team=\\d+ body=\\d+ hold state=gather.*memory=[1-9]","scope":"any","by_minute":3}
+ ],
+ "forbid":[
+  {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+  {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+  {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena|Removed widget: SEA combat arena","scope":"any"},
+  {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"},
+  {"key":"launched","pattern":"\\[SEA\\]\\[Squad\\] team=\\d+ body=\\d+ launch","scope":"any"}
+ ]
+}

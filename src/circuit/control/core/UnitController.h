@@ -56,6 +56,9 @@ public:
 	// Called just before Damaged with the attacker, when it is known (null otherwise).
 	virtual void DamagedBy(CCircuitUnit* /*unit*/, CEnemyInfo* /*attacker*/) {}
 	virtual void MoveFailed(int /*unitId*/) {}
+	// D-430: the lease task's unit went idle (an order completed or was
+	// dropped). The commander ignores it; the ranged controller re-decides.
+	virtual void Idle(int /*unitId*/) {}
 	virtual void WeaponFired(int /*unitId*/, int /*weaponDefId*/) {}
 	virtual bool ReceiveMessage(const char* /*message*/) { return false; }
 
@@ -66,7 +69,10 @@ public:
 	virtual bool AssignPreset(int defId, const std::string& preset) = 0;
 	virtual std::string PresetName(int preset) const = 0;
 
-	// Lease hooks for CControlledTask: the task ends, the controller restores.
+	// Lease hooks for CLeaseTask: the task starts (D-430: the ranged
+	// controller opens its engagement here, as the artillery task used to on
+	// assignment), the task ends, the controller restores.
+	virtual void Leased(CCircuitUnit* /*unit*/, IUnitTask* /*task*/) {}
 	virtual void RestoreAfterLease(CCircuitUnit* unit, int fireState, int moveState) = 0;
 	virtual bool CanResumeTask(CCircuitUnit* /*unit*/, IUnitTask* /*task*/) const { return true; }
 };

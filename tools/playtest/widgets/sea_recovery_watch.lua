@@ -93,7 +93,8 @@ function widget:GameFrame(f)
  end
  if cfg.fixture then
   if f==300 then
-   for i=0,3 do give("armrecl",6200+i*64,10700) end;give("armepoch",6450,10700);give("armcrus",6000,10550)
+   -- Three salvage seats retain the original three-sub resurrection assertion.
+   for i=0,5 do give("armrecl",6200+i*64,10700) end;give("armepoch",6450,10700);give("armcrus",6000,10550)
    give("armroy",6150,10900)
   end
   if f==450 then

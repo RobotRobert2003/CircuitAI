@@ -1,0 +1,14 @@
+{
+  "name": "sea-yard-layout-cap",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/economy/sea-yard-layout-cap.json",
+  "patrol_observer": true,
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "T2EconomyTemplate": "true"
+  }
+}

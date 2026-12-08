@@ -2,7 +2,7 @@
 #include "module/BuilderManager.h"
 #include "module/EconomyManager.h"
 #include "module/MilitaryManager.h"
-#include "control/core/ControlledTask.h"
+#include "control/core/LeaseTask.h"
 #include "task/fighter/RangedWorld.h"
 #include "unit/CircuitUnit.h"
 #include "unit/CircuitWDef.h"
@@ -117,7 +117,7 @@ bool CCommanderController::Fire(CCircuitUnit* unit,State& s,const commander::Lin
         const auto target=std::find_if(contacts.begin(),contacts.end(),[&](const commander::Contact& c) {
             return c.id==line.target && c.t3 && c.targetable && !c.friendly && !c.blocker && !c.reserved;
         });
-        auto* owner=dynamic_cast<CControlledTask*>(unit->GetTask());
+        auto* owner=dynamic_cast<CLeaseTask*>(unit->GetTask());
         if(cfg->t3.immediateShot<=0 || target==contacts.end() || !line.requiredHit || line.blocked
             || !owner || owner->GetAssignees().size()!=1 || !owner->GetAssignees().count(unit)) {
             ai->LOG("[INVARIANT] INV-233 invalid immediate T3 shot unit=%i target=%i",unit->GetId(),line.target);
@@ -129,7 +129,7 @@ bool CCommanderController::Fire(CCircuitUnit* unit,State& s,const commander::Lin
             return c.id==line.target && (c.t3 || (c.combatTier==2 && c.cost>=cfg->safety.jamHeavyCost))
                 && c.targetable && !c.friendly && !c.blocker && !c.reserved;
         });
-        auto* owner=dynamic_cast<CControlledTask*>(unit->GetTask());
+        auto* owner=dynamic_cast<CLeaseTask*>(unit->GetTask());
         if(!Jammed(unit) || target==contacts.end() || !line.requiredHit || line.blocked
             || !owner || owner->GetAssignees().size()!=1 || !owner->GetAssignees().count(unit)
             || !unit->IsDGunReady(frame,ai->GetEconomyManager()->GetEnergyCur()-std::max(0.f,reserve))) return false;
@@ -309,10 +309,10 @@ bool CCommanderController::PriorityDGun(CCircuitUnit* unit,State& s,int frame) {
             unit->GetId(),target->id,unit->GetDGunReloadFrame()>frame?"reload":"energy",bank,frame);
         return false;
     }
-    auto* task=dynamic_cast<CControlledTask*>(unit->GetTask());
+    auto* task=dynamic_cast<CLeaseTask*>(unit->GetTask());
     if(!task) {
         auto* current=unit->GetTask();
-        task=ai->GetBuilderManager()->EnqueueControlled(this,current);
+        task=ai->GetBuilderManager()->EnqueueLease(this,current);
         ai->GetBuilderManager()->AssignTask(unit,task);
         if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); return false; }
         s.started=frame; s.conceal.requested=unit->GetUnit()->IsCloaked(); s.failed=0; ++operation;
@@ -352,10 +352,10 @@ bool CCommanderController::PriorityApproach(CCircuitUnit* unit,State& s,const co
         goal=F(target.pos); goal.y=ai->GetMap()->GetElevationAt(goal.x,goal.z);
         if(goal.y<0 || !OnMap(goal) || !ai->GetTerrainManager()->CanReachAt(unit,goal,64)) return false;
     }
-    auto* task=dynamic_cast<CControlledTask*>(unit->GetTask());
+    auto* task=dynamic_cast<CLeaseTask*>(unit->GetTask());
     if(!task) {
         auto* current=unit->GetTask();
-        task=ai->GetBuilderManager()->EnqueueControlled(this,current);
+        task=ai->GetBuilderManager()->EnqueueLease(this,current);
         ai->GetBuilderManager()->AssignTask(unit,task);
         if(unit->GetTask()!=task) { ai->GetBuilderManager()->AbortTask(task); return false; }
         s.started=frame; s.conceal.requested=unit->GetUnit()->IsCloaked(); s.failed=0; ++operation;

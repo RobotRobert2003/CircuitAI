@@ -94,7 +94,8 @@ namespace WaterTheatres {
     AIFloat3 Site(Body@ b, const CCircuitDef@ def, bool naval, const array<AIFloat3>& in ours,
                   const array<AIFloat3>& in theirs, int& out facing) {
         facing = 0;
-        if (def is null || ours.length() == 0 || theirs.length() == 0) return AIFloat3(-1.0f,0.0f,-1.0f);
+        if (b is null || def is null || ours.length() == 0 || theirs.length() == 0)
+            return AIFloat3(-1.0f,0.0f,-1.0f);
         // Rank cheap tests first; at most 32 candidates reach the native footprint test.
         array<int> candidates;
         array<float> scores;

@@ -8,12 +8,24 @@ namespace TechFlank {
     float minMetal = 200.0f, siteRadius = 1200.0f, stallSeconds = 12.0f;
     string combatName;
     int factoryId = -1, retryFrame = -100000, laneRevision = -1;
+    int exitZone = 0;
     AIFloat3 site(-1.0f, 0.0f, -1.0f);
     AIFloat3 corridor(-1.0f, 0.0f, -1.0f);
+    AIFloat3 assembly(-1.0f, 0.0f, -1.0f);
     IUnitTask@ buildTask;
     CRouteTask@ routeTask;
     array<AIFloat3> route;
+    array<AIFloat3> launchRoute;
     dictionary members;
+    dictionary launched;
+    bool factoryRouted = false;
+    int launchFactory = -1;
+    int launchFacing = -1;
+    int nextLaunchCheck = -100000;
+    const float EXIT_LENGTH = 320.0f;
+    const float EXIT_MARGIN = 32.0f;
+    const float ASSEMBLY_BEYOND_EXIT = 64.0f;
+    const int DISPATCH_LEGS = 8;
 
     void Say(const string &in s) { GenericHelpers::LogUtil("[TECH][Flank] " + s, 1); }
     void Load()
@@ -30,6 +42,7 @@ namespace TechFlank {
         factoryId = aiTerrainMgr.GetLayoutInt("tech.flank.factory", -1);
         site = AIFloat3(float(aiTerrainMgr.GetLayoutInt("tech.flank.x", -1)), 0.0f,
             float(aiTerrainMgr.GetLayoutInt("tech.flank.z", -1)));
+        exitZone = aiTerrainMgr.GetLayoutInt("tech.flank.exit", 0);
     }
     bool Enabled() { Load(); return enabled && Global::AISettings::Role == AiRole::TECH && Lanes::Enabled(); }
     CCircuitDef@ Lab() { return ai.GetCircuitDef(UnitHelpers::GetT2BotLabForSide(Global::AISettings::Side)); }
@@ -55,6 +68,61 @@ namespace TechFlank {
     int NormalLabCount()
     {
         return AiMax(0, UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2BotLabs()) - Count());
+    }
+    float HalfDepth(CCircuitUnit@ f, int facing)
+    {
+        return float((facing == 1 || facing == 3)
+            ? f.circuitDef.GetFootprintX() : f.circuitDef.GetFootprintZ()) * 16.0f;
+    }
+    bool EnsureLaunch(CCircuitUnit@ f)
+    {
+        if (f is null || f.GetBuildProgress() < 1.0f) return false;
+        if (exitZone == 0 && (Layout::HasComplex() || Layout::fallback)) {
+            exitZone = aiTerrainMgr.ReserveExitCone(f, EXIT_LENGTH, EXIT_MARGIN);
+            if (exitZone > 0) {
+                aiTerrainMgr.SetLayoutInt("tech.flank.exit", exitZone);
+                Say("reserved flank lab exit zone=" + exitZone);
+            }
+        }
+        const int facing = aiTerrainMgr.GetBuildingFacing(f);
+        if (launchFactory == f.id && launchFacing == facing && launchRoute.length() >= 2)
+            return true;
+        if (ai.frame < nextLaunchCheck) return false;
+        nextLaunchCheck = ai.frame + 5 * SECOND;
+        const float halfDepth = HalfDepth(f, facing);
+        const AIFloat3 at = f.GetPos(ai.frame);
+        const AIFloat3 opening = LayoutHelpers::Offset(at, facing, 0.0f, halfDepth + EXIT_MARGIN);
+        CCircuitDef@ combat = ai.GetCircuitDef(combatName);
+        if (combat is null) return false;
+        float bestLength = 1.0e30f;
+        array<AIFloat3> bestRoute;
+        AIFloat3 bestAssembly(-1.0f, 0.0f, -1.0f);
+        for (int across = -2; across <= 2; ++across) {
+            for (int extension = 0; extension <= 2; ++extension) {
+                const AIFloat3 candidate = LayoutHelpers::Offset(at, facing, float(across) * 128.0f,
+                    halfDepth + EXIT_LENGTH + ASSEMBLY_BEYOND_EXIT + float(extension) * 128.0f);
+                array<AIFloat3>@ points = aiBattle.GetUnitTerrainRoute(combat, opening, candidate,
+                    true, 1.0f, 1.0f, 10000.0f, 0.0f, EXIT_MARGIN);
+                if (points.length() < 2) continue;
+                float length = 0.0f;
+                for (uint i = 1; i < points.length(); ++i)
+                    length += points[i].distance2D(points[i-1]);
+                if (length >= bestLength) continue;
+                bestLength = length;
+                bestRoute = points;
+                bestAssembly = candidate;
+            }
+        }
+        if (bestRoute.length() < 2 || bestAssembly.x < 0.0f) return false;
+        const bool changed = assembly.x < 0.0f || assembly.distance2D(bestAssembly) > 1.0f;
+        assembly = bestAssembly;
+        launchRoute = bestRoute;
+        launchFactory = f.id;
+        launchFacing = facing;
+        if (changed) factoryRouted = false;
+        Say("routed flank exit through assembly=" + int(assembly.x) + "," + int(assembly.z)
+            + " points=" + launchRoute.length());
+        return true;
     }
     // A complete native land path to the friendly end is mandatory. No nearest-
     // shore snap, amphibious connector, or transport is substituted.
@@ -83,7 +151,6 @@ namespace TechFlank {
         if (selected < 0) { Say("no reachable specialist lane; disconnected=" + rejected); return false; }
         laneQualified = true;
         route = chosen;
-        if (routeTask !is null && !routeTask.IsDead()) routeTask.SetRoute(route);
         corridor = aiBattle.GetLanePoint(selected, 0.5f);
         Say("selected lane=" + selected + " middle=(" + int(corridor.x) + "," + int(corridor.z)
             + ") waypoints=" + route.length() + " disconnected=" + rejected);
@@ -96,14 +163,36 @@ namespace TechFlank {
         if (factoryId >= 0 && !Owns(ai.GetTeamUnit(factoryId))) {
             factoryId = -1;
             aiTerrainMgr.SetLayoutInt("tech.flank.factory", -1);
+            if (exitZone > 0) aiTerrainMgr.ReleaseZone(exitZone);
+            exitZone = 0;
+            aiTerrainMgr.SetLayoutInt("tech.flank.exit", 0);
+            launchRoute.resize(0);
+            assembly = AIFloat3(-1.0f, 0.0f, -1.0f);
+            launchFactory = -1;
+            launchFacing = -1;
+            nextLaunchCheck = -100000;
+            factoryRouted = false;
             Say("factory lost; replacement eligible");
         }
+        CCircuitUnit@ flankFactory = factoryId < 0 ? null : ai.GetTeamUnit(factoryId);
+        if (flankFactory !is null) EnsureLaunch(flankFactory);
         array<string>@ keys = members.getKeys();
         for (uint i = 0; i < keys.length(); ++i) {
             CCircuitUnit@ u = ai.GetTeamUnit(int(parseInt(keys[i])));
             if (u is null) { members.delete(keys[i]); aiTerrainMgr.SetLayoutInt("tech.flank.unit." + keys[i], 0); continue; }
             if (routeTask !is null && u.task !is routeTask)
                 Invariants::Violation("INV-067", keys[i], "flank combat unit left its dedicated route");
+            if (routeTask is null || routeTask.IsDead() || u.task !is routeTask
+                || launched.exists(keys[i]) || route.length() < 2 || assembly.x < 0.0f) continue;
+            const float toAssembly = u.GetPos(ai.frame).distance2D(assembly);
+            const bool pastExit = flankFactory is null
+                || u.GetPos(ai.frame).distance2D(flankFactory.GetPos(ai.frame))
+                    > EXIT_LENGTH + ASSEMBLY_BEYOND_EXIT * 2;
+            if ((toAssembly <= 96.0f || pastExit) && routeTask.SetUnitRoute(u, route, 48.0f)) {
+                launched.set(keys[i], true);
+                Say("released " + combatName + " unit=" + u.id
+                    + " from assembly route points=" + route.length());
+            }
         }
     }
     IUnitTask@ Work(CCircuitUnit@ u)
@@ -132,6 +221,7 @@ namespace TechFlank {
         IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::HIGH, lab, p, null, 0.0f, false, true, 600 * SECOND));
         if (t is null) { aiTerrainMgr.ReleaseReservation(reservation); return null; }
         AiPinReservation(t, reservation);
+        AiPreferFactoryFacing(t, LayoutHelpers::FacingToward(p, corridor));
         site = p;
         aiTerrainMgr.SetLayoutInt("tech.flank.x", int(p.x));
         aiTerrainMgr.SetLayoutInt("tech.flank.z", int(p.z));
@@ -142,7 +232,9 @@ namespace TechFlank {
     CRouteTask@ Route()
     {
         if (routeTask !is null && !routeTask.IsDead()) return routeTask;
-        if (route.length() < 2 && !Select(site)) return null;
+        CCircuitUnit@ f = factoryId < 0 ? null : ai.GetTeamUnit(factoryId);
+        if (f is null || !EnsureLaunch(f) || !Select(assembly)
+            || launchRoute.length() < 2 || route.length() < 2) return null;
         IUnitTask@ t = aiMilitaryMgr.Enqueue(TaskF::Route());
         IFighterTask@ ft = cast<IFighterTask>(t);
         @routeTask = ft is null ? null : cast<CRouteTask>(ft);
@@ -153,7 +245,8 @@ namespace TechFlank {
             // to its next point for this long, or whose move fails, goes on from the point after it.
             routeTask.SetStallSkip(stallSeconds);
             routeTask.SetLanes(1, 0.0f, 0.0f);
-            routeTask.SetRoute(route);
+            routeTask.SetDispatchLimit(DISPATCH_LEGS);
+            routeTask.SetRoute(launchRoute);
         }
         return routeTask;
     }
@@ -161,9 +254,14 @@ namespace TechFlank {
     {
         if (!Enabled() || !Owns(f)) return null;
         if (Lifecycle::IsRetiring(f)) return aiFactoryMgr.Enqueue(TaskS::Wait(false, 5 * SECOND));
-        if (laneRevision != Lanes::calcs && !Select(f.GetPos(ai.frame)))
+        if (!EnsureLaunch(f)
+            || ((laneRevision != Lanes::calcs || route.length() < 2) && !Select(assembly)))
             return aiFactoryMgr.Enqueue(TaskS::Wait(false, 5 * SECOND));
         if (!laneQualified) return aiFactoryMgr.Enqueue(TaskS::Wait(false, 5 * SECOND));
+        if (!factoryRouted) {
+            f.CmdFactoryRoute(launchRoute);
+            factoryRouted = true;
+        }
         CCircuitDef@ combat = ai.GetCircuitDef(combatName);
         if (combat is null || !f.circuitDef.CanBuild(combat) || Route() is null)
             return aiFactoryMgr.Enqueue(TaskS::Wait(false, 5 * SECOND));
@@ -179,6 +277,7 @@ namespace TechFlank {
         CRouteTask@ t = Route();
         if (t is null) return null;
         members.set(key, true);
+        launched.delete(key);
         aiTerrainMgr.SetLayoutInt("tech.flank.unit." + key, 1);
         Say("routed " + combatName + " unit=" + u.id + " producer=" + u.GetProducerId() + " waypoints=" + t.GetRouteSize());
         return t;
@@ -190,6 +289,7 @@ namespace TechFlank {
         const string key = "" + u.id;
         if (members.exists(key)) {
             members.delete(key);
+            launched.delete(key);
             aiTerrainMgr.SetLayoutInt("tech.flank.unit." + key, 0);
         }
     }

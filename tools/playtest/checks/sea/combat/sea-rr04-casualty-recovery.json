@@ -1,0 +1,21 @@
+{
+  "stop_minute": 5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "native-owner", "pattern": "\\[SEA\\]\\[NativeSurface\\] owner=native ships=12 .*route=0", "scope": "any", "by_minute": 2},
+    {"key": "recovery-ownership", "pattern": "SEA_RECOVERY_CLAIM: ships=[1-9]\\d* task=[1-9]\\d* recovery=1", "scope": "any", "after_key": "native-owner", "by_minute": 5},
+    {"key": "over-seventy-five", "pattern": "SEA_RECOVERY: fleet lost=10/12 live=\\d+ target=12|SEA_RECOVERY_WAIT: members=[1-2] target=12", "scope": "any", "after_key": "native-owner", "by_minute": 2},
+    {"key": "recovery-motion", "pattern": "\\[SeaArena\\].*recovery_motion id=\\d+ distance=", "scope": "any", "after_key": "over-seventy-five", "by_minute": 3},
+    {"key": "recovered-resume", "pattern": "SEA_RECOVERY: fleet resume live=(1[2-9]|[2-9]\\d+) target=12 committed=12 compact=(0|1) furthest=.* attack=", "scope": "any", "after_key": "recovery-motion", "by_minute": 5},
+    {"key": "compact-formation", "pattern": "SEA_RECOVERY: fleet resume live=(1[2-9]|[2-9]\\d+) target=12 committed=12 compact=1", "scope": "any", "after_key": "over-seventy-five", "by_minute": 5},
+    {"key": "all-reconciled", "pattern": "\\[SEA\\]\\[NativeSurface\\] owner=native ships=14 attack=14", "scope": "any", "by_minute": 5},
+    {"key": "single-attack-wave", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=(1[4-9]|[2-9]\\d+) ", "scope": "any", "by_minute": 6}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "route-owner", "pattern": "\\[SEA\\]\\[NativeSurface\\] route-owner violation", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

@@ -218,7 +218,7 @@ def main():
     checks['pass_on']['pattern']=r'\[FullMatch(?:End|Horizon)\]'
     (d/'full-match-checks.json').write_text(json.dumps(checks,indent=2))
     (d/'full-match-manifest.json').write_text(json.dumps({
-        'map':name,'game':a.game,'seed':220001,'profile':a.profile,'profiles_by_team':profiles,'focus_role':role,'native_phases':a.native_phases,'engine_profiler':True,
+        'map':name,'game':a.game,'engine':a.engine,'seed':220001,'profile':a.profile,'profiles_by_team':profiles,'focus_role':role,'native_phases':a.native_phases,'engine_profiler':True,
         'mode':a.mode,'requested_speed':a.speed,'headless':a.headless,
         'diagnostic_keep_going':a.keep_going,
         'ranged_verification_oracles':False,

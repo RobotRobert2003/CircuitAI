@@ -2,10 +2,20 @@
 #include "../../helpers/math/sea_math.as"
 namespace SeaRecovery {
     array<int> subs;
+    dictionary jobs, repairBodies, repairUnits, nextScan;
+    int repairCount=0, salvageCount=0;
     int nextUpdate=0;
     bool lowMetal=false;
     int opportunityFrame=-100000;
     float safeWreckMetal=0, damagedMetal=0;
+    class Escort {
+        int id=-1;
+        AIFloat3 goal;
+        CRouteTask@ route;
+        array<AIFloat3> points;
+        bool escaping=false;
+    }
+    dictionary escorts;
     int Demand(const CCircuitDef@ recovery) {
         if (recovery is null || !SeaEconomy::HoldingWater()) return 0;
         if (ai.frame-opportunityFrame>=10*SECOND) {
@@ -33,7 +43,232 @@ namespace SeaRecovery {
     }
     bool Protected(CCircuitUnit@ u) {
         return u is null || u.task !is null && (u.task.GetType()==int(Task::Type::PLAYER)
-            || u.task.GetType()==int(Task::Type::RETREAT) || u.task.IsEnemyReclaim());
+            || u.task.GetType()==int(Task::Type::RETREAT) || u.task.IsEnemyReclaim() || u.task.IsExternalControlled());
+    }
+    bool RepairUnit(CCircuitUnit@ u) {
+        if (u is null || !IsSub(u.circuitDef)) return false;
+        int job=-1;
+        return !Global::RoleSettings::Sea::RecoverySplitRoles || (jobs.get(""+u.id,job) && job==0);
+    }
+    // Rebuilt by the existing fleet census, not by each damaged ship.
+    // O(S) provider inserts, O(1) body lookup; no borrowed handles are retained.
+    void NoteRepairBody(int id,int body) {
+        if (body<0) return;
+        const string key=""+body;
+        int count=0; repairBodies.get(key,count); repairBodies.set(key,count+1);
+        repairUnits.set(""+id,body);
+    }
+    bool HasRepair(int body) {
+        return body>=0 && repairBodies.exists(""+body);
+    }
+    SeaCombat::EnemyContact@ RecoveryThreatAt(
+        int body,const AIFloat3 &in position,SeaCombat::EnemyContact@ ignored=null) {
+        array<string>@ ids=SeaCombat::enemyContacts.getKeys();
+        const int memory=Global::RoleSettings::Sea::SquadEnemyMemorySeconds*SECOND;
+        for (uint i=0;ids !is null && i<ids.length();++i) {
+            SeaCombat::EnemyContact@ contact;
+            if (!SeaCombat::enemyContacts.get(ids[i],@contact) || contact is null
+                || contact is ignored
+                || ai.frame-contact.seen>memory || contact.body!=body
+                || (!contact.submarine && !contact.antiSub)) continue;
+            const float clearance=SeaMath::RecoveryDangerRadius(
+                Global::RoleSettings::Sea::RecoveryRepairCombatClearance,
+                contact.antiSubRange);
+            if (MapHelpers::SqDist(position,contact.position)<=clearance*clearance)
+                return contact;
+        }
+        return null;
+    }
+    SeaCombat::EnemyContact@ RecoveryThreatOnPath(
+        CCircuitUnit@ u,int body,const array<AIFloat3>& in points,
+        SeaCombat::EnemyContact@ ignored=null) {
+        if (u is null) return null;
+        AIFloat3 previous=u.GetPos(ai.frame);
+        for (uint i=0;i<points.length();++i) {
+            const AIFloat3 point=points[i];
+            const int samples=AiMax(1,int(sqrt(MapHelpers::SqDist(previous,point))/128.0f)+1);
+            for (int sample=1;sample<=samples;++sample) {
+                const AIFloat3 probe=previous+(point-previous)*(float(sample)/float(samples));
+                SeaCombat::EnemyContact@ threat=RecoveryThreatAt(body,probe,ignored);
+                if (threat !is null) return threat;
+            }
+            previous=point;
+        }
+        return null;
+    }
+    bool RecoveryPathSafe(CCircuitUnit@ u,int body,const array<AIFloat3>& in points) {
+        return RecoveryThreatOnPath(u,body,points) is null;
+    }
+    bool AvoidThreat(CCircuitUnit@ u) {
+        if (u is null) return false;
+        const int body=aiBattle.WaterBody(u.GetPos(ai.frame),false);
+        SeaCombat::EnemyContact@ threat=body<0 ? null : RecoveryThreatAt(body,u.GetPos(ai.frame));
+        if (threat is null) return false;
+        const float clearance=SeaMath::RecoveryDangerRadius(
+            Global::RoleSettings::Sea::RecoveryRepairCombatClearance,
+            threat.antiSubRange);
+        AIFloat3 away=u.GetPos(ai.frame)-threat.position;
+        const float length=AiMax(1.0f,sqrt(away.x*away.x+away.z*away.z));
+        away=AIFloat3(away.x/length,0,away.z/length);
+        const AIFloat3 across(-away.z,0,away.x);
+        const float diagonal=.70710678f;
+        const array<AIFloat3> directions={
+            away,
+            away*diagonal+across*diagonal,
+            across,
+            across*diagonal-away*diagonal,
+            AIFloat3(0,0,0)-away,
+            AIFloat3(0,0,0)-away*diagonal-across*diagonal,
+            AIFloat3(0,0,0)-across,
+            away*diagonal-across*diagonal
+        };
+        const string key=""+u.id;
+        Escort@ escort;
+        if (!escorts.get(key,@escort) || escort is null) {
+            @escort=Escort(); escort.id=u.id; escorts.set(key,@escort);
+        }
+        if (escort.escaping && escort.route !is null && !escort.route.IsDead()
+            && u.task is escort.route
+            && RecoveryThreatAt(body,escort.goal) is null
+            && RecoveryThreatOnPath(u,body,escort.points,threat) is null) return true;
+        AIFloat3 goal;
+        array<AIFloat3> path;
+        bool found=false;
+        // Try the whole reachable basin, not only a geometric away ray: narrow
+        // seas often have land immediately behind the hostile contact.
+        for (int ring=1;ring<=3 && !found;++ring)
+            for (uint direction=0;direction<directions.length();++direction) {
+                const AIFloat3 candidate=u.GetPos(ai.frame)
+                    +directions[direction]*(clearance+float(ring)*384.0f);
+                if (aiBattle.WaterBody(candidate,false)!=body
+                    || !aiTerrainMgr.CanMoveTo(u,candidate)
+                    || RecoveryThreatAt(body,candidate) !is null) continue;
+                array<AIFloat3>@ points=aiBattle.GetTerrainRoute(
+                    u.GetPos(ai.frame),candidate,5,10,1,3,1000000);
+                if (points.length()<2) {
+                    points.resize(0); points.insertLast(candidate);
+                }
+                if (RecoveryThreatOnPath(u,body,points,threat) !is null) continue;
+                goal=candidate; path=points; found=true; break;
+            }
+        if (!found) {
+            GenericHelpers::LogUtil("[SEA][RecoveryAvoid] sub="+u.id
+                +" target="+int(u.GetPos(ai.frame).x)+","+int(u.GetPos(ai.frame).z)
+                +" threat="+(threat.submarine ? "submarine" : "antisub")+" escape=blocked",1);
+            if (u.task !is null && (u.task.GetType()==int(Task::Type::WAIT)
+                || (cast<IBuilderTask>(u.task) !is null
+                    && cast<IBuilderTask>(u.task).GetBuildType()==int(Task::BuildType::WAIT))))
+                return true;
+            IUnitTask@ wait=aiBuilderMgr.Enqueue(TaskB::Wait(SECOND));
+            if (wait !is null && wait !is u.task) aiBuilderMgr.AssignTask(u,wait);
+            return true;
+        }
+        if (escort.route is null || escort.route.IsDead()) {
+            @escort.route=cast<CRouteTask>(aiMilitaryMgr.Enqueue(TaskF::Route()));
+            if (escort.route is null) return false;
+            escort.route.SetSeaControl(true); escort.route.SetLanes(1,0.0f,0.0f);
+            escort.route.SetRowSpacing(0.0f); escort.route.SetHoldPosition(true);
+            escort.route.SetCombatRetreat(false); escort.route.SetRepairThreshold(0);
+        }
+        escort.route.SetTraversal(true,64,false);
+        escort.route.SetRoute(path);
+        escort.goal=goal;
+        escort.points=path;
+        escort.escaping=true;
+        if (u.task !is escort.route && !aiMilitaryMgr.TransferUnit(u,escort.route)) {
+            StopEscort(u.id);
+            return false;
+        }
+        GenericHelpers::LogUtil("[SEA][RecoveryAvoid] sub="+u.id
+            +" target="+int(goal.x)+","+int(goal.z)
+            +" threat="+(threat.submarine ? "submarine" : "antisub")+" escape=1",1);
+        return true;
+    }
+    bool OwnsRecoveryTask(CCircuitUnit@ worker,IUnitTask@ task) {
+        if (worker is null || task is null) return false;
+        IBuilderTask@ build=cast<IBuilderTask>(task);
+        if (build is null) return true;
+        AIFloat3 target=build.GetBuildPos();
+        if (build.target !is null) target=build.target.GetPos(ai.frame);
+        const int body=aiBattle.WaterBody(worker.GetPos(ai.frame),false);
+        if (!SeaSquads::OwnsPosition(body,target)) return false;
+        array<AIFloat3> targetPath={target};
+        SeaCombat::EnemyContact@ threat=RecoveryThreatOnPath(worker,body,targetPath);
+        if (threat is null) return true;
+        GenericHelpers::LogUtil("[SEA][RecoveryAvoid] sub="+worker.id
+            +" target="+int(target.x)+","+int(target.z)
+            +" threat="+(threat.submarine ? "submarine" : "antisub")+" destination=reject",2);
+        return false;
+    }
+    void StopEscort(int id) {
+        const string key=""+id;
+        Escort@ escort;
+        if (escorts.get(key,@escort) && escort !is null
+            && escort.route !is null && !escort.route.IsDead()) escort.route.Abort();
+        escorts.delete(key);
+    }
+    bool Standby(IUnitTask@ task) {
+        if (task is null || task.GetType()==int(Task::Type::WAIT)) return true;
+        IBuilderTask@ builder=cast<IBuilderTask>(task);
+        return builder !is null && builder.GetBuildType()==int(Task::BuildType::WAIT);
+    }
+    bool EscortRegroup(CCircuitUnit@ u,IUnitTask@ selected) {
+        if (u is null || !RepairUnit(u) || !Standby(selected)) return false;
+        AIFloat3 goal;
+        const int body=aiBattle.WaterBody(u.GetPos(ai.frame),false);
+        if (body<0 || !SeaSquads::RecoveryPoint(body,goal)) {
+            StopEscort(u.id);
+            return false;
+        }
+        const string key=""+u.id;
+        Escort@ escort;
+        if (!escorts.get(key,@escort) || escort is null) {
+            @escort=Escort(); escort.id=u.id; escorts.set(key,@escort);
+        }
+        if (escort.route !is null && !escort.route.IsDead()
+            && u.task is escort.route && MapHelpers::SqDist(goal,escort.goal)<128.0f*128.0f) {
+            if (RecoveryPathSafe(u,body,escort.points)) return true;
+            StopEscort(u.id);
+            return false;
+        }
+        array<AIFloat3>@ points=aiBattle.GetTerrainRoute(u.GetPos(ai.frame),goal,5,10,1,3,1000000);
+        if (points.length()<2) {
+            if (MapHelpers::SqDist(u.GetPos(ai.frame),goal)>=128.0f*128.0f) return false;
+            points.resize(0); points.insertLast(goal);
+        }
+        bool waterClear=true;
+        for (uint point=0;point<points.length();++point)
+            if (aiBattle.WaterBody(points[point],false)!=body || !aiTerrainMgr.CanMoveTo(u,points[point]))
+                { waterClear=false; break; }
+        if (waterClear && !RecoveryPathSafe(u,body,points)) {
+            GenericHelpers::LogUtil("[SEA][RecoveryAvoid] sub="+u.id
+                +" route="+int(goal.x)+","+int(goal.z),2);
+            waterClear=false;
+        }
+        if (!waterClear) {
+            GenericHelpers::LogUtil("[SEA][RouteReject] recovery="+u.id
+                +" body="+body+" goal="+int(goal.x)+","+int(goal.z),2);
+            return false;
+        }
+        if (escort.route is null || escort.route.IsDead()) {
+            @escort.route=cast<CRouteTask>(aiMilitaryMgr.Enqueue(TaskF::Route()));
+            if (escort.route is null) return false;
+            escort.route.SetSeaControl(true); escort.route.SetLanes(1,0.0f,0.0f);
+            escort.route.SetRowSpacing(0.0f); escort.route.SetHoldPosition(true);
+            escort.route.SetCombatRetreat(false); escort.route.SetRepairThreshold(0);
+        }
+        escort.route.SetTraversal(true,64,false);
+        escort.route.SetRoute(points);
+        escort.goal=goal;
+        escort.points=points;
+        escort.escaping=false;
+        if (u.task !is escort.route && !aiMilitaryMgr.TransferUnit(u,escort.route)) {
+            StopEscort(u.id);
+            return false;
+        }
+        GenericHelpers::LogUtil("[SEA][RepairEscort] sub="+u.id+" body="+body
+            +" goal="+int(goal.x)+","+int(goal.z),1);
+        return true;
     }
     // D-347: a sub on a resurrection keeps it until the native task ends
     // (wreck raised, gone or aborted), so repair jobs found every 2 s no longer
@@ -51,25 +286,111 @@ namespace SeaRecovery {
         GenericHelpers::LogUtil("[SEA][Recovery] sub="+u.id+" resurrection commit expired",1);
         return false;
     }
+    bool ConfigureRepairArea(CCircuitUnit@ worker,IBuilderTask@ task) {
+        const float radius=Global::RoleSettings::Sea::RecoveryRepairAreaRadius;
+        if (worker is null || task is null || task.IsDead()
+            || task.GetBuildType()!=int(Task::BuildType::REPAIR) || radius<=0) return false;
+        CCircuitUnit@ target=task.target;
+        if (target is null || target.GetHealthPercent()>=1.0f
+            || aiTerrainMgr.CanMoveTo(worker,target.GetPos(ai.frame))==false) return false;
+        AIFloat3 centre=target.GetPos(ai.frame), hold;
+        if (target.task !is null && target.task.GetType()==int(Task::Type::RETREAT)
+            && SeaRetreat::holds.get(""+target.id,hold)) centre=hold;
+        return aiBuilderMgr.SetRepairArea(task,centre,radius);
+    }
+    IUnitTask@ FindRepairWork(CCircuitUnit@ u,float radius,SeaDebug::Decision@ debug=null) {
+        IUnitTask@ task=aiBuilderMgr.FindRecoveryTask(u,1,radius,null,1,false,
+            Global::RoleSettings::Sea::RecoveryRepairCombatClearance);
+        if (task is null || !OwnsRecoveryTask(u,task)) return null;
+        IBuilderTask@ repair=cast<IBuilderTask>(task);
+        if (repair is null || Global::RoleSettings::Sea::RecoveryRepairAreaRadius>0
+            && !ConfigureRepairArea(u,repair)) {
+            if (!task.IsDead()) task.Abort();
+            return null;
+        }
+        if (debug !is null) debug.reason="native combat repair area selected";
+        return task;
+    }
+    IUnitTask@ FindSalvageWork(CCircuitUnit@ u,float radius,SeaDebug::Decision@ debug=null) {
+        IUnitTask@ task=null;
+        if (lowMetal) @task=aiBuilderMgr.FindRecoveryTask(u,0,radius,null);
+        if (task !is null && OwnsRecoveryTask(u,task)) {
+            if (debug !is null) debug.reason="native reclaim job selected: metal low";
+            return task;
+        }
+        if (lowMetal || !SeaMath::RecoveryResurrectAllowed(lowMetal)) return null;
+        @task=aiBuilderMgr.FindRecoveryTask(u,2,radius,null,
+            AiMax(1,Global::RoleSettings::Sea::RecoveryResurrectionGroupSize),true);
+        if (task !is null && OwnsRecoveryTask(u,task)) {
+            if (debug !is null) debug.reason="native resurrection job selected";
+            return task;
+        }
+        return null;
+    }
     IUnitTask@ Make(CCircuitUnit@ u) {
         if (Protected(u)) return u is null ? null : u.task;
-        if (Resurrecting(u)) return u.task;
+        SeaDebug::Decision@ debug;
+        if (SeaDebug::Active()) {
+            array<int> member={u.id};
+            @debug=SeaDebug::Begin("recovery-"+u.id,"recovery submarine",u.GetPos(ai.frame),member);
+            debug.reason="standby: no permitted native recovery job";
+        }
+        if (Global::RoleSettings::Sea::RecoverySplitRoles && !jobs.exists(""+u.id)) Added(u);
+        const bool split=Global::RoleSettings::Sea::RecoverySplitRoles;
+        const bool repair=RepairUnit(u);
+        const bool salvage=!split || !repair;
+        const bool dynamicAssist=Global::RoleSettings::Sea::RecoveryDynamicRoleAssist;
+        if (debug !is null) debug.metrics="repair_role="+repair+";salvage_role="+salvage
+            +";low_metal="+lowMetal+";search_radius="+SeaDebug::Number(Global::RoleSettings::Sea::RecoverySearchRadius)
+            +";native_candidate_search=not_exposed";
+        IBuilderTask@ current=cast<IBuilderTask>(u.task);
+        if (current !is null && !current.IsDead()) {
+            const int kind=current.GetBuildType();
+            // A live native recovery task owns its target, command and
+            // completion. Re-selecting it every two seconds repeats full
+            // friendly/wreck scans only to receive the same task again.
+            if (kind==int(Task::BuildType::REPAIR)
+                && (repair || dynamicAssist) && OwnsRecoveryTask(u,current)) {
+                if (Global::RoleSettings::Sea::RecoveryRepairAreaRadius<=0
+                    || ConfigureRepairArea(u,current)) {
+                    if (debug !is null) debug.reason="retain native repair area";
+                    return current;
+                }
+            }
+            if ((salvage || dynamicAssist) && (kind==int(Task::BuildType::RECLAIM)
+                || kind==int(Task::BuildType::RESURRECT)) && OwnsRecoveryTask(u,current)) {
+                if (debug !is null) debug.reason="retain native reclaim/resurrection task";
+                return current;
+            }
+        }
+        if (salvage && SeaMath::RecoveryResurrectAllowed(lowMetal)
+            && Resurrecting(u) && OwnsRecoveryTask(u,u.task)) return u.task;
         const float radius=Global::RoleSettings::Sea::RecoverySearchRadius;
         IUnitTask@ t=null;
-        // Safe fleet repairs precede resource recovery. Native admission checks
-        // current sensor contacts and reach; no repair job follows a fighting
-        // ship into a combat zone simply because it used to be safe.
-        @t=aiBuilderMgr.FindRecoveryTask(u,1,radius,null,1,false,
-            Global::RoleSettings::Sea::RecoveryRepairCombatClearance);
-        if (t !is null) return t;
-        if (lowMetal) @t=aiBuilderMgr.FindRecoveryTask(u,0,radius,null);
-        if (t !is null) return t;
-        // Each wreck has one native task shared by a bounded crew, so subs
-        // focus their resurrection power without GUARD chains or repeated MOVE.
-        // Rank by full vessel cost, not its partially reclaimed scrap value.
-        @t=aiBuilderMgr.FindRecoveryTask(u,2,radius,null,
-            AiMax(1,Global::RoleSettings::Sea::RecoveryResurrectionGroupSize),true);
-        if (t !is null) return t;
+        if (!split || repair) {
+            @t=FindRepairWork(u,radius,debug);
+            if (t !is null) return t;
+        }
+        if (!split || salvage) {
+            @t=FindSalvageWork(u,radius,debug);
+            if (t !is null) return t;
+        }
+        if (dynamicAssist && split && repair) {
+            @t=FindSalvageWork(u,radius,debug);
+            if (t !is null) return t;
+        } else if (dynamicAssist && split && salvage) {
+            @t=FindRepairWork(u,radius,debug);
+            if (t !is null) return t;
+        }
+        if (salvage && lowMetal) {
+            if (debug !is null) debug.reason="standby: metal low, no reclaim job; resurrection prohibited";
+            if (u.task !is null && u.task.GetType()==int(Task::Type::WAIT)) return u.task;
+            if (u.task !is null && u.task.GetType()==int(Task::Type::BUILDER)) {
+                IBuilderTask@ old=cast<IBuilderTask>(u.task);
+                if (old !is null && old.GetBuildType()==int(Task::BuildType::WAIT)) return old;
+            }
+            return aiBuilderMgr.Enqueue(TaskB::Wait(5*SECOND));
+        }
         // A short wait is recovery standby, never factory assistance (these
         // subs cannot assist construction). New opportunities interrupt it.
         if (u.task !is null && u.task.GetType()==int(Task::Type::WAIT)) return u.task;
@@ -80,37 +401,81 @@ namespace SeaRecovery {
         return aiBuilderMgr.Enqueue(TaskB::Wait(5*SECOND));
     }
     void Added(CCircuitUnit@ u) {
-        if (u !is null && IsSub(u.circuitDef) && subs.find(u.id)<0) subs.insertLast(u.id);
+        if (u is null || !IsSub(u.circuitDef) || subs.find(u.id)>=0) return;
+        subs.insertLast(u.id);
+        const int cadence=AiMax(1,Global::RoleSettings::Sea::RecoveryScanSeconds)*SECOND;
+        nextScan.set(""+u.id,ai.frame+AiMax(1,u.id%cadence));
+        if (!Global::RoleSettings::Sea::RecoverySplitRoles) return;
+        const string key="sea.recovery.job."+u.id;
+        int job=aiTerrainMgr.GetLayoutInt(key,-1);
+        if (job!=0 && job!=1) job=repairCount<=salvageCount ? 0 : 1;
+        jobs.set(""+u.id,job);
+        if (job==0) ++repairCount; else ++salvageCount;
+        // Persist the seat, not array parity: a casualty must not swap every
+        // survivor's work or interrupt a salvage crew's resurrection.
+        aiTerrainMgr.SetLayoutInt(key,job);
+        GenericHelpers::LogUtil("[SEA][RecoveryRole] sub="+u.id+" group="+(job==0 ? "repair" : "salvage"),1);
+    }
+    void Forget(int id) {
+        const string key=""+id;
+        int body=-1;
+        if (repairUnits.get(key,body)) {
+            repairUnits.delete(key);
+            int count=0; repairBodies.get(""+body,count);
+            if (count<=1) repairBodies.delete(""+body);
+            else repairBodies.set(""+body,count-1);
+            SeaOperations::RepairSupportLost(body);
+        }
+        int job=-1;
+        if (jobs.get(key,job)) {
+            if (job==0) --repairCount; else --salvageCount;
+            jobs.delete(key);
+            aiTerrainMgr.SetLayoutInt("sea.recovery.job."+id,-1);
+        }
+        resurrectSince.delete(key);
+        nextScan.delete(key);
     }
     void Removed(CCircuitUnit@ u) {
         if (u is null) return;
         const int i=subs.find(u.id); if (i>=0) subs.removeAt(i);
-        resurrectSince.delete(""+u.id);
+        Forget(u.id);
     }
     void Reset() {
-        subs.resize(0); resurrectSince.deleteAll(); nextUpdate=0; lowMetal=false; opportunityFrame=-100000; safeWreckMetal=0; damagedMetal=0;
+        subs.resize(0); jobs.deleteAll(); repairBodies.deleteAll(); repairUnits.deleteAll(); repairCount=0; salvageCount=0;
+        escorts.deleteAll(); nextScan.deleteAll();
+        resurrectSince.deleteAll(); nextUpdate=0; lowMetal=false; opportunityFrame=-100000; safeWreckMetal=0; damagedMetal=0;
         array<Id>@ ids=ai.GetOwnedUnitIds();
         for (uint i=0;i<ids.length();++i) Added(ai.GetTeamUnit(ids[i]));
     }
     void Leave() {
+        repairBodies.deleteAll(); repairUnits.deleteAll();
         for (uint i=0;i<subs.length();++i) {
             CCircuitUnit@ u=ai.GetTeamUnit(subs[i]);
             if (!Protected(u)) aiBuilderMgr.AssignTask(u,aiBuilderMgr.Enqueue(TaskB::Wait(SECOND)));
+            Forget(subs[i]);
         }
-        subs.resize(0);
+        for (uint i=0;i<subs.length();++i) StopEscort(subs[i]);
+        subs.resize(0); repairBodies.deleteAll();
     }
     void Tick() {
         if (Global::AISettings::Role!=AiRole::SEA || ai.frame<nextUpdate) return;
-        nextUpdate=ai.frame+2*SECOND;
+        nextUpdate=ai.frame+SECOND;
         lowMetal=SeaMath::RecoveryLowMetal(lowMetal,aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage,
             Global::RoleSettings::Sea::RecoveryMetalLowFraction,Global::RoleSettings::Sea::RecoveryMetalResumeFraction);
         // IDs survive callbacks; borrowed units/tasks are resolved only while
         // this AI owns the callback. O(S) calls reuse native feature snapshots.
         for (int i=int(subs.length())-1;i>=0;--i) {
             CCircuitUnit@ u=ai.GetTeamUnit(subs[i]);
-            if (u is null) { subs.removeAt(i); continue; }
+            if (u is null) { Forget(subs[i]); subs.removeAt(i); continue; }
             if (Protected(u) || u.GetBuildProgress()<1) continue;
+            int due=0;
+            if (nextScan.get(""+u.id,due) && ai.frame<due) continue;
+            nextScan.set(""+u.id,ai.frame
+                +AiMax(1,Global::RoleSettings::Sea::RecoveryScanSeconds)*SECOND);
+            if (AvoidThreat(u)) continue;
             IUnitTask@ selected=Make(u);
+            if (EscortRegroup(u,selected)) continue;
+            StopEscort(u.id);
             if (selected !is null && selected !is u.task) {
                 aiBuilderMgr.AssignTask(u,selected);
                 IBuilderTask@ b=cast<IBuilderTask>(selected);
@@ -125,9 +490,14 @@ namespace SeaRecovery {
                             +" x="+b.GetBuildPos().x+" z="+b.GetBuildPos().z,1);
                     }
                     GenericHelpers::LogUtil("[SEA][Recovery] sub="+u.id+" task="+kind+" lowMetal="+lowMetal,1);
-                    if (kind!=int(Task::BuildType::RECLAIM) && kind!=int(Task::BuildType::RESURRECT)
-                        && kind!=int(Task::BuildType::REPAIR) && kind!=int(Task::BuildType::WAIT))
-                        Invariants::Violation("INV-153",""+u.id,"SEA recovery selected construction/assist instead of recovery");
+                    bool allowed=kind==int(Task::BuildType::WAIT) || kind==int(Task::BuildType::REPAIR)
+                        || kind==int(Task::BuildType::RECLAIM) || kind==int(Task::BuildType::RESURRECT);
+                    if (Global::RoleSettings::Sea::RecoverySplitRoles
+                        && !Global::RoleSettings::Sea::RecoveryDynamicRoleAssist
+                        && kind!=int(Task::BuildType::WAIT))
+                        allowed=RepairUnit(u) ? kind==int(Task::BuildType::REPAIR)
+                            : kind==int(Task::BuildType::RECLAIM) || kind==int(Task::BuildType::RESURRECT);
+                    if (!allowed) Invariants::Violation("INV-153",""+u.id,"SEA recovery task incompatible with recovery seat");
                 }
             }
         }

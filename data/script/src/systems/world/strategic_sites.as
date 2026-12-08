@@ -74,6 +74,8 @@ namespace StrategicSites {
     int LandAt(const AIFloat3& in p) {
         const int x = int(p.x) / 64, z = int(p.z) / 64;
         if (p.x < 0 || p.z < 0 || x >= WaterTheatres::width || z >= WaterTheatres::height) return -1;
+        if (WaterTheatres::width<=0 || WaterTheatres::height<=0
+            || land.length()!=uint(WaterTheatres::width*WaterTheatres::height)) return -1;
         return land[z * WaterTheatres::width + x];
     }
     void Islands(const array<AIFloat3>& in ours, const array<AIFloat3>& in theirs) {

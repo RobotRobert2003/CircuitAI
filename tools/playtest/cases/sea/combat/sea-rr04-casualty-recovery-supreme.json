@@ -1,0 +1,40 @@
+{
+  "name": "sea-rr04-casualty-recovery-supreme",
+  "map": "Supreme Isthmus v1.7",
+  "map_key": "supreme",
+  "storage_scenario": "sea-rr04-casualty",
+  "profile": "experimental_balanced",
+  "starts": [[7492, 1220], [4814, 11077]],
+  "checks": "sea/combat/sea-rr04-casualty-recovery.json",
+  "patrol_observer": true,
+  "native_task_observer": true,
+  "formation_observer": true,
+  "formation_after_seconds": 240,
+  "formation_minimum_members": 12,
+  "formation_minimum_aspect": 0.25,
+  "follow_shots": [240, 300],
+  "movement_after_seconds": 78,
+  "movement_unit": "corroy",
+  "movement_distance": 32,
+  "shots": "1@6000@1200:2200,2@6500@1200:1800,3.5@7000@1200:1500",
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "FleetOperations": "false",
+    "NativeSurfaceMetalWaves": "false",
+    "MilitaryAttackThreshold": "1.0f",
+    "SquadCasualtyLossShare": "0.75f",
+    "SquadCasualtyOverfillShare": "0.10f",
+    "SquadCasualtyRegroupRadius": "100.0f",
+    "SquadReleaseCohesionRadius": "100.0f",
+    "SquadCasualtyMoveSeconds": "12"
+  },
+  "remove_units": [
+    {"team": 0, "unit": "corroy", "count": 10, "second": 75}
+  ],
+  "groups": [
+    {"unit": "corroy", "team": 0, "count": 12, "position": [6000, 1200], "columns": 4, "spacing": 140},
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [5800, 1200]},
+    {"unit": "corroy", "team": 0, "count": 13, "position": [6000, 1200], "columns": 4, "spacing": 140, "after_seconds": 150}
+  ]
+}

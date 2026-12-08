@@ -1,0 +1,27 @@
+{
+  "name": "sea-native-reinforcement",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea-native-reinforcement",
+  "patrol_observer": true,
+  "follow_shots": [210, 425],
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "NativeSurfaceMetalWaves": "true",
+    "NativeSurfaceWaveMinShips": "5",
+    "NativeSurfaceSmallContactMinShips": "5",
+    "NativeSurfaceWaveMinPower": "1.0f",
+    "NativeSurfaceWaveTimeoutSeconds": "30",
+    "NativeSurfaceWaveStagingMinimumSeconds": "10",
+    "NativeSurfaceWaveStagingMaximumSeconds": "10"
+  },
+  "groups": [
+    {"unit": "armsy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "armroy", "team": 0, "count": 5, "position": [2700, 4400], "columns": 5, "spacing": 140},
+    {"unit": "armcrus", "team": 0, "count": 2, "position": [2700, 4400], "columns": 2, "spacing": 140, "after_seconds": 150},
+    {"unit": "armbats", "team": 0, "count": 1, "position": [2800, 4500], "after_seconds": 150},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [12925, 4000]}
+  ]
+}

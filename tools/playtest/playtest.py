@@ -277,9 +277,15 @@ def stage(args):
     shutil.copy2(data_src / "AIOptions.lua", ai_dst / "AIOptions.lua")
     # Apply only to the staged copy; supports both current and pinned old layouts.
     from script_settings import apply_override
+    profile = None
+    for option in args.ai_option or []:
+        key, _, value = option.partition("=")
+        if key.strip() == "profile":
+            profile = value.strip()
+    profile_main = ai_dst / "script" / profile / "main.as" if profile else None
     for expression in (args.set or []):
         try:
-            setting = apply_override(ai_dst / "script/src", expression)
+            setting = apply_override(ai_dst / "script/src", expression, profile_main)
         except ValueError as error:
             die(str(error))
         log("set " + setting)
@@ -383,8 +389,18 @@ def stage(args):
     shutil.copy2(HERE / 'widgets' / 'playtest_lifecycle.lua', wdir / 'playtest_lifecycle.lua')
     # extra widgets under test (e.g. tools/widgets/gui_barb_team_link.lua), staged into
     # the playtest's own write dir only, never the live game's
-    for extra in (args.extra_widget or []):
-        src = Path(extra)
+    extras = [Path(e) for e in (args.extra_widget or [])]
+    # D-498: the team link is the hub of the BARb widgets; its overlays live in
+    # BARb map, BARb plans and the unit monitor beside it. Staging the hub
+    # stages them too, so every caller that staged the single widget still
+    # gets every view and every WG.barblink member it forwards.
+    for src in list(extras):
+        if src.name == "gui_barb_team_link.lua":
+            for companion in ("gui_barb_map.lua", "gui_barb_plans.lua", "gui_barb_unit_monitor.lua"):
+                path = src.parent / companion
+                if path.is_file() and all(e.name != companion for e in extras):
+                    extras.append(path)
+    for src in extras:
         (wdir / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         log("staged widget %s" % src.name)
 
@@ -415,6 +431,17 @@ def choose_teams(args, spots):
     if args.ally_spots:
         west = [int(t) - 1 for t in re.split(r"[,\s]+", args.ally_spots.strip()) if t]
         east = [i for i in range(n) if i not in west]
+    enemy_spots = getattr(args, "enemy_spots", None)
+    if enemy_spots:
+        if getattr(args, "isolated", False):
+            die("enemy spots cannot be used with an isolated game")
+        try:
+            selected = [int(t) - 1 for t in re.split(r"[,\s]+", enemy_spots.strip()) if t]
+        except ValueError:
+            die("enemy spots must be 1-based integers")
+        if not selected or len(set(selected)) != len(selected) or any(i not in east for i in selected):
+            die("enemy spots must be distinct, valid spots on the enemy side")
+        east = selected
     want = None if args.roles.lower() == "all" else {r.strip().upper() for r in args.roles.split(",")}
     if want is not None:
         want.add(args.role.upper())
@@ -447,6 +474,8 @@ def choose_teams(args, spots):
             k += 1
             teams.append((i, ally, kind, side))
     if not getattr(args, "isolated", False) and not any(t[1] == 1 for t in teams):
+        if enemy_spots:
+            die("no selected enemy spot matches the requested roles")
         # the game ends at once with nobody to fight: keep one enemy
         j = east[0]
         teams.append((j, 1, others or "test", "armada"))
@@ -480,7 +509,7 @@ def write_script(args, d):
     now = dt.datetime.now()
     # Legion is on in every playtest (owner's rule), the map stays what the lobby last played (Supreme Isthmus)
     # zero bonus is the benchmark baseline (D-072): the AI income multiplier is 1 and every team's handicap 0
-    # unless --bonus asks for a handicap on team 0
+    # unless --bonus or --bonus-all requests a handicap.
     mod.update({"allowuserwidgets": "1", "experimentallegionfaction": "1", "ai_incomemultiplier": "1", "date_year": str(now.year), "date_month": "%02d" % now.month,
                 "date_day": "%02d" % now.day, "date_hour": "%02d" % now.hour})
     for kv in args.modoption or []:
@@ -493,6 +522,11 @@ def write_script(args, d):
     for kv in args.ai_option or []:
         k, _, v = kv.partition("=")
         ai_opts[k.strip()] = v.strip()
+    opponent_options = getattr(args, "opponent_ai_option", None)
+    opponent_opts = {}
+    for kv in opponent_options or []:
+        k, _, v = kv.partition("=")
+        opponent_opts[k.strip()] = v.strip()
 
     L = ["[GAME]", "{",
          "\tGameType=%s;" % game, "\tMapName=%s;" % map_name,
@@ -513,6 +547,8 @@ def write_script(args, d):
           "\t[TEAM%d] { AllyTeam=2; TeamLeader=0; Side=armada; RgbColor=0.5 0.5 0.5; StartPosX=64; StartPosZ=64; Handicap=0; }" % spec_team]
     for t, (si, ally, kind, side) in enumerate(teams):
         x, z, role = spots[si]
+        bonus_all = getattr(args, "bonus_all", None)
+        handicap = int(bonus_all) if bonus_all is not None else (int(args.bonus) if t == 0 and args.bonus else 0)
         L += ["\t[TEAM%d]" % t, "\t{", "\t\tAllyTeam=%d;" % ally, "\t\tTeamLeader=0;",
               "\t\tSide=%s;" % side, "\t\tRgbColor=%s;" % COLOURS[t % len(COLOURS)],
               "\t\tStartPosX=%d;" % int(x), "\t\tStartPosZ=%d;" % int(z), "\t\tHandicap=%d;" % (int(args.bonus_all) if getattr(args, "bonus_all", None) else (int(args.bonus) if (t == 0 and args.bonus) else 0)), "\t}"]
@@ -528,8 +564,11 @@ def write_script(args, d):
             short, ver = prod_ai or PROD_AI_SHORT, getattr(args, "prod_version", None) or PROD_AI_VERSION
         L += ["\t[AI%d]" % t, "\t{", "\t\tShortName=%s;" % short, "\t\tVersion=%s;" % ver,
               "\t\tName=%s-%s-%d;" % (short, role.lower(), t), "\t\tTeam=%d;" % t, "\t\tHost=0;", "\t\tIsFromDemo=0;"]
-        if ai_opts and (kind == "test" or opponent or not prod_ai):
-            L.append("\t\t[OPTIONS] { %s }" % " ".join("%s=%s;" % kv for kv in ai_opts.items()))
+        options = ai_opts if kind == "test" else (
+            opponent_opts if opponent_options is not None else
+            ai_opts if opponent or not prod_ai else {})
+        if options:
+            L.append("\t\t[OPTIONS] { %s }" % " ".join("%s=%s;" % kv for kv in options.items()))
         L += ["\t}"]
     L += ["}", ""]
     (d / "script.txt").write_text("\n".join(L), encoding="utf-8")
@@ -605,8 +644,10 @@ def running_pids(d):
     ps = ("Get-CimInstance Win32_Process -Filter \"Name='spring.exe' or Name='spring-headless.exe'\" | "
           "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }")
     try:
+        # Win32_Process via a fresh PowerShell can take 7 s or more on a loaded
+        # host (a live BAR session alongside); a timeout is not evidence of exit.
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                             timeout=5, check=True).stdout
+                             timeout=20, check=True).stdout
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError("Engine inventory unavailable; not evidence of exit") from error
     # the exact write dir: "--write-dir <dir>" followed by a space, a quote or the
@@ -1023,8 +1064,10 @@ def add_script_args(p):
                    "--others test --enemies prod --opponent-dll <pin> plays this build's side against the pinned build's side")
     p.add_argument("--side", default="cortex", choices=SIDES, help="the side of the AI under test")
     p.add_argument("--ally-spots", help="1-based spot numbers of the ally side, e.g. '1,2,3,4,5,6,7,8' (default: first half)")
+    p.add_argument("--enemy-spots", help="1-based enemy-side spots to populate (default: all matching spots)")
     p.add_argument("--modoption", action="append", help="key=value override in [MODOPTIONS]")
     p.add_argument("--ai-option", action="append", help="key=value in every test AI's [OPTIONS], e.g. profile=experimental_hard")
+    p.add_argument("--opponent-ai-option", action="append", help="key=value for opponent AIs, replacing inherited test options")
     p.add_argument("--engine", help="engine folder name under the install's engine/ (default: the one the lobby used last)")
     p.add_argument("--bonus", default=None, help="handicap percent for team 0 only (e.g. 50); benchmarks run at 0")
     p.add_argument("--bonus-all", default=None, help="handicap percent for every AI team, both sides alike (e.g. 55)")

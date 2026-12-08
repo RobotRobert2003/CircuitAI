@@ -16,6 +16,10 @@ int main(int argc, char**) {
     live[0].x+=1;Check(!match(99));live.clear();Check(!match(99));
     struct Pos { float x,y,z; };
     using circuit::routecommand::RemainingIntent;
+    Check(circuit::routecommand::DispatchWindowEnd(0,206,8)==8);
+    Check(circuit::routecommand::DispatchWindowEnd(200,206,8)==206);
+    Check(circuit::routecommand::DispatchWindowEnd(206,206,8)==206);
+    Check(circuit::routecommand::DispatchWindowEnd(5,206,0)==206);
     std::vector<Command> remaining{{10,0,200,4,5,6},{10,32,200,7,8,9}};
     Check(RemainingIntent(sent,remaining,0,0,0,32));
     remaining.insert(remaining.begin(),{10,0,200,0,0,0});

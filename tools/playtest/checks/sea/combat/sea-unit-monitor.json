@@ -1,0 +1,14 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "monitor-open", "pattern": "\\[SeaArena\\].*monitor_opened sent=(true|false)", "scope": "any", "by_minute": 1},
+    {"key": "monitor-status", "pattern": "\\[SeaArena\\].*monitor_status task=.*activity=.*reason=.*goal=.*target=.*state=", "scope": "any", "after_key": "monitor-open", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "widget", "pattern": "Error in.*gui_barb_unit_monitor|Error in.*gui_barb_team_link", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

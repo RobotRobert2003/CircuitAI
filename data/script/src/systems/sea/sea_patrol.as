@@ -47,8 +47,7 @@ namespace SeaPatrol {
     bool gridReady=false;
     int seaContacts=0;
     bool Scout(const CCircuitDef@ d) {
-        const string name=d.GetName();
-        return name=="armpt" || name=="corpt" || name=="coresupp" || name=="legnavyscout";
+        return SeaOperations::PatrolScout(d);
     }
     bool AA(const CCircuitDef@ d) {
         // A broad target mask is not an AA role: Legion's scout gun can hit
@@ -71,6 +70,7 @@ namespace SeaPatrol {
     }
     bool Available(CCircuitUnit@ u) {
         if (u is null || u.GetBuildProgress()<1 || !Handles(u.circuitDef)
+            || SeaCombat::LightAssaultUnit(u.id) || SeaFactories::LightAssaultHull(u.circuitDef)
             || u.GetRulesParam("carrier_host_unit_id",-1)>=0) return false;
         if (u.task is null) return true;
         return u.task.GetType()!=int(Task::Type::PLAYER) && u.task.GetType()!=int(Task::Type::RETREAT)
@@ -305,7 +305,13 @@ namespace SeaPatrol {
         return true;
     }
     void Patrol(Boat@ b,CCircuitUnit@ u) {
-        if (ai.frame<b.retry) return;
+        SeaDebug::Decision@ debug;
+        if (SeaDebug::Active()) {
+            array<int> member={b.id};
+            @debug=SeaDebug::Begin("scout-duty-"+b.id,"scout patrol",b.goal,member);
+            debug.metrics="body="+b.body+";mode="+b.mode+";sector="+b.sector+";retry_frame="+b.retry+";lease_until_frame="+b.until;
+        }
+        if (ai.frame<b.retry) { if (debug !is null) debug.reason="scout route retry cooldown"; return; }
         const AIFloat3 here=u.GetPos(ai.frame);
         const bool scout=Scout(u.circuitDef);
         const float sight=u.circuitDef.GetLosRadius()*.5f;
@@ -349,6 +355,10 @@ namespace SeaPatrol {
             // Empty sites rotate; only a currently observed yard renews.
             if (observedYard) b.overwatchUntil=ai.frame+SeaShorelines::Interval(sectors[b.sector]);
             if (watching<scouts-1 && ai.frame<b.overwatchUntil) {
+                if (debug !is null) {
+                    debug.reason="shore overwatch: retain vision rather than attack";
+                    debug.metrics+=";watching="+watching+";scouts="+scouts+";overwatch_until_frame="+b.overwatchUntil;
+                }
                 if (!b.overwatch) GenericHelpers::LogUtil("[SEA][ScoutOverwatch] id="+b.id+" sector="+b.sector,1);
                 b.overwatch=true; b.until=ai.frame+SeaShorelines::Interval(sectors[b.sector]); return;
             }
@@ -357,38 +367,49 @@ namespace SeaPatrol {
         if ((b.mode==0 || b.mode==2) && SeaMath::RetainScoutTravel(
             b.route !is null && !b.route.IsDead() && u.task is b.route,
             ai.frame<b.until, ThreatSafe(here), Safe(u,b.goal,b.body),
-            b.mode!=2 && scout && (arrived || routeEnded))) return;
+            b.mode!=2 && scout && (arrived || routeEnded))) {
+            if (debug !is null) debug.reason=b.mode==2 ? "retain shipyard survey route" : "retain scout travel route";
+            return;
+        }
         Count(b.mode<0 ? 0 : (b.route is null || b.route.IsDead() || u.task !is b.route) ? 3 : arrived ? 1 : 2);
         if (b.sector>=0 && sectors[b.sector].owner==b.id) sectors[b.sector].owner=-1;
         b.sector=-1;
         if (scout) for (uint i=0;i<SeaLayout::berths.length();++i) {
             SeaLayout::Berth@ berth=SeaLayout::berths[i];
+            SeaDebug::Candidate@ row;
+            if (debug !is null) @row=SeaDebug::Add(debug,int(i),-1,berth.centre,0,"scout berth");
             if (berth.slot<0 || berth.active || berth.retired
-                || aiTerrainMgr.GetReservationState(berth.slot)!=0) continue;
+                || aiTerrainMgr.GetReservationState(berth.slot)!=0) { SeaDebug::Reject(row,"unavailable berth reservation"); continue; }
             CCircuitDef@ d=ai.GetCircuitDef(berth.name);
             // Reuse the existing bounded berth pass and scout leases. A full
             // bank can need a surveyed platform/amphibious overflow site too;
             // production must never relax the forward fog buffer to spend it.
             const bool overflow=SeaEconomy::capacityPressure && SeaFactories::FactoryAllowed(d,true);
             const bool technology=UnitHelpers::IsT2Shipyard(berth.name) && SeaEconomy::TechReady(d,true);
-            if ((!overflow && !technology) || SeaLayout::VisibleBuffer(d,berth.centre,berth.facing)) continue;
+            if ((!overflow && !technology) || SeaLayout::VisibleBuffer(d,berth.centre,berth.facing)) { SeaDebug::Reject(row,"no survey demand or already visible buffer"); continue; }
             const AIFloat3 goal=SeaLayout::SurveyPoint(d,berth.centre,berth.facing);
             bool leased=false;
             for (uint j=0;j<boats.length();++j) if (boats[j] !is b && boats[j].mode==2
                 && ai.frame<boats[j].until && MapHelpers::SqDist(boats[j].goal,goal)<cell*cell) { leased=true; break; }
-            if (leased || !Safe(u,goal,b.body)) continue;
+            if (leased || !Safe(u,goal,b.body)) { SeaDebug::Reject(row,leased ? "survey already leased" : "unsafe survey goal"); continue; }
             if (SurveyOrder(b,u,goal)) {
+                if (debug !is null) { debug.reason="shipyard survey duty; not an attack"; debug.position=goal; }
+                SeaDebug::Reject(row,"selected shipyard survey");
                 b.mode=2; b.goal=goal; b.until=ai.frame+Global::RoleSettings::Sea::HarborSurveySeconds*SECOND;
                 b.route.SetSeaTarget(-1);
                 GenericHelpers::LogUtil("[SEA][HarborScout] id="+b.id+" berth="+berth.key,1); return;
             }
+            SeaDebug::Reject(row,"survey route rejected");
         }
         // Lease distinct sectors; oldest first with travel cost as tie-breaker.
         // Search cost is bounded by Grid, and no index survives a unit transfer.
         int best=-1; float score=-1e30f;
+        SeaDebug::Candidate@ winner;
         for (uint i=0;i<sectors.length();++i) {
             Sector@ s=sectors[i];
-            if (s.body!=b.body || (s.owner>=0 && s.owner!=b.id)) continue;
+            SeaDebug::Candidate@ row;
+            if (debug !is null) @row=SeaDebug::Add(debug,int(i),-1,s.pos,0,"scout sector");
+            if (s.body!=b.body || (s.owner>=0 && s.owner!=b.id)) { SeaDebug::Reject(row,"different basin or leased sector"); continue; }
             if (scout) {
                 bool reserved=false;
                 const float separation=Global::RoleSettings::Sea::ScoutShoreSeparation;
@@ -399,9 +420,9 @@ namespace SeaPatrol {
                     if (other is b || other.body!=b.body || other.sector<0 || other.route is null || other.route.IsDead()) continue;
                     if (MapHelpers::SqDist(s.pos,other.goal)<separation*separation) { reserved=true; break; }
                 }
-                if (reserved) continue;
+                if (reserved) { SeaDebug::Reject(row,"shore separation from another scout"); continue; }
             }
-            if (int(i)==b.failedSector && ai.frame<b.failedUntil) continue;
+            if (int(i)==b.failedSector && ai.frame<b.failedUntil) { SeaDebug::Reject(row,"failed-route cooldown"); continue; }
             // Credit actual nearby LOS, not every tiny grid destination. This
             // shares discoveries and skips already-visible neighboring cells,
             // reducing MOVE churn without delaying a newly observed threat.
@@ -411,21 +432,27 @@ namespace SeaPatrol {
                 && aiTerrainMgr.IsAreaVisible(s.pos,cell*.4f)) s.visited=ai.frame;
             // Dedicated AA covers the friendly coast; expendable T1 scouts
             // alone explore the whole connected sea.
-            if (!Scout(u.circuitDef) && MapHelpers::SqDist(s.pos,Global::Map::StartPos)>2400*2400) continue;
+            if (!Scout(u.circuitDef) && MapHelpers::SqDist(s.pos,Global::Map::StartPos)>2400*2400) { SeaDebug::Reject(row,"AA patrol restricted to friendly coast"); continue; }
             // Newly surveyed coasts cool down so the nearest shore does not
             // win forever. Unvisited enemy shores precede open-sea coverage.
             const int interval=Global::RoleSettings::Sea::CoordinatedFleet ? SeaShorelines::Interval(s) : Global::RoleSettings::Sea::ScoutPatrolSeconds*SECOND;
-            if (scout && s.visited>=0 && ai.frame-s.visited<interval) continue;
+            if (scout && s.visited>=0 && ai.frame-s.visited<interval) { SeaDebug::Reject(row,"recently surveyed coast cooldown"); continue; }
             const float travel=sqrt(MapHelpers::SqDist(here,s.pos));
             const float rank=Global::RoleSettings::Sea::CoordinatedFleet && scout
                 ? SeaMath::SurveyPriority(SeaShorelines::ScoutPriority(s),s.visited<0,s.visited<0 ? 0 : ai.frame-s.visited,interval,
                     travel+s.enemyDistance*Global::RoleSettings::Sea::ShoreEnemyDistanceWeight,
                     Global::RoleSettings::Sea::ShoreTravelScoreScale)
                 : SeaMath::ScoutScore(scout && s.shore,s.visited<0,ai.frame-s.visited,travel);
-            if (rank<=score || !Safe(u,s.pos,b.body)) continue;
+            if (row !is null) row.metrics="score="+SeaDebug::Number(rank)+";best_so_far="+SeaDebug::Number(score)
+                +";travel_distance="+SeaDebug::Number(travel)+";visited_frame="+s.visited+";survey_interval_frames="+interval;
+            if (rank<=score) { SeaDebug::Reject(row,"lower score or tied earlier sector"); continue; }
+            if (!Safe(u,s.pos,b.body)) { SeaDebug::Reject(row,"unsafe sector"); continue; }
+            SeaDebug::Reject(winner,"superseded by higher-scoring safe sector");
+            @winner=row;
+            SeaDebug::Reject(row,"selected scout sector");
             score=rank; best=int(i);
         }
-        if (best<0) { b.retry=ai.frame+5*SECOND; return; }
+        if (best<0) { if (debug !is null) debug.reason="no safe, available scout sector"; b.retry=ai.frame+5*SECOND; return; }
         Sector@ s=sectors[best]; s.owner=b.id;
         if (b.sector!=best) b.overwatchSector=-1;
         b.sector=best; b.goal=s.pos;
@@ -455,10 +482,12 @@ namespace SeaPatrol {
         }
         if (points.length()==0) points.insertLast(b.goal);
         if (scout ? SurveyOrder(b,u,b.goal) : Order(b,u,points,true)) {
+            if (debug !is null) { debug.reason="scouting/patrol route; not an attack"; debug.position=b.goal; debug.metrics+=";selected_sector="+best; }
             b.route.SetSeaTarget(-1); b.mode=0; b.target=-1;
             b.until=ai.frame+(scout ? AiMax(Global::RoleSettings::Sea::ShoreSurveySeconds,int(sqrt(MapHelpers::SqDist(here,b.goal))/AiMax(1.0f,u.circuitDef.speed))+15) : Global::RoleSettings::Sea::ScoutPatrolSeconds)*SECOND;
             GenericHelpers::LogUtil("[SEA][Patrol] id="+b.id+" sector="+best+" shore="+s.shore+" goal="+int(b.goal.x)+","+int(b.goal.z),1);
         } else if (scout) {
+            if (debug !is null) debug.reason="selected sector has no accepted safe route";
             // A safe endpoint does not prove a safe route around a peninsula.
             // Reject only this boat's candidate; another hull may reach it.
             b.failedSector=best; b.failedUntil=ai.frame+Global::RoleSettings::Sea::ScoutFailedSectorSeconds*SECOND;

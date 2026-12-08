@@ -1,0 +1,26 @@
+{
+  "name": "sea-rr04-first-capital-legion",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "storage_scenario": "sea-rr04-first-capital-legion",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-rr04-first-capital-legion.json",
+  "rr04_t1_production_observer": true,
+  "rr04_t2_factory_fixture": true,
+  "settings": {
+    "RR04MinimumAA": "2",
+    "RR04MinimumCruisers": "3",
+    "RR04MissileShips": "2"
+  },
+  "groups": [
+    {"unit": "legadvshipyard", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "leganavyconsub", "team": 0, "count": 3, "position": [2500, 4200], "columns": 3, "spacing": 120},
+    {"unit": "leganavyaaship", "team": 0, "count": 2, "position": [2800, 4400], "columns": 2, "spacing": 100},
+    {"unit": "leganavycruiser", "team": 0, "count": 3, "position": [3100, 4400], "columns": 3, "spacing": 120},
+    {"unit": "leganavyantinukecarrier", "team": 0, "count": 1, "position": [3500, 4600]},
+    {"unit": "leganavyradjamship", "team": 0, "count": 1, "position": [3600, 4600]},
+    {"unit": "leganavymissileship", "team": 0, "count": 2, "position": [3800, 4600], "columns": 2, "spacing": 120},
+    {"unit": "leganavybattlesub", "team": 0, "count": 3, "position": [3400, 4200], "columns": 3, "spacing": 100}
+  ]
+}

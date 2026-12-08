@@ -13,8 +13,69 @@ namespace SeaSubmarines {
     const float MinimumWaterDepth=-20.0f;
     class Focus { int target=-1, body=-1; AIFloat3 position; }
     dictionary focusCells;
+    class Squad {
+        int body=-1, target=-1, reportedTarget=-999, cohorts=0, ships=0, reportFrame=-100000;
+        float metal=0, targetMetal=0;
+        bool present=false;
+        AIFloat3 targetPosition(-1,0,-1);
+    }
+    dictionary squads;
     string FocusCell(int body,int x,int z) { return ""+body+":"+x+":"+z; }
     void BeginDecisions() { focusCells.deleteAll(); }
+    bool CombatContact(int flags) {
+        return (flags&(1|8|128))==0 && (flags&2)!=0;
+    }
+    void BuildSquads(int contacts) {
+        array<string>@ previous=squads.getKeys();
+        for (uint i=0;i<previous.length();++i) {
+            Squad@ squad; squads.get(previous[i],@squad);
+            if (squad is null) continue;
+            squad.present=false; squad.cohorts=0; squad.ships=0; squad.metal=0;
+            squad.target=-1; squad.targetMetal=0;
+            squad.targetPosition=AIFloat3(-1,0,-1);
+        }
+        for (uint i=0;i<SeaOperations::groups.length();++i) {
+            SeaOperations::Cohort@ group=SeaOperations::groups[i];
+            const CCircuitDef@ definition=ai.GetCircuitDef(group.defId);
+            if (group.ids.length()==0 || !Handles(definition)) continue;
+            const string key=""+group.body;
+            Squad@ squad;
+            if (!squads.get(key,@squad) || squad is null) {
+                @squad=Squad(); squad.body=group.body; squads.set(key,@squad);
+            }
+            squad.present=true;
+            ++squad.cohorts;
+            squad.ships+=int(group.ids.length());
+            squad.metal+=definition.costM*float(group.ids.length());
+        }
+        for (int i=0;i<contacts;++i) {
+            if (!CombatContact(SeaOperations::contactSnapshot[i].flags)) continue;
+            Squad@ squad;
+            const string key=""+SeaOperations::contactSnapshot[i].body;
+            if (!squads.get(key,@squad) || squad is null || !squad.present) continue;
+            const float metal=SeaOperations::contactSnapshot[i].cost;
+            if (metal>squad.targetMetal
+                || (metal==squad.targetMetal && SeaOperations::contactSnapshot[i].id<squad.target)) {
+                squad.target=SeaOperations::contactSnapshot[i].id;
+                squad.targetMetal=metal;
+                squad.targetPosition=SeaOperations::contactSnapshot[i].position;
+            }
+        }
+        array<string>@ current=squads.getKeys();
+        for (uint i=0;i<current.length();++i) {
+            Squad@ squad; squads.get(current[i],@squad);
+            if (squad is null || !squad.present) { squads.delete(current[i]); continue; }
+            if (squad.target!=squad.reportedTarget
+                || ai.frame-squad.reportFrame>=30*SECOND) {
+                squad.reportedTarget=squad.target; squad.reportFrame=ai.frame;
+                GenericHelpers::LogUtil("[SEA][SubSquad] body="+squad.body
+                    +" cohorts="+squad.cohorts+" ships="+squad.ships
+                    +" metal="+int(squad.metal)+" target="+squad.target
+                    +" enemyMetal="+int(squad.targetMetal)
+                    +" goal="+int(squad.targetPosition.x)+","+int(squad.targetPosition.z),1);
+            }
+        }
+    }
     void ReleaseGuard(SeaOperations::Cohort@ group) {
         if (group.coastTarget<0) return;
         GenericHelpers::LogUtil("[SEA][GuardReleased] cohort="+group.serial+" shore="+group.coastTarget,1);
@@ -60,6 +121,9 @@ namespace SeaSubmarines {
         }
     }
     int Preferred(SeaOperations::Cohort@ group) {
+        Squad@ squad;
+        if (squads.get(""+group.body,@squad) && squad !is null && squad.present
+            && squad.target>=0) return squad.target;
         const float radius=AiMax(1.0f,Global::RoleSettings::Sea::SubmarineFocusRadius);
         const int x=int(group.centre.x/radius), z=int(group.centre.z/radius);
         int target=-1; float nearest=radius*radius;
@@ -71,11 +135,11 @@ namespace SeaSubmarines {
         }
         return target;
     }
-    void Publish(SeaOperations::Cohort@ group,int target) {
+    void Publish(SeaOperations::Cohort@ group,int target,const AIFloat3 &in position) {
         const float radius=AiMax(1.0f,Global::RoleSettings::Sea::SubmarineFocusRadius);
         const string key=FocusCell(group.body,int(group.centre.x/radius),int(group.centre.z/radius));
         if (focusCells.exists(key)) return;
-        Focus@ focus=Focus(); focus.target=target; focus.body=group.body; focus.position=group.centre;
+        Focus@ focus=Focus(); focus.target=target; focus.body=group.body; focus.position=position;
         focusCells.set(key,@focus);
     }
 
@@ -172,7 +236,7 @@ namespace SeaSubmarines {
             }
             GenericHelpers::LogUtil("[SEA][SubFireline] hold cohort="+g.serial+" target="+target,1);
         }
-        g.holdingFireline=true; g.target=target; g.route.SetNavalTarget(target);
+        g.holdingFireline=true; g.target=target; g.route.SetNavalAttack(target);
     }
     // D-301: hunter subs (Barracuda, Predator, Architeuthis) are built to kill
     // subs; their own BAR target categories prefer ships, so rank a submerged
@@ -188,7 +252,10 @@ namespace SeaSubmarines {
             (flags&StaticContactMask)!=0,(flags&UnknownContactMask)!=0,(flags&FactoryContactMask)!=0,
             (flags&4)!=0 || (Hunter(own) && submerged));
     }
-    void Reset() { ready=false; shorelineSectors.resize(0); owners.deleteAll(); expiry.deleteAll(); replacementLines.resize(0); }
+    void Reset() {
+        ready=false; shorelineSectors.resize(0); owners.deleteAll(); expiry.deleteAll();
+        replacementLines.resize(0); focusCells.deleteAll(); squads.deleteAll();
+    }
     void Init() {
         if (ready) return;
         SeaPatrol::Grid(); SeaShorelines::Init();
@@ -330,7 +397,8 @@ namespace SeaSubmarines {
             const int sectorIndex=shorelineSectors[uint(group.search++ + group.serial)%shorelineSectors.length()];
             SeaPatrol::Sector@ sector=SeaPatrol::sectors[sectorIndex];
             if (sector.body!=group.body || !SeaControl::NeedsGuard(sectorIndex)
-                || !SeaControl::Surveyed(sectorIndex)) continue; // scouts establish the approach first
+                || !SeaControl::Surveyed(sectorIndex)
+                || !SeaSquads::OwnsLanePosition(group.body,sector.pos)) continue; // scouts establish the approach first
             ++surveyedCandidates;
             bool covered=false;
             const float spacing=Global::RoleSettings::Sea::ShoreStationCoverageRadius;

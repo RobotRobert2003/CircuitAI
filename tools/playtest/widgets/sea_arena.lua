@@ -3,10 +3,13 @@ local cfg=VFS.Include("LuaUI/Config/sea_arena.lua")
 local queue,pending,tracked,seen={},nil,{},{}
 local carrierOwners={}
 local expectedRemoved={}
+local protectedHealth={}
 local counts,last={},{}
+local movementPositions,movementLogged={},{}
 local camera,photos=nil,{}
 local priorDamage,damageHook,priorCommand,commandHook
 local function log(s) Spring.Echo("[SeaArena] frame="..Spring.GetGameFrame().." "..s) end
+local monitorOpened=false
 local coastLand,coastWidth,coastHeight
 local function factoryCoast(component)
     local members={};for _,key in ipairs(component) do members[key]=true end
@@ -188,6 +191,8 @@ function widget:UnitCreated(id,def,team,builder)
     elseif builder and tracked[builder] then
         tracked[id]={team=team,def=def,produced=true};log("produced id="..id.." team="..team.." unit="..UnitDefs[def].name)
     end
+    local protect=cfg.protect_health and cfg.protect_health[UnitDefs[def].name]
+    if protect and (protect==team or protect==true) then protectedHealth[id]=true end
 end
 function widget:UnitDestroyed(id,def,team)
     if tracked[id] then log("death id="..id.." team="..team.." cost="..UnitDefs[def].metalCost.." attackerTeam="..tostring(tracked[id].attackerTeam).." unit="..UnitDefs[def].name);tracked[id]=nil end
@@ -199,6 +204,59 @@ end
 function widget:GameFrame(f)
     if f==150 then Spring.SendCommands("cheat 1");log("ready") end
     if f<300 then return end
+    if cfg.unit_monitor_observer and not monitorOpened and f>=300 and WG.barbmonitor then
+        WG.barbmonitor.SetOpen(true)
+        local sent=Spring.SendSkirmishAIMessage(0,"barb|monitor|0|on")
+        monitorOpened=true
+        log("monitor_opened sent="..tostring(sent))
+    end
+    if cfg.unit_monitor_observer and monitorOpened and f%30==0 and not cfg.monitor_passed then
+        local raw=VFS and VFS.LoadFile and VFS.LoadFile("LuaUI/Config/BARb/state/team0.txt",VFS.RAW)
+        if raw then
+            for row in string.gmatch(raw,"[^\r\n]+") do
+                local payload=row:match("^s|groups|barb|groups|%d+|%d+|(.*)$")
+                if payload then
+                    for record in string.gmatch(payload,"[^;]+") do
+                        local flds={}
+                        for value in string.gmatch(record,"[^,]+") do flds[#flds+1]=value end
+                        if flds[1]=="T" and #flds>=12 and flds[9]~="" and flds[10]~="" and flds[12]~="" then
+                            cfg.monitor_passed=true
+                            log("monitor_status task="..flds[2].." activity="..flds[9]
+                                .." reason="..flds[10].." goal="..flds[5]..","..flds[6]
+                                .." target="..flds[11].." state="..flds[12])
+                            break
+                        end
+                    end
+                end
+                if cfg.monitor_passed then break end
+            end
+        end
+    end
+    if cfg.protect_health and f%30==0 then
+        for id in pairs(protectedHealth) do
+            if Spring.GetUnitDefID(id) then Spring.SendLuaRulesMsg("$dev$:sethealth "..id..":100")
+            else protectedHealth[id]=nil end
+        end
+    end
+    if cfg.movement_after_seconds and cfg.movement_unit
+            and f>=cfg.movement_after_seconds*30 and f%30==0 then
+        for id,u in pairs(tracked) do
+            if u.team==0 and UnitDefs[u.def].name==cfg.movement_unit
+                    and not movementLogged[id] then
+                local x,_,z=Spring.GetUnitPosition(id)
+                if x and z then
+                    local previous=movementPositions[id]
+                    if previous and (x-previous.x)^2+(z-previous.z)^2
+                            >=(cfg.movement_distance or 32)^2 then
+                        movementLogged[id]=true
+                        log("recovery_motion id="..id.." distance="
+                            ..math.floor(math.sqrt((x-previous.x)^2+(z-previous.z)^2)))
+                    end
+                    movementPositions[id]={x=x,z=z}
+                end
+            end
+        end
+    end
     for _,g in ipairs(cfg.groups) do
         if not g.queued and f>=(g.after_seconds or 10)*30 then
             g.queued=true
@@ -227,15 +285,18 @@ function widget:GameFrame(f)
                 end
             end
             table.sort(ids)
-            Spring.SelectUnitArray(ids,false)
-            Spring.SendCommands(event.include_untracked and "remove" or "destroy")
-            Spring.SelectUnitArray({},false)
-            if event.include_untracked then event.removed_ids=ids;event.verify_frame=f+90 end
+            if event.count and event.count>0 and #ids>event.count then
+                while #ids>event.count do table.remove(ids) end
+            end
+            for _,id in ipairs(ids) do expectedRemoved[id]=f end
+            Spring.SendLuaRulesMsg("$dev$:"..(event.include_untracked and "removeunits " or "destroyunits ")..table.concat(ids," "))
+            event.removed_ids=ids
+            event.verify_frame=f+90
             log("fixture_removed team="..event.team.." unit="..event.unit.." count="..#ids)
         end
         if event.verify_frame and f>=event.verify_frame then
             for _,id in ipairs(event.removed_ids) do
-                if Spring.GetUnitDefID(id) then log("ERROR fixture_removal_failed id="..id) end
+                if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then log("ERROR fixture_removal_failed id="..id) end
             end
             event.verify_frame=nil
         end
@@ -268,6 +329,20 @@ function widget:GameFrame(f)
             if v and (v.los or v.radar) then seen[id]=f;log("detected id="..id.." unit="..UnitDefs[u.def].name) end
         end end
     end
+    if cfg.enemy_health_observer and f%150==0 then
+        for id,u in pairs(tracked) do
+            if u.team~=0 then
+                local health,maximum=Spring.GetUnitHealth(id)
+                local x,_,z=Spring.GetUnitPosition(id)
+                if health and maximum and maximum>0 and x then
+                    log("enemy id="..id.." team="..u.team.." unit="..UnitDefs[u.def].name
+                        .." x="..math.floor(x).." z="..math.floor(z)
+                        .." health="..math.floor(health).." maxhealth="..math.floor(maximum)
+                        .." share="..string.format("%.3f",health/maximum))
+                end
+            end
+        end
+    end
     if cfg.patrol_observer and f%150==0 then
         -- Observe physical positions and engine queues, not AI decision logs.
         local positions={}
@@ -277,7 +352,8 @@ function widget:GameFrame(f)
                 if x then
                     positions[#positions+1]={id=id,x=x,z=z}
                     local patrol=false
-                    for _,cmd in ipairs(Spring.GetUnitCommands(id,12) or {}) do if cmd.id==CMD.PATROL then patrol=true end end
+                    local commands=Spring.GetUnitCommands(id,12) or {}
+                    for _,cmd in ipairs(commands) do if cmd.id==CMD.PATROL then patrol=true end end
                     local health,maximum=Spring.GetUnitHealth(id)
                     if cfg.protection_observer then
                         local stockpile,queued=Spring.GetUnitStockpile(id)
@@ -287,6 +363,10 @@ function widget:GameFrame(f)
                         .." health="..math.floor(health or 0).." maxhealth="..math.floor(maximum or 0).." patrol="..tostring(patrol)
                         .." target="..tostring(Spring.GetUnitRulesParam(id,"unitTargetID") or -1)
                         .." queue="..tostring(Spring.GetUnitCommandCount(id) or 0))
+                    if cfg.native_task_observer and commands[1] then
+                        log("command id="..id.." command="..tostring(commands[1].id)
+                           .." first="..tostring(commands[1].params and commands[1].params[1]))
+                    end
                     if cfg.coast_observer and f%900==0 and (UnitDefs[u.def].name=="armsub" or UnitDefs[u.def].name=="armserp") then
                         local range=0
                         for _,weapon in ipairs(UnitDefs[u.def].weapons or {}) do
@@ -304,6 +384,26 @@ function widget:GameFrame(f)
             nearest=math.min(nearest,math.sqrt((a.x-b.x)^2+(a.z-b.z)^2))
         end end
         log("separation n="..#positions.." min="..math.floor(nearest))
+        if cfg.formation_observer and f>= (cfg.formation_after_seconds or 0)*30
+                and #positions>=(cfg.formation_minimum_members or 3) then
+            local cx,cz=0,0
+            for _,p in ipairs(positions) do cx=cx+p.x;cz=cz+p.z end
+            cx=cx/#positions;cz=cz/#positions
+            local xx,xz,zz=0,0,0
+            for _,p in ipairs(positions) do
+                local dx,dz=p.x-cx,p.z-cz
+                xx=xx+dx*dx;xz=xz+dx*dz;zz=zz+dz*dz
+            end
+            xx=xx/#positions;xz=xz/#positions;zz=zz/#positions
+            local span=math.sqrt((xx-zz)^2+4*xz*xz)
+            local major=math.sqrt(math.max(0,(xx+zz+span)/2))
+            local minor=math.sqrt(math.max(0,(xx+zz-span)/2))
+            local aspect=major>0 and minor/major or 0
+            log("formation n="..#positions.." major="..math.floor(major)
+                .." minor="..math.floor(minor)
+                .." aspect="..string.format("%.3f",aspect)
+                .." block="..tostring(aspect>=(cfg.formation_minimum_aspect or .25)))
+        end
         for _,second in ipairs(cfg.follow_shots or {}) do
             if f>=second*30 and not photos[second] and not camera and #positions>0 then
                 photos[second]=true
@@ -376,8 +476,8 @@ function widget:GameFrame(f)
             log("order_sources team="..team.." sources="..table.concat(sources,","))
         end
         counts={}
-        local metal={0,0};for id,u in pairs(tracked) do metal[u.team+1]=metal[u.team+1]+UnitDefs[u.def].metalCost end
-        log("sample live0="..metal[1].." live1="..metal[2])
+        local metal={0,0};for id,u in pairs(tracked) do metal[u.team+1]=(metal[u.team+1] or 0)+UnitDefs[u.def].metalCost end
+        log("sample live0="..metal[1].." live1="..metal[2]..(metal[3] and (" live2="..metal[3]) or ""))
     end
 end
 function widget:DrawScreen()

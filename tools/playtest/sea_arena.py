@@ -1,6 +1,6 @@
 """Isolated SEA combat fixtures. Assets are supplied; AI alone commands combat."""
 from script_settings import role_settings_path
-import argparse, hashlib, json, re, subprocess, sys, os
+import argparse, hashlib, json, re, subprocess, sys, os, math
 from pathlib import Path
 import playtest, storage
 from air_arena import lua
@@ -41,6 +41,123 @@ def audit_retreat(text):
                                      hint_frame=hint[0],endpoint_error=distance))
                 break
     return ([] if evidence else ['No fresh retreat hint matched a native withdrawal MOVE'],evidence)
+
+def audit_pressure(text,spec):
+    failures=[]; steps=[]; resumes=0
+    for line in text.splitlines():
+        if '[SEA][SquadPressure]' in line and ' resume ships=' in line:
+            resumes+=1
+        if '[SEA][Squad]' not in line or 'pressure ' not in line or ' step ' not in line:
+            continue
+        fields=dict(re.findall(r'(\w+)=(-?\d+)',line))
+        distance=int(fields.get('pressureDistance','-1'))
+        steps.append(distance)
+        if int(fields.get('joined','0'))<=0 or int(fields.get('live','0'))<=0:
+            failures.append('Pressure step cleared fleet membership')
+        if distance<spec['minimum_step']:
+            failures.append(f'Pressure step {distance} is shorter than {spec["minimum_step"]}')
+        if distance>spec['maximum_step']:
+            failures.append(f'Pressure step {distance} exceeds {spec["maximum_step"]}')
+    if not steps: failures.append('No bounded pressure step was observed')
+    if re.search(r'\[SEA\]\[Squad\].* fallback outmatched',text):
+        failures.append('Ordinary pressure dissolved the fleet into full fallback')
+    return failures,dict(pressure_steps=steps,resumes=resumes)
+
+def audit_fleet_endpoint(text):
+    failures=[]; by_frame={}
+    for line in text.splitlines():
+        if '[SEA][Fleet]' not in line or 'fleetGoal=' not in line: continue
+        team=re.search(r':T:(\d+):F:',line)
+        frame=re.search(r'\[f=0*(\d+)\]',line)
+        fields=dict(re.findall(r'(\w+)=(-?\d+(?:,\-?\d+)?)',line))
+        if team is None or frame is None or 'goal' not in fields or 'fleetGoal' not in fields: continue
+        key=(int(team.group(1)),int(frame.group(1)))
+        actual=tuple(int(value) for value in fields['goal'].split(','))
+        fleet=tuple(int(value) for value in fields['fleetGoal'].split(','))
+        hull=re.search(r'\[SEA\]\[Fleet\] (\S+)',line)
+        by_frame.setdefault(key,[]).append((hull.group(1) if hull else '?',actual,fleet,int(fields.get('inRange','0'))))
+        if actual!=fleet:
+            failures.append(f'{key}: cohort goal {actual} differs from fleet goal {fleet}')
+    mixed=0; firing_split=0
+    for key,rows in by_frame.items():
+        goals={row[2] for row in rows}
+        hulls={row[0] for row in rows}
+        if len(hulls)>1 and len(goals)==1: mixed+=1
+        if len(hulls)>1 and len(goals)==1 and {row[3] for row in rows}=={0,1}: firing_split+=1
+    if mixed==0: failures.append('No same-frame mixed-hull fleet endpoint was observed')
+    return failures,dict(mixed_endpoint_frames=mixed,range_specific_fire_frames=firing_split)
+
+def audit_native_surface(text):
+    failures=[]; owners=[]; mixed_tasks=0; gathers=0; releases=[]; focuses=[]; targets=[]; recalls=[]
+    aa_escorts=set()
+    failure_floors={}
+    for line in text.splitlines():
+        if '[SEA][NativeSurface] route-owner violation' in line:
+            failures.append('Native surface ship remained on scripted CRouteTask')
+        match=re.search(r'\[SEA\]\[NativeSurface\] owner=native ships=(\d+) attack=(\d+) defend=(\d+) route=(\d+)',line)
+        if match:
+            sample=tuple(int(value) for value in match.groups())
+            owners.append(sample)
+            if sample[3]!=0:
+                failures.append(f'Native owner census reported {sample[3]} route-owned ships')
+        task=re.search(r'\[SEA\]\[NativeSurfaceTask\].*units=(\d+) mixed=([01]) defs=',line)
+        if task and int(task.group(1))>=2 and task.group(2)=='1': mixed_tasks+=1
+        if '[SEA][NativeWave]' in line and ' gather=' in line: gathers+=1
+        focus=re.search(r'\[SEA\]\[NativeWaveFocus\] team=(\d+) body=(\d+) focus=(-?\d+),(-?\d+) radius=(\d+)',line)
+        if focus:
+            focuses.append(tuple(int(value) for value in focus.groups()))
+        target=re.search(r'\[SEA\]\[Target\] unit=(\d+) def=(\S+) target=(\d+) range=(\d+) standoff=([0-9.]+)',line)
+        if target:
+            targets.append((int(target.group(1)),target.group(2),int(target.group(3)),
+                            int(target.group(4)),float(target.group(5))))
+        aa=re.search(r'\[SEA\]\[Escort\] (?:armaas|corarch|leganavyaaship) follows flagship=\d+ persistent=1 escort=(\d+)',line)
+        if aa: aa_escorts.add(int(aa.group(1)))
+        release=re.search(
+            r'\[SEA\]\[NativeWave\].*release=(.+?) ships=(\d+)/(\d+) metal=(\d+) required=(\d+) enemy=(\d+) urgent=(\d+)',line)
+        if release:
+            reason=release.group(1); ships=int(release.group(2)); minimum=int(release.group(3))
+            metal=int(release.group(4)); required=int(release.group(5))
+            releases.append((reason,ships,minimum,metal,required,int(release.group(6)),int(release.group(7))))
+            if ships>16:
+                failures.append(f'{reason} released {ships} ships above the 16-ship operational ceiling')
+            staging=re.search(r'reserve=(\d+) staged=(\d+)',line)
+            if reason!='home defense':
+                if staging is None:
+                    failures.append(f'{reason} release omitted bounded-wave staging evidence')
+                elif int(staging.group(2))<30 or int(staging.group(2))>45:
+                    failures.append(f'{reason} released after {staging.group(2)} staged seconds, outside 30-45')
+            body=re.search(r'\[SEA\]\[NativeWave\] team=(\d+) body=(\d+) wave=',line)
+            if body:
+                body_id=int(body.group(2)); floor=failure_floors.get(body_id,0)
+                if floor>0 and ships<floor:
+                    failures.append(f'{reason} released {ships} ships below learned failure floor {floor}')
+            if ships<minimum: failures.append(f'{reason} released {ships} ships below minimum {minimum}')
+            if reason not in ('home defense','muster timeout') and metal<required:
+                failures.append(f'{reason} released {metal} own metal below {required} required')
+        recall=re.search(r'\[SEA\]\[NativeWave\].* recall wave=(\d+) reason=([a-z]+) committed=(\d+) healthy=(\d+) live=(\d+) repairing=(\d+) next=(\d+)',line)
+        if recall:
+            body=re.search(r'\[SEA\]\[NativeWave\] team=(\d+) body=(\d+) recall wave=',line)
+            next_floor=int(recall.group(7))
+            if next_floor>16:
+                failures.append(f'Recalled wave raised the next floor to invalid {next_floor} (maximum 16)')
+            if body: failure_floors[int(body.group(2))]=next_floor
+            recalls.append((int(recall.group(1)),recall.group(2),int(recall.group(3)),
+                           int(recall.group(4)),int(recall.group(5)),int(recall.group(6)),
+                           next_floor))
+    if not owners: failures.append('No native surface owner census was observed')
+    if owners and max(sample[0] for sample in owners)<2:
+        failures.append('Native owner census never reported a multi-ship fleet')
+    if owners and max(sample[1] for sample in owners)==0:
+        failures.append('Native DEFEND squad never promoted to ATTACK')
+    if mixed_tasks==0: failures.append('No mixed-hull native squad was observed')
+    if gathers==0: failures.append('No native metal-wave gather was created')
+    if not releases: failures.append('No native metal wave released')
+    if not targets: failures.append('No native surface SET_TARGET order was observed')
+    if len(aa_escorts)<5:
+        failures.append(f'Only {len(aa_escorts)} T2 AA ships attached to the flagship; expected 5')
+    return failures,dict(owner_samples=owners,mixed_native_tasks=mixed_tasks,
+                         gathers=gathers,releases=releases,focuses=focuses,targets=targets,
+                         recalls=recalls)
 
 
 def audit_transit(text, case):
@@ -101,13 +218,16 @@ def prepare(a):
     starts=d/'starts.as'; starts.write_text(''.join(f'StartSpot(AIFloat3({x},0,{z}), AiRole::SEA, false),\n' for x,z in case.get('starts',[[2300,4400],[4600,4400]])))
     call=[sys.executable,str(HERE/'playtest.py')]
     subprocess.run(call+['stage','--dir',str(d),'--dll',str(a.dll),'--data',str(a.data),'--map',case.get('map','Glacial Gap v1.1'),'--map-file',str(starts),
-        *(['--game',a.game] if getattr(a,'game',None) else []),'--engine','recoil_2026.07.04','--role','SEA','--roles','all','--ally-spots','1','--side',a.side,
+        *(['--game',a.game] if getattr(a,'game',None) else []),'--engine',getattr(a,'engine','recoil_2026.07.04'),'--role','SEA','--roles','all','--ally-spots',str(case.get('ally_spots','1')),'--side',a.side,
         '--speed',str(a.speed),'--minutes',str(a.minutes),'--mode',getattr(a,'mode','fast'),
         '--shots',case.get('shots','0.4@2400@3400:4450,0.7@2400@3400:4450,3@3200@3400:4450,7@4000@3400:4450') if getattr(a,'mode','fast')=='visual' else '',
-        '--width','1280','--height','720','--lean-render','--bonus','0','--ai-option','profile='+a.profile,'--ai-option','random_seed='+str(a.seed),
+        '--width','1280','--height','720','--lean-render', *(['--bonus-all',str(a.bonus_all)] if getattr(a,'bonus_all',None) is not None else ['--bonus','0']),'--ai-option','profile='+case.get('profile',a.profile),'--ai-option','random_seed='+str(a.seed),
         '--modoption','deathmode=neverend','--modoption','startenergy=1000000','--modoption','startenergystorage=1000000',
+        *[x for k,v in (case.get('modoptions') or {}).items() for x in ('--modoption',str(k)+'='+str(v))],
         '--extra-widget',str(HERE/'widgets/sea_arena.lua'),
         '--extra-widget',str(HERE/'widgets/workforce_perf_watch.lua'),
+        *(['--isolated','--isolated-allies'] if case.get('isolated_allies') else []),
+        *(['--extra-widget',str(HERE/'widgets/sea_native_loss_watch.lua')] if case.get('loss_observer') else []),
         *[x for w in (getattr(a,'extra_widget',None) or []) for x in ('--extra-widget',w)],
         # D-351: a case may force role settings in the staged script ("settings":
         # {"Key": "value"} is Sea.Key; "Role.Key" selects another role), so a
@@ -175,15 +295,47 @@ def prepare(a):
             array<AIFloat3> points={'''+points+'''};
             transit.SetTraversal(true,64,false); transit.SetPatrol(true); transit.SetRoute(points); return transit;
         } // enemy flight path fixture only\n'''+s[b+1:];p.write_text(s)
+    if case.get('native_focus_radius') is not None:
+        radius=float(case['native_focus_radius'])
+        if not math.isfinite(radius) or radius<=0:
+            raise ValueError('native_focus_radius must be finite and positive')
+        p=staged/'src/systems/sea/sea_native_waves.as';s=p.read_text()
+        s,n=re.subn(r'bodyFocus\.set\(key,focus\);',
+            'radius='+str(radius)+'f; // supplied sector precondition only\n        bodyFocus.set(key,focus);',s,count=1)
+        if n!=1: raise ValueError('Native focus fixture did not find the sector publication')
+        p.write_text(s)
+    if case.get('contact_observer'):
+        p=staged/'src/systems/sea/sea_combat.as';s=p.read_text()
+        needle='<=1600.0f*1600.0f) contact.urgent=true;'
+        if s.count(needle)!=1: raise ValueError('Contact observer did not find urgency evaluation')
+        probe='''
+                    if (ai.teamId==0 && ai.frame%(5*SECOND)==0) {
+                        AiLog("[SeaContactProbe] id="+id+" flags="+flags+" def="+defId
+                            +" x="+p.x+" z="+p.z+" urgent="+contact.urgent
+                            +" home_x="+Global::Map::StartPos.x+" home_z="+Global::Map::StartPos.z);
+                        for (uint n=0;n<allies.length();++n)
+                            AiLog("[SeaContactProbe] ally="+allies[n].teamId
+                                +" x="+allies[n].startPos.x+" z="+allies[n].startPos.z);
+                    }
+'''
+        p.write_text(s.replace(needle,needle+probe))
+        s=p.read_text()
+        needle='SeaNativeWaves::SetEnemy(int(parseInt(enemyBodies[body])),metal,urgent);'
+        if s.count(needle)!=1: raise ValueError('Contact observer did not find budget publication')
+        p.write_text(s.replace(needle,'''
+            if (ai.teamId==0 && ai.frame%(5*SECOND)==0)
+                AiLog("[SeaContactProbe] body="+enemyBodies[body]+" metal="+metal
+                    +" urgent="+urgent+" has_urgent="+bodyUrgent.exists(enemyBodies[body]));
+''' +needle))
     if case.get('enemy_routes'):
         # Deterministic opposing bait only. Friendly combat remains entirely AI
         # controlled; identical trajectories are used for old/new comparisons.
         p=staged/'src/systems/sea/sea_combat.as';s=p.read_text()
-        s=s.replace('bool Active() { return ', 'bool Active() { return ai.teamId!=1 && ',1);p.write_text(s)
+        s=s.replace('bool Active() { return ', 'bool Active() { return ai.teamId!='+str(case.get('enemy_team',1))+' && ',1);p.write_text(s)
         clauses=[]
         for route in case['enemy_routes']:
             points=','.join(f'AIFloat3({float(x)},0,{float(z)})' for x,z in route['points'])
-            clauses.append('if (ai.teamId==1 && u.circuitDef.GetName()=="'+route['unit']+'") { '
+            clauses.append('if (ai.teamId=='+str(case.get('enemy_team',1))+' && u.circuitDef.GetName()=="'+route['unit']+'") { '
                 'CRouteTask@ scripted=cast<CRouteTask>(aiMilitaryMgr.Enqueue(TaskF::Route())); '
                 'array<AIFloat3> points={'+points+'}; scripted.SetTraversal(true,32,false); '
                 'scripted.SetPatrol(true); scripted.SetRoute(points); return scripted; }')
@@ -261,7 +413,65 @@ namespace SeaRetreatProbe {
 }
 '''
         path.write_text(source)
-    case.update(seed=a.seed,side=a.side,minutes=a.minutes,speed=a.speed,control=a.control,order_slack=a.order_slack)
+    if case.get('recovery_groups_observer'):
+        # Observe real census/tasks and reconstruct persisted seats once.
+        path=staged/'src/systems/sea/sea_combat.as'
+        source=path.read_text()
+        needle='SeaOperations::Tick();'
+        assert source.count(needle)==1
+        source=source.replace(needle,needle+'\n SeaRecoveryGroups::Tick();')
+        source+='\n'+(HERE/'fixtures/sea_recovery_groups.as').read_text()
+        path.write_text(source)
+        import shutil
+        shutil.copy2(HERE/'widgets/sea_recovery_groups_watch.lua',d/'LuaUI/Widgets/sea_recovery_groups_watch.lua')
+    if case.get('invasion_cover_observer'):
+        path=staged/'src/systems/sea/sea_combat.as'
+        source=path.read_text()
+        needle='SeaOperations::Tick();'
+        assert source.count(needle)==1
+        source=source.replace(needle,needle+'\n SeaInvasionCoverProbe::Tick();')
+        source+='\n'+(HERE/'fixtures/sea_invasion_cover.as').read_text()
+        path.write_text(source)
+    if case.get('native_task_observer'):
+        path=staged/'src/systems/sea/sea_combat.as'
+        source=path.read_text()
+        needle='SeaOperations::Tick();'
+        assert source.count(needle)==1
+        source=source.replace(needle,needle+'\n SeaNativeTaskProbe::Tick();')
+        source+='\n'+(HERE/'fixtures/sea_native_tasks.as').read_text()
+        path.write_text(source)
+    if case.get('rr04_t1_production_observer'):
+        path=staged/'src/systems/sea/sea_combat.as'
+        source=path.read_text()
+        needle='SeaOperations::Tick();'
+        assert source.count(needle)==1
+        source=source.replace(needle,needle+'\n SeaRR04T1Probe::Tick();')
+        probe=(HERE/'fixtures/sea_rr04_t1_production.as').read_text()
+        if case.get('rr04_t1_pending_fixture'):
+            probe=probe.replace('bool injectPending=false,', 'bool injectPending=true,', 1)
+        if case.get('rr04_t1_ratio_fixture'):
+            probe=probe.replace('ratioProbe=false,', 'ratioProbe=true,', 1)
+        if case.get('rr04_t2_factory_fixture'):
+            probe=probe.replace('ratioProbe=false,', 'ratioProbe=true,', 1)
+            probe=probe.replace('advancedProbe=false,', 'advancedProbe=true,', 1)
+        if case.get('rr04_t2_gate_fixture'):
+            probe=probe.replace('gateProbe=false;', 'gateProbe=true;', 1)
+        if case.get('rr04_t2_extra_fixture'):
+            probe=probe.replace('extraProbe=false;', 'extraProbe=true;', 1)
+        if case.get('rr04_t2_ready_cruisers'):
+            count=int(case['rr04_t2_ready_cruisers'])
+            if count <= 0:
+                raise ValueError('rr04_t2_ready_cruisers must be positive')
+            probe=probe.replace('int readyCruisers=0,', f'int readyCruisers={count},', 1)
+        if case.get('rr04_t2_ready_assault_subs'):
+            count=int(case['rr04_t2_ready_assault_subs'])
+            if count <= 0:
+                raise ValueError('rr04_t2_ready_assault_subs must be positive')
+            probe=probe.replace('readyAssaultSubs=0;', f'readyAssaultSubs={count};', 1)
+        source+='\n'+probe
+        path.write_text(source)
+    case.update(seed=a.seed,side=a.side,minutes=a.minutes,speed=a.speed,control=a.control,order_slack=a.order_slack,
+                bonus_all=getattr(a,'bonus_all',None))
     if a.cost:
         from run_full_match_performance import wrap
         wrap(staged/'src/systems/sea/sea_combat.as','Tick','void','','','sea.total')
@@ -279,9 +489,18 @@ namespace SeaRetreatProbe {
         'observer_sha256':hashlib.sha256((HERE/'widgets/sea_arena.lua').read_bytes()).hexdigest(),
         'overrides':['SEA role forced','economic builders frozen; recovery active in supported fixtures','factories frozen unless production fixture; setup barrier at frame 600','supplied forces and startup energy','fixed engine RNG seed']
             +(['enemy transit routes scripted'] if case.get('enemy_routes') else [])
+            +(['native target-sector radius fixed for local eligibility regression'] if case.get('native_focus_radius') is not None else [])
+            +(['read-only native contact/urgency operand logging'] if case.get('contact_observer') else [])
             +(['protected friendly ship route scripted; escort commands remain autonomous'] if case.get('friendly_routes') else [])
             +(['friendly native formation route supplied; mechanism test only'] if case.get('native_transit') else [])
             +(['verified-water gate supplied; not a natural survey test'] if case.get('verified_water_fixture') else [])
+            +(['invasion cover observed with a temporary local basin'] if case.get('invasion_cover_observer') else [])
+            +(['native task type observed'] if case.get('native_task_observer') else [])
+            +(['RR04 T1 production decision observed'] if case.get('rr04_t1_production_observer') else [])
+            +(['three unframed T1 recruits supplied and cancelled'] if case.get('rr04_t1_pending_fixture') else [])
+            +(['legacy SEA factory hook exercised for T1 ratio'] if case.get('rr04_t1_ratio_fixture') else [])
+            +(['legacy SEA factory hook exercised for T2 production'] if case.get('rr04_t2_factory_fixture') else [])
+            +(['heavy recruit gate and cancellation exercised'] if case.get('rr04_t2_gate_fixture') else [])
             +(['retreat state and waypoint observation; no surface retreat commands supplied'] if case.get('retreat_observer') else [])
             +(['read-only T1 submarine retreat-state observation'] if case.get('fireline_observer') else [])
             +(['read-only observation of off-map retreat candidates'] if case.get('retreat_boundary_observer') else [])
@@ -294,6 +513,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--case',default='surface-line');p.add_argument('--dll',required=True,type=Path)
     p.add_argument('--extra-widget',action='append',help='Stage another widget under test, e.g. tools/widgets/gui_barb_team_link.lua');p.add_argument('--data',type=Path,default=ROOT/'data');p.add_argument('--side',default='armada');p.add_argument('--profile',default='experimental_hard')
     p.add_argument('--game',default=None)
+    p.add_argument('--engine',default='recoil_2026.07.04')
+    p.add_argument('--bonus-all',type=int,help='handicap percent for every AI team (default: zero)')
     p.add_argument('--control',action='store_true');p.add_argument('--seed',type=int,default=1891);p.add_argument('--minutes',type=int,default=8);p.add_argument('--speed',type=int,default=10)
     p.add_argument('--legacy-layout',action='store_true',help='Verify adaptive combat independently of experimental building')
     p.add_argument('--cost',action='store_true',help='Record native phases and inclusive SEA policy CPU; run comparisons serially')
@@ -301,17 +522,32 @@ def main():
     p.add_argument('--mode',choices=['fast','visual','performance'],default='fast')
     p.add_argument('--headless',action='store_true')
     a=p.parse_args();d,call,checks=prepare(a)
-    subprocess.run(call+['launch','--dir',str(d),'--engine','recoil_2026.07.04']+(['--headless'] if a.headless else []),check=True,
-        env={**os.environ,**({'CIRCUIT_PERF_PHASES':'1'} if a.cost else {})})
-    code=subprocess.run(call+['watch','--dir',str(d),'--role','SEA','--checks',checks,'--minutes',str(a.minutes),'--wall-minutes','15']).returncode
+    try:
+        subprocess.run(call+['launch','--dir',str(d),'--engine',a.engine]+(['--headless'] if a.headless else []),check=True,
+            env={**os.environ,**({'CIRCUIT_PERF_PHASES':'1'} if a.cost else {})})
+        code=subprocess.run(call+['watch','--dir',str(d),'--role','SEA','--checks',checks,'--minutes',str(a.minutes),'--wall-minutes','15']).returncode
+    finally:
+        subprocess.run(call+['stop','--dir',str(d)],check=True)
     case=json.loads((d/'sea-arena.json').read_text())
     acceptance=case.get('acceptance')
-    if acceptance or case.get('native_transit') or case.get('progression_audit') or case.get('retreat_observer') or case.get('production_audit') or case.get('handoff_audit'):
+    if acceptance or case.get('native_transit') or case.get('progression_audit') or case.get('retreat_observer') or case.get('production_audit') or case.get('handoff_audit') or case.get('pressure_audit') or case.get('fleet_endpoint_audit') or case.get('native_surface_audit'):
         archive=max((d/'runs').glob('*'),key=lambda p:p.name)
         text=(archive/'infolog.txt').read_text(errors='replace')
         measurements={}
         if case.get('retreat_observer'):
             failures,measurements=audit_retreat(text)
+        elif case.get('pressure_audit'):
+            failures,measurements=audit_pressure(text,case['pressure_audit'])
+            if acceptance:
+                failures.extend(audit(summarize(text),acceptance))
+        elif case.get('fleet_endpoint_audit'):
+            failures,measurements=audit_fleet_endpoint(text)
+            if acceptance:
+                failures.extend(audit(summarize(text),acceptance))
+        elif case.get('native_surface_audit'):
+            failures,measurements=audit_native_surface(text)
+            if acceptance:
+                failures.extend(audit(summarize(text),acceptance))
         elif case.get('progression_audit'):
             failures,measurements=audit_progression(text,case)
         else:

@@ -1,0 +1,13 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "launch", "pattern": "\\[SEA\\]\\[LightAssault\\] released ships=5", "scope": "any", "by_minute": 1},
+    {"key": "advance", "pattern": "\\[SeaArena\\].* boat id=(?P<boat>\\d+) unit=armdecade x=[4-9]\\d{3} ", "scope": "any", "after_key": "launch", "by_minute": 1},
+    {"key": "enemy-contact", "pattern": "\\[SeaArena\\].* boat id=(?P<boat>\\d+) unit=armdecade x=1[23]\\d{3} .* target=\\d+ ", "scope": "any", "same_as": "advance", "after_key": "advance", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "runtime", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|Access violation|has crashed|Fatal:|\\[INVARIANT\\]", "scope": "any"}
+  ]
+}

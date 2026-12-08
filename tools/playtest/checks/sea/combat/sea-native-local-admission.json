@@ -1,0 +1,18 @@
+{
+  "stop_minute":3,
+  "expect":[
+    {"key":"loaded","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"sector","pattern":"\\[SEA\\]\\[NativeWaveFocus\\] team=0 .*radius=472","scope":"any","by_minute":1},
+    {"key":"seen","pattern":"\\[SeaArena\\].*detected.*unit=corroy","scope":"any","by_minute":1},
+    {"key":"no-false-urgency","pattern":"\\[SeaContactProbe\\] body=0 metal=1920 urgent=0 has_urgent=false","scope":"any","after_key":"seen","by_minute":2},
+    {"key":"local-budget","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*release=metal parity ships=5/5 .*required=201[56] enemy=1920 urgent=0","scope":"any","after_key":"no-false-urgency","by_minute":2}
+  ],
+  "forbid":[
+    {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"},
+    {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"},
+    {"key":"route-owner","pattern":"\\[SEA\\]\\[NativeSurface\\] route-owner violation","scope":"any"},
+    {"key":"invariant","pattern":"INVARIANT","scope":"any"},
+    {"key":"false-home-defense","pattern":"\\[SEA\\]\\[NativeWave\\] team=0 .*release=home defense","scope":"any"},
+    {"key":"crash","pattern":"Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

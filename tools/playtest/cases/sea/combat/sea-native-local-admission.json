@@ -1,0 +1,20 @@
+{
+  "name":"sea-native-local-admission",
+  "map":"Glacial Gap v1.1",
+  "map_key":"glacial",
+  "profile":"experimental_balanced",
+  "starts":[[2300,4400],[12925,4000]],
+  "checks":"sea-native-local-admission",
+  "native_focus_radius":472,
+  "contact_observer":true,
+  "enemy_health_observer":true,
+  "enemy_routes":[{"unit":"corroy","points":[[6800,4400],[6940,4400]]}],
+  "groups":[
+    {"unit":"armsy","team":0,"count":1,"position":[2300,4400]},
+    {"unit":"armfrad","team":0,"count":1,"position":[5300,4400]},
+    {"unit":"armfrad","team":0,"count":1,"position":[6400,4400]},
+    {"unit":"armcrus","team":0,"count":5,"position":[2700,4400],"columns":5,"spacing":140},
+    {"unit":"corsy","team":1,"count":1,"position":[12925,4000]},
+    {"unit":"corroy","team":1,"count":2,"position":[6800,4400],"columns":2,"spacing":140}
+  ]
+}

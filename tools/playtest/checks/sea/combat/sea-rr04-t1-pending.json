@@ -1,0 +1,15 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "deficit", "pattern": "\\[RR04T1Probe\\] t2=1 unit=corroy have=0 pending=0 selected=corroy", "scope": "any", "by_minute": 1.1},
+    {"key": "pending", "pattern": "\\[RR04T1Probe\\] t2=1 unit=corroy have=0 pending=3 selected=none", "scope": "any", "by_minute": 1.3},
+    {"key": "cancelled", "pattern": "\\[RR04T1Probe\\] t2=1 unit=corroy have=0 pending=0 selected=corroy", "scope": "any", "after_minute": 1.4, "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|\\[RR04T1Probe\\] ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

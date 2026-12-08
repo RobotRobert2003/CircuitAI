@@ -78,6 +78,11 @@ namespace circuit {
 // D-074: the exit a factory keeps clear, in elmos (the first lab's exit cone: 320 long, 32 margin)
 static constexpr float EXIT_CLEAR_LENGTH = 320.f;
 static constexpr float EXIT_CLEAR_MARGIN = 32.f;
+// D-501: IsDirectPassable samples every half sector along the line.
+static constexpr float DIRECT_STEP_SECTORS = .5f;
+// D-502: a run of off-area samples up to this many sectors long (a steep
+// 64-elmo patch on a walkable hillside) is not an obstacle; a mountain is wider.
+static constexpr float DIRECT_GAP_SECTORS = 2.f;
 
 
 using namespace springai;
@@ -6448,6 +6453,12 @@ const SBlockingMap& CTerrainManager::GetBlockingMap()
 
 bool CTerrainManager::IsZoneAlly(const AIFloat3& pos) const
 {
+	// Forward layout searches can approach or cross the map edge. Invalid
+	// positions are excluded by callers, so never index a negative/coerced
+	// low-resolution ally cell.
+	if (!geom::is_in_map(pos)) {
+		return true;
+	}
 	const int x = int(pos.x) / (GRID_RATIO_ALLY * BUILD_SQUARE_SIZE);
 	const int z = int(pos.z) / (GRID_RATIO_ALLY * BUILD_SQUARE_SIZE);
 	// A position off the map has no ally cell; unchecked, the lookup read outside gridAlly
@@ -7349,6 +7360,26 @@ bool CTerrainManager::CanMoveToPos(SArea* area, const AIFloat3& destination)
 	return false;
 }
 
+bool CTerrainManager::IsDirectPassable(SArea* area, const AIFloat3& from, const AIFloat3& to)
+{
+	if (area == nullptr) return true;  // a flying unit, as CanMoveToPos
+	const std::vector<SAreaSector>& sectors = GetSectorList(area);
+	const float dx = to.x - from.x, dz = to.z - from.z;
+	const float length = std::sqrt(dx * dx + dz * dz);
+	const float step = std::max(1.f, float(CTerrainData::convertStoP) * DIRECT_STEP_SECTORS);
+	const int steps = std::max(1, int(std::ceil(length / step)));
+	const int gapLimit = std::max(1, int(DIRECT_GAP_SECTORS / DIRECT_STEP_SECTORS));
+	int gap = 0;
+	for (int i = 0; i <= steps; ++i) {
+		const float t = float(i) / float(steps);
+		const int iS = GetSectorIndex(AIFloat3(from.x + dx * t, 0.f, from.z + dz * t));
+		if (!terrainData->IsSectorValid(iS)) return false;
+		if (sectors[iS].area != area) { if (++gap > gapLimit) return false; }
+		else gap = 0;
+	}
+	return true;
+}
+
 AIFloat3 CTerrainManager::GetBuildPosition(CCircuitDef* cdef, const AIFloat3& position)
 {
 	AIFloat3 pos = position;
@@ -7359,6 +7390,7 @@ AIFloat3 CTerrainManager::GetBuildPosition(CCircuitDef* cdef, const AIFloat3& po
 	SImmobileType* immobileType = GetImmobileTypeById(cdef->GetImmobileId());
 	if (mobileType != nullptr) {  // a factory or mobile unit
 		SAreaSector* AS = GetAlternativeSector(nullptr, iS, mobileType);
+		if (AS == nullptr || AS->S == nullptr) return -RgtVector;
 		if (immobileType != nullptr) {  // a factory
 			SSector* sector = GetAlternativeSector(AS->area, iS, immobileType);
 			return (sector == nullptr) ? -RgtVector : sector->position;
@@ -7366,7 +7398,8 @@ AIFloat3 CTerrainManager::GetBuildPosition(CCircuitDef* cdef, const AIFloat3& po
 			return AS->S->position;
 		}
 	} else if (immobileType != nullptr) {  // buildings
-		return GetClosestSector(immobileType, iS)->position;
+		SSector* sector = GetClosestSector(immobileType, iS);
+		return sector == nullptr ? -RgtVector : sector->position;
 	} else {
 		return pos;  // flying units
 	}
@@ -7513,33 +7546,43 @@ SSector* CTerrainManager::GetClosestSector(SImmobileType* sourceIT, const int de
 SAreaSector* CTerrainManager::GetAlternativeSector(SArea* sourceArea, const int sourceSIndex, SMobileType* destinationMT)
 {
 	std::vector<SAreaSector>& TMSectors = GetSectorList(sourceArea);
-	auto iMS = TMSectors[sourceSIndex].sectorAlternativeM.find(destinationMT);
-	if (iMS != TMSectors[sourceSIndex].sectorAlternativeM.end()) {  // It's already been determined
+	if (sourceSIndex < 0 || size_t(sourceSIndex) >= TMSectors.size()) return nullptr;
+	SAreaSector& sourceSector = TMSectors[sourceSIndex];
+	if (sourceSector.S == nullptr) return nullptr;
+	auto iMS = sourceSector.sectorAlternativeM.find(destinationMT);
+	if (iMS != sourceSector.sectorAlternativeM.end()) {  // It's already been determined
 		return iMS->second;
 	}
 
 	if (destinationMT == nullptr) {  // flying unit movetype
-		return &TMSectors[sourceSIndex];
+		return &sourceSector;
 	}
 
-	if ((sourceArea != nullptr) && (sourceArea != TMSectors[sourceSIndex].area)) {
-		return GetAlternativeSector(sourceArea, GetSectorIndex(GetClosestSector(sourceArea, sourceSIndex)->S->position), destinationMT);
+	if ((sourceArea != nullptr) && (sourceArea != sourceSector.area)) {
+		SAreaSector* closest = GetClosestSector(sourceArea, sourceSIndex);
+		return closest == nullptr || closest->S == nullptr ? nullptr
+			: GetAlternativeSector(sourceArea, GetSectorIndex(closest->S->position), destinationMT);
 	}
 
-	const AIFloat3& position = TMSectors[sourceSIndex].S->position;
+	const AIFloat3& position = sourceSector.S->position;
 	SAreaSector* bestAS = nullptr;
 	SArea* largestArea = destinationMT->areaLargest;
 	float bestDistance = -1.0;
 	float bestMidDistance = -1.0;
 	const std::vector<SArea>& TMAreas = destinationMT->area;
 	for (auto& area : TMAreas) {
-		if (area.areaUsable || !largestArea->areaUsable) {
+		if (area.areaUsable || largestArea == nullptr || !largestArea->areaUsable) {
 			SAreaSector* CAS = GetClosestSector(const_cast<SArea*>(&area), sourceSIndex);
+			if (CAS == nullptr || CAS->S == nullptr) continue;
 			float midDistance; // how much of a gap exists between the two areas (source & destination)
-			if ((sourceArea == nullptr) || (sourceArea == TMSectors[GetSectorIndex(CAS->S->position)].area)) {
+			const int closestIndex = GetSectorIndex(CAS->S->position);
+			if (closestIndex < 0 || size_t(closestIndex) >= TMSectors.size()) continue;
+			if ((sourceArea == nullptr) || (sourceArea == TMSectors[closestIndex].area)) {
 				midDistance = 0.0;
 			} else {
-				midDistance = CAS->S->position.distance2D(GetClosestSector(sourceArea, GetSectorIndex(CAS->S->position))->S->position);
+				SAreaSector* sourceClosest = GetClosestSector(sourceArea, closestIndex);
+				if (sourceClosest == nullptr || sourceClosest->S == nullptr) continue;
+				midDistance = CAS->S->position.distance2D(sourceClosest->S->position);
 			}
 			if ((bestMidDistance < 0) || (midDistance < bestMidDistance)) {
 				bestMidDistance = midDistance;
@@ -7556,26 +7599,32 @@ SAreaSector* CTerrainManager::GetAlternativeSector(SArea* sourceArea, const int 
 		}
 	}
 
-	TMSectors[sourceSIndex].sectorAlternativeM[destinationMT] = bestAS;
+	sourceSector.sectorAlternativeM[destinationMT] = bestAS;
 	return bestAS;
 }
 
 SSector* CTerrainManager::GetAlternativeSector(SArea* destinationArea, const int sourceSIndex, SImmobileType* destinationIT)
 {
 	std::vector<SAreaSector>& TMSectors = GetSectorList(destinationArea);
-	auto iMS = TMSectors[sourceSIndex].sectorAlternativeI.find(destinationIT);
-	if (iMS != TMSectors[sourceSIndex].sectorAlternativeI.end()) {  // It's already been determined
+	if (sourceSIndex < 0 || size_t(sourceSIndex) >= TMSectors.size()) return nullptr;
+	SAreaSector& sourceSector = TMSectors[sourceSIndex];
+	auto iMS = sourceSector.sectorAlternativeI.find(destinationIT);
+	if (iMS != sourceSector.sectorAlternativeI.end()) {  // It's already been determined
 		return iMS->second;
 	}
 
 	SSector* closestS = nullptr;
 	if (destinationArea != nullptr) {
-		if (destinationArea != TMSectors[sourceSIndex].area) {
-			closestS = GetAlternativeSector(destinationArea, GetSectorIndex(GetClosestSector(destinationArea, sourceSIndex)->S->position), destinationIT);
+		if (destinationArea != sourceSector.area) {
+			SAreaSector* closest = GetClosestSector(destinationArea, sourceSIndex);
+			closestS = closest == nullptr || closest->S == nullptr ? nullptr
+				: GetAlternativeSector(destinationArea, GetSectorIndex(closest->S->position), destinationIT);
 		} else {
+			if (size_t(sourceSIndex) >= areaData->sector.size()) return nullptr;
 			const AIFloat3& position = areaData->sector[sourceSIndex].position;
 			float closestDistance = std::numeric_limits<float>::max();
 			for (auto& iS : destinationArea->sector) {
+				if (iS.second == nullptr || iS.second->S == nullptr) continue;
 				float sqDist = iS.second->S->position.SqDistance2D(position);  // TODO: Consider SqDistance() instead of 2D
 				if (sqDist < closestDistance) {
 					closestS = iS.second->S;
@@ -7585,7 +7634,7 @@ SSector* CTerrainManager::GetAlternativeSector(SArea* destinationArea, const int
 		}
 	}
 
-	TMSectors[sourceSIndex].sectorAlternativeI[destinationIT] = closestS;
+	sourceSector.sectorAlternativeI[destinationIT] = closestS;
 	return closestS;
 }
 

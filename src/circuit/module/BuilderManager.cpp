@@ -43,12 +43,13 @@
 #include "task/builder/RepairTask.h"
 #include "task/builder/ReclaimTask.h"
 #include "task/builder/ResurrectTask.h"
+#include "control/unit/rezzer/RezzerController.h"
 #include "task/builder/PatrolTask.h"
 #include "task/builder/GuardTask.h"
 #include "task/builder/CombatTask.h"
 #include "task/builder/BraceTask.h"
 #include "control/kernel/ConstructorBrace.h"
-#include "control/core/ControlledTask.h"
+#include "control/core/LeaseTask.h"
 #include "control/core/ControllerRegistry.h"
 #include "control/unit/commander/CommanderController.h"
 #include "module/RestoreControl.h"
@@ -952,7 +953,7 @@ bool CBuilderManager::BraceTrigger(CCircuitUnit* unit, const AIFloat3* threat, c
 		state.threat = (threat != nullptr) ? *threat : AIFloat3();
 		return false;
 	}
-	if (dynamic_cast<CControlledTask*>(task) != nullptr) {
+	if (dynamic_cast<CLeaseTask*>(task) != nullptr) {
 		return false;  // another unit controller owns it (D-388)
 	}
 	bool defended = false;
@@ -1551,6 +1552,9 @@ IBuilderTask* CBuilderManager::EnqueueBuild(const TaskB::SBuildTask& ti, int res
 			task = new CBMexUpTask(this, ti.priority, ti.buildDef, ti.i.spotId, ti.position, cost, ti.timeout);
 		} break;
 		case IBuilderTask::BuildType::REPAIR: {
+			if (ti.ref.target == nullptr) {
+				return nullptr;
+			}
 			auto it = repairUnits.find(ti.ref.target->GetId());
 			if ((it != repairUnits.end()) && (it->second != nullptr)) {
 				return it->second;
@@ -1679,8 +1683,8 @@ IUnitTask* CBuilderManager::EnqueueCommanderGroupFollow(CCircuitUnit* leader,flo
     auto* task=new CCommanderGroupFollowTask(this,leader->GetId(),radius);
     updateTasks.push_back(task); lastEnqueued=task; TaskAdded(task); return task;
 }
-CControlledTask* CBuilderManager::EnqueueControlled(IUnitController* controller,IUnitTask* previous) {
-    auto* task=new CControlledTask(this,controller,previous);
+CLeaseTask* CBuilderManager::EnqueueLease(IUnitController* controller,IUnitTask* previous) {
+    auto* task=new CLeaseTask(this,controller,previous);
     updateTasks.push_back(task); lastEnqueued=task; TaskAdded(task); return task;
 }
 bool CBuilderManager::SetCommanderCombatOption(const std::string& name,float value) {
@@ -2168,6 +2172,11 @@ IUnitTask* CBuilderManager::MakeTask(CCircuitUnit* unit)
 {
 	freshDefaults.clear();
 	freshMade = nullptr;
+	// D-514: a battle group short of its repair crew leases a bound
+	// resurrection bot before any script policy; O(1) when none is short.
+	if (CRezzerController* crew = circuit->GetRezzerController()) {
+		if (IUnitTask* lease = crew->MakeLease(unit)) return lease;
+	}
 	IUnitTask* task = ITaskModule::MakeTask(unit);  // script policy, DefaultMakeTask inside
 	for (IUnitTask* def : freshDefaults) {
 		if (def == task) {
@@ -2468,6 +2477,17 @@ float CBuilderManager::GetRecoveryMetal(CCircuitUnit* worker, float radius)
             value+=feature.metal;
     }
     return value;
+}
+
+bool CBuilderManager::SetRepairArea(IUnitTask* task, const AIFloat3& centre, float radius)
+{
+	auto* repair=dynamic_cast<CBRepairTask*>(task);
+	if (repair == nullptr || repair->IsDead() || repair->GetManager()!=this
+		|| !geom::is_valid(centre) || !std::isfinite(radius) || radius<=0.f) {
+		return false;
+	}
+	repair->SetRepairArea(centre,radius);
+	return true;
 }
 
 bool CBuilderManager::ReceiveResurrectionClaim(const char* message)

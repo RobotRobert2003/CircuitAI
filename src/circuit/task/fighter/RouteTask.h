@@ -49,8 +49,12 @@ public:
     void SetMoveCompaction(bool enabled) {
         if (compactMoves != enabled) { compactMoves = enabled; ++version; dirty = !route.empty(); }
     }
+    void SetDispatchLimit(int limit) {
+        maxDispatchWaypoints = static_cast<size_t>(std::clamp(limit, 0, 64));
+    }
     bool SetSeaTarget(int id); // Existing aircraft-only contract.
     bool SetNavalTarget(int id); // Opt-in water target, priority fire without pursuit.
+    bool SetNavalAttack(int id); // Direct ATTACK for torpedo-cone submarines.
     // D-296: opt-in ground priority target (BAR SET_TARGET, OPEN fire) for a
     // land route raider; not gated on SEA control. -1 cancels. Validated
     // against a live, legally observed, non-flying contact.
@@ -178,6 +182,7 @@ private:
     bool airControl = false;
     bool seaControl = false;
     bool compactMoves = false; // policy opt-in; other roles keep their commands
+    size_t maxDispatchWaypoints = 0;
     void CompactNavalPolyline(CCircuitUnit* unit, std::vector<springai::AIFloat3>& points) const;
     struct Dispatch {
         std::vector<routecommand::Command> commands;

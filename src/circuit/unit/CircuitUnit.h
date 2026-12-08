@@ -24,6 +24,7 @@ namespace terrain {
 
 namespace circuit {
 
+struct SSeaDecision;
 #define TRY_UNIT(c, u, x)	try { x } catch (const std::exception& e) { c->Garbage(u, e.what()); }
 
 #define UNIT_CMD_OPTION				0
@@ -201,6 +202,12 @@ public:
 	// commander target owns the unit's priority list; restored on its release.
 	void SendTaskTarget(int targetId);
 	void CancelTaskTarget(int targetId);
+	// D-511: a ground priority target for a task (a remembered structure out of
+	// sight and radar, which BAR would drop as a unit target). Held back the
+	// same way during a commander lock; a STOP clears it (HasTaskGround false).
+	void SendTaskGroundTarget(const springai::AIFloat3& pos);
+	void CancelTaskGroundTarget();
+	bool HasTaskGround() const { return taskGround; }
 	// Commander snipe (D-352): a scouted enemy commander in range replaces the
 	// priority list; the unit keeps its move and other orders. -1 releases.
 	void SetCommanderTarget(int commId, int frame);
@@ -244,7 +251,12 @@ public:
 	void TrySetMoveState(CCircuitDef::MoveT state);  // safe CmdSetMoveState
 
 	void Attack(CEnemyInfo* enemy, bool isGround, int timeout, bool queueFight = true);
-	bool KeepWeaponRange(CEnemyInfo* enemy, int timeout);
+	bool KeepWeaponRange(CEnemyInfo* enemy, int timeout, bool setTarget = true,
+		const springai::AIFloat3* formationAnchor = nullptr,
+		float formationAcross = 0.f, float formationBehind = 0.f);
+	bool DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDecision* diagnostic = nullptr,
+		const springai::AIFloat3* formationAnchor = nullptr,
+		float formationAcross = 0.f, float formationBehind = 0.f);
 	void Attack(const springai::AIFloat3& position, CEnemyInfo* enemy, bool isGround, bool isStatic, int timeout);
 	void Attack(const springai::AIFloat3& position, CEnemyInfo* enemy, int tile, bool isGround, bool isStatic, int timeout);
 	void Guard(CCircuitUnit* target, int timeout);
@@ -351,6 +363,8 @@ private:
 	int targetTile;
 	int priorityTarget = -1; // ID only: never retain a dead enemy wrapper.
 	int taskTarget = -1;      // last SET_TARGET a task asked for (any path)
+	bool taskGround = false;  // D-511: a task's ground SET_TARGET is live (at taskGroundPos)
+	springai::AIFloat3 taskGroundPos;
 	int commanderTarget = -1; // D-352 commander lock; owns BAR's priority list
 	int commanderFrame = -1;  // frame the commander SET_TARGET was last sent
     bool destroying = false; // set before destruction callbacks; IsDead keeps its existing unregister semantics

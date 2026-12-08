@@ -13,6 +13,7 @@
 #include "unit/CoreUnit.h"
 #include "unit/CircuitDef.h"
 #include "unit/enemy/EnemyUnit.h"
+#include "task/fighter/SeaDecision.h"
 #include "util/MaskHandler.h"
 
 #include <limits>
@@ -44,6 +45,8 @@ public:
 		float cost;
 		float influence;  // thr_mod applied
 		float vagueMetric;
+		int inputFrame = -1;
+		std::vector<SSeaGroupInput> debugInputs;
 	};
 
 	CEnemyManager(CCircuitAI* circuit);
@@ -62,6 +65,7 @@ public:
 	void UpdateEnemyDatas(CQuadField& quadField);
 
 	void PrepareUpdate();
+	void RequestSeaDebug(int team, int untilFrame);
 	void EnqueueUpdate();
 	bool IsUpdating() const { return isUpdating; }
 
@@ -183,6 +187,9 @@ private:
 	int preMaxThreatGroupIdx;
 	int maxThreatGroupIdx;
 	bool isUpdating;
+	std::unordered_map<int, int> seaDebugHolders;
+	bool captureSeaGroups = false;
+	int seaDebugInputFrame = -1;
 
 	float enemyMobileCost;
 	float mobileThreat;  // thr_mod.mobile applied

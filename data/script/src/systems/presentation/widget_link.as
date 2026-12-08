@@ -26,6 +26,9 @@ it to the same handler. Topics are split by how the widget uses them:
         aggression  key "aggression"
         layout      key "layout": the planned base for the overlay, whole
                     (no 3000-byte chunks), only while the widget holds a lease
+        seastats    key "seastats": SEA army/fleet metal, currently observed
+                    enemy naval metal, own/enemy submarine counts and per-squad
+                    release gates (body, state, reason, rally and values)
     events (bounded ring of the latest 64, with increasing ids)
         role (command replies), orphan, donation, ferry, spam, seaassist, draw
 Lanes ("barbtheatre", lanes.as) are deliberately NOT mirrored: their payload is
@@ -87,21 +90,27 @@ namespace WidgetLink {
     // removed widget cannot leave a permanent background polling workload.
     bool layoutOverlay = false;
     int layoutUntil = -1, layoutFrame = -1;
+    int LayoutPassiveSeconds = 15;
     string layoutLast;
     void SetLayoutOverlay(bool on, bool refresh = true)
     {
         const bool starting = on && !layoutOverlay;
         layoutOverlay = on;
         layoutUntil = ai.frame + 45 * SECOND;
-        if (!on) { layoutLast = ""; layoutFrame = -1; SetState("layout", ""); return; }
+        if (!on) { layoutLast = ""; layoutFrame = -1; return; }
         if (starting) { layoutLast = ""; layoutFrame = -1; }
         LayoutTick(starting || refresh);
     }
     void LayoutTick(bool force = false)
     {
-        if (!layoutOverlay) return;
-        if (ai.frame > layoutUntil) { SetLayoutOverlay(false); return; }
-        if (!force && layoutFrame >= 0 && ai.frame - layoutFrame < 4 * SECOND) return;
+        if (layoutOverlay && ai.frame > layoutUntil) {
+            layoutOverlay=false; layoutLast=""; layoutFrame=-1;
+        }
+        // BAR can reject SendSkirmishAIMessage while local AIs and the widget
+        // are still healthy. Keep one bounded passive layout snapshot in the
+        // state store so blueprints do not remain forever at "awaiting plans".
+        const int period=layoutOverlay ? 4 : LayoutPassiveSeconds;
+        if (!force && layoutFrame >= 0 && ai.frame - layoutFrame < period * SECOND) return;
         layoutFrame = ai.frame;
         // FRONT switches layout placement off again after planning its eco pad; its registry slots still
         // stand, so FRONT always lists them.
@@ -116,5 +125,61 @@ namespace WidgetLink {
         // The native store skips an unchanged value, so a forced refresh of the
         // same plan costs no file write.
         SetState("layout", Line("layout", snapshot.length() == 0 ? "none" : snapshot));
+    }
+
+    // Unit monitor (tools/widgets/gui_barb_unit_monitor.lua): this AI's groups
+    // (battle groups, cohorts, fighter tasks) and one focused unit's memberships, as the
+    // state keys "groups" and "unitinfo". Diagnostics only, and only while the
+    // widget renews its lease, like the layout overlay: a closed or removed
+    // widget stops every serialization within MonitorLeaseSeconds.
+    // D-508: records carry activities and factors as codes; "monitorcodes"
+    // holds their names (native ActionWhy.h), published once per lease.
+    // Cost per refresh: native DescribeGroups, O(lines + cohorts + tasks + members).
+    int MonitorSeconds = 2;           // refresh period while leased
+    int MonitorSeaPassiveSeconds = 5; // SEA fleet view survives rejected local widget->AI commands
+    int MonitorLeaseSeconds = 45;     // a lease not renewed for this long ends
+    int MonitorMinTaskMembers = 2;    // fighter tasks with fewer members are not listed as groups
+    bool monitor = false;
+    int monitorUntil = -1, monitorFrame = -1, monitorUnit = -1;
+    void SetMonitor(bool on)
+    {
+        const bool starting = on && !monitor;
+        monitor = on;
+        monitorUntil = ai.frame + MonitorLeaseSeconds * SECOND;
+        if (!on) {
+            monitorUnit = -1; monitorFrame = -1;
+            SetState("groups", ""); SetState("unitinfo", "");
+            return;
+        }
+        // D-508: the activity and factor names the records carry as codes,
+        // once per lease (the native store skips an unchanged value).
+        if (starting) SetState("monitorcodes", Line("monitorcodes", aiMilitaryMgr.DescribeMonitorCodes()));
+        MonitorTick(starting);
+    }
+    void SetMonitorUnit(int unitId)
+    {
+        monitorUnit = unitId;
+        if (!monitor) SetMonitor(true);
+        MonitorTick(true);
+    }
+    void MonitorTick(bool force = false)
+    {
+        if (monitor && ai.frame > monitorUntil) SetMonitor(false);
+        // BAR can reject SendSkirmishAIMessage for a locally running AI after a
+        // host/spectator ownership transition. SEA publishes one coarse local
+        // task snapshot without a lease so the unit monitor still works; the
+        // 5-second cadence bounds this fallback to one bounded group scan.
+        const bool passiveSea=!monitor && Global::AISettings::Role==AiRole::SEA;
+        if (!monitor && !passiveSea) return;
+        const int period=monitor ? MonitorSeconds : MonitorSeaPassiveSeconds;
+        if (!force && monitorFrame >= 0 && ai.frame-monitorFrame<period*SECOND) return;
+        monitorFrame = ai.frame;
+        // The native store skips an unchanged value, so a quiet army writes nothing.
+        if (passiveSea) SetState("monitorcodes", Line("monitorcodes", aiMilitaryMgr.DescribeMonitorCodes()));
+        string groups=aiMilitaryMgr.DescribeGroups(MonitorMinTaskMembers);
+        if (SeaCombat::Active()) groups+="N,"+int(SeaCombat::enemySeenMetal)+";";
+        SetState("groups", Line("groups", groups));
+        if (monitor) SetState("unitinfo", monitorUnit < 0 ? ""
+            : Line("unitinfo", aiMilitaryMgr.DescribeUnitGroups(monitorUnit)));
     }
 }

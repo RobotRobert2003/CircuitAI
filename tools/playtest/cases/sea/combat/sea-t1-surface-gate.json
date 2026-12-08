@@ -1,0 +1,24 @@
+{
+  "name": "sea-t1-surface-gate",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "checks": "sea-t1-surface-gate",
+  "starts": [[2300, 4400], [10000, 4400]],
+  "production": true,
+  "support_turrets": true,
+  "settings": {
+    "EnableEarlyRezSub": "false",
+    "T1SubmarinesAfterT2": "true",
+    "T1SubmarinesAfterT2Fusions": "2"
+  },
+  "groups": [
+    {"unit": "armsy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "armasy", "team": 0, "count": 1, "position": [2450, 4400]},
+    {"unit": "armcs", "team": 0, "count": 2, "position": [2250, 4200], "columns": 2, "spacing": 96},
+    {"unit": "armacsub", "team": 0, "count": 2, "position": [2500, 4200], "columns": 2, "spacing": 96},
+    {"unit": "armpt", "team": 0, "count": 3, "position": [2300, 4000], "columns": 3, "spacing": 96},
+    {"unit": "armuwfus", "team": 0, "count": 1, "position": [2100, 4200]},
+    {"unit": "armuwfus", "team": 0, "count": 1, "position": [2100, 4100], "after_seconds": 180},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [10000, 4400]}
+  ]
+}

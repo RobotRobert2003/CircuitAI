@@ -66,6 +66,11 @@ class CTerrainManager;
 class CBattleAnalysis;
 class CBuilderManager;
 class CCommanderController;
+class CSkirmisherController;
+class CSupportController;
+class CEscortController;
+class CRezzerController;
+class CBattleGroupController;
 class IArtilleryCensus;
 class CControllerRegistry;
 class CWidgetState;
@@ -161,6 +166,7 @@ private:
 	CCircuitUnit* RegisterTeamUnit(ICoreUnit::Id unitId);
 	CCircuitUnit* RegisterTeamUnit(ICoreUnit::Id unitId, springai::Unit* u);
 	void UnregisterTeamUnit(CCircuitUnit* unit);
+	int ReconcileTeamUnits();
 	void DeleteTeamUnit(CCircuitUnit* unit);
 public:
 	void GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId);
@@ -378,6 +384,11 @@ public:
     // D-388: unit controllers; the commander controller is the first of them.
     CControllerRegistry* GetControllers() const { return controllers.get(); }
     CCommanderController* GetCommanderController() const { return commanderController; }
+    CSkirmisherController* GetSkirmisherController() const { return skirmisherController; }  // D-430, D-432
+    CSupportController* GetSupportController() const { return supportController; }        // D-432
+    CEscortController* GetEscortController() const { return escortController; }            // D-509
+    CRezzerController* GetRezzerController() const { return rezzerController; }            // D-514
+    CBattleGroupController* GetBattleGroupController() const { return battleGroupController; }        // D-430
     // D-493: what the commander group may ask about our artillery (crowding).
     IArtilleryCensus* GetArtilleryCensus() const { return artilleryCensus; }
     CWidgetState* GetWidgetState() const { return widgetState.get(); }  // D-300
@@ -442,6 +453,11 @@ private:
 	std::shared_ptr<CBuilderManager> builderManager;
     std::unique_ptr<CControllerRegistry> controllers;  // owns every unit controller
     CCommanderController* commanderController=nullptr;  // owned by controllers
+    CSkirmisherController* skirmisherController=nullptr; // owned by controllers (D-430, D-432)
+    CSupportController* supportController=nullptr;     // owned by controllers (D-432)
+    CEscortController* escortController=nullptr;       // owned by controllers (D-509)
+    CRezzerController* rezzerController=nullptr;       // owned by controllers (D-514)
+    CBattleGroupController* battleGroupController=nullptr;            // owned by controllers (D-430)
     IArtilleryCensus* artilleryCensus=nullptr;          // D-493: owned by controllers
     std::unique_ptr<CWidgetState> widgetState;  // D-300: AI -> widget state file
 	std::shared_ptr<CFactoryManager> factoryManager;

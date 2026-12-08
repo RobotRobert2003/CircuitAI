@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <vector>
 
 namespace circuit::routecommand {
@@ -7,6 +8,10 @@ struct Command {
     float x = 0, y = 0, z = 0;
     bool operator==(const Command&) const = default;
 };
+inline size_t DispatchWindowEnd(size_t begin, size_t count, size_t limit) {
+    if (begin >= count || limit == 0) return count;
+    return std::min(count, begin + limit);
+}
 // A freshly projected route may omit already consumed waypoints. Match only
 // an exact suffix, optionally dropping a zero-distance joining MOVE. Callers
 // must separately validate ownership, mode, target and the actual live queue.

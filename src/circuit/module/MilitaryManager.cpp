@@ -7,6 +7,7 @@
 
 #include "control/group/BattleSquads.h"
 #include "module/MilitaryManager.h"
+#include "control/group/GroupMonitor.h"
 #include "terrain/BattleAnalysis.h"
 #include "module/BuilderManager.h"
 #include "module/EconomyManager.h"
@@ -38,10 +39,16 @@
 #include "task/fighter/AttackTask.h"
 #include "task/fighter/BombTask.h"
 #include "task/fighter/ArtilleryTask.h"
+#include "task/fighter/EngagementTask.h"
 #include "task/fighter/RangedWorld.h"
 #include "task/fighter/RangedEngagement.h"
 #include "task/fighter/AssaultMicro.h"
 #include "task/fighter/EngageMicro.h"
+#include "control/core/LeaseTask.h"
+#include "control/unit/skirmisher/SkirmisherController.h"
+#include "control/unit/support/SupportController.h"
+#include "control/unit/escort/EscortController.h"
+#include "control/group/BattleGroupController.h"
 #include "task/fighter/AntiAirTask.h"
 #include "task/fighter/AntiHeavyTask.h"
 #include "task/fighter/SupportTask.h"
@@ -72,6 +79,36 @@
 #include <map>
 
 namespace circuit {
+
+bool CMilitaryManager::IsSeaDebugEnabled() const
+{
+	return seaDebugUntil >= 0 && seaDebugUntil >= circuit->GetLastFrame();
+}
+
+void CMilitaryManager::SetSeaDebug(bool enabled, int leaseFrames)
+{
+	const bool starting = enabled && !IsSeaDebugEnabled();
+	seaDebugUntil = enabled ? circuit->GetLastFrame() + std::max(0, leaseFrames) : -1;
+	circuit->GetEnemyManager()->RequestSeaDebug(circuit->GetTeamId(), seaDebugUntil);
+	for (const auto& tasks : fightTasks) {
+		for (IFighterTask* task : tasks) {
+			if (!enabled || starting) task->ClearSeaDecision();
+			if (enabled && task->GetSeaDebugId() == 0) task->SetSeaDebugId(++seaDebugSerial);
+		}
+	}
+}
+
+std::string CMilitaryManager::DescribeSeaDebug() const
+{
+	if (!IsSeaDebugEnabled()) return "";
+	std::string result;
+	for (const auto& tasks : fightTasks) {
+		for (const IFighterTask* task : tasks) {
+			if (task->CapturesSeaDecision()) result += task->DescribeSeaTask();
+		}
+	}
+	return result;
+}
 
 void CMilitaryManager::SetAggressionDelta(float value)
 {
@@ -1176,6 +1213,11 @@ int CMilitaryManager::UnitIdle(CCircuitUnit* unit)
 
 int CMilitaryManager::UnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
+	for (const auto& recovery : seaCasualtyRecoveries) {
+		if (recovery->members.find(unit->GetId()) != recovery->members.end()) {
+			recovery->NoteContact(circuit->GetLastFrame());
+		}
+	}
 	DroneAAStrike(unit, attacker);  // owner 2026-11-04: light AA against drones hitting structures
 	AirAttackHit(unit, attacker);   // owner 2026-11-30: capital-air hits on T3 heavies (fighter escort)
 	auto search = damagedHandler.find(unit->GetCircuitDef()->GetId());
@@ -1193,6 +1235,11 @@ int CMilitaryManager::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	if (!airAtkHits.empty()) airAtkHits.erase(unit->GetId());  // owner 2026-11-30: air attacker ledger
 	if (unit->GetCircuitDef()->IsAttrFence()) {
 		UnmarkPorc(unit);
+	}
+	for (const auto& recovery : seaCasualtyRecoveries) {
+		if (recovery->Destroy(unit->GetId())) {
+			recovery->NoteContact(circuit->GetLastFrame());
+		}
 	}
 
 	auto itgt = guardTasks.find(unit);
@@ -1270,9 +1317,10 @@ IFighterTask* CMilitaryManager::Enqueue(const TaskF::SFightTask& ti)
 		case IFighterTask::FightType::GUARD: {
 			auto it = guardTasks.find(ti.vip);
 			if (it != guardTasks.end()) {
+				if (ti.persistent) static_cast<CFGuardTask*>(it->second)->SetPersistent(true);
 				return it->second;
 			}
-			task = new CFGuardTask(this, ti.vip, 1.0f);
+			task = new CFGuardTask(this, ti.vip, 1.0f, ti.persistent);
 		} break;
 		case IFighterTask::FightType::DEFEND: {
 			const AIFloat3& pos = circuit->GetSetupManager()->GetBasePos();
@@ -1301,6 +1349,9 @@ IFighterTask* CMilitaryManager::Enqueue(const TaskF::SFightTask& ti)
 		} break;
 		case IFighterTask::FightType::ARTY: {
 			task = new CArtilleryTask(this);
+		} break;
+		case IFighterTask::FightType::ENGAGE: {
+			task = new CEngagementTask(this);
 		} break;
 		case IFighterTask::FightType::AA: {
 			const float mod = (float)rand() / RAND_MAX * attackMod.len + attackMod.min;
@@ -1357,6 +1408,389 @@ bool CMilitaryManager::SetGatherPower(IUnitTask* task, float power)
         || !gather->IsGather() || !std::isfinite(power) || power < 0.f) return false;
     gather->SetMaxPower(power); // zero releases survivors on their next promotion check
     return true;
+}
+
+bool CMilitaryManager::SetGatherFocus(IUnitTask* task, const AIFloat3& focus, float radius)
+{
+    auto* gather = dynamic_cast<CDefendTask*>(task);
+    if (gather == nullptr || gather->IsDead() || gather->GetManager() != this
+        || !gather->IsGather() || !geom::is_valid(focus)
+        || !std::isfinite(radius) || radius < 0.f) return false;
+    gather->SetAttackFocus(focus, radius);
+    return true;
+}
+
+bool CMilitaryManager::SetGatherPosition(IUnitTask* task, const AIFloat3& pos)
+{
+	auto* gather = dynamic_cast<CDefendTask*>(task);
+	if (gather == nullptr || gather->IsDead() || gather->GetManager() != this
+		|| !gather->IsGather() || !geom::is_valid(pos)
+		|| pos.x >= CTerrainManager::GetTerrainWidth() || pos.z >= CTerrainManager::GetTerrainHeight()) {
+		return false;
+	}
+	gather->SetPosition(pos);
+	return true;
+}
+
+bool CMilitaryManager::SetSquadSupportAsCombat(IUnitTask* task, bool enabled)
+{
+	auto* squad = dynamic_cast<CDefendTask*>(task);
+	if (squad == nullptr || squad->IsGather() || squad->IsDead() || squad->GetManager() != this
+		|| !squad->GetAssignees().empty()) return false;
+	squad->SetSupportAsCombat(enabled);
+	return true;
+}
+
+bool CMilitaryManager::IsSquadSupportAsCombat(const IUnitTask* task) const
+{
+	const auto* squad = dynamic_cast<const ISquadTask*>(task);
+	return squad != nullptr && !squad->IsDead() && squad->GetManager() == this
+		&& squad->TreatSupportAsCombat();
+}
+
+bool CMilitaryManager::SetSquadCasualtyRecovery(IUnitTask* task, const AIFloat3& home,
+	float lossShare, float overfillShare, float regroupRadius, int moveSeconds,
+	int quietSeconds)
+{
+	auto* squad = dynamic_cast<ISquadTask*>(task);
+	if (squad == nullptr || squad->IsDead() || squad->GetManager() != this
+		|| !squad->GetAssignees().empty()
+		|| !geom::is_valid(home) || home.x >= CTerrainManager::GetTerrainWidth()
+		|| home.z >= CTerrainManager::GetTerrainHeight()
+		|| !std::isfinite(lossShare) || lossShare <= 0.f || lossShare > 1.f
+		|| !std::isfinite(overfillShare) || overfillShare < 0.f
+		|| !std::isfinite(regroupRadius) || regroupRadius <= 0.f
+		|| moveSeconds <= 0 || quietSeconds <= 0) {
+		return false;
+	}
+	const squad_recovery::SPolicy policy{true, lossShare, overfillShare,
+		regroupRadius, moveSeconds, quietSeconds};
+	std::shared_ptr<squad_recovery::SState> recovery;
+	for (const auto& existing : seaCasualtyRecoveries) {
+		if (existing->policy.SameAs(policy)
+			&& geom::is_equal_pos(AIFloat3(existing->homeX, 0.f, existing->homeZ),
+				home, SQUARE_SIZE * 8)) {
+			recovery = existing;
+			break;
+		}
+	}
+	if (recovery == nullptr) {
+		recovery = std::make_shared<squad_recovery::SState>();
+		recovery->policy = policy;
+		recovery->homeX = home.x;
+		recovery->homeZ = home.z;
+		seaCasualtyRecoveries.push_back(recovery);
+	}
+	squad->SetCasualtyRecovery(recovery);
+	return true;
+}
+
+bool CMilitaryManager::SetSquadLargeFleetRecovery(IUnitTask* task,
+	int fleetShips, float lossShare)
+{
+	auto* squad=dynamic_cast<ISquadTask*>(task);
+	if (squad==nullptr || squad->IsDead() || squad->GetManager()!=this
+		|| squad->IsCasualtyRecoveryActive() || fleetShips<=0
+		|| !std::isfinite(lossShare) || lossShare<=0.f || lossShare>1.f) return false;
+	const auto& recovery=squad->GetCasualtyRecovery();
+	if (recovery==nullptr || !recovery->policy.enabled) return false;
+	recovery->policy.largeFleetShips=fleetShips;
+	recovery->policy.largeFleetLossShare=lossShare;
+	return true;
+}
+
+int CMilitaryManager::ClaimSquadCasualtyRecovery(ISquadTask* caller)
+{
+	if (caller == nullptr || caller->IsDead() || caller->GetManager() != this) return 0;
+	const auto recovery = caller->GetCasualtyRecovery();
+	if (recovery == nullptr || !recovery->active) return 0;
+
+	int claimed = 0;
+	const std::vector<int> memberIds(recovery->members.begin(), recovery->members.end());
+	for (const int id : memberIds) {
+		CCircuitUnit* unit = circuit->GetTeamUnit(id);
+		if (unit == nullptr || unit->GetTask() == caller || !unit->GetCircuitDef()->IsMobile()
+			|| unit->GetTask() == nullptr) continue;
+		IUnitTask* current = unit->GetTask();
+		const bool idle = current->GetType() == IUnitTask::Type::NIL
+			|| current->GetType() == IUnitTask::Type::IDLE;
+		ISquadTask* owner = dynamic_cast<ISquadTask*>(current);
+		if (!idle && (owner == nullptr || owner->IsDead()
+			|| owner->GetCasualtyRecovery() != recovery)) continue;
+		AssignTask(unit, caller);
+		++claimed;
+	}
+	return claimed;
+}
+
+bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller,
+	bool allowDispersed)
+{
+	if (caller == nullptr || caller->IsDead() || caller->GetManager() != this) return false;
+	const auto recovery = caller->GetCasualtyRecovery();
+	if (recovery == nullptr || !recovery->active
+		|| int(recovery->members.size()) < recovery->target) return false;
+
+	std::vector<CCircuitUnit*> units;
+	units.reserve(recovery->members.size());
+	CAttackTask* attack = dynamic_cast<CAttackTask*>(caller);
+	const float releaseTarget = recovery->target;
+	const float releaseCommitment = recovery->committed;
+	float furthest = 0.f;
+	const AIFloat3 home(recovery->rallyX >= 0.f ? recovery->rallyX : recovery->homeX,
+		0.f, recovery->rallyZ >= 0.f ? recovery->rallyZ : recovery->homeZ);
+	std::vector<std::pair<float,float>> positions;
+	positions.reserve(recovery->members.size());
+	for (const int id : recovery->members) {
+		CCircuitUnit* unit = circuit->GetTeamUnit(id);
+		auto* unitTask = unit == nullptr ? nullptr : unit->GetTask();
+		auto* squad = dynamic_cast<ISquadTask*>(unitTask);
+		const bool taskless = unitTask == nullptr
+			|| unitTask->GetType() == IUnitTask::Type::NIL
+			|| unitTask->GetType() == IUnitTask::Type::IDLE;
+		const auto ownerRecovery = squad == nullptr ? std::shared_ptr<squad_recovery::SState>()
+			: squad->GetCasualtyRecovery();
+		const bool ownerMatches = squad != nullptr && !squad->IsDead()
+			&& ownerRecovery != nullptr
+			&& recovery->policy.SameAs(ownerRecovery->policy)
+			&& std::abs(recovery->homeX-ownerRecovery->homeX)<=SQUARE_SIZE*8
+			&& std::abs(recovery->homeZ-ownerRecovery->homeZ)<=SQUARE_SIZE*8;
+		if (unit == nullptr || (!taskless && !ownerMatches)
+			|| (!unit->GetCircuitDef()->IsMobile())) {
+			return false;
+		}
+		const AIFloat3 pos=unit->GetPos(circuit->GetLastFrame());
+		positions.emplace_back(pos.x,pos.z);
+		furthest = std::max(furthest,
+			std::sqrt(pos.SqDistance2D(home)));
+		if (attack == nullptr && squad != nullptr) attack = dynamic_cast<CAttackTask*>(squad);
+		units.push_back(unit);
+	}
+	const bool compact =
+		squad_recovery::ChainConnected(positions,recovery->policy.regroupRadius);
+	if (!compact && !allowDispersed) return false;
+	if (units.empty()) return false;
+	if (attack == nullptr) {
+		attack = dynamic_cast<CAttackTask*>(
+			Enqueue(TaskF::Common(IFighterTask::FightType::ATTACK)));
+		if (attack == nullptr || attack->IsDead()) return false;
+		attack->SetSupportAsCombat(true);
+		attack->CopyCasualtyRecoveryFrom(*caller);
+	}
+	if (attack == nullptr || attack->IsDead()) return false;
+	auto mission = caller->GetNavalCombat();
+	mission.defend = false;
+	attack->SetNavalCombat(mission);
+
+	// Transfer the complete validated fleet before clearing the latch. Every
+	// replacement therefore joins the surviving attack task in one callback;
+	// its next shared target query emits one coordinated advance, not a line
+	// of independently promoted DEFEND tasks.
+	const float target = releaseTarget;
+	const float commitment = releaseCommitment;
+	for (CCircuitUnit* unit : units) {
+		if (unit->GetTask() != attack) AssignTask(unit, attack);
+	}
+	recovery->TryResume(true);
+	circuit->LOG(
+		"SEA_RECOVERY: fleet resume live=%i target=%.0f committed=%.0f compact=%i furthest=%.0f attack=%i",
+		int(recovery->members.size()), target, commitment, int(compact),
+		furthest, attack->GetSeaDebugId());
+	return true;
+}
+
+bool CMilitaryManager::GroupSquadStaticDefence(ISquadTask* caller)
+{
+	auto* attack=dynamic_cast<CAttackTask*>(caller);
+	if (attack == nullptr || attack->IsDead() || attack->GetManager()!=this) return false;
+	const auto recovery=attack->GetCasualtyRecovery();
+	if (recovery == nullptr) return false;
+	std::vector<CCircuitUnit*> units;
+	units.reserve(CountSquadStaticDefenceShips(caller));
+	const auto sameHarbor=[&recovery](const ISquadTask* squad) {
+		const auto other=squad == nullptr ? std::shared_ptr<squad_recovery::SState>()
+			: squad->GetCasualtyRecovery();
+		return other != nullptr && other->policy.SameAs(recovery->policy)
+			&& std::abs(other->homeX-recovery->homeX)<=SQUARE_SIZE*8
+			&& std::abs(other->homeZ-recovery->homeZ)<=SQUARE_SIZE*8;
+	};
+	for (int type=int(IFighterTask::FightType::DEFEND);
+		type<=int(IFighterTask::FightType::ATTACK);++type) {
+		const auto& tasks=fightTasks[type];
+		for (IFighterTask* task : tasks) {
+			auto* squad=dynamic_cast<ISquadTask*>(task);
+			if (squad == nullptr || squad->IsDead()
+				|| !sameHarbor(squad)) continue;
+			for (CCircuitUnit* unit : squad->GetAssignees()) {
+				if (unit != nullptr) units.push_back(unit);
+			}
+		}
+	}
+	if (int(units.size())<attack->GetStaticDefenceMinimumShips()) return false;
+	for (CCircuitUnit* unit : units) {
+		if (unit->GetTask()!=attack) AssignTask(unit,attack);
+	}
+	circuit->LOG("[SEA][StaticDefence] grouped ships=%i attack=%i",
+		int(units.size()),attack->GetSeaDebugId());
+	return true;
+}
+
+int CMilitaryManager::CountSquadStaticDefenceShips(const ISquadTask* caller) const
+{
+	if (caller == nullptr || caller->IsDead()) return 0;
+	const auto recovery=caller->GetCasualtyRecovery();
+	if (recovery == nullptr) return 0;
+	const auto sameHarbor=[&recovery](const ISquadTask* squad) {
+		const auto other=squad == nullptr ? std::shared_ptr<squad_recovery::SState>()
+			: squad->GetCasualtyRecovery();
+		return other != nullptr && other->policy.SameAs(recovery->policy)
+			&& std::abs(other->homeX-recovery->homeX)<=SQUARE_SIZE*8
+			&& std::abs(other->homeZ-recovery->homeZ)<=SQUARE_SIZE*8;
+	};
+	int count=0;
+	for (int type=int(IFighterTask::FightType::DEFEND);
+		type<=int(IFighterTask::FightType::ATTACK);++type) {
+		for (const IFighterTask* task : fightTasks[type]) {
+			const auto* squad=dynamic_cast<const ISquadTask*>(task);
+			if (squad != nullptr && !squad->IsDead()
+				&& sameHarbor(squad)) count+=int(squad->GetAssignees().size());
+		}
+	}
+	return count;
+}
+
+bool CMilitaryManager::SetSquadStaticDefencePolicy(IUnitTask* task,
+	int minimumShips, float rangeMargin)
+{
+	auto* squad=dynamic_cast<ISquadTask*>(task);
+	if (squad == nullptr || squad->IsDead() || squad->GetManager()!=this
+		|| !squad->GetAssignees().empty() || minimumShips<=0
+		|| !std::isfinite(rangeMargin) || rangeMargin<0.f) return false;
+	squad->SetStaticDefencePolicy(minimumShips,rangeMargin);
+	return true;
+}
+
+bool CMilitaryManager::SetSquadMinimumAttackShips(IUnitTask* task, int minimumShips)
+{
+	auto* squad=dynamic_cast<ISquadTask*>(task);
+	if (squad == nullptr || squad->IsDead() || squad->GetManager()!=this
+		|| !squad->GetAssignees().empty() || minimumShips<=0) return false;
+	squad->SetMinimumAttackShips(minimumShips);
+	return true;
+}
+
+bool CMilitaryManager::SetSquadAttackPermission(IUnitTask* task, bool enabled)
+{
+	auto* squad=dynamic_cast<CDefendTask*>(task);
+	if (squad == nullptr || squad->IsDead() || squad->IsGather()
+		|| squad->GetManager()!=this) return false;
+	squad->SetAttackPermission(enabled);
+	return true;
+}
+
+bool CMilitaryManager::SetSquadCombatRetreat(IUnitTask* task, bool enabled)
+{
+	auto* squad=dynamic_cast<ISquadTask*>(task);
+	if (squad == nullptr || squad->IsDead() || squad->GetManager()!=this
+		|| !squad->GetAssignees().empty()) return false;
+	squad->SetCombatRetreat(enabled);
+	return true;
+}
+
+bool CMilitaryManager::IsSquadCombatRetreat(const IUnitTask* task) const
+{
+	const auto* squad=dynamic_cast<const ISquadTask*>(task);
+	return squad == nullptr || squad->IsDead() || squad->GetManager()!=this
+		? true : squad->GetCombatRetreat();
+}
+
+bool CMilitaryManager::SetSquadNavalFormation(IUnitTask* task, int columns,
+	float laneSpacing, float rowSpacing)
+{
+	auto* squad=dynamic_cast<ISquadTask*>(task);
+	if (squad == nullptr || squad->IsDead() || squad->GetManager()!=this
+		|| !squad->GetAssignees().empty() || columns<=0 || columns>12
+		|| !std::isfinite(laneSpacing) || laneSpacing<=0.f
+		|| !std::isfinite(rowSpacing) || rowSpacing<=0.f) return false;
+	squad->SetNavalFormation(columns,laneSpacing,rowSpacing);
+	return true;
+}
+
+bool CMilitaryManager::SetScoutStaticAvoidance(IUnitTask* task, bool enabled,
+	float margin)
+{
+	auto* scout=dynamic_cast<CScoutTask*>(task);
+	if (scout == nullptr || scout->IsDead() || scout->GetManager()!=this
+		|| !scout->GetAssignees().empty() || !std::isfinite(margin)
+		|| margin<0.f) return false;
+	scout->SetAvoidStaticDefences(enabled,margin);
+	return true;
+}
+
+bool CMilitaryManager::SetNavalCombat(IUnitTask* task, const AIFloat3& home,
+		float localRadius, float homeRadius, bool defend)
+{
+	if (task == nullptr || task->IsDead() || task->GetManager() != this
+		|| !geom::is_valid(home) || home.x >= CTerrainManager::GetTerrainWidth()
+		|| home.z >= CTerrainManager::GetTerrainHeight()
+		|| !std::isfinite(localRadius) || localRadius <= 0.f
+		|| !std::isfinite(homeRadius) || homeRadius <= 0.f) return false;
+	auto* attack = dynamic_cast<CAttackTask*>(task);
+	auto* gather = dynamic_cast<CDefendTask*>(task);
+	if (attack == nullptr && gather == nullptr) return false;
+	const SNavalCombat context{home, localRadius, homeRadius, defend};
+	if (attack != nullptr) attack->SetNavalCombat(context);
+	else gather->SetNavalCombat(context);
+	return true;
+}
+
+bool CMilitaryManager::ReleaseGather(IUnitTask* task, const std::vector<int>& unitIds)
+{
+	auto* gather = dynamic_cast<CDefendTask*>(task);
+	const bool packetTakeover = gather != nullptr && !gather->GetCombatRetreat();
+	if (gather == nullptr || gather->IsDead() || gather->GetManager() != this
+		|| !gather->IsGather() || unitIds.empty()
+		|| (!packetTakeover && unitIds.size() > gather->GetAssignees().size())) {
+		return false;
+	}
+
+	// Validate the complete selection before moving its first unit. A stale,
+	// duplicate or foreign ID must not leave a half-released native squad.
+	std::vector<CCircuitUnit*> selected;
+	selected.reserve(unitIds.size());
+	for (const int id : unitIds) {
+		CCircuitUnit* unit = circuit->GetTeamUnit(id);
+		IUnitTask* current = unit == nullptr ? nullptr : unit->GetTask();
+		const bool ownedByGather = unit != nullptr && current == gather
+			&& gather->GetAssignees().find(unit) != gather->GetAssignees().end();
+		const bool takeover = packetTakeover && current != nullptr
+			&& current->GetType() != IUnitTask::Type::PLAYER
+			&& !current->IsExternalControlled();
+		if (unit == nullptr || (!ownedByGather && !takeover)
+			|| std::find(selected.begin(), selected.end(), unit) != selected.end()) {
+			return false;
+		}
+		selected.push_back(unit);
+	}
+
+	IFighterTask* attack = Enqueue(TaskF::Common(gather->GetPromote()));
+	if (attack == nullptr) {
+		return false;
+	}
+	const AIFloat3& focus = gather->GetAttackFocus();
+	auto* squad = dynamic_cast<ISquadTask*>(attack);
+	if (squad != nullptr) {
+		squad->CopyCasualtyRecoveryFrom(*gather);
+			squad->CopyNavalCombatPolicyFrom(*gather);
+	}
+	if (auto* focusedAttack = dynamic_cast<CAttackTask*>(attack);
+		focusedAttack != nullptr && geom::is_valid(focus)) {
+		focusedAttack->SetAttackFocus(focus, gather->GetAttackFocusRadius());
+	}
+	for (CCircuitUnit* unit : selected) {
+		AssignTask(unit, attack);
+	}
+	return true;
 }
 
 // A transport owns this hold, not a builder manager or a combat squad. One
@@ -2340,20 +2774,7 @@ void CMilitaryManager::UpdateDefenceTasks()
 		// Reachable rule: the strongest enemy group the squad's leader can path
 		// to. A cruiser squad is measured against what it can fight, not the
 		// enemy's land army; a land squad likewise ignores the enemy navy.
-		CCircuitUnit* leader = dt->GetLeader();
-		float threat = -1.f;
-		if (leader != nullptr) {
-			CTerrainManager* terrainMgr = circuit->GetTerrainManager();
-			for (const CEnemyManager::SEnemyGroup& g : circuit->GetEnemyManager()->GetEnemyGroups()) {
-				if (g.units.empty() || !terrainMgr->CanMoveToPos(leader->GetArea(), g.pos)) {
-					continue;
-				}
-				threat = std::max(threat, g.influence);
-			}
-		}
-		if (threat < 0.f) {  // nothing reachable is known: fall back to the legacy bar
-			threat = circuit->GetEnemyManager()->GetPreMaxGroupThreat();
-		}
+		const float threat = GetReachableGroupThreat(dt->GetLeader());
 		dt->SetMaxPower(std::max(minAttackers, threat * attackScale));
 	}
 
@@ -2474,7 +2895,7 @@ void CMilitaryManager::UpdateCommanderSnipe()
 		}
 		CCircuitDef* cdef = unit->GetCircuitDef();
 		const AIFloat3& pos = unit->GetPos(frame);
-		const bool flatGun = cdef->IsAttrRanged() && cdef->GetRangedPolicy().lowTrajectory;
+		const bool flatGun = cdef->HasEngagementPolicy() && cdef->GetRangedPolicy().lowTrajectory;
 		// One terrain walk (distance/32 samples) per weapon, only for a flat
 		// gun and only for a commander already inside reach.
 		const auto clearShot = [&](const AIFloat3& target) {
@@ -2536,9 +2957,12 @@ void CMilitaryManager::UpdateSpamFireHold()
 		IUnitTask* task = unit->GetTask();
 		if (unit->IsDead() || task == nullptr || task->GetType() == IUnitTask::Type::NIL
 			|| task->GetType() == IUnitTask::Type::PLAYER || task->IsExternalControlled()) continue;
-		// The ranged controller (ARTY task of a ranged hull) owns its fire state.
+		// The ranged controller (the ENGAGE task or a controller lease of a ranged hull,
+		// D-440; ARTY before the merge) owns its fire state.
 		if (task->GetType() == IUnitTask::Type::FIGHTER
-			&& static_cast<IFighterTask*>(task)->GetFightType() == IFighterTask::FightType::ARTY) continue;
+			&& (static_cast<IFighterTask*>(task)->GetFightType() == IFighterTask::FightType::ARTY
+				|| static_cast<IFighterTask*>(task)->GetFightType() == IFighterTask::FightType::ENGAGE)) continue;
+		if (dynamic_cast<CLeaseTask*>(task) != nullptr) continue;
 		auto world = GetRangedWorld();
 		if (!refreshed) { world->Refresh(); refreshed = true; }
 		const AIFloat3& pos = unit->GetPos(frame);
@@ -2746,6 +3170,24 @@ void CMilitaryManager::UpdateSensorGuards()
 	if (!surplus.empty()) {
 		circuit->LOG("SENSOR: released %i surplus escort(s)", int(surplus.size()));
 	}
+}
+
+float CMilitaryManager::GetReachableGroupThreat(CCircuitUnit* leader) const
+{
+	float threat = -1.f;
+	if (leader != nullptr && circuit->GetTeamUnit(leader->GetId()) == leader) {
+		CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+		for (const CEnemyManager::SEnemyGroup& g : circuit->GetEnemyManager()->GetEnemyGroups()) {
+			if (g.units.empty() || !terrainMgr->CanMoveToPos(leader->GetArea(), g.pos)) {
+				continue;
+			}
+			threat = std::max(threat, g.influence);
+		}
+	}
+	if (threat < 0.f) {  // nothing reachable is known: fall back to the legacy bar
+		threat = circuit->GetEnemyManager()->GetPreMaxGroupThreat();
+	}
+	return threat;
 }
 
 bool CMilitaryManager::SetDebugStrike(int weapon, int mode, float x, float z, int team)
@@ -3235,6 +3677,33 @@ std::shared_ptr<CRangedWorld> CMilitaryManager::GetRangedWorld()
 	return rangedWorld;
 }
 
+std::string CMilitaryManager::DescribeGroups(int minTaskMembers) const
+{
+	return monitor::DescribeGroups(circuit, minTaskMembers);
+}
+
+std::string CMilitaryManager::DescribeUnitGroups(int unitId) const
+{
+	return monitor::DescribeUnit(circuit, unitId);
+}
+
+std::string CMilitaryManager::DescribeMonitorCodes() const
+{
+	return monitor::Dictionary();
+}
+
+CCircuitDef* CMilitaryManager::BattleGroupAirRequest(CCircuitUnit* factory) const
+{
+	const CBattleGroupController* groups = circuit->GetBattleGroupController();
+	return (groups != nullptr && factory != nullptr) ? groups->AirRequest(factory->GetCircuitDef()) : nullptr;
+}
+
+CCircuitDef* CMilitaryManager::BattleGroupCrewRequest(CCircuitUnit* factory) const
+{
+	const CBattleGroupController* groups = circuit->GetBattleGroupController();
+	return (groups != nullptr && factory != nullptr) ? groups->CrewRequest(factory->GetCircuitDef()) : nullptr;
+}
+
 bool CMilitaryManager::HasRangedUnits() const
 {
 	return rangedWorld && rangedWorld->HasMembers();
@@ -3244,11 +3713,27 @@ IUnitTask* CMilitaryManager::TryMakeRangedTask(CCircuitUnit* unit)
 {
 	if (unit == nullptr) return nullptr;
 	CCircuitDef* def = unit->GetCircuitDef();
+	// D-509: a type bound to an escort preset (the T1 anti-air bots) rides
+	// with a battle group under the escort controller's lease. Here, not in
+	// DefaultMakeTask, because script asks this before any role's policy.
+	if (CEscortController* escort = circuit->GetEscortController(); escort != nullptr
+			&& def->IsMobile() && !def->IsAbleToFly()) {
+		if (IUnitTask* lease = escort->MakeLease(unit)) return lease;
+	}
 	// Ordinary assignment only: specialist missions and player control keep
 	// their owner. No polling loop steals already assigned units.
-	if (!def->IsAttrRanged() || !def->IsMobile() || !def->IsLander()
+	if (!def->HasEngagementPolicy() || !def->IsMobile() || !def->IsLander()
 			|| def->IsAbleToFly() || def->IsRoleTrans()) return nullptr;
-	return Enqueue(TaskF::Common(IFighterTask::FightType::ARTY));
+	// D-430, D-432: a type bound to a skirmisher or backline preset holds
+	// that controller's lease instead of an engagement task; the engagement is
+	// the same.
+	if (CSkirmisherController* controller = circuit->GetSkirmisherController()) {
+		if (IUnitTask* lease = controller->MakeLease(unit)) return lease;
+	}
+	if (CSupportController* controller = circuit->GetSupportController()) {
+		if (IUnitTask* lease = controller->MakeLease(unit)) return lease;
+	}
+	return Enqueue(TaskF::Common(IFighterTask::FightType::ENGAGE));
 }
 
 IUnitTask* CMilitaryManager::MakeTask(CCircuitUnit* unit)
@@ -3280,6 +3765,14 @@ void CMilitaryManager::UpdateExternalControl()
         auto* external=EnqueueExternalControl(externalOwnerRule);
         AssignTask(unit,external); // external AssignTo/Start never alter gadget commands
     }
+}
+
+CLeaseTask* CMilitaryManager::EnqueueLease(IUnitController* controller, IUnitTask* previous)
+{
+	auto* task = new CLeaseTask(this, controller, previous);
+	updateTasks.push_back(task);
+	TaskAdded(task);
+	return task;
 }
 
 IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)

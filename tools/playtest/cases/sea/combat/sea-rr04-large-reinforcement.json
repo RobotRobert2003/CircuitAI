@@ -1,0 +1,26 @@
+{
+  "name": "sea-rr04-large-reinforcement",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-rr04-large-reinforcement.json",
+  "patrol_observer": true,
+  "native_task_observer": true,
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "FleetOperations": "false",
+    "NativeSurfaceMetalWaves": "false",
+    "MilitaryAttackThreshold": "1.0f",
+    "SquadCasualtyLossShare": "0.0f"
+  },
+  "groups": [
+    {"unit": "armroy", "team": 0, "count": 16, "position": [3300, 4400], "columns": 5, "spacing": 64},
+    {"unit": "armpship", "team": 0, "count": 16, "position": [3600, 4400], "columns": 5, "spacing": 64},
+    {"unit": "armroy", "team": 0, "count": 14, "position": [3300, 4400], "columns": 5, "spacing": 64, "after_seconds": 150},
+    {"unit": "armpship", "team": 0, "count": 14, "position": [3600, 4400], "columns": 5, "spacing": 64, "after_seconds": 150},
+    {"unit": "armaas", "team": 0, "count": 4, "position": [3300, 4400], "columns": 4, "spacing": 64, "after_seconds": 150},
+    {"unit": "armroy", "team": 1, "count": 1, "position": [5300, 4400]}
+  ]
+}

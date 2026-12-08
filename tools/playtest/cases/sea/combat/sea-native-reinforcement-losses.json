@@ -1,0 +1,30 @@
+{
+  "name": "sea-native-reinforcement-losses",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300,4400],[12925,4000]],
+  "checks": "sea-native-reinforcement-losses",
+  "patrol_observer": true,
+  "loss_observer": true,
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "NativeSurfaceMetalWaves": "true",
+    "NativeSurfaceWaveMinShips": "5",
+    "NativeSurfaceSmallContactMinShips": "5",
+    "NativeSurfaceWaveMinPower": "1.0f",
+    "MilitaryAttackThreshold": "1.0f",
+    "NativeSurfaceWaveTimeoutSeconds": "30",
+    "NativeSurfaceWaveStagingMinimumSeconds": "30",
+    "NativeSurfaceWaveStagingMaximumSeconds": "45"
+  },
+  "remove_units": [{"team":0,"unit":"armpship","second":220}],
+  "groups": [
+    {"unit":"armsy","team":0,"count":1,"position":[2300,4400]},
+    {"unit":"armroy","team":0,"count":3,"position":[2700,4400],"columns":3,"spacing":140},
+    {"unit":"armpship","team":0,"count":2,"position":[2750,4550],"columns":2,"spacing":140},
+    {"unit":"armcrus","team":0,"count":2,"position":[2700,4400],"columns":2,"spacing":140,"after_seconds":150},
+    {"unit":"armbats","team":0,"count":1,"position":[2800,4500],"after_seconds":150},
+    {"unit":"corsy","team":1,"count":1,"position":[12925,4000]}
+  ]
+}

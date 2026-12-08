@@ -164,6 +164,8 @@ local unitInfo = nil        -- the parsed "unitinfo" payload
 local focusUnit = nil       -- the game's selected unit, when it belongs to a BARb team
 local focusSent = nil
 local lastPoll = nil
+local lastLeaseAttempt = nil
+local lastLeaseOk = false
 local status = ""
 local visible = {}          -- the filtered, sorted groups shown in the list
 local startTimer = Spring.GetTimer()
@@ -234,7 +236,9 @@ local function parseGroups(payload)
 	local s = { frame = tonumber(records[2]) or 0, battleGroups = {}, cohorts = {}, tasks = {}, groups = {}, byKey = {}, byUnit = {} }
 	for i = 3, #records do
 		local f = split(records[i], ",")
-		if f[1] == "G" and #f >= 25 then
+		if f[1] == "N" then
+			s.enemyNavalMetal = tonumber(f[2])
+		elseif f[1] == "G" and #f >= 25 then
 			s.battleGroups[#s.battleGroups + 1] = {
 				key = tonumber(f[2]), template = f[3], partner = tonumber(f[4]),
 				order = f[5], scriptOrder = f[6], ownOrder = f[7], screenStance = f[8], rearStance = f[9],
@@ -271,6 +275,8 @@ local function parseGroups(payload)
 			s.tasks[#s.tasks + 1] = {
 				id = f[2], fight = f[3], leader = tonumber(f[4]) or -1, x = tonumber(f[5]) or 0, z = tonumber(f[6]) or 0,
 				power = tonumber(f[7]) or 0, members = members(f[8]),
+				activity = f[9], reason = f[10], target = tonumber(f[11]) or -1, state = f[12],
+				motion = f[13] or "-", enemyMobileMetal = tonumber(f[14]),
 			}
 		end
 	end
@@ -412,7 +418,7 @@ end
 -- A list row's badge: the cohort's activity (a battle group's is its screen's).
 local function badgeOf(g)
 	local d = g.kind == "group" and g.screen or (g.kind == "cohort" and g.data or nil)
-	return (d and activityName(d.activity)) or g.badge or ""
+	return (d and activityName(d.activity)) or g.data.activity or g.badge or ""
 end
 -- Why a group does what it does: a battle group's order factors and its screen's plan factors.
 local function whyOf(g)
@@ -435,6 +441,7 @@ local function applyState(key, value)
 		local s = payload and parseGroups(payload) or nil
 		if s then buildGroups(s) end
 		snapshot = s
+		if s then status = "" end
 	elseif key == "unitinfo" then
 		local payload = value and value:match("^barb|unitinfo|%d+|%d+|(.*)$")
 		unitInfo = payload and parseUnitInfo(payload) or nil
@@ -458,6 +465,8 @@ local function setTeam(id)
 	team = id
 	snapshot, unitInfo, selectedKey, hoverKey, listScroll = nil, nil, nil, nil, 0
 	focusSent = nil
+	lastLeaseAttempt = nil
+	lastLeaseOk = false
 	if h and team and open then h.Lease(OWNER, team, "monitor", LEASE_RENEW_SECONDS) end
 	reload()
 end
@@ -468,8 +477,14 @@ local function onOpen(v)
 	local h = hub()
 	if v then
 		refreshTeams()
-		if h and team then h.Lease(OWNER, team, "monitor", LEASE_RENEW_SECONDS) end
+		if h and team and not h.Lease(OWNER, team, "monitor", LEASE_RENEW_SECONDS) then
+			status = "This local client cannot command the selected BARb AI, so no monitor lease was sent."
+		else
+			status = team and "Requesting the selected BARb AI's groups..." or ""
+		end
 		focusSent = nil
+		lastLeaseAttempt = nil
+		lastLeaseOk = false
 		reload()
 	else
 		if h and team then h.Release(OWNER, team, "monitor") end
@@ -650,6 +665,12 @@ local function drawUnitCard(left, right, top)
 	elseif f then
 		local parts = {}
 		if f.task then parts[#parts + 1] = (f.fight and (f.task .. ":" .. f.fight) or f.task) end
+		if f.ta then parts[#parts + 1] = phrase(f.ta) end
+		if f.tm then parts[#parts + 1] = phrase(f.tm) end
+		if f.tr then parts[#parts + 1] = "why: " .. phrase(f.tr) end
+		if f.tx and f.tz then parts[#parts + 1] = "to " .. f.tx .. "," .. f.tz end
+		if f.tt and tonumber(f.tt) and tonumber(f.tt) >= 0 then parts[#parts + 1] = "target #" .. f.tt end
+		if f.job then parts[#parts + 1] = "job " .. phrase(f.job) end
 		if f.controller and f.controller ~= "none" then parts[#parts + 1] = "controller " .. f.controller end
 		if f.stance then parts[#parts + 1] = "stance " .. f.stance end
 		if f.order and f.order ~= "none" then parts[#parts + 1] = "order " .. f.order end
@@ -769,9 +790,17 @@ local function detailRows(g)
 		}, nil
 	else
 		return {
-			{ "Type", d.fight }, { "Leader", d.leader >= 0 and ("#" .. d.leader) or "-" },
+			{ "Posture", d.fight }, { "Leader", d.leader >= 0 and ("#" .. d.leader) or "-" },
+			{ "Activity", d.activity and phrase(d.activity) or d.fight,
+				(d.activity == "waiting" or d.activity == "regrouping" or d.activity == "withdrawing") and C.warn or nil },
+			{ "Movement", d.motion and phrase(d.motion) or "-" },
+			{ "Why", d.reason and phrase(d.reason) or "-" },
 			{ "Power", string.format("%d", d.power) }, { "Members", #g.members },
 			{ "Goal", string.format("%d, %d", d.x, d.z) },
+			{ "Target", d.target >= 0 and ("#" .. d.target) or "-" },
+			{ "Task state", d.state or "-" },
+			{ "Known enemy mobile (M)", d.enemyMobileMetal and string.format("%d", d.enemyMobileMetal) or "-" },
+			{ "Seen naval (M)", snapshot.enemyNavalMetal and string.format("%d", snapshot.enemyNavalMetal) or "-" },
 		}, nil
 	end
 end
@@ -865,8 +894,9 @@ local function drawBody(P, left, right, top, bottom)
 
 	-- footer: freshness and totals
 	local msg, col
-	if status ~= "" then msg, col = status, C.warn
-	elseif not snapshot then msg, col = "Asking the AI for its groups (it needs this build of BARb)...", C.onSurfaceVariant
+	if not snapshot then
+		msg, col = status ~= "" and status or "Asking the AI for its groups (it needs this build of BARb)...", C.warn
+	elseif status ~= "" then msg, col = status, C.warn
 	else
 		local age = (spGetGameFrame() - snapshot.frame) / 30
 		msg = string.format("Updated %ds ago · %d groups · %d units in groups", mathMax(0, mathFloor(age)), #snapshot.groups, snapshot.unitCount)
@@ -1050,11 +1080,26 @@ function widget:Update()
 	refreshTeams()
 	focusFromSelection()
 	if not team then return end
-	status = ""
+	if not snapshot then
+		local now = Spring.GetTimer()
+		if not lastLeaseAttempt or Spring.DiffTimers(now, lastLeaseAttempt) >= POLL_SECONDS then
+			local h = hub()
+			lastLeaseAttempt = now
+			lastLeaseOk = h ~= nil and h.Send(team, "barb|monitor|" .. team .. "|on") == true
+			status = lastLeaseOk
+				and "Monitor requested; waiting for the AI's groups..."
+				or "Reconnecting to the selected BARb AI's monitor feed..."
+		end
+	end
 	local want = focusUnit or -1
-	if want ~= focusSent then
-		send(team, "monitor|" .. team .. "|unit|" .. want)
-		focusSent = want
+	if want >= 0 and want ~= focusSent then
+		if send(team, "monitor|" .. team .. "|unit|" .. want) then
+			focusSent = want
+		elseif not snapshot then
+			status = "Reconnecting to the selected BARb AI's monitor feed..."
+		else
+			status = "The group feed is available, but this selected unit's detail request was not accepted."
+		end
 	end
 	if selectedKey and snapshot and not snapshot.byKey[selectedKey] then
 		-- the group dissolved or merged
@@ -1066,7 +1111,7 @@ end
 
 function widget:Initialize()
 	WG.barbmonitor = {
-		version = 1,
+		version = 2,
 		IsOpen = function() return open end,
 		SetOpen = function(v) local p = ensurePanel(); if p then p.SetOpen(v) end end,
 		ButtonRect = function(id) return panel and panel.ButtonRect(id) or nil end,

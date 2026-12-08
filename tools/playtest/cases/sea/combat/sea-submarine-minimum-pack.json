@@ -1,0 +1,21 @@
+{
+  "name": "sea-submarine-minimum-pack",
+  "map": "Supreme Isthmus v1.7",
+  "map_key": "supreme",
+  "profile": "experimental_balanced",
+  "starts": [[7492, 1220], [4814, 11077]],
+  "checks": "sea/combat/sea-submarine-minimum-pack.json",
+  "patrol_observer": true,
+  "native_task_observer": true,
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "FleetOperations": "false",
+    "MilitaryAttackThreshold": "1.0f",
+    "MinimumAttackShips": "3"
+  },
+  "groups": [
+    {"unit": "armsub", "team": 0, "count": 2, "position": [6000, 1200], "columns": 2, "spacing": 160},
+    {"unit": "armsub", "team": 0, "count": 1, "position": [6000, 1500], "after_seconds": 120}
+  ]
+}

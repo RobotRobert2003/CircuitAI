@@ -27,8 +27,13 @@ namespace SeaLayout {
     int survivingYards=0;
     bool hadFactory = false;
     dictionary patchCursor, patchRetry;
-    bool Enabled() { return enabled && Global::AISettings::Role == AiRole::SEA; }
-    bool Active() { return Enabled() && Global::RoleSettings::Sea::ExperimentalBuild; }
+    bool PlacementRole() {
+        return Global::AISettings::Role == AiRole::SEA
+            || Global::AISettings::Role == AiRole::TACTICAL;
+    }
+    bool Enabled() { return enabled && PlacementRole(); }
+    bool Active() { return Global::AISettings::Role == AiRole::SEA
+        && Enabled() && Global::RoleSettings::Sea::ExperimentalBuild; }
     void Save(Berth@ b) {
         aiTerrainMgr.SetLayoutInt(b.key + ".slot", b.slot);
         aiTerrainMgr.SetLayoutInt(b.key + ".exit", b.exitZone);
@@ -77,19 +82,20 @@ namespace SeaLayout {
             ? aiTerrainMgr.GetLayoutInt("sea.eco.facing",0) : LayoutHelpers::FacingToward(Global::Map::StartPos,enemy);
         hadFactory=aiTerrainMgr.GetLayoutInt("sea.hadFactory",0)!=0;
         geometryFrame=-1;
-        if (aiTerrainMgr.GetLayoutInt("sea.captured",0)==0) {
+        const bool fullSea=Global::AISettings::Role == AiRole::SEA;
+        if (fullSea && aiTerrainMgr.GetLayoutInt("sea.captured",0)==0) {
             aiTerrainMgr.SetLayoutInt("sea.nanoPrior",aiEconomyMgr.assistNanoEnabled ? 1 : 0);
             aiTerrainMgr.SetLayoutInt("sea.buildPrior",aiBuilderMgr.experimentalBuild ? 1 : 0);
             aiTerrainMgr.SetLayoutInt("sea.captured",1);
         }
-        if (aiTerrainMgr.GetLayoutInt("sea.convertCaptured",0)==0) {
+        if (fullSea && aiTerrainMgr.GetLayoutInt("sea.convertCaptured",0)==0) {
             aiTerrainMgr.SetLayoutInt("sea.convertPrior",int(aiEconomyMgr.reclConvertEff*1000000.0f));
             aiTerrainMgr.SetLayoutInt("sea.convertCaptured",1);
         }
-        aiEconomyMgr.assistNanoEnabled = false;
+        if (fullSea) aiEconomyMgr.assistNanoEnabled = false;
         // Cheap naval T1 converters retain useful conversion capacity. Their
         // reserved rows do not need to be reclaimed when T2 becomes available.
-        aiEconomyMgr.reclConvertEff = 0;
+        if (fullSea) aiEconomyMgr.reclConvertEff = 0;
         if (Active()) aiBuilderMgr.experimentalBuild = true;
         berths.resize(0); patches.resize(0); patchCursor.deleteAll(); patchRetry.deleteAll();
         for (int i=0; i<aiTerrainMgr.GetLayoutInt("sea.berths",0); ++i) {
@@ -125,9 +131,11 @@ namespace SeaLayout {
     }
     void Leave() {
         if (!enabled) return;
-        aiEconomyMgr.assistNanoEnabled=aiTerrainMgr.GetLayoutInt("sea.nanoPrior",1)!=0;
-        aiBuilderMgr.experimentalBuild=aiTerrainMgr.GetLayoutInt("sea.buildPrior",0)!=0;
-        aiEconomyMgr.reclConvertEff=float(aiTerrainMgr.GetLayoutInt("sea.convertPrior",2000000))/1000000.0f;
+        if (Global::AISettings::Role==AiRole::SEA) {
+            aiEconomyMgr.assistNanoEnabled=aiTerrainMgr.GetLayoutInt("sea.nanoPrior",1)!=0;
+            aiBuilderMgr.experimentalBuild=aiTerrainMgr.GetLayoutInt("sea.buildPrior",0)!=0;
+            aiEconomyMgr.reclConvertEff=float(aiTerrainMgr.GetLayoutInt("sea.convertPrior",2000000))/1000000.0f;
+        }
         aiTerrainMgr.ResetLayout(); aiTerrainMgr.SetLayoutEnabled(false);
         enabled=false; berths.resize(0); patches.resize(0);
     }
@@ -174,8 +182,15 @@ namespace SeaLayout {
     void RefreshGeometry() {
         if (ai.frame-geometryFrame<SECOND && geometryFrame>=0) return;
         geometryFrame=ai.frame; economyFront=-100000.0f; factoryFront=-100000.0f; survivingYards=0;
-        for (uint i=0;i<SeaEconomy::owned.length();++i) {
-            CCircuitUnit@ u=ai.GetTeamUnit(SeaEconomy::owned[i]); if (u is null) continue;
+        array<int> ids;
+        if (Global::AISettings::Role==AiRole::SEA) {
+            for (uint i=0;i<SeaEconomy::owned.length();++i) ids.insertLast(SeaEconomy::owned[i]);
+        } else {
+            array<Id>@ live=ai.GetOwnedUnitIds();
+            for (uint i=0;i<live.length();++i) ids.insertLast(int(live[i]));
+        }
+        for (uint i=0;i<ids.length();++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(ids[i]); if (u is null) continue;
             if (SeaEconomy::Yard(u.circuitDef)) {
                 if (!hadFactory) OrientHarbor(u.GetPos(ai.frame));
                 hadFactory=true; ++survivingYards;
@@ -279,6 +294,7 @@ namespace SeaLayout {
     // every SEA reservation must leave between a yard and open water.
     CCircuitDef@ PathHull() {
         const string side=Global::AISettings::Side;
+        if (side=="legion") return ai.GetCircuitDef("leganavyflagship");
         return ai.GetCircuitDef(side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship");
     }
     // Nearest water point at most `along` from p in direction f, stepping back.
@@ -364,6 +380,9 @@ namespace SeaLayout {
         if (d is null) return false;
         RefreshGeometry();
         const bool opening=Opening(b);
+        const bool homeTech=UnitHelpers::IsT2Shipyard(b.name)
+            && SeaEconomy::Have(d)==0 && Factory::primaryT1Shipyard !is null;
+        const AIFloat3 homeTechAnchor=homeTech ? Factory::primaryT1Shipyard.GetPos(ai.frame) : AIFloat3(-1,0,-1);
         const float searchRadius=opening ? Global::RoleSettings::Sea::HarborSearchRadius
             : Global::RoleSettings::Sea::ForwardHarborSearchRadius;
         int geometryQueries=0;
@@ -371,8 +390,10 @@ namespace SeaLayout {
             const int c=b.cursor++;
             const AIFloat3 p=Candidate(b.anchor,c/4,96.0f);
             if (MapHelpers::SqDist(p,b.anchor)>searchRadius*searchRadius) { b.cursor=0; b.nextSearch=ai.frame+10*SECOND; break; }
-            const int f=opening ? (facing+c%4)%4 : facing;
-            if (!opening && (c%4!=0 || !ForwardSite(d,p,f))) continue;
+            if (homeTech && MapHelpers::SqDist(p,homeTechAnchor)
+                >Global::RoleSettings::Sea::TechHomeHarborRadius*Global::RoleSettings::Sea::TechHomeHarborRadius) continue;
+            const int f=(opening || homeTech) ? (facing+c%4)%4 : facing;
+            if (!opening && !homeTech && (c%4!=0 || !ForwardSite(d,p,f))) continue;
             // Coastal starts are often on land. Skip its other facings without
             // spending a full hull/route query or delaying the first factory.
             if (aiBattle.Height(p)>=0) { b.cursor=(c/4+1)*4; continue; }
@@ -403,7 +424,7 @@ namespace SeaLayout {
                 b.slot=aiTerrainMgr.GetLayoutInt(b.key+".slot",-1); b.exitZone=aiTerrainMgr.GetLayoutInt(b.key+".exit",0);
             }
             b.facing=f; b.centre=aiTerrainMgr.GetReservationPos(b.slot);
-            if (!opening && !ForwardSite(d,b.centre,f)) {
+            if (!opening && !homeTech && !ForwardSite(d,b.centre,f)) {
                 aiTerrainMgr.ReleasePersistentBuilding(b.slot); aiTerrainMgr.ReleaseZone(b.exitZone);
                 b.slot=-1; b.exitZone=0; continue;
             }
@@ -443,31 +464,33 @@ namespace SeaLayout {
         b.slot=-1; b.exitZone=0; Save(b);
         GenericHelpers::LogUtil("[SEA][Layout] replan unused berth "+b.key,1);
     }
+    AIFloat3 OpeningAnchor(CCircuitUnit@ u, const string &in name) {
+        AIFloat3 anchor=u.GetPos(ai.frame);
+        if (Global::RoleSettings::Sea::OpeningTidals>0 && aiBattle.Height(anchor)<0) return anchor;
+        // Shore starts may be farther from buildable water than native's
+        // local search. Keep the existing reachable-berth fallback there.
+        float nearest=1.0e20f;
+        for (uint i=0;i<berths.length();++i) {
+            Berth@ first=berths[i];
+            if (first.name!=name || first.slot<0 || first.retired || first.oldUnit>=0
+                || !aiTerrainMgr.CanReachAt(u,first.centre,u.circuitDef.GetBuildDistance())) continue;
+            const float distance=MapHelpers::SqDist(u.GetPos(ai.frame),first.centre);
+            if (distance<nearest) { nearest=distance; anchor=first.centre; }
+        }
+        return anchor;
+    }
     IUnitTask@ Factory(CCircuitUnit@ u, const string &in name, int oldUnit=-1, const AIFloat3 &in anchor=AIFloat3(-1,0,-1), bool capacityExpansion=false) {
         CCircuitDef@ d=ai.GetCircuitDef(name);
         if (d is null || !d.IsAvailable(ai.frame) || !u.circuitDef.CanBuild(d)) return null;
-        if (!SeaFactories::FactoryAllowed(d,capacityExpansion)) return null;
+        if (Global::AISettings::Role==AiRole::SEA
+            && !SeaFactories::FactoryAllowed(d,capacityExpansion)) return null;
         // A first yard is a single usable footprint, not a requirement to fit
         // a future multi-yard berth. Both SEA builder modes share the native
         // enemy-facing-first preference; actual yard/exit adoption follows in
         // RefreshGeometry. Later factories keep the strict berth rules below.
         if (UnitHelpers::IsT1Shipyard(name) && !hadFactory && oldUnit<0) {
             if (aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),d)>0) return null;
-            AIFloat3 openingAnchor=u.GetPos(ai.frame);
-            // On Supreme the commander starts on shore, more than the packed
-            // search's 512-elmo radius from usable water. Repeating that dry
-            // anchor never creates a yard. Reuse a reachable, preplanned water
-            // anchor when available; the opening is still unpinned and may
-            // choose a different footprint/facing with a safe exit. No new
-            // terrain search or global radius change is needed for other roles.
-            float nearest=1.0e20f;
-            for (uint i=0;i<berths.length();++i) {
-                Berth@ first=berths[i];
-                if (first.name!=name || first.slot<0 || first.retired || first.oldUnit>=0
-                    || !aiTerrainMgr.CanReachAt(u,first.centre,u.circuitDef.GetBuildDistance())) continue;
-                const float distance=MapHelpers::SqDist(u.GetPos(ai.frame),first.centre);
-                if (distance<nearest) { nearest=distance; openingAnchor=first.centre; }
-            }
+            const AIFloat3 openingAnchor=OpeningAnchor(u,name);
             IUnitTask@ opening=aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::NOW,d,openingAnchor,null,0.0f,false,true,180*SECOND));
             if (opening !is null) AiPreferFactoryFacing(opening,facing);
             return opening;
@@ -483,8 +506,32 @@ namespace SeaLayout {
             const AIFloat3 harbor=SeaEcoLayout::Harbor();
             @b=Add(name,anchor.x>=0 ? anchor : harbor.x>=0 ? harbor : Global::Map::StartPos,oldUnit);
         }
+        // The first T2 is a home-yard order, not a forward-harbor order.
+        // Rebase stale plans (including save/default (0,0)) from the actual
+        // primary T1 yard before support and funding are prepared. Later
+        // overflow berths keep their forward placement rules.
+        if (UnitHelpers::IsT2Shipyard(name) && SeaEconomy::Have(d)==0 && Factory::primaryT1Shipyard !is null) {
+            const AIFloat3 home=Factory::primaryT1Shipyard.GetPos(ai.frame);
+            const float radius=Global::RoleSettings::Sea::TechHomeHarborRadius;
+            const bool stale=MapHelpers::SqDist(b.centre,home)>radius*radius;
+            if (stale && !b.active && oldUnit<0
+                && (b.slot<0 || aiTerrainMgr.GetReservationState(b.slot)==0)) {
+                if (b.slot>=0) {
+                    ReleaseSupport(b.key);
+                    aiTerrainMgr.ReleasePersistentBuilding(b.slot);
+                    aiTerrainMgr.ReleaseZone(b.exitZone);
+                }
+                b.anchor=home; b.centre=home; b.slot=-1; b.exitZone=0;
+                b.cursor=0; b.supportSince=-1; Save(b);
+                GenericHelpers::LogUtil("[SEA][TechSite] rebased home berth="+b.key
+                    +" at="+int(home.x)+","+int(home.z),1);
+            }
+        }
         Validate(b); RefreshGeometry();
-        if (!Opening(b) && b.slot>=0 && aiTerrainMgr.GetReservationState(b.slot)==0 && !ForwardSite(d,b.centre,b.facing)) {
+        const bool homeTech=UnitHelpers::IsT2Shipyard(name)
+            && SeaEconomy::Have(d)==0 && HomeTechNearby(d,b.centre);
+        if (!Opening(b) && !homeTech && b.slot>=0
+            && aiTerrainMgr.GetReservationState(b.slot)==0 && !ForwardSite(d,b.centre,b.facing)) {
             ReleaseSupport(b.key);
             aiTerrainMgr.ReleasePersistentBuilding(b.slot); aiTerrainMgr.ReleaseZone(b.exitZone);
             b.slot=-1; b.exitZone=0; b.cursor=0; Save(b);
@@ -492,8 +539,8 @@ namespace SeaLayout {
         if (!Search(b)) { Blocked(b,"site"); return null; }
         if (!aiTerrainMgr.CanReachAt(u,b.centre,u.circuitDef.GetBuildDistance())) { Blocked(b,"builder-reach"); return null; }
         const bool opening=Opening(b);
-        if ((SeaEconomy::Yard(d) || capacityExpansion) && !SeaMath::HarborAdmission(opening,ForwardSite(d,b.centre,b.facing),
-            opening || VisibleBuffer(d,b.centre,b.facing) || HomeTechNearby(d,b.centre))) {
+        if ((SeaEconomy::Yard(d) || capacityExpansion) && !SeaMath::HarborAdmission(opening || homeTech,ForwardSite(d,b.centre,b.facing),
+            opening || homeTech || VisibleBuffer(d,b.centre,b.facing) || HomeTechNearby(d,b.centre))) {
             Blocked(b,"forward-or-visibility");
             // Preserve a preplan briefly for the scouts; if vision does not
             // arrive, continue bounded site search instead of buying in fog.
@@ -503,6 +550,20 @@ namespace SeaLayout {
                 b.slot=-1; b.exitZone=0; b.supportSince=-1; Save(b);
             }
             return null;
+        }
+        if (UnitHelpers::IsT1Shipyard(name) && Global::RoleSettings::Sea::T1CaretakerTarget>0) {
+            CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(UnitHelpers::GetSideForUnitName(name)));
+            SeaBuild::ReserveSupport(nano,b.centre,b.facing,d,b.key);
+            if (SeaBuild::SupportFootprint(nano,b.centre)<Global::RoleSettings::Sea::T1CaretakerTarget) {
+                if (b.supportSince<0) b.supportSince=ai.frame;
+                if (ai.frame-b.supportSince>=10*SECOND && aiTerrainMgr.GetReservationState(b.slot)==0) {
+                    ReleaseSupport(b.key);
+                    aiTerrainMgr.ReleasePersistentBuilding(b.slot); aiTerrainMgr.ReleaseZone(b.exitZone);
+                    b.slot=-1; b.exitZone=0; b.supportSince=-1; Save(b);
+                }
+                return null;
+            }
+            b.supportSince=-1;
         }
         if (UnitHelpers::IsSeaplanePlatform(name)) {
             CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(UnitHelpers::GetSideForUnitName(name)));
@@ -525,24 +586,106 @@ namespace SeaLayout {
                 Invariants::Violation("INV-151",b.key,"SEA seaplane admitted before completed T2 shipyard"); return null;
             }
         }
-        if (!Opening(b) && !ForwardSite(d,b.centre,b.facing)) {
+        if (!Opening(b) && !homeTech && !ForwardSite(d,b.centre,b.facing)) {
             Invariants::Violation("INV-138",b.key,"later shipyard is behind economy or faces away from enemy"); return null;
         }
         if (gatedPlatform && !SeaEconomy::SeaplaneReady(d)) {
             Invariants::Violation("INV-152",b.key,"SEA platform admission lost its economic eligibility"); return null;
         }
-        if (UnitHelpers::IsT2Shipyard(name)) {
+        if (Global::AISettings::Role==AiRole::SEA && UnitHelpers::IsT2Shipyard(name)) {
             bool prepared=false;
             IUnitTask@ preparation=SeaBuild::PrepareTech(u,d,b,prepared);
             if (preparation !is null || !prepared) return preparation;
         }
         IUnitTask@ built=Pinned(d,b.slot,Task::BuildType::FACTORY,Task::Priority::HIGH);
-        if (built !is null && UnitHelpers::IsT2Shipyard(name)) SeaEconomy::Admit(d,false,true);
+        if (Global::AISettings::Role==AiRole::SEA
+            && built !is null && UnitHelpers::IsT2Shipyard(name)) SeaEconomy::Admit(d,false,true);
         return built;
     }
     void Discard(Patch@ p) {
         for (uint j=0; j<p.slots.length(); ++j) aiTerrainMgr.ReleasePersistentBuilding(p.slots[j]);
         aiTerrainMgr.ReleaseZone(p.zone); p.slots.resize(0); p.zone=0;
+    }
+    bool ReleaseUnitReservation(CCircuitUnit@ unit) {
+        if (unit is null) return false;
+        for (uint i=0;i<patches.length();++i) {
+            Patch@ p=patches[i];
+            for (uint slot=0;slot<p.slots.length();++slot) {
+                if (aiTerrainMgr.GetReservationUnit(p.slots[slot]) !is unit) continue;
+                aiTerrainMgr.ReleasePersistentBuilding(p.slots[slot]);
+                p.slots.removeAt(slot);
+                if (p.slots.length()==0) {
+                    p.active=false;
+                    if (p.zone>0) { aiTerrainMgr.ReleaseZone(p.zone); p.zone=0; }
+                }
+                SavePatch(i); geometryFrame=-1; Invalidate();
+                return true;
+            }
+        }
+        return false;
+    }
+    int RetiringTidalCount(CCircuitDef@ tidal) {
+        if (tidal is null) return 0;
+        int count=0;
+        array<Id>@ ids=ai.GetOwnedUnitIds();
+        for (uint i=0;i<ids.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
+            if (unit !is null && unit.circuitDef is tidal && unit.GetBuildProgress()>=1
+                && Lifecycle::IsRetiring(unit)) ++count;
+        }
+        return count;
+    }
+    bool OverlapsEconomyFootprint(CCircuitUnit@ unit, const AIFloat3 &in centre,
+        int facing, float halfAcross, float halfAlong) {
+        if (unit is null || unit.circuitDef is null) return false;
+        const AIFloat3 p=unit.GetPos(ai.frame), q=p-centre;
+        const bool vertical=facing%2==0;
+        const float across=vertical ? abs(q.x) : abs(q.z);
+        const float along=vertical ? abs(q.z) : abs(q.x);
+        const int unitFacing=aiTerrainMgr.GetBuildingFacing(unit);
+        const bool sameAxes=(facing%2)==(unitFacing%2);
+        const float unitAcross=(sameAxes ? unit.circuitDef.GetFootprintX()
+            : unit.circuitDef.GetFootprintZ())*8.0f;
+        const float unitAlong=(sameAxes ? unit.circuitDef.GetFootprintZ()
+            : unit.circuitDef.GetFootprintX())*8.0f;
+        return SeaMath::EconomyFootprintsOverlap(across,along,halfAcross,halfAlong,unitAcross,unitAlong);
+    }
+    int ClearTidalsForEconomy(CCircuitUnit@ builder, const AIFloat3 &in centre,
+        int facing, float halfAcross, float halfAlong) {
+        if (builder is null || !SeaConstructor::IsT2(builder.circuitDef)
+            || !Global::RoleSettings::Sea::ReclaimTidalsForT2) return 0;
+        const string side=Global::AISettings::Side;
+        CCircuitDef@ fusion=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(side));
+        // Space-driven retirement is not a first-fusion permit. A queued,
+        // cancelled or unfinished fusion supplies no completed energy and must
+        // never unlock reclamation of the opening tidals.
+        if (fusion is null
+            || fusion.count-aiBuilderMgr.GetUnfinishedCount(fusion)<=0) return 0;
+        CCircuitDef@ tidal=ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(side));
+        if (tidal is null) return 0;
+        const int maximum=Global::RoleSettings::Sea::TidalReclaimConcurrent;
+        const int retiring=RetiringTidalCount(tidal);
+        if (retiring>=maximum) return 0;
+        const int capacity=maximum-retiring;
+        int started=0;
+        array<Id>@ ids=ai.GetOwnedUnitIds();
+        for (uint i=0;i<ids.length() && started<capacity;++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
+            if (unit is null || unit.circuitDef !is tidal || unit.GetBuildProgress()<1
+                || Lifecycle::IsRetiring(unit)
+                || !OverlapsEconomyFootprint(unit,centre,facing,halfAcross,halfAlong)
+                || !aiTerrainMgr.CanReachAt(builder,unit.GetPos(ai.frame),builder.circuitDef.GetBuildDistance())) continue;
+            IUnitTask@ task=aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH,unit,120*SECOND));
+            if (task is null) continue;
+            ++started;
+            ReleaseUnitReservation(unit);
+            Lifecycle::Retire(unit,"SEA T2 economy space requires this tidal footprint");
+            aiTerrainMgr.SetLayoutInt("sea.tidal.retired",1);
+            const AIFloat3 tidalPos=unit.GetPos(ai.frame);
+            GenericHelpers::LogUtil("[SEA][TidalReclaim] space id="+unit.id+" worker="+builder.id+" at="
+                +int(tidalPos.x)+","+int(tidalPos.z),1);
+        }
+        return started;
     }
     bool PlanPatch(CCircuitDef@ d, const AIFloat3 &in anchor, int count, float maxRadius, const AIFloat3 &in assist=AIFloat3(-1,0,-1), bool narrow=false) {
         const string key=d.GetName(); int64 cursor=0, retry=0;
@@ -553,7 +696,7 @@ namespace SeaLayout {
         if (count<=0) return false;
         const bool tidal=d.GetName()==UnitHelpers::GetTidalNameForSide(UnitHelpers::GetSideForUnitName(d.GetName()));
         if (tidal) count=narrow ? 6 : AiMax(6,Global::RoleSettings::Sea::TidalClusterSites);
-        const int cols=tidal ? 6 : count<=2 ? count : count>6 ? 5 : 3;
+        const int cols=SeaMath::EconomyPatchColumns(count,tidal,narrow);
         const int rows=(count+cols-1)/cols;
         // Small T1/converter patches are edge-to-edge. Keep the existing fusion
         // clearance; factory exits have their own independent reservations.
@@ -631,6 +774,13 @@ namespace SeaLayout {
     }
     IUnitTask@ Place(CCircuitUnit@ u, CCircuitDef@ d, Task::BuildType kind, const AIFloat3 &in anchor, int count=6, float radius=1200.0f, const AIFloat3 &in assist=AIFloat3(-1,0,-1)) {
         if (d is null || !d.IsAvailable(ai.frame) || !u.circuitDef.CanBuild(d)) return null;
+        const string side=UnitHelpers::GetSideForUnitName(d.GetName());
+        if (Global::RoleSettings::Sea::ReclaimTidalsForT2
+            && d.GetName()==UnitHelpers::GetTidalNameForSide(side)) {
+            CCircuitDef@ fusion=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(side));
+            if (aiTerrainMgr.GetLayoutInt("sea.tidal.retired",0)!=0
+                || (fusion !is null && fusion.count-aiBuilderMgr.GetUnfinishedCount(fusion)>0)) return null;
+        }
         for (int pass=0; pass<2; ++pass) {
             for (uint i=0; i<patches.length(); ++i) {
                 Patch@ p=patches[i];
@@ -652,8 +802,8 @@ namespace SeaLayout {
             }
             if (pass==0 && !PlanPatch(d,anchor,count,radius,assist)) {
                 // A 6x6 tidal block cannot fit every shoreline or allied base
-                // boundary. Keep edge-to-edge density in a six-site row, using
-                // its own persistent cursor/backoff. At most eight extra site
+                // boundary. Keep edge-to-edge density in a compact 3x2 block,
+                // using its own persistent cursor/backoff. At most eight extra site
                 // candidates per failed placement ask; no map-wide scan.
                 const bool tidal=d.GetName()==UnitHelpers::GetTidalNameForSide(UnitHelpers::GetSideForUnitName(d.GetName()));
                 if (!tidal || !PlanPatch(d,anchor,6,radius,assist,true)) break;

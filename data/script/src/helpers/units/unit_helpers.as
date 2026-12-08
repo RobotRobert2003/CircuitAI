@@ -1379,6 +1379,12 @@ namespace UnitHelpers {
         if (side == "legion") return "legestor";
         return "armestor";
     }
+    string GetNavalEnergyStorageNameForSide(const string &in side)
+    {
+        if (side == "cortex") return "coruwes";
+        if (side == "legion") return "leguwestore";
+        return "armuwes";
+    }
 
     string GetMetalStorageNameForSide(const string &in side)
     {
