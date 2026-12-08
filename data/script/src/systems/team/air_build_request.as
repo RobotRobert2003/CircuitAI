@@ -57,6 +57,7 @@ namespace AirBuildRequest {
         int nanoFrame = -1;
         AIFloat3 nanoAvoid = AIFloat3(-1.0f, 0.0f, -1.0f);  // the second search skips ring points near this
         bool nanoRedone = false;   // the second search ran (once per request)
+        int lost = 0;              // traded air constructors killed on this request (AirBuildMaxLost)
     }
     array<Req@> reqs;
     dictionary served;             // key -> frame an AIR's gun stood there
@@ -296,7 +297,7 @@ namespace AirBuildRequest {
         if (t is null || t.IsDead()) return null;
         // no native auto-abort: the job's own clock, crew and re-ask rules end it (as air_artillery.as Take)
         IBuilderTask@ bt = cast<IBuilderTask>(t);
-        if (bt !is null) bt.canAutoAbort = false;
+        if (bt !is null) { bt.canAutoAbort = false; if (frame is null) { bt.siteRadius = Global::RoleSettings::Front::AirBuildSiteDrift; bt.siteIgnoreThreat = true; } }   // owner 2026-12-08
         @r.task = t;
         return t;
     }
@@ -327,6 +328,8 @@ namespace AirBuildRequest {
         CCircuitUnit@ frame = r.target >= 0 ? ai.GetTeamUnit(r.target) : null;
         if (frame !is null && frame.GetBuildProgress() >= 1.0f) { End(r, true, "traded crew built " + frame.circuitDef.GetName() + " " + frame.id); return; }
         if (frame is null) r.target = -1;   // never placed, or the frame was destroyed: the order starts over on the site
+        string slid;
+        if (frame is null && AirArtillery::SlidOff(bt, r.site, slid)) { End(r, false, slid); return; }   // owner 2026-12-08
         if (ai.frame > r.until) { End(r, false, "not finished in " + Global::RoleSettings::Front::AirBuildJobSeconds + " s"); return; }
         Hazard(r, frame);
         int live = 0;
@@ -336,12 +339,15 @@ namespace AirBuildRequest {
                 const int owner = ai.GetFriendlyUnitTeam(r.crew[k]);
                 if (owner >= 0 && owner != ai.teamId && ai.frame - r.crewFrame < 15 * SECOND) continue;   // still being handed over
                 Log(r.key + ": traded air constructor " + r.crew[k] + (owner < 0 ? " lost" : " never arrived") + " (request " + r.serial + ")");
+                if (owner < 0) ++r.lost;
                 r.crew.removeAt(k);
                 continue;
             }
             if (!Usable(u)) { r.crew.removeAt(k); continue; }   // a player took it over
             ++live;
         }
+        const int maxLost = Global::RoleSettings::Front::AirBuildMaxLost;
+        if (maxLost > 0 && r.lost >= maxLost) { End(r, false, "lost " + r.lost + " air constructors to enemy fire"); return; }   // owner 2026-12-08
         if (live > 0 && r.crewOff) SendHome(r);
         else if (live > 0) {
             IUnitTask@ t = Order(r);

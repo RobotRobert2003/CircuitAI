@@ -10,6 +10,7 @@
 #include "module/EconomyManager.h"
 #include "unit/CircuitDef.h"
 #include "unit/CircuitUnit.h"
+#include "spring/SpringMap.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
 
@@ -30,6 +31,12 @@ constexpr float STAND_SHARE=.6f;         // ... at this share of the builder's r
 constexpr float STAND_REACH=.9f;         // 3D distance to the site within this share of the reach
 constexpr float STAND_WALK=24.f;         // the builder walks to within this of the spot
 constexpr float EDGE_MARGIN=40.f;        // candidates at least this far from the map edges
+// Owner 2026-12-08 (All That Glitters, Rattlesnake #6018): the sector test passed a rock pillar top the engine refuses
+// for the gun's footprint/slope; the build order then slid 260 elmos down to low ground. Candidates take the engine
+// test; a refused one snaps to the nearest legal spot within SNAP_RADIUS that stays within SNAP_DROP of its height
+// and at or above the ring's need.
+constexpr float SNAP_RADIUS=48.f;
+constexpr float SNAP_DROP=24.f;
 
 template<class OnMap>
 bool StandingSpot(CTerrainManager* terrain, const terrain::SAreaData* area, CCircuitUnit* builder,
@@ -68,7 +75,7 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 	if (!onMap(site)) return site;
 	const float base = area->GetElevationAt(site.x, site.z);
 	const float forwardLength = std::sqrt(forward.x * forward.x + forward.z * forward.z);
-	struct Sample { AIFloat3 pos; float height; float distance; bool ahead; };
+	struct Sample { AIFloat3 pos; float height; float distance; bool ahead; float need; };
 	std::vector<Sample> samples;
 	const float outer = std::max(radius, farRadius);  // owner 2026-12-04: adjacent plateaus past `radius`
 	for (float r = RING_STEP; r <= outer + 1.f; r += RING_STEP) {
@@ -85,7 +92,7 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 			if (along > airLimit) continue;
 			p.y = area->GetElevationAt(p.x, p.z);
 			if (p.y < need) continue;
-			samples.push_back({p, p.y, r, along > maxForward});  // ahead: an air-only sample
+			samples.push_back({p, p.y, r, along > maxForward, need});  // ahead: an air-only sample
 		}
 	}
 	if (samples.empty()) return site;
@@ -95,10 +102,19 @@ AIFloat3 HighGroundSite(CCircuitAI* ai, CCircuitDef* def, const AIFloat3& site,
 	const bool siteClear = economy->EnemyPorcClearance(site) >= 0.f;
 	const float reach = builder->GetCircuitDef()->GetBuildDistance();
 	int checked = 0, checkedAhead = 0;  // separate budgets: air-only samples ahead never crowd out ground picks
-	for (const auto& s : samples) {
+	CMap* map = ai->GetMap();
+	for (auto& s : samples) {
 		if (s.ahead) { if (++checkedAhead > CHECKED_MAX) continue; }
 		else if (++checked > CHECKED_MAX) break;
 		if (!terrain->CanBeBuiltAtSafe(def, s.pos)) continue;
+		if ((map != nullptr) && !map->IsPossibleToBuildAt(def->GetDef(), s.pos, UNIT_NO_FACING)) {
+			AIFloat3 snap = terrain->FindBuildSite(def, s.pos, SNAP_RADIUS, 0);
+			if (!onMap(snap) || snap.x < EDGE_MARGIN || snap.z < EDGE_MARGIN) continue;
+			snap.y = area->GetElevationAt(snap.x, snap.z);
+			if (snap.y < s.need || snap.y < s.height - SNAP_DROP) continue;
+			if (!map->IsPossibleToBuildAt(def->GetDef(), snap, UNIT_NO_FACING)) continue;
+			s.pos = snap;
+		}
 		if (siteClear && economy->EnemyPorcClearance(s.pos) < 0.f) continue;
 		if (economy->EnemyPorcClearance(builder, s.pos) < 0.f) continue;  // a porc-guarded vehicle drops it (DropIfPorc)
 		// Owner 2026-12-01: the builder needs a standing spot it can walk to with the site within its build

@@ -834,6 +834,16 @@ namespace Front {
             int AirBuildDangerHoldSeconds = 20;
             int AirBuildNanoGraceSeconds = 60;
             float AirBuildNanoAvoidRadius = 100.0f;
+            // owner 2026-12-08 (All That Glitters, Rattlesnake #6018 asked on a pillar at 532, the order slid 260 elmos
+            // down to 210): an unplaced air-built gun whose order moved more than AirBuildSiteDrift from the asked site,
+            // or AirBuildSiteDrop or more below it, is dropped (the request fails: the commander group's ground site).
+            // The order's own site search is limited to AirBuildSiteDrift (native default: 1600 elmos).
+            float AirBuildSiteDrift = 160.0f;
+            float AirBuildSiteDrop = 48.0f;
+            // a request that lost this many traded air constructors fails (its site is retried only after
+            // AirBuildRetrySeconds; the gun goes on the ground site). 0: no cap. (All That Glitters test 12-08: one site
+            // under enemy AA took 10 air constructors in 10 minutes.)
+            int AirBuildMaxLost = 4;
             float PorcClusterT2JoinRadius = 1200.0f;      // a T2 seat this near the group centre has reached it
             float PorcClusterT2MinMetalIncome = 65.0f;    // 10 s minimum, exclusive ("> 65")
             // owner 2026-11-18: a T1 gun this rule built is flagged; once the T2 gate passes and a T2 seat is at the group,
