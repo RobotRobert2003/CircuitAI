@@ -165,6 +165,10 @@ namespace DefensiveGroups {
         // Owner 2026-12-08: no unit type over MixMaxShare of the group. A factory recruit was
         // counted as pending when it was queued, so only standing/gifted units are checked here.
         if (!factoryRecruit && !MixAllows(op,u.circuitDef.GetName())) return false;
+        // Mix test 2026-12-08 (Forge, team 11: brush-9 filled at 45 at 17:31, then 80 more units joined by
+        // 32:00 through MilitaryTask): a filled Brush Guard takes no standing unit on any path. A factory
+        // recruit's ticket was already counted against the cap, so it still joins.
+        if (!factoryRecruit && op.kind==2 && BrushFull(op)) return false;
         if (!aiMilitaryMgr.BattleSquadAdd(op.squad,u)) return false;
         if (op.kind==1) DetachAir(u);
         op.members.insertLast(u.id);
