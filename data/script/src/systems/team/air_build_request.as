@@ -296,7 +296,7 @@ namespace AirBuildRequest {
         if (t is null || t.IsDead()) return null;
         // no native auto-abort: the job's own clock, crew and re-ask rules end it (as air_artillery.as Take)
         IBuilderTask@ bt = cast<IBuilderTask>(t);
-        if (bt !is null) bt.canAutoAbort = false;
+        if (bt !is null) { bt.canAutoAbort = false; if (frame is null) { bt.siteRadius = Global::RoleSettings::Front::AirBuildSiteDrift; bt.siteIgnoreThreat = true; } }   // owner 2026-12-08
         @r.task = t;
         return t;
     }

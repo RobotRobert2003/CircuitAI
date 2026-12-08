@@ -174,7 +174,7 @@ namespace AirArtillery {
         // safe at the builder's power: air constructors at the front, Mescaline 12-02 "never placed" 4 frames after
         // the ack). The job's own timeout, crew replacement and crewless rule end it instead.
         IBuilderTask@ bt0 = cast<IBuilderTask>(t);
-        if (bt0 !is null) bt0.canAutoAbort = false;
+        if (bt0 !is null) { bt0.canAutoAbort = false; bt0.siteRadius = Global::RoleSettings::Front::AirBuildSiteDrift; bt0.siteIgnoreThreat = true; }   // owner 2026-12-08
         Job@ j = Job(); j.serial = serial; j.team = fromTeam; j.tier = tier; j.site = site; @j.task = t; @j.gun = gun;
         j.until = ai.frame + Global::RoleSettings::Front::AirBuildOrderSeconds * SECOND;
         for (uint i = 0; i < cons.length(); ++i) {
