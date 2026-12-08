@@ -5,7 +5,7 @@
 
 namespace TechFlank {
     bool loaded = false, enabled = true, laneQualified = false;
-    float minMetal = 200.0f, siteRadius = 1200.0f;
+    float minMetal = 200.0f, siteRadius = 1200.0f, stallSeconds = 12.0f;
     string combatName;
     int factoryId = -1, retryFrame = -100000, laneRevision = -1;
     int exitZone = 0;
@@ -35,6 +35,7 @@ namespace TechFlank {
         enabled = aiSetupMgr.ConfigBool("lanes/flank_enabled", true);
         minMetal = AiMax(0.0f, aiSetupMgr.ConfigFloat("lanes/flank_min_metal", 200.0f));
         siteRadius = AiMax(256.0f, aiSetupMgr.ConfigFloat("lanes/flank_site_radius", 1200.0f));
+        stallSeconds = AiMax(0.0f, aiSetupMgr.ConfigFloat("lanes/flank_stall_seconds", 12.0f));
         const string side = Global::AISettings::Side;
         combatName = aiSetupMgr.ConfigString("lanes/flank_unit_" + side,
             side == "legion" ? "legsrail" : (side == "cortex" ? "cortermite" : "armsptk"));
@@ -239,6 +240,10 @@ namespace TechFlank {
         @routeTask = ft is null ? null : cast<CRouteTask>(ft);
         if (routeTask !is null) {
             routeTask.SetTraversal(true, 48.0f, true);
+            // Owner 2026-12-07 (Glacial Gap): the route is the lane's 64-elmo cell chain and some
+            // points sit on our own structures (a mex, the home base); a unit that gets no closer
+            // to its next point for this long, or whose move fails, goes on from the point after it.
+            routeTask.SetStallSkip(stallSeconds);
             routeTask.SetLanes(1, 0.0f, 0.0f);
             routeTask.SetDispatchLimit(DISPATCH_LEGS);
             routeTask.SetRoute(launchRoute);

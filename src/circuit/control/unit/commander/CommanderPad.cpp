@@ -120,6 +120,23 @@ AIFloat3 CCommanderController::ArtilleryHighGround(CCircuitDef* def,const AIFloa
     // highGroundAirPrefer above the best ground spot is asked of AIR instead of building lower on foot.
     const float prefer=wantAir?cfg->group.highGroundAirPrefer:-1.f;
     const AIFloat3 forward=ForwardAt(site);
+    const int tier=IsArtilleryT1Def(def)?1:2;
+    const int frame=ai->GetLastFrame();
+    // Owner 2026-12-07 (live game, AI 12): the group asked AIR for a Persecutor on the (4961,6774) high ground, then
+    // in the same pass another seat's candidate a few hundred elmos away found no air-only spot and ordered the gun on
+    // low ground. While a nearby ask of this tier is pending, no candidate here orders that gun on the ground.
+    if(wantAir) {
+        int pendingKey=-1;
+        if(AirAskPendingNear(site,tier,frame,&pendingKey)) {
+            *air=true;
+            if(frame>=airBlockLog) {
+                airBlockLog=frame+10*FRAMES_PER_SEC;
+                ai->LOG("[CommanderGroup] high_ground_air_wait def=%s at=%.0f,%.0f pending=%i tier=%i team=%i",
+                    def->GetDef()->GetName(),site.x,site.z,pendingKey,tier,ai->GetTeamId());
+            }
+            return site;
+        }
+    }
     const AIFloat3 at=HighGroundSite(ai,def,site,builder,forward,cfg->group.highGroundRadius,
         cfg->group.highGroundGain,cfg->group.highGroundForward,wantAir?&airOnly:nullptr,cfg->group.highGroundAirForward,prefer,
         cfg->group.highGroundFarRadius,cfg->group.highGroundFarGain);
@@ -130,24 +147,36 @@ AIFloat3 CCommanderController::ArtilleryHighGround(CCircuitDef* def,const AIFloa
     }
     if(!wantAir || airOnly.x<0.f) return site;
     // Owner 2026-12-02: only air can reach the higher ground. One ask per 64-elmo cell of that site; while it is
-    // pending or an AIR's gun stands (state 1) this gun is not ordered; once it failed (state 2) the ground site.
-    const int frame=ai->GetLastFrame();
+    // pending (state 1) or an AIR's gun stands (state 3) this gun is not ordered; once it failed (state 2) the ground site.
     const int key=(int(airOnly.x)/64)*4096+int(airOnly.z)/64;
     auto it=airAskStates.find(key);
     if(it!=airAskStates.end() && frame>=it->second.until) { airAskStates.erase(it); it=airAskStates.end(); }
     if(it!=airAskStates.end()) {
-        if(it->second.state==1) { *air=true; return site; }
+        if(it->second.state==1 || it->second.state==3) { *air=true; return site; }
         // Owner 2026-12-04: the air ask failed: the best ground high spot, as without air
         return HighGroundSite(ai,def,site,builder,forward,cfg->group.highGroundRadius,cfg->group.highGroundGain,
             cfg->group.highGroundForward,nullptr,-1.f,-1.f,cfg->group.highGroundFarRadius,cfg->group.highGroundFarGain);
     }
-    AirAsk ask; ask.key=key; ask.tier=IsArtilleryT1Def(def)?1:2; ask.site=airOnly;
+    AirAsk ask; ask.key=key; ask.tier=tier; ask.site=airOnly;
     airAsksNew.push_back(ask);
-    airAskStates[key]={1,frame+int(cfg->group.highGroundAirPendingSeconds*FRAMES_PER_SEC)};
+    airAskStates[key]={1,frame+int(cfg->group.highGroundAirPendingSeconds*FRAMES_PER_SEC),tier,site.x,site.z};
     *air=true;
     ai->LOG("[CommanderGroup] high_ground_air def=%s from=%.0f,%.0f to=%.0f,%.0f,%.0f key=%i tier=%i team=%i",def->GetDef()->GetName(),
         site.x,site.z,airOnly.x,airOnly.z,airOnly.y,key,ask.tier,ai->GetTeamId());
     return site;
+}
+
+bool CCommanderController::AirAskPendingNear(const AIFloat3& at,int tier,int frame,int* key) const {
+    const float radius=cfg->group.highGroundAirBlockRadius;
+    if(radius<=0.f || !OnMap(at)) return false;
+    for(const auto& [k,st]:airAskStates) {
+        if(st.state!=1 || frame>=st.until || st.tier!=tier || k<0) continue;
+        const float cx=float(k/4096)*64.f+32.f, cz=float(k%4096)*64.f+32.f;
+        const float dx=cx-at.x, dz=cz-at.z;
+        const float fx=st.fromX-at.x, fz=st.fromZ-at.z;
+        if(dx*dx+dz*dz<=radius*radius || (st.fromX>=0.f && fx*fx+fz*fz<=radius*radius)) { if(key) *key=k; return true; }
+    }
+    return false;
 }
 
 AIFloat3 CCommanderController::CommanderAirAskSite(int i) const {
@@ -159,7 +188,10 @@ AIFloat3 CCommanderController::CommanderAirAskSite(int i) const {
 void CCommanderController::CommanderAirResult(int key,bool built) {
     const int frame=ai->GetLastFrame();
     const float seconds=built?cfg->group.highGroundAirServeSeconds:cfg->group.highGroundAirRetrySeconds;
-    airAskStates[key]={built?1:2,frame+int(seconds*FRAMES_PER_SEC)};
+    const auto old=airAskStates.find(key);
+    AirAskState next{built?3:2,frame+int(seconds*FRAMES_PER_SEC)};
+    if(old!=airAskStates.end()) { next.tier=old->second.tier; next.fromX=old->second.fromX; next.fromZ=old->second.fromZ; }
+    airAskStates[key]=next;
     ai->LOG("[CommanderGroup] high_ground_air_result key=%i built=%i team=%i",key,int(built),ai->GetTeamId());
 }
 

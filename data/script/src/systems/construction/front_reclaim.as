@@ -22,6 +22,15 @@
 // first (systems/team/ally_paths.as), then those round our factories, then the nearest to the worker.
 // Front::NoT1EcoAfterFusion: while a fusion stands nobody orders those four defs (native caps 0,
 // Global::energyAllowed); they reopen when every fusion is gone.
+// Owner (2026-12-07, Tartar Steppe AI 14): coracv 15866 began advanced solar 30028 and was called away to
+// other work while construction turrets of ours stood in reach. Our turrets now join every structure this
+// program retired (HelpTurrets, Front_MainUpdate), with or without a constructor on it, and at once when a
+// reclaim is ordered or its constructor leaves (TaskRemoved). Native TurretsOnReclaim re-checks the target and
+// every turret (owned, alive, not a player order, not on an enemy reclaim, not bound to a spam lab, not on an
+// equally urgent reclaim) before each assignment, and Enqueue hands back the live reclaim task of the same
+// target, so the turrets and the constructor share one task; when the target goes native ends that task and
+// every helper returns to idle. Cost: one native O(units) scan per Front::ReclaimTurretSeconds (one target,
+// round robin) plus one per order or constructor loss; the retired list is pruned of gone ids each pass.
 #include "../../helpers/math/production_math.as"
 #include "front_eco_ladder.as"
 namespace FrontReclaim {
@@ -32,6 +41,9 @@ namespace FrontReclaim {
     // 24 s later) or the 120 s order lapsed; the fusion stayed retired, and a retired structure was never a
     // candidate again, so it stood to the end. Ours are taken up again once no order is on them.
     array<int> retired;
+    array<int> workers;          // the constructor that took each order (log only); parallel to targets
+    int helpNext = 0;            // round robin over retired
+    int helpAt = -100000;
 
     bool IsSupport() { return Global::AISettings::Role == AiRole::SUPPORT; }
     bool Enabled() { return Global::RoleSettings::Front::ReclaimT1EnergyAfterFusion; }
@@ -42,12 +54,21 @@ namespace FrontReclaim {
     int Concurrent() { return Global::RoleSettings::Front::ReclaimEnergyConcurrent; }
     string Tag() { return IsSupport() ? "SUPPORT" : "FRONT"; }
 
+    void Drop(uint i)
+    {
+        targets.removeAt(i); tasks.removeAt(i);
+        if (i < workers.length()) workers.removeAt(i);
+    }
     void Tick()
     {
+        // the three arrays stay parallel; a mismatch (never expected) clears them rather than index past one
+        if (tasks.length() != targets.length() || workers.length() != targets.length()) {
+            targets.resize(0); tasks.resize(0); workers.resize(0);
+            return;
+        }
         for (int i = int(targets.length()) - 1; i >= 0; --i) {
-            if (ai.GetTeamUnit(targets[i]) is null || tasks[i] is null || tasks[i].IsDead()) {
-                targets.removeAt(i); tasks.removeAt(i);
-            }
+            CCircuitUnit@ t = ai.GetTeamUnit(targets[i]);
+            if (t is null || t.circuitDef is null || tasks[i] is null || tasks[i].IsDead()) Drop(uint(i));
         }
     }
     bool IsFactoryName(const string &in n)
@@ -237,10 +258,12 @@ namespace FrontReclaim {
         const int timeout = AiMax(120, int(1.5f * best.circuitDef.GetBuildTime() / speed));
         IUnitTask@ task = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, best, timeout * SECOND));
         if (task is null) return null;
-        targets.insertLast(best.id);
-        tasks.insertLast(task);
+        const int bestId = best.id;
         const string bestName = best.circuitDef.GetName();
-        if (retired.find(best.id) < 0) retired.insertLast(best.id);
+        targets.insertLast(bestId);
+        tasks.insertLast(task);
+        workers.insertLast(worker.id);
+        if (retired.find(bestId) < 0) retired.insertLast(bestId);
         Lifecycle::Retire(best, Tag() + (bestName == fusion ? " fusion replaced by advanced fusions"
             : bestName == converter ? " T1 converter retired past the first fusion" : " low-tier energy replaced by a fusion"));
         GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + bestName + " id=" + best.id
@@ -248,6 +271,63 @@ namespace FrontReclaim {
             + " by " + worker.circuitDef.GetName() + " " + worker.id + " | E +" + int(aiEconomyMgr.energy.income) + " pull " + int(aiEconomyMgr.energy.pull)
             + " bank " + int(aiEconomyMgr.energy.current) + "/" + int(aiEconomyMgr.energy.storage)
             + (level == 2 ? " (advanced solars too)" : ""), 1);
+        // our construction turrets in reach join now (Retire above only flags the structure; re-resolve anyway)
+        CCircuitUnit@ again = ai.GetTeamUnit(bestId);
+        if (again !is null && !task.IsDead()) PullTurrets(again, "join");
         return task;
+    }
+
+    // A structure this program retired that is still ours: the id resolves, the def is one we retire (an id
+    // the engine reused for another unit fails here) and the lifecycle still has it retiring.
+    bool OursToHelp(CCircuitUnit@ u)
+    {
+        if (u is null || u.circuitDef is null || !Lifecycle::IsRetiring(u)) return false;
+        const string n = u.circuitDef.GetName();
+        return IsT1Eco(n) || n == UnitHelpers::GetFusionNameForSide(Global::AISettings::Side);
+    }
+    int PullTurrets(CCircuitUnit@ target, const string &in why)
+    {
+        if (!Global::RoleSettings::Front::ReclaimTurretHelp || !OursToHelp(target)) return 0;
+        const int id = target.id;
+        const string name = target.circuitDef.GetName();
+        const int n = aiBuilderMgr.TurretsOnReclaim(id, Global::RoleSettings::Front::ReclaimTurretMargin, true, true);
+        if (n > 0) GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + n + " construction turret(s) " + why + " the reclaim of " + name + " " + id, 1);
+        return n;
+    }
+    // Front_MainUpdate, every second: one retired structure per Front::ReclaimTurretSeconds gets the turrets in reach
+    void HelpTurrets()
+    {
+        if (!Enabled() || !Global::RoleSettings::Front::ReclaimTurretHelp || retired.length() == 0) return;
+        if (ai.frame - helpAt < AiMax(1, Global::RoleSettings::Front::ReclaimTurretSeconds) * SECOND) return;
+        helpAt = ai.frame;
+        // gone, taken, given away, or an id now worn by another unit: forget it
+        for (int i = int(retired.length()) - 1; i >= 0; --i)
+            if (!OursToHelp(ai.GetTeamUnit(retired[i]))) retired.removeAt(uint(i));
+        if (retired.length() == 0 || aiEconomyMgr.isEnergyStalling) return;   // the reclaim gate is shut while energy stalls
+        if (helpNext < 0 || uint(helpNext) >= retired.length()) helpNext = 0;
+        const int id = retired[uint(helpNext)];
+        ++helpNext;
+        PullTurrets(ai.GetTeamUnit(id), "join");
+    }
+    // Front_BuilderAiTaskRemoved: a reclaim of ours ended. Finished, or its target gone: nothing to do. Ended with
+    // the target standing (its constructor taken by other work, or the order lapsed): the turrets in reach carry on
+    // and the structure stays a candidate for the next constructor (Work).
+    void TaskRemoved(IUnitTask@ task, bool done)
+    {
+        if (task is null) return;
+        for (uint i = 0; i < tasks.length(); ++i) {
+            if (tasks[i] !is task) continue;
+            const int tid = (i < targets.length()) ? targets[i] : -1;
+            const int wid = (i < workers.length()) ? workers[i] : -1;
+            if (i < targets.length()) Drop(i); else tasks.removeAt(i);
+            if (done || tid < 0) return;
+            CCircuitUnit@ t = ai.GetTeamUnit(tid);
+            if (!OursToHelp(t)) return;
+            const string name = t.circuitDef.GetName();
+            const int n = PullTurrets(t, "take over");
+            GenericHelpers::LogUtil("[" + Tag() + "][Reclaim] " + name + " " + tid + " left standing (constructor " + wid
+                + " moved on or the order lapsed); " + n + " turret(s) took it over", 1);
+            return;
+        }
     }
 }

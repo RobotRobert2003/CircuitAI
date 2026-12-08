@@ -271,10 +271,12 @@ namespace Main {
         HeavyWave::Update();        // owner 2026-11-24: a held T3 wave launches as a battle squad (no-op otherwise)
         T1VehArtyGroup::Update();   // owner 2026-12-02: a gathered T1 vehicle artillery group moves out
         RocketArtyEscort::Update(); // owner 2026-12-05: a gathered rocket artillery escort moves out to its launchers
+        FatboyGroup::Update();      // owner 2026-12-07: a gathered Fatboy group moves out down its lane
         TechRushSquad::Update();    // owner 2026-11-24: the t3rush opening's squad moves out once full
         BattleSquads::Update();     // owner 2026-11-24: lane goals of the launched battle squads
         DefensiveGroups::Tick();
         LaneReserve::Tick();        // owner 2026-12-06: lane reserve behind the furthest front porc (systems/combat/lane_reserve.as)
+        T3Shift::Tick();            // owner 2026-12-06: stocked Brush Guard / lane reserve -> cheap T2 + gantry at +100 (systems/production/t3_shift.as)
         SquadUtility::Update();     // owner 2026-11-29: T3 squad radar / jammer / flak orders and ally gifts
         PorcFrontLine::Tick();  // owner 2026-11-18: our porc front line for site clearing (systems/world/porc_front_line.as)
         Team::AllyPaths::Tick(); // owner 2026-11-27: publish our T2 lab / gantry exit paths to the allies (systems/team/ally_paths.as)

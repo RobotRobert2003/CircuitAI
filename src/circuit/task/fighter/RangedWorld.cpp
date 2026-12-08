@@ -138,6 +138,33 @@ const CRangedWorld::Capabilities& CRangedWorld::CapabilitiesFor(CCircuitDef* def
     return c;
 }
 
+// Owner 2026-12-07: see RangedWorld.h. Distinct ranges, so two mounts of the same rocket count once.
+const CRangedWorld::Weapon* CRangedWorld::EngageWeapon(CCircuitDef* def, int landCategory)
+{
+    if (def == nullptr || def->GetEngageRank() < 2) return nullptr;
+    const auto& caps = CapabilitiesFor(def);
+    auto [it, fresh] = engageIndex.try_emplace(def->GetId(), -1);
+    if (fresh) {
+        std::vector<std::pair<float, int>> ground;   // (range, index)
+        for (int i = 0; i < int(caps.weapons.size()); ++i) {
+            const Weapon& w = caps.weapons[i];
+            if (w.fake || w.range <= 0.f || (w.category & landCategory) == 0) continue;
+            if (w.damage.empty() || w.damage[0] <= 0.f) continue;
+            ground.emplace_back(w.range, i);
+        }
+        std::sort(ground.begin(), ground.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        int rank = 0; float last = -1.f;
+        for (const auto& [range, index] : ground) {
+            if (std::fabs(range - last) > .5f) { ++rank; last = range; }
+            if (rank == def->GetEngageRank()) { it->second = index; break; }
+        }
+        circuit->LOG("[EngageWeapon] %s rank %i -> %s", def->GetDef()->GetName(), def->GetEngageRank(),
+            it->second >= 0 ? ("weapon " + std::to_string(caps.weapons[it->second].index) + " range "
+                + std::to_string(int(caps.weapons[it->second].range))).c_str() : "none (too few ground weapons)");
+    }
+    return (it->second >= 0 && it->second < int(caps.weapons.size())) ? &caps.weapons[it->second] : nullptr;
+}
+
 void CRangedWorld::Refresh()
 {
     const int now=circuit->GetLastFrame();

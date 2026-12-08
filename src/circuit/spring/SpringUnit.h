@@ -34,6 +34,9 @@ public:
     // `tolerance` (2D) of (x, z) - an order we sent has come back from the
     // server. O(queue) callbacks, stops at the first match.
     bool QueueHasMoveAt(int unitId, float x, float z, float tolerance) const;
+    // Owner 2026-12-07: the live queue's first command, when it is a MOVE/FIGHT/PATROL
+    // with a position: its x, z. False for an empty queue or any other head. O(1).
+    bool HeadMove(int unitId, float& x, float& z) const;
 	bool HasGuardIntent(int unitId, int targetId, int frame) const;
 	// Callback-thread snapshots, without allocating per-unit C++ wrappers.
 	// The buffer retains MAX_UNITS elements; only the returned prefix is valid.

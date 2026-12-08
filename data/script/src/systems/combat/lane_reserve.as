@@ -353,6 +353,16 @@ namespace LaneReserve {
         return Take(u, d.GetName() + " (from " + from + ")", false);
     }
 
+    // T3 shift (owner 2026-12-06, systems/production/t3_shift.as): the reserve holds at least capFill of its cap
+    // (CapShare of our army metal) with minMembers members. "" = not stocked, else a short description. O(1).
+    string Stocked(float capFill, int minMembers)
+    {
+        if (!Active() || !Alive() || army <= 0.0f) return "";
+        const float cap = Global::LaneReserve::CapShare * army;
+        if (int(members.length()) < minMembers || reserveValue < capFill * cap) return "";
+        return members.length() + " members, " + int(reserveValue) + "/" + int(cap) + " metal of its cap";
+    }
+
     // Main AiUpdate, once a second.
     void Tick()
     {

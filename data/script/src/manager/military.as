@@ -18,7 +18,9 @@
 #include "../systems/production/squad_utility.as"
 #include "../systems/production/t1_veh_arty_group.as"
 #include "../systems/production/rocket_arty_escort.as"
+#include "../systems/production/fatboy_group.as"
 #include "../systems/combat/lane_reserve.as"
+#include "../systems/production/t3_shift.as"   // owner 2026-12-06: T2 -> T3 once Brush Guard / lane reserve is stocked
 
 namespace Military {
 
@@ -219,7 +221,8 @@ namespace Military {
 	void AiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
         if (DefensiveGroups::RecruitTask(unit) !is null) return;
-        if(CommanderGroup::OnAdded(unit)) return;
+        // an artillery group's own radar/jammer recruit stays with that group (owner 2026-12-07)
+        if(!FatboyGroup::Wants(unit) && !RocketArtyEscort::Wants(unit) && CommanderGroup::OnAdded(unit)) return;
 		Team::Ferry::OnUnitAdded(unit);   // claim a transport, ours or a gift
 		T3Unstick::UnitAdded(unit);       // watch T3 units for getting penned in (owner 2026-10-20)
 		GremlinEcoFire::UnitAdded(unit);  // Gremlins fire only at enemy economy
@@ -227,6 +230,7 @@ namespace Military {
 		HeavyWave::UnitAdded(unit);       // owner 2026-11-16: counts our gantry heavies, admits held wave members
 		T1VehArtyGroup::UnitAdded(unit);  // owner 2026-12-02: T1 vehicle artillery index + group recruits
 		RocketArtyEscort::UnitAdded(unit);   // owner 2026-12-05: Ambassador/Negotiator/Boreas index + escort tanks
+		FatboyGroup::UnitAdded(unit);        // owner 2026-12-07: Fatboy index + group recruits
 		TechRushSquad::UnitAdded(unit);   // owner 2026-11-24: the t3rush opening's battle squad
 		SquadUtility::UnitAdded(unit);    // owner 2026-11-29: T3 squad radar / jammer / flak (and the ones we build for an ally)
 		AirEmergencyDefense::UnitAdded(unit);   // owner 2026-11-24: TECH heavy T3s an air emergency can send
@@ -251,6 +255,7 @@ namespace Military {
         HeavyWave::UnitRemoved(unit);
         T1VehArtyGroup::UnitRemoved(unit);
         RocketArtyEscort::UnitRemoved(unit);
+        FatboyGroup::UnitRemoved(unit);
         TechRushSquad::UnitRemoved(unit);
         TechCapitalRush::Removed(unit);
 		Team::Ferry::OnUnitRemoved(unit);
@@ -282,7 +287,9 @@ namespace Military {
         BattleSquads::Load(); // owner 2026-11-24: native squads keep their last lane goal
         T1VehArtyGroup::Load();
         RocketArtyEscort::Load();
+        FatboyGroup::Load();
         LaneReserve::Load();   // owner 2026-12-06: a new reserve opens with the next recruit
+        T3Shift::Load();
         TechRushSquad::Load();
         SquadUtility::Load();
         FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy

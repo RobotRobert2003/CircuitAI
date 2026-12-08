@@ -10,6 +10,8 @@
 //     barbairbuild|ack|<serial>|<def>[|<ids>]      AIR   -> FRONT: AirBuildCons air constructors are on it; with
 //                                                  AirBuildTrade (owner 2026-12-05) <ids> were given to the FRONT
 //     barbairbuild|nack|<serial>|<why>             AIR   -> FRONT: none free; the FRONT tries the next AIR
+//     barbairbuild|wait|<serial>|<seconds>         AIR   -> FRONT: none free now; queued, one is being built (owner
+//                                                  2026-12-07); ack or nack follows within <seconds>
 //     barbairbuild|done|<serial>|<unitId>          AIR   -> FRONT: the gun stands (it is the AIR's unit)
 //     barbairbuild|fail|<serial>|<why>             AIR   -> FRONT: the order ended with no gun
 //     barbairbuild|cancel|<serial>                 FRONT -> AIR: no longer wanted; the AIR aborts the order
@@ -17,7 +19,10 @@
 // died or was taken by other work is put back on the job while free, else replaced by a free one of the same tier;
 // a job left with no crew for AirBuildCrewlessSeconds, or past its time, is aborted and reported. T1 air constructors
 // are restocked only by AIR's own count rule (air.as, MinT1AirConstructorCount); T2 air constructors on these jobs are
-// replaced at once: air.as raises its T2 target by LentT2() while they are away.
+// replaced at once: air.as raises its T2 target by LentT2() while they are away (non-trade jobs only: a traded
+// constructor leaves our count, so the count rule rebuilds it). Owner 2026-12-07: a request that finds none free waits
+// (Wait / Waiting): air.as adds WantedT1/WantedT2 to its count rules, MakeTask (builder.as) holds a free constructor of
+// that tier for the next Tick, and the oldest waiting request takes it.
 // tier 1: the AIR's T1 gun (Gauntlet / Agitator / Amputator) by T1 air constructors; tier 2: its T2 gun
 // (Rattlesnake / Persecutor / Eviscerator) by T2 air constructors (BAR buildoptions: armca/corca/legca build
 // the T1 gun, armaca/coraca/legaca the T2 gun). The requester side lives in air_build_request.as (owner 2026-12-02:
@@ -44,6 +49,16 @@ namespace AirArtillery {
         int crewless = -1;          // frame the crew went to zero
     }
     array<Job@> jobs;
+    // owner 2026-12-07: requests that found no free air constructor of their tier, oldest first (bounded: one per
+    // FRONT request, dropped when served, cancelled or past AirBuildWaitSeconds)
+    class WaitReq {
+        int serial = -1;
+        int team = -1;
+        int tier = 1;
+        AIFloat3 site;
+        int until = 0;
+    }
+    array<WaitReq@> waiting;
 
     void Log(const string &in s) { GenericHelpers::LogUtil("[AirArtillery] " + s, 1); }
 
@@ -121,8 +136,34 @@ namespace AirArtillery {
         }
         for (uint j = 0; j < jobs.length(); ++j)
             if (jobs[j] !is null && jobs[j].serial == serial && jobs[j].team == fromTeam) return;   // a repeated request
+        if (FindWait(serial, fromTeam) >= 0) return;                                               // already queued
         array<CCircuitUnit@>@ cons = FreeCrew(tier, null, site, uint(Global::RoleSettings::Front::AirBuildCons));
         CCircuitDef@ gun = crewGun;
+        if (gun is null || cons is null || cons.length() == 0) {
+            // owner 2026-12-07: queue it while we can build an air constructor of that tier, else refuse
+            const int wait = Global::RoleSettings::Front::AirBuildWaitSeconds;
+            // owner 2026-12-07: "oblige the request if the t2 factory is down, and there is not a high priority task
+            // like air emergency active"
+            if (wait > 0 && AirProduction::EmergencyRecent()) {
+                AiSendMessage(MSG + "|nack|" + serial + "|air emergency", fromTeam);
+                Log("team " + fromTeam + " request " + serial + ": no free T" + tier + " air constructor and an air/base emergency is on; refused");
+                return;
+            }
+            if (wait > 0 && HasPlant(tier)) {
+                WaitReq@ w = WaitReq(); w.serial = serial; w.team = fromTeam; w.tier = tier >= 2 ? 2 : 1; w.site = site;
+                w.until = ai.frame + wait * SECOND;
+                waiting.insertLast(w);
+                AiSendMessage(MSG + "|wait|" + serial + "|" + wait, fromTeam);
+                Log("team " + fromTeam + " request " + serial + ": no free T" + w.tier + " air constructor; queued ("
+                    + Waiting(w.tier) + " waiting, " + (w.tier >= 2 ? WantedT2() : WantedT1()) + " more being built)");
+                return;
+            }
+            AiSendMessage(MSG + "|nack|" + serial + "|no free T" + tier + " air constructor", fromTeam); return;
+        }
+        Serve(serial, tier, site, fromTeam, cons, gun);
+    }
+    // The order (or, with AirBuildTrade, the hand-over) for a request with its crew found
+    void Serve(int serial, int tier, const AIFloat3 &in site, int fromTeam, array<CCircuitUnit@>@ cons, CCircuitDef@ gun) {
         if (gun is null || cons is null || cons.length() == 0) { AiSendMessage(MSG + "|nack|" + serial + "|no free T" + tier + " air constructor", fromTeam); return; }
         if (Global::RoleSettings::Front::AirBuildTrade && fromTeam != ai.teamId) { Trade(serial, tier, site, fromTeam, cons, gun); return; }
         if (gun.maxThisUnit >= 0 && gun.maxThisUnit <= gun.count) gun.maxThisUnit = gun.count + 1;
@@ -133,7 +174,7 @@ namespace AirArtillery {
         // safe at the builder's power: air constructors at the front, Mescaline 12-02 "never placed" 4 frames after
         // the ack). The job's own timeout, crew replacement and crewless rule end it instead.
         IBuilderTask@ bt0 = cast<IBuilderTask>(t);
-        if (bt0 !is null) bt0.canAutoAbort = false;
+        if (bt0 !is null) { bt0.canAutoAbort = false; bt0.siteRadius = Global::RoleSettings::Front::AirBuildSiteDrift; bt0.siteIgnoreThreat = true; }   // owner 2026-12-08
         Job@ j = Job(); j.serial = serial; j.team = fromTeam; j.tier = tier; j.site = site; @j.task = t; @j.gun = gun;
         j.until = ai.frame + Global::RoleSettings::Front::AirBuildOrderSeconds * SECOND;
         for (uint i = 0; i < cons.length(); ++i) {
@@ -146,6 +187,97 @@ namespace AirArtillery {
         Log("team " + fromTeam + " request " + serial + ": " + j.crew.length() + " T" + tier + " air constructors build " + gun.GetName()
             + " at (" + int(site.x) + "," + int(site.z) + ")" + (tier >= 2 ? "; T2 air constructors lent " + LentT2() : ""));
     }
+
+    // ---- owner 2026-12-07: waiting requests ----
+    // Cost: Waiting/WantedT* walk the queue (a handful at most: one entry per FRONT request); ServeWaiting runs once a
+    // Tick and does one FreeCrew pass (owned units) only while a request waits; HoldsFor is one queue pass per
+    // MakeTask of an AIR air constructor, returning at once when nothing waits.
+    int FindWait(int serial, int team) {
+        for (uint i = 0; i < waiting.length(); ++i)
+            if (waiting[i] !is null && waiting[i].serial == serial && waiting[i].team == team) return int(i);
+        return -1;
+    }
+    bool HasPlant(int tier) {
+        array<string> plants;
+        if (tier >= 2) plants = UnitHelpers::GetAllT2AircraftPlants();
+        else plants = UnitHelpers::GetAllT1AircraftPlants();
+        for (uint i = 0; i < plants.length(); ++i) {
+            CCircuitDef@ d = ai.GetCircuitDef(plants[i]);
+            if (d !is null && d.count > 0) return true;
+        }
+        return false;
+    }
+    int Waiting(int tier) {
+        int n = 0;
+        for (uint i = 0; i < waiting.length(); ++i) if (waiting[i] !is null && waiting[i].tier == (tier >= 2 ? 2 : 1)) ++n;
+        return n;
+    }
+    // air constructors of the tier air.as builds over its own count rule while requests wait (AirBuildWaitExtraCons cap)
+    int Wanted(int tier) {
+        if (Global::AISettings::Role != AiRole::AIR || Global::RoleSettings::Front::AirBuildWaitSeconds <= 0) return 0;
+        const int n = Waiting(tier);
+        const int cap = Global::RoleSettings::Front::AirBuildWaitExtraCons;
+        return n < cap ? n : (cap > 0 ? cap : 0);
+    }
+    int WantedT1() { return Wanted(1); }
+    // `d` ordered or on a frame, not yet finished (AirProduction orders a waiting request's crew while this is below
+    // Wanted). One owned-unit pass, only while a request waits and a plant asks for work.
+    int Underway(CCircuitDef@ d) {
+        if (d is null) return 0;
+        int n = aiFactoryMgr.GetPendingRecruitCount(d);
+        array<Id>@ ids = ai.GetOwnedUnitIds();
+        for (uint i = 0; ids !is null && i < ids.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+            if (u !is null && u.circuitDef is d && u.GetBuildProgress() < 1.0f) ++n;
+        }
+        return n;
+    }
+    int WantedT2() { return Wanted(2); }
+    // Builder MakeTask (builder.as): a free air constructor that builds a waiting request's gun stays free for the
+    // next Tick (no new frame started meanwhile); false: its usual work
+    bool HoldsFor(CCircuitUnit@ u) {
+        if (waiting.length() == 0 || u is null || u.circuitDef is null || !UnitHelpers::IsAirConstructor(u.circuitDef)) return false;
+        if (!FreeAirCon(u)) return false;
+        for (uint i = 0; i < waiting.length(); ++i)
+            if (waiting[i] !is null && GunFor(waiting[i].tier, u) !is null) return true;
+        return false;
+    }
+    // Once a Tick: the oldest waiting request whose tier has a free air constructor is served; expired ones refused
+    void ServeWaiting() {
+        for (int i = int(waiting.length()) - 1; i >= 0; --i) {
+            WaitReq@ w = waiting[i];
+            if (w is null) { waiting.removeAt(i); continue; }
+            if (ai.frame > w.until) {
+                AiSendMessage(MSG + "|nack|" + w.serial + "|no T" + w.tier + " air constructor in "
+                    + Global::RoleSettings::Front::AirBuildWaitSeconds + " s", w.team);
+                Log("team " + w.team + " request " + w.serial + ": waited " + Global::RoleSettings::Front::AirBuildWaitSeconds
+                    + " s, no T" + w.tier + " air constructor came free; refused");
+                waiting.removeAt(i);
+            }
+        }
+        bool tried1 = false, tried2 = false;   // one FreeCrew pass per tier per Tick
+        for (uint i = 0; i < waiting.length(); ) {
+            WaitReq@ w = waiting[i];
+            if (w is null) { waiting.removeAt(i); continue; }
+            if ((w.tier >= 2 && tried2) || (w.tier < 2 && tried1)) { ++i; continue; }
+            array<CCircuitUnit@>@ cons = FreeCrew(w.tier, null, w.site, uint(Global::RoleSettings::Front::AirBuildCons));
+            CCircuitDef@ gun = crewGun;
+            if (gun is null || cons is null || cons.length() == 0) {
+                if (w.tier >= 2) tried2 = true; else tried1 = true;
+                ++i; continue;
+            }
+            waiting.removeAt(i);   // before Serve: its constructors leave FreeCrew for the next waiting request
+            Log("team " + w.team + " request " + w.serial + ": a T" + w.tier + " air constructor came free; served after waiting");
+            Serve(w.serial, w.tier, w.site, w.team, cons, gun);
+        }
+    }
+    void CancelWait(int serial, int team) {
+        const int at = FindWait(serial, team);
+        if (at < 0) return;
+        waiting.removeAt(uint(at));
+        Log("team " + team + " request " + serial + ": cancelled while waiting");
+    }
+
     // Owner 2026-12-05: "when FRONT asks for an AIR constructor to build an elevated Agitator or a Persecutor, the AIR
     // con should be traded to that FRONT and stay on the job until it's finished. If that con dies, FRONT asks for
     // another, at most once every 20 seconds." The AIR gives the constructors away and keeps no job: the FRONT owns
@@ -175,13 +307,29 @@ namespace AirArtillery {
         jobs.removeAt(i);
     }
 
+    // owner 2026-12-08: the unplaced order's build spot slid off the asked high ground (engine FindBuildSite moved it)
+    bool SlidOff(IBuilderTask@ bt, const AIFloat3 &in site, string &out why) {
+        if (bt is null || bt.IsDead() || bt.target !is null) return false;
+        const AIFloat3 p = bt.GetBuildPos();
+        if (p.x < 0.0f || p.z < 0.0f || site.x < 0.0f) return false;
+        const float drift = Global::RoleSettings::Front::AirBuildSiteDrift;
+        const float drop = aiTerrainMgr.GetOriginalElevation(site) - aiTerrainMgr.GetOriginalElevation(p);
+        if (MapHelpers::SqDist(p, site) <= drift * drift && drop < Global::RoleSettings::Front::AirBuildSiteDrop) return false;
+        why = "order moved off the high ground to (" + int(p.x) + "," + int(p.z) + "), " + int(sqrt(MapHelpers::SqDist(p, site)))
+            + " away, " + int(drop) + " lower";
+        return true;
+    }
+
     // AIR: keep each crew on its job, replace lost members, report each job's end once.
     void Tick() {
+        if (waiting.length() > 0) ServeWaiting();
         for (int i = int(jobs.length()) - 1; i >= 0; --i) {
             Job@ j = jobs[i];
             if (j is null) { jobs.removeAt(i); continue; }
             IBuilderTask@ bt = cast<IBuilderTask>(j.task);
             if (bt !is null && !bt.IsDead() && bt.target !is null) j.target = bt.target.id;
+            string slid;
+            if (j.target < 0 && SlidOff(bt, j.site, slid)) { End(uint(i), "fail", slid); continue; }
             if (j.task is null || j.task.IsDead() || ai.frame > j.until) {
                 CCircuitUnit@ g = j.target >= 0 ? ai.GetTeamUnit(j.target) : null;
                 if (g !is null && g.circuitDef !is null && g.GetBuildProgress() >= 1.0f) End(uint(i), "done", "" + g.id);
@@ -221,6 +369,7 @@ namespace AirArtillery {
         if (p[1] == "req" && p.length() >= 6) {
             Take(serial, parseInt(p[3]), AIFloat3(parseFloat(p[4]), 0.0f, parseFloat(p[5])), fromTeamId);
         } else if (p[1] == "cancel") {
+            CancelWait(serial, fromTeamId);
             for (uint j = 0; j < jobs.length(); ++j)
                 if (jobs[j] !is null && jobs[j].serial == serial && jobs[j].team == fromTeamId) { End(j, "", "cancelled by team " + fromTeamId); break; }
         } else {

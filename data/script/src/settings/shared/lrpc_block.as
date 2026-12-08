@@ -1,5 +1,5 @@
 // TECH heavy LRPC block (owner, 2026-11-02): six long range plasma cannons
-// (Basilica armbrtha, Intimidator corint, Olympus leglrpc) in a tight cluster
+// (Basilica armbrtha, Basilisk corint, Olympus leglrpc; names from units.json) in a tight cluster
 // within reach of the frontmost enemy heavy defences. Policy:
 // systems/construction/lrpc_block.as. experimental_balanced/main.as rolls it.
 namespace Global {
@@ -11,9 +11,14 @@ namespace LrpcBlock {
     // AfterLolCannons-th lolcannon stands (the roll and MetalIncomeGate do not apply),
     // anchored on an enemy start no lolcannon was sited against (the one nearest our
     // base); 0 keeps the roll and the heavy-defence anchor
-    int AfterLolCannons = 2;
+    int AfterLolCannons = 0;           // owner 2026-12-06: was 2 (the block never came: few TECH get a 2nd lolcannon)
+    // Owner 2026-12-06: with the lolcannons on, every TECH (no roll) builds the block once its
+    // AfterGantries-th gantry stands and MetalIncomeGate holds: after the first gantry (live
+    // 11-26..12-06: 13-23 min at 178-417 metal/s) and before the lolcannon program (its gate
+    // 600 metal/s, 23-28 min); the heavy-defence anchor below. 0: the roll decides, as before.
+    int AfterGantries = 1;
     // the gate: our 10 s minimum metal income (Economy::GetMinMetalIncomeLast10s)
-    float MetalIncomeGate = 500.0f;
+    float MetalIncomeGate = 500.0f;    // owner 2026-12-06: between the first gantry and the lolcannon gate (600)
     float MinEnergyIncome = 0.0f;      // none asked; each shot costs 5000-6000 energy
     // the block: Guns cannons, GunCols across x GunRows along, GunGap elmos apart
     int Guns = 6;
@@ -67,6 +72,16 @@ namespace LrpcBlock {
     float PorcAhead = 200.0f;
     float PorcSpread = 480.0f;
     float CountRadius = 700.0f;        // our structures this near the block count, wherever they went up
+    // owner 2026-12-07 (Tartar Steppe: 2 of 6 cannons stood, then 25 min with no order): a cannon spot
+    // whose order shows no frame after SlotTimeoutSeconds, or that no safe builder can take for that long,
+    // counts a miss; after SlotMisses misses the cannon moves to the nearest free spot round the block
+    // (closest first, out to ResiteRadius, still RangeNear..RangeFar from the anchor), at most
+    // MaxResites times per cannon. ResiteRadius stays inside CountRadius so the cannon still counts.
+    int SlotTimeoutSeconds = 90;
+    int SlotMisses = 2;
+    int MaxResites = 3;
+    float ResiteRadius = 560.0f;
+    float ResiteStep = 48.0f;
     // the whole program gives up after this long (the crew released, the site
     // avoided, a new try after RetrySeconds)
     int GiveUpSeconds = 1800;

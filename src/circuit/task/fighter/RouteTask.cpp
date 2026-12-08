@@ -115,6 +115,8 @@ void CRouteTask::RemoveAssignee(CCircuitUnit* unit)
     windowEnd.erase(unit);
     echoPending.erase(unit);
     issueTrace.erase(unit);
+    stalls.erase(unit);
+    lastSkip.erase(unit);
     if (holdPosition) unit->TrySetMoveState(unit->GetCircuitDef()->GetMoveState());
     if (ManagedControl() && hadAssignee && units.empty()) manager->AbortTask(this);
 }
@@ -136,6 +138,93 @@ void CRouteTask::SetTraversal(bool preserve, float radius, bool fight)
 	preserveWaypoints = preserve;
 	arriveRadius = std::isfinite(radius) ? std::clamp(radius, 16.f, 512.f) : 48.f;
 	fightAtEnd = fight;
+}
+
+// Owner 2026-12-07 (Glacial Gap cliff walkers): see RouteTask.h.
+static constexpr float STALL_PROGRESS = SQUARE_SIZE * 6;  // 48 elmos closer resets the clock
+static constexpr int STALL_SKIP_GAP = FRAMES_PER_SEC * 3;   // move-failed skips at most this often
+
+void CRouteTask::SetStallSkip(float seconds)
+{
+	stallFrames = (std::isfinite(seconds) && seconds > 0.f) ? int(std::clamp(seconds, 3.f, 120.f) * FRAMES_PER_SEC) : 0;
+	if (stallFrames == 0) { stalls.clear(); lastSkip.clear(); }
+}
+
+bool CRouteTask::IsBlockedPoint(const AIFloat3& p) const
+{
+	const auto it = blockedPoints.find({int(p.x) / 32, int(p.z) / 32});
+	return (it != blockedPoints.end()) && (it->second >= 2);
+}
+
+bool CRouteTask::StallStep(CCircuitUnit* unit, int frame)
+{
+	if ((unit == nullptr) || (stallFrames <= 0) || !preserveWaypoints || patrol || ManagedControl()) return false;
+	if ((unit->GetTask() != this) || unit->IsDead() || (issuing.count(unit) != 0) || (unitRoutes.count(unit) != 0)) return false;
+	CCircuitAI* circuit = manager->GetCircuit();
+	if ((circuit == nullptr) || (circuit->GetUnitAPI() == nullptr)) return false;
+	float hx = 0.f, hz = 0.f;
+	if (!circuit->GetUnitAPI()->HeadMove(unit->GetId(), hx, hz)) { stalls.erase(unit); return false; }
+	const AIFloat3& pos = unit->GetPos(frame);
+	const float d = std::sqrt(SQUARE(pos.x - hx) + SQUARE(pos.z - hz));
+	auto& s = stalls[unit];
+	if ((s.since < 0) || (SQUARE(s.x - hx) + SQUARE(s.z - hz) > SQUARE(SQUARE_SIZE * 2))) {
+		s.x = hx; s.z = hz; s.best = d; s.since = frame;  // a new head order: new clock
+		return false;
+	}
+	if (d < s.best - STALL_PROGRESS) { s.best = d; s.since = frame; return false; }
+	if (frame - s.since < stallFrames) return false;
+	return SkipHead(unit, frame, "no progress");
+}
+
+bool CRouteTask::SkipHead(CCircuitUnit* unit, int frame, const char* why)
+{
+	if ((unit == nullptr) || (why == nullptr) || route.size() < 2 || (unitRoutes.count(unit) != 0)) return false;
+	CCircuitAI* circuit = manager->GetCircuit();
+	if ((circuit == nullptr) || (circuit->GetUnitAPI() == nullptr)) return false;
+	// The head order's route index: the nearest lane point (GroundGoal may have moved it up to 160).
+	unsigned int head = NearestAheadIndex(unit);
+	float hx = 0.f, hz = 0.f;
+	if (circuit->GetUnitAPI()->HeadMove(unit->GetId(), hx, hz)) {
+		float bestSq = SQUARE(ROUTE_ECHO_TOLERANCE);
+		for (unsigned int i = 0; i < route.size(); ++i) {
+			const AIFloat3 p = LanePoint(unit, i);
+			const float sq = SQUARE(p.x - hx) + SQUARE(p.z - hz);
+			if (sq < bestSq) { bestSq = sq; head = i; }
+		}
+	}
+	if (head + 1 >= route.size()) { stalls.erase(unit); return false; }  // the end: arrival/fight handles it
+	const AIFloat3 blocked = LanePoint(unit, head);
+	const int skips = ++blockedPoints[{int(route[head].x) / 32, int(route[head].z) / 32}];
+	const AIFloat3& pos = unit->GetPos(frame);
+	const auto st = stalls.find(unit);
+	const float waited = (st != stalls.end() && st->second.since >= 0) ? float(frame - st->second.since) / FRAMES_PER_SEC : 0.f;
+	unsigned int next = head + 1;
+	while ((next + 1 < route.size()) && IsBlockedPoint(route[next])) ++next;  // known-blocked points too
+	circuit->LOG("[RouteStall] %s(%i) %s %.0f s at (%.0f, %.0f): waypoint %u/%u (%.0f, %.0f) dist %.0f; sent on from %u (point skipped by %i unit(s))",
+			unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), why, waited, pos.x, pos.z,
+			head, unsigned(route.size()), blocked.x, blocked.z, std::sqrt(pos.SqDistance2D(blocked)), next, skips);
+	stalls.erase(unit);
+	lastSkip[unit] = frame;
+	retryUnits.erase(unit);
+	IssueRoute(unit, next);
+	return true;
+}
+
+void CRouteTask::OnUnitMoveFailed(CCircuitUnit* unit)
+{
+	// Owner 2026-12-07: with SetStallSkip a failed move goes on from the next waypoint, not a
+	// 1 s sideways move followed by the same waypoint again. At most once per 3 s per unit;
+	// otherwise (and without SetStallSkip) the usual handling.
+	if ((unit != nullptr) && (stallFrames > 0) && preserveWaypoints && !patrol && !ManagedControl()
+		&& (held.count(unit) == 0) && (engaging.count(unit) == 0) && (sniping.count(unit) == 0)
+		&& (unit->GetTask() == this) && !unit->IsDead())
+	{
+		CCircuitAI* circuit = manager->GetCircuit();
+		const int frame = circuit->GetLastFrame();
+		const auto last = lastSkip.find(unit);
+		if ((last == lastSkip.end() || frame - last->second >= STALL_SKIP_GAP) && SkipHead(unit, frame, "move failed")) return;
+	}
+	IFighterTask::OnUnitMoveFailed(unit);
 }
 
 int CRouteTask::LaneOf(CCircuitUnit* unit) const
@@ -208,7 +297,7 @@ void CRouteTask::Update()
             // Arrival leaves an empty queue deliberately. Only a displaced/
             // failed route requests recovery; reuse the normal route's bounded
             // idle retry rather than issuing the same MOVE every update.
-            const bool retry=retryUnits.count(unit) && circuit->GetLastFrame()-lastIssue[unit]>=FRAMES_PER_SEC;
+            const bool retry=retryUnits.count(unit) && circuit->GetLastFrame()-lastIssue[unit]>=formationRetryFrames;
             if (changed || retry) { retryUnits.erase(unit); IssueRoute(unit,NearestAheadIndex(unit)); }
             continue;
         }
@@ -278,6 +367,9 @@ void CRouteTask::Update()
 		}
 		const bool resume = engaging.erase(unit) != 0;
 		if (resume) circuit->LOG("RANGE: %s(%i) resumes specialist route", def->GetDef()->GetName(), unit->GetId());
+		if (resume) stalls.erase(unit);  // owner 2026-12-07: range micro time is not a stall
+		// Owner 2026-12-07 (SetStallSkip): a head waypoint it cannot reach is skipped.
+		if (!changed && !resume && StallStep(unit, circuit->GetLastFrame())) continue;
         // Owner 2026-11-30: the next 2 route points once the unit is on its
         // last queued leg (MAX_MOVE_WAYPOINTS).
         if (!changed && !resume && TopUp(unit)) continue;
@@ -891,6 +983,9 @@ void CRouteTask::IssueRoute(CCircuitUnit* unit, unsigned int fromIdx)
 	TRY_UNIT(circuit, unit,
 		unit->CmdWantedSpeed(NO_SPEED_LIMIT);
 		for (size_t i = fromIdx; i < end; ++i) {
+			// Owner 2026-12-07 (SetStallSkip): a point two units could not reach is left out
+			// (never the first order sent, never the route's end).
+			if ((stallFrames > 0) && (i != fromIdx) && (i + 1 < n) && IsBlockedPoint(route[i])) continue;
 			const short options = (i == fromIdx) ? 0 : UNIT_COMMAND_OPTION_SHIFT_KEY;
 			if (patrol && i > fromIdx) unit->CmdPatrolTo(LanePoint(unit, i), options, timeout);
 			else if (fightAtEnd && i + 1 == points.size()) unit->CmdFightTo(LanePoint(unit, i), options, timeout);

@@ -199,6 +199,11 @@ static bool CMilitaryManager_BattleSquadRelease(CMilitaryManager* mgr, int squad
 	CBattleSquads* squads = mgr->GetBattleSquads();
 	return squads != nullptr && squads->Release(squad, "script");
 }
+static bool CMilitaryManager_BattleSquadRemove(CMilitaryManager* mgr, int squad, CCircuitUnit* unit)
+{
+	CBattleSquads* squads = mgr->GetBattleSquads();
+	return squads != nullptr && unit != nullptr && squads->Remove(squad, unit->GetId());
+}
 static IUnitTask* CMilitaryManager_BattleSquadTask(CMilitaryManager* mgr, CCircuitUnit* unit)
 {
 	CBattleSquads* squads = mgr->GetBattleSquads();
@@ -362,6 +367,7 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadFollowing(int)", asFUNCTION(CMilitaryManager_BattleSquadFollowing), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadFollows(int, int)", asFUNCTION(CMilitaryManager_BattleSquadFollows), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadRelease(int)", asFUNCTION(CMilitaryManager_BattleSquadRelease), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadRemove(int, CCircuitUnit@)", asFUNCTION(CMilitaryManager_BattleSquadRemove), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "IUnitTask@+ BattleSquadTask(CCircuitUnit@)", asFUNCTION(CMilitaryManager_BattleSquadTask), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadOf(int)", asFUNCTION(CMilitaryManager_BattleSquadOf), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadSize(int)", asFUNCTION(CMilitaryManager_BattleSquadSize), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

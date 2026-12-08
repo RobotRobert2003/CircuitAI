@@ -122,6 +122,14 @@ namespace RocketArtyEscort {
         return null;
     }
 
+    // A recruit a gathering group still waits for: other owners (the commander group's jammer seat) must leave it.
+    bool Wants(CCircuitUnit@ unit) {
+        if (unit is null || unit.circuitDef is null || (vehGather.squad < 0 && botGather.squad < 0)) return false;
+        Gather@ g = ByPlant(unit.GetProducerId());
+        return g !is null && unit.GetProductionFrame() >= g.started && members.find(unit.id) < 0
+            && g.slots.find(unit.circuitDef.id) >= 0;
+    }
+
     void UnitAdded(CCircuitUnit@ unit) {
         if (unit is null || unit.circuitDef is null) return;
         if (IsLauncher(unit.circuitDef.GetName()) && arty.find(unit.id) < 0) arty.insertLast(unit.id);

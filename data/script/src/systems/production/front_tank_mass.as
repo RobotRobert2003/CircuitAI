@@ -190,7 +190,7 @@ namespace FrontTankMass {
         // queued first so they are out before the tanks; the wave holds until they are
         IUnitTask@ escortFirst = null;
         if (t == 1) @escortFirst = FrontWaveEscort::Begin(u, side, def, count, gatherSeconds);
-        FrontOpener::Begin(u, def, count, gatherSeconds, promote);
+        FrontOpener::Begin(u, def, count, gatherSeconds, promote, true);   // owner 2026-12-07: a tank mass, air emergencies may take it
         const AIFloat3 pos = u.GetPos(ai.frame);
         IUnitTask@ last = null;
         for (int i = 0; i < count; ++i) {

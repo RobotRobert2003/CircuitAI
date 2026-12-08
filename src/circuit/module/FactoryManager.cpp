@@ -563,6 +563,22 @@ void CFactoryManager::ReadConfig()
 			}
 			cdef->SetAssaultPolicy(policy);
 		}
+		// Owner 2026-12-07 (All That Glitters: AI 8's Juggernauts shot Daedalus with rockets only and
+		// never closed to laser range): "engage_weapon" {"rank": 2, "range_fraction": 0.98} makes the
+		// hull engage at its rank-th longest ground weapon (CEngageMicro, CBattleSquads). A bad value
+		// leaves it off. Ranged-controller hulls keep their own controller.
+		if (behaviour["engage_weapon"].isObject()) {
+			const Json::Value& e = behaviour["engage_weapon"];
+			const Json::Value& rank = e["rank"];
+			const Json::Value& frac = e["range_fraction"];
+			const int r = rank.isInt() ? rank.asInt() : -1;
+			const float f = frac.isNull() ? .98f : (frac.isNumeric() ? frac.asFloat() : NAN);
+			if (r >= 2 && r <= 4 && std::isfinite(f) && f >= .5f && f <= 1.f && !cdef->IsAttrRanged()) {
+				cdef->SetEngage(r, f);
+			} else {
+				circuit->LOG("CONFIG %s: %s has invalid engage_weapon (or is ranged); engage weapon off", cfgName.c_str(), defName.c_str());
+			}
+		}
 		if (cdef->IsAttrRanged()) {
 			// D-430: the legacy attribute path and the ranged controller's presets
 			// share one parser (unit/RangedPolicyParse.cpp). Invalid containers or

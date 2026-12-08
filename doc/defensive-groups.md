@@ -66,10 +66,19 @@ last legal sighting when the commander disappears from radar and LOS.
 
 ## Brush Guard
 
-Admission requires an advancing, growing, sustained pure T1 ground force causing
-our losses. Unknown nearby radar contacts prevent pure-T1 admission; a recently
-identified contact can retain its tier for composition classification. Only the
-nearest two vehicle FRONT seats respond. Each owns its own growing formation.
+Two battlegroups defend (owner 2026-12-06): Commander Intercept answers a push
+with an enemy commander, Brush Guard answers a push without one. FRONT Home
+Defense was removed. Admission requires an advancing, growing, sustained ground
+force causing our losses with no commander in it. With `brush_any_tier` 1 on the
+`brush_guard` template (the balanced default) any tier is admitted; 0 restores the
+old pure-T1 rule. Unknown nearby radar contacts still block admission. The two
+nearest living FRONT seats respond, bot FRONTs included (`BrushVehicleOnly` false;
+their labs rotate the air-emergency unit list); a FRONT the edge lanes judged
+dead, or a dead team, never takes a slot. Each owns its own growing formation.
+Like Intercept, the group launches on the leader's common clock once all
+responders together hold 75% of the pushing force's unit count and 75% of its
+metal (`InterceptCountRatio`, `InterceptCostRatio`, floor `InterceptMinGroup`),
+with no timeout.
 Kills of our static defenses/economy inside the boundary prove inward pressure
 even when the attacker stops to fire. Army-only losses require observed advance,
 so a stationary enemy defending against our own push cannot start the alarm.
@@ -97,12 +106,26 @@ before Brush Guard's next combat or utility recruit, including its opening batch
 Their completed units retain commander-group ownership and its native follow
 task; Brush Guard's eligibility check excludes them.
 
-Three to six resurrection bots follow behind and repair during safe intervals.
+One resurrection bot per three members (3 to 12, `CrewPerUnits`/`CrewMin`/`CrewMax`)
+follows behind; allied rez bots are requested whenever the crew is short. During repair the
+crew spreads over the most damaged members, each keeping its unit until it is repaired;
+the next pass starts once every hull is back to 90% (`repair_done`).
 The compact formation paces its anchor to its slowest member and waits for lagging
 slots. It approaches along a range arc, swipes across the enemy, peels outward,
 and repairs to full health before another pass. Damage and casualty thresholds
 can abort a pass before the desired firing majority. A 20% retreat trigger cannot
 guarantee against several simultaneous deaths; measure actual cohort losses.
+With `brush_exchange` 1 (balanced default, owner 2026-12-06 after Swirly Rock,
+where a brush group peeled before firing a shot and then sat in repair), the pass
+trades fire: the sweep runs its whole `brush_angle` arc or `brush_seconds` at the
+majority's 98% true-range anchor instead of peeling at the first majority volley,
+and only `brush_loss`/`brush_hurt` end it early. Targets under heavy porc
+(height-aware true reach) are skipped, so the arc is not blocked before it
+starts, and `advantage_enter` 0.5 lets an outnumbered group still brush. Pass cuts (`brush_hurt`) and the repair gate
+(`repair_done`) use the median health of the armed hulls with the group, not the single
+weakest one, and during an approach or sweep only a quarter of the cohort lagging
+makes the ball wait or reform. Each
+phase change logs its reason (`DEFENSE: squad=.. phase=a->b why=..`).
 Its orientation stays fixed within a pass, so translating around the target
 changes which hulls are nearest instead of keeping one front row exposed.
 Preferred fire continues through the exit while each shooter remains in range.
@@ -122,7 +145,7 @@ member's speed. Terrain, collisions, braking and cohesion can reduce real speed:
 `defensive_motion_observation` records engine velocities to measure this.
 
 An admitted force stays active when identified T2 units join it; the initial
-alarm still requires the advancing, growing pure-T1 force. New eligible free
+alarm still requires the advancing, growing force (pure T1 when `brush_any_tier` is 0). New eligible free
 vehicle recruits may join alongside reserved factory recruits.
 Positive identified force members can be tracked beyond the initial 40% line;
 unrelated outside forces cannot start this response. Once launched, Brush Guard
