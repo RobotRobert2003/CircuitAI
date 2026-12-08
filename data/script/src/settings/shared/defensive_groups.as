@@ -25,7 +25,9 @@ namespace Global { namespace DefensiveGroups {
     // Standing units over the share stay with the normal army; a factory whose pick is over the share builds
     // the least-represented MixFill unit it can build instead.
     float MixMaxShare = 0.6f;
-    int MixMinGroup = 5;
+    // 5 -> 3 after the Forge test 2026-12-08: groups losing units as fast as they gather stayed under 5
+    // living members, so a Brush Guard took 38 Incisors and nothing else.
+    int MixMinGroup = 3;
     // T1 and T2 ground fighters that bot labs (rotated together with AirEmergencyDefenseUnits) and vehicle
     // plants (when their pick is over the share) fill groups with. Each factory uses the ones it can build.
     // Names checked against language/en/units.json 2026-12-08:
