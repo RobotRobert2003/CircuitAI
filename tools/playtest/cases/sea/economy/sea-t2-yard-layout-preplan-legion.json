@@ -1,0 +1,17 @@
+{
+  "name": "sea-t2-yard-layout-preplan-legion",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/economy/sea-t2-yard-layout-preplan.json",
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "T2EconomyTemplate": "true"
+  },
+  "groups": [
+    {"unit": "legadvshipyard", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "legadvshipyard", "team": 1, "count": 1, "position": [12925, 4000]}
+  ]
+}

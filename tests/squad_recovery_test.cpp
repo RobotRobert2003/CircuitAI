@@ -61,6 +61,8 @@ int main()
 	assert(fleet.active);
 	assert(fleet.target == 14);
 	for (int id = 13; id <= 24; ++id) fleet.Add(id);
+	fleet.Add(25);
+	assert(fleet.members.size() == 14);
 	fleet.rallyX=500.f; fleet.rallyZ=700.f; fleet.rallyMemberCount=14;
 	assert(!fleet.TryResume(false));
 	assert(fleet.active);
@@ -80,6 +82,17 @@ int main()
 	assert(!QuietElapsed(300, 1649, 45));
 	assert(QuietElapsed(300, 1650, 45));
 
+	SState quietFallback;
+	quietFallback.policy = first;
+	quietFallback.policy.overfillShare = 0.f;
+	for (int id = 1; id <= 10; ++id) quietFallback.Add(id);
+	for (int id = 1; id <= 8; ++id) quietFallback.Destroy(id);
+	assert(quietFallback.active);
+	assert(quietFallback.target == 10);
+	assert(!quietFallback.TryResume(true));
+	assert(quietFallback.TryResume(true,true));
+	assert(!quietFallback.active && quietFallback.committed == 2);
+
 	assert(RequiresPack(460.f,700.f,6,7,128.f));
 	assert(!RequiresPack(460.f,700.f,7,7,128.f));
 	assert(!RequiresPack(900.f,700.f,1,7,128.f));
@@ -91,6 +104,10 @@ int main()
 	assert(circuit::naval_formation::Columns(1,5)==1);
 	assert(circuit::naval_formation::Columns(7,5)==5);
 	assert(circuit::naval_formation::Columns(30,0)==1);
+	assert(circuit::naval_formation::AdvanceFraction(0.f,500.f)==1.f);
+	assert(circuit::naval_formation::AdvanceFraction(400.f,500.f)==1.f);
+	assert(circuit::naval_formation::AdvanceFraction(1000.f,500.f)==.5f);
+	assert(circuit::naval_formation::AdvanceFraction(1000.f,0.f)==1.f);
 	const circuit::naval_formation::SSlot firstRowLeft=
 		circuit::naval_formation::Slot(0,7,5,72.f,96.f);
 	const circuit::naval_formation::SSlot firstRowRight=

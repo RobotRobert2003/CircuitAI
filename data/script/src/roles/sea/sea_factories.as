@@ -6,9 +6,41 @@ namespace SeaFactories {
         CCircuitDef@ d=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));
         return d !is null && d.count>aiBuilderMgr.GetUnfinishedCount(d);
     }
+    const int TechBranchUnknown=0, TechBranchGantry=1, TechBranchSeaplane=2;
+    int TechBranch(const string &in side) {
+        int branch=aiTerrainMgr.GetLayoutInt("sea.tech.branch",TechBranchUnknown);
+        if (branch==TechBranchGantry || branch==TechBranchSeaplane) return branch;
+        CCircuitDef@ platform=ai.GetCircuitDef(UnitHelpers::GetSeaplanePlatformNameForSide(side));
+        CCircuitDef@ gantry=ai.GetCircuitDef(SeaInvasion::Gantry(side));
+        const bool havePlatform=platform !is null && platform.count
+            +aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),platform)>0;
+        const bool haveGantry=gantry !is null && gantry.count
+            +aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),gantry)>0;
+        if (havePlatform) {
+            branch=TechBranchSeaplane;
+        } else if (haveGantry) {
+            branch=TechBranchGantry;
+        } else if (platform is null || !platform.IsAvailable(ai.frame)) {
+            branch=TechBranchGantry;
+        } else if (gantry is null || !gantry.IsAvailable(ai.frame)) {
+            branch=TechBranchSeaplane;
+        } else {
+            const float chance=AiMax(0.0f,AiMin(1.0f,
+                Global::RoleSettings::Sea::SeaplaneBranchChance));
+            branch=SeaMath::SeaplaneBranch(AiRandom(0,999),chance)
+                ? TechBranchSeaplane : TechBranchGantry;
+        }
+        aiTerrainMgr.SetLayoutInt("sea.tech.branch",branch);
+        GenericHelpers::LogUtil("[SEA][TechBranch] seaplane="
+            +(branch==TechBranchSeaplane ? 1 : 0)+" chance="
+            +int(Global::RoleSettings::Sea::SeaplaneBranchChance*100),1);
+        return branch;
+    }
+    bool AirBranch(const string &in side) { return TechBranch(side)==TechBranchSeaplane; }
+    bool GantryBranch(const string &in side) { return TechBranch(side)==TechBranchGantry; }
     bool NeedSeaplane(const string &in side) {
         CCircuitDef@ d=ai.GetCircuitDef(UnitHelpers::GetSeaplanePlatformNameForSide(side));
-        return d !is null && d.IsAvailable(ai.frame) && SeaMath::SeaplaneNext(Global::RoleSettings::Sea::SeaplanesAfterT2,
+        return AirBranch(side) && d !is null && d.IsAvailable(ai.frame) && SeaMath::SeaplaneNext(Global::RoleSettings::Sea::SeaplanesAfterT2,
             T2Finished(side),d.count,aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),d));
     }
     bool FactoryAllowed(const CCircuitDef@ d, bool capacityExpansion=false) {
@@ -31,7 +63,9 @@ namespace SeaFactories {
                     Global::RoleSettings::Sea::FlagshipRequiredCruisers,
                     Global::RoleSettings::Sea::FlagshipRequiredBattleships)) return false;
             }
-            if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return T2Finished(side) && SeaEconomy::SeaplaneReady(ai.GetCircuitDef(d.id));
+            if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return AirBranch(side)
+                && T2Finished(side) && SeaEconomy::SeaplaneReady(ai.GetCircuitDef(d.id));
+            if (UnitHelpers::IsWaterGantry(d.GetName())) return GantryBranch(side);
             if (UnitHelpers::IsT2Shipyard(d.GetName())) return T2Finished(side) || SeaEconomy::TechCommitted() || SeaEconomy::TechReady(ai.GetCircuitDef(d.id));
             return UnitHelpers::IsT1Shipyard(d.GetName()) || (SeaInvasion::Active() && SeaInvasion::Factory(d) && T2Finished(side));
         }
@@ -40,7 +74,9 @@ namespace SeaFactories {
         if (d is null || !Global::RoleSettings::Sea::SeaplanesAfterT2) return true;
         const string side=UnitHelpers::GetSideForUnitName(d.GetName());
         if (UnitHelpers::IsT2Shipyard(d.GetName()) && d.count==0 && !SeaEconomy::TechCommitted() && !SeaEconomy::TechReady(ai.GetCircuitDef(d.id))) return false;
-        if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return T2Finished(side) && SeaEconomy::SeaplaneReady(d);
+        if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return AirBranch(side)
+            && T2Finished(side) && SeaEconomy::SeaplaneReady(d);
+        if (UnitHelpers::IsWaterGantry(d.GetName())) return GantryBranch(side);
         // A lost opening yard must remain recoverable. Other discretionary
         // factory purchases wait for the post-T2 platform commitment.
         return (UnitHelpers::IsT1Shipyard(d.GetName()) && d.count==0) || !NeedSeaplane(side);
@@ -318,11 +354,30 @@ namespace SeaFactories {
             if (extra !is null) assaultCount+=extra.count;
         }
         const bool seaWon=assaultCount>=Global::RoleSettings::Sea::RR04SeaWonAssaultSubs;
-        int heavyAir=0;
-        for (int i=0;i<aiBattle.GetAirContactCount();++i)
-            if (aiBattle.GetAirContactCost(i)>=Global::RoleSettings::Sea::RR04HeavyAirCost) ++heavyAir;
-        IUnitTask@ task=RR04Count(yard,UnitHelpers::GetNavalAAShipNameForSide(side),
-            AiMax(Global::RoleSettings::Sea::RR04MinimumAA,heavyAir*Global::RoleSettings::Sea::RR04AAPerHeavyAir));
+        CCircuitDef@ aa=ai.GetCircuitDef(UnitHelpers::GetNavalAAShipNameForSide(side));
+        CCircuitDef@ frigate=ai.GetCircuitDef(side=="armada" ? "armpship"
+            : side=="cortex" ? "corpship" : "legnavyfrigate");
+        CCircuitDef@ t1Destroyer=ai.GetCircuitDef(UnitHelpers::GetNavalDestroyerNameForSide(side));
+        CCircuitDef@ t2Destroyer=ai.GetCircuitDef(UnitHelpers::GetNavalT2DestroyerNameForSide(side));
+        const int frigates=frigate is null ? 0
+            : frigate.count+aiFactoryMgr.GetPendingRecruitCount(frigate);
+        const int destroyers=(t1Destroyer is null ? 0
+            : t1Destroyer.count+aiFactoryMgr.GetPendingRecruitCount(t1Destroyer))
+            +(t2Destroyer is null ? 0
+                : t2Destroyer.count+aiFactoryMgr.GetPendingRecruitCount(t2Destroyer));
+        const int aaTarget=SeaMath::AAProductionTarget(
+            Global::RoleSettings::Sea::RR04MinimumAA,frigates,destroyers,
+            Global::RoleSettings::Sea::FrigatesPerAntiAirShip,
+            Global::RoleSettings::Sea::RR04MaximumAA);
+        const int commissioned=SeaCombat::AACommissioned();
+        const int pending=aa is null ? 0 : aiFactoryMgr.GetPendingRecruitCount(aa);
+        IUnitTask@ task=null;
+        if (aa !is null && commissioned+pending<aaTarget) {
+            GenericHelpers::LogUtil("[SEA][AATarget] target="+aaTarget
+                +" commissioned="+commissioned+" pending="+pending
+                +" frigates="+frigates+" destroyers="+destroyers,1);
+            @task=RR04Count(yard,aa.GetName(),aaTarget);
+        }
         if (task !is null) return task;
         if (!seaWon) {
             @task=RR04Count(yard,UnitHelpers::GetNavalT2DestroyerNameForSide(side),

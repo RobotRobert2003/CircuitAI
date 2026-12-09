@@ -1,0 +1,15 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "attack", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=8 ", "scope": "any", "by_minute": 2},
+    {"key": "cohesive-advance", "pattern": "\\[SeaArena\\].* formation n=8 major=\\d+ minor=\\d+ aspect=.* cohesive=true", "scope": "any", "after_key": "attack", "by_minute": 4}
+  ],
+  "forbid": [
+    {"key": "spread-fleet", "pattern": "\\[SeaArena\\].* formation n=8 .* cohesive=false", "scope": "any"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

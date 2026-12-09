@@ -1,0 +1,19 @@
+{
+  "stop_minute": 8,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "opening-aa", "pattern": "\\[SEA\\]\\[AA\\] commissioned=3 opening=1 ", "scope": "test", "by_minute": 2},
+    {"key": "earned-fourth", "pattern": "\\[SEA\\]\\[AATarget\\] target=4 commissioned=3 pending=\\d+ frigates=3 destroyers=1", "scope": "test", "after_key": "opening-aa", "by_minute": 2},
+    {"key": "fourth-aa", "pattern": "\\[SEA\\]\\[AA\\] commissioned=4 opening=0 ", "scope": "test", "after_key": "earned-fourth", "by_minute": 3},
+    {"key": "main-fleet-aa", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=5 .*corarch", "scope": "test", "after_key": "fourth-aa", "by_minute": 8}
+  ],
+  "forbid": [
+    {"key": "opening-replenish", "pattern": "\\[SEA\\]\\[AATarget\\] target=3 commissioned=[0-2] ", "scope": "test"},
+    {"key": "over-cap", "pattern": "\\[SEA\\]\\[AATarget\\] target=5 ", "scope": "test"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "test"},
+    {"key": "route-owner", "pattern": "\\[SEA\\]\\[NativeSurface\\] route-owner violation", "scope": "test"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "test"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "test"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

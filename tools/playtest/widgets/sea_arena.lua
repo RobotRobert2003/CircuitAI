@@ -402,6 +402,8 @@ function widget:GameFrame(f)
             log("formation n="..#positions.." major="..math.floor(major)
                 .." minor="..math.floor(minor)
                 .." aspect="..string.format("%.3f",aspect)
+                .." cohesive="..tostring(not cfg.formation_maximum_major
+                    or major<=cfg.formation_maximum_major)
                 .." block="..tostring(aspect>=(cfg.formation_minimum_aspect or .25)))
         end
         for _,second in ipairs(cfg.follow_shots or {}) do

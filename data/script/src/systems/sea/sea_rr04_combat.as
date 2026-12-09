@@ -107,7 +107,8 @@ namespace SeaRR04Combat {
             && !aiMilitaryMgr.SetSquadNavalFormation(task,
                 Global::RoleSettings::Sea::FleetFormationColumns,
                 Global::RoleSettings::Sea::FleetLaneSpacing,
-                Global::RoleSettings::Sea::FleetRowSpacing)) {
+                Global::RoleSettings::Sea::FleetRowSpacing,
+                Global::RoleSettings::Sea::FleetLegLength)) {
             GenericHelpers::LogUtil("[SEA][Formation] policy failed unit="+unit.id,1);
         }
         if (!trackLosses || Global::RoleSettings::Sea::SquadCasualtyLossShare<=0.0f) return task;
@@ -254,6 +255,8 @@ namespace SeaRR04Combat {
     IUnitTask@ MakeTask(CCircuitUnit@ unit) {
         if (IsAntiNuke(unit.circuitDef)) return GuardTarget(unit,true);
         if (SeaOperations::PatrolScout(unit.circuitDef)) return Scout(unit);
+        if (IsAA(unit.circuitDef) && SeaCombat::OpeningAAUnit(unit))
+            return aiMilitaryMgr.DefaultMakeTask(unit);
         if (SeaOperations::NativeSurfaceUnit(unit) || IsAA(unit.circuitDef)) {
             IUnitTask@ task=aiMilitaryMgr.Enqueue(
                 TaskF::Defend(Task::FightType::ATTACK,aiMilitaryMgr.quota.attack));

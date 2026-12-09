@@ -201,7 +201,12 @@ namespace SeaBuild {
         if (nano is null || factory is null || owner=="") return false;
         const int minimum=UnitHelpers::IsT1Shipyard(factory.GetName())
             ? AiMax(0,Global::RoleSettings::Sea::T1CaretakerTarget) : 0;
-        if (minimum>0) SeaEcoLayout::Preplan();
+        // A SEA AI may reach T2 without a live opening yard (the natural
+        // 16-start Glacial game placed corasy/legadvshipyard as berth zero).
+        // Reserve the converter/nano/fusion module before either yard class
+        // claims its support envelope, or no rotated candidate remains.
+        if (UnitHelpers::IsT1Shipyard(factory.GetName())
+            || UnitHelpers::IsT2Shipyard(factory.GetName())) SeaEcoLayout::Preplan();
         for (uint i=0;i<SeaLayout::patches.length();++i) {
             SeaLayout::Patch@ p=SeaLayout::patches[i];
             if (p.owner!=owner || p.slots.length()==0) continue;
@@ -279,7 +284,9 @@ namespace SeaBuild {
             }
         }
         CCircuitDef@ platform=ai.GetCircuitDef(UnitHelpers::GetSeaplanePlatformNameForSide(side));
-        const bool planAir=Global::RoleSettings::Sea::SeaplanesAfterT2 && platform !is null && platform.IsAvailable(ai.frame);
+        const bool planAir=Global::RoleSettings::Sea::SeaplanesAfterT2
+            && platform !is null && platform.IsAvailable(ai.frame)
+            && SeaFactories::AirBranch(side);
         if (SeaLayout::Active() && SeaLayout::berths.length()==0 && !SeaLayout::hadFactory)
             SeaLayout::Add(UnitHelpers::GetT1ShipyardForSide(side),Global::Map::StartPos);
         Preplan(side,planAir);
@@ -399,12 +406,25 @@ namespace SeaBuild {
             @t2=SeaLayout::Add(UnitHelpers::GetT2ShipyardForSide(side),home);
         }
         if (t2.slot<0) return;
+        const string opposite=planAir ? SeaInvasion::Gantry(side)
+            : UnitHelpers::GetSeaplanePlatformNameForSide(side);
+        for (uint b=0;b<SeaLayout::berths.length();++b) {
+            SeaLayout::Berth@ stale=SeaLayout::berths[b];
+            if (stale.name!=opposite || stale.retired || stale.active) continue;
+            const int state=aiTerrainMgr.GetReservationState(stale.slot);
+            if (state>=1 && state<=3) continue;
+            SeaLayout::ReleaseSupport(stale.key);
+            if (stale.slot>=0) aiTerrainMgr.ReleasePersistentBuilding(stale.slot);
+            if (stale.exitZone>0) aiTerrainMgr.ReleaseZone(stale.exitZone);
+            stale.slot=-1; stale.exitZone=0; stale.retired=true; SeaLayout::Save(stale);
+        }
         // Separate assist discs, preserving a ship-sized cross passage between
         // clusters. Terrain search may move them; native allied corridors veto
         // candidate footprints. Preplanning does not bypass purchase gates.
         if (planAir && Planned(UnitHelpers::GetSeaplanePlatformNameForSide(side)) is null)
             SeaLayout::Add(UnitHelpers::GetSeaplanePlatformNameForSide(side),LayoutHelpers::Offset(t2.centre,SeaLayout::facing,960,0));
-        if (SeaInvasion::gantrySlot<0 && Planned(SeaInvasion::Gantry(side)) is null)
+        if (SeaFactories::GantryBranch(side) && SeaInvasion::gantrySlot<0
+            && Planned(SeaInvasion::Gantry(side)) is null)
             SeaLayout::Add(SeaInvasion::Gantry(side),LayoutHelpers::Offset(t2.centre,SeaLayout::facing,-960,0));
     }
     bool FreeSupport(CCircuitUnit@ yard) {

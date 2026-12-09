@@ -890,6 +890,7 @@ namespace RoleSea {
         @cfg.BuilderAiMakeTaskHandler = cast<AiMakeTaskDelegate@>(@Sea_BuilderAiMakeTask);
         @cfg.FactoryAiMakeTaskHandler = cast<AiMakeTaskDelegate@>(@Sea_FactoryAiMakeTask);
         @cfg.MilitaryAiMakeTaskHandler = cast<AiMakeTaskDelegate@>(@SeaCombat::MilitaryTask);
+        @cfg.MilitaryAiUnitAdded = cast<AiUnitAddedDelegate@>(@SeaCombat::MilitaryAdded);
         @cfg.MilitaryAiUnitRemoved = cast<AiUnitRemovedDelegate@>(@SeaCombat::MilitaryRemoved);
 
         @cfg.BuilderAiTaskAddedHandler = cast<AiTaskAddedDelegate@>(@Sea_BuilderAiTaskAdded);

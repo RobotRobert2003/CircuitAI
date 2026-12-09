@@ -1467,7 +1467,11 @@ bool CMilitaryManager::SetSquadCasualtyRecovery(IUnitTask* task, const AIFloat3&
 		regroupRadius, moveSeconds, quietSeconds};
 	std::shared_ptr<squad_recovery::SState> recovery;
 	for (const auto& existing : seaCasualtyRecoveries) {
-		if (existing->policy.SameAs(policy)
+		// Active recovery may admit only its missing replacements. Once full,
+		// late production gets a new inactive ledger and keeps its own mission.
+		if ((!existing->active || existing->target<=0
+				|| int(existing->members.size())<existing->target)
+			&& existing->policy.SameAs(policy)
 			&& geom::is_equal_pos(AIFloat3(existing->homeX, 0.f, existing->homeZ),
 				home, SQUARE_SIZE * 8)) {
 			recovery = existing;
@@ -1529,9 +1533,10 @@ bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller,
 	if (caller == nullptr || caller->IsDead() || caller->GetManager() != this) return false;
 	const auto recovery = caller->GetCasualtyRecovery();
 	if (recovery == nullptr || !recovery->active
-		|| int(recovery->members.size()) < recovery->target) return false;
+		|| (!allowDispersed && int(recovery->members.size()) < recovery->target)) return false;
 
 	std::vector<CCircuitUnit*> units;
+	std::vector<int> foreignMembers;
 	units.reserve(recovery->members.size());
 	CAttackTask* attack = dynamic_cast<CAttackTask*>(caller);
 	const float releaseTarget = recovery->target;
@@ -1557,7 +1562,9 @@ bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller,
 			&& std::abs(recovery->homeZ-ownerRecovery->homeZ)<=SQUARE_SIZE*8;
 		if (unit == nullptr || (!taskless && !ownerMatches)
 			|| (!unit->GetCircuitDef()->IsMobile())) {
-			return false;
+			if (!allowDispersed) return false;
+			foreignMembers.push_back(id);
+			continue;
 		}
 		const AIFloat3 pos=unit->GetPos(circuit->GetLastFrame());
 		positions.emplace_back(pos.x,pos.z);
@@ -1570,6 +1577,9 @@ bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller,
 		squad_recovery::ChainConnected(positions,recovery->policy.regroupRadius);
 	if (!compact && !allowDispersed) return false;
 	if (units.empty()) return false;
+	// The quiet fallback releases the surviving frozen squad even if a member
+	// has since moved to another owner (sub patrol, transport, or player task).
+	for (const int id : foreignMembers) recovery->Remove(id);
 	if (attack == nullptr) {
 		attack = dynamic_cast<CAttackTask*>(
 			Enqueue(TaskF::Common(IFighterTask::FightType::ATTACK)));
@@ -1591,7 +1601,7 @@ bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller,
 	for (CCircuitUnit* unit : units) {
 		if (unit->GetTask() != attack) AssignTask(unit, attack);
 	}
-	recovery->TryResume(true);
+	recovery->TryResume(true, allowDispersed);
 	circuit->LOG(
 		"SEA_RECOVERY: fleet resume live=%i target=%.0f committed=%.0f compact=%i furthest=%.0f attack=%i",
 		int(recovery->members.size()), target, commitment, int(compact),
@@ -1705,14 +1715,15 @@ bool CMilitaryManager::IsSquadCombatRetreat(const IUnitTask* task) const
 }
 
 bool CMilitaryManager::SetSquadNavalFormation(IUnitTask* task, int columns,
-	float laneSpacing, float rowSpacing)
+	float laneSpacing, float rowSpacing, float legLength)
 {
 	auto* squad=dynamic_cast<ISquadTask*>(task);
 	if (squad == nullptr || squad->IsDead() || squad->GetManager()!=this
 		|| !squad->GetAssignees().empty() || columns<=0 || columns>12
 		|| !std::isfinite(laneSpacing) || laneSpacing<=0.f
-		|| !std::isfinite(rowSpacing) || rowSpacing<=0.f) return false;
-	squad->SetNavalFormation(columns,laneSpacing,rowSpacing);
+		|| !std::isfinite(rowSpacing) || rowSpacing<=0.f
+		|| !std::isfinite(legLength) || legLength<0.f) return false;
+	squad->SetNavalFormation(columns,laneSpacing,rowSpacing,legLength);
 	return true;
 }
 

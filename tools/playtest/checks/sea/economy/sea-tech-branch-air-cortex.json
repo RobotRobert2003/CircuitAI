@@ -1,0 +1,15 @@
+{
+  "stop_minute": 3,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "air-branch", "pattern": "\\[SEA\\]\\[TechBranch\\] seaplane=1 chance=100", "scope": "test", "by_minute": 2},
+    {"key": "air-plan", "pattern": "\\[SEA\\]\\[Layout\\] berth .* corplat at=", "scope": "test", "after_key": "air-branch", "by_minute": 3}
+  ],
+  "forbid": [
+    {"key": "gantry-plan", "pattern": "\\[SEA\\]\\[Layout\\] berth .* corgantuw at=", "scope": "test"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "test"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

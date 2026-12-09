@@ -267,6 +267,7 @@ namespace Sea {
             int DefendVictorySeconds = 5;
             float StaticDefenceRangeMargin = 128.0f;
             int RR04MinimumAA = 2;
+            int RR04MaximumAA = 5;
             float RR04HeavyAirCost = 2000.0f;
             int RR04AAPerHeavyAir = 3;
             int RR04MinimumCruisers = 3;
@@ -570,6 +571,7 @@ namespace Sea {
             int MaxSupportPerBerth = 64; // finite useful local footprint, not a construction quota
             int ReservedSupportPerFactory = 64; // dense rear/sides; terrain can yield a smaller footprint
             bool SeaplanesAfterT2 = true;
+            float SeaplaneBranchChance = .45f;
             float SeaplaneMinimumMetalIncome = 80.0f; // minimum over the shared last-ten-second window
             float SeaplaneMinimumEnergyIncome = 1500.0f;
             float SeaplaneMetalReserve = 500.0f; // retained in addition to the full platform cost

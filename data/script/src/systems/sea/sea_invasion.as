@@ -246,7 +246,8 @@ namespace SeaInvasion {
             SeaLayout::PlanPatch(nano,rear,1,300,centre);
     }
     void PlanGantry() {
-        if (site.x<0 || gantrySlot>=0 || !secured || ai.frame<gantrySearchAt) return;
+        if (site.x<0 || gantrySlot>=0 || !secured || ai.frame<gantrySearchAt
+            || !SeaFactories::GantryBranch(Global::AISettings::Side)) return;
         gantrySearchAt=ai.frame+30*SECOND;
         const string side=Global::AISettings::Side;
         CCircuitDef@ d=ai.GetCircuitDef(Gantry(side)), product=ai.GetCircuitDef(Product(side,true));
@@ -318,8 +319,9 @@ namespace SeaInvasion {
         CCircuitDef@ lab=ai.GetCircuitDef(Lab(side)), gantry=ai.GetCircuitDef(Gantry(side));
         CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(side));
         CCircuitUnit@ first=At(lab,site), second=At(gantry,site);
-        // Never compete with the funded post-T2 seaplane purchase.
-        if (SeaFactories::NeedSeaplane(side)) return null;
+        // The post-T2 tech choice is exclusive: this coastal line either buys
+        // a seaplane platform or an underwater gantry.
+        if (!SeaFactories::GantryBranch(side)) return null;
         const bool advanced=first !is null && first.GetBuildProgress()>=1;
         const int desired=second is null ? Global::RoleSettings::Sea::InvasionLabTurrets : Global::RoleSettings::Sea::InvasionGantryTurrets;
         const AIFloat3 supportAt=second is null ? site : second.GetPos(ai.frame);
