@@ -633,7 +633,7 @@ namespace RoleSea {
     }
 
     void Sea_BuilderAiTaskRemoved(IUnitTask@ task, bool done) {
-        //GenericHelpers::LogUtil("[Sea_BuilderAiTaskRemoved] called for task", 3);
+        SeaBuild::TaskRemoved(task,done);
     }
 
     CCircuitUnit@ energizer1 = null;

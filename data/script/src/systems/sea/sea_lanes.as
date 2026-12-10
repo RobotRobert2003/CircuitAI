@@ -1,6 +1,6 @@
-// D-345: SEA lanes for the widget. Calculation only: no unit, task or route
-// owner reads these lanes yet. The owner wants to see them before they are
-// used for route planning.
+// D-345: SEA lanes for the widget and the strategic fallback for fleet
+// packets. Dedicated SEA-seat assignment remains primary; Final() supplies
+// the connected enemy-water or beach goal when that assignment is unavailable.
 #include "../presentation/widget_link.as"
 #include "../world/lanes.as"
 #include "../world/coverage_lanes.as"

@@ -509,6 +509,12 @@ namespace SeaMath {
         return metalBank + metalIncome * horizon * share >= metalPackageCost
             && energyBank + energyIncome * horizon * share >= energyPackageCost;
     }
+    bool LateTechReady(int frame,int minute,int yardCount,bool holdingWater,
+        float metalIncome,float energyIncome,float minimumMetalIncome,
+        float minimumEnergyIncome) {
+        return minute>0 && frame>=minute*60*SECOND && yardCount==0 && holdingWater
+            && metalIncome>=minimumMetalIncome && energyIncome>=minimumEnergyIncome;
+    }
     bool RetireReady(bool replacementComplete, bool exited, bool safe,
         bool tierPreserved, bool currentProduct, float storageRoom, float reclaimMetal) {
         return replacementComplete && exited && safe && tierPreserved

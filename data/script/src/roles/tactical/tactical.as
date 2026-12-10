@@ -740,22 +740,13 @@ namespace RoleTactical {
 		if (gantry !is null) return gantry;
 		// Normal objective and economy work follows only after the explicit
 		// TACTICAL tech transition has had a chance to claim this idle builder.
-		IUnitTask@ defaultTask = Builder::MakeDefaultTaskWithLog(builder.id, "TACTICAL");
 		IUnitTask@ padFusion=FrontEcoPad::FirstFusion(builder);
-		if (padFusion !is null) {
-			if (defaultTask !is null) aiBuilderMgr.AbortTask(defaultTask);
-			return padFusion;
-		}
+		if (padFusion !is null) return padFusion;
 		IUnitTask@ padTurret=FrontEcoPad::Turret(builder);
-		if (padTurret !is null) {
-			if (defaultTask !is null) aiBuilderMgr.AbortTask(defaultTask);
-			return padTurret;
-		}
+		if (padTurret !is null) return padTurret;
 		IUnitTask@ padDrive=FrontEcoPad::Drive(builder);
-		if (padDrive !is null) {
-			if (defaultTask !is null) aiBuilderMgr.AbortTask(defaultTask);
-			return padDrive;
-		}
+		if (padDrive !is null) return padDrive;
+		IUnitTask@ defaultTask = Builder::MakeDefaultTaskWithLog(builder.id, "TACTICAL");
 
 		// Early return: if the default task represents a resource expansion (MEX/GEO variants), keep it.
 		IBuilderTask@ defaultBuilderTask = cast<IBuilderTask>(defaultTask);

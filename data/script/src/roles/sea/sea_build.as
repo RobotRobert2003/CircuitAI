@@ -1211,7 +1211,6 @@ namespace SeaBuild {
         if (job==1 || job==2) {
             if (SeaEconomy::TechSaving()) {
                 @task=TechYard(u); if (task !is null) return task;
-                if (techFundingWait && aiEconomyMgr.energy.income>=Global::RoleSettings::Sea::TechMinimumEnergyIncome) return Wait();
             }
             @task=HomeEnergy(u); if (task !is null) return task;
         }
@@ -1349,6 +1348,12 @@ namespace SeaBuild {
     // "queued" nor counted, so without this handle a second order went out.
     IUnitTask@ techOrder=null;
     bool techFundingWait=false;
+    void TaskRemoved(IUnitTask@ task,bool done) {
+        if (task !is techOrder) return;
+        @techOrder=null;
+        techFundingWait=false;
+        GenericHelpers::LogUtil("[SEA][TechSave] order released done="+done,1);
+    }
     IUnitTask@ PrepareTech(CCircuitUnit@ u,CCircuitDef@ yard,SeaLayout::Berth@ berth,bool &out ready) {
         ready=false; techFundingWait=false;
         if (berth is null || berth.slot<0) return null;
@@ -1421,7 +1426,12 @@ namespace SeaBuild {
         const bool energyFunded=BuildPowerMath::Funded(aiEconomyMgr.energy.current,0,aiEconomyMgr.energy.income,
             SeaMath::GrowthUsage(TeamEconomy::OwnEnergy(TeamEconomy::USAGE),redirect),queuedE+SeaEconomy::recruitAdmittedE,
             yard.costE+constructor.costE,horizon,0,horizon);
-        ready=metalFunded && energyFunded;
+        const bool late=SeaEconomy::TechLate();
+        ready=late || (metalFunded && energyFunded);
+        if (late && (!metalFunded || !energyFunded))
+            GenericHelpers::LogUtil("[SEA][TechLate] minute="+(ai.frame/(60*SECOND))
+                +" allows yard before package funding M="+int(Economy::GetMinMetalIncomeLast10s())
+                +" E="+int(Economy::GetMinEnergyIncomeLast10s()),1);
         if (ready) return null;
         CCircuitUnit@ old=Factory::primaryT1Shipyard;
         CCircuitDef@ oldDef=old is null ? null : ai.GetCircuitDef(old.circuitDef.id);
@@ -1507,6 +1517,17 @@ namespace SeaBuild {
         // to guards. Job ordering gives the conversion group first claim.
         IUnitTask@ resumed=Resume(u); if (resumed !is null) return resumed;
         IUnitTask@ task=null;
+        // A committed T2 save owns the construction ship. Repeatable converter,
+        // tidal and nano growth otherwise consumes the income the yard package
+        // forecast expects, so the package stays unaffordable forever.
+        if (SeaEconomy::TechSaving()) {
+            @task=TechYard(u); if (task !is null) return task;
+            @task=CapitalAssist(u); if (task !is null) return task;
+            // Wait only while an actual yard order exists. A failed/unfunded
+            // preparation must not park the constructor: continue growing
+            // energy below and retry T2 on a later idle ask.
+            if (techOrder !is null && !techOrder.IsDead()) return Wait();
+        }
         @task=PriorityGrowth(u); if (task !is null) return task;
         // Not wrapped by LayoutTask: its placement deferral aborted this order.
         @task=TechYard(u); if (task !is null) return task;

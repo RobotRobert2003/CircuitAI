@@ -1,0 +1,11 @@
+{
+  "stop_minute": 20,
+  "expect": [
+    {"key": "strategic-focus", "pattern": "\\[SEA\\]\\[Packet\\] strategic focus body=[0-9]+ .* goal=[0-9]+,[0-9]+", "scope": "test", "by_minute": 12},
+    {"key": "packet-release", "pattern": "\\[SEA\\]\\[Packet\\] released body=[0-9]+ ships=[1-9][0-9]*", "scope": "test", "after_key": "strategic-focus", "by_minute": 14}
+  ],
+  "forbid": [
+    {"key": "home-focus", "pattern": "\\[SEA\\]\\[Packet\\] forward-rally .* home=([0-9]+,[0-9]+) rally=.* goal=\\1", "scope": "test"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "test"}
+  ]
+}

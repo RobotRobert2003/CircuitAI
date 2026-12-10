@@ -2101,6 +2101,9 @@ namespace Builder {
         IUnitTask@ foundry = TechAirFoundry::Work(u);
         if (foundry !is null) return foundry;
         ForwardGeo::Update(); // D-488: judges the vents once; withdraws them on a role change
+        // A TACTICAL constructor shares FRONT's eco pad and must retain the order
+        // while it walks to the reservation; otherwise every native re-ask swaps it.
+        if (FrontEcoPad::Keep(u)) return u.task;
         // FRONT ownership precedes generic edge/spam/economy providers and
         // tracking gates. Otherwise they can bypass the role's front ladder.
         if(Global::AISettings::Role==AiRole::FRONT) {
@@ -2108,8 +2111,6 @@ namespace Builder {
             // first, so no other FRONT rung re-asks it away (losing its only unit kills the order)
             if (FrontAgitatorCounter::Owns(u)) return u.task;
             if (FrontPorcClusterCounter::Owns(u)) return u.task;   // owner 2026-11-14: T1.5 porc cluster counter job
-            // owner 2026-11-30: a constructor on a mini eco pad order (AFUS, T2 converter, turret) keeps it (front_eco_pad.as)
-            if (FrontEcoPad::Keep(u)) return u.task;
             // owner, 2026-11-23: the dedicated T1 constructor's only job is the first T2 factory (front_t2_lab_crew.as);
             // null once released, and it goes on below as any other constructor
             if (FrontT2LabCrew::Owns(u)) { IUnitTask@ t2lab = FrontT2LabCrew::Work(u); if (t2lab !is null) return t2lab; }

@@ -252,6 +252,11 @@ void test_counter_admission_and_time_to_coverage() {
     Check(!SeaMath::TechReady(30,800,800,2000,30,800,800,4400,22000,150,.65));
     Check(SeaMath::TechReady(30,800,1500,2000,30,800,800,4400,22000,150,.65));
     Check(!SeaMath::TechReady(30,799,5000,2000,30,800,800,4400,22000,150,.65));
+    Check(!SeaMath::LateTechReady(14*60*SECOND,15,0,true,40,800,16,400));
+    Check(SeaMath::LateTechReady(15*60*SECOND,15,0,true,40,800,16,400));
+    Check(!SeaMath::LateTechReady(20*60*SECOND,15,1,true,80,1200,16,400));
+    Check(!SeaMath::LateTechReady(20*60*SECOND,15,0,false,80,1200,16,400));
+    Check(!SeaMath::LateTechReady(20*60*SECOND,15,0,true,15,800,16,400));
 }
 void test_canceled_unframed_berth_is_retryable() {
     Check(SeaMath::RetryBerth(true,false,0));

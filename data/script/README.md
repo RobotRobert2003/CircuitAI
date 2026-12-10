@@ -31,6 +31,11 @@ factory groups of the faction hover experimental (`armlun`, `corsok`, or
 signature T3 unit. Pending factory tasks are returned before a new group is
 selected.
 
+Like FRONT, TACTICAL now protects a live eco-pad task while its constructor is
+walking to the reservation or building it. Pad decisions run before native
+default-task creation, and extra constructors join the bounded open pad jobs
+instead of replacing them or opening the rest of the bay row.
+
 ### SEA fleet recovery and opening attacks
 
 The light assault launches at the configured opening count and uses the assigned
@@ -40,10 +45,27 @@ ships assigned to the recovering fleet, not every friendly hull of the same
 type. Once rebuilt, the fleet can resume when compact, after quiet, or after
 holding the rebuild target for `SquadCasualtyQuietSeconds` despite incoming fire.
 
+SEA fleet packets keep a valid strategic focus when a Supreme-style map has no
+usable dedicated SEA-seat endpoint: a same-water enemy contact comes first,
+then the nearest connected enemy water or beach projection. Quiet fleets can
+release on that fallback focus instead of remaining DEFEND at their harbor.
+
+After `TechLateMinute` (15 by default), an SEA with the basic sustained T2
+income and controlled water may frame its first T2 shipyard even when the full
+yard-plus-constructor funding forecast is not yet satisfied. Placement,
+support turrets, shared-water coordination and site safety still apply.
+If the yard still cannot be ordered, constructors return to normal energy
+growth rather than remaining on a permanent wait task.
+
 The unit monitor reports known enemy mobile metal across the map and SEA's
 remembered naval metal. Neither is the local engagement estimate: SEA compares
 friendly health-adjusted metal and hostile contacts near the engagement, not
 the whole enemy army.
+
+Recovery submarines treat low metal as a local salvage emergency: reclaim and
+resurrection on their connected water body precede repair work, scans refresh
+every two seconds, and nearby wrecks are no longer rejected by fleet-sector
+ownership. Threat-path safety still prevents unsafe recovery routes.
 
 ## TECH flank launch and bounded route dispatch
 

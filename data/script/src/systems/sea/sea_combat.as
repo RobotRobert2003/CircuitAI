@@ -97,7 +97,7 @@ namespace SeaCombat {
     }
     class FleetPacket {
         int body=-1, started=0, phase=0, claimShips=-1, defendState=-1, defendContactFrame=-1;
-        bool lightAssault=false, defendContact=false;
+        bool lightAssault=false, defendContact=false, focusValid=false;
         AIFloat3 point(-1,0,-1), focus(-1,0,-1);
         IUnitTask@ gather;
         IUnitTask@ target;
@@ -161,6 +161,30 @@ namespace SeaCombat {
             if (PacketHull(unit) && TierTwoPacketHull(unit.circuitDef)) return true;
         }
         return false;
+    }
+    bool PacketAttackFocus(int body,const AIFloat3 &in origin,AIFloat3 &out focus) {
+        focus=AIFloat3(-1,0,-1);
+        if (SeaSquads::AssignedGoalForBody(body,focus)) return true;
+        float best=1e30f;
+        const int contacts=aiBattle.GetSeaForceCount();
+        for (int i=0;i<contacts;++i) {
+            if ((aiBattle.GetSeaForceFlags(i)&1)!=0
+                || aiBattle.GetSeaForceBody(i)!=body) continue;
+            const AIFloat3 point=aiBattle.GetSeaForcePos(i);
+            const float distance=MapHelpers::SqDist(origin,point);
+            if (distance<best) { best=distance; focus=point; }
+        }
+        if (focus.x>=0) return true;
+        array<AIFloat3>@ starts=Lanes::EnemyStarts();
+        for (int pass=0;pass<2 && focus.x<0;++pass) {
+            for (uint i=0;i<starts.length();++i) {
+                AIFloat3 water,land;
+                if (SeaLanes::Final(body,starts[i],water,land)!=pass) continue;
+                const float distance=MapHelpers::SqDist(origin,water);
+                if (distance<best) { best=distance; focus=water; }
+            }
+        }
+        return focus.x>=0;
     }
     int PacketMinimum(FleetPacket@ packet) {
         if (packet !is null && packet.lightAssault)
@@ -271,8 +295,15 @@ namespace SeaCombat {
         if (!fleetPackets.get(key,@packet) || packet is null) {
             @packet=FleetPacket(); packet.body=body; packet.started=ai.frame;
             packet.lightAssault=SeaFactories::LightAssaultHull(u.circuitDef);
-            if (!SeaSquads::AssignedGoalForBody(body,packet.focus))
+            packet.focusValid=PacketAttackFocus(body,u.GetPos(ai.frame),packet.focus);
+            if (!packet.focusValid) {
+                GenericHelpers::LogUtil("[SEA][Packet] no connected enemy-water focus body="
+                    +body+" unit="+u.id,1);
                 packet.focus=u.GetPos(ai.frame);
+            } else {
+                GenericHelpers::LogUtil("[SEA][Packet] strategic focus body="+body
+                    +" unit="+u.id+" goal="+int(packet.focus.x)+","+int(packet.focus.z),1);
+            }
             packet.point=PacketRallyPoint(packet,u,body);
             @packet.gather=PacketGather(packet,u,packet.point);
             if (packet.gather is null) return null;
@@ -592,9 +623,7 @@ namespace SeaCombat {
             || packet.defendContact && enemy<=0
                 && ai.frame-packet.defendContactFrame
                     >=Global::RoleSettings::Sea::DefendVictorySeconds*SECOND;
-        AIFloat3 laneGoal(-1,0,-1);
-        const bool laneAdvance=!packet.lightAssault
-            && enemy<=0 && SeaSquads::AssignedGoalForBody(packet.body,laneGoal);
+        const bool laneAdvance=!packet.lightAssault && enemy<=0 && packet.focusValid;
         const int defendState=winning ? 1 : 0;
         if (!packet.lightAssault && packet.defendState!=defendState) {
             packet.defendState=defendState;
@@ -740,8 +769,12 @@ namespace SeaCombat {
             FleetPacket@ packet=FleetPacket();
             packet.body=body; packet.started=ai.frame; packet.phase=3;
             packet.point=group.centre;
-            if (!SeaSquads::AssignedGoalForBody(body,packet.focus))
+            packet.focusValid=SeaSquads::AssignedGoalForBody(body,packet.focus);
+            if (!packet.focusValid) {
                 packet.focus=packet.point;
+                if (PacketAttackFocus(body,group.centre,packet.focus))
+                    packet.focusValid=true;
+            }
             for (uint j=0;j<group.ids.length();++j) packet.ids.insertLast(group.ids[j]);
             @packet.gather=PacketGather(packet,unit,group.centre);
             if (packet.gather is null) continue;

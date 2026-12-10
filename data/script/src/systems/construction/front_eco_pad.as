@@ -714,6 +714,17 @@ namespace FrontEcoPad {
         if (!InUse() || d is null || !(d is ConvDef())) return null;
         if (u !is null && (u.circuitDef is null || !u.circuitDef.CanBuild(d))) return null;
         Prune(convTasks, convSlots);
+        if (int(convTasks.length()) >= AiMax(1, Global::RoleSettings::Front::EcoPadConvertersInFlight)) {
+            IUnitTask@ best = null;
+            uint fewest = 1000;
+            for (uint i = 0; i < convTasks.length(); ++i) {
+                if (u !is null && !aiTerrainMgr.CanReachAt(u,
+                    aiTerrainMgr.GetReservationPos(convSlots[i]), u.circuitDef.GetBuildDistance())) continue;
+                const uint n = convTasks[i].GetUnits().length();
+                if (n < fewest) { fewest = n; @best = convTasks[i]; }
+            }
+            return best;
+        }
         int slot = -1, pi = -1;
         for (uint i = 0; i < pads.length() && slot < 0; ++i) {
             slot = Bay(pads[i], pads[i].converter, d, u, pads[i].centre);
@@ -763,10 +774,14 @@ namespace FrontEcoPad {
         Prune(afusTasks, afusSlots);
         Prune(convTasks, convSlots);
         if (int(nanoTasks.length()) >= AiMax(1, Global::RoleSettings::Front::EcoPadNanosInFlight)) {
+            IUnitTask@ best = null;
+            uint fewest = 1000;
             for (uint i = 0; i < nanoTasks.length(); ++i)
-                if (nanoTasks[i].GetUnits().length() == 0 && aiTerrainMgr.CanReachAt(u, aiTerrainMgr.GetReservationPos(nanoSlots[i]), u.circuitDef.GetBuildDistance()))
-                    return nanoTasks[i];   // an open turret order nobody is on
-            return null;
+                if (aiTerrainMgr.CanReachAt(u, aiTerrainMgr.GetReservationPos(nanoSlots[i]), u.circuitDef.GetBuildDistance())) {
+                    const uint n = nanoTasks[i].GetUnits().length();
+                    if (n < fewest) { fewest = n; @best = nanoTasks[i]; }
+                }
+            return best;
         }
         CCircuitDef@ afus = AfusDef();
         CCircuitDef@ fusion = FusionDef();

@@ -534,6 +534,7 @@ namespace Sea {
             // most TechSaveMaxSeconds so the bank can fund the package.
             bool TechSave = true;
             float TechSaveMaxSeconds = 240.0f;
+            int TechLateMinute = 15;          // after this, qualified SEA may frame T2 without the full package forecast
             float TechSaveContestRatio = 0.6f; // no save while enemy ships in our water exceed this share of ours
             int TechSaveTrickle = 3;           // every 3rd held factory ask still builds a T1 hull
             int TechSaveContestedTrickle = 5;
