@@ -75,6 +75,7 @@ as_suites=(
 	"data/script/src/helpers/math/team_share_math.as tests/team_share_math_tests.as"
 	"data/script/src/systems/team/commander_energy.as tests/commander_energy_tests.as --strings"
 	"data/script/src/helpers/math/sea_math.as tests/sea_math_tests.as"
+	"data/script/src/helpers/math/tactical_math.as tests/tactical_math_tests.as"
 	"data/script/src/systems/team/sea_tech.as tests/sea_tech_tests.as --strings"
 	"data/script/src/helpers/math/recovery_math.as tests/recovery_math_tests.as"
 	"data/script/src/helpers/math/sea_coast_math.as tests/sea_coast_math_tests.as"

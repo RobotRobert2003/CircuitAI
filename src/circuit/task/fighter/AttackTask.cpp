@@ -365,6 +365,15 @@ void CAttackTask::FindTarget()
 	bool hasGoodTarget = false;
 
 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
+	if (cdef->IsSurfaceFireOnly()
+		&& cdef->IsInWater(map->GetElevationAt(pos.x, pos.z), pos.y)) {
+		leader->TrySetFireState(CCircuitDef::FireType::HOLD);
+		if (capture) seaDecision.status = "submerged; surface fire held";
+		return;
+	}
+	if (cdef->IsSurfaceFireOnly()) {
+		leader->TrySetFireState(cdef->GetFireState());
+	}
 	bool blockedStatic=false;
 	float blockedStaticRange=0.f;
 	float blockedStaticDistance=std::numeric_limits<float>::max();

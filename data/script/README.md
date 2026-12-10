@@ -2,6 +2,35 @@
 
 See the [canonical document](../../../rjm.bar.docs/projects/circuitai/scripting/README.md) in `rjm.bar.docs/projects/circuitai/`.
 
+## TACTICAL land-to-sea progression (experimental_balanced)
+
+TACTICAL keeps its T2 vehicle plant: the plant supplies amphibious T2 combat
+and produces a three-constructor economy crew. Once stable income and the first
+completed advanced fusion are available, a T2 vehicle constructor can order one
+land gantry. The transition runs before generic construction, mex, remote
+objective and eco early returns, so an income-qualified idle hover constructor
+cannot starve the T2 plant indefinitely. Factory placement searches around the
+preferred local hover/T2 factory and falls back to a wider native search for
+constrained islands.
+
+The retained plant recruits only the role's amphibious combat roster: Triton
+(`legfloat`) for Legion, Turtle (`armcroc`) for Armada, and a balanced
+Salamander/Poison Arrow (`corsala`/`corparrow`) mix for Cortex. Production is
+queued in complete 5-10 unit waves rather than as individual replacements.
+
+TACTICAL also owns a movement-class lane to the enemy's mapped TACTICAL start
+(or the mirrored enemy start when the map has no matching role spot). Hover
+units follow a lane whose mask admits hover movement; the T2 amphibious wave
+uses a lane whose mask admits amphibious movement. The lane destination is
+therefore stable instead of following whichever enemy start happens to be
+nearest.
+
+TACTICAL's gantry keeps both T3 branches in one four-wave cadence: three
+factory groups of the faction hover experimental (`armlun`, `corsok`, or
+`legehovertank`, three per group), then one group of the normal faction
+signature T3 unit. Pending factory tasks are returned before a new group is
+selected.
+
 ### SEA fleet recovery and opening attacks
 
 The light assault launches at the configured opening count and uses the assigned

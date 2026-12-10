@@ -368,6 +368,17 @@ bool CDefendTask::FindTarget()
 	float minSqDist = std::numeric_limits<float>::max();
 
 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
+	if (cdef->IsSurfaceFireOnly()
+		&& cdef->IsInWater(map->GetElevationAt(pos.x, pos.z), pos.y)) {
+		leader->TrySetFireState(CCircuitDef::FireType::HOLD);
+		enemyPositions.clear();
+		urgentPositions.clear();
+		if (capture) seaDecision.status = "submerged; defensive fire held";
+		return false;
+	}
+	if (cdef->IsSurfaceFireOnly()) {
+		leader->TrySetFireState(cdef->GetFireState());
+	}
 	enemyPositions.clear();
 	threatMap->SetThreatType(leader);
 	const CCircuitAI::EnemyInfos& enemies = circuit->GetEnemyInfos();

@@ -849,6 +849,12 @@ void CFactoryManager::ReadConfig()
 			cdef->SetAlwaysOpenFire(true);
 			if (cdef->GetFireState() < CCircuitDef::FireType::OPEN) cdef->SetFireState(CCircuitDef::FireType::OPEN);
 		}
+		const Json::Value& surfaceFireOnly = behaviour["surface_fire_only"];
+		if (!surfaceFireOnly.isNull()) {
+			if (surfaceFireOnly.isBool()) cdef->SetSurfaceFireOnly(surfaceFireOnly.asBool());
+			else circuit->LOG("CONFIG %s: %s has invalid surface_fire_only",
+				cfgName.c_str(), defName.c_str());
+		}
 
 		const Json::Value& move = behaviour["move_state"];
 		if (!move.isNull()) {
@@ -1196,9 +1202,12 @@ void CFactoryManager::InitFactory()
 int CFactoryManager::UnitCreated(CCircuitUnit* unit, CCircuitUnit* builder)
 {
 	CCircuitDef* cdef = unit->GetCircuitDef();
+	const AIFloat3& pos = unit->GetPos(circuit->GetLastFrame());
+	const bool holdSurfaceFire = cdef->IsSurfaceFireOnly()
+		&& cdef->IsInWater(circuit->GetMap()->GetElevationAt(pos.x, pos.z), pos.y);
 	// FIXME: Why is it here and not in top level, before module call?
 	TRY_UNIT(circuit, unit,
-		unit->CmdSetFireState(cdef->GetFireState());
+		unit->CmdSetFireState(holdSurfaceFire ? CCircuitDef::FireType::HOLD : cdef->GetFireState());
 		unit->CmdSetMoveState(cdef->GetMoveState());
 	)
 

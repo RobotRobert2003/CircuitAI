@@ -92,7 +92,16 @@ namespace Military {
             if(!Global::Military::BattleGroupPushPastLimit) goal=aiBattle.LimitLaneAdvance(progress,goal);
             return aiBattle.GetFrontLaneGoal(pos,goal-progress);
         }
-        const int lane = Lanes::BestLane(Lanes::BOT);
+        const bool tactical=Global::AISettings::Role==AiRole::TACTICAL;
+        const AIFloat3 tacticalTarget=tactical
+            ? Lanes::EnemyStartForRole(AiRole::TACTICAL)
+            : AIFloat3(-1.0f,0.0f,-1.0f);
+        const int lane=tactical
+            ? Lanes::BestLaneTo(
+                UnitHelpers::IsTacticalAmphibiousUnit(u.circuitDef.GetName())
+                    ? Lanes::AMPH : Lanes::HOVER,
+                tacticalTarget)
+            : Lanes::BestLane(Lanes::BOT);
         if (lane >= 0) {
             float nearest = 1e30f;
             int step = 0;

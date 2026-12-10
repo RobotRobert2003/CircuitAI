@@ -864,6 +864,18 @@ namespace UnitHelpers {
         return ids;
     }
 
+    array<string> GetTacticalAmphibiousUnits(const string &in side) {
+        if (side == "armada") return array<string>={"armcroc"};
+        if (side == "cortex") return array<string>={"corsala","corparrow"};
+        if (side == "legion") return array<string>={"legfloat"};
+        return array<string>={"armcroc","corsala","corparrow","legfloat"};
+    }
+
+    bool IsTacticalAmphibiousUnit(const string &in name) {
+        const array<string> names=GetTacticalAmphibiousUnits("");
+        return names.find(name)>=0;
+    }
+
     array<string> GetAllT1BotLabs() {
         array<string> ids;
         ids = { "armlab", "corlab", "leglab" };
@@ -2048,6 +2060,14 @@ namespace UnitHelpers {
         if (side == "cortex") return "corgant";
         if (side == "legion") return "leggant";
         return "armshltx"; // default
+    }
+
+    string GetTacticalT3HoverForSide(const string &in side)
+    {
+        if (side == "armada") return "armlun";
+        if (side == "cortex") return "corsok";
+        if (side == "legion") return "legehovertank";
+        return "";
     }
 
     // Resolve the signature experimental unit produced by a Gantry per side

@@ -6,6 +6,7 @@ namespace RoleSettings {
 namespace Tactical {
             bool FactoryLayoutsEnabled = true;
             int FactorySupportRows = 3;
+            bool EcoPad = true;                 // reuse FRONT's compact 16-turret / 4-AFUS native blueprint
             // Local recovery is used only when native opening selection waits
             // without a factory task. Keep normal productive openings intact.
             float OpeningRecoveryRadius = 1024.0f;
@@ -44,9 +45,28 @@ namespace Tactical {
 
             // Minimum metal income to trigger building an Advanced Vehicle Plant (T2 Vehicle Lab)
             float RequiredMetalIncomeForT2VehiclePlant = 25.0f;
+            // Keep the T2 vehicle plant for amphibious vehicles and seed a
+            // reliable T2 construction crew before moving to T3.
+            int T2VehicleConstructorTarget = 3;
+            float RequiredMetalIncomeForLandGantry = 125.0f;
+            float RequiredEnergyIncomeForLandGantry = 2300.0f;
+            int RequiredAdvancedFusionsForLandGantry = 1;
+            int MaxLandGantries = 1;
+            int T3HoverGroupSize = 3;
+            int T3SignatureEvery = 4; // three hover groups, then one signature group
+            // T2 amphibious combat leaves in complete production waves. These
+            // are the only T2 vehicle products TACTICAL recruits.
+            int AmphibiousWaveMinimum = 5;
+            int AmphibiousWaveMaximum = 10;
+            float AmphibiousWaveMetalIncomePerUnit = 25.0f;
 
-            // Minimum number of T1 hover constructors to maintain via Hover plant production
-            int MinHoverConstructorCount = 10;
+            // Factory opening and constructor cadence. The opening rush is
+            // always 1 constructor + 5 fast hovers; afterwards construction
+            // support earns one slot per three combat hovers, up to ten.
+            int OpeningFastAssaultCount = 5;
+            int OpeningConstructorCount = 3;
+            int CombatUnitsPerConstructor = 3;
+            int MaxHoverConstructorCount = 10;
 
             // Income-scaled Hover Plant policy
             // Build allowance: 1 base plant + floor(metalIncome / MetalIncomePerExtraHoverPlant),

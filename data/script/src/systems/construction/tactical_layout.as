@@ -49,7 +49,27 @@ namespace TacticalLayout {
         // anchor, not the combat direction.
         const AIFloat3 goal = Lanes::NearestEnemyStart(anchor), centre = LayoutHelpers::TerrainCentre();
         const int primary = LayoutHelpers::FacingToward(anchor, goal);
-        const array<float> offsets = {0.f, 128.f, -128.f, 256.f, -256.f};
+        const bool t2=UnitHelpers::IsT2BotLab(name) || UnitHelpers::IsT2VehicleLab(name);
+        array<AIFloat3> sites;
+        if(t2) {
+            const array<float> ahead={256.f,512.f,768.f,1024.f};
+            const array<float> across={0.f,256.f,-256.f};
+            float ux=goal.x-anchor.x,uz=goal.z-anchor.z;
+            const float length=sqrt(ux*ux+uz*uz);
+            if(length<1.0f) return false;
+            ux/=length; uz/=length;
+            for(uint i=0;i<ahead.length()*across.length();++i) {
+                const float side=across[i%across.length()];
+                sites.insertLast(AIFloat3(
+                    anchor.x+ux*ahead[i/across.length()]-uz*side,0.0f,
+                    anchor.z+uz*ahead[i/across.length()]+ux*side));
+            }
+        } else {
+            const array<float> offsets = {0.f, 128.f, -128.f, 256.f, -256.f};
+            const int facing=LayoutHelpers::FacingToward(anchor,goal);
+            for(uint i=0;i<offsets.length();++i)
+                sites.insertLast(LayoutHelpers::Offset(anchor,facing,offsets[i],128.f));
+        }
         const int maxRows = AiMax(1, AiMin(4, Global::RoleSettings::Tactical::FactorySupportRows));
         // LayoutFacing's passes are (full, compact) per direction; TACTICAL
         // has no compact form, so every second pass is used.
@@ -57,10 +77,11 @@ namespace TacticalLayout {
             const int facing = FrontFactoryMath::LayoutFacing(primary, pass, goal.x - anchor.x, goal.z - anchor.z,
                 centre.x - anchor.x, centre.z - anchor.z);
             if (facing < 0) continue;
-            for (uint offset = 0; offset < offsets.length(); ++offset) {
-                const AIFloat3 site = LayoutHelpers::Offset(anchor, facing, offsets[offset], 128.f);
+            for (uint candidate = 0; candidate < sites.length(); ++candidate) {
+                const AIFloat3 site=sites[candidate];
                 for (int rows = maxRows; rows >= 1; --rows) {
-                    const int slot = aiTerrainMgr.PlanFactoryCluster(key, factory, nano, site, facing, 2, rows);
+                    const int slot = aiTerrainMgr.PlanFactoryCluster(
+                        key,factory,nano,site,facing,t2 ? 3 : 2,rows);
                     if (slot < 0) continue;
                     Arm(key);
                     aiTerrainMgr.SetLayoutInt(stem + ".serial", serial + 1);
@@ -73,12 +94,33 @@ namespace TacticalLayout {
         return false;
     }
 
+    bool FactoryReservation(const string& in name,
+        AIFloat3& out pos, int& out reservationSlot) {
+        CCircuitDef@ factory=ai.GetCircuitDef(name);
+        if (factory is null) { reservationSlot=-1; return false; }
+        const string stem=ROOT+"."+factory.id;
+        const int serial=aiTerrainMgr.GetLayoutInt(stem+".serial",0);
+        if (serial<=0) { reservationSlot=-1; return false; }
+        reservationSlot=aiTerrainMgr.GetLayoutInt(
+            stem+"."+(serial-1)+".factory_slot",-1);
+        if (reservationSlot<0) return false;
+        if (aiTerrainMgr.GetReservationState(reservationSlot)!=0
+            || !aiTerrainMgr.IsReservationBuildable(reservationSlot)) {
+            reservationSlot=-1;
+            return false;
+        }
+        pos=aiTerrainMgr.GetReservationPos(reservationSlot);
+        return pos.x>=0.0f && pos.z>=0.0f;
+    }
+
     void Prepare(IUnitTask@ task) {
         IBuilderTask@ build = cast<IBuilderTask>(task);
         if (build is null || build.buildDef is null || build.GetBuildType() != int(Task::BuildType::FACTORY)) return;
         // Remote objectives keep their own anchor and ordinary shared claims.
         // A home plan must never redirect a remote expansion request.
         const AIFloat3 anchor = build.GetBuildPos();
+        AiPreferFactoryFacing(task,LayoutHelpers::FacingToward(
+            anchor,Lanes::NearestEnemyStart(anchor)));
         if (anchor.x < 0.f || anchor.z < 0.f
             || MapHelpers::SqDist(anchor, Global::Map::StartPos) > 1024.f * 1024.f) return;
         Plan(build.buildDef.GetName(), anchor);

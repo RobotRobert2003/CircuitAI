@@ -315,6 +315,8 @@ public:
 	// this def below fire at will (hold or return fire); see CCircuitUnit::CmdSetFireState.
 	void SetAlwaysOpenFire(bool v) { alwaysOpenFire = v; }
 	bool IsAlwaysOpenFire() const { return alwaysOpenFire; }
+	void SetSurfaceFireOnly(bool v) { surfaceFireOnly = v; }
+	bool IsSurfaceFireOnly() const { return surfaceFireOnly; }
 	void SetMoveState(MoveT mt) { moveState = mt; }
 	void SetReloadTime(int time) { reloadTime = time; }
 
@@ -483,6 +485,7 @@ private:
 	float maxShield;
 	FireT fireState;
 	bool alwaysOpenFire = false;
+	bool surfaceFireOnly = false;
 	MoveT moveState;
 	int reloadTime;  // frames in ticks
 	int category;

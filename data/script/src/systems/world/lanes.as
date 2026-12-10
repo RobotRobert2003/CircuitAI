@@ -96,7 +96,8 @@ namespace Lanes {
     {
         return Global::RoleSettings::Tech::LanesEnabled
             && ((Global::RoleSettings::Tech::ExperimentalBuild && Global::AISettings::Role == AiRole::TECH)
-            || (Global::RoleSettings::Air::ExperimentalBuild && Global::AISettings::Role == AiRole::AIR));
+            || (Global::RoleSettings::Air::ExperimentalBuild && Global::AISettings::Role == AiRole::AIR)
+            || Global::AISettings::Role == AiRole::TACTICAL);
     }
 
     int calcs = 0;
@@ -279,6 +280,13 @@ namespace Lanes {
                 + ((aiBattle.GetLaneFront(i) >= 0.0f) ? (", enemy from " + int(aiBattle.GetLaneFront(i) * 100) + "%") : ""), 1);
         }
         LogAttackPlan();
+        if(Global::AISettings::Role==AiRole::TACTICAL) {
+            const AIFloat3 target=EnemyStartForRole(AiRole::TACTICAL);
+            GenericHelpers::LogUtil("[TACTICAL][Lane] target="
+                +int(target.x)+","+int(target.z)
+                +" hover="+BestLaneTo(HOVER,target)
+                +" amphibious="+BestLaneTo(AMPH,target),1);
+        }
         WaterTheatres::Analyse(ours, theirs);
         StrategicSites::Analyse(ours, theirs);
         if (overlay) PublishOverlay(false); // refresh the cache without extending the display window
@@ -296,6 +304,58 @@ namespace Lanes {
             if (aiBattle.GetLaneClass(i) != cls) continue;
             const float s = (1.0f + aiBattle.GetLaneThreat(i)) * aiBattle.GetLaneLength(i) / (1.0f + aiBattle.GetLaneWidth(i) * 0.001f);
             if (s < bestScore) { bestScore = s; best = i; }
+        }
+        return best;
+    }
+
+    AIFloat3 EnemyStartForRole(AiRole role)
+    {
+        const array<AIFloat3> enemies=EnemyStarts();
+        float bestDistance=1e30f;
+        AIFloat3 best(-1.0f,0.0f,-1.0f);
+        StartSpot@[]@ spots=Global::Map::Config.StartSpots;
+        if(spots is null) return best;
+        for(uint i=0;i<enemies.length();++i) {
+            for(uint j=0;j<spots.length();++j) {
+                if(spots[j].aiRole!=role) continue;
+                const float d=enemies[i].SqDistance2D(spots[j].pos);
+                if(d<bestDistance) {
+                    bestDistance=d;
+                    best=enemies[i];
+                }
+            }
+        }
+        if(best.x<0.0f) {
+            const AIFloat3 mirror(
+                float(AiTerrainWidth())-Global::Map::StartPos.x,0.0f,
+                float(AiTerrainHeight())-Global::Map::StartPos.z);
+            for(uint i=0;i<enemies.length();++i) {
+                const float d=enemies[i].SqDistance2D(mirror);
+                if(d<bestDistance) {
+                    bestDistance=d;
+                    best=enemies[i];
+                }
+            }
+        }
+        return best;
+    }
+
+    int BestLaneTo(int cls,const AIFloat3& in destination)
+    {
+        if(destination.x<0.0f) return -1;
+        int best=-1;
+        float bestEndpoint=1e30f,bestRoute=1e30f;
+        for(int i=0;i<aiBattle.GetLaneCount();++i) {
+            if((aiBattle.GetLaneMask(i)&(1<<cls))==0) continue;
+            const float endpoint=aiBattle.GetLanePoint(i,1.0f).SqDistance2D(destination);
+            const float route=(1.0f+aiBattle.GetLaneThreat(i))*aiBattle.GetLaneLength(i)
+                /(1.0f+aiBattle.GetLaneWidth(i)*0.001f);
+            if(endpoint<bestEndpoint
+                || (abs(endpoint-bestEndpoint)<1.0f && route<bestRoute)) {
+                best=i;
+                bestEndpoint=endpoint;
+                bestRoute=route;
+            }
         }
         return best;
     }

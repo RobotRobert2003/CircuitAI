@@ -1,0 +1,15 @@
+{
+  "stop_minute": 22,
+  "expect": [
+    {"key": "t2-plant", "pattern": "\\[TACTICAL\\]\\[T2\\] (armavp|coravp|legavp) ordered .* at [1-9][0-9]*,[1-9][0-9]*", "scope": "test", "by_minute": 18},
+    {"key": "t2-crew", "pattern": "\\[TACTICAL\\]\\[T2\\] construction crew ready 3/3", "scope": "test", "after_key": "t2-plant", "by_minute": 22},
+    {"key": "amphibious-wave", "pattern": "\\[TACTICAL\\]\\[Amph\\] wave=1 queued ([5-9]|10)/([5-9]|10) at (armavp|coravp|legavp) (armcroc|corsala|corparrow|legfloat)", "scope": "test", "after_key": "t2-crew", "by_minute": 20},
+    {"key": "amphibious-repeat", "pattern": "\\[TACTICAL\\]\\[Amph\\] wave=2 queued ([5-9]|10)/([5-9]|10) at (armavp|coravp|legavp) (armcroc|corsala|corparrow|legfloat)", "scope": "test", "after_key": "amphibious-wave", "by_minute": 22}
+  ],
+  "forbid": [
+    {"key": "amphibious-single", "pattern": "\\[TACTICAL\\]\\[Amph\\] wave=[0-9]+ queued [1-4]/", "scope": "test"},
+    {"key": "amphibious-oversize", "pattern": "\\[TACTICAL\\]\\[Amph\\] wave=[0-9]+ queued (1[1-9]|[2-9][0-9])/", "scope": "test"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "test"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

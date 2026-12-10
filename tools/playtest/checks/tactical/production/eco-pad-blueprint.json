@@ -1,0 +1,13 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {"key": "pad-reserved", "pattern": "\\[FRONT\\]\\[Pad\\] pad 0 at .* turrets=16 afusBays=4 converterBays=", "scope": "any", "by_minute": 2},
+    {"key": "blueprint-requested", "pattern": "\\[TacticalBlueprint\\] requested team=0", "scope": "any", "after_key": "pad-reserved", "by_minute": 2},
+    {"key": "blueprint-visible", "pattern": "\\[TacticalBlueprint\\] ready=true slots=[1-9]\\d* zones=[1-9]\\d*", "scope": "any", "after_key": "blueprint-requested", "by_minute": 4}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "widget", "pattern": "Error in.*gui_barb_(team_link|plans)|Error in.*tactical_blueprint", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

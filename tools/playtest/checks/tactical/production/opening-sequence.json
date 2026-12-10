@@ -1,0 +1,15 @@
+{
+  "stop_minute": 8,
+  "expect": [
+    {"key": "eco-pad", "pattern": "\\[FRONT\\]\\[Pad\\] pad 0 at=", "scope": "any", "by_minute": 4},
+    {"key": "first-constructor", "pattern": "\\[TACTICAL\\]\\[Production\\] step=constructor constructors=0/3 fast=0 combat=0", "scope": "test", "by_minute": 4},
+    {"key": "assault-opening", "pattern": "\\[TACTICAL\\]\\[Production\\] step=fast-assault constructors=1/3 fast=4 combat=4", "scope": "test", "after_key": "first-constructor", "by_minute": 6},
+    {"key": "three-constructors", "pattern": "\\[TACTICAL\\]\\[Production\\] step=constructor constructors=2/3 fast=5 combat=5", "scope": "test", "after_key": "assault-opening", "by_minute": 7},
+    {"key": "earned-fourth-constructor", "pattern": "\\[TACTICAL\\]\\[Production\\] step=constructor constructors=3/4 fast=5 combat=8", "scope": "test", "after_key": "three-constructors", "by_minute": 8}
+  ],
+  "forbid": [
+    {"key": "early-constructor-spam", "pattern": "\\[TACTICAL\\]\\[Production\\] step=constructor constructors=1/3 fast=[0-3] combat=[0-3]", "scope": "test"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "test"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

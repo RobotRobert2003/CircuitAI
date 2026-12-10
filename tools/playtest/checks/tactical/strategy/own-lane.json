@@ -1,0 +1,12 @@
+{
+  "stop_minute": 8,
+  "expect": [
+    {"key": "tactical-lane-target", "pattern": "\\[TACTICAL\\]\\[Lane\\] target=[1-9][0-9]*,[1-9][0-9]* hover=-?[0-9]+ amphibious=-?[0-9]+", "scope": "test", "by_minute": 5},
+    {"key": "tactical-lane-settled", "pattern": "\\[TACTICAL\\]\\[Lane\\] target=[1-9][0-9]*,[1-9][0-9]* hover=[0-9]+ amphibious=[0-9]+", "scope": "test", "after_key": "tactical-lane-target", "by_minute": 8}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "test"},
+    {"key": "invariant", "pattern": "\\[INVARIANT\\].*lane", "scope": "test"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

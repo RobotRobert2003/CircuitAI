@@ -1,0 +1,12 @@
+{
+  "stop_minute": 8,
+  "expect": [
+    {"key": "surface-fire-held", "pattern": "\\[SurfaceFire\\] PASS surface-only fire hold while submerged", "scope": "any", "by_minute": 8}
+  ],
+  "forbid": [
+    {"key": "fire-in-water", "pattern": "\\[SurfaceFire\\] BAD firing", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SurfaceFire\\] INVALID", "scope": "any"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

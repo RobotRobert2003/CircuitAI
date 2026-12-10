@@ -45,7 +45,11 @@
 // 1 s tick. Log [FRONT][Pad].
 namespace FrontEcoPad {
     const string PAD = "front.pad";
-    bool On() { return Global::RoleSettings::Front::EcoPad && Global::AISettings::Role == AiRole::FRONT; }
+    bool On() {
+        if (Global::AISettings::Role == AiRole::FRONT) return Global::RoleSettings::Front::EcoPad;
+        if (Global::AISettings::Role == AiRole::TACTICAL) return Global::RoleSettings::Tactical::EcoPad;
+        return false;
+    }
 
     class Pad {
         string key;

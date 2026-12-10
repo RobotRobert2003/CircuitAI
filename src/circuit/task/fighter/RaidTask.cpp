@@ -276,6 +276,14 @@ bool CRaidTask::FindTarget()
 	const bool isDefender = basePos.SqDistance2D(pos) < sqBaseRange;
 
 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
+	if (cdef->IsSurfaceFireOnly()
+		&& cdef->IsInWater(map->GetElevationAt(pos.x, pos.z), pos.y)) {
+		leader->TrySetFireState(CCircuitDef::FireType::HOLD);
+		return false;
+	}
+	if (cdef->IsSurfaceFireOnly()) {
+		leader->TrySetFireState(cdef->GetFireState());
+	}
 	CEnemyInfo* bestTarget = nullptr;
 	CEnemyInfo* worstTarget = nullptr;
 	urgentPositions.clear();

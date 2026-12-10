@@ -2961,11 +2961,23 @@ void CMilitaryManager::UpdateSpamFireHold()
 	bool refreshed = false;
 	for (const auto& kv : circuit->GetTeamUnits()) {
 		CCircuitUnit* unit = kv.second;
+		IUnitTask* task = unit->GetTask();
 		CCircuitDef* cdef = unit->GetCircuitDef();
+		if (cdef->IsSurfaceFireOnly() && !unit->IsDead()
+			&& task != nullptr && task->GetType() != IUnitTask::Type::PLAYER
+			&& !task->IsExternalControlled()) {
+			const AIFloat3& pos = unit->GetPos(frame);
+			const bool submerged = cdef->IsInWater(
+				circuit->GetMap()->GetElevationAt(pos.x, pos.z), pos.y);
+			const CCircuitDef::FireT want = submerged
+				? CCircuitDef::FireType::HOLD : cdef->GetFireState();
+			unit->TrySetFireState(want);
+			if (submerged && unit->GetTarget() != nullptr)
+				unit->CmdSetTarget(nullptr);
+		}
 		if (!cdef->IsAttrRanged()) continue;
 		const RangedPolicy& p = cdef->GetRangedPolicy();
 		if (!p.fireAtWill || p.alwaysFireAtWill || p.coordinated || !p.HasSpam()) continue;
-		IUnitTask* task = unit->GetTask();
 		if (unit->IsDead() || task == nullptr || task->GetType() == IUnitTask::Type::NIL
 			|| task->GetType() == IUnitTask::Type::PLAYER || task->IsExternalControlled()) continue;
 		// The ranged controller (the ENGAGE task or a controller lease of a ranged hull,
