@@ -215,7 +215,10 @@ namespace SeaFactories {
         return true;
     }
     IUnitTask@ Recruit(CCircuitUnit@ yard, CCircuitDef@ d, Task::RecruitType type, bool funded=false, bool urgent=false) {
-        if (d is null || !d.IsAvailable(ai.frame) || !yard.circuitDef.CanBuild(d) || !RR04HeavyAllowed(yard,d)) return null;
+        if (d is null || !d.IsAvailable(ai.frame) || !yard.circuitDef.CanBuild(d)
+            || !RR04HeavyAllowed(yard,d)
+            || (SeaCombat::MissileShip(d)
+                && !SeaCombat::MissileShipReady(UnitHelpers::GetSideForUnitName(d.GetName())))) return null;
         IUnitTask@ t=aiFactoryMgr.Enqueue(TaskS::Recruit(type,Task::Priority::HIGH,d,yard.GetPos(ai.frame),64.0f));
         if (t !is null) {
             if (urgent) urgentProducts.set(""+yard.id,int(d.id)); else urgentProducts.delete(""+yard.id);
@@ -328,7 +331,8 @@ namespace SeaFactories {
         for (uint i=0;i<names.length();++i) {
             CCircuitDef@ d=ai.GetCircuitDef(names[i]);
             if (d is null || !d.IsAvailable(ai.frame) || !yard.circuitDef.CanBuild(d)
-                || !RR04HeavyAllowed(yard,d)) weights[i]=0;
+                || !RR04HeavyAllowed(yard,d)
+                || (SeaCombat::MissileShip(d) && !SeaCombat::MissileShipReady(side))) weights[i]=0;
             total+=weights[i];
         }
         if (total<=0) return null;
@@ -390,6 +394,21 @@ namespace SeaFactories {
         if (task !is null) return task;
         @task=RR04CoreCapital(yard,side);
         if (task !is null) return task;
+        const int fastSubs=assault is null ? 0
+            : assault.count+aiFactoryMgr.GetPendingRecruitCount(assault);
+        CCircuitDef@ rearSub=ai.GetCircuitDef(side=="armada" ? "armserp"
+            : side=="cortex" ? "corssub" : "leganavyheavysub");
+        const int wantedRear=SeaMath::SubmarineBattleRearTarget(fastSubs,
+            AiMax(1,Global::RoleSettings::Sea::SubmarineBattleFastShips));
+        if (rearSub !is null
+            && rearSub.count+aiFactoryMgr.GetPendingRecruitCount(rearSub)<wantedRear) {
+            @task=Recruit(yard,rearSub,Task::RecruitType::FIREPOWER);
+            if (task !is null) {
+                GenericHelpers::LogUtil("[SEA][SubBattle] rear recruit="
+                    +rearSub.GetName()+" fast="+fastSubs+" target="+wantedRear,1);
+                return task;
+            }
+        }
         CCircuitDef@ fusion=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(side));
         const int completedFusions=fusion is null ? 0 : AiMax(0,fusion.count-aiBuilderMgr.GetUnfinishedCount(fusion));
         if (completedFusions>=Global::RoleSettings::Sea::RR04LateFusions)
@@ -400,9 +419,11 @@ namespace SeaFactories {
             @task=RR04Count(yard,UnitHelpers::GetNavalRadarShipNameForSide(side),1);
             if (task !is null) return task;
         }
-        @task=RR04Count(yard,UnitHelpers::GetNavalMissileShipNameForSide(side),
-            Global::RoleSettings::Sea::RR04MissileShips);
-        if (task !is null) return task;
+        if (SeaCombat::MissileShipReady(side)) {
+            @task=RR04Count(yard,UnitHelpers::GetNavalMissileShipNameForSide(side),
+                Global::RoleSettings::Sea::RR04MissileShips);
+            if (task !is null) return task;
+        }
         const bool heavyFleet=aiMilitaryMgr.armyCost>=Global::RoleSettings::Sea::RR04HeavyFleetMetal;
         if (!seaWon && heavyFleet) {
             const string antiSwarm=side=="armada" ? "armlship" : side=="cortex" ? "corfship" : "leganavyantiswarm";
@@ -621,6 +642,7 @@ namespace SeaFactories {
             for (uint i=0; i<names.length(); ++i) {
                 CCircuitDef@ d=ai.GetCircuitDef(names[i]);
                 if (d is null || !yard.circuitDef.CanBuild(d) || !d.IsAvailable(ai.frame)) continue;
+                if (SeaCombat::MissileShip(d) && !SeaCombat::MissileShipReady(side)) continue;
                 if (SeaMath::Missing(goals[i],d.count,aiFactoryMgr.GetPendingRecruitCount(d),1)>0) {
                     IUnitTask@ t=Recruit(yard,d,Task::RecruitType::FIREPOWER); if (t !is null) return t;
                 }

@@ -1,0 +1,14 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "pair", "pattern": "\\[SEA\\]\\[SubBattle\\] pair body=0 fast=\\d+ ships=4 rear=\\d+ ships=1", "scope": "any", "by_minute": 1},
+    {"key": "rear-station", "pattern": "\\[SEA\\]\\[SubBattle\\] rear=\\d+ target=-?\\d+ station=\\d+,\\d+", "scope": "any", "after_key": "pair", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

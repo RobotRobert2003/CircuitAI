@@ -1,0 +1,20 @@
+{
+  "name": "legion-frigate-hover-cover",
+  "description": "Five Legion frigates must hold from hovers until ten nearby light assault boats provide the configured two scouts per frigate.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/legion-frigate-hover-cover.json",
+  "settings": {
+    "ScoutOpeningChance": "0.0",
+    "LegionFrigateHoverScoutsPerShip": "2"
+  },
+  "groups": [
+    {"unit": "legfrad", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "legnavyfrigate", "team": 0, "count": 5, "position": [2400, 4400], "columns": 5, "spacing": 100},
+    {"unit": "legnavyscout", "team": 0, "count": 9, "position": [2300, 4500], "columns": 9, "spacing": 80, "after_seconds": 30},
+    {"unit": "legnavyscout", "team": 0, "count": 1, "position": [2300, 4600], "after_seconds": 50},
+    {"unit": "corhal", "team": 1, "count": 1, "position": [3000, 4400], "after_seconds": 45}
+  ]
+}

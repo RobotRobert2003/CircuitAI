@@ -67,6 +67,12 @@ resurrection on their connected water body precede repair work, scans refresh
 every two seconds, and nearby wrecks are no longer rejected by fleet-sector
 ownership. Threat-path safety still prevents unsafe recovery routes.
 
+Ground FRONT groups admit a contact or Commander Intercept target only when at
+least one member's movement area can reach that position. Reserve, brush,
+assault, escort, interceptor and preferred-fire decisions therefore ignore
+surface sea targets on the other side of terrain instead of holding a land
+push or issuing projected moves toward an unreachable shoreline.
+
 ## TECH flank launch and bounded route dispatch
 
 The dedicated TECH flank lab is a two-stage route owner. Its completed factory
@@ -669,8 +675,11 @@ the allied SEA starts to the opposing naval starts. The finite gather carries
 that selected water endpoint and its sector radius into the promoted native
 ATTACK task. Native target selection then ignores contacts outside the assigned
 side, and with no visible target it routes toward that own enemy coast instead
-of choosing a global front. Focused attack tasks do not merge with another
-coast's attack task.
+of choosing a global front. Native ATTACK keeps the battlefield water route
+cached and reissues bounded FIGHT waypoints every three seconds, so a released
+fleet continues creeping when the enemy-target id is `-1` while still engaging
+contacts it meets. Focused attack tasks do not merge with another coast's
+attack task.
 The `sealanes` widget publication uses that same native assignment and
 shortest legal naval route. Its contact marker is also restricted to the
 assigned sector, so the GUI cannot display a cross-map lane while the fleet
@@ -1042,6 +1051,82 @@ destroyed hulls cannot accumulate as a game-long enemy army. The minimum attack
 count is an admission gate: a DEFEND
 gather waits for it before launch, but an already-attacking fleet does not stop
 when losses put it below that floor. True casualty recovery remains separate.
+After a normal main-fleet release, `SquadWaveGrowth=2` raises the next
+regrouped attack's requirement by two live hulls, so repeated attacks do not
+reuse the same fleet size while production has been reinforcing it.
+Any incomplete fleet packet is exempt from the admission count while an
+observed enemy is within the home harbor or the ships' local task-force radius:
+one or more available hulls may release immediately to defend after the
+one-second harbor-release debounce, which lets units created in the same
+callback batch join one packet. Main-fleet hulls resume their normal attack
+mission after the next complete attack packet; they first hold at the 20% lane
+rally and cannot trickle out as one- and two-ship ATTACK tasks. The opening
+light-assault gather instead withdraws to its home rally after the contact
+disappears.
+Normal main-fleet attacks use a persistent per-water wave count. The first
+wave uses `SquadMinShips`; every later wave requires the actual number committed
+by the previous normal attack plus `SquadWaveGrowth` (2 in
+`experimental_balanced`). Emergency defense and maintenance regroup do not
+replace that history. Survivors from a health or harbor fallback are reserved
+into the next packet, so an 11-ship wave that fell back requires 13 ships
+before its next attack, and a 3-ship emergency defense waits for 5 before it
+becomes an offensive wave.
+Main-fleet emergency ATTACK tasks remain in the authorization census so their
+harbor-defense flag is cleared when the threat expires; the task then remains
+in rally rearm ownership until the next complete packet absorbs it.
+Once SEA has reached T2, each normal attack packet keeps a per-water frontline
+core. The first packet needs two completed direct-combat T2 hulls
+(cruiser/destroyer, anti-swarm, battleship or flagship); every later normal
+packet needs the previous packet's actual frontline count plus two. The count
+is persisted through packet deletion and save/load and does not reset when the
+prior wave is lost. Emergency harbor defense and recovery maintenance remain
+exempt because they are not new attack waves. Direct fleet consolidation leaves
+phase-zero/phase-one packet members alone, so cheap T1 arrivals cannot bypass
+the admission gate.
+Released native main fleets also evaluate one combat-local average-health value
+per task. The sample is anchored on the nearest live enemy contact, or on the
+member most advanced toward the assigned enemy goal when contact is absent.
+Only members inside the configured fleet-screen radius enter the average, so
+reinforcements still at the rear cannot raise it. Below 60% the ATTACK task
+stops accepting the offensive objective and regroups at that body's persisted
+20% lane rally, using a 70% resume threshold to avoid oscillation. Home-harbor
+emergencies still take precedence; individual repair/retreat owners remain
+responsible for damaged hulls while the surviving task holds the fallback
+point.
+T2 submarine combat can form stable 4+1 battle groups. Four faction fast
+assault subs (`armsubk`, `corshark`, or `leganavybattlesub`) screen one
+long-range sub (`armserp`, `corssub`, or `leganavyheavysub`). Both cohorts
+wait for the complete 4+1 pair, the rear sub inherits the screen's target, and
+its route stays behind the fast line at its own firing range. Production adds
+one rear sub for each completed set of four fast subs.
+Cheap Legion drone definitions (`legdrone`, `legheavydrone`, and
+`legheavydronesmall`) do not add to SEA's T2 air-response cost. They can still
+be handled by normal combat, but they cannot keep the T2 yard replacing combat
+hulls with additional anti-air ships.
+Commissioned T2 naval AA is owned by the same finite packet/main-fleet task as
+the surface line, including the first opening AA ships. It no longer falls
+through to an independent default AA task that can wander away before a
+flagship exists.
+Legion's hover-blind `legnavyfrigate` stays at the fleet's lane rally while an
+armed hover is in reach unless at least one `legnavydestro` or two
+`legnavyscout` units per frigate are nearby. Support is counted from live units
+on the same connected water body inside the screen radius; global fleet counts
+cannot make an isolated frigate fight a hover.
+Missile cruisers are artillery, not frontline T2. Every SEA production path
+requires ten completed frontline T2 combat hulls before it may admit a missile
+ship. Pending/building hulls, submarines, AA, radar/jammer and anti-nuke ships
+do not satisfy that gate.
+Fast assault submarines are urgent anti-sub counters, not the default T2 bulk
+fleet. Their response starts at three hulls; every additional assault sub above
+that floor requires two completed frontline T2 surface ships. A large enemy
+submarine count therefore expands the request, but cannot make the T2 yard
+produce an unbounded run of assault submarines while its surface core is
+missing.
+Home-defense state is now distinct from an ordinary contact beside the moving
+fleet: a down-lane enemy may keep ATTACK permission but cannot switch the task's
+objective back to its harbor. An active fleet also remains committed through a
+near-equal fight; scripted maintenance regroup now requires more than 150% of
+the fleet's local metal rather than any numerical enemy advantage.
 Maintenance is bounded to one cycle per 30 simulation seconds and connected
 water body. This is AngelScript policy over the existing native gather/transfer
 APIs; C++ only preserves the launch gate and suppresses the generic formation

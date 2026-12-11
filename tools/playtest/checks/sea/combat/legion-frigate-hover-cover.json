@@ -1,0 +1,14 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "hold", "pattern": "\\[SEA\\]\\[LegionHover\\] hold body=0 frigates=5 scouts=9 destroyers=0", "scope": "any", "by_minute": 1.5},
+    {"key": "clear", "pattern": "\\[SEA\\]\\[LegionHover\\] clear body=0 frigates=5 scouts=10 destroyers=0", "scope": "any", "after_key": "hold", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

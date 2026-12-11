@@ -1,0 +1,22 @@
+{
+  "name": "sea-fleet-health-fallback",
+  "description": "A released main fleet must leave its coast advance when average health falls below 60%, then resume after the fleet reaches 70%.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-fleet-health-fallback.json",
+  "settings": {
+    "ScoutOpeningChance": "0.0",
+    "FleetAverageHealthFallback": "0.60",
+    "FleetAverageHealthResume": "0.70"
+  },
+  "groups": [
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corroy", "team": 0, "count": 5, "position": [2400, 4400], "columns": 5, "spacing": 90}
+  ],
+  "health_events": [
+    {"team": 0, "unit": "corroy", "count": 5, "percent": 40, "second": 30},
+    {"team": 0, "unit": "corroy", "count": 5, "percent": 70, "second": 60}
+  ]
+}

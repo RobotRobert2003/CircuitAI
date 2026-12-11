@@ -13,6 +13,7 @@ namespace SeaSubmarines {
     const float MinimumWaterDepth=-20.0f;
     class Focus { int target=-1, body=-1; AIFloat3 position; }
     dictionary focusCells;
+    dictionary battlePartners, battlePairLogs;
     class Squad {
         int body=-1, target=-1, reportedTarget=-999, cohorts=0, ships=0, reportFrame=-100000;
         float metal=0, targetMetal=0;
@@ -24,6 +25,108 @@ namespace SeaSubmarines {
     void BeginDecisions() { focusCells.deleteAll(); }
     bool CombatContact(int flags) {
         return (flags&(1|8|128))==0 && (flags&2)!=0;
+    }
+    bool FastBattleSub(const CCircuitDef@ definition) {
+        if (definition is null) return false;
+        const string name=definition.GetName();
+        return name=="armsubk" || name=="corshark" || name=="leganavybattlesub";
+    }
+    bool RearBattleSub(const CCircuitDef@ definition) {
+        if (definition is null) return false;
+        const string name=definition.GetName();
+        return name=="armserp" || name=="corssub" || name=="leganavyheavysub";
+    }
+    bool BattleMember(SeaOperations::Cohort@ group) {
+        if (!Global::RoleSettings::Sea::SubmarineBattleGroups || group is null) return false;
+        const CCircuitDef@ definition=ai.GetCircuitDef(group.defId);
+        return FastBattleSub(definition) || RearBattleSub(definition);
+    }
+    bool BattleRear(SeaOperations::Cohort@ group) {
+        return group !is null && RearBattleSub(ai.GetCircuitDef(group.defId));
+    }
+    bool BattlePartner(SeaOperations::Cohort@ group,int &out serial) {
+        serial=-1;
+        return group !is null && battlePartners.get(""+group.serial,serial);
+    }
+    bool BattleReady(SeaOperations::Cohort@ group) {
+        if (!BattleMember(group)) return false;
+        int partnerSerial=-1;
+        if (!BattlePartner(group,partnerSerial)) return false;
+        SeaOperations::Cohort@ partner=SeaOperations::BySerial(partnerSerial);
+        if (partner is null || partner.body!=group.body) return false;
+        SeaOperations::Cohort@ fast=FastBattleSub(ai.GetCircuitDef(group.defId)) ? group : partner;
+        SeaOperations::Cohort@ rear=RearBattleSub(ai.GetCircuitDef(group.defId)) ? group : partner;
+        return fast !is null && rear !is null
+            && int(fast.ids.length())>=AiMax(1,Global::RoleSettings::Sea::SubmarineBattleFastShips)
+            && rear.ids.length()>=1;
+    }
+    void AssignBattleGroups() {
+        battlePartners.deleteAll();
+        if (!Global::RoleSettings::Sea::SubmarineBattleGroups) {
+            battlePairLogs.deleteAll();
+            return;
+        }
+        const float radius=AiMax(1.0f,Global::RoleSettings::Sea::SubmarineBattleJoinRadius);
+        dictionary assigned;
+        for (uint r=0;r<SeaOperations::groups.length();++r) {
+            SeaOperations::Cohort@ rear=SeaOperations::groups[r];
+            if (!BattleRear(rear) || rear.ids.length()==0) continue;
+            SeaOperations::Cohort@ best=null; float nearest=radius*radius;
+            for (uint f=0;f<SeaOperations::groups.length();++f) {
+                SeaOperations::Cohort@ fast=SeaOperations::groups[f];
+                if (!FastBattleSub(ai.GetCircuitDef(fast.defId)) || fast.body!=rear.body
+                    || assigned.exists(""+fast.serial)
+                    || int(fast.ids.length())<AiMax(1,Global::RoleSettings::Sea::SubmarineBattleFastShips))
+                    continue;
+                const float distance=MapHelpers::SqDist(fast.centre,rear.centre);
+                if (distance<nearest) { nearest=distance; @best=fast; }
+            }
+            if (best is null) continue;
+            assigned.set(""+best.serial,true);
+            battlePartners.set(""+best.serial,rear.serial);
+            battlePartners.set(""+rear.serial,best.serial);
+            const string pair=best.serial+":"+rear.serial;
+            if (!battlePairLogs.exists(pair)) {
+                battlePairLogs.set(pair,true);
+                GenericHelpers::LogUtil("[SEA][SubBattle] pair body="+best.body
+                    +" fast="+best.serial+" ships="+best.ids.length()
+                    +" rear="+rear.serial+" ships="+rear.ids.length(),1);
+            }
+        }
+    }
+    int BattleTarget(SeaOperations::Cohort@ rear) {
+        if (!BattleRear(rear)) return -1;
+        int serial=-1;
+        if (!BattlePartner(rear,serial)) return -1;
+        SeaOperations::Cohort@ screen=SeaOperations::BySerial(serial);
+        return screen is null ? -1 : screen.target;
+    }
+    bool BattleRearStation(SeaOperations::Cohort@ rear,const AIFloat3 &in targetPosition,
+        float range,AIFloat3 &out station) {
+        station=rear is null ? AIFloat3(-1,0,-1) : rear.centre;
+        if (!BattleRear(rear)) return false;
+        int serial=-1;
+        if (!BattlePartner(rear,serial)) return false;
+        SeaOperations::Cohort@ screen=SeaOperations::BySerial(serial);
+        if (screen is null || screen.ids.length()==0) return false;
+        const AIFloat3 from=screen.centre;
+        AIFloat3 direction=targetPosition-from;
+        const float screenDistance=sqrt(direction.x*direction.x+direction.z*direction.z);
+        if (screenDistance>1 && targetPosition.x>=0) {
+            direction=AIFloat3(-direction.x/screenDistance,0,-direction.z/screenDistance);
+            const float desired=AiMax(0.0f,AiMin(
+                AiMax(0.0f,range*.90f),
+                screenDistance+Global::RoleSettings::Sea::SubmarineBattleRearGap));
+            station=targetPosition+(from-targetPosition).Normalize2D()*desired;
+            station.y=0;
+            return aiBattle.WaterBody(station,false)==rear.body;
+        }
+        AIFloat3 forward=screen.goal-screen.centre;
+        const float length=AiMax(1.0f,sqrt(forward.x*forward.x+forward.z*forward.z));
+        direction=AIFloat3(forward.x/length,0,forward.z/length);
+        station=screen.centre-direction
+            *Global::RoleSettings::Sea::SubmarineBattleRearGap;
+        return aiBattle.WaterBody(station,false)==rear.body;
     }
     void BuildSquads(int contacts) {
         array<string>@ previous=squads.getKeys();
@@ -255,6 +358,7 @@ namespace SeaSubmarines {
     void Reset() {
         ready=false; shorelineSectors.resize(0); owners.deleteAll(); expiry.deleteAll();
         replacementLines.resize(0); focusCells.deleteAll(); squads.deleteAll();
+        battlePartners.deleteAll(); battlePairLogs.deleteAll();
     }
     void Init() {
         if (ready) return;

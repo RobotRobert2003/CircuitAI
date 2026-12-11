@@ -175,7 +175,7 @@ bool CBattleSquads::LaneClear(const Squad& s, const BattleSquadTemplate& t)
     auto world = military->GetRangedWorld();
     world->Refresh();  // idempotent per frame
     for (const auto& c : world->Contacts()) {
-        if (c.pos.y < -20.f) continue;   // under water: not this lane's fight
+        if (c.pos.y < -20.f || !GroundReachable(s, c.pos)) continue;
         if (c.def != nullptr) {
             if (c.def->IsAbleToFly()) continue;
             if (!c.mobile && !c.armed) continue;          // eco and walls do not hold a lane
@@ -231,7 +231,8 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
     int armedPick = -1, otherPick = -1, stickyPick = -1; float armedD = 0.f, otherD = 0.f;
     for (int i : nearby) {
         const auto& c = contacts[i];
-        if (c.def == nullptr || c.ghost || !c.mobile || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
+        if (c.def == nullptr || c.ghost || !c.mobile || c.def->IsAbleToFly() || c.pos.y < -20.f
+            || !GroundReachable(s, c.pos)) continue;
         const float d = guarded(c.pos);
         if (d > alert2) continue;
         if (c.armed) hostile += c.cost * HealthShare(c);
@@ -265,7 +266,8 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
         float resist = 0.f, nearD = 0.f; int sticky = -1;
         for (int i : nearby) {
             const auto& c = contacts[i];
-            if (c.def == nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f || (c.mobile && c.ghost)) continue;
+            if (c.def == nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f
+                || (c.mobile && c.ghost) || !GroundReachable(s, c.pos)) continue;
             resist += c.cost * HealthShare(c) * (c.mobile ? 1.f : t.staticWeight);
             const float d = c.pos.SqDistance2D(centre);
             if (c.mobile && (advanceAim < 0 || d < nearD)) { advanceAim = i; nearD = d; }
@@ -321,7 +323,8 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
         int pick = -1; float pickD = 0.f;
         if (!reserveGuns.empty()) for (int i : nearby) {
             const auto& c = contacts[i];
-            if (c.def == nullptr || c.ghost || c.mobile || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
+            if (c.def == nullptr || c.ghost || c.mobile || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f
+                || !GroundReachable(s, c.pos)) continue;
             if (!c.def->IsRoleArty() && c.groundRange < t.snipeMinRange) continue;
             const float d = c.pos.SqDistance2D(s.post);
             if (d > snipe2 || (pick >= 0 && d >= pickD)) continue;

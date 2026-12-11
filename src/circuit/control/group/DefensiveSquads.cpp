@@ -441,6 +441,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     auto w=military->GetRangedWorld(); w->Refresh();
     const auto& contacts=w->Contacts();
     const CRangedWorld::Contact* target=nullptr;
+    bool unreachableTarget=false;
     float nearest=1e30f, hostile=0.f, defenders=0.f;
     bool defendersKnown=true;
     AIFloat3 search=s.goal;
@@ -482,12 +483,17 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     for(int i:nearby) {
         const auto& c=contacts[i];
         if(c.pos.SqDistance2D(search)>SQUARE(t.engageRadius)) continue;
-        if(s.defense==1 && c.id==s.focus) { target=&c; break; }
+        if(s.defense==1 && c.id==s.focus) {
+            if(GroundReachable(s,c.pos)) target=&c;
+            else unreachableTarget=true;
+            break;
+        }
         const auto* known=c.def ? c.def : c.seenDef;
         if(!known && !c.airDot) defendersKnown=false;
         if(known && known->IsMobile() && known->IsAttacker() && !known->IsAbleToFly()) hostile+=known->GetCostM();
         if(known && !known->IsAbleToFly() && known->IsAttacker()) defenders+=known->GetCostM();
         if(!c.def || c.def->IsAbleToFly() || c.pos.y<-20.f) continue;
+        if(!GroundReachable(s,c.pos)) continue;
         if(s.defense==1) continue;
         if(!c.los || (!c.armed && s.defense!=4)) continue;
         if(s.defense==3 && (!c.mobile || c.pos.SqDistance2D(search)>SQUARE(t.guardRadius))) continue;
@@ -526,7 +532,8 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         auto consider=[&](const CRangedWorld::Contact& c) {
             const bool local=c.pos.SqDistance2D(search)<=SQUARE(t.engageRadius);
             if(!local && c.pos.SqDistance2D(centre)>SQUARE(t.seekRadius)) return;
-            if(!c.def || c.def->IsAbleToFly() || c.pos.y<-20.f) return;
+            if(!c.def || c.def->IsAbleToFly() || c.pos.y<-20.f
+                || !GroundReachable(s,c.pos)) return;
             if(s.defense!=4 && !c.armed && c.mobile) return;
             if(porcRule) {
                 // Anything outside heavy porc reach, with our firing slot outside it too; heavy porc itself
@@ -551,6 +558,15 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     }
     const auto& base=ai->GetSetupManager()->GetBasePos();
     if(s.defense==1) {
+        if(unreachableTarget) {
+            s.defenseState=7;
+            if(t.log>0.f && frame>=s.nextLog) {
+                s.nextLog=frame+10*FRAMES_PER_SEC;
+                ai->LOG("DEFENSE: intercept ignores unreachable target squad=%i target=%i goal=%.0f,%.0f frame=%i",
+                    s.id,s.focus,s.goal.x,s.goal.z,frame);
+            }
+            return;
+        }
         if(target) s.goal=target->pos;
         // Reuse raider reachability: actual connected firing stands, height
         // and blocked shot lines. Cached per def/area/approach/target cell,

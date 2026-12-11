@@ -1,0 +1,26 @@
+{
+  "name": "sea-t2-wave-growth",
+  "description": "A completed T2 yard forces normal packets to grow from 1 to 2 frontline T2 ships, then from 3 to 4 on the next wave.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-t2-wave-growth.json",
+  "settings": {
+    "ScoutOpeningChance": "0.0",
+    "SquadMinShips": "5",
+    "T2PacketInitialFrontline": "2",
+    "T2PacketFrontlineGrowth": "2"
+  },
+  "groups": [
+    {"unit": "corasy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [2300, 4300]},
+    {"unit": "corroy", "team": 0, "count": 3, "position": [2500, 4400], "columns": 3, "spacing": 100},
+    {"unit": "corcrus", "team": 0, "count": 1, "position": [2700, 4400]},
+    {"unit": "corcrus", "team": 0, "count": 1, "position": [2800, 4490], "after_seconds": 30},
+    {"unit": "corcrus", "team": 0, "count": 3, "position": [2500, 4490], "columns": 3, "spacing": 70, "after_seconds": 60},
+    {"unit": "corroy", "team": 0, "count": 2, "position": [2500, 4580], "columns": 2, "spacing": 70, "after_seconds": 60},
+    {"unit": "corcrus", "team": 0, "count": 1, "position": [2710, 4490], "after_seconds": 90},
+    {"unit": "corroy", "team": 0, "count": 1, "position": [2780, 4490], "after_seconds": 90}
+  ]
+}

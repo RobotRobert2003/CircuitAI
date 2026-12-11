@@ -150,7 +150,7 @@ namespace DefensiveGroups {
     bool Add(Operation@ op,CCircuitUnit@ u,bool factoryRecruit=false) {
         if (!Eligible(u,op.kind==1)) return false;
         const AIFloat3 at=u.GetPos(ai.frame);
-        if (op.kind!=1 && !aiTerrainMgr.CanReachAt(u,op.site,250.0f)) return false;
+        if (!aiTerrainMgr.CanReachAt(u,op.site,250.0f)) return false;
         // Owner 2026-12-08: no unit type over MixMaxShare of the group. A factory recruit was
         // counted as pending when it was queued, so only standing/gifted units are checked here.
         if (!factoryRecruit && !MixAllows(op,u.circuitDef.GetName())) return false;
@@ -194,6 +194,19 @@ namespace DefensiveGroups {
         const array<int> fronts=Responders(site,kind==2);
         const bool mine=fronts.find(ai.teamId)>=0;
         if (!mine && (kind!=1 || !HasGantry())) return null;
+        if (kind==1) {
+            bool reachable=false;
+            for (uint i=0;i<army.length() && !reachable;++i) {
+                CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
+                if (u !is null && Eligible(u,true) && u.circuitDef !is null
+                    && aiTerrainMgr.CanReachAt(u,site,250.0f)) reachable=true;
+            }
+            if (!reachable) {
+                Log("ignored unreachable commander intercept target="+target
+                    +" at "+int(site.x)+","+int(site.z));
+                return null;
+            }
+        }
         const string tmpl=kind==1 ? Global::DefensiveGroups::InterceptTemplate : Global::DefensiveGroups::BrushTemplate;
         if (!BattleSquads::Has(tmpl)) return null;
         @op=Operation(); op.kind=kind; op.target=target; op.key=key; op.site=site;

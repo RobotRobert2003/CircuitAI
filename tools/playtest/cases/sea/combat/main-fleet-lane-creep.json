@@ -1,0 +1,20 @@
+{
+  "name": "main-fleet-lane-creep",
+  "description": "A released main fleet must advance toward its assigned enemy-water lane without a visible enemy target.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/main-fleet-lane-creep.json",
+  "settings": {
+    "ScoutOpeningChance": "0.0"
+  },
+  "movement_after_seconds": 45,
+  "movement_unit": "corroy",
+  "movement_distance": 16,
+  "groups": [
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corroy", "team": 0, "count": 4, "position": [2400, 4400], "columns": 4, "spacing": 100},
+    {"unit": "corarch", "team": 0, "count": 1, "position": [2750, 4500]}
+  ]
+}

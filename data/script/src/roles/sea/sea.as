@@ -411,7 +411,7 @@ namespace RoleSea {
             // 5) Missile ships: if below 5, enqueue 5
             string mShipName = UnitHelpers::GetNavalMissileShipNameForSide(side);
             int haveMissile = UnitDefHelpers::GetUnitDefCount(mShipName);
-            if (haveMissile >= 0 && haveMissile < 5) {
+            if (SeaCombat::MissileShipReady(side) && haveMissile >= 0 && haveMissile < 5) {
                 CCircuitDef@ dMs = ai.GetCircuitDef(mShipName);
                 if (dMs !is null && dMs.IsAvailable(ai.frame)) {
                     IUnitTask@ firstMs = null;

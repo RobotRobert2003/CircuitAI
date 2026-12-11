@@ -24,11 +24,14 @@ void test_native_casualties_do_not_infer_destruction_from_damage_or_departure() 
     Check(!SeaMath::NativeSurfaceCasualtyRecall(0,0,.4f));
 }
 void test_active_fleet_regroups_only_when_local_enemy_is_stronger() {
-    Check(!SeaMath::ActiveFleetRegroup(1000,0));
-    Check(!SeaMath::ActiveFleetRegroup(1000,1000));
-    Check(!SeaMath::ActiveFleetRegroup(1000,999));
-    Check(SeaMath::ActiveFleetRegroup(1000,1001));
-    Check(!SeaMath::ActiveFleetRegroup(0,1000));
+    Check(!SeaMath::ActiveFleetRegroup(1000,0,1.5f));
+    Check(!SeaMath::ActiveFleetRegroup(1000,1000,1.5f));
+    Check(!SeaMath::ActiveFleetRegroup(1000,999,1.5f));
+    Check(!SeaMath::ActiveFleetRegroup(1000,1100,1.5f));
+    Check(!SeaMath::ActiveFleetRegroup(1000,1500,1.5f));
+    Check(SeaMath::ActiveFleetRegroup(1000,1501,1.5f));
+    Check(SeaMath::ActiveFleetRegroup(1000,1100,1.05f));
+    Check(!SeaMath::ActiveFleetRegroup(0,1000,1.5f));
     Check(SeaMath::ActiveFleetAttackPermission(1000,1200,true));
     Check(!SeaMath::ActiveFleetAttackPermission(1000,1200,false));
     Check(!SeaMath::ActiveFleetAttackPermission(0,200,true));
@@ -36,6 +39,43 @@ void test_active_fleet_regroups_only_when_local_enemy_is_stronger() {
     Check(!SeaMath::DefendAttackReady(1100,1000,1.15f));
     Check(SeaMath::DefendAttackReady(1200,1000,1.15f));
     Check(!SeaMath::DefendAttackReady(2000,0,1.15f));
+}
+void test_squad_wave_requires_two_more_hulls_after_each_launch() {
+    Check(SeaMath::SquadNextWaveShips(5,2)==7);
+    Check(SeaMath::SquadNextWaveShips(7,2)==9);
+    Check(SeaMath::SquadNextWaveShips(0,2)==0);
+    Check(SeaMath::SquadNextWaveShips(5,0)==0);
+    Check(SeaMath::SquadWaveMinimum(true,5,7)==5);
+    Check(SeaMath::SquadWaveMinimum(false,5,7)==7);
+    Check(SeaMath::SquadWaveMinimum(false,5,9)==9);
+    Check(SeaMath::SquadWaveMinimum(false,5,0)==5);
+}
+void test_t2_wave_core_escalates_from_last_committed_frontline_count() {
+    Check(SeaMath::TierTwoWaveMinimum(false,4,2,2)==0);
+    Check(SeaMath::TierTwoWaveMinimum(true,0,2,2)==2);
+    Check(SeaMath::TierTwoWaveMinimum(true,2,2,2)==4);
+    Check(SeaMath::TierTwoWaveMinimum(true,7,2,2)==9);
+    Check(SeaMath::TierTwoWaveMinimum(true,0,2,2)==2);
+}
+void test_main_fleet_wave_grows_from_actual_committed_ship_count() {
+    Check(SeaMath::FleetWaveMinimum(0,5,2)==5);
+    Check(SeaMath::FleetWaveMinimum(3,5,2)==5);
+    Check(SeaMath::FleetWaveMinimum(11,5,2)==13);
+}
+void test_missile_ship_waits_for_ten_completed_frontline_t2() {
+    Check(SeaMath::MissileShipProductionReady(0,0));
+    Check(!SeaMath::MissileShipProductionReady(9,10));
+    Check(SeaMath::MissileShipProductionReady(10,10));
+    Check(SeaMath::MissileShipProductionReady(12,10));
+}
+void test_fleet_health_fallback_uses_sixty_and_seventy_percent_hysteresis() {
+    Check(SeaMath::FleetHealthFallback(false,.59f,.60f,.70f));
+    Check(!SeaMath::FleetHealthFallback(false,.60f,.60f,.70f));
+    Check(SeaMath::FleetHealthFallback(true,.69f,.60f,.70f));
+    Check(!SeaMath::FleetHealthFallback(true,.70f,.60f,.70f));
+    Check(!SeaMath::FleetHealthFallback(false,.20f,0.0f,0.0f));
+    Check(SeaMath::FleetHealthLocalMember(1099.0f*1099.0f,1100.0f));
+    Check(!SeaMath::FleetHealthLocalMember(1101.0f*1101.0f,1100.0f));
 }
 void test_strength_retry_checks_both_budgets_and_expires_while_waiting() {
     const float metal=SeaMath::NativeSurfaceRetryRequirement(100,1000,1.05f,true,false);
@@ -72,6 +112,25 @@ void test_assault_sub_response_forms_a_swarm_for_any_live_threat() {
     Check(SeaMath::AssaultSubResponseTarget(true,10,3,1.25f)==13);
     Check(SeaMath::AssaultSubResponseTarget(false,20,10,2.0f)==0);
     Check(SeaMath::AssaultSubResponseTarget(true,20,0,2.0f)==0);
+}
+void test_assault_sub_response_needs_surface_frontline_after_initial_three() {
+    Check(SeaMath::AssaultSubResponseAllowed(20,3,0,2)==3);
+    Check(SeaMath::AssaultSubResponseAllowed(20,3,1,2)==3);
+    Check(SeaMath::AssaultSubResponseAllowed(20,3,2,2)==4);
+    Check(SeaMath::AssaultSubResponseAllowed(20,3,6,2)==6);
+    Check(SeaMath::AssaultSubResponseAllowed(5,3,20,2)==5);
+    Check(SeaMath::AssaultSubResponseAllowed(20,3,0,0)==20);
+    Check(SeaMath::SubmarineBattleRearTarget(3,4)==0);
+    Check(SeaMath::SubmarineBattleRearTarget(4,4)==1);
+    Check(SeaMath::SubmarineBattleRearTarget(8,4)==2);
+}
+void test_cheap_drones_do_not_create_naval_aa_threat() {
+    Check(SeaMath::NavalAirResponseCost(45,45)==0);
+    Check(SeaMath::NavalAirResponseCost(45,15)==30);
+    Check(SeaMath::NavalAirResponseCost(10,20)==0);
+    Check(SeaMath::LegionFrigateHoverCovered(5,10,0,2));
+    Check(!SeaMath::LegionFrigateHoverCovered(5,9,0,2));
+    Check(SeaMath::LegionFrigateHoverCovered(5,0,1,2));
 }
 void test_sea_cohesion_accepts_one_connected_chain_not_disconnected_pairs() {
     array<AIFloat3> chain={AIFloat3(0,0,0),AIFloat3(80,0,0),AIFloat3(160,0,0),AIFloat3(240,0,0)};

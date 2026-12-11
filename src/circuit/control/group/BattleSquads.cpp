@@ -430,6 +430,17 @@ float CBattleSquads::Value(int squad) const
     return it == squads.end() ? -1.f : it->second.own;
 }
 
+bool CBattleSquads::GroundReachable(const Squad& squad, const AIFloat3& target) const
+{
+    auto* terrain = ai->GetTerrainManager();
+    for (const Member& member : squad.members) {
+        CCircuitUnit* unit = ai->GetTeamUnit(member.id);
+        if (unit != nullptr && !unit->IsDead()
+            && terrain->CanReachAt(unit, target, 0.f)) return true;
+    }
+    return false;
+}
+
 float CBattleSquads::PathEnemy(const std::vector<AIFloat3>& path, float width, float staticWeight)
 {
     if (path.empty() || width <= 0.f) return 0.f;
@@ -789,7 +800,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
     float pressure = 0.f;
     for (int i : nearby) {
         const auto& c = contacts[i];
-        if (c.def == nullptr || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
+        if (c.def == nullptr || c.def->IsAbleToFly() || c.pos.y < -20.f
+            || !GroundReachable(s, c.pos)) continue;
         const float d = c.pos.SqDistance2D(centre);
         // Owner 2026-12-05: with static_reach_margin, a structure counts only while it reaches the guns.
         // Owner 2026-12-06 (true_reach, "do not count an enemy unit as a threat unless their guns are within that
@@ -1374,7 +1386,8 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
     };
     for (int i : fireNearby) {
         const auto& c = contacts[i];
-        if (c.def == nullptr || c.ghost || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
+        if (c.def == nullptr || c.ghost || c.def->IsAbleToFly() || c.pos.y < -20.f
+            || !ai->GetTerrainManager()->CanReachAt(unit, c.pos, 0.f)) continue;
         if ((def->GetTargetCategory() & c.def->GetCategory()) == 0) continue;
         const float d = std::sqrt(here.SqDistance2D(c.pos));
         // the engine measures to the target's edge; a small inner margin keeps the order from sliding out of range
@@ -1467,7 +1480,8 @@ void CBattleSquads::DecideEscort(Squad& s, const BattleSquadTemplate& t, const A
     const float threat2 = t.threatRadius * t.threatRadius, escort2 = t.escortRadius * t.escortRadius;
     for (int i : nearby) {
         const auto& c = contacts[i];
-        if (c.def == nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
+        if (c.def == nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f
+            || !GroundReachable(s, c.pos)) continue;
         const float d = c.pos.SqDistance2D(guns);
         if (d <= threat2 && (facing < 0 || d < facingD)) { facing = i; facingD = d; }
         if (c.mobile && !c.ghost && d <= escort2 && (raider < 0 || d < raiderD)) { raider = i; raiderD = d; }

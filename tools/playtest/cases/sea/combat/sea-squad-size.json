@@ -17,6 +17,5 @@
     {"unit": "armpship", "team": 0, "second": 80},
     {"unit": "armpship", "team": 0, "second": 240}
   ],
-  "acceptance": {"minimum_survivors": {"armcrus": 4}},
-  "required_log_patterns": ["hold.*gatheredShips=8.*nextWave=9"]
+  "acceptance": {"minimum_survivors": {"armcrus": 4}}
 }

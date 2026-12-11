@@ -96,8 +96,9 @@ namespace Sea {
             int MaxBattleships = 5;
             int FlagshipRequiredCruisers = 15;
             int FlagshipRequiredBattleships = 5;
-            int T2PacketRequiredCruisers = 3;
-            int T2PacketRequiredBattleships = 1;
+            int T2PacketInitialFrontline = 0;
+            int T2PacketFrontlineGrowth = 0;
+            int MissileShipMinimumFrontlineT2 = 0;
             float FlagshipFleetMetal = 12000.0f;
             int MaxFlagships = 1;
             int FlagshipJammerEscort = 1;
@@ -322,6 +323,10 @@ namespace Sea {
             bool FleetOperations = true;
             bool FleetAttackKnownBases = true;
             bool SubmarineHoldFireline = true;
+            bool SubmarineBattleGroups = false;
+            int SubmarineBattleFastShips = 4;
+            float SubmarineBattleJoinRadius = 2400.0f;
+            float SubmarineBattleRearGap = 480.0f;
             float SubmarineReplacementRatio = 1.15f;
             float SubmarineReplacementRadius = 384.0f;
             int SubmarineReplacementSeconds = 90;
@@ -356,8 +361,12 @@ namespace Sea {
             // within TaskForceRadius of the lead share its target and goal.
             bool SurfaceTaskForce = true;
             float TaskForceRadius = 2200.0f;
+            float ActiveFleetRegroupRatio = 1.5f;
+            float FleetAverageHealthFallback = 0.0f;
+            float FleetAverageHealthResume = 0.0f;
             int FleetReleaseCount = 7;
             int FleetReleaseSeconds = 60;
+            int FleetHarborReleaseSeconds = 1;
             // SEA squads (SeaSquads): surface combat cohorts of one water body
             // gather at a rally and attack together, the way native
             // DEFEND/ATTACK squads do. Replaces the count/timer release and
@@ -452,6 +461,7 @@ namespace Sea {
             bool FrigateDestroyerScreen = false;
             float FrigateDestroyerScreenRadius = 2200.0f;
             float FrigateDestroyerScreenDistance = 320.0f;
+            int LegionFrigateHoverScoutsPerShip = 0;
             float FleetLaneSpacing = 72.0f;
             int FleetScouts = 3;
             // D-300: small-boat waste (27 Skaters built, 24 lost in a natural
@@ -476,8 +486,9 @@ namespace Sea {
             // fusions are complete. 0 preserves the pre-gate T1 sub stream.
             int T1SubmarinesAfterT2Fusions = 0;
             bool AssaultSubResponse = false;
-            int AssaultSubResponseMinimum = 10;
+            int AssaultSubResponseMinimum = 3;
             float AssaultSubResponseRatio = 2.0f;
+            int AssaultSubFrontlinePerShip = 0;
             float FirstT2BankSeconds = 2.0f; // startup buffer; full package still needs sustained M/E funding
             int HarborSurveySeconds = 90; // keep an untouched site stable long enough for reconnaissance
             float ShoreSurveyCell = 320.0f;

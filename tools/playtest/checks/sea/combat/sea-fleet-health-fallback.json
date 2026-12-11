@@ -1,0 +1,17 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "release", "pattern": "\\[SEA\\]\\[Packet\\] released body=0 ships=5", "scope": "any", "by_minute": 1},
+    {"key": "damaged", "pattern": "\\[SeaArena\\].*fixture_health team=0 unit=corroy count=5 percent=40", "scope": "any", "by_minute": 1.2},
+    {"key": "fallback", "pattern": "\\[SEA\\]\\[FleetHealth\\] fallback body=0 average=40 enter=60 local=5/5 rally=\\d+,\\d+", "scope": "any", "after_key": "damaged", "by_minute": 1.4},
+    {"key": "healed", "pattern": "\\[SeaArena\\].*fixture_health team=0 unit=corroy count=5 percent=70", "scope": "any", "after_key": "fallback", "by_minute": 1.8},
+    {"key": "resume", "pattern": "\\[SEA\\]\\[FleetHealth\\] resume body=0 average=70 local=5/5 clear=70", "scope": "any", "after_key": "healed", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

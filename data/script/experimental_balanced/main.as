@@ -377,12 +377,16 @@ namespace Main {
         Global::RoleSettings::Sea::SquadControl = true;
         Global::RoleSettings::Sea::SquadOpposingStarts = true;
         Global::RoleSettings::Sea::SquadMinShips = 5;
+        Global::RoleSettings::Sea::ActiveFleetRegroupRatio = 1.5f;
+        Global::RoleSettings::Sea::FleetAverageHealthFallback = 0.60f;
+        Global::RoleSettings::Sea::FleetAverageHealthResume = 0.70f;
+        Global::RoleSettings::Sea::FleetHarborReleaseSeconds = 1;
         Global::RoleSettings::Sea::LightAssaultNoRetreat = true;
         Global::RoleSettings::Sea::SquadBreakoutShips = 20;
         Global::RoleSettings::Sea::SquadBreakoutStartSeconds = 900;
         Global::RoleSettings::Sea::SquadBreakoutStep = 5;
         Global::RoleSettings::Sea::SquadBreakoutSeconds = 30;
-        Global::RoleSettings::Sea::SquadWaveGrowth = 0;
+        Global::RoleSettings::Sea::SquadWaveGrowth = 2;
         Global::RoleSettings::Sea::SquadSharedWaypoint = true;
         Global::RoleSettings::Sea::SquadAttackWaypointMaximum = 4;
         Global::RoleSettings::Sea::SquadLossShare = 0.4f;
@@ -438,14 +442,24 @@ namespace Main {
         Global::RoleSettings::Sea::MaxBattleships = 5;
         Global::RoleSettings::Sea::FlagshipRequiredCruisers = 15;
         Global::RoleSettings::Sea::FlagshipRequiredBattleships = 5;
-        Global::RoleSettings::Sea::T2PacketRequiredCruisers = 3;
-        Global::RoleSettings::Sea::T2PacketRequiredBattleships = 1;
+        Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
+        Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 2;
+        Global::RoleSettings::Sea::MissileShipMinimumFrontlineT2 = 10;
         Global::RoleSettings::Sea::FrigateDestroyerScreen = true;
+        Global::RoleSettings::Sea::LegionFrigateHoverScoutsPerShip = 2;
         Global::RoleSettings::Sea::PreferStrongestInRange = true;
         Global::RoleSettings::Sea::T1SubmarinesAfterT2Fusions = 2;
         Global::RoleSettings::Sea::AssaultSubResponse = true;
-        Global::RoleSettings::Sea::AssaultSubResponseMinimum = 10;
+        Global::RoleSettings::Sea::AssaultSubResponseMinimum = 3;
         Global::RoleSettings::Sea::AssaultSubResponseRatio = 2.0f;
+        Global::RoleSettings::Sea::AssaultSubFrontlinePerShip = 2;
+        Global::RoleSettings::Sea::SubmarineBattleGroups = true;
+        Global::RoleSettings::Sea::SubmarineBattleFastShips = 4;
+        Global::RoleSettings::Sea::SubmarineBattleJoinRadius = 2400.0f;
+        Global::RoleSettings::Sea::SubmarineBattleRearGap = 480.0f;
+        Global::RoleSettings::Sea::FirelineSubmarineDefinitions = {
+            "armsub","corsub","legnavysub","armserp","corssub","leganavyheavysub"
+        };
         Global::RoleSettings::Sea::RR04MinimumAA = 3;
         Global::RoleSettings::Sea::RR04MaximumAA = 5;
         Global::RoleSettings::Sea::FrigatesPerAntiAirShip = 3;

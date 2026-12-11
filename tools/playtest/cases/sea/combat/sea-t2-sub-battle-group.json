@@ -1,0 +1,21 @@
+{
+  "name": "sea-t2-sub-battle-group",
+  "description": "Four Cortex fast assault subs screen one long-range T2 sub; the rear sub shares the screen target and takes a station behind it.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-t2-sub-battle-group.json",
+  "settings": {
+    "SubmarineBattleGroups": "true",
+    "SubmarineBattleFastShips": "4",
+    "SubmarineBattleJoinRadius": "2400",
+    "SubmarineBattleRearGap": "480"
+  },
+  "groups": [
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corshark", "team": 0, "count": 4, "position": [2700, 4400], "columns": 4, "spacing": 100},
+    {"unit": "corssub", "team": 0, "count": 1, "position": [2500, 4400]},
+    {"unit": "armroy", "team": 1, "count": 1, "position": [1700, 4400]}
+  ]
+}

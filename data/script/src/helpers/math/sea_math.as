@@ -25,6 +25,16 @@ namespace SeaMath {
         const int whole=int(target);
         return AiMax(minimum,float(whole)<target ? whole+1 : whole);
     }
+    int AssaultSubResponseAllowed(int target,int initial,int completedFrontline,int surfacePerSub) {
+        if (target<=0) return 0;
+        const int baseline=AiMax(0,initial);
+        if (surfacePerSub<=0) return target;
+        const int earned=AiMax(0,completedFrontline)/surfacePerSub;
+        return AiMin(target,baseline+earned);
+    }
+    int SubmarineBattleRearTarget(int fastSubs,int fastPerGroup) {
+        return fastPerGroup>0 ? AiMax(0,fastSubs)/fastPerGroup : 0;
+    }
     int ConnectedCohesionCount(const array<AIFloat3>& in positions,float radius) {
         const uint count=positions.length();
         if (count==0 || radius<=0) return 0;
@@ -51,6 +61,33 @@ namespace SeaMath {
     }
     int SquadWaveMinimum(bool attacking, int minimum, int nextWave) {
         return attacking || nextWave<minimum ? minimum : nextWave;
+    }
+    int SquadNextWaveShips(int gathered, int growth) {
+        return gathered>0 && growth>0 ? gathered+growth : 0;
+    }
+    int FleetWaveMinimum(int previousWave,int initial,int growth) {
+        return previousWave>0 ? previousWave+AiMax(0,growth) : AiMax(1,initial);
+    }
+    int TierTwoWaveMinimum(bool tierTwoActive,int previousWave,int initial,int growth) {
+        if (!tierTwoActive || initial<=0) return 0;
+        return previousWave>0 ? previousWave+AiMax(0,growth) : initial;
+    }
+    bool MissileShipProductionReady(int completedFrontlineT2,int minimum) {
+        return minimum<=0 || completedFrontlineT2>=minimum;
+    }
+    bool FleetHealthFallback(bool active,float average,float enter,float resume) {
+        if (enter<=0.0f || resume<enter) return false;
+        return active ? average<resume : average<enter;
+    }
+    bool FleetHealthLocalMember(float distanceSquared,float radius) {
+        return radius>0.0f && distanceSquared<=radius*radius;
+    }
+    bool LegionFrigateHoverCovered(int frigates,int scouts,int destroyers,int scoutsPerFrigate) {
+        return frigates<=0 || destroyers>0
+            || scoutsPerFrigate>0 && scouts>=frigates*scoutsPerFrigate;
+    }
+    float NavalAirResponseCost(float threat,float ignoredDroneCost) {
+        return AiMax(0.0f,threat-AiMax(0.0f,ignoredDroneCost));
     }
     bool SquadMusterReady(int ownShips,int allyShips,int minimum) {
         return minimum>0 && ownShips>0 && ownShips+allyShips>=minimum;
@@ -96,8 +133,9 @@ namespace SeaMath {
         return destroyed>0 && committed>0 && lossShare>0
             && float(destroyed)>=float(committed)*lossShare;
     }
-    bool ActiveFleetRegroup(float ownMetal,float enemyMetal) {
-        return ownMetal>0 && enemyMetal>ownMetal;
+    bool ActiveFleetRegroup(float ownMetal,float enemyMetal,float disadvantageRatio) {
+        return ownMetal>0 && disadvantageRatio>=1.0f
+            && enemyMetal>ownMetal*disadvantageRatio;
     }
     bool ActiveFleetAttackPermission(float ownMetal,float enemyMetal,bool enemyInRange) {
         return ownMetal>0 && (enemyInRange || enemyMetal<=ownMetal);

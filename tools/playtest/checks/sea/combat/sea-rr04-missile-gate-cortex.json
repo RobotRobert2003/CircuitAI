@@ -1,0 +1,15 @@
+{
+  "stop_minute": 1.5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "blocked", "pattern": "\\[RR04MissileGate\\] completed=9 ready=0 queued=0", "scope": "any", "by_minute": 1},
+    {"key": "admitted", "pattern": "\\[RR04MissileGate\\] completed=10 ready=1 queued=1", "scope": "any", "after_key": "blocked", "by_minute": 1.5}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "probe", "pattern": "\\[RR04MissileGate\\] ERROR", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}
