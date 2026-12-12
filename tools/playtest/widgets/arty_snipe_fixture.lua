@@ -169,6 +169,11 @@ local function gameFrame(f)
         for u,t in pairs(tracked) do if t.team==myTeam and cfg.offDefs[t.def] then Spring.GiveOrderToUnit(u,CMD.ONOFF,{0},0); n=n+1 end end
         echo(string.format("host switched off %d units (closed, armored)",n))
     end
+    if cfg.offDefs and cfg.onAt and f==cfg.onAt then
+        local n=0
+        for u,t in pairs(tracked) do if t.team==myTeam and cfg.offDefs[t.def] and not t.dead then Spring.GiveOrderToUnit(u,CMD.ONOFF,{1},0); n=n+1 end end
+        echo(string.format("host switched on %d units again (open)",n))
+    end
     if cfg.offDefs and f>(cfg.placeAt or 300)+15 and f%300==0 then
         for u,t in pairs(tracked) do
             if t.team==myTeam and cfg.offDefs[t.def] and not t.dead then

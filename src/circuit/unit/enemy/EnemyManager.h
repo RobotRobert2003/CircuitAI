@@ -9,6 +9,7 @@
 #define SRC_CIRCUIT_UNIT_ENEMY_ENEMYMANAGER_H_
 
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include "unit/CoreUnit.h"
 #include "unit/CircuitDef.h"
@@ -90,8 +91,11 @@ private:
 	std::unordered_map<int, bool> cloakDefs;                // def id -> can cloak (an empty spot proves nothing)
 	// Owner 2026-12-12 (All That Glitters): heavy porc a player switched off closes and
 	// takes 0.25x damage (Bulwark cordoom, Devastator corfdoom, Pulsar armanni, Bastion
-	// legbastion). Seen closed in LOS, it is no target for anyone for 10 s (refreshed).
+	// legbastion). Seen closed in LOS it is no target and no threat; seen open again it is
+	// both at once (21:19Z: kill things further away while off, switch to it when on).
 	void UpdateArmorClosed(CEnemyUnit* enemy, int frame);
+	void WatchClosed(int frame);
+	std::unordered_set<int> closedEnemies;                  // ids seen closed, polled each update
 	std::unordered_map<int, bool> armorCloseDefs;           // def id -> closes armored when off
 
 public:

@@ -161,6 +161,9 @@ void CRangedObservation::BuildContacts(CCircuitAI* ai, std::vector<Contact>& out
 		if (!e || (!e->IsInRadarOrLOS() && !remembered)) continue;
 		const auto& data=e->GetData();
 		if (data.losStatus & (SEnemyData::DEAD|SEnemyData::DYING|SEnemyData::NEUTRAL|SEnemyData::HIDDEN)) continue;
+		// Owner 2026-12-12: a closed (switched off, armored) Bulwark/Pulsar/Bastion cannot fire: no
+		// hazard and no target until it is seen open again (CEnemyManager::WatchClosed).
+		if (e->IsClosedIgnored()) continue;
 		if (e->IsIgnore() && (!e->GetCircuitDef() || !e->GetCircuitDef()->IsIgnore()
 			|| e->GetUnit()->GetRulesParamFloat("ignoredByAI",0.f)>0.f)) continue;
 		Contact c; c.id=id; c.def=e->GetCircuitDef(); c.pos=e->GetPos();

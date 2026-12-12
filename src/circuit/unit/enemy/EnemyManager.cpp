@@ -120,6 +120,7 @@ void CEnemyManager::UpdateEnemyDatas(CQuadField& quadField)
 	if (enemyIterator >= enemyUpdates.size()) {
 		enemyIterator = 0;
 	}
+	WatchClosed(circuit->GetLastFrame());
 	if (dyingFrame < circuit->GetLastFrame() - 1) {
 		for (CEnemyUnit* enemy : enemyDying) {
 			enemy->SetDead();
@@ -226,8 +227,8 @@ void CEnemyManager::UpdateArmorClosed(CEnemyUnit* enemy, int frame)
 	// the ai doesent know that you can close bulwarks"): switched off, these popups close and
 	// set ARMORED (damagemodifier 0.25, 4x the damage to kill). Unit_isActivated reads an enemy
 	// in LOS (CAICallback::IsUnitActivated -> GetInLosUnit), so a finished one seen off is
-	// closed: no task picks it as a target for 10 s, refreshed while it stays closed. Threat
-	// maps keep it (it opens again in ~1 s).
+	// closed. Owner 21:19Z: while closed it is no target and no threat, so units kill things further
+	// away past it; seen open again (WatchClosed, 1/3 s) it is both again at once.
 	CCircuitDef* cdef = enemy->GetCircuitDef();
 	if ((cdef == nullptr) || enemy->IsFake() || enemy->IsBeingBuilt()) return;
 	auto it = armorCloseDefs.find(cdef->GetId());
@@ -240,16 +241,44 @@ void CEnemyManager::UpdateArmorClosed(CEnemyUnit* enemy, int frame)
 		closes = closes && cdef->GetDef()->IsOnOffable() && (cdef->GetDef()->GetArmoredMultiple() < 0.99f);
 		it = armorCloseDefs.emplace(cdef->GetId(), closes).first;
 	}
-	if (!it->second || enemy->GetUnit()->IsActivated()) return;
-	if (!enemy->IsClosedIgnored()) {
-		const AIFloat3& p = enemy->GetPos();
-		circuit->LOG("ENEMY: closed %s %i team %i at %.0f,%.0f (armored), not a target for %i s",
-			cdef->GetDef()->GetName(), enemy->GetId(), enemy->GetData().team, p.x, p.z,
-			CEnemyUnit::CLOSED_IGNORE_FRAMES / FRAMES_PER_SEC);
+	if (!it->second) return;
+	const AIFloat3& p = enemy->GetPos();
+	if (enemy->GetUnit()->IsActivated()) {
+		// Owner 2026-12-12 21:19Z: "switches to them if they turn on": a reopened one is a
+		// target (and a threat) again at once, not after the rest of its 10 s.
+		if (enemy->IsClosedIgnored()) {
+			circuit->LOG("ENEMY: reopened %s %i team %i at %.0f,%.0f, a target again",
+				cdef->GetDef()->GetName(), enemy->GetId(), enemy->GetData().team, p.x, p.z);
+		}
+		enemy->SetClosedUntil(-1);
+		enemy->RefreshClosed(frame);
+		closedEnemies.erase(enemy->GetId());
+		return;
 	}
+	if (!enemy->IsClosedIgnored()) {
+		circuit->LOG("ENEMY: closed %s %i team %i at %.0f,%.0f (armored), not a target or threat while closed",
+			cdef->GetDef()->GetName(), enemy->GetId(), enemy->GetData().team, p.x, p.z);
+	}
+	// Out of LOS its state is unknown: the ignore lapses 10 s after the last closed sighting.
 	enemy->SetClosedUntil(frame + CEnemyUnit::CLOSED_IGNORE_FRAMES);
+	enemy->RefreshClosed(frame);
+	closedEnemies.insert(enemy->GetId());
 }
 
+void CEnemyManager::WatchClosed(int frame)
+{
+	// Only the few enemies seen closed are polled every update call (THREAT_UPDATE_RATE, 1/3 s),
+	// so a reopening is caught well inside the 1-2 s open animation. O(closed) engine calls.
+	for (auto it = closedEnemies.begin(); it != closedEnemies.end();) {
+		CEnemyUnit* e = GetEnemyUnit(*it);
+		if ((e == nullptr) || e->IsDead() || e->IsDying()) { it = closedEnemies.erase(it); continue; }
+		const int id = *it;
+		++it;  // UpdateArmorClosed may erase this id
+		if (e->IsInLOS()) UpdateArmorClosed(e, frame);
+		else e->RefreshClosed(frame);
+		if (!e->IsClosedIgnored()) closedEnemies.erase(id);
+	}
+}
 void CEnemyManager::RequestSeaDebug(int team, int untilFrame)
 {
 	if (untilFrame < 0) seaDebugHolders.erase(team);
@@ -274,6 +303,10 @@ void CEnemyManager::PrepareUpdate()
 		CEnemyUnit* e = kv.second;
 
 		if (!mapMgr->HostileInLOS(e)) {
+			continue;
+		}
+		// Owner 2026-12-12: a closed (switched off) Bulwark cannot fire: no threat until it reopens.
+		if (e->IsClosedIgnored()) {
 			continue;
 		}
 
