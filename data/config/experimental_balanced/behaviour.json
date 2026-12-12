@@ -58,7 +58,10 @@
 		"momentum_prior": 600, "momentum_half_life": 120,
 		"break_size": 2, "size_max": 32, "merge_radius": 1500, "home_radius": 1200, "period": 1, "log": 1,
 		// owner 2026-11-25: half the heavy squads dive through the front for the enemy backline, eco first
-		"dive_chance": 0.5
+		"dive_chance": 0.5,
+		// owner 2026-12-12 (Tartar Steppe AI 9: Mammoths stood at 585 elmos, beyond their 510 sight, from a wind
+		// turbine they never saw or shot): an unseen aim pulls the screen within sight - 60 elmos
+		"sight_standoff": 60
 	},
     "commander_intercept": {
         "range_fraction": 0.98, "spacing": 64, "row_depth": 64,

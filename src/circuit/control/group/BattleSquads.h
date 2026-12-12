@@ -146,6 +146,11 @@ struct BattleSquadTemplate {
     //                      with each lagging member's state. 0: off.
     float seekRadius = 0.f, targetMemorySeconds = 0.f, ghostTargetSeconds = 0.f, ghostIgnoreSeconds = 120.f;
     float ghostFire = 0.f, mobileReachMargin = -1.f, stallSeconds = 0.f;
+    //   sight_standoff     > 0: (owner 2026-12-12, Tartar Steppe AI 9: a dive's 4 Mammoths stood 585 elmos from a
+    //                      wind turbine they could not see, sight 510, and never fired for 96 s) a squad with no
+    //                      artillery whose aim is not in our LOS holds its screen no farther than the shortest
+    //                      screen sight minus this many elmos, so it walks in until it sees and fires. 0: off.
+    float sightStandoff = 0.f;
     //   true_reach         1: (owner 2026-12-06, Entrenched Plains: 4 Shellshockers hung just outside reach)
     //                      every reach test of the squad is the engine's height-aware reach between the two
     //                      actual positions (util/WeaponReach.h: longer downhill, shorter uphill), not the
@@ -397,6 +402,7 @@ private:
         int orderFrame = -1, nextFrame = 0, nextLog = 0, waitSince = -1, target = -1;
         bool ghostHeld = false;
         bool dive = false;       // owner 2026-11-25: rolled at launch (dive_chance)
+        bool sightPulled = false;   // owner 2026-12-12: the screen is held inside its sight (sight_standoff); log edge only
         bool escort = false;     // owner 2026-12-05: Follow made it an escort squad
         std::vector<int> follow; // owner 2026-12-05: the units it escorts (not members)
         trade::Ledger trades;

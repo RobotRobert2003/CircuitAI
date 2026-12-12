@@ -92,6 +92,7 @@ const Lever LEVERS[] = {
     {"ghost_fire", &BattleSquadTemplate::ghostFire, 0.f, 1.f},
     {"mobile_reach_margin", &BattleSquadTemplate::mobileReachMargin, -1.f, 2000.f},
     {"stall_seconds", &BattleSquadTemplate::stallSeconds, 0.f, 600.f},
+    {"sight_standoff", &BattleSquadTemplate::sightStandoff, 0.f, 400.f},
     {"true_reach", &BattleSquadTemplate::trueReach, 0.f, 1.f},
     {"fire_first", &BattleSquadTemplate::fireFirst, 0.f, 1.f},
     {"fire_approach", &BattleSquadTemplate::fireApproach, 0.f, 1000.f},
@@ -1275,11 +1276,43 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             s.rows.screen = artilleryNearest - front;
         } else {
             // No artillery: the screen fights at its own reach, the utility behind it.
-            const float front = std::max(t.minScreenDistance * .5f, screenReach);
+            float front = std::max(t.minScreenDistance * .5f, screenReach);
+            // Owner 2026-12-12 (sight_standoff; Tartar Steppe AI 9: a dive's Mammoths, reach 650, sight 510, stood
+            // 585 from a radar-only wind turbine for 96 s and never fired: the screen only gets moves, so the
+            // engine's own targeting needs sight). An aim not in our LOS: the screen stands within the shortest
+            // screen sight minus sight_standoff, and steps back to its reach once the target is seen. O(M).
+            bool pulled = false;
+            if (t.sightStandoff > 0.f) {
+                const CEnemyInfo* e = ai->GetEnemyInfo(s.target);
+                if (e == nullptr || !e->IsInLOS()) {
+                    float sight = -1.f;
+                    for (const Member& m : s.members) {
+                        if (m.rank != Rank::SCREEN) continue;
+                        CCircuitUnit* unit = ai->GetTeamUnit(m.id);
+                        if (unit == nullptr || unit->GetCircuitDef() == nullptr) continue;
+                        const float los = unit->GetCircuitDef()->GetLosRadius();
+                        if (los > 0.f) sight = sight < 0.f ? los : std::min(sight, los);
+                    }
+                    const float within = std::max(t.minScreenDistance * .5f, sight - t.sightStandoff);
+                    if (sight > 0.f && within < front) {
+                        if (!s.sightPulled && t.log > 0.f)
+                            ai->LOG("SQUAD: sight pull squad=%i team=%i label=%s target=%i seen=%i reach=%.0f sight=%.0f front=%.0f frame=%i",
+                                s.id, ai->GetTeamId(), s.label.c_str(), s.target, e != nullptr && e->IsInRadarOrLOS() ? 1 : 0,
+                                front, sight, within, frame);
+                        front = within; pulled = true;
+                    }
+                }
+            }
+            if (s.sightPulled && !pulled && t.log > 0.f)
+                ai->LOG("SQUAD: sight pull over squad=%i target=%i seen=%i frame=%i", s.id, s.target,
+                    ai->GetEnemyInfo(s.target) != nullptr && ai->GetEnemyInfo(s.target)->IsInLOS() ? 1 : 0, frame);
+            s.sightPulled = pulled;
             const float back = front + (s.rows.screen - s.rows.utility);
             s.anchor = AIFloat3(target->x + dir.x * back, 0.f, target->z + dir.z * back);
         }
         CTerrainManager::CorrectPosition(s.anchor);
+    } else {
+        s.sightPulled = false;
     }
     // Owner 2026-12-03: under heavy attack the screen and utility fall back onto the artillery row.
     const bool collapsed = s.launched && frame < s.collapseUntil;
