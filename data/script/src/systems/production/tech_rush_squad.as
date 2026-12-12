@@ -32,7 +32,7 @@ namespace TechRushSquad {
     // nearer the guns, utility between them (T3RushSquadCloseTemplate); Legion keeps t3_rush. O(1).
     string TemplateFor(const string &in side) {
         const string close = Global::RoleSettings::Tech::T3RushSquadCloseTemplate;
-        if ((side == "armada" || side == "cortex") && close != "" && BattleSquads::Has(close)) return close;
+        if (close != "" && BattleSquads::Has(close)) return close;   // owner 2026-12-12: Legion (Daedalus + Myrmidon) too
         return "t3_rush";
     }
 
