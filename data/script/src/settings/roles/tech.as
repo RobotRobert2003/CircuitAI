@@ -23,7 +23,7 @@ namespace Tech {
             bool GrowthSeatsAtFusion = true;
             int GrowthSeatMexUpgrades = 4;
             bool EcoSeatsExclusive = true;
-            int EcoSeatFloatStallSeconds = 30;           // energy floating with no converter placeable this long: the AFUS seat builds the AFUS anyway
+            int EcoSeatFloatStallSeconds = 10;           // owner 2026-12-12 (was 30): energy floating and the AFUS seat with no AFUS to start or help this long: it builds the AFUS anyway
             int EcoSeatVacantSeconds = 20;
             // Owner 2026-12-01 (live, AI 8 armack 31456): TECH's mex upgraders leave TECH's own T1 mexes that
             // stand on a spot the mex-territory resolver gives to another ally (the rush chain's mex step placed
@@ -61,6 +61,11 @@ namespace Tech {
             float ClusterConversionEnter = 100.f;
             float ClusterConversionLeave = 0.f;
             float GrowthMetalReserve = 500.f;
+            // Owner 2026-12-12: an AFUS is "funded" with GrowthFundShare of its metal in the bank and the lowest
+            // metal income of the last GrowthIncomeWindowSeconds gathering the rest within GrowthFundSeconds.
+            float GrowthFundShare = .5f;
+            float GrowthFundSeconds = 120.f;
+            int GrowthIncomeWindowSeconds = 10;
             float GrowthDrainSeconds = 90.f;
             bool EcoFlakEnabled = false;
             int EcoFlakMinimum = 1, EcoFlakMaximum = 15;

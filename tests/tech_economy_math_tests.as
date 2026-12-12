@@ -178,13 +178,18 @@ void test_growth_power_includes_income_and_backlog_drain() {
 }
 
 void test_growth_reactor_breaks_full_bank_deadlock_only_when_funded() {
-    Check(TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(10000,20000,500,9700,18000,20000,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,5000,20000,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,1000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,6000,250000,90,true));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,0,6000,250000,90,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(12000,20000,500,9700,18000,20000,6000,250000,0,false));
+    // Owner 2026-12-12: half the metal banked and the 10 s income minimum gathers the rest in 120 s.
+    Check(TechEconomyMath::FundedGrowthReactor(4850,9700,41,.5f,120,18000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(4850,9700,40,.5f,120,18000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(4849,9700,400,.5f,120,18000,20000,6000,250000,90,false));
+    Check(TechEconomyMath::FundedGrowthReactor(9700,9700,0,.5f,120,18000,20000,6000,250000,90,false));
+    Check(TechEconomyMath::FundedGrowthReactor(7000,9700,23,.5f,120,18000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,9700,100,.5f,120,5000,20000,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,9700,100,.5f,120,18000,20000,1000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,9700,100,.5f,120,18000,20000,6000,250000,90,true));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,9700,100,.5f,120,18000,0,6000,250000,90,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,9700,100,.5f,120,18000,20000,6000,250000,0,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(12000,9700,100,.5f,0,18000,20000,6000,250000,90,false));
 }
 
 void test_air_lab_income_or_full_bank_and_committed_work() {
@@ -217,9 +222,9 @@ void test_full_metal_bank_funds_a_reactor_dearer_than_storage() {
     Check(TechEconomyMath::MetalBankFull(6200.f,6500.f));
     Check(!TechEconomyMath::MetalBankFull(5000.f,6500.f));
     Check(!TechEconomyMath::MetalBankFull(100.f,0.f));
-    Check(TechEconomyMath::FundedGrowthReactor(6200.f,6500.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(5000.f,6500.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
-    Check(TechEconomyMath::FundedGrowthReactor(12000.f,20000.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
-    Check(!TechEconomyMath::FundedGrowthReactor(6200.f,6500.f,500.f,10500.f,17000.f,19300.f,6600.f,69000.f,90.f,true));
-    Check(!TechEconomyMath::FundedGrowthReactor(6200.f,6500.f,500.f,10500.f,5000.f,19300.f,6600.f,69000.f,90.f,false));
+    // Legion AFUS 10,500 over a 6,500 store: half banked plus 44 metal/s for 2 min funds it.
+    Check(TechEconomyMath::FundedGrowthReactor(6200.f,10500.f,36.f,.5f,120.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(5000.f,10500.f,30.f,.5f,120.f,17000.f,19300.f,6600.f,69000.f,90.f,false));
+    Check(!TechEconomyMath::FundedGrowthReactor(6200.f,10500.f,36.f,.5f,120.f,17000.f,19300.f,6600.f,69000.f,90.f,true));
+    Check(!TechEconomyMath::FundedGrowthReactor(6200.f,10500.f,36.f,.5f,120.f,5000.f,19300.f,6600.f,69000.f,90.f,false));
 }
