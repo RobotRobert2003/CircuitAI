@@ -88,6 +88,11 @@ private:
 	std::unordered_map<int, int> ghostCheckFrame;          // enemy id -> next check frame
 	std::unordered_map<int, std::string> wreckNames;        // def id -> corpse feature name
 	std::unordered_map<int, bool> cloakDefs;                // def id -> can cloak (an empty spot proves nothing)
+	// Owner 2026-12-12 (All That Glitters): heavy porc a player switched off closes and
+	// takes 0.25x damage (Bulwark cordoom, Devastator corfdoom, Pulsar armanni, Bastion
+	// legbastion). Seen closed in LOS, it is no target for anyone for 10 s (refreshed).
+	void UpdateArmorClosed(CEnemyUnit* enemy, int frame);
+	std::unordered_map<int, bool> armorCloseDefs;           // def id -> closes armored when off
 
 public:
 	/*

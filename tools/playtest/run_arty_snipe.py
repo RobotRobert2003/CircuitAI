@@ -64,6 +64,7 @@ def main():
     p.add_argument('--radar-off', type=int, default=0, help='re-sighting test: game second the AI radar towers are destroyed (the target goes dark again)')
     p.add_argument('--hold-fire', action='store_true', help='volley count test: the host porc is set to hold fire, so the artillery lives to fire every volley')
     p.add_argument('--host-blind', action='store_true', help='volley count test: the host gets no global LOS, so its porc cannot see (and shoot) the artillery; count volleys from the AI log')
+    p.add_argument('--off-defs', default='', help='closed-popup test (owner 2026-12-12): host defs switched OFF after placement so they close armored, "cordoom,armanni"')
     p.add_argument('--stage-only', action='store_true')
     p.add_argument('--second-ai', action='store_true', help='ally test (owner 2026-11-23): a second BARb (team 2, same ally team, same DLL); --ai-extra "def,x,z,2" gives it units')
     p.add_argument('--speed', type=float, default=10)
@@ -134,6 +135,8 @@ def main():
         ('losOffAt=%d, ' % (a.los_off * 30)) if a.mode == 'ghost' else '', int(minutes))
     if a.scout_withdraw:
         conf = conf.replace('return {', 'return {scoutWithdraw=true,', 1).replace('losOnAt=60', 'losOnAt=-1')
+    if a.off_defs:
+        conf = conf.replace('return {', 'return {offDefs={%s},' % ','.join('%s=true' % x for x in a.off_defs.split(',') if x), 1)
     (d / 'LuaUI/Config/arty_snipe.lua').write_text(conf)
     (d / 'scenario.json').write_text(json.dumps({'dll': a.dll, 'map': MAP, 'mode': a.mode, 'cluster': CLUSTER,
         'arty_at': at, 'porc': porc, 'arty': arty, 'radar': a.radar, }, indent=2))

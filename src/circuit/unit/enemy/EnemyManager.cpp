@@ -195,8 +195,10 @@ void CEnemyManager::UpdateEnemyDatas(CQuadField& quadField)
 				// NOTE: batch-reading hack
 //				batchUpdate.push_back(enemy);
 				enemy->UpdateInLosData(circuit->GetLastFrame());  // heavy on engine calls
+				UpdateArmorClosed(enemy, circuit->GetLastFrame());
 			}
 		}
+		enemy->RefreshClosed(circuit->GetLastFrame());
 
 		++enemyIterator;
 		--n;
@@ -216,6 +218,36 @@ void CEnemyManager::UpdateEnemyDatas(CQuadField& quadField)
 //	if (!circuit->IsCheating()) {
 //		circuit->GetCheats()->SetEnabled(false);
 //	}
+}
+
+void CEnemyManager::UpdateArmorClosed(CEnemyUnit* enemy, int frame)
+{
+	// Owner 2026-12-12 (All That Glitters, [Grump]GlorpChud at 40:00: "its only holding cuz
+	// the ai doesent know that you can close bulwarks"): switched off, these popups close and
+	// set ARMORED (damagemodifier 0.25, 4x the damage to kill). Unit_isActivated reads an enemy
+	// in LOS (CAICallback::IsUnitActivated -> GetInLosUnit), so a finished one seen off is
+	// closed: no task picks it as a target for 10 s, refreshed while it stays closed. Threat
+	// maps keep it (it opens again in ~1 s).
+	CCircuitDef* cdef = enemy->GetCircuitDef();
+	if ((cdef == nullptr) || enemy->IsFake() || enemy->IsBeingBuilt()) return;
+	auto it = armorCloseDefs.find(cdef->GetId());
+	if (it == armorCloseDefs.end()) {
+		static const char* const ARMOR_CLOSE[] = {"cordoom", "corfdoom", "armanni", "legbastion"};
+		const std::string name = cdef->GetDef()->GetName();
+		bool closes = false;
+		for (const char* n : ARMOR_CLOSE) closes |= (name == n);
+		// only when this game's def still takes reduced damage closed and can be switched off
+		closes = closes && cdef->GetDef()->IsOnOffable() && (cdef->GetDef()->GetArmoredMultiple() < 0.99f);
+		it = armorCloseDefs.emplace(cdef->GetId(), closes).first;
+	}
+	if (!it->second || enemy->GetUnit()->IsActivated()) return;
+	if (!enemy->IsClosedIgnored()) {
+		const AIFloat3& p = enemy->GetPos();
+		circuit->LOG("ENEMY: closed %s %i team %i at %.0f,%.0f (armored), not a target for %i s",
+			cdef->GetDef()->GetName(), enemy->GetId(), enemy->GetData().team, p.x, p.z,
+			CEnemyUnit::CLOSED_IGNORE_FRAMES / FRAMES_PER_SEC);
+	}
+	enemy->SetClosedUntil(frame + CEnemyUnit::CLOSED_IGNORE_FRAMES);
 }
 
 void CEnemyManager::RequestSeaDebug(int team, int untilFrame)
