@@ -632,6 +632,16 @@ namespace Sea {
             bool CommanderEnergyStore = false;
             float CommanderEnergyIncome = 500.0f;
             float RecoveryRepairCombatClearance = 600.0f;
+            // Owner 2026-12-12: rez subs always resurrect or reclaim.
+            // Reclaim any feature when no resurrection is open (was: only at low metal).
+            bool RecoveryReclaimAlways = true;
+            // Then a rez-only area reclaim circle of this radius (0 = off).
+            float RecoverySweepArea = 96.0f;
+            float RecoverySweepMinMetal = 1.0f;
+            // true restores the fleet-sector gate on rez sub targets.
+            bool RecoveryOwnedSectorOnly = false;
+            // One [SEA][RecoveryCensus] line per this many seconds (0 = off).
+            int RecoveryCensusSeconds = 60;
             // Target = 1 + min(income / MetalIncomePerRezSub, fleet / FleetMetalPerRezSub), rounded down.
             float MetalIncomePerRezSub = 60.0f;
 
