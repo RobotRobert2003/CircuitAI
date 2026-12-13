@@ -503,6 +503,20 @@ ISquadTask* ISquadTask::CheckMergeTask()
 ISquadTask* ISquadTask::GetMergeTask()
 {
 	if (updCount % 32 == 1) {
+		// Hellas 2026-12-13: a leader that is no longer one of this squad's
+		// units is a stale pointer (the unit may already be freed). Re-pick
+		// before anything reads its position.
+		if ((leader != nullptr) && (units.find(leader) == units.end())) {
+			manager->GetCircuit()->LOG("[INVARIANT] SQUAD: %p leader is not a member; %u members left",
+					(void*)this, unsigned(units.size()));
+			leader = nullptr;
+			lowestRange = lowestSpeed = std::numeric_limits<float>::max();
+			highestRange = highestSpeed = .0f;
+			FindLeader(units.begin(), units.end());
+		}
+		if (leader == nullptr) {
+			return nullptr;
+		}
 		return IsMergeSafe() ? CheckMergeTask() : nullptr;
 	}
 	return nullptr;
