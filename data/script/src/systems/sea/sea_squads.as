@@ -368,7 +368,7 @@ namespace SeaSquads {
     bool FleetDefensePoint(SeaOperations::Cohort@ g,AIFloat3 &out point) {
         Squad@ s=Of(g);
         point=s is null ? AIFloat3(-1,0,-1) : s.defensePoint;
-        return s !is null && s.attacking && s.defenseTeam>=0
+        return s !is null && s.attacking && Defending(g) && s.defenseTeam>=0
             && point.x>=0 && point.z>=0;
     }
     bool RecoveryPoint(int body,AIFloat3 &out point) {
@@ -978,8 +978,8 @@ namespace SeaSquads {
         if (fresh) {
             EscalateBreakout(s);
             s.committedShips=0;
-            s.nextWaveShips=Global::RoleSettings::Sea::SquadWaveGrowth>0
-                ? s.gatheredShips+Global::RoleSettings::Sea::SquadWaveGrowth : 0;
+            s.nextWaveShips=SeaMath::SquadNextWaveShips(s.gatheredShips,
+                Global::RoleSettings::Sea::SquadWaveGrowth);
             s.attacking=true; s.regrouping=false; s.retreating=false; s.launched=ai.frame;
             s.musterLocked=false;
             s.pressureState=0; s.pressureSince=-1; s.pressureObserved=-1; s.pressureDistance=0;

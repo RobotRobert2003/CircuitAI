@@ -1,7 +1,8 @@
 namespace SeaRR04T1Probe {
     int last=-100000;
     int readyCruisers=0, readyAssaultSubs=0;
-    bool injectPending=false, injected=false, cleared=false, ratioProbe=false, ratioProbed=false, advancedProbe=false, gateProbe=false, extraProbe=false;
+    bool injectPending=false, injected=false, cleared=false, ratioProbe=false, ratioProbed=false, advancedProbe=false, gateProbe=false, extraProbe=false, missileProbe=false;
+    int missileProbeStage=0;
     int extraProbeFrame=-1;
     array<IUnitTask@> pendingTasks;
     void Tick() {
@@ -17,6 +18,18 @@ namespace SeaRR04T1Probe {
             if (u !is null && u.circuitDef.GetName()==yardName) { @yard=u; break; }
         }
         if (yard is null) return;
+        if (missileProbe && ((missileProbeStage==0 && ai.frame>=40*SECOND)
+            || (missileProbeStage==1 && ai.frame>=70*SECOND))) {
+            ++missileProbeStage;
+            const int completed=SeaCombat::CompletedTierTwoFrontline(side);
+            const bool ready=SeaCombat::MissileShipReady(side);
+            CCircuitDef@ missile=ai.GetCircuitDef(UnitHelpers::GetNavalMissileShipNameForSide(side));
+            IUnitTask@ task=missile is null ? null
+                : SeaFactories::Recruit(yard,missile,Task::RecruitType::FIREPOWER);
+            AiLog("[RR04MissileGate] completed="+completed
+                +" ready="+(ready ? 1 : 0)+" queued="+(task !is null ? 1 : 0));
+            if (task !is null && !task.IsDead()) task.Abort();
+        }
         CCircuitDef@ anti=ai.GetCircuitDef(unitName);
         if (anti is null) { AiLog("[RR04T1Probe] ERROR missing="+unitName); return; }
         if (extraProbe && extraProbeFrame<0 && ai.frame>=40*SECOND) {

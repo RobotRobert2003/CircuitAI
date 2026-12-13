@@ -1,0 +1,15 @@
+{
+  "stop_minute": 2.5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "release", "pattern": "\\[SEA\\]\\[Packet\\] released body=0 ships=5", "scope": "any", "by_minute": 1},
+    {"key": "aa-attached", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=5 .*corarch", "scope": "any", "after_key": "release", "by_minute": 1},
+    {"key": "motion", "pattern": "\\[SeaArena\\].*recovery_motion id=\\d+ distance=\\d+", "scope": "any", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

@@ -153,6 +153,7 @@ namespace SeaComposition {
                 || EnemySubMetal()>=Global::RoleSettings::Sea::SiegeMaxEnemySubMetal ? 0
                 : AiMin(Global::RoleSettings::Sea::MaxSiegeShips,int(SeaCombat::fleet/AiMax(1.0f,Global::RoleSettings::Sea::SiegeShipFleetMetal)));
             if (siege !is null && siege.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(siege)
+                && SeaCombat::MissileShipReady(side)
                 && DictIntOr(localCounts,""+siege.id)+aiFactoryMgr.GetPendingRecruitCount(siege)<siegeWanted) {
                 GenericHelpers::LogUtil("[SEA][Capital] siege "+siege.GetName()+" fleet="+SeaCombat::fleet,1);
                 return siege;

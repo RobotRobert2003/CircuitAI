@@ -202,6 +202,8 @@ namespace SeaOperations {
                 || MapHelpers::SqDist(p,groups[index].previousCentre)>radius*radius*4)) index=-1;
             const int membershipLimit=SeaProtection::Flagship(u.circuitDef) || Jammer(u.circuitDef) ? 1
                 : FlagshipAA(u.circuitDef) ? AiMax(1,Global::RoleSettings::Sea::FlagshipAAEscort)
+                : Global::RoleSettings::Sea::SubmarineBattleGroups
+                    && SeaSubmarines::RearBattleSub(u.circuitDef) ? 1
                 : Global::RoleSettings::Sea::CoordinatedFleet && SeaSubmarines::Handles(u.circuitDef)
                     ? AiMax(1,Global::RoleSettings::Sea::SubmarinePerimeterGroupSize)
                     : Global::RoleSettings::Sea::FleetCohortMaximum;
@@ -1060,6 +1062,7 @@ namespace SeaOperations {
             if (!hasCombatSubmarine) return;
         }
         Census();
+        SeaSubmarines::AssignBattleGroups();
         LogState();
         if (Global::RoleSettings::Sea::CoordinatedFleet) SeaSubmarines::MergeSettled();
         MergeChasing();
@@ -1328,6 +1331,24 @@ namespace SeaOperations {
                         if (debug.candidates[c].id==target) debug.candidates[c].reason="selected";
                 }
             }
+            if (SeaSubmarines::BattleRear(g)) {
+                const int pairedTarget=SeaSubmarines::BattleTarget(g);
+                if (pairedTarget>=0) for (int contact=0;contact<contacts;++contact) {
+                    if (contactSnapshot[contact].id!=pairedTarget) continue;
+                    target=pairedTarget;
+                    targetPosition=contactSnapshot[contact].position;
+                    goal=targetPosition;
+                    targetFlags=contactSnapshot[contact].flags;
+                    @targetDef=contactSnapshot[contact].definitionId>=0
+                        ? ai.GetCircuitDef(contactSnapshot[contact].definitionId) : null;
+                    targetSub=(targetFlags&2)!=0;
+                    targetUrgent=true;
+                    nearest=MapHelpers::SqDist(g.centre,targetPosition);
+                    enemyCost=contactSnapshot[contact].cost;
+                    bestTargetRank=SeaSubmarines::TargetRank(targetDef,targetFlags,def);
+                    break;
+                }
+            }
             const bool danger=SeaMath::NeedsScreen(enemySubs,cover,Global::RoleSettings::Sea::FleetScreenRatio);
             if (!submarine && target>=0 && (targetFlags&128)==0) {
                 const float firingRange=def.GetMaxRange(SeaMath::NavalRangeSlot(
@@ -1495,6 +1516,14 @@ namespace SeaOperations {
             if (ai.frame<g.retry && !targetUrgent && (!submarine || (target<0 && !combatContact))) {
                 SeaDebug::Outcome(g.key,"retry cooldown"); continue;
             }
+            if (SeaSubmarines::BattleMember(g) && !SeaSubmarines::BattleReady(g)) {
+                if (g.route is null || g.route.IsDead()
+                    || MapHelpers::SqDist(g.goal,g.centre)>96.0f*96.0f)
+                    Route(g,g.centre,true,false,true);
+                g.released=false;
+                SeaDebug::Outcome(g.key,"T2 submarine battle group waiting for 4+1");
+                continue;
+            }
             const float contactRange=targetDef is null ? def.GetMaxRange(2) : AiMax(def.GetMaxRange(2),targetDef.GetMaxRange(2));
             const bool engaged=fireline && target>=0 && (targetFlags&128)==0
                 && (nearest<(contactRange+128)*(contactRange+128) || g.sampleHealth-g.health>.01f);
@@ -1573,6 +1602,25 @@ namespace SeaOperations {
                     SeaDebug::Outcome(g.key,"assembly: waiting for count or departure timer");
                     if (g.route is null || g.route.IsDead()) Route(g,g.previousCentre,false,true,true);
                     continue;
+                }
+            }
+            if (SeaSubmarines::BattleRear(g)) {
+                AIFloat3 battleStation;
+                const float rearRange=def.GetMaxRange(SeaMath::NavalRangeSlot(
+                    targetSub,submarine,subWeapon,surfaceGun));
+                if (SeaSubmarines::BattleRearStation(g,target>=0 ? targetPosition
+                        : AIFloat3(-1,0,-1),rearRange,battleStation)
+                    && (g.route is null || g.route.IsDead()
+                        || MapHelpers::SqDist(g.goal,battleStation)>96.0f*96.0f)) {
+                    if (Route(g,battleStation,false,false,false,true,target<0)) {
+                        g.target=target>=0 ? target : -18;
+                        if (g.route !is null && !g.route.IsDead())
+                            g.route.SetNavalTarget(target>=0 ? target : -1);
+                        GenericHelpers::LogUtil("[SEA][SubBattle] rear="+g.serial
+                            +" target="+target+" station="+int(battleStation.x)
+                            +","+int(battleStation.z),1);
+                        continue;
+                    }
                 }
             }
             if (target>=0 && !scout) {

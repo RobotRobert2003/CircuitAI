@@ -4,6 +4,7 @@
 #include "module/MilitaryManager.h"
 #include "task/fighter/RangedWorld.h"
 #include "task/static/RecruitTask.h"
+#include "terrain/TerrainManager.h"
 #include "unit/CircuitDef.h"
 #include "unit/CircuitUnit.h"
 #include "util/Performance.h"
@@ -597,7 +598,8 @@ void CBattleGroupController::Observe(Group& l, CRangedWorld& world, int frame)
     const auto& contacts = world.Contacts();
     for (int i : nearby) {
         const auto& c = contacts[i];
-        if (!c.def || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
+        if (!c.def || c.def->IsAbleToFly() || c.pos.y < -20.f
+            || !ai->GetTerrainManager()->CanReachAt(leader, c.pos, 0.f)) continue;
         const bool commander = c.def->IsEnemyRoleAny(CCircuitDef::COMM);
         if (!c.armed && !commander) continue;
         const battle_group::Threat kind = battle_group::Classify(c.mobile, commander, c.groundRange, ownRange, t.config.peerBand);
