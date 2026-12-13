@@ -476,6 +476,11 @@ ISquadTask* ISquadTask::CheckMergeTask()
 			continue;
 		}
 		const ISquadTask* candy = static_cast<const ISquadTask*>(candidate);
+		// 2026-12-13: a leaderless squad (fleet hand-off, ForgetUnit) is no merge target: its
+		// CanAssignTo reads its own leader (Glacial Gap headless crash in CAttackTask::CanAssignTo).
+		if (candy->GetLeader() == nullptr) {
+			continue;
+		}
 		const bool recoveryCandidate = candy->IsCasualtyRecoveryActive();
 		if (!CanMergeCasualtyRecovery(*candy)
 			|| !candidate->CanAssignTo(leader)
