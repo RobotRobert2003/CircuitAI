@@ -283,7 +283,8 @@ namespace Sea {
             int EcoPadCandidates = 144;
             float EcoPadSearchRadius = 256.0f;
             float EcoPadNeighbourClearance = 0.0f;
-            int EcoPadPlanTries = 10;
+            int EcoPadPlanTries = 16;
+            int EcoPadRetrySeconds = 120;
             int EcoPadFirstNanos = 4;
             int EcoPadNanosPerFusion = 3;
             int EcoPadNanosInFlight = 2;

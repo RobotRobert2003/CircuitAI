@@ -100,16 +100,20 @@ namespace SeaEcoPad {
     }
 
     // ---- planning ---------------------------------------------------------------------------------------
-    // Behind the harbour (away from the enemy), its two flanks, deeper, then the harbour itself.
+    // Headless 12-13 (isthmus-1, team 0): five origins near the harbour all failed and the pad gave up at 04:11.
+    // Origins are now rings round the harbour (radii 400, 800, 1200, eight bearings each, nearest ring first,
+    // straight back first), never forward of it, then the harbour itself; the list repeats.
     AIFloat3 Origin(const AIFloat3 &in harbor, int k)
     {
         const int dir = SeaEcoLayout::direction;
-        const int i = k % 5;
-        if (i == 0) return LayoutHelpers::Offset(harbor, dir, 0.0f, -400.0f);
-        if (i == 1) return LayoutHelpers::Offset(harbor, dir, 640.0f, -300.0f);
-        if (i == 2) return LayoutHelpers::Offset(harbor, dir, -640.0f, -300.0f);
-        if (i == 3) return LayoutHelpers::Offset(harbor, dir, 0.0f, -900.0f);
-        return harbor;
+        // bearings from straight back: 0, +-45, +-90 (flanks), +-135 would be forward and are skipped
+        const array<float> across = {0.0f, 0.7071f, -0.7071f, 1.0f, -1.0f};
+        const array<float> along = {-1.0f, -0.7071f, -0.7071f, 0.0f, 0.0f};
+        const int i = k % 16;
+        if (i == 15) return harbor;
+        const int ring = i / 5, b = i % 5;
+        const float r = 400.0f * float(ring + 1);
+        return LayoutHelpers::Offset(harbor, dir, across[b] * r, along[b] * r);
     }
     int RequisiteConverters()
     {
@@ -174,8 +178,13 @@ namespace SeaEcoPad {
         }
         GenericHelpers::LogUtil("[SEA][Pad] no pad site at origin " + int(origin.x) + "," + int(origin.z) + " (try " + tries
             + " of " + Global::RoleSettings::Sea::EcoPadPlanTries + ")", 1);
-        if (tries >= Global::RoleSettings::Sea::EcoPadPlanTries)
-            GiveUp("no pad after " + tries + " tries: fusions and T2 converters still wait on the template");
+        // never a permanent give-up: the harbour's ground changes (tidals reclaimed, ships gone); after
+        // EcoPadPlanTries the search pauses EcoPadRetrySeconds and runs the origin list again
+        if (tries % AiMax(1, Global::RoleSettings::Sea::EcoPadPlanTries) == 0) {
+            retryAfter = ai.frame + Global::RoleSettings::Sea::EcoPadRetrySeconds * SECOND;
+            GenericHelpers::LogUtil("[SEA][Pad] no pad after " + tries + " tries: fusions and T2 converters still wait; searching again in "
+                + Global::RoleSettings::Sea::EcoPadRetrySeconds + " s", 1);
+        }
         return false;
     }
 
