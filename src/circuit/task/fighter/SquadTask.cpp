@@ -257,6 +257,33 @@ bool ISquadTask::CanMergeCasualtyRecovery(const ISquadTask& other) const
 		&& std::abs(casualtyRecovery->homeZ - other.casualtyRecovery->homeZ) <= SQUARE_SIZE * 8;
 }
 
+bool ISquadTask::ForgetUnit(CCircuitUnit* unit)
+{
+	// Called when a unit leaves the team by a path that skipped
+	// RemoveAssignee (DeleteTeamUnit / ForgetUnitEverywhere). Every pointer
+	// this squad keeps to it must go, above all the leader: the next
+	// IsMergeSafe/CheckMergeTask read leader->GetPos() on a freed Unit.
+	for (auto it = rangeUnits.begin(); it != rangeUnits.end();) {
+		it->second.erase(unit);
+		it = it->second.empty() ? rangeUnits.erase(it) : std::next(it);
+	}
+	if (casualtyRecovery != nullptr) {
+		casualtyRecovery->Remove(unit->GetId());
+	}
+	const bool removed = IFighterTask::ForgetUnit(unit);
+	if (leader == unit) {
+		manager->GetCircuit()->LOG("SQUAD: %p forgot its leader %i; %u members left",
+				(void*)this, unit->GetId(), unsigned(units.size()));
+		leader = nullptr;
+		lowestRange = lowestSpeed = std::numeric_limits<float>::max();
+		highestRange = highestSpeed = .0f;
+		if (!units.empty()) {
+			FindLeader(units.begin(), units.end());
+		}
+	}
+	return removed;
+}
+
 void ISquadTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
 	if (!combatRetreat) return;
