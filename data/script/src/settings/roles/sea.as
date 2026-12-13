@@ -99,6 +99,25 @@ namespace Sea {
             int T2PacketInitialFrontline = 0;
             int T2PacketFrontlineGrowth = 0;
             int MissileShipMinimumFrontlineT2 = 0;
+            int T2PacketRequiredCruisers = 3;
+            int T2PacketRequiredBattleships = 1;
+            // Owner 2026-12-13: before battleships a packet's core is
+            // T2PacketRequiredCruisers cruisers and this many missile ships.
+            int T2PacketRequiredMissileShips = 1;
+            // Owner 2026-12-13 SEA fleet plan (doc/sea-production.md). After
+            // the advanced constructors the T2 yard builds cruisers and
+            // missile ships FleetCruisersPerMissileShip:1 over the standing
+            // inventory. Once cruisers + missile ships (built and queued)
+            // reach FleetBattleshipPhaseShips it builds battleships, cruisers
+            // and missile ships FleetPhaseTwo* (2:2:1) from then on. There is
+            // no cap on any of the three. FleetOpeningShips fleet hulls come
+            // before the anti-nuke ship, jammer, radar and the submarine steps.
+            int FleetCruisersPerMissileShip = 3;
+            int FleetBattleshipPhaseShips = 15;
+            int FleetPhaseTwoBattleships = 2;
+            int FleetPhaseTwoCruisers = 2;
+            int FleetPhaseTwoMissileShips = 1;
+            int FleetOpeningShips = 4;
             float FlagshipFleetMetal = 12000.0f;
             int MaxFlagships = 1;
             int FlagshipJammerEscort = 1;
@@ -281,17 +300,11 @@ namespace Sea {
             int RR04MaximumAA = 5;
             float RR04HeavyAirCost = 2000.0f;
             int RR04AAPerHeavyAir = 3;
-            int RR04MinimumCruisers = 3;
-            int RR04MissileShips = 5;
             int RR04AssaultSubs = 5;
             int RR04SeaWonAssaultSubs = 60;
-            float RR04HeavyFleetMetal = 35000.0f;
-            int RR04AntiSwarmShips = 5;
             int RR04SuperFleetUnits = 20;
             int RR04FirstCapitalFleetUnits = 12;
-            int RR04LateFusions = 6;
             int RR04ExtraNukeCooldownSeconds = 120;
-            int RR04ExtraSuperCooldownSeconds = 180;
             int RR04FrigatesPerDestroyer = 2;
             int RR04T1AntiSubShips = 3;
             bool NativeSurfaceCombat = false; // RR04-compatible native DEFEND/ATTACK surface squads
@@ -714,9 +727,8 @@ namespace Sea {
             int MaxT2Shipyards = 1;
 
             /******************** SEA FACTORY OUTPUT TARGETS ********************/
-            // Maintain at least this many T2 destroyers; when below, enqueue in batches
-            int MinT2DestroyerCount = 5;
-            int T2DestroyerBatchSize = 5;
+            // MinT2DestroyerCount / T2DestroyerBatchSize removed 2026-12-13:
+            // the cruiser count is the fleet plan's (doc/sea-production.md).
             int T2ConstructionShips = 2;
             bool ReclaimTidalsForT2 = false;
             bool ReclaimT1ConvertersForT2 = false;

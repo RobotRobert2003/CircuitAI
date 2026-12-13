@@ -313,6 +313,38 @@ namespace SeaCombat {
             +" frontline="+actual+" next="+(actual
                 +Global::RoleSettings::Sea::T2PacketFrontlineGrowth),1);
     }
+    bool TierTwoPacketHull(const CCircuitDef@ definition) {
+        if (definition is null) return false;
+        const string name=definition.GetName();
+        return name=="armcrus" || name=="armmship" || name=="armbats" || name=="armepoch"
+            || name=="armlship" || name=="armexcalibur" || name=="armseadragon"
+            || name=="corcrus" || name=="cormship" || name=="corbats" || name=="corblackhy"
+            || name=="corfship" || name=="coronager" || name=="corprince"
+            || name=="cordesolator" || name=="coresuppt3"
+            || name=="leganavycruiser" || name=="leganavybattleship"
+            || name=="leganavyartyship" || name=="leganavymissileship"
+            || name=="leganavyflagship" || name=="leganavyantiswarm";
+    }
+    bool PacketCapitalCoreReady(FleetPacket@ packet) {
+        if (packet is null || packet.phase==3) return true;
+        int cruisers=0, battleships=0, missiles=0;
+        bool tierTwo=false;
+        for (uint i=0;i<packet.ids.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(packet.ids[i]);
+            if (!PacketHull(unit)) continue;
+            const string name=unit.circuitDef.GetName();
+            tierTwo=tierTwo || TierTwoPacketHull(unit.circuitDef);
+            if (name=="armcrus" || name=="corcrus" || name=="leganavycruiser") ++cruisers;
+            if (name=="armbats" || name=="corbats" || name=="leganavybattleship") ++battleships;
+            if (name=="armmship" || name=="cormship" || name=="leganavymissileship") ++missiles;
+        }
+        // Owner 2026-12-13: before the battleship phase the fleet plan builds
+        // 3 cruisers per missile ship, so a missile ship completes the core.
+        return SeaMath::FleetPacketCoreReady(tierTwo,cruisers,battleships,missiles,
+            Global::RoleSettings::Sea::T2PacketRequiredCruisers,
+            Global::RoleSettings::Sea::T2PacketRequiredBattleships,
+            Global::RoleSettings::Sea::T2PacketRequiredMissileShips);
+    }
     bool PacketTask(IUnitTask@ task) {
         if (task is null) return false;
         array<string>@ keys=fleetPackets.getKeys();
@@ -974,6 +1006,14 @@ namespace SeaCombat {
         if (homeDefense && ids.length()==0) return false;
         if (!homeDefense && !PacketTierTwoReady(packet)) {
             LogPacketTierTwoHold(packet);
+            return false;
+        }
+        if (!homeDefense && !PacketCapitalCoreReady(packet)) {
+            GenericHelpers::LogUtil("[SEA][Packet] holding T2 hulls for "
+                +int(Global::RoleSettings::Sea::T2PacketRequiredCruisers)+" cruisers and "
+                +int(Global::RoleSettings::Sea::T2PacketRequiredBattleships)+" battleship or "
+                +int(Global::RoleSettings::Sea::T2PacketRequiredMissileShips)+" missile ship body="
+                +packet.body+" ships="+ids.length(),2);
             return false;
         }
         PacketGroup@ group=PacketGroup();

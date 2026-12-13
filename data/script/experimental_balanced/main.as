@@ -448,7 +448,7 @@ namespace Main {
         Global::RoleSettings::Sea::FlagshipRequiredBattleships = 5;
         Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
         Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 2;
-        Global::RoleSettings::Sea::MissileShipMinimumFrontlineT2 = 10;
+        Global::RoleSettings::Sea::MissileShipMinimumFrontlineT2 = 0;  // owner 12-13 fleet plan: 3 cruisers per missile ship from the first packet (PR #93 had 10)
         Global::RoleSettings::Sea::FrigateDestroyerScreen = true;
         Global::RoleSettings::Sea::LegionFrigateHoverScoutsPerShip = 2;
         Global::RoleSettings::Sea::PreferStrongestInRange = true;
