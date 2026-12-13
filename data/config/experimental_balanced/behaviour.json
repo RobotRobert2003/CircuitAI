@@ -117,6 +117,31 @@
         "withdraw_step": 400, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 12,
         "stall_seconds": 30, "merge_radius": 0, "break_size": 0, "size_max": 64
     },
+    // Owner 2026-12-12 (Supreme Isthmus lag): an ended Commander Intercept's squad (with any Brush Guard merged into
+    // it) becomes this AI's one artillery screen battlegroup (systems/combat/defensive_groups.as InterceptToScreen),
+    // fighting down the land lane nearest it. The artillery stands at the back and fires by its usual target
+    // priorities from its reach; everything else screens in front and fires at what is in range. Its factories add
+    // the owner's artillery/ranged list (DefensiveGroups::ScreenArtillery). Unlisted types rank by role.
+    "artillery_screen": {
+        "screen": ["armfboy", "corgol", "corsumo", "leginc", "legaheattank", "legbart", "armbull", "armzeus", "armmav",
+            "corcan", "correap", "legstr", "legshot"],
+        "utility": ["armjam", "armseer", "armyork", "armmark", "armaser", "armaak", "coreter", "corvrad", "corsent", "corvoyr", "corspec", "coraak",
+            "legavjam", "legavrad", "legvflak", "legaradk", "legajamk", "legadvaabot"],
+        "artillery": ["armmart", "armmanni", "armmerl", "armsnipe", "corvroc", "cormart", "corban", "cortrem", "cormort", "corhrk",
+            "leginf", "leghrk", "legsrail", "legamcluster", "legavroc", "legmed", "legbar", "legrail", "armsptk"],
+        "utility_ahead": 110, "screen_ahead": 130, "spacing": 72, "row_width": 520, "row_depth": 72,
+        "fire_first": 1, "fire_approach": 250, "fire_hold_seconds": 16,
+        "utility_trail": 100, "artillery_trail": 160,
+        "range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96, "true_reach": 1,
+        "threat_radius": 1600, "engage_radius": 2200, "seek_radius": 2200, "static_weight": 1.5,
+        "advantage_enter": 1.2, "advantage_exit": 0.7,
+        "pace_step": 300, "pace_tolerance": 220, "wait_seconds": 20, "repath": 64, "withdraw_step": 500,
+        "withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
+        "momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0.4,
+        "sea_depth": 10,
+        "break_size": 0, "size_max": 96, "merge_radius": 0, "home_radius": 1200,
+        "ghost_margin": 50, "ghost_max_range": 1500, "period": 1, "log": 1
+    },
 	// Owner 2026-12-02: T1 vehicle artillery group (systems/production/t1_veh_arty_group.as). Once 5 of our
 	// Shellshocker/Wolverine/Barrage/Lance stand, the T1 vehicle plant adds 5 Blitz/Incisor/Helios as the screen and
 	// 1 Whistler/Lasher (AA, middle) or, for Legion, 1 Lance (AA and long range, with the artillery).
