@@ -592,7 +592,10 @@ void CDefendTask::Fallback()
 	CCircuitAI* circuit = manager->GetCircuit();
 	const int frame = circuit->GetLastFrame();
 	for (CCircuitUnit* unit : units) {
-		unit->GetTravelAct()->StateWait();
+		// Hellas 2026-12-13 crash: a squad unit without a travel action
+		if (ITravelAction* travelAct = unit->GetTravelAct(); travelAct != nullptr) {
+			travelAct->StateWait();
+		}
 		TRY_UNIT(circuit, unit,
 			if (unit->GetCircuitDef()->GetStandoff() > 0.f
 					&& (unit->GetCircuitDef()->IsFloater() || unit->GetCircuitDef()->IsSurfer())) {

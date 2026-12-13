@@ -142,15 +142,19 @@ void ISquadTask::RemoveAssignee(CCircuitUnit* unit)
 void ISquadTask::Merge(ISquadTask* task)
 {
 	const std::set<CCircuitUnit*>& rookies = task->GetAssignees();
-	IAction::State state = leader->GetTravelAct()->GetState();
-	const std::shared_ptr<CPathInfo>& lPath = leader->GetTravelAct()->GetPath();
+	// 2026-12-13: a leader or rookie without a travel action is skipped, not dereferenced
+	ITravelAction* leaderAct = (leader != nullptr) ? leader->GetTravelAct() : nullptr;
+	const IAction::State state = (leaderAct != nullptr) ? leaderAct->GetState() : IAction::State::WAIT;
+	const std::shared_ptr<CPathInfo> lPath = (leaderAct != nullptr) ? leaderAct->GetPath() : nullptr;
 	for (CCircuitUnit* unit : rookies) {
 		unit->SetTask(this);
 		if (IsSupportFollower(unit->GetCircuitDef())) {
 			continue;
 		}
-		unit->GetTravelAct()->SetPath(lPath);
-		unit->GetTravelAct()->SetState(state);
+		if (ITravelAction* travelAct = unit->GetTravelAct(); (travelAct != nullptr) && (lPath != nullptr)) {
+			travelAct->SetPath(lPath);
+			travelAct->SetState(state);
+		}
 	}
 	units.insert(rookies.begin(), rookies.end());
 	attackPower += task->GetAttackPower();
@@ -948,7 +952,7 @@ void ISquadTask::Log()
 
 	CCircuitAI* circuit = manager->GetCircuit();
 	circuit->LOG("pPath: %p | size: %i | TravelAct: %i", pPath.get(), pPath ? pPath->posPath.size() : 0,
-			leader->GetTravelAct()->GetState());
+			(leader != nullptr && leader->GetTravelAct() != nullptr) ? int(leader->GetTravelAct()->GetState()) : -1);
 	if (leader != nullptr) {
 		circuit->GetDrawer()->AddPoint(leader->GetPos(circuit->GetLastFrame()), leader->GetCircuitDef()->GetDef()->GetName());
 	}
