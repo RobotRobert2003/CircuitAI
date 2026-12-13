@@ -9,26 +9,30 @@ namespace Tempest {
 	// landLocked heuristic (initial): none flagged yet on this map; future pass may mark
 	// isolated peninsulas requiring hover/amph first. Pass false for all for now.
 	// Start spots for Eight Horses map (converted from YAML, roles matched to AiRole enum)
+	//
+	// Start spots (2026-12-10): the exported spawn points of the map list (StartPos column, 2026-11-24
+	// export) in P1-P16 order, each with its exported role, so the start pick sends every AI to the
+	// map's own spawn point and the AI there plays that spawn's role (sea -> SEA, front -> FRONT,
+	// air -> AIR, tech -> TECH). Coordinates are the export's x / y fed in as AIFloat3(x, 0, y).
 	StartSpot@[] spots = {
-		StartSpot(AIFloat3(  600, 0,  600), AiRole::FRONT, false),       
-		StartSpot(AIFloat3(  4600, 0, 400), AiRole::TECH, false),       
-		StartSpot(AIFloat3(  5700, 0, 400), AiRole::AIR, false),        
-		StartSpot(AIFloat3(  9600, 0, 400), AiRole::FRONT, false),    
-
-		StartSpot(AIFloat3(  4200, 0, 1700), AiRole::TACTICAL, false),     
-		StartSpot(AIFloat3(  5800, 0, 1700), AiRole::SEA, false),      
-		StartSpot(AIFloat3(  4200, 0, 2600), AiRole::SEA, false), 
-		StartSpot(AIFloat3(  5700, 0, 2600), AiRole::SEA, false), 
-		    
-		StartSpot(AIFloat3(  600, 0,  9800), AiRole::FRONT, false),       
-		StartSpot(AIFloat3(  4600, 0, 9800), AiRole::TECH, false),       
-		StartSpot(AIFloat3(  5700, 0, 9800), AiRole::AIR, false),        
-		StartSpot(AIFloat3(  9600, 0, 9800), AiRole::FRONT, false),    
-
-		StartSpot(AIFloat3(  4200, 0, 8600), AiRole::TACTICAL, false),     
-		StartSpot(AIFloat3(  5800, 0, 8600), AiRole::SEA, false),      
-		StartSpot(AIFloat3(  4200, 0, 7600), AiRole::SEA, false), 
-		StartSpot(AIFloat3(  5700, 0, 7600), AiRole::SEA, false)       
+		// Team 1
+		StartSpot(AIFloat3(   554, 0,    601), AiRole::FRONT,  false), // P1  front
+		StartSpot(AIFloat3(  4498, 0,    310), AiRole::AIR,    false), // P2  air
+		StartSpot(AIFloat3(  5654, 0,    275), AiRole::TECH,   false), // P3  tech
+		StartSpot(AIFloat3(  2906, 0,   2744), AiRole::FRONT,  false), // P4  front
+		StartSpot(AIFloat3(  4177, 0,   2539), AiRole::SEA,    false), // P5  sea
+		StartSpot(AIFloat3(  5733, 0,   2588), AiRole::SEA,    false), // P6  sea
+		StartSpot(AIFloat3(  7195, 0,   3022), AiRole::FRONT,  false), // P7  front
+		StartSpot(AIFloat3(  9605, 0,    414), AiRole::FRONT,  false), // P8  front
+		// Team 2
+		StartSpot(AIFloat3(   571, 0,   9830), AiRole::FRONT,  false), // P9  front
+		StartSpot(AIFloat3(  2984, 0,   7194), AiRole::FRONT,  false), // P10 front
+		StartSpot(AIFloat3(  4479, 0,   7637), AiRole::SEA,    false), // P11 sea
+		StartSpot(AIFloat3(  6057, 0,   7676), AiRole::SEA,    false), // P12 sea
+		StartSpot(AIFloat3(  4529, 0,   9988), AiRole::TECH,   false), // P13 tech
+		StartSpot(AIFloat3(  5711, 0,   9875), AiRole::AIR,    false), // P14 air
+		StartSpot(AIFloat3(  9626, 0,   9634), AiRole::FRONT,  false), // P15 front
+		StartSpot(AIFloat3(  7227, 0,   7556), AiRole::FRONT,  false)  // P16 front
 	};
 
 	// Role-specific unit limit overlays: for HOVER_SEA, disallow vehicle labs

@@ -2033,6 +2033,8 @@ namespace Builder {
 		if (Team::Ferry::IsGift(u.id)) return Team::Ferry::GiftTask(u);
 		// owner 2026-12-06: a penned-in builder being airlifted keeps its hold until the drop
 		if (Team::TrappedLift::IsCargo(u.id)) return Team::TrappedLift::CargoTask(u);
+		// owner 2026-12-07: a trapped commander being airlifted keeps its hold until the drop
+		if (Team::TrappedCommander::IsCargo(u.id)) return Team::TrappedLift::CargoTask(u);
 		if (Team::Recovery::IsGift(u.id))
 			return aiBuilderMgr.Enqueue(TaskB::Wait(2 * SECOND));
 		// owner, 2026-12-05: an AIR's air constructor traded to this FRONT for a high-ground gun stays on that gun
@@ -2045,6 +2047,8 @@ namespace Builder {
 		{ IUnitTask@ ev = LolCannon::EvacWork(u); if (ev !is null) return ev; }
 		// owner, 2026-11-24: a builder that sees enemy air drops one AA turret, then resumes (air_sight_aa.as)
 		{ IUnitTask@ aa = AirSightAA::Work(u); if (aa !is null) return aa; }
+		// owner 2026-12-10: after a base wipe a small crew rebuilds the factory, mexes, then energy (eco_recovery.as)
+		{ IUnitTask@ er = EcoRecovery::Work(u); if (er !is null) return er; }
 		// owner 2026-11-30: TECH's dedicated eco builders (AFUS and converter seats, D-108 air roles) go
 		// straight to TECH's rule table, which limits them to their own rows (and the rush's chain).
 		// No program below (mex upgraders, crews, squads, pools, clearing) sees them. After the AA drop
@@ -2144,6 +2148,8 @@ namespace Builder {
             }
             // owner, 2026-11-02: a constructor on a tactical launcher order (or its frame repair) keeps it (front_tactical.as)
             if (FrontTactical::Owns(u)) return u.task;
+            // owner, 2026-12-09: a constructor on an edge AA order keeps it (front_edge_aa.as; seat work came first and took it off)
+            { IUnitTask@ edgeAA = FrontEdgeAA::Work(u); if (edgeAA !is null) return edgeAA; }
             // owner, 2026-11-13: a Cortex T2 constructor traded to a Legion FRONT builds only Catalysts while wanted
             IUnitTask@ traded = FrontTactical::TradedWork(u);
             if (traded !is null) return traded;
@@ -2997,6 +3003,7 @@ namespace Builder {
 
 		Team::SeaAssist::OnUnitRemoved(unit);
 		Team::TrappedLift::BuilderRemoved(unit);
+		Team::TrappedCommander::CommanderRemoved(unit);   // owner 2026-12-07: a lifted commander lost
 		IdleReclaim::UnitRemoved(unit); // a lost unit marks a wreck site
 		LolCannon::UnitRemoved(unit);
 		LrpcBlock::UnitRemoved(unit);

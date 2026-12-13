@@ -23,6 +23,7 @@
 #include "../../systems/construction/eco_planner.as"
 #include "../../systems/construction/lifecycle.as"
 #include "../../systems/diagnostics/invariants.as"
+#include "tech_rez_sweep.as"
 #include "tech_build.as"
 #include "tech_rules.as"
 #include "tech_gantry_front.as"
@@ -347,7 +348,7 @@ namespace RoleTech
 			if (!d.IsAvailable(ai.frame)) continue;
 			IUnitTask@ t = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, d, gantry.GetPos(ai.frame), 64.f));
 			if (t is null) continue;
-			if (g_t3RushOrdered == 0) TechRushSquad::Begin(gantry, pair, total);   // owner 2026-11-24: the opening is one battle squad
+			if (g_t3RushOrdered == 0) TechRushSquad::Begin(gantry, pair, total, side);   // owner 2026-11-24: the opening is one battle squad
 			g_t3RushNext = int((i + 1) % pair.length());
 			++g_t3RushEach[i];
 			if (TechHeavyChoice::IsMarauderClass(pair[i])) TechHeavyChoice::rushAdmitUntil = ai.frame + 180 * SECOND;   // INV-198: the opening's own
@@ -1066,6 +1067,9 @@ namespace RoleTech
                     return aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::BUILDPOWER, Task::Priority::HIGH, conDef, u.GetPos(ai.frame), 64.f));
                 }
             }
+            // owner 2026-12-06: the sweep rez bots pay for themselves in rocks
+            IUnitTask @rushRez = TechRezSweep::FactoryTask(u);
+            if (rushRez !is null) return rushRez;
             return aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
         }
         if (TechChain::nukeOpening && facDef.GetName() == UnitHelpers::GetT1AirPlantForSide(Global::AISettings::Side)
@@ -1187,6 +1191,13 @@ namespace RoleTech
 					}
 				}
 			}
+		}
+
+		// owner 2026-12-06: the T1 bot lab's sweep rez bots (map metal, then trees)
+		{
+			IUnitTask @sweepRez = TechRezSweep::FactoryTask(u);
+			if (sweepRez !is null)
+				return sweepRez;
 		}
 
 		// D-103 (owner's rule): the T1 air plant makes the air constructor that
@@ -1828,6 +1839,13 @@ namespace RoleTech
 		// sequence and never reaches the stock rungs below.
 		if (Global::RoleSettings::Tech::ExperimentalBuild)
 		{
+			// owner 2026-12-06: a rez bot sweeps safe map metal, then trees, first
+			if (!Team::Ferry::IsGift(u.id))
+			{
+				IUnitTask @sweep = TechRezSweep::BuilderTask(u);
+				if (sweep !is null)
+					return sweep;
+			}
 			IUnitTask @tExp = TechBuild::MakeTask(u);
 			if (tExp !is null)
 				return tExp;
@@ -2073,6 +2091,7 @@ namespace RoleTech
 		int rezBotCap = 1 * int(metalIncome / 20.0f);
 		if (rezBotCap < 5)
 			rezBotCap = 1;
+		rezBotCap = TechRezSweep::Cap(rezBotCap);   // owner 2026-12-06: the sweep's rez bots
 
 		string side = Global::AISettings::Side;
 

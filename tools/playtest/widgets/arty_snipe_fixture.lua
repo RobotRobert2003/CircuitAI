@@ -163,6 +163,25 @@ local function gameFrame(f)
     if cfg.revealAt and f==cfg.revealAt then give("armeyes",A,cfg.cx+350,cfg.cz); echo(string.format("AI camera at (%d,%d): the spot is seen",cfg.cx+350,cfg.cz)) end
     if cfg.losAgainAt and f==cfg.losAgainAt then cmd("globallos "..aiAlly); echo("global LOS on again for ally "..aiAlly) end
     if not cfg.scoutWithdraw and cfg.losOffAt and f==cfg.losOffAt then cmd("globallos "..aiAlly); echo("global LOS off for ally "..aiAlly) end
+    -- closed-popup test (owner 2026-12-12): switch these host defs OFF so they close armored
+    if cfg.offDefs and f==(cfg.placeAt or 300)+15 then
+        local n=0
+        for u,t in pairs(tracked) do if t.team==myTeam and cfg.offDefs[t.def] then Spring.GiveOrderToUnit(u,CMD.ONOFF,{0},0); n=n+1 end end
+        echo(string.format("host switched off %d units (closed, armored)",n))
+    end
+    if cfg.offDefs and cfg.onAt and f==cfg.onAt then
+        local n=0
+        for u,t in pairs(tracked) do if t.team==myTeam and cfg.offDefs[t.def] and not t.dead then Spring.GiveOrderToUnit(u,CMD.ONOFF,{1},0); n=n+1 end end
+        echo(string.format("host switched on %d units again (open)",n))
+    end
+    if cfg.offDefs and f>(cfg.placeAt or 300)+15 and f%300==0 then
+        for u,t in pairs(tracked) do
+            if t.team==myTeam and cfg.offDefs[t.def] and not t.dead then
+                local st=Spring.GetUnitStates(u); local arm=Spring.GetUnitArmored(u); local hp=Spring.GetUnitHealth(u)
+                echo(string.format("closed state frame=%d id=%d def=%s active=%s armored=%s hp=%.0f",f,u,t.def,tostring(st and st.active),tostring(arm),hp or -1))
+            end
+        end
+    end
     if cfg.holdFire and f==(cfg.placeAt or 300)+10 then
         for u,t in pairs(tracked) do if t.team==myTeam then Spring.GiveOrderToUnit(u,CMD.FIRE_STATE,{0},0) end end
         echo("host porc set to hold fire")

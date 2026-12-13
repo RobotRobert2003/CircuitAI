@@ -6,6 +6,7 @@
 #include "air_scout_sweep.as"
 #include "air_radar_pickets.as"
 #include "air_edge_watch.as"
+#include "air_drop_intercept.as"
 #include "air_edge_infiltrate.as"
 #include "air_base_response.as"
 #include "air_naval_support.as"
@@ -117,6 +118,9 @@ namespace AirProduction {
         // owner 2026-12-04: two edge watch scouts right after the opening scout (well before 3:30)
         if (basic) {
             @t = AirEdgeWatch::Produce(u);
+            if (t !is null) return t;
+            // owner 2026-12-09: the drop intercept fighter squad right after them
+            @t = AirDropIntercept::Produce(u);
             if (t !is null) return t;
             // owner 2026-12-05: the edge infiltration scouts, while TECH's first silo is built
             @t = AirEdgeInfiltrate::Produce(u);
@@ -435,6 +439,7 @@ namespace AirProduction {
         AirScoutSweep::Reset();
         AirRadarPickets::Reset();
         AirEdgeWatch::Reset();
+        AirDropIntercept::Reset();
         AirEdgeInfiltrate::Reset();
         AirOperations::Reset();
         AirRaids::Reset();
@@ -521,6 +526,7 @@ namespace AirProduction {
         AirScoutSweep::Tick();
         AirRadarPickets::Tick();
         AirEdgeWatch::Tick();
+        AirDropIntercept::Tick();
         AirEdgeInfiltrate::Tick();
         AirNavalSupport::Tick();
         AirOperations::Tick();

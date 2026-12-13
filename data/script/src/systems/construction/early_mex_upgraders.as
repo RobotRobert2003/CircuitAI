@@ -58,11 +58,14 @@ namespace EarlyMexUpgraders {
         return false;
     }
 
-    // Owned T1 mexes not upgraded and not being upgraded (no safety test: the factory's view)
+    // Owned T1 mexes not upgraded, not being upgraded and not resting after a refused order (no safety test:
+    // the factory's view). Owner 2026-12-07 (live Cells, AI 14): refused spots counted as open kept the target at
+    // 2 upgraders and the factory building replacements while both cycled spots native would not take.
     int OpenCount() {
         int n = 0;
         for (uint i = 0; i < Economy::MexTracker::myMexes.length(); ++i)
-            if (!Economy::MexTracker::myMexes[i].isUpgraded && !Economy::MexTracker::myMexes[i].isUpgradeInProgress) n++;
+            if (!Economy::MexTracker::myMexes[i].isUpgraded && !Economy::MexTracker::myMexes[i].isUpgradeInProgress
+                && !BackedOff(Economy::MexTracker::myMexes[i].pos)) n++;
         return n;
     }
     int UpgradedCount() {
@@ -76,6 +79,9 @@ namespace EarlyMexUpgraders {
         if (done) return 0;
         const int open = OpenCount();
         if (open <= 0) return 0;
+        // FRONT: one upgrader until the first fusion stands (Front::FusionBeforeT2Programs, owner 2026-12-07)
+        if (Global::AISettings::Role == AiRole::FRONT && Global::RoleSettings::Front::FusionBeforeT2Programs
+            && FrontEcoPad::FinishedFusions() == 0) return 1;
         return open >= Global::RoleSettings::EarlyMexUpgradersSecondAt ? Global::RoleSettings::EarlyMexUpgradersMax : 1;
     }
 
@@ -128,10 +134,12 @@ namespace EarlyMexUpgraders {
             if (MapHelpers::IsInRange(p, backSpots[i], 35.0f)) return Refused(i) || backUntil[i] > ai.frame;
         return false;
     }
-    // a resting (not given up) spot: the phase does not end while one waits
+    // a resting spot refused only once: the phase does not end while one waits. Owner 2026-12-07 (live Cells,
+    // AI 14; All That Glitters 11-30, AI 11): every refusal restarted the release clock, so two upgraders cycling
+    // refused spots were never released; a spot refused twice no longer holds the phase.
     bool AnyResting() {
         for (uint i = 0; i < backSpots.length(); ++i)
-            if (!Refused(i) && backUntil[i] > ai.frame && !IsUpgradedAt(backSpots[i])) return true;
+            if (backCount[i] < 2 && backUntil[i] > ai.frame && !IsUpgradedAt(backSpots[i])) return true;
         return false;
     }
     void Back(const AIFloat3 &in p, const string &in why) {

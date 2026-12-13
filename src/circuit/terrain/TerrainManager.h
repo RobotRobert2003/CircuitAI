@@ -442,6 +442,13 @@ public:
 	// standing structures and of planned slots? A factory is never placed
 	// where anything stands or will stand in its exit.
 	bool IsExitClear(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, float length, float margin) const;
+	// Owner 2026-12-08 (Swirly Rock, TECH AI 8's gantry 9593 faced down a cliff): for a gantry
+	// (techlevel >= 3), can its largest ground units (every move type at the biggest footprint
+	// among its build options) walk from the door to `length` ahead on the 16-elmo slope map,
+	// a ramp at least the unit's width, without going round behind it? Other factories: true.
+	// IsExitClear calls it. O(lane cells) when the lane is all walkable, else one bounded flood
+	// per move type over the lane plus `length` to each side (~1,000 cells for 320 elmos).
+	bool IsExitWalkable(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, float length) const;
 	// D-096: the cells a factory's exit lane covers (IsExitClear's rectangle)
 	bool ExitLaneCells(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, float length, float margin, int2& c1, int2& c2) const;
 	// D-096: the exit lanes of every planned and standing factory of the layout;
@@ -848,6 +855,12 @@ private:
 	int groundBudgetFrame = -1;
 	int groundBudgetUsed = 0;
 	int groundPurgeFrame = -1;
+	// IsExitWalkable: flood buffers (reused, window-sized) and the rejection log's rate limit
+	mutable std::vector<std::uint8_t> exitWalkRaw;    // the move type's own cell test, window plus the erosion rim
+	mutable std::vector<std::uint8_t> exitWalkCell;   // 0 outside, 1 walkable (eroded), 2 not, 3 reached
+	mutable std::vector<int> exitWalkQueue;
+	mutable int exitWalkLogFrame = -1;
+	mutable int exitWalkRejects = 0;
 public:
 	// D-501: every sector on the straight line from `from` to `to` belongs to
 	// `area` (no obstacle on the way, so a unit walks there directly rather than

@@ -47,7 +47,7 @@ constexpr int ASSIST_LOW_LOG_SECONDS=60;
 // including our own repair, so no per-tick order churn. Engine repair-with-area
 // bounds the target before movement, as in CBRepairTask::UpdateStationary.
 void CCommanderController::StationaryAssist(CCircuitUnit* unit,State& s,int frame) {
-    if(cfg->work.stationaryAssist<=0 || frame<s.work.stationaryAssistNext) return;
+    if(cfg->work.stationaryAssist<=0 || frame<s.work.stationaryAssistNext || frame<s.liftHoldUntil) return;
     s.work.stationaryAssistNext=frame+FRAMES_PER_SEC;
     auto* current=unit->GetTask();
     if(!current || current->IsDead() || current->IsExternalControlled() || current->IsEnemyReclaim()

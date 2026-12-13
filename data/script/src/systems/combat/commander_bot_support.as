@@ -110,13 +110,14 @@ namespace DefensiveGroups {
     }
     IUnitTask@ BotFactoryTask(CCircuitUnit@ f) {
         if (!BotControls(f)) return null;
-        const string n=Buildable(f,Global::DefensiveGroups::InterceptBots);
-        if (n.length()==0) return null;
+        const string first=Buildable(f,Global::DefensiveGroups::InterceptBots);
+        if (first.length()==0) return null;
         for (uint i=0;i<botOrders.length();++i) {
             BotOrder@ o=botOrders[i]; if (!BotActive(o)) continue;
             int count=int(o.units.length());
             for (uint j=0;j<botTickets.length();++j) if (botTickets[j].key==o.key && botTickets[j].team==o.team) ++count;
             if (count>=Global::DefensiveGroups::InterceptBotBatch) continue;
+            const string n=BotPick(f,o,first,count);
             CCircuitDef@ d=ai.GetCircuitDef(n); SquadUtility::Hold(d,1);
             if (!d.IsAvailable(ai.frame)) { SquadUtility::Unhold(n); continue; }
             IUnitTask@ task=aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER,Task::Priority::HIGH,d,f.GetPos(ai.frame),64.0f),true);
@@ -127,6 +128,30 @@ namespace DefensiveGroups {
         // Keep the completed batch together before starting independent army
         // recruits. ConstructorTask has already run ahead of this provider.
         return aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND));
+    }
+    // Owner 2026-12-11: while our own operation on the same commander reads the push as Centurion/Pounder
+    // heavy, Grunt/Pawn/Goblin stay at most AntiSpamPreyMaxShare of this batch; past that the lab builds the
+    // first non-prey MixFill bot it can. O(batch + operations + fill).
+    string BotPick(CCircuitUnit@ f,BotOrder@ o,const string &in first,int count) {
+        if (Global::DefensiveGroups::AntiSpamPrey.find(first)<0) return first;
+        Operation@ op=null;
+        for (uint i=0;i<operations.length();++i) if (operations[i].key==o.key) { @op=operations[i]; break; }
+        if (op is null || !AntiSpamHeavy(op)) return first;
+        int prey=0;
+        for (uint k=0;k<o.units.length();++k) {
+            CCircuitUnit@ u=ai.GetTeamUnit(o.units[k]);
+            if (u !is null && u.circuitDef !is null && Global::DefensiveGroups::AntiSpamPrey.find(u.circuitDef.GetName())>=0) ++prey;
+        }
+        for (uint j=0;j<botTickets.length();++j)
+            if (botTickets[j].key==o.key && botTickets[j].team==o.team && Global::DefensiveGroups::AntiSpamPrey.find(botTickets[j].name)>=0) ++prey;
+        if (float(prey+1)<=Global::DefensiveGroups::AntiSpamPreyMaxShare*float(count+1)+0.001f) return first;
+        for (uint k=0;k<Global::DefensiveGroups::MixFill.length();++k) {
+            const string n=Global::DefensiveGroups::MixFill[k];
+            if (Global::DefensiveGroups::AntiSpamPrey.find(n)>=0) continue;
+            CCircuitDef@ d=ai.GetCircuitDef(n);
+            if (d !is null && f.circuitDef.CanBuild(d)) return n;
+        }
+        return first;
     }
     bool BotExternallyOwned(CCircuitUnit@ u) {
         IUnitTask@ current=u.task;
@@ -169,7 +194,9 @@ namespace DefensiveGroups {
     void BotTick() {
         for (int i=int(botGifts.length())-1;i>=0;--i) {
             BotGift@ g=botGifts[i]; Operation@ op=Find(g.key); CCircuitUnit@ u=ai.GetTeamUnit(g.id);
-            if (op !is null && u !is null && Global::DefensiveGroups::InterceptBots.find(u.circuitDef.GetName())>=0
+            // Owner 2026-12-11: a donor under the Centurion/Pounder prey cap sends a MixFill bot instead (BotPick).
+            if (op !is null && u !is null && (Global::DefensiveGroups::InterceptBots.find(u.circuitDef.GetName())>=0
+                    || Global::DefensiveGroups::MixFill.find(u.circuitDef.GetName())>=0)
                 && (aiMilitaryMgr.BattleSquadOf(u.id)==op.squad || Add(op,u))) {
                 Log(op.key+" bot gift joined id="+u.id); botGifts.removeAt(uint(i));
             } else if (op is null || ai.frame-g.frame>10*SECOND) botGifts.removeAt(uint(i));

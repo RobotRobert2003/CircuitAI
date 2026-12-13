@@ -25,6 +25,7 @@
 #include "../../systems/construction/lifecycle.as"
 #include "tech_build.as"
 #include "tech_gantry.as"
+#include "../../systems/world/land_route.as"
 
 namespace TechFactories {
     const float FootprintHalfScale = 0.5f;
@@ -127,6 +128,10 @@ namespace TechFactories {
     }
     float reachShare = 0.0f;         // the furthest cluster's share: the search never goes back
     dictionary searchTry;            // def name -> frame of the last failed search
+    // owner 2026-12-08: the first T1 cluster spot our land constructors could not reach (an island),
+    // for TechIslandHover's hovercraft plant; islandFrame < 0 while none was met
+    AIFloat3 islandSpot(-1.0f, 0.0f, -1.0f);
+    int islandFacing = 0, islandFrame = -1, islandSkips = 0;
     int searchLog = -100000;
 
     // D-102 (owner): the advanced lab goes back up before any T1 lab. Once the
@@ -507,6 +512,18 @@ namespace TechFactories {
                     // D-119: a gantry needs room for its smallest block; the biggest that fits is taken below
                     if (!Fits(lab, nano, p, facing, (tier >= 3) ? T3Blocks[T3Blocks.length() - 1] : rows, roomy)) continue;
                     if (tier >= 3 && earlyGantry && !TechGantry::ReachableBattlefield(p, facing)) continue;
+                    // owner 2026-12-08: never a land factory where our land constructors cannot walk (island,
+                    // cliff-ringed plateau): its units could not leave. The first such T1 spot is kept for an
+                    // air-built hovercraft lane (TechIslandHover). O(9) cached area lookups per fitting spot.
+                    if (!LandRoute::GroundReach(home, p, 200.0f)) {
+                        ++islandSkips;
+                        if (tier == 1 && islandFrame < 0) {
+                            islandSpot = p; islandFacing = facing; islandFrame = ai.frame;
+                            GenericHelpers::LogUtil("[TECH][Factories] T1 cluster spot (" + int(p.x) + ", " + int(p.z) + "), " + int(s * 100.0f)
+                                + "% toward the front: our land constructors cannot reach it (island); kept for a hovercraft lane", 1);
+                        }
+                        continue;
+                    }
                     if (near && (!aiTerrainMgr.IsExitClear(lab, p, facing, Global::RoleSettings::Tech::GantryNearExitLength, 32.0f)
                         || !TechGantry::ReachableBattlefield(p, facing))) continue;
                     const int id = aiTerrainMgr.ReserveBuilding(lab, p, facing);
@@ -596,7 +613,7 @@ namespace TechFactories {
         if (ai.frame - searchLog > 60 * SECOND) {
             searchLog = ai.frame;
             GenericHelpers::LogUtil("[TECH][Factories] no spot for a " + lab.GetName() + " cluster between " + int(start * 100.0f) + "% and "
-                + int(Global::RoleSettings::Tech::FrontMaxShare * 100.0f) + "% toward the front (D-114)", 1);
+                + int(Global::RoleSettings::Tech::FrontMaxShare * 100.0f) + "% toward the front (D-114); " + islandSkips + " fitting spots out of land reach so far", 1);
         }
         return null;
     }

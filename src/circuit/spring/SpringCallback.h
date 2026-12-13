@@ -76,6 +76,13 @@ public:
 
 	bool Feature_IsResurrectable(int featureId) const;
 	int Feature_ResurrectDef(int featureId) const;
+	// Owner 2026-12-06 (TECH rez sweep): raw feature reads, no wrapper objects.
+	int GetFeatureIds(std::vector<int>& out) const;  // every feature this AI can see
+	int Feature_GetDefId(int featureId) const;
+	springai::AIFloat3 Feature_GetPosition(int featureId) const;
+	float Feature_GetReclaimLeft(int featureId) const;
+	float FeatureDef_GetContainedResource(int featureDefId, int resourceId) const;
+	bool FeatureDef_IsReclaimable(int featureDefId) const;
 
 	bool UnitDef_HasYardMap(int unitDefId) const;
 

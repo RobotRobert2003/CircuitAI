@@ -20,6 +20,7 @@
 #include "../combat/heavy_air_escort.as"
 #include "../world/coverage_lanes.as"
 #include "../production/rez_replenish.as"
+#include "../construction/eco_recovery.as"
 #include "engineering_lanes.as"
 #include "catalyst_trade.as"
 #include "../combat/mobile_antinuke.as"
@@ -90,6 +91,7 @@ namespace Team {
         if (AllyClear::HandleMessage(msg, fromTeamId)) return;
         if (Ferry::HandleMessage(msg, fromTeamId)) return;
         if (Donation::HandleMessage(msg, fromTeamId)) return;
+        if (EcoRecovery::HandleMessage(msg, fromTeamId)) return;    // owner 2026-12-10: rez bots for an ally's wiped base
         if (RezReplenish::HandleMessage(msg, fromTeamId)) return;   // rez bot sharing (owner, 2026-10-26)
         if (SeaAssist::HandleMessage(msg, fromTeamId)) return;
         if (AllyClear::HandleMessage(msg, fromTeamId)) return;

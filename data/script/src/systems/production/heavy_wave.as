@@ -126,6 +126,14 @@ namespace HeavyWave {
         return n;
     }
 
+    // Owner 2026-12-12 (King's Assault Behemoth 16646): a member waiting at the rally stands still on purpose;
+    // T3Unstick must not call it stuck (it asked the allies to clear around it twice). O(members).
+    bool Holds(CCircuitUnit@ unit) {
+        if (!active || unit is null) return false;
+        const int member = members.find(unit.id);
+        return member >= 0 && !departed[member];
+    }
+
     bool SquadMode(const string &in k) { return Global::HeavyWave::BattleSquad && BattleSquads::Has(Template(k)); }
 
     // Owner 2026-11-24: the battle squad leaves the rally; true when it did.

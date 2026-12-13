@@ -93,6 +93,12 @@ namespace Ferry {
     array<int> waitingTeams;
     array<bool> waitingHeavy;
     bool requestHeavy = false;
+    // Owner 2026-12-07 (trapped_commander.as): a FRONT's heavy transport to lift its
+    // trapped commander. Queued first, flown to the commander, and not ordered
+    // while our air emergency lasts (RescueWaitsForAirEmergency).
+    array<bool> waitingRescue;
+    bool requestRescue = false;
+    bool rescueWaitLogged = false;
     array<AIFloat3> waitingPositions;
 
     void StartNextRequest()
@@ -100,6 +106,7 @@ namespace Ferry {
         if (requestPending || buildingId >= 0 || waitingTeams.length() == 0) return;
         requestTeam = waitingTeams[0]; requestPos = waitingPositions[0];
         requestHeavy = waitingHeavy[0]; waitingHeavy.removeAt(0);
+        requestRescue = waitingRescue[0]; waitingRescue.removeAt(0); rescueWaitLogged = false;
         waitingTeams.removeAt(0); waitingPositions.removeAt(0);
         requestPending = true; announced = false; orderedFrame = -1;
         GenericHelpers::LogUtil("[Ferry] AIR: serving team " + requestTeam + " queued=" + waitingTeams.length(), 1);
@@ -406,6 +413,19 @@ namespace Ferry {
             GenericHelpers::LogUtil("[Ferry] AIR: transport order timed out; re-ordering", 2);
             orderedFrame = -1;
         }
+        // Owner 2026-12-07: a commander rescue waits out our air emergency, then is built
+        if (requestRescue && Global::Ferry::RescueWaitsForAirEmergency && ::AirEmergencyDefense::announced) {
+            if (!rescueWaitLogged) {
+                rescueWaitLogged = true;
+                GenericHelpers::LogUtil("[Ferry] AIR: heavy transport for team " + requestTeam
+                    + "'s trapped commander waits for the air emergency to end", 1);
+            }
+            return null;
+        }
+        if (rescueWaitLogged) {
+            rescueWaitLogged = false;
+            GenericHelpers::LogUtil("[Ferry] AIR: air emergency over; building team " + requestTeam + "'s rescue transport", 1);
+        }
         // Only the air plant builds it. Both the light and heavy transports
         // come from the T1 plant, so this never waits on T2.
         if (factory.circuitDef.GetName() != UnitHelpers::GetT1AirPlantForSide(Global::AISettings::Side)) return null;
@@ -456,6 +476,9 @@ namespace Ferry {
         if (!IsFerryTransport(unit.circuitDef)) return;
 
         if (Global::AISettings::Role == AiRole::AIR) {
+            // Owner 2026-12-12: the heavy transport AIR ordered for its own trapped commander
+            // (only that one: the heavy transports built for allies stay the ferry's)
+            if (TrappedCommander::OwnAdded(unit)) return;
             if (requestPending && buildingId < 0 && unit.circuitDef.GetName() == TransportForSide(Global::AISettings::Side)) {
                 buildingId = unit.id;
                 orderedFrame = -1;   // the order produced its unit
@@ -473,6 +496,7 @@ namespace Ferry {
         // a human gift - is kept too; there is no better use for it.
         HeavyTransport::Added(unit);
         TrappedLift::CarrierAdded(unit);
+        TrappedCommander::CarrierAdded(unit);   // owner 2026-12-07
         if (!IsLightTransport(unit)) return;
         _CloseSlot(unit.circuitDef.GetName());
         if (transportId < 0 || transportId == unit.id) {
@@ -497,6 +521,7 @@ namespace Ferry {
         }
         HeavyTransport::Removed(unit);
         TrappedLift::CarrierRemoved(unit);
+        TrappedCommander::CarrierRemoved(unit);
         if (unit.id == transportId) {
             transportId = -1;
             transportHoldApplied = false;
@@ -714,6 +739,7 @@ namespace Ferry {
         if (!capsApplied) _CapAll();
         HeavyTransport::Update();
         TrappedLift::Update();   // owner 2026-12-06: idle light transports lift penned-in builders
+        TrappedCommander::Update();   // owner 2026-12-07: a heavy transport lifts a trapped FRONT commander
 
         if (Global::AISettings::Role == AiRole::AIR) {
             for (uint i = 0; i < waitingTeams.length(); ++i) {
@@ -828,6 +854,7 @@ namespace Ferry {
             const int queued = QueuedRequest(fromTeamId, true);
             if (queued >= 0) {
                 waitingTeams.removeAt(queued); waitingPositions.removeAt(queued); waitingHeavy.removeAt(queued);
+                waitingRescue.removeAt(queued);
             }
             if (requestPending && requestTeam == fromTeamId && requestHeavy && orderedFrame < 0 && buildingId < 0) {
                 _CloseSlot(TransportForSide(Global::AISettings::Side));
@@ -842,19 +869,35 @@ namespace Ferry {
             array<Id>@ allies = ai.GetTeamIds();
             if (fromTeamId == ai.teamId || allies.find(fromTeamId) < 0) return true;
             const bool heavy = p.length() >= 5 && p[4] == "heavy";
-            if (requestPending && requestTeam == fromTeamId && requestHeavy == heavy) return true;
-            if (QueuedRequest(fromTeamId,heavy)>=0) return true;
+            const bool rescue = heavy && p.length() >= 6 && p[5] == "rescue";   // owner 2026-12-07
             AIFloat3 wantedPos = Global::Map::StartPos;
             if (p.length() >= 4) {
                 wantedPos = AIFloat3(parseFloat(p[2]), 0.f, parseFloat(p[3]));
             }
             // Prefer the roster's own position when we have it: the sender's
-            // message may predate a start-position correction.
+            // message may predate a start-position correction. A rescue goes
+            // to the trapped commander instead.
             Team::Roster::Entry@ e = Team::Roster::Get(fromTeamId);
-            if (e !is null) wantedPos = e.startPos;
+            if (e !is null && !rescue) wantedPos = e.startPos;
             if (!(wantedPos.x >= 0.0f && wantedPos.x <= float(AiTerrainWidth()) && wantedPos.z >= 0.0f && wantedPos.z <= float(AiTerrainHeight()))) return true;
-            waitingTeams.insertLast(fromTeamId); waitingPositions.insertLast(wantedPos); waitingHeavy.insertLast(heavy);
-            GenericHelpers::LogUtil("[Ferry] AIR: queued request from team " + fromTeamId, 1);
+            if (requestPending && requestTeam == fromTeamId && requestHeavy == heavy) {
+                if (rescue) {   // the same obligation now carries a commander: fly it there
+                    requestRescue = true; requestPos = wantedPos;
+                    if (buildingId >= 0) buildingHoldApplied = _ApplyHold(buildingId, requestPos, "AIR rescue");
+                }
+                return true;
+            }
+            const int queued = QueuedRequest(fromTeamId, heavy);
+            if (queued >= 0) {
+                if (rescue) { waitingRescue[queued] = true; waitingPositions[queued] = wantedPos; }
+                return true;
+            }
+            // A rescue goes ahead of every queued (not started) request
+            const uint at = rescue ? 0 : waitingTeams.length();
+            waitingTeams.insertAt(at, fromTeamId); waitingPositions.insertAt(at, wantedPos);
+            waitingHeavy.insertAt(at, heavy); waitingRescue.insertAt(at, rescue);
+            GenericHelpers::LogUtil("[Ferry] AIR: queued " + (rescue ? "commander rescue " : "") + "request from team "
+                + fromTeamId + (rescue ? " to (" + int(wantedPos.x) + "," + int(wantedPos.z) + ")" : ""), 1);
             StartNextRequest();
             return true;
         }
@@ -867,6 +910,7 @@ namespace Ferry {
             // here as well as in OnUnitAdded: a gifted unit may reach us through
             // a different native handler, and Update() applies the hold either
             // way once the CFerryTask exists.
+            if (p.length() >= 3) TrappedCommander::CarrierAdded(ai.GetTeamUnit(parseInt(p[2])));   // heavy only; idempotent
             if (p.length() >= 3 && transportId < 0 && IsLightTransport(ai.GetTeamUnit(parseInt(p[2])))) {
                 transportId = parseInt(p[2]);
                 transportHoldApplied = false;
@@ -882,3 +926,4 @@ namespace Ferry {
 }  // namespace Team
 
 #include "trapped_lift.as"
+#include "trapped_commander.as"

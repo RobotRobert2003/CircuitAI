@@ -21,6 +21,7 @@
 #include "tech_weapons.as"
 #include "tech_fortifications.as"
 #include "tech_flank.as"
+#include "tech_island_hover.as"
 #include "../../systems/world/lanes.as"
 #include "../../systems/construction/frontline_engineering.as"
 
@@ -270,6 +271,11 @@ namespace TechRules {
     IUnitTask@ DoBaseFactoryReclaim(Ctx@ c) { return TechFactories::ReclaimBaseFactory(c.u); }   // D-114
     IUnitTask@ DoSpamLabReclaim(Ctx@ c)     { return TechFactories::ReclaimSpamLab(c.u); }       // owner, 2026-10-25
     IUnitTask@ DoFrontCluster(Ctx@ c)       { return TechFactories::OpenWork(c.u); }            // D-114
+    IUnitTask@ DoIslandHover(Ctx@ c)                                                // owner 2026-12-08
+    {
+        if (TechBuild::IsDedicatedAirCon(c.u) || TechGrowth::Dedicated(c.u)) return null;
+        return TechIslandHover::Work(c.u);
+    }
     IUnitTask@ DoHarbourSea(Ctx@ c)     { return TechHarbour::SeaTask(c.u); }       // D-121
     IUnitTask@ DoHarbourYard(Ctx@ c)    { return TechHarbour::LandTask(c.u); }      // D-121
     IUnitTask@ DoHarbourFloat(Ctx@ c)   { return TechHarbour::CommanderFloat(c.u); } // D-121
@@ -606,6 +612,7 @@ namespace TechRules {
         table.insertLast(Rule("land.recall",       CONSTRUCTORS, W0(), @DoLandRecall,   "D-109: a tier whose air constructors went down: its land constructors drop a forward job for the eco rows"));
         table.insertLast(Rule("weapons.super",     CONSTRUCTORS, W0(), @DoWeaponsSuper, "D-126 (owner): a super cannon framed or startable: every air constructor builds it"));
         table.insertLast(Rule("keep.current",      MOBILE,       W0(), @DoKeepCurrent,  "the construction the builder is on, when native re-asks"));
+        table.insertLast(Rule("lab.island.hover",  CON_T1,       W0(), @DoIslandHover,  "owner 2026-12-08: spam is on and a front cluster spot is on an island our land constructors cannot reach: a T1 air constructor builds a hovercraft plant there (IslandHoverLabs), which repeats scout hovercraft down its spam lane"));
         table.insertLast(Rule("lab.t1.recover",    COMMANDER,    W2(@OpeningDone, @RecoverT1Lab), @DoStartFactory, "every lab lost and nobody free can build the advanced lab (no T1 constructor, no T2 constructor outside the mex upgraders): the commander rebuilds a T1 lab before any other job (D-102b)"));
         table.insertLast(Rule("rush.bootstrap", CON_T1, W0(), @DoRushBootstrap, "retain one safe support-bootstrap journey without claiming a building"));
         table.insertLast(Rule("seat.turret",       CON_T1,       W0(), @DoSeatTurret,   "D-489 (owner): metal floats past the T2 lab: one T1 constructor at base builds only construction turrets on free economy slots"));
@@ -748,7 +755,7 @@ namespace TechRules {
                     || r.key == "energy.reclaim" || r.key == "lab.t2" || r.key == "defence.base"
                     || r.key == "power.t1" || r.key == "fwd.turrets" || r.key == "power.turret" || r.key == "turret.build" || r.key == "turret.refill"
                     || r.key == "weapons.super" || r.key == "weapons.cluster" || r.key == "flank.factory"
-                    || r.key == "air.dedicated" || r.key == "air.flex" || r.key == "fwd.t1" || r.key == "fwd.t2.defend"
+                    || r.key == "air.dedicated" || r.key == "air.flex" || r.key == "fwd.t1" || r.key == "fwd.t2.defend" || r.key == "lab.island.hover"
                     || r.key == "energy.convert.float" || r.key == "energy.float" || r.key == "storage.metal") continue;
                 // D-489's surplus seats and D-492's Pinpointers came after this list (11-07):
                 // until the silo stands the chain's NukeRushTurrets are the turrets, and the

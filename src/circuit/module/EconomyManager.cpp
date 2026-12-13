@@ -466,6 +466,12 @@ void CEconomyManager::ReadConfig(float& outMinEInc)
 		const Json::Value& rk = econ["rez_porc_keepout"];
 		rezPorcKeepout.enabled = rk.get("enabled", true).asBool();
 		rezPorcKeepout.fraction = std::max(0.f, rk.get("range_fraction", .9f).asFloat());
+		rezPorcKeepout.sight = rk.get("sight", true).asBool();  // owner 2026-12-11: stay out of enemy units' sight
+		rezPorcKeepout.sightMargin = rk.get("sight_margin", 100.f).asFloat();
+		rezPorcKeepout.sightRadar = rk.get("sight_radar", true).asBool();
+		rezPorcKeepout.pickMargin = std::max(0.f, rk.get("pick_margin", 200.f).asFloat());  // owner 2026-12-12: churn
+		rezPorcKeepout.refuseFrames = std::max(0, int(rk.get("refuse_seconds", 30.f).asFloat() * FRAMES_PER_SEC));
+		rezPorcKeepout.refuseRadius = std::max(0.f, rk.get("refuse_radius", 250.f).asFloat());
 		const Json::Value& units = rk["units"];
 		if (units.isArray()) {
 			for (const Json::Value& name : units) {
@@ -1859,7 +1865,7 @@ IBuilderTask* CEconomyManager::UpdateReclaimTasks(const AIFloat3& position, CCir
 		// Owner 2026-11-04 / 2026-11-15: no wreck in porc reach for a construction
 		// vehicle, none inside (or past) a 90% keep-out for a rez bot - the
 		// nearest such wreck would be offered again and again and never taken.
-		if (porcGuarded && ((EnemyPorcClearance(unit, featPos) < 0.f) || IsPorcPathBlocked(unit, unitPos, featPos))) {
+		if (porcGuarded && IsPorcPickBlocked(unit, unitPos, featPos)) {  // owner 2026-12-12: margin + refused spots for rez bots
 			continue;
 		}
 		FeatureDef* featDef;

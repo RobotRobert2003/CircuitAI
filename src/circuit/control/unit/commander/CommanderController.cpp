@@ -25,6 +25,7 @@
 #include "Damage.h"
 #include "Log.h"
 #include "WeaponMount.h"
+#include "Command.h"
 #include "Sim/Units/CommandAI/Command.h"
 #include <array>
 #include <cstdio>
@@ -233,6 +234,9 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Group<&GC::junoBehind>("commander_group_juno_behind",0,1000),
         Group<&GC::junoHoldSeconds>("commander_group_juno_hold_seconds",0,1800),
         Group<&GC::junoMax>("commander_group_juno_max",0,20),
+        Group<&GC::junoBankMetal>("commander_group_juno_bank_metal",0,100000),   // owner 2026-12-11 King's Assault
+        Group<&GC::junoBankEnergy>("commander_group_juno_bank_energy",0,1000000),
+        Group<&GC::junoBankScale>("commander_group_juno_bank_scale",0,1),
         Group<&GC::defenceMetal>("commander_group_defence_metal",0,100000),
         Group<&GC::defenceEnergy>("commander_group_defence_energy",0,1000000),
         Group<&GC::budgetSeconds>("commander_group_budget_seconds",0,120),
@@ -455,6 +459,61 @@ void CCommanderController::DamagedBy(CCircuitUnit* unit,CEnemyInfo* attacker) {
     Bind bound(this,found->preset);
     const float reach=LaserRange(unit->GetCircuitDef())+cfg->doctrine.rangedMargin;
     if(OnMap(at) && at.SqDistance2D(unit->GetPos(frame))>SQUARE(reach)) d.rangedHit=frame;
+}
+// Owner 2026-12-07 (trapped commander airlift): one failure of the commander's
+// movement. O(1); called from the engine's move-failed event and the deploy
+// stall/detour exits, never per tick. `since` dates the failure's start (a
+// deploy stall began stallSeconds earlier).
+namespace {
+constexpr float TRAP_RADIUS=96.f;           // stayed within this of trapPos
+constexpr int TRAP_QUIET_SECONDS=15;        // no failure for this long: clock cleared
+constexpr int TRAP_MIN_WEIGHT=3;            // evidence before the clock counts
+constexpr float TRAP_GOAL_NEAR=160.f;       // a failing move this close to its goal is arrival
+// weight: a deploy stall or a detour that gave up is strong evidence (3); one
+// engine move-failed event is weak (1) - a commander building its base fires a
+// few (headless 2026-12-07: an ally FRONT's commander, busy building at its
+// start, was called trapped at 1:52 from scattered engine failures).
+void NoteMoveFailure(CommanderState& s,const springai::AIFloat3& pos,int frame,int since,int weight=3) {
+    if(s.trapSince<0 || s.trapPos.x<0 || pos.SqDistance2D(s.trapPos)>TRAP_RADIUS*TRAP_RADIUS) {
+        s.trapPos=pos; s.trapSince=std::min(frame,std::max(0,since)); s.trapEvents=0;
+    }
+    s.trapLast=frame; s.trapEvents+=weight;
+}
+}
+int CCommanderController::MoveFailSeconds(int id) const {
+    const State* s=states.Find(id);
+    if(!s || s->trapSince<0) return 0;
+    const int frame=ai->GetLastFrame();
+    if(frame-s->trapLast>TRAP_QUIET_SECONDS*FRAMES_PER_SEC || s->trapEvents<TRAP_MIN_WEIGHT) return 0;
+    return (frame-s->trapSince)/FRAMES_PER_SEC;
+}
+void CCommanderController::LiftHold(int id,int frames) {
+    State* s=states.Find(id); if(!s) return;
+    s->liftHoldUntil=frames>0?ai->GetLastFrame()+frames:-1;
+    if(frames<=0) { s->trapSince=-1; s->trapEvents=0; }   // released: a fresh clock
+}
+void CCommanderController::NoteMoveFailed(CCircuitUnit* unit) {
+    if(unit==nullptr) return;
+    State* s=states.Find(unit->GetId()); if(!s) return;
+    // A commander spending metal is building where it stands: not trapped.
+    if(unit->GetUnit()->GetResourceUse(ai->GetEconomyManager()->GetMetalRes())>1e-3f) return;
+    const int frame=ai->GetLastFrame();
+    const springai::AIFloat3 pos=unit->GetPos(frame);
+    // A move that fails within reach of its goal is crowding at arrival (the
+    // goal square taken), not a trap (headless 2026-12-07: four FRONT
+    // commanders standing at their fronts were called trapped at 11 min).
+    // One queue read per move-failed event, never per tick.
+    {
+        auto commands=unit->GetUnit()->GetCurrentCommands();
+        bool atGoal=false;
+        if(!commands.empty()) {
+            const auto params=commands.front()->GetParams();
+            if(params.size()>=3) atGoal=pos.SqDistance2D(springai::AIFloat3(params[0],params[1],params[2]))<=TRAP_GOAL_NEAR*TRAP_GOAL_NEAR;
+        }
+        utils::free_clear(commands);
+        if(atGoal) return;
+    }
+    NoteMoveFailure(*s,pos,frame,frame,1);
 }
 void CCommanderController::MoveFailed(int id) {
     State* s=states.Find(id); if(!s) return;
@@ -949,7 +1008,10 @@ void CCommanderController::Tick(CCircuitUnit* unit,State& s,int frame) {
     // construction or stun holds the unit. Order nothing and leave its cloak,
     // fire and move states alone; the support sync re-asserts this
     // controller's cloak once it owns the unit again (KI-689 defect 2).
-    if(control::SuspensionOf(unit,frame)!=control::Suspension::NONE) {
+    // Owner 2026-12-07: the trapped-commander airlift holds the unit; order
+    // nothing (its ferry hold or the transport owns it) until the hold ends.
+    const bool lifted=frame<s.liftHoldUntil;
+    if(lifted || control::SuspensionOf(unit,frame)!=control::Suspension::NONE) {
         s.conceal.known=false;
         s.budget=0; s.fundingBudget=0; s.pending=-1; s.leaseUntil=0;
         EndT3(unit,s,frame,"ownership");
@@ -974,6 +1036,9 @@ void CCommanderController::Tick(CCircuitUnit* unit,State& s,int frame) {
     }
     if(!task && frame<s.retry && cfg->t3.immediateShot<=0 && !HealthRetreat(unit)) return;
     const AIFloat3 pos=unit->GetPos(frame);
+    // Trapped clock: leaving the trap radius or a quiet spell clears it (O(1)).
+    if(s.trapSince>=0 && (pos.SqDistance2D(s.trapPos)>TRAP_RADIUS*TRAP_RADIUS
+        || frame-s.trapLast>TRAP_QUIET_SECONDS*FRAMES_PER_SEC)) { s.trapSince=-1; s.trapEvents=0; }
     if(pos.y>ai->GetMap()->GetElevationAt(pos.x,pos.z)+unit->GetCircuitDef()->GetRadius()*2.f) {
         // The C AI interface has no transporter query. Suspended ground units
         // are not legal firing origins; the optional adapter adds exact status.
@@ -1554,7 +1619,9 @@ bool CCommanderController::Deploy(CCircuitUnit* unit,State& s,int frame) {
                     // Yield to local work, then retry a fresh reachable front.
                     s.front.yield=frame+2*FRAMES_PER_SEC;
                     s.front.frame=-10000; s.route.clear();
-                    ai->LOG("[CommanderFront] unit=%i stalled yield frame=%i",unit->GetId(),frame);
+                    NoteMoveFailure(s,pos,frame,s.front.progressFrame);
+                    ai->LOG("[CommanderFront] unit=%i stalled yield frame=%i fail=%is",unit->GetId(),frame,
+                        s.trapSince>=0?(frame-s.trapSince)/FRAMES_PER_SEC:0);
                     task->Resume(unit);
                     if(dynamic_cast<CLeaseTask*>(unit->GetTask()))
                         ai->LOG("[INVARIANT] INV-219 commander deploy failed to release after stalled movement unit=%i",unit->GetId());
@@ -1622,7 +1689,10 @@ bool CCommanderController::Deploy(CCircuitUnit* unit,State& s,int frame) {
                         ++s.detourFails;
                     }
                 } else {
-                    if(s.detourFails>=3) ai->LOG("[CommanderFront] unit=%i detour gave up after %i tries frame=%i",unit->GetId(),s.detourFails,frame);
+                    if(s.detourFails>=3) {
+                        NoteMoveFailure(s,pos,frame,frame);
+                        ai->LOG("[CommanderFront] unit=%i detour gave up after %i tries frame=%i",unit->GetId(),s.detourFails,frame);
+                    }
                     s.detourFails=0;
                     s.front.yield=frame+2*FRAMES_PER_SEC;
                     s.front.point={-1,0,-1}; s.front.frame=-10000; s.route.clear();

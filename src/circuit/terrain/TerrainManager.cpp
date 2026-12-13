@@ -49,6 +49,7 @@
 #include "Log.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <cmath>
 #include <chrono>
@@ -5750,7 +5751,9 @@ bool CTerrainManager::IsExitClear(CCircuitDef* cdef, const AIFloat3& pos, int fa
 			return false;
 		}
 	}
-	return true;
+	// Owner 2026-12-08: a gantry's exit must also be walkable ground for its largest units
+	// (Swirly Rock: gantry 9593's lane dropped off the plateau rim); last, the dearest test
+	return IsExitWalkable(cdef, pos, facing, length);
 }
 
 int CTerrainManager::PickMost(int zone, CCircuitDef* cdef, int nanoGroup, int facing, float reach, float flush, const AIFloat3& seed, AIFloat3& outPos) const
@@ -8096,6 +8099,190 @@ bool CTerrainManager::CanStandAt(const CCircuitDef* cdef, const AIFloat3& pos) c
 	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
 	if ((mt == nullptr) || terrainData->GetSlopeMap().empty()) return true;
 	return GroundCellOk(mt, int(pos.x) / GR_CELL, int(pos.z) / GR_CELL);
+}
+
+/*
+ * Owner 2026-12-08 (Swirly Rock, TECH AI 8's Legion gantry 9593 at (10032,4368) facing west):
+ * the near pass took a site on the plateau rim whose exit drops ~80 elmos to the lowland inside
+ * its 320-elmo lane. IsExitClear saw no structure or spot there and ReachableBattlefield only
+ * asked the 128-elmo area map whether the probe point ahead connects to the front (it does,
+ * from the lowland), so nothing asked whether the pad itself reaches that point. Its mechs and
+ * heavy tanks stood at the lip for minutes (T3Unstick rounds at (9840..9890, 4300..4440)).
+ *
+ * Here: the largest ground units the gantry builds (every move type at the biggest footprint
+ * among its build options, e.g. Legion's HBOT7 mech and HTANK7 tank) must walk from the door
+ * row to `length` ahead on the engine's 16-elmo slope map (GroundCellOk: the engine checks only
+ * a unit's centre square for slope and depth), through cells whose whole neighbourhood within
+ * the unit's half width passes too (a ramp at least as wide as the unit, not a 16-elmo sliver).
+ * The search stays in front of the door: the lane plus `length` to each side, never behind it.
+ *
+ * Cost: building defs and move types are fixed, so the walker list is a scan of the build
+ * options (~10). Fast path O(lane cells, ~20x8) when every lane cell passes; otherwise one
+ * flood per walker over (len/16) x ((width + 2 len)/16) cells (~1,000 for 320 elmos), into
+ * reused member buffers. Called only for techlevel >= 3 factories, from IsExitClear.
+ */
+bool CTerrainManager::IsExitWalkable(CCircuitDef* cdef, const AIFloat3& pos, int facing, float length) const
+{
+	if ((cdef == nullptr) || (cdef->GetDef() == nullptr) || cdef->IsMobile() || (cdef->GetTechLevel() < 3.f)) {
+		return true;
+	}
+	const FloatVec& slope = terrainData->GetSlopeMap();
+	const int mapX = terrainData->GetSlopeMapXSize();
+	if ((mapX <= 0) || slope.empty()) {
+		return true;
+	}
+	const int mapZ = int(slope.size()) / mapX;
+
+	// the largest ground units it builds: every move type at the biggest footprint
+	struct SWalker { const SMobileType* mt; CCircuitDef* def; };
+	std::array<SWalker, 8> walkers;
+	int nWalkers = 0, bigFoot = 0;
+	for (const CCircuitDef::Id id : cdef->GetBuildOptions()) {
+		CCircuitDef* b = circuit->GetCircuitDef(id);
+		if ((b == nullptr) || (b->GetDef() == nullptr) || !b->IsMobile() || b->IsAbleToFly()) {
+			continue;
+		}
+		const SMobileType* mt = GetMobileTypeById(b->GetMobileId());
+		if (mt == nullptr) {
+			continue;
+		}
+		const int foot = std::max(b->GetDef()->GetXSize(), b->GetDef()->GetZSize());
+		if (foot > bigFoot) {
+			bigFoot = foot;
+			nWalkers = 0;
+		}
+		if (foot < bigFoot) {
+			continue;
+		}
+		bool seen = false;
+		for (int i = 0; i < nWalkers; ++i) {
+			seen = seen || (walkers[i].mt == mt);
+		}
+		if (!seen && (nWalkers < int(walkers.size()))) {
+			walkers[nWalkers++] = SWalker{mt, b};
+		}
+	}
+	if (nWalkers == 0) {
+		return true;
+	}
+
+	if ((facing < 0) || (facing > 3)) {
+		facing = UNIT_FACING_SOUTH;
+	}
+	UnitDef* unitDef = cdef->GetDef();
+	// ExitLaneCells' footprint halves
+	const float halfW = float(unitDef->GetXSize() / 2) * SQUARE_SIZE;
+	const float halfD = float(unitDef->GetZSize() / 2) * SQUARE_SIZE;
+	const layout_rank::Pt f = layout_rank::FacingForward(facing);
+	const float fx = f.x, fz = f.z, sx = -fz, sz = fx;
+	const float len = std::max(length, 4.f * GR_CELL);
+	const float sideRoom = len;  // a ramp may turn aside as far as the lane is long
+	const float halfSpan = halfW + sideRoom;
+	const float doorX = pos.x + fx * halfD, doorZ = pos.z + fz * halfD;
+	// cardinal facing: the window is an axis-aligned rectangle
+	const float wx0 = std::min(doorX, doorX + fx * len) - std::fabs(sx) * halfSpan;
+	const float wx1 = std::max(doorX, doorX + fx * len) + std::fabs(sx) * halfSpan;
+	const float wz0 = std::min(doorZ, doorZ + fz * len) - std::fabs(sz) * halfSpan;
+	const float wz1 = std::max(doorZ, doorZ + fz * len) + std::fabs(sz) * halfSpan;
+	const int x0 = std::max(0, int(wx0) / GR_CELL), x1 = std::min(mapX - 1, int(wx1) / GR_CELL);
+	const int z0 = std::max(0, int(wz0) / GR_CELL), z1 = std::min(mapZ - 1, int(wz1) / GR_CELL);
+	if ((x1 < x0) || (z1 < z0)) {
+		return false;  // the lane leaves the map
+	}
+	const int w = x1 - x0 + 1, h = z1 - z0 + 1;
+	// erosion: a cell counts when every cell within the unit's half width (less half a square) passes
+	const int ero = std::max(0, (bigFoot * SQUARE_SIZE / 2 - SQUARE_SIZE) / GR_CELL);
+	const int rw = w + 2 * ero, rh = h + 2 * ero;
+	if (int(exitWalkRaw.size()) < rw * rh) exitWalkRaw.resize(rw * rh);
+	if (int(exitWalkCell.size()) < w * h) exitWalkCell.resize(w * h);
+
+	auto along = [&](int cx, int cz, float& u, float& v) {
+		const float px = float(cx * GR_CELL + GR_CELL / 2) - doorX, pz = float(cz * GR_CELL + GR_CELL / 2) - doorZ;
+		u = px * fx + pz * fz;
+		v = px * sx + pz * sz;
+	};
+	for (int k = 0; k < nWalkers; ++k) {
+		const SMobileType* mt = walkers[k].mt;
+		for (int rz = 0; rz < rh; ++rz) {
+			for (int rx = 0; rx < rw; ++rx) {
+				exitWalkRaw[rz * rw + rx] = GroundCellOk(mt, x0 - ero + rx, z0 - ero + rz) ? 1 : 0;
+			}
+		}
+		bool laneAll = true;
+		for (int cz = z0; cz <= z1; ++cz) {
+			for (int cx = x0; cx <= x1; ++cx) {
+				float u, v;
+				along(cx, cz, u, v);
+				std::uint8_t& c = exitWalkCell[(cz - z0) * w + (cx - x0)];
+				if ((u < 0.f) || (u > len) || (std::fabs(v) > halfSpan)) {
+					c = 0;
+					continue;
+				}
+				bool ok = true;
+				for (int dz = -ero; ok && (dz <= ero); ++dz) {
+					for (int dx = -ero; ok && (dx <= ero); ++dx) {
+						ok = exitWalkRaw[(cz - z0 + ero + dz) * rw + (cx - x0 + ero + dx)] != 0;
+					}
+				}
+				c = ok ? 1 : 2;
+				if (!ok && (std::fabs(v) <= halfW)) {
+					laneAll = false;
+				}
+			}
+		}
+		if (laneAll) {
+			continue;  // straight out: every lane cell walkable
+		}
+		// flood from the door row (the first two cells ahead, across the door's width)
+		exitWalkQueue.clear();
+		for (int cz = z0; cz <= z1; ++cz) {
+			for (int cx = x0; cx <= x1; ++cx) {
+				const int i = (cz - z0) * w + (cx - x0);
+				if (exitWalkCell[i] != 1) continue;
+				float u, v;
+				along(cx, cz, u, v);
+				if ((u < 2.f * GR_CELL) && (std::fabs(v) <= halfW)) {
+					exitWalkCell[i] = 3;
+					exitWalkQueue.push_back(i);
+				}
+			}
+		}
+		const char* why = exitWalkQueue.empty() ? "no walkable ground at its door" : "no way from its door to the lane end";
+		bool out = false;
+		for (size_t q = 0; (q < exitWalkQueue.size()) && !out; ++q) {
+			const int i = exitWalkQueue[q];
+			const int cx = x0 + i % w, cz = z0 + i / w;
+			float u, v;
+			along(cx, cz, u, v);
+			if (u >= len - GR_CELL) {
+				out = true;
+				break;
+			}
+			auto push = [&](int nx, int nz) {
+				if ((nx < x0) || (nx > x1) || (nz < z0) || (nz > z1)) return;
+				const int j = (nz - z0) * w + (nx - x0);
+				if (exitWalkCell[j] != 1) return;
+				exitWalkCell[j] = 3;
+				exitWalkQueue.push_back(j);
+			};
+			push(cx - 1, cz);
+			push(cx + 1, cz);
+			push(cx, cz - 1);
+			push(cx, cz + 1);
+		}
+		if (!out) {
+			++exitWalkRejects;
+			const int frame = circuit->GetLastFrame();
+			if ((exitWalkLogFrame < 0) || (frame - exitWalkLogFrame >= FRAMES_PER_SEC * 2)) {
+				exitWalkLogFrame = frame;
+				circuit->LOG("EXITWALK: %s at (%.0f, %.0f) facing %i refused: %s (max slope %.2f, footprint %i) has %s, %.0f elmos ahead (%i refused so far)",
+						unitDef->GetName(), pos.x, pos.z, facing, walkers[k].def->GetDef()->GetName(), mt->maxSlope, bigFoot,
+						why, len, exitWalkRejects);
+			}
+			return false;
+		}
+	}
+	return true;
 }
 
 bool CTerrainManager::GroundFlood(const CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& centre, float radius)

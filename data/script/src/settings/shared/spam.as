@@ -138,6 +138,19 @@ namespace Spam {
         // lane (edge lanes, gantries, FRONT and TECH pumps) runs back along the same
         // edge: its middle, then its other corner (nearest where the lane reached it).
         bool RimReturnEnabled = true;
+        // Owner 2026-12-08 (sea maps, Glacial Gap, The Rock Jungle): a lane's legs past its end
+        // (the jackknife turn, the return's middle and home, the enemy corner) are walked on land
+        // from the waypoint before them (LandRoute::LengthBetween, the lane grid of the spam unit's
+        // own class). A waypoint with no land route, or whose route is longer than
+        // LegMaxCircuity x the straight line and also more than LegSlack longer (the leg has to
+        // retrace through mid-map round a bay or channel), is dropped; the next one is tried from
+        // the same point. LegPrune false: only logs what it would drop.
+        bool LegPrune = true;
+        // Owner 2026-12-08 (Glacial Gap): an edge lane whose land spam unit reaches fewer enemy starts
+        // from our start than the side's scout hovercraft is a hovercraft lane (EdgeLanes::DecideHover).
+        bool EdgeHoverWhenCut = true;
+        float LegMaxCircuity = 2.0f;
+        float LegSlack = 1000.0f;
         // owner, 2026-10-26 (host lag delays AI orders): every T3 gantry, any role, is
         // a lag fallback (systems/production/gantry_fallback.as). GantryLagRepeat: the
         // engine repeats its last product until the AI's next order arrives (each order

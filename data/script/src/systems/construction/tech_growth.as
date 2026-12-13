@@ -220,6 +220,53 @@ namespace TechGrowth {
         return work;
     }
     int floatStallSince=-1;   // energy floats and no converter could be placed or helped since this frame
+    int afusIdleSince=-1;     // energy floats and the AFUS seat had no AFUS to start or help since this frame
+    // The AFUS seat (2): turrets at its reactor, the chain's first fusion while owed, then start the next
+    // AFUS (funded, energy not floating, or idle EcoSeatFloatStallSeconds on a floating bank) or help the
+    // one going up. Never converters, flak or other work. Same admission as before (CanStartAfus,
+    // EnergyAllowed, the rush chains' fusion-owed gate); one bounded lookup per ask, no scan.
+    IUnitTask@ AfusSeatWork(CCircuitUnit@ u,const EcoPlanner::State@ state,CCircuitDef@ afus,const string &in afusName,
+            bool floats,bool funded,const string &in flags) {
+        if(afus is null) return Note(2,u,"waits (no def)"+flags,null);
+        TechBuild::LiftCapForRole(afusName);
+        IUnitTask@ work=SupportCurrentReactor(u,state);
+        if(work !is null) return Note(2,u,"turret for the AFUS frame"+flags,work);
+        const bool fusionOwed=TechChain::FusionOwed();
+        if(fusionOwed) {
+            const string fusName=UnitHelpers::GetFusionNameForSide(Global::AISettings::Side);
+            @work=TechBuild::AssistNearestOf(u,fusName);
+            if(work is null) {
+                CCircuitDef@ fus=ai.GetCircuitDef(fusName);
+                if(fus !is null && aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::ENERGY),fus)==0) {
+                    TechBuild::LiftCapForRole(fusName);
+                    @work=TechBuild::BuildByLayout(u,fusName,Task::BuildType::ENERGY);
+                }
+            }
+            if(work !is null) return Note(2,u,"builds/assists the first fusion (before any AFUS)"+flags,work);
+        }
+        if(!floats) afusIdleSince=-1;
+        const int waitFrames=Global::RoleSettings::Tech::EcoSeatFloatStallSeconds*SECOND;
+        const bool stalled=floats && afusIdleSince>=0 && ai.frame-afusIdleSince>=waitFrames;
+        if(!fusionOwed && (!floats || funded || stalled)) {
+            @work=TechBuild::BuildByLayout(u,afusName,Task::BuildType::ENERGY,funded || stalled);
+            if(work !is null) {
+                afusIdleSince=-1;
+                return Note(2,u,(stalled && !funded?"builds/assists an AFUS (idle on a floating bank)":"builds/assists an AFUS")+flags,work);
+            }
+        }
+        @work=TechBuild::AssistAfus(u);
+        if(work is null) @work=TechBuild::AssistNearestOf(u,afusName);
+        if(work !is null) { afusIdleSince=-1; return Note(2,u,"helps the AFUS frame"+flags,work); }
+        if(floats && afusIdleSince<0) afusIdleSince=ai.frame;
+        string why;
+        if(fusionOwed) why="first fusion owed";
+        else if(!TechBuild::CanStartAfus(afus)) why="AFUS commitment";
+        else if(floats && !funded && !stalled) why="not funded, floating "+((ai.frame-afusIdleSince)/SECOND)+" of "
+            +Global::RoleSettings::Tech::EcoSeatFloatStallSeconds+" s";
+        else if(!TechBuild::EnergyAllowed(afusName) && !(funded || stalled)) why="energy not allowed";
+        else why="no AFUS site";
+        return Note(2,u,"waits ("+why+")"+flags,null);
+    }
     IUnitTask@ SeatWork(CCircuitUnit@ u,int seat,const EcoPlanner::State@ state) {
         const string side=Global::AISettings::Side;
         const string afusName=UnitHelpers::GetAdvFusionNameForSide(side);
@@ -232,7 +279,8 @@ namespace TechGrowth {
         // Both banks full (headless 11-30 Bismuth 15 min: metal 3,854 with energy floating): the metal
         // already funds the next AFUS, so the AFUS seat starts it instead of more converters.
         const bool funded=afus !is null && TechEconomyMath::FundedGrowthReactor(
-            aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage,Global::RoleSettings::Tech::GrowthMetalReserve,afus.costM,
+            aiEconomyMgr.metal.current,afus.costM,TechBuild::MetalIncomeMin(),
+            Global::RoleSettings::Tech::GrowthFundShare,Global::RoleSettings::Tech::GrowthFundSeconds,
             aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,aiEconomyMgr.energy.income,afus.costE,
             Global::RoleSettings::Tech::GrowthDrainSeconds,aiEconomyMgr.isEnergyStalling);
         // Owner 2026-12-04: a full metal bank makes no converter worth building (Bismuth 19:00-21:30:
@@ -240,6 +288,9 @@ namespace TechGrowth {
         const bool metalFull=TechEconomyMath::MetalBankFull(aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage);
         const string flags=(floats?" floats":"")+(headroom?" headroom":"")+(funded?" funded":"")+(metalFull?" metalfull":"");
         if(!floats) floatStallSince=-1;
+        // Owner 2026-12-12 (Scylla, TECH team 8 nuke rush): the AFUS seat does AFUS work only, one
+        // AFUS after another; converters are the converter seat's.
+        if(seat==2) return AfusSeatWork(u,state,afus,afusName,floats,funded,flags);
         if((seat==3 && !metalFull) || (floats && !funded)) {
             if(headroom || floats) {
                 TechBuild::LiftCapForRole(convName);
@@ -327,8 +378,10 @@ namespace TechGrowth {
             // The AFUS block's flak first when EcoFlak owes one (its minimum once an AFUS stands, or
             // enemy air near a cluster; 30 s cooldown, one order at a time): headless 12-01, candidate
             // bases fell to 5-7 bomber raids at 22-30 min while the seats held the T2 constructors.
-            @work=EcoFlak::Work(u);
-            if(work !is null) return Note(seat,u,"flak for the economy block",work);
+            if(seat==3) {   // owner 2026-12-12: the AFUS seat builds no flak
+                @work=EcoFlak::Work(u);
+                if(work !is null) return Note(seat,u,"flak for the economy block",work);
+            }
             @work=SeatWork(u,seat,state);
         } else {
             const string name=seat==2?UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side)
@@ -336,7 +389,8 @@ namespace TechGrowth {
             TechBuild::LiftCapForRole(name);
             CCircuitDef@ def=ai.GetCircuitDef(name);
             const bool funded=seat==2 && def !is null && TechEconomyMath::FundedGrowthReactor(
-                aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage,Global::RoleSettings::Tech::GrowthMetalReserve,def.costM,
+                aiEconomyMgr.metal.current,def.costM,TechBuild::MetalIncomeMin(),
+                Global::RoleSettings::Tech::GrowthFundShare,Global::RoleSettings::Tech::GrowthFundSeconds,
                 aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,aiEconomyMgr.energy.income,def.costE,
                 Global::RoleSettings::Tech::GrowthDrainSeconds,aiEconomyMgr.isEnergyStalling);
             @work=TechBuild::BuildByLayout(u,name,seat==2?Task::BuildType::ENERGY:Task::BuildType::CONVERT,funded);

@@ -23,7 +23,7 @@ namespace Tech {
             bool GrowthSeatsAtFusion = true;
             int GrowthSeatMexUpgrades = 4;
             bool EcoSeatsExclusive = true;
-            int EcoSeatFloatStallSeconds = 30;           // energy floating with no converter placeable this long: the AFUS seat builds the AFUS anyway
+            int EcoSeatFloatStallSeconds = 10;           // owner 2026-12-12 (was 30): energy floating and the AFUS seat with no AFUS to start or help this long: it builds the AFUS anyway
             int EcoSeatVacantSeconds = 20;
             // Owner 2026-12-01 (live, AI 8 armack 31456): TECH's mex upgraders leave TECH's own T1 mexes that
             // stand on a spot the mex-territory resolver gives to another ally (the rush chain's mex step placed
@@ -61,6 +61,11 @@ namespace Tech {
             float ClusterConversionEnter = 100.f;
             float ClusterConversionLeave = 0.f;
             float GrowthMetalReserve = 500.f;
+            // Owner 2026-12-12: an AFUS is "funded" with GrowthFundShare of its metal in the bank and the lowest
+            // metal income of the last GrowthIncomeWindowSeconds gathering the rest within GrowthFundSeconds.
+            float GrowthFundShare = .5f;
+            float GrowthFundSeconds = 120.f;
+            int GrowthIncomeWindowSeconds = 10;
             float GrowthDrainSeconds = 90.f;
             bool EcoFlakEnabled = false;
             int EcoFlakMinimum = 1, EcoFlakMaximum = 15;
@@ -464,6 +469,10 @@ namespace Tech {
             int T3RushSquadUtilityEach = 2;
             int T3RushSquadGatherSeconds = 1500;
             float T3RushSquadRallyOffset = 300.0f;
+            // Owner 2026-12-12: the Razorback + Vanguard and Shiva + Catapult rush squads use this tighter template
+            // (behaviour.json t3_rush_close: screen nearer the guns, utility still between); Legion keeps t3_rush.
+            // Empty or a missing template: t3_rush for every side.
+            string T3RushSquadCloseTemplate = "t3_rush_close";
             int FrontReclaimAtCount = 3;                    // D-114: this many land factories on the map retire the base's land factories
             float FrontBaseRadius = 1200.0f;                // D-114: a land factory within this of the base centre is the base's
             int FrontBaseReclaimSeconds = 240;              // D-114: INV-044: a base land factory still standing this long after the count is reached
@@ -486,6 +495,12 @@ namespace Tech {
             int SpamLabGapCells = 2;                        // D-109, D-114: cells between side-by-side search positions of a front cluster (a lane each)
             float SpamClusterRadius = 600.0f;               // D-109: forward constructors assist what goes up within this of the spam cluster
             int SpamPadsMax = 2;                            // D-109: small 2x2 forward turret pads at the lab row's ends
+            // owner 2026-12-08: a front cluster spot TECH's land constructors cannot walk to (an island or a
+            // cliff-ringed plateau) is never a land lab; the first such spot gets an air-built hovercraft plant
+            // instead, on repeat with the side's scout hovercraft down its spam lane (tech_island_hover.as)
+            bool IslandHoverLanes = true;
+            int IslandHoverLabs = 1;                        // island hover plants standing or ordered at a time
+            dictionary IslandHoverScout = { {"armada", "armsh"}, {"cortex", "corsh"}, {"legion", "legsh"} };
             float ConverterStarveEnergyShare = 0.5f;        // D-107: the energy bank under this share of storage (or stalling) means the converters cannot stay on (BAR's conversion level is 75% by default)
             // D-175: shared by ALL roles; keep the Tech namespace for existing overrides.
             float TeamShareMetalAbove = 0.95f;              // D-106: our metal bank over this share of storage triggers the team economy check and a donation
@@ -607,6 +622,7 @@ namespace Tech {
             // D-290 (owner): one reclaim gate, TechReclaim::Allowed. A reclaim of our own structure is
             // ordered (and kept running) only while current + inflow + refund <= (storage - the target's
             // own storage) x ReclaimBankHeadroom; energy storage is never reclaimed (script and native).
+            float ReclaimStartHeadroom = 0.85f;             // owner 2026-12-12: a new reclaim starts only under this share (hysteresis below the pause)
             float ReclaimBankHeadroom = 0.95f;              // D-290: share of the post-reclaim metal storage the refund must fit under
             float ReclaimProjectionSeconds = 0.0f;          // D-290: seconds of net metal inflow (income - pull) added to the bank before the refund lands; 0 = the bank now (the 1 s pause check covers inflow while reclaiming)
             bool ReclaimProtectEnergyStorage = true;        // D-290 (owner): TECH marks every energy storage def reclaim-protected natively (the watchdog repairs, never reclaims, such a frame)
@@ -956,6 +972,27 @@ namespace Tech {
             /******************** TECH START LIMIT CAPS ********************/
             // Initial caps applied at game start for the TECH role
             int StartCapRezBots = 0;
+
+            /******************** REZ BOT SWEEP (owner 2026-12-06) ********************/
+            // TECH's T1 bot lab makes RezSweepBots rez bots (Lazarus / Graverobber /
+            // Zagreus) once its opening constructors stand, when the map holds at
+            // least RezSweepMinMapMetal of reclaimable metal (rocks, heaps, wrecks) or
+            // RezSweepMinMapEnergy of energy (trees) on threat-free ground within
+            // RezSweepRadius of the start. They sweep the nearest safe metal first,
+            // then trees, never inside 90% of seen/ghost enemy porc reach.
+            // Policy: roles/tech/tech_rez_sweep.as.
+            bool RezSweep = true;
+            int RezSweepBots = 2;
+            float RezSweepRadius = 4500.0f;            // from the start position
+            float RezSweepMinMapMetal = 400.0f;
+            float RezSweepMinMapEnergy = 15000.0f;
+            float RezSweepMinMetal = 4.0f;             // least metal per feature worth a trip
+            float RezSweepMinEnergy = 40.0f;           // least energy per feature worth a trip
+            float RezSweepMetalArea = 160.0f;          // area-reclaim circle round a metal feature
+            float RezSweepEnergyArea = 260.0f;         // ... round a tree
+            int RezSweepAskSeconds = 2;                // a rez bot is re-scanned at most this often
+            int RezSweepValueSeconds = 30;             // the map-value gate is recomputed this often
+            int RezSweepLabHoldSeconds = 480;          // the T1 lab's reclaim waits for owed rez bots until then
             int StartCapFastAssistBots = 5;                 // Mobile support replaces excess home constructors
 
             int StartCapT1BotLabs = 1;

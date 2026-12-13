@@ -213,6 +213,25 @@ namespace Front {
             int LongAAOrderTimeoutSeconds = 240;
             int LongAARetrySeconds = 20;        // after an order dies unbuilt
 
+            // Edge AA (owner 2026-12-09; systems/construction/front_edge_aa.as): against heavy transport commander drops
+            // that hug a side edge (Glacial Gap 12-10: Hephaestus loaded 2:10, flew the top edge 2:40-4:25, dropped
+            // in the AI's corner), the FRONT nearest each map edge (not the enemy's back edge) orders 2 T1 AA turrets (Nettle / Thistle / Bramble,
+            // range 765, air sight 700) EdgeAAInset in from that border beside its start, from EdgeAAOrderSeconds.
+            // Log [FRONT][EdgeAA].
+            bool EdgeAA = true;
+            int EdgeAAOrderSeconds = 120;        // 2:00, standing by ~3:00-3:30 (drops 4:25-8:40)
+            int EdgeAATickSeconds = 5;           // the order tick (one order at a time)
+            float EdgeAAMaxDistance = 3500.0f;   // an edge farther than this from its nearest FRONT start is left alone
+            int EdgeAAForceSeconds = 30;         // after this, a busy constructor not on a framed build takes it
+            float EdgeAAInset = 250.0f;          // range 765 reaches the border and 500 past the turret inland
+            float EdgeAAMaxInset = 600.0f;       // walking in from a wet border for a dry site, at most this far
+            float EdgeAASpacing = 400.0f;        // apart along the edge: both fire at a transport together
+            float EdgeAASiteRadius = 250.0f;     // a T1 AA of ours this near a site stands for it
+            int EdgeAAOrderTimeoutSeconds = 150;
+            int EdgeAARetrySeconds = 30;         // a site whose order died unbuilt
+            int EdgeAARebuildSeconds = 60;       // a lost turret is rebuilt after this
+            int EdgeAARebuilds = 2;              // at most this many rebuilds per FRONT
+
             // Dynamic Quota Settings
             float DynamicQuotaEnemyCostAttackThresholdMultiplier = 1.0f;
             float DynamicQuotaEnemyCostWithdrawThresholdMultiplier = 0.8f;
@@ -344,6 +363,10 @@ namespace Front {
             int EcoPadDriveFusionMinute = 12;      // a fusion on the pad while fewer than 2 fusions are built or started
             int EcoPadAfusMinEnergyIncome = 1000;  // owner 12-04: an AFUS needs 2 fusions' worth standing and at least this E/s income
             int EcoPadDriveAfus = 4;
+            // Owner 2026-12-07 (live Cells, AI 14: first T2 plant 21:49, its 4 T2 constructors held by 2 mex upgraders and
+            // 2 commander-group seats, fusion ordered 30:12 by the 5th): until the first fusion stands, 1 dedicated mex
+            // upgrader and no commander-group T2 seat, so the next T2 constructor reaches FrontEcoPad::FirstFusion
+            bool FusionBeforeT2Programs = true;
             int MexUpgradersAllied = 1;   // owner 12-04: at most this many dedicated T2 mex upgraders do allied mexes; the rest go to the eco pad
             float EcoPadDriveBankShare = 0.3f;     // ... when the bank holds this share of the reactor's metal cost
             float EcoPadDriveMetalIncome = 40.0f;  // ... or metal income reaches this

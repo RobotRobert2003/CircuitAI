@@ -16,10 +16,18 @@ namespace TechEconomyMath {
     bool MetalBankFull(float metalBank,float metalStorage) {
         return metalStorage>0.f && metalBank>=metalStorage*.9f;
     }
-    bool FundedGrowthReactor(float metalBank,float metalStorage,float metalReserve,float metalCost,
+    // Owner 2026-12-12 (Scylla, TECH team 8 nuke rush): "funded" = half the reactor's metal in the
+    // bank and the lowest metal income of the last few seconds enough to gather the other half within
+    // fundSeconds (9,700 AFUS: bank 4,850 and at least 41 metal/s for 2 min). The old test (reserve +
+    // the whole cost in the bank) needed more metal than TECH could store, so a floating energy bank
+    // kept the AFUS seat on converters. Energy terms unchanged.
+    bool FundedGrowthReactor(float metalBank,float metalCost,float metalIncomeMin,float fundShare,float fundSeconds,
             float energyBank,float energyStorage,float energyIncome,float energyCost,
             float seconds,bool stalled) {
-        return !stalled && metalCost>0.f && (metalBank>=metalReserve+metalCost || MetalBankFull(metalBank,metalStorage))
+        if(stalled || metalCost<=0.f || fundSeconds<=0.f) return false;
+        const float need=metalCost*fundShare;
+        const float rest=metalBank>=metalCost ? 0.f : metalCost-metalBank;
+        return metalBank>=need && metalIncomeMin*fundSeconds>=rest
             && energyStorage>0.f && energyBank>=energyStorage*.5f
             && energyIncome>0.f && seconds>0.f && energyBank+energyIncome*seconds>=energyCost;
     }

@@ -206,6 +206,16 @@ struct CommanderState : control::ControlledState {
     // Throttles (owner 2026-10-19): a failed detour or a declined T3 waits
     // 1 s, +1 s per failure in a row, at most 3 s; success resets.
     int detourNext=0,detourFails=0;
+    // Owner 2026-12-07 (trapped commander airlift, script TrappedCommander):
+    // the movement-failure clock. trapSince is the frame the commander's moves
+    // began failing within TrapRadius of trapPos (an engine move failure, a
+    // deploy stall or a detour that gave up); trapLast the latest such failure.
+    // Cleared once it leaves TrapRadius or no failure came for TrapQuietSeconds.
+    // liftHoldUntil: the script's airlift owns the commander until this frame
+    // (no controller orders, no stationary assist). Not serialized: a reload
+    // starts a fresh clock and the script re-asserts its hold each second.
+    springai::AIFloat3 trapPos{-1,0,-1};
+    int trapSince=-1,trapLast=-1,trapEvents=0,liftHoldUntil=-1;
     bool immediatePending=false;
     float detourDist=0.f; // distance to the front at the last detour MOVE
     // Same-goal MOVE resend backoff (owner 2026-10-19); anyMoveSent: the last
@@ -376,6 +386,11 @@ struct CommanderGroupConfig {
     // constructor builds a Juno junoBehind behind the porc nearest them.
     float junoProbe=0,junoMetal=45,junoEnergy=1200,junoSeconds=10,junoPorcRange=1200;
     float junoBehind=250,junoHoldSeconds=180,junoMax=2;
+    // Owner 2026-12-11 (King's Assault): a FRONT with metal and energy banked
+    // (junoBankMetal / junoBankEnergy) may build the probe Juno on junoBankScale
+    // of the income gate; team 15 sat at ~1000-1150 E/s with 3800 M banked for
+    // 90 s while a jammed cluster blocked its lane.
+    float junoBankMetal=1500,junoBankEnergy=6000,junoBankScale=0.75f;
     float rebaseGap=0,rebaseBehind=300,rebaseSeconds=10;
     // D-475 tactical queue: launchers in a reserved block, once the group has
     // tacticalT2 T2 members (0: off), more than tacticalMetal stored metal and
@@ -578,6 +593,10 @@ public:
     void Damaged(CCircuitUnit* unit) override;
     void DamagedBy(CCircuitUnit* unit,CEnemyInfo* attacker) override;
     void MoveFailed(int id) override;
+    // Owner 2026-12-07: trapped commander airlift levers (script TrappedCommander).
+    int MoveFailSeconds(int id) const;
+    void NoteMoveFailed(CCircuitUnit* unit);   // any task's engine move failure
+    void LiftHold(int id,int frames);
     void WeaponFired(int id,int weapon) override;
     bool ReceiveMessage(const char* message) override { return ReceiveProjectiles(message); }
     bool SetOption(const std::string& name,float value) override;

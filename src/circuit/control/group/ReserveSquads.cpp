@@ -229,9 +229,13 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
     };
     float hostile = 0.f;
     int armedPick = -1, otherPick = -1, stickyPick = -1; float armedD = 0.f, otherD = 0.f;
+    // Owner 2026-12-09 sea rule (Glacial Gap headless: a Thug/Aggravator reserve pushed onto Alligators and
+    // hovercraft in the sea band): a land-bound reserve neither counts nor chases contacts standing in the sea.
+    const bool landBound = t.seaDepth > 0.f && LandBound(s);
+    auto wet = [&](const AIFloat3& p) { return landBound && InSea(p, t.seaDepth); };
     for (int i : nearby) {
         const auto& c = contacts[i];
-        if (c.def == nullptr || c.ghost || !c.mobile || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
+        if (c.def == nullptr || c.ghost || !c.mobile || c.def->IsAbleToFly() || c.pos.y < -20.f || wet(c.pos)) continue;
         const float d = guarded(c.pos);
         if (d > alert2) continue;
         if (c.armed) hostile += c.cost * HealthShare(c);
@@ -265,7 +269,7 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
         float resist = 0.f, nearD = 0.f; int sticky = -1;
         for (int i : nearby) {
             const auto& c = contacts[i];
-            if (c.def == nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f || (c.mobile && c.ghost)) continue;
+            if (c.def == nullptr || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f || (c.mobile && c.ghost) || wet(c.pos)) continue;
             resist += c.cost * HealthShare(c) * (c.mobile ? 1.f : t.staticWeight);
             const float d = c.pos.SqDistance2D(centre);
             if (c.mobile && (advanceAim < 0 || d < nearD)) { advanceAim = i; nearD = d; }
@@ -321,7 +325,7 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
         int pick = -1; float pickD = 0.f;
         if (!reserveGuns.empty()) for (int i : nearby) {
             const auto& c = contacts[i];
-            if (c.def == nullptr || c.ghost || c.mobile || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
+            if (c.def == nullptr || c.ghost || c.mobile || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f || wet(c.pos)) continue;
             if (!c.def->IsRoleArty() && c.groundRange < t.snipeMinRange) continue;
             const float d = c.pos.SqDistance2D(s.post);
             if (d > snipe2 || (pick >= 0 && d >= pickD)) continue;
@@ -428,6 +432,7 @@ void CBattleSquads::PlaceReservePush(Squad& s, const BattleSquadTemplate& t, con
     const auto* area = ai->GetTerrainManager()->GetAreaData();
     auto send = [&](Member& m, CCircuitUnit* unit, AIFloat3 point, float radius) {
         CTerrainManager::CorrectPosition(point);
+        if (!DryPoint(unit, point, t.seaDepth)) return;   // owner 2026-12-09 sea rule
         point.y = area->GetElevationAt(point.x, point.z);
         // owner 2026-12-06: forward or back as a group, minor corrections at most every correction_seconds
         // (a new target is a new order: sent at once)

@@ -19,7 +19,8 @@ void CCombatSnapshot::Rebuild(CCircuitAI* ai, int frame) {
 		if (enemy == nullptr) continue;
 		CCircuitDef* def = enemy->GetCircuitDef();
 		const auto data = enemy->GetData();
-		const bool unavailable = enemy->IsFake() || (data.losStatus &
+		// Owner 2026-12-12: a closed (switched off) Bulwark is no threat or target until it reopens.
+		const bool unavailable = enemy->IsFake() || enemy->IsClosedIgnored() || (data.losStatus &
 			(SEnemyData::HIDDEN | SEnemyData::NEUTRAL | SEnemyData::DEAD | SEnemyData::DYING));
 		const bool ignored = data.IsIgnore();
 		const bool profileIgnored = def != nullptr && def->IsIgnore();

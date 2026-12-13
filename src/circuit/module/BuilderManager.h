@@ -18,6 +18,7 @@
 #include <map>
 #include <set>
 #include <deque>
+#include <unordered_map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -348,6 +349,9 @@ public:
     int GetCommanderOperation() const;
     std::string DescribeCommanderFront(int id) const;
     int FrontCommanderId() const;
+    // Owner 2026-12-07: trapped commander airlift (script TrappedCommander)
+    int CommanderMoveFailSeconds(int id) const;
+    void CommanderLiftHold(int id, int frames);
     // Owner 2026-12-02: the commander group's air-only high-ground asks (CCommanderController::airAsksNew)
     int CommanderAirAskCount() const;
     int CommanderAirAskKey(int i) const;
@@ -425,9 +429,41 @@ public:
     // rez_map_metal_min (least metal per feature, default 1).
     bool IsRezMapMetal() const { return rezMapMetal; }
     float GetRezMapMetalMin() const { return rezMapMetalMin; }
+    // Owner 2026-12-06: TECH rez bot sweep. The nearest safe map feature within
+    // `radius` of `centre` for this rez bot: metal (rocks, heaps, wrecks) of at
+    // least minMetal while metal has room; only when none is left, energy
+    // (trees) of at least minEnergy while energy has room. Safe = threat-free
+    // spot, outside the 90% keep-out of seen/ghost enemy porc and off its
+    // straight leg, safely reachable. One area reclaim (CONTROL: the engine
+    // takes metal first) of metalArea / energyArea round it, rez bots only;
+    // other sweep circles are left to their bots. Sticky while the bot holds
+    // its circle; a circle given up within a few seconds is skipped for 2 min.
+    // Null: nothing to sweep (or the unit cannot reclaim).
+    IBuilderTask* FindSweepTask(CCircuitUnit* unit, const springai::AIFloat3& centre, float radius,
+                                float metalArea, float energyArea, float minMetal, float minEnergy);
+    // Metal (energy = false) or energy left in reclaimable map features within
+    // `radius` of `pos` on threat-free ground (no reach test): the factory gate.
+    float GetSweepValue(const springai::AIFloat3& pos, float radius, bool energy);
+    // 1 metal, 2 energy: the phase of the last task FindSweepTask returned.
+    int GetSweepPhase() const { return sweepPhase; }
 private:
+    struct SSweepFeature { int id; springai::AIFloat3 pos; float metal; float energy; };
+    struct SSweepDef { bool reclaimable; float metal; float energy; };
+    struct SSweepSite { springai::AIFloat3 pos; float area; int frame; };
+    struct SSweepBlock { springai::AIFloat3 pos; float area; int until; };
+    std::vector<SSweepFeature> sweepFeatures;
+    std::unordered_map<int, SSweepDef> sweepDefs;
+    std::unordered_map<int, SSweepSite> sweepSites;  // rez bot id -> circle it was given
+    std::vector<SSweepBlock> sweepBlocked;
+    std::vector<int> sweepIds;
+    int sweepFrame = -100000;
+    int sweepPhase = 0;
+    int sweepNoneLogAt = 0;
+    void RefreshSweepFeatures();
     bool commanderReclaimWalls = true;
     bool rezMapMetal = true;
+    bool rezFastRetask = true;  // owner 2026-12-12: a rez bot asks for its next job when one ends (economy.rez_fast_retask)
+    int rezFastRetasks = 0;
     float rezMapMetalMin = 1.f;
     float rezPorcRange = 1000.f;
     float rezPorcMargin = 64.f;

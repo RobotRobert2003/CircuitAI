@@ -343,7 +343,20 @@ namespace AirEmergencyDefense {
         if (Global::AISettings::Role != AiRole::FRONT) return false;
         array<int> teams;
         array<float> dists;
-        teams.insertLast(ai.teamId); dists.insertLast(MapHelpers::SqDist(site, Global::Map::StartPos));
+        // Owner 2026-12-08 (water/mountain reach): FRONTs rank by land route length from their start
+        // (LandRoute), and a FRONT cut off by water or cliffs, or whose route takes over
+        // DefensiveGroups::ResponseMaxTravelSeconds, is left out here instead of answering and passing it on.
+        // The CanHelp/pass hand-off stays as the per-lab check. Same inputs on every FRONT (roster starts in
+        // whole elmos, the spot from the message), so every FRONT ranks alike. O(FRONTs) cached route lookups.
+        const array<string>@ names = @Global::RoleSettings::Front::AirEmergencyDefenseUnits;
+        const int maxSeconds = Global::DefensiveGroups::ResponseMaxTravelSeconds;
+        const float fallback = Global::DefensiveGroups::ResponseFallbackSpeed;
+        float seatRank = 0.0f; string why, pruned;
+        if (LandRoute::Seat(Global::Map::StartPos, Global::AISettings::StartFactory, site, names, maxSeconds, fallback, seatRank, why)) {
+            teams.insertLast(ai.teamId); dists.insertLast(seatRank);
+        } else {
+            pruned = "" + ai.teamId + " (" + why + ")";
+        }
         array<Team::Roster::Entry@>@ fronts = Team::Roster::WithRole(AiRole::FRONT);
         for (uint i = 0; fronts !is null && i < fronts.length(); ++i) {
             Team::Roster::Entry@ e = fronts[i];
@@ -353,12 +366,17 @@ namespace AirEmergencyDefense {
             // for minutes) still has engine income from its last mex; it took one of the two answer slots
             // ("nearest FRONTs 14,13") after it died, so only one live FRONT answered
             if (EdgeLanes::deadFrame.exists("" + e.teamId)) continue;
-            teams.insertLast(e.teamId); dists.insertLast(MapHelpers::SqDist(site, e.startPos));
+            if (!LandRoute::Seat(e.startPos, e.startFactory, site, names, maxSeconds, fallback, seatRank, why)) {
+                pruned += (pruned == "" ? "" : ", ") + e.teamId + " (" + why + ")";
+                continue;
+            }
+            teams.insertLast(e.teamId); dists.insertLast(seatRank);
         }
-        const float mine = dists[0];
-        int rank = 0;
-        for (uint i = 1; i < teams.length(); ++i)
-            if (dists[i] < mine || (dists[i] == mine && teams[i] < ai.teamId)) ++rank;
+        // a left-out FRONT (teams[0] is not this one) is never among the picked
+        const bool listed = teams.length() > 0 && teams[0] == ai.teamId;
+        int rank = listed ? 0 : 1000000;
+        for (uint i = 1; listed && i < teams.length(); ++i)
+            if (dists[i] < dists[0] || (dists[i] == dists[0] && teams[i] < ai.teamId)) ++rank;
         // the picked teams, for the log (selection sort over at most 16 allies)
         array<bool> used(teams.length(), false);
         const int want = AiMax(1, Global::RoleSettings::Front::AirEmergencyDefenseFronts);
@@ -372,6 +390,8 @@ namespace AirEmergencyDefense {
             used[best] = true;
             picked += (picked == "" ? "" : ",") + teams[best];
         }
+        if (picked == "") picked = "none";
+        if (pruned != "") picked += " (skipped: " + pruned + ")";
         return rank < want;
     }
 

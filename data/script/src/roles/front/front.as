@@ -34,6 +34,7 @@
 // FRONT silo grid (mass nukes) removed 2026-11-18, to be refactored into another situation; restore front_silo_grid.as from 040a722e7
 #include "../../systems/construction/silo_antinukes.as"
 #include "../../systems/construction/front_long_aa.as"
+#include "../../systems/construction/front_edge_aa.as"
 #include "../../systems/construction/front_layout.as"
 #include "../../systems/production/front_factory_support.as"
 #include "../../systems/construction/commander_front.as"
@@ -68,6 +69,7 @@ namespace RoleFront {
         FrontPorcClusterCounter::Reset();
         AirBuildRequest::Reset();   // owner 2026-12-02: air-built high-ground artillery requests
         FrontLongAA::Reset();
+        FrontEdgeAA::Reset();
         // owner 2026-11-27: no wind / solar / advanced solar / T1 converter while a fusion stands, whoever orders it
         if (Global::RoleSettings::Front::NoT1EcoAfterFusion) @Global::energyAllowed = @FrontReclaim::EnergyAllowed;
         GenericHelpers::LogUtil("Front role initialization logic executed", 2);
@@ -238,6 +240,7 @@ namespace RoleFront {
         FrontT2LabCrew::Tick();       // owner 2026-11-23: first T2 factory crew release + [FRONT][T2Lab] gate line
         FrontEcoPad::Tick();          // owner 2026-11-30: mini TECH eco pad after the second fusion; native AFUS orders moved onto it
         FrontReclaim::HelpTurrets();  // owner 2026-12-07: construction turrets in reach help reclaim retired T1 eco (front_reclaim.as)
+        FrontEdgeAA::Tick();          // owner 2026-12-09: 2 T1 AA turrets at each map edge we are nearest (front_edge_aa.as)
         // Delay dynamic quota adjustments until 5 minutes into the game to avoid
         // early-game oscillations while armies and caches are still forming.
         if (ai.frame < FRONT_DYNAMIC_QUOTA_DELAY_FRAMES) {
@@ -796,6 +799,9 @@ namespace RoleFront {
         // Owner (2026-10-19): after losing the base, retake the mexes first (Front::Recovery)
         IUnitTask@ recovery=FrontRecovery::Work(builder);
         if (recovery !is null) return recovery;
+        // Owner (2026-12-09): a constructor native re-asks on our edge AA order keeps it (front_edge_aa.as)
+        IUnitTask@ edgeAA=FrontEdgeAA::Work(builder);
+        if (edgeAA !is null) return edgeAA;
         // Owner (2026-10-16, 2026-11-27): after the first fusion, winds, solars, advanced solars and T1 converters
         // come down, those on an ally's factory path first, then those round our factories (front_reclaim.as)
         IUnitTask@ reclaim=FrontReclaim::Work(builder);
@@ -1079,6 +1085,7 @@ namespace RoleFront {
         FrontAgitatorCounter::TaskRemoved(task, done);
         FrontPorcClusterCounter::TaskRemoved(task, done);
         FrontLongAA::TaskRemoved(task, done);
+        FrontEdgeAA::TaskRemoved(task, done);
         CommanderGroupAirAA::TaskRemoved(task, done);
         FrontOverflow::TaskRemoved(task, done);
         FrontEcoPad::TaskRemoved(task, done);

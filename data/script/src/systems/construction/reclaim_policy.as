@@ -91,6 +91,21 @@ namespace TechReclaim {
 
     bool Fits(CCircuitUnit@ t, string &out why)
     {
+        return Fits(t, why, Global::RoleSettings::Tech::ReclaimBankHeadroom);
+    }
+
+    // Owner 2026-12-12 (King's Assault, AI 8 rez bots idle and switching ~15 min): a wind
+    // reclaim started at bank 3347 (cap 3420) and was paused a second later at 3436, again
+    // and again (start, pause, re-order every 2-8 s; both rez bots and 13 turrets pulled each
+    // time). A new reclaim must fit under ReclaimStartHeadroom; one running pauses only past
+    // ReclaimBankHeadroom, so the reclaim's own refund does not trip its pause.
+    bool FitsToStart(CCircuitUnit@ t, string &out why)
+    {
+        return Fits(t, why, Global::RoleSettings::Tech::ReclaimStartHeadroom);
+    }
+
+    bool Fits(CCircuitUnit@ t, string &out why, float headroom)
+    {
         const float stor = aiEconomyMgr.metal.storage;
         const float cur = aiEconomyMgr.metal.current;
         const float refund = RefundOf(t);
@@ -98,11 +113,11 @@ namespace TechReclaim {
         float inflow = 0.0f;
         if (Global::RoleSettings::Tech::ReclaimProjectionSeconds > 0.0f)
             inflow = AiMax(0.0f, aiEconomyMgr.metal.income - aiEconomyMgr.metal.pull) * Global::RoleSettings::Tech::ReclaimProjectionSeconds;
-        const float cap = after * Global::RoleSettings::Tech::ReclaimBankHeadroom;
+        const float cap = after * headroom;
         const bool ok = cur + inflow + refund <= cap;
         // the reason is read only on a refusal: no string is built on the common path
         why = ok ? "" : ("bank " + int(cur) + " + inflow " + int(inflow) + " + refund " + int(refund) + " > " + int(cap)
-            + " (" + int(after) + " storage after x " + Global::RoleSettings::Tech::ReclaimBankHeadroom + ")");
+            + " (" + int(after) + " storage after x " + headroom + ")");
         return ok;
     }
 
@@ -130,7 +145,7 @@ namespace TechReclaim {
             return false;
         }
         string why;
-        if (!Fits(target, why)) {
+        if (!FitsToStart(target, why)) {
             deferredAt.set(key, int64(ai.frame));
             deferredBySource.set(source, int64(ai.frame));
             int64 last = -100000;

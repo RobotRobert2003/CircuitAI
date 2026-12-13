@@ -227,6 +227,17 @@ public:
 		float probeClearRadius = 400.f;  // a contact this close is the image's signature
 		int probeRepeatFrames = 600 * FRAMES_PER_SEC;
 		int probeRefreshFrames = 5 * FRAMES_PER_SEC;
+		/*
+		 * Owner 2026-12-11 (King's Assault): a jammed block our radar does not
+		 * reach was never a probe cluster, because only images inside our radar
+		 * coverage count as unsigned. A known (once seen) enemy static jammer is
+		 * the evidence instead: identified structure images out of radar and LOS
+		 * within its jam radius + probeJammerMargin count as jammed ghosts, and
+		 * so does the jammer image itself.
+		 */
+		bool probeJammerImages = true;
+		float probeJammerMargin = 100.f;
+		std::unordered_map<int, float> staticJammerRadius;  // def id -> radardistancejam, static defs only
 	};
 	const SPulseInfo& GetPulseInfo() const { return pulseInfo; }
 	// Jammed-ghost clusters, best first; recomputed at most every probeRefreshFrames.
@@ -668,6 +679,16 @@ public:
 		// target (LOS, identified or unidentified radar, slow) or a ghost
 		// structure still owed its blind volleys is in weapon range.
 		bool holdBeforeMove = true;
+		// Owner 2026-12-08 (fix 4, Tartar 12-07: Boreas picked and dropped a never-seen Warden every
+		// 3-10 s with a stop each time). A radar contact standing still (true speed, which carries no
+		// radar error) drifts by the radar error of our ally team (engine: 96 elmos, halved by each
+		// targeting facility, e.g. Pinpointer); its in-range test is widened by that error, and a
+		// picked target is kept radar_keep_seconds after it drops out, with no stop order.
+		bool radarDriftPad = true;
+		int radarKeepFrames = 3 * 30;
+		std::vector<int> targetingFacilityDefs;
+		mutable float radarError = 96.f;     // cached OwnRadarError (ArtilleryTask.cpp)
+		mutable int radarErrorFrame = -100000;
 		int visibleMaxVolleys = 0;    // 0: seen porc until dead (owner 01:43Z)
 		int confirmFrames = 3 * 30;
 		int repeatFrames = 60 * 30;
@@ -725,6 +746,7 @@ public:
 		bool lockStepping = false;
 		int lockSeen = -1;      // last frame the lock was evaluated (task Execute / route update)
 		int missileTarget = -1, missileOrderUntil = -1;
+		int missileLastOk = -1, missileGraceFrom = -1;  // fix 4: last frame the target was eligible; keep (grace) start
 		int dotId = -1;         // owner 2026-11-04 20:03Z: unidentified radar dot fired on, -1 none
 		int dotOrderUntil = -1; // next re-issue of the attack on it
 		int dotScan = -1;       // no dot found: next scan frame
@@ -1083,6 +1105,8 @@ private:
 
 	SPulseInfo pulseInfo;
 	std::vector<strategic::ProbeCluster> probeClusters;
+	struct SProbeJammer { float x, z, sqRadius; };
+	std::vector<SProbeJammer> probeJammers;  // GetProbeClusters scratch, reused
 	int probeNextFrame = 0;
 	struct SProbeOrder { springai::AIFloat3 site, aim; int expires; };
 	std::vector<SProbeOrder> probeOrders;

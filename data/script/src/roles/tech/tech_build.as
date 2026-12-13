@@ -176,6 +176,21 @@ namespace TechBuild {
         metalBank.insertLast(cur);
         const uint keep = uint(Global::RoleSettings::Tech::PowerAheadSeconds) + 1;
         while (metalBank.length() > keep) metalBank.removeAt(0);
+        // Owner 2026-12-12: the AFUS "funded" test reads the lowest metal income of the last
+        // GrowthIncomeWindowSeconds. One sample per economy tick, a handful of floats.
+        metalIncome.insertLast(aiEconomyMgr.metal.income);
+        metalIncomeFrame.insertLast(ai.frame);
+        const int window = Global::RoleSettings::Tech::GrowthIncomeWindowSeconds * SECOND;
+        while (metalIncomeFrame.length() > 1 && ai.frame - metalIncomeFrame[0] > window) { metalIncome.removeAt(0); metalIncomeFrame.removeAt(0); }
+    }
+    array<float> metalIncome;
+    array<int> metalIncomeFrame;
+    float MetalIncomeMin()
+    {
+        if (metalIncome.length() == 0) return aiEconomyMgr.metal.income;
+        float m = metalIncome[0];
+        for (uint i = 1; i < metalIncome.length(); ++i) if (metalIncome[i] < m) m = metalIncome[i];
+        return m;
     }
     bool MetalFullLong() { return metalFullSince >= 0 && ai.frame - metalFullSince >= int(Global::RoleSettings::Tech::PowerAheadSeconds) * SECOND; }
     bool MetalRising() { return metalBank.length() >= 2 && metalBank[metalBank.length() - 1] - metalBank[0] >= Global::RoleSettings::Tech::PowerAheadRise; }
@@ -866,7 +881,7 @@ namespace TechBuild {
             }
             const bool dueNow = (t2 !is null) && !EcoOnline() && !protectedLab && !TechBaseResponse::Emergency()
                 && ((AfusUnderWay() && !funded) || rushRelease)
-                && TechReclaim::Fits(t2, fitsWhy);
+                && TechReclaim::FitsToStart(t2, fitsWhy);
             const bool due = dueNow && (rushRelease || Lifecycle::IsRetiring(t2) || !LabOwesConstructors(t2));
             if (due && !Lifecycle::IsRetiring(t2)) {
                 if (!rushRelease) fusionRetirementFunded.set("" + t2.id, funded);
@@ -995,6 +1010,7 @@ namespace TechBuild {
         CCircuitDef@ t2 = ai.GetCircuitDef(UnitHelpers::GetT2BotLabForSide(Global::AISettings::Side));
         if (t2 is null) return null;
         if (!T2Begun()) return null;   // not begun yet (D-116: a frame, not an order)
+        if (TechRezSweep::HoldLab(lab)) return null;   // owner 2026-12-06: the sweep rez bots first
         if (MapHelpers::SqDist(u.GetPos(ai.frame), lab.GetPos(ai.frame)) > radius * radius) return null;
         // D-072, D-290: reclaimed metal past the storage cap is lost, so the
         // reclaim waits until the refund fits the bank (the advanced lab's
