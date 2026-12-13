@@ -63,7 +63,7 @@ namespace SubLandGuard {
         if (b.GetUnits().length() == 0) aiBuilderMgr.AbortTask(t);
     }
 
-    IUnitTask@ Wait() { return aiBuilderMgr.Enqueue(TaskB::Wait(2 * SECOND)); }
+    IUnitTask@ Wait() { return aiBuilderMgr.Enqueue(TaskB::Wait(5 * SECOND)); }   // 5 s: a land offer repeated each ask (headless 12-12: a shore reclaim, 38 refusals in 20 s) is not re-judged every second
 
     // Water work for a sub whose answer was a land task: the SEA layout's ladder when it runs
     // (it gives T2 subs the naval fusion and advanced converters), else a short wait.
