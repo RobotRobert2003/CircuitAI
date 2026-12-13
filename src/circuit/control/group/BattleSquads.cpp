@@ -80,6 +80,7 @@ const Lever LEVERS[] = {
     {"dive_chance", &BattleSquadTemplate::diveChance, 0.f, 1.f},
     {"utility_trail", &BattleSquadTemplate::utilityTrail, -1.f, 2000.f},
     {"artillery_trail", &BattleSquadTemplate::artilleryTrail, -1.f, 2000.f},
+    {"leash_trail_guns", &BattleSquadTemplate::leashTrailGuns, 0.f, 1.f},  // owner 2026-12-12
     {"overwhelm_ratio", &BattleSquadTemplate::overwhelmRatio, 0.f, 20.f},
     {"static_reach_margin", &BattleSquadTemplate::staticReachMargin, -1.f, 1000.f},
     {"screen_leash", &BattleSquadTemplate::screenLeash, -1.f, 2000.f},
@@ -1400,7 +1401,8 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         // artillery_trail pins the guns to screen - trail, so each decision moved the guns ~60 elmos,
         // under repath, and no new slot was sent): with the leash on, the guns keep their planned row
         // and the leash alone keeps the screen near them.
-        const bool leashGuns = rank == Rank::ARTILLERY && t.screenLeash >= 0.f && gunCount > 0;
+        // Owner 2026-12-12: leash_trail_guns keeps the trail as well (Myrmidons walked level with the Daedalus without it).
+        const bool leashGuns = rank == Rank::ARTILLERY && t.screenLeash >= 0.f && gunCount > 0 && t.leashTrailGuns <= 0.f;
         if (screenCount > 0 && rank != Rank::SCREEN && !collapsed && !leashGuns)   // a collapse: the guns hold, the front comes to them
             ahead = squad_formation::Trail(ahead, screenAlong, rank == Rank::UTILITY ? t.utilityTrail : t.artilleryTrail);
         const ranged::Point rowCentre{s.anchor.x + fwd.x * ahead, s.anchor.z + fwd.z * ahead};
