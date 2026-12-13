@@ -967,6 +967,67 @@ namespace SeaBuild {
         }
         return null;
     }
+    // owner 2026-12-12 (live Supreme Isthmus v1.7, team 11: three advanced con subs idle from minute 15
+    // to 18 while the T2 economy template never fitted): an advanced naval constructor whose layout order
+    // is deferred helps a build in water instead of waiting. Own SEA projects first (the builder's own
+    // economy), then the nearest unfinished structure of ours in water, then a busy yard in reach.
+    // Land targets are never chosen: subs must stay off land work (SubLandGuard).
+    int waterAssistLog=-100000;
+    bool InWater(const AIFloat3 &in p) { return aiBattle.Height(p)<0.0f; }
+    IUnitTask@ WaterAssistLog(CCircuitUnit@ u, IUnitTask@ t, const string &in what) {
+        if (t !is null && ai.frame-waterAssistLog>10*SECOND) {
+            waterAssistLog=ai.frame;
+            GenericHelpers::LogUtil("[SEA][WaterAssist] "+u.circuitDef.GetName()+" "+u.id+" "+what,1);
+        }
+        return t;
+    }
+    IUnitTask@ WaterAssist(CCircuitUnit@ u) {
+        if (u is null || !u.circuitDef.IsMobile() || SeaConstructor::IsT1(u.circuitDef)
+            || UnitHelpers::IsCommander(u.circuitDef)) return null;
+        const AIFloat3 from=u.GetPos(ai.frame);
+        const float reach=u.circuitDef.GetBuildDistance();
+        const float radius=Global::RoleSettings::Sea::WaterAssistRadius;
+        for (uint i=0;i<SeaEconomy::projects.length();++i) {
+            IBuilderTask@ project=cast<IBuilderTask>(SeaEconomy::projects[i]);
+            if (project is null || project.IsDead() || project.buildDef is null
+                || project.IsExternalControlled() || project.IsEnemyReclaim()) continue;
+            CCircuitUnit@ target=project.target;
+            if (target !is null) {
+                @target=ai.GetTeamUnit(target.id);
+                if (target is null || target.GetBuildProgress()>=1 || Lifecycle::IsRetiring(target)) continue;
+            }
+            const AIFloat3 at=target is null ? project.GetBuildPos() : target.GetPos(ai.frame);
+            if (!InWater(at) || MapHelpers::SqDist(at,from)>radius*radius
+                || !aiTerrainMgr.CanReachAt(u,at,reach)) continue;
+            if (target !is null)
+                return WaterAssistLog(u,aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::NORMAL,target,15*SECOND)),
+                    "assists "+project.buildDef.GetName()+" "+target.id);
+            array<CCircuitUnit@>@ builders=project.GetUnits();
+            for (uint b=0;b<builders.length();++b) {
+                CCircuitUnit@ worker=builders[b];
+                if (worker is null) continue;
+                @worker=ai.GetTeamUnit(worker.id);
+                if (worker is null || worker is u || worker.task !is project) continue;
+                IUnitTask@ help=aiBuilderMgr.SupportAssist(u,worker,radius);
+                if (help !is null) return WaterAssistLog(u,help,"joins "+project.buildDef.GetName()+" with "+worker.id);
+            }
+        }
+        CCircuitUnit@ frame=aiBuilderMgr.FindUnfinishedNear(from,radius,null);
+        if (frame !is null && !Lifecycle::IsRetiring(frame) && InWater(frame.GetPos(ai.frame))
+            && aiTerrainMgr.CanReachAt(u,frame.GetPos(ai.frame),reach))
+            return WaterAssistLog(u,aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::NORMAL,frame,15*SECOND)),
+                "assists "+frame.circuitDef.GetName()+" "+frame.id);
+        for (uint i=0; i<SeaEconomy::productionFactories.length(); ++i) {
+            CCircuitUnit@ yard=ai.GetTeamUnit(SeaEconomy::productionFactories[i]);
+            if (yard is null || SeaFactories::Hold(yard) || !SeaEconomy::Busy(yard.id)) continue;
+            if (MapHelpers::SqDist(yard.GetPos(ai.frame),from)>radius*radius
+                || !aiTerrainMgr.CanReachAt(u,yard.GetPos(ai.frame),reach)) continue;
+            return WaterAssistLog(u,GuardHelpers::AssignWorkerGuard(u,yard,Task::Priority::LOW,true,15*SECOND),
+                "guards yard "+yard.circuitDef.GetName()+" "+yard.id);
+        }
+        return null;
+    }
+    IUnitTask@ IdleOrAssist(CCircuitUnit@ u) { IUnitTask@ t=WaterAssist(u); return t is null ? Wait() : t; }
     IUnitTask@ EconomyAssist(CCircuitUnit@ u) {
         if (Global::AISettings::Role!=AiRole::SEA || !Global::RoleSettings::Sea::AssistEconomyProjects || u is null
             || !SeaConstructor::IsT1(u.circuitDef) || u.id==SeaEconomy::mexWorker
@@ -1567,7 +1628,7 @@ namespace SeaBuild {
         // owner 2026-12-12 (live Supreme Isthmus v1.7, AI 3: "T2 template did not fit" every 40 s, the second
         // coracsub waited the whole game): after LayoutFallbackSeconds without a template site the T2 economy
         // order takes the native placement like the T1 economy (KI-657) instead of waiting for ever
-        if (placed is null && t2TemplateEconomy && !LayoutFallback(name,false)) return Wait();
+        if (placed is null && t2TemplateEconomy && !LayoutFallback(name,false)) return IdleOrAssist(u);
         if (placed is null && !yard && kind!=Task::BuildType::NANO && LayoutFallback(name,false)) {
             if (ai.frame-fallbackLog>30*SECOND) {
                 fallbackLog=ai.frame;
@@ -1590,7 +1651,7 @@ namespace SeaBuild {
             GenericHelpers::LogUtil("[SEA][Placement] deferred "+name+" builder="+u.circuitDef.GetName()+" available="+definition.IsAvailable(ai.frame)
                 +" pending="+SeaEconomy::Pending(definition)+" projects="+SeaEconomy::projects.length(),1);
         }
-        return task is null ? Wait() : task;
+        return task is null ? IdleOrAssist(u) : task;
     }
     IUnitTask@ MakeTask(CCircuitUnit@ u) {
         if (u is null) return null;
