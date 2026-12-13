@@ -473,6 +473,7 @@ namespace Tech {
             // (behaviour.json t3_rush_close: screen nearer the guns, utility still between).
             // Empty or a missing template: t3_rush for every side.
             string T3RushSquadCloseTemplate = "t3_rush_close";
+            string T3RushSquadCloseTemplateLegion = "t3_rush_close_legion";   // owner 2026-12-12 later: Daedalus + Myrmidon
             int FrontReclaimAtCount = 3;                    // D-114: this many land factories on the map retire the base's land factories
             float FrontBaseRadius = 1200.0f;                // D-114: a land factory within this of the base centre is the base's
             int FrontBaseReclaimSeconds = 240;              // D-114: INV-044: a base land factory still standing this long after the count is reached

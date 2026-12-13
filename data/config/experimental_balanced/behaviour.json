@@ -275,16 +275,33 @@
 	// utility by 75, so the order stays screen > utility > guns; pace_tolerance 160 (was 240) holds the advance for
 	// the slow Vanguards (33 vs Razorback 69) instead of letting the screen run 700 ahead. No screen_leash: with it
 	// the guns stop trailing the screen and Catapults walked past the Shivas (headless 12-12 round 1).
-	// Corrections keep correction_seconds (15 s). tech_rush_squad.as picks this template for every side.
-	// Owner 2026-12-12 later: "make it so daedalus don't get so far ahead of the myrmidons they screen for": Legion's
-	// Daedalus (legerailtank, speed 61) + Myrmidon (legeallterrainmech, speed 33) rush squad uses it too (units.json 12-12).
+	// Corrections keep correction_seconds (15 s). tech_rush_squad.as picks this template for Armada and Cortex.
 	"t3_rush_close": {
-		"screen": ["armraz", "corshiva", "legerailtank"],
-		"utility": ["armmark", "armaser", "armaak", "armseer", "armjam", "armyork", "corvoyr", "corspec", "coraak", "corvrad", "coreter", "corsent",
-			"legaradk", "legajamk", "legadvaabot", "legavrad", "legavjam", "legvflak"],
-		"artillery": ["armvang", "corcat", "legeallterrainmech"],
+		"screen": ["armraz", "corshiva"],
+		"utility": ["armmark", "armaser", "armaak", "armseer", "armjam", "armyork", "corvoyr", "corspec", "coraak", "corvrad", "coreter", "corsent"],
+		"artillery": ["armvang", "corcat"],
 		"utility_ahead": 90, "screen_ahead": 110, "spacing": 120, "row_width": 600, "row_depth": 120,
 		"utility_trail": 75, "artillery_trail": 150,
+		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"threat_radius": 2200, "engage_radius": 2800, "static_weight": 1.5,
+		"advantage_enter": 1.1, "advantage_exit": 0.6,
+		"pace_step": 300, "pace_tolerance": 160, "wait_seconds": 25, "repath": 72, "withdraw_step": 600,
+		"withdraw_screen_delay": 2, "order_min_seconds": 5,
+		"momentum_prior": 2000, "momentum_half_life": 180,
+		"break_size": 3, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
+		"ghost_margin": 50, "ghost_max_range": 1800, "period": 1, "log": 1
+	},
+	// Owner 2026-12-12 later: "make it so daedalus don't get so far ahead of the myrmidons they screen for". Legion's
+	// Daedalus (legerailtank, speed 61, range 1000) + Myrmidon (legeallterrainmech, speed 33, range 1100; units.json 12-12):
+	// t3_rush_close alone left the Daedalus ~400 ahead in fights (headless 12-12, the Myrmidons fall behind while
+	// attacking, where pace_tolerance does not hold the screen), so Legion adds screen_leash 240: the Daedalus stay
+	// within 240 of the Myrmidons' actual place. tech_rush_squad.as picks it for Legion (T3RushSquadCloseTemplateLegion).
+	"t3_rush_close_legion": {
+		"screen": ["legerailtank"],
+		"utility": ["legaradk", "legajamk", "legadvaabot", "legavrad", "legavjam", "legvflak"],
+		"artillery": ["legeallterrainmech"],
+		"utility_ahead": 90, "screen_ahead": 110, "spacing": 120, "row_width": 600, "row_depth": 120,
+		"utility_trail": 75, "artillery_trail": 150, "screen_leash": 240,
 		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
 		"threat_radius": 2200, "engage_radius": 2800, "static_weight": 1.5,
 		"advantage_enter": 1.1, "advantage_exit": 0.6,
