@@ -346,27 +346,10 @@ namespace RoleSea {
             if (SeaCombat::Active() && Global::RoleSettings::Sea::RR04Combat)
                 return SeaFactories::RR04AdvancedFallback(u,side);
 
-            // T2 shipyard production policy (configurable counts per class)
-            // 1) Destroyers (T2/cruiser-tier): if below target, enqueue a batch at NORMAL priority
-            string destroyerName = UnitHelpers::GetNavalT2DestroyerNameForSide(side);
-            int haveDestroyers = UnitDefHelpers::GetUnitDefCount(destroyerName);
-            int minDestroyers = Global::RoleSettings::Sea::MinT2DestroyerCount;
-            int destroyerBatch = Global::RoleSettings::Sea::T2DestroyerBatchSize;
-            if (minDestroyers > 0 && haveDestroyers >= 0 && haveDestroyers < minDestroyers && destroyerBatch > 0) {
-                CCircuitDef@ d = ai.GetCircuitDef(destroyerName);
-                if (d !is null && d.IsAvailable(ai.frame)) {
-                    IUnitTask@ first = null;
-                    int toQueue = destroyerBatch;
-                    for (int i = 0; i < toQueue; ++i) {
-                        IUnitTask@ t = aiFactoryMgr.Enqueue(
-                            TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::NORMAL, d, pos, 64.f)
-                        );
-                        if (first is null) @first = t;
-                    }
-                    if (first !is null) return first;
-                }
-            }
-
+            // T2 shipyard production policy. The cruiser batch (step 1,
+            // MinT2DestroyerCount) and missile batch (step 5) were removed on
+            // 2026-12-13; the fleet plan after step 7 builds both without a
+            // cap (doc/sea-production.md).
             // 2) AA ships (flak/escort): if below 2, enqueue 2
             string aaShipName = UnitHelpers::GetNavalAAShipNameForSide(side);
             int haveAA = UnitDefHelpers::GetUnitDefCount(aaShipName);
@@ -408,23 +391,6 @@ namespace RoleSea {
                 }
             }
 
-            // 5) Missile ships: if below 5, enqueue 5
-            string mShipName = UnitHelpers::GetNavalMissileShipNameForSide(side);
-            int haveMissile = UnitDefHelpers::GetUnitDefCount(mShipName);
-            if (haveMissile >= 0 && haveMissile < 5) {
-                CCircuitDef@ dMs = ai.GetCircuitDef(mShipName);
-                if (dMs !is null && dMs.IsAvailable(ai.frame)) {
-                    IUnitTask@ firstMs = null;
-                    for (int i = 0; i < 5; ++i) {
-                        IUnitTask@ tMs = aiFactoryMgr.Enqueue(
-                            TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::NORMAL, dMs, pos, 64.f)
-                        );
-                        if (firstMs is null) @firstMs = tMs;
-                    }
-                    if (firstMs !is null) return firstMs;
-                }
-            }
-
             // 6) Anti-nuke ship: ensure at least 1 (skip gracefully if not available in profile)
             string antiNukeShip = UnitHelpers::GetNavalAntiNukeShipNameForSide(side);
             int haveAnti = UnitDefHelpers::GetUnitDefCount(antiNukeShip);
@@ -451,6 +417,8 @@ namespace RoleSea {
                             TaskS::Recruit(Task::RecruitType::FIREPOWER,Task::Priority::NORMAL,dFlag,pos,64.f));
                 }
             }
+            IUnitTask@ fleet=SeaFleetPlan::Produce(u,side);
+            if (fleet !is null) return fleet;
         }
 
         // Fallback to default when nothing triggers

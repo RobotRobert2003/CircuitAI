@@ -172,7 +172,7 @@ namespace SeaCombat {
     }
     bool PacketCapitalCoreReady(FleetPacket@ packet) {
         if (packet is null || packet.phase==3) return true;
-        int cruisers=0, battleships=0;
+        int cruisers=0, battleships=0, missiles=0;
         bool tierTwo=false;
         for (uint i=0;i<packet.ids.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(packet.ids[i]);
@@ -181,10 +181,14 @@ namespace SeaCombat {
             tierTwo=tierTwo || TierTwoPacketHull(unit.circuitDef);
             if (name=="armcrus" || name=="corcrus" || name=="leganavycruiser") ++cruisers;
             if (name=="armbats" || name=="corbats" || name=="leganavybattleship") ++battleships;
+            if (name=="armmship" || name=="cormship" || name=="leganavymissileship") ++missiles;
         }
-        return SeaMath::CapitalPacketReady(tierTwo,cruisers,battleships,
+        // Owner 2026-12-13: before the battleship phase the fleet plan builds
+        // 3 cruisers per missile ship, so a missile ship completes the core.
+        return SeaMath::FleetPacketCoreReady(tierTwo,cruisers,battleships,missiles,
             Global::RoleSettings::Sea::T2PacketRequiredCruisers,
-            Global::RoleSettings::Sea::T2PacketRequiredBattleships);
+            Global::RoleSettings::Sea::T2PacketRequiredBattleships,
+            Global::RoleSettings::Sea::T2PacketRequiredMissileShips);
     }
     bool PacketTask(IUnitTask@ task) {
         if (task is null) return false;
@@ -575,7 +579,8 @@ namespace SeaCombat {
         if (!PacketCapitalCoreReady(packet)) {
             GenericHelpers::LogUtil("[SEA][Packet] holding T2 hulls for "
                 +int(Global::RoleSettings::Sea::T2PacketRequiredCruisers)+" cruisers and "
-                +int(Global::RoleSettings::Sea::T2PacketRequiredBattleships)+" battleship body="
+                +int(Global::RoleSettings::Sea::T2PacketRequiredBattleships)+" battleship or "
+                +int(Global::RoleSettings::Sea::T2PacketRequiredMissileShips)+" missile ship body="
                 +packet.body+" ships="+ids.length(),2);
             return false;
         }

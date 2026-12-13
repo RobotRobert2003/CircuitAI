@@ -839,3 +839,63 @@ void test_surface_fleet_rebuilds_below_five_or_at_forty_percent_losses() {
     Check(!SeaMath::SquadRebuild(9,14,5,.4f));
     Check(SeaMath::SquadRebuild(8,14,5,.4f));
 }
+void test_fleet_plan_runs_three_cruisers_per_missile_ship() {
+    // Owner 2026-12-13: phase one shares the inventory 3:1, cruisers first.
+    // Order as digits: 1 cruiser, 2 missile ship, 3 battleship.
+    int order=0, cruisers=0, missiles=0;
+    for (int i=0;i<8;++i) {
+        const int hull=SeaMath::FleetPlanPick(cruisers,missiles,0,3,1,0,3);
+        if (hull==SeaMath::FleetCruiser) ++cruisers;
+        else if (hull==SeaMath::FleetMissile) ++missiles;
+        order=order*10+hull+1;
+    }
+    Check(order==11121112);
+    // A lost cruiser is replaced before the next missile ship.
+    Check(SeaMath::FleetPlanPick(5,2,0,3,1,0,3)==SeaMath::FleetCruiser);
+    // A refused cruiser leaves the missile ship; nothing allowed gives -1.
+    Check(SeaMath::FleetPlanPick(0,0,0,3,1,0,2)==SeaMath::FleetMissile);
+    Check(SeaMath::FleetPlanPick(0,0,0,3,1,0,0)==-1);
+}
+void test_fleet_plan_phase_two_builds_two_battleships_two_cruisers_one_missile_ship() {
+    Check(!SeaMath::FleetPhaseTwo(11,3,15));
+    Check(SeaMath::FleetPhaseTwo(12,3,15));
+    Check(SeaMath::FleetPhaseTwo(15,0,15));
+    Check(!SeaMath::FleetPhaseTwo(40,40,0));
+    int order=0, b=0, c=0, m=0;
+    for (int i=0;i<5;++i) {
+        const int hull=SeaMath::FleetPlanPick(c,m,b,2,1,2,7);
+        if (hull==SeaMath::FleetBattleship) ++b;
+        else if (hull==SeaMath::FleetCruiser) ++c;
+        else if (hull==SeaMath::FleetMissile) ++m;
+        order=order*10+hull+1;
+    }
+    Check(order==31312);   // B C B C M
+    for (int i=0;i<5;++i) {
+        const int hull=SeaMath::FleetPlanPick(c,m,b,2,1,2,7);
+        if (hull==SeaMath::FleetBattleship) ++b;
+        else if (hull==SeaMath::FleetCruiser) ++c;
+        else if (hull==SeaMath::FleetMissile) ++m;
+    }
+    Check(b==4 && c==4 && m==2);
+    // A battleship refused (one heavy at a time) yields a cruiser and is
+    // caught up afterwards.
+    Check(SeaMath::FleetPlanPick(0,0,0,2,1,2,3)==SeaMath::FleetCruiser);
+    Check(SeaMath::FleetPlanPick(1,0,0,2,1,2,7)==SeaMath::FleetBattleship);
+}
+void test_fleet_packet_core_accepts_a_missile_ship_before_battleships() {
+    Check(SeaMath::FleetPacketCoreReady(false,0,0,0,3,1,1));
+    Check(!SeaMath::FleetPacketCoreReady(true,2,1,1,3,1,1));
+    Check(!SeaMath::FleetPacketCoreReady(true,3,0,0,3,1,1));
+    Check(SeaMath::FleetPacketCoreReady(true,3,0,1,3,1,1));
+    Check(SeaMath::FleetPacketCoreReady(true,3,1,0,3,1,1));
+    Check(!SeaMath::FleetPacketCoreReady(true,3,0,1,3,1,0));
+}
+void test_long_range_sub_keeps_the_composition_share() {
+    Check(SeaMath::LongRangeSubDue(0,0,.5f,2.0f));
+    Check(SeaMath::LongRangeSubDue(0,3,.5f,2.0f));
+    Check(!SeaMath::LongRangeSubDue(1,3,.5f,2.0f));
+    Check(SeaMath::LongRangeSubDue(1,4,.5f,2.0f));
+    Check(!SeaMath::LongRangeSubDue(2,7,.5f,2.0f));
+    Check(SeaMath::LongRangeSubDue(2,8,.5f,2.0f));
+    Check(!SeaMath::LongRangeSubDue(0,10,0,2.0f));
+}

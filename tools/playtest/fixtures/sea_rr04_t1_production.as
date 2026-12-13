@@ -65,7 +65,7 @@ namespace SeaRR04T1Probe {
                 AiLog("[RR04T2Probe] role="+Global::AISettings::Role+" active="+(SeaCombat::Active() ? 1 : 0)
                     +" rr04="+(Global::RoleSettings::Sea::RR04Combat ? 1 : 0)
                     +" workers="+(con is null ? -1 : con.count)
-                    +" army="+aiMilitaryMgr.armyCost+" threshold="+Global::RoleSettings::Sea::RR04HeavyFleetMetal
+                    +" army="+aiMilitaryMgr.armyCost
                     +" side="+side+" yardSide="+UnitHelpers::GetSideForUnitName(yardName)
                     +" t1="+(UnitHelpers::IsT1Shipyard(yardName) ? 1 : 0)
                     +" t2="+(UnitHelpers::IsT2Shipyard(yardName) ? 1 : 0)
