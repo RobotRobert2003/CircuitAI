@@ -53,6 +53,7 @@ namespace DefensiveGroups {
     array<Ticket@> tickets;
     array<int> army;
     dictionary factoryTurn;
+    dictionary unreachableInterceptLog;  // commander id -> frame of the last "ignored unreachable" log
     int nextTick = 0, nextDetect = 0;
     int lastPruneLog = -100000;
     // Owner 2026-12-11 coalition: lane battlegroups this AI made (Intercept Lane Attack, Idle Sweep); a gathering
@@ -501,8 +502,13 @@ namespace DefensiveGroups {
                     && aiTerrainMgr.CanReachAt(u,site,250.0f)) reachable=true;
             }
             if (!reachable) {
-                Log("ignored unreachable commander intercept target="+target
-                    +" at "+int(site.x)+","+int(site.z));
+                // 2026-12-13: Salt Reef headless logged the same commander ~100 times; once per target per 30 s.
+                int64 lastLog=-1000000;
+                if (!unreachableInterceptLog.get(""+target,lastLog) || ai.frame-int(lastLog)>=30*30) {
+                    unreachableInterceptLog.set(""+target,int64(ai.frame));
+                    Log("ignored unreachable commander intercept target="+target
+                        +" at "+int(site.x)+","+int(site.z));
+                }
                 return null;
             }
         }
