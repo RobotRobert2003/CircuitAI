@@ -417,6 +417,7 @@ void ISquadTask::FindLeader(decltype(units)::iterator itBegin, decltype(units)::
 
 bool ISquadTask::IsMergeSafe() const
 {
+	if (leader == nullptr) return false;  // 2026-12-13: leaderless squad (fleet hand-off) never merges
 	CCircuitAI* circuit = manager->GetCircuit();
 	const AIFloat3& pos = leader->GetPos(circuit->GetLastFrame());
 	return (circuit->GetInflMap()->GetInfluenceAt(pos) > -INFL_EPS);
