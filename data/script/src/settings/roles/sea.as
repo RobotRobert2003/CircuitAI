@@ -160,6 +160,14 @@ namespace Sea {
             // (crowded allied coast) before SEA keeps the native placement for it.
             // 0 keeps layout-only placement (the old behaviour).
             int LayoutFallbackSeconds = 60;
+            // owner 2026-12-12: naval constructors (ships, advanced subs, naval engineers) keep out of
+            // the true weapon reach of enemy ships an ally sees (systems/sea/sea_con_safety.as):
+            // reach * ConSafetyFactor + ConSafetyPad, withdrawing ConSafetyWithdrawExtra past that
+            // edge on a Wait of ConSafetyWaitSeconds
+            float ConSafetyFactor = 1.02f;
+            float ConSafetyPad = 32.0f;
+            float ConSafetyWithdrawExtra = 160.0f;
+            int ConSafetyWaitSeconds = 6;
             // D-343: every SEA economy/turret reservation must leave the side's
             // flagship a path from each yard's exit mouth LanePathDistance out to
             // open water and RearPathDistance back behind the yard.

@@ -1564,7 +1564,10 @@ namespace SeaBuild {
         const bool t2TemplateEconomy=Global::RoleSettings::Sea::T2EconomyTemplate
             && (name==UnitHelpers::GetNavalFusionNameForSide(UnitHelpers::GetSideForUnitName(name))
                 || name==UnitHelpers::GetAdvNavalEnergyConverterNameForSide(UnitHelpers::GetSideForUnitName(name)));
-        if (placed is null && t2TemplateEconomy) return Wait();
+        // owner 2026-12-12 (live Supreme Isthmus v1.7, AI 3: "T2 template did not fit" every 40 s, the second
+        // coracsub waited the whole game): after LayoutFallbackSeconds without a template site the T2 economy
+        // order takes the native placement like the T1 economy (KI-657) instead of waiting for ever
+        if (placed is null && t2TemplateEconomy && !LayoutFallback(name,false)) return Wait();
         if (placed is null && !yard && kind!=Task::BuildType::NANO && LayoutFallback(name,false)) {
             if (ai.frame-fallbackLog>30*SECOND) {
                 fallbackLog=ai.frame;
