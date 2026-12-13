@@ -35,6 +35,9 @@ public:
 	virtual void OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 	virtual void RemoveAssignee(CCircuitUnit* unit) override;
 	virtual void OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker) override;
+	// Hellas 2026-12-13 crash: a unit freed while still listed by this squad
+	// (D-108) stayed its leader; IsMergeSafe then read the freed unit.
+	virtual bool ForgetUnit(CCircuitUnit* unit) override;
 
 	virtual void Merge(ISquadTask* task);
 	void SetCasualtyRecovery(

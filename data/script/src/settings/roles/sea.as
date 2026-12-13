@@ -274,6 +274,26 @@ namespace Sea {
             int T2EconomyCaretakerTarget = 2;
             int T2EconomyArmadaFusionTarget = 4;
             int T2EconomyOtherFusionTarget = 6;
+            // Owner 2026-12-13: FRONT-style eco pad when the T2 template never fits (systems/sea/sea_eco_pad.as).
+            bool EcoPad = false;
+            int EcoPadAfterSweeps = 2;           // failed 84-probe template sweeps (~40 s each) before the fallback
+            int EcoPadShapes = 3;                // 1 = 4x4 turrets, 2 = 2x8, 3 = both
+            int EcoPadConverterLayers = 2;
+            float EcoPadConverterShare = 0.8f;   // of four naval fusions' energy
+            int EcoPadMaxConverters = 16;
+            int EcoPadMinReactorBays = 2;
+            int EcoPadMinSupport = 8;
+            int EcoPadCandidates = 144;
+            float EcoPadSearchRadius = 256.0f;
+            float EcoPadNeighbourClearance = 0.0f;
+            int EcoPadPlanTries = 16;
+            int EcoPadRetrySeconds = 120;
+            int EcoPadFirstNanos = 4;
+            int EcoPadNanosPerFusion = 3;
+            int EcoPadNanosInFlight = 2;
+            int EcoPadNanoWaitSeconds = 90;      // the first fusion waits at most this long for FusionMinimumTurrets
+            int EcoPadOverflowCandidates = 48;
+            int EcoPadPrintMinutes = 10;
             // SEA layout economies size conversion from actual surplus, not
             // the legacy 40 M/s ceiling (still retained for legacy callers).
             int ConverterParallelProjects = 3;
