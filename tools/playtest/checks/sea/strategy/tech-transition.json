@@ -12,6 +12,13 @@
       "pattern": "\\[SEA\\]\\[TechSave\\] done",
       "scope": "any",
       "by_minute": 17
+    },
+    {
+      "key": "post_t2_economy",
+      "pattern": "\\[MexUpT2\\].*builds .* for mex upgrades \\(2 of 2",
+      "scope": "any",
+      "after_key": "t2_yard",
+      "by_minute": 20
     }
   ],
   "forbid": [

@@ -52,6 +52,8 @@ void CAttackTask::SetAttackFocus(const AIFloat3& pos, float radius)
     attackFocus = geom::is_valid(pos) ? pos : AIFloat3(-1.f, 0.f, -1.f);
     attackFocusRadius = std::isfinite(radius) ? std::max(0.f, radius) : 0.f;
     position = geom::is_valid(attackFocus) ? attackFocus : position;
+    navalLaneGoal = AIFloat3(-1.f, 0.f, -1.f);
+    navalLaneFrame = -1;
 }
 
 void CAttackTask::SetNavalCombat(const SNavalCombat& value)
@@ -683,9 +685,44 @@ void CAttackTask::FallbackFocusPos()
 {
     CCircuitAI* circuit = manager->GetCircuit();
     const AIFloat3& startPos = leader->GetPos(circuit->GetLastFrame());
+    const AIFloat3& goal = navalCombat.defend ? navalCombat.home : attackFocus;
+    // Naval objective creep uses the battlefield's water-route snapshot. The
+    // generic asynchronous path query repeatedly hangs on long open-water
+    // goals, leaving a promoted ATTACK squad at its rally with target=-1.
+    const int frame = circuit->GetLastFrame();
+    if (!navalCombat.defend && geom::is_valid(navalCombat.home)
+        && geom::is_valid(goal)
+        && geom::is_equal_pos(navalLaneGoal, goal)
+        && !pPath->posPath.empty()) {
+        if (frame - navalLaneFrame < 30 * FRAMES_PER_SEC) {
+            if (frame - navalLaneFrame >= 3 * FRAMES_PER_SEC) {
+                navalLaneFrame = frame;
+                AdvanceNavalLane();
+            }
+            if (CapturesSeaDecision()) seaDecision.activity = "assigned coast lane active";
+            return;
+        }
+    }
+    if (!navalCombat.defend && geom::is_valid(navalCombat.home)
+        && geom::is_valid(goal)) {
+        const auto route = circuit->GetBattle()->GetTerrainRoute(
+            startPos, goal, 5, 10.f, 1.f, 3.f, 1000000.f);
+        if (route.size() >= 2) {
+            auto lane = std::make_shared<CPathInfo>();
+            CPathFinder* pathfinder = circuit->GetPathfinder();
+            lane->posPath.reserve(route.size());
+            lane->path.reserve(route.size());
+            for (const AIFloat3& point : route) lane->PushPos(point, pathfinder);
+            pPath = std::move(lane);
+            navalLaneGoal = goal;
+            navalLaneFrame = frame;
+            AdvanceNavalLane();
+            if (CapturesSeaDecision()) seaDecision.activity = "assigned coast lane accepted";
+            return;
+        }
+    }
     CPathFinder* pathfinder = circuit->GetPathfinder();
     const float pathRange = DEFAULT_SLACK * 4;
-	const AIFloat3& goal = navalCombat.defend ? navalCombat.home : attackFocus;
 	const unsigned revision = navalRevision;
     std::shared_ptr<IPathQuery> query = pathfinder->CreatePathSingleQuery(
         leader, circuit->GetThreatMap(), startPos, goal, pathRange);
@@ -693,6 +730,29 @@ void CAttackTask::FallbackFocusPos()
     pathfinder->RunQuery(circuit->GetScheduler().get(), query, [this, revision](const IPathQuery* query) {
         this->ApplyFocusPos(static_cast<const CQueryPathSingle*>(query), revision);
     });
+}
+
+void CAttackTask::AdvanceNavalLane()
+{
+    if (pPath == nullptr || pPath->posPath.empty() || leader == nullptr) return;
+    const int frame = manager->GetCircuit()->GetLastFrame();
+    const AIFloat3& start = leader->GetPos(frame);
+    const float minimumLeg = 600.f;
+    AIFloat3 waypoint = pPath->posPath.back();
+    for (const AIFloat3& point : pPath->posPath) {
+        if (point.SqDistance2D(start) >= SQUARE(minimumLeg)) {
+            waypoint = point;
+            break;
+        }
+    }
+    for (CCircuitUnit* unit : units) {
+        if (unit == nullptr || unit->GetTask() != this) continue;
+        TRY_UNIT(manager->GetCircuit(), unit,
+            unit->CmdFightTo(waypoint, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
+                frame + 12 * FRAMES_PER_SEC);
+            unit->CmdWantedSpeed(lowestSpeed);
+        )
+    }
 }
 
 void CAttackTask::ApplyFocusPos(const CQueryPathSingle* query, unsigned revision)

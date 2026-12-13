@@ -195,8 +195,10 @@ namespace SeaRecovery {
         AIFloat3 target=build.GetBuildPos();
         if (build.target !is null) target=build.target.GetPos(ai.frame);
         const int body=aiBattle.WaterBody(worker.GetPos(ai.frame),false);
-        // The fleet's sector split is for warships. A rez sub may work the
-        // whole reachable sea: native already requires a safe path in reach.
+        // Recovery is a local economy/repair job: the target must be on the sub's
+        // own water body (PR #93). The fleet's sector split is for warships; a rez
+        // sub may work the whole reachable sea unless RecoveryOwnedSectorOnly.
+        if (body<0 || aiBattle.WaterBody(target,false)!=body) return false;
         if (Global::RoleSettings::Sea::RecoveryOwnedSectorOnly
             && !SeaSquads::OwnsPosition(body,target)) return false;
         array<AIFloat3> targetPath={target};
@@ -421,15 +423,19 @@ namespace SeaRecovery {
             && Resurrecting(u) && OwnsRecoveryTask(u,u.task)) return u.task;
         const float radius=Global::RoleSettings::Sea::RecoverySearchRadius;
         IUnitTask@ t=null;
+        if (lowMetal && (salvage || dynamicAssist)) {
+            @t=FindSalvageWork(u,radius,debug);
+            if (t !is null) return t;
+        }
         if (!split || repair) {
             @t=FindRepairWork(u,radius,debug);
             if (t !is null) return t;
         }
-        if (!split || salvage) {
+        if (!lowMetal && (!split || salvage)) {
             @t=FindSalvageWork(u,radius,debug);
             if (t !is null) return t;
         }
-        if (dynamicAssist && split && repair) {
+        if (!lowMetal && dynamicAssist && split && repair) {
             @t=FindSalvageWork(u,radius,debug);
             if (t !is null) return t;
         } else if (dynamicAssist && split && salvage) {
@@ -556,8 +562,10 @@ namespace SeaRecovery {
             if (Protected(u) || u.GetBuildProgress()<1) continue;
             int due=0;
             if (nextScan.get(""+u.id,due) && ai.frame<due) continue;
-            nextScan.set(""+u.id,ai.frame
-                +AiMax(1,Global::RoleSettings::Sea::RecoveryScanSeconds)*SECOND);
+            const int scanSeconds=lowMetal
+                ? AiMin(2,AiMax(1,Global::RoleSettings::Sea::RecoveryScanSeconds))
+                : AiMax(1,Global::RoleSettings::Sea::RecoveryScanSeconds);
+            nextScan.set(""+u.id,ai.frame+scanSeconds*SECOND);
             if (AvoidThreat(u)) continue;
             IUnitTask@ selected=Make(u);
             if (EscortRegroup(u,selected)) continue;

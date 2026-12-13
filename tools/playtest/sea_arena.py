@@ -458,6 +458,9 @@ namespace SeaRetreatProbe {
             probe=probe.replace('gateProbe=false;', 'gateProbe=true;', 1)
         if case.get('rr04_t2_extra_fixture'):
             probe=probe.replace('extraProbe=false;', 'extraProbe=true;', 1)
+        if case.get('rr04_missile_gate_probe'):
+            probe=probe.replace('extraProbe=false, missileProbe=false;',
+                                'extraProbe=false, missileProbe=true;', 1)
         if case.get('rr04_t2_ready_cruisers'):
             count=int(case['rr04_t2_ready_cruisers'])
             if count <= 0:

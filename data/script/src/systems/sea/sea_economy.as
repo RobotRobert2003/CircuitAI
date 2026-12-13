@@ -401,6 +401,15 @@ namespace SeaEconomy {
         }
         return true;
     }
+    bool TechLate() {
+        if (!Economy::IncomeWindowReady()) return false;
+        CCircuitDef@ yard=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(Global::AISettings::Side));
+        if (yard is null) return false;
+        return SeaMath::LateTechReady(ai.frame,Global::RoleSettings::Sea::TechLateMinute,
+            Have(yard),HoldingWater(),Economy::GetMinMetalIncomeLast10s(),
+            Economy::GetMinEnergyIncomeLast10s(),Global::RoleSettings::Sea::TechMinimumMetalIncome,
+            Global::RoleSettings::Sea::TechMinimumEnergyIncome);
+    }
     bool TechReady(CCircuitDef@ yard, bool saving=false) {
         if (yard is null || !Economy::IncomeWindowReady() || !HoldingWater()
             || TechScreenShips()<Global::RoleSettings::Sea::TechMinimumScreenShips) return false;

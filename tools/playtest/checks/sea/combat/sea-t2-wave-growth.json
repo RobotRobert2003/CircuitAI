@@ -1,0 +1,18 @@
+{
+  "stop_minute": 3.5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "first-wave", "pattern": "\\[SEA\\]\\[PacketWave\\] committed body=0 ships=5 next=7", "scope": "any", "by_minute": 1.5},
+    {"key": "first-release", "pattern": "\\[SEA\\]\\[PacketT2\\] committed body=0 frontline=2 next=4", "scope": "any", "after_key": "first-wave", "by_minute": 1.5},
+    {"key": "growth-hold", "pattern": "\\[SEA\\]\\[PacketWave\\] holding body=0 ships=5 required=7", "scope": "any", "after_key": "first-wave", "by_minute": 2.5},
+    {"key": "growth-release", "pattern": "\\[SEA\\]\\[PacketWave\\] committed body=0 ships=7 next=9", "scope": "any", "after_key": "growth-hold", "by_minute": 3.5}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "lone-attack", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=[1-4] ", "scope": "any"},
+    {"key": "understrength", "pattern": "\\[SEA\\]\\[PacketT2\\] committed .*frontline=[01] next=", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

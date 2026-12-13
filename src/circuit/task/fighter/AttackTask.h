@@ -37,6 +37,7 @@ private:
 	void ApplyBasePos(const CQueryPathSingle* query);
     void FallbackFocusPos();
     void ApplyFocusPos(const CQueryPathSingle* query, unsigned revision);
+    void AdvanceNavalLane();
     bool HoldForStaticDefence();
     bool HoldForAttackPack();
 	void Fallback();
@@ -44,6 +45,8 @@ private:
 	float minPower;
     springai::AIFloat3 attackFocus = springai::AIFloat3(-1.f, 0.f, -1.f);
     float attackFocusRadius = 0.f;
+	springai::AIFloat3 navalLaneGoal = springai::AIFloat3(-1.f, 0.f, -1.f);
+	int navalLaneFrame = -1;
 	unsigned navalRevision = 0;
     bool staticDefenceWait = false;
     bool staticDefenceOrder = false;
