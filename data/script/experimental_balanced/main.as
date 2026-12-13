@@ -461,6 +461,7 @@ namespace Main {
         Global::RoleSettings::Sea::SubmarineBattleFastShips = 4;
         Global::RoleSettings::Sea::SubmarineBattleJoinRadius = 2400.0f;
         Global::RoleSettings::Sea::SubmarineBattleRearGap = 480.0f;
+        Global::RoleSettings::Sea::SubmarineBattleRangeFraction = 0.98f;
         Global::RoleSettings::Sea::FirelineSubmarineDefinitions = {
             "armsub","corsub","legnavysub","armserp","corssub","leganavyheavysub"
         };

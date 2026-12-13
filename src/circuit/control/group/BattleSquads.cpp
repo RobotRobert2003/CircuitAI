@@ -1509,8 +1509,9 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
     };
     for (int i : fireNearby) {
         const auto& c = contacts[i];
-        if (c.def == nullptr || c.ghost || c.def->IsAbleToFly() || c.pos.y < -20.f
-            || !ai->GetTerrainManager()->CanReachAt(unit, c.pos, 0.f)) continue;
+        // Owner 2026-12-13 (D1): fire at anything in true range, walkable or not (across water, onto
+        // unreachable high ground). GroundReachable only filters where squads walk and what they chase.
+        if (c.def == nullptr || c.ghost || c.def->IsAbleToFly() || c.pos.y < -20.f) continue;
         if ((def->GetTargetCategory() & c.def->GetCategory()) == 0) continue;
         const float d = std::sqrt(here.SqDistance2D(c.pos));
         // the engine measures to the target's edge; a small inner margin keeps the order from sliding out of range

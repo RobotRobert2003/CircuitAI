@@ -337,6 +337,7 @@ namespace Sea {
             int SubmarineBattleFastShips = 4;
             float SubmarineBattleJoinRadius = 2400.0f;
             float SubmarineBattleRearGap = 480.0f;
+            float SubmarineBattleRangeFraction = 0.98f; // owner 12-06 rule: 98% of true range (PR #93 had 0.90 nominal)
             float SubmarineReplacementRatio = 1.15f;
             float SubmarineReplacementRadius = 384.0f;
             int SubmarineReplacementSeconds = 90;
