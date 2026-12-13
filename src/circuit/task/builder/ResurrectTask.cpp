@@ -131,8 +131,8 @@ bool CBResurrectTask::Execute(CCircuitUnit* unit)
 bool CBResurrectTask::InKeepout(CCircuitUnit* unit, const AIFloat3& from, const AIFloat3& at) const
 {
 	CEconomyManager* economyMgr = manager->GetCircuit()->GetEconomyManager();
-	return economyMgr->IsPorcGuarded(unit)
-		&& ((economyMgr->EnemyPorcClearance(unit, at) < 0.f) || economyMgr->IsPorcPathBlocked(unit, from, at));
+	// Owner 2026-12-12: a retarget is a new pick (margin + refused spots, no churn at a disc edge)
+	return economyMgr->IsPorcPickBlocked(unit, from, at);
 }
 
 bool CBResurrectTask::IsPorcReclaim(CCircuitUnit* unit, const AIFloat3& target) const

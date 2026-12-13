@@ -162,8 +162,19 @@ public:
 	}
 	void AssumeBuilt();
 
+	// Owner 2026-12-12: a popup seen switched off (closed, armored) is no target and no threat while
+	// closed (CEnemyInfo::IsHidden, threat snapshot, ranged contacts); seen open it is cleared at once.
+	// Out of LOS the ignore lapses 10 s after the last closed sighting.
+	static constexpr int CLOSED_IGNORE_FRAMES = 30 * 10;
+	void SetClosedUntil(int frame) { closedUntil = frame; }
+	void RefreshClosed(int frame) { closedIgnore = (closedUntil >= 0) && (frame < closedUntil); }
+	bool IsClosedIgnored() const { return closedIgnore; }
+
 private:
 	void Init();
+
+	int closedUntil = -1;
+	bool closedIgnore = false;
 
 	int knownFrame;
 	int lastSeen;
@@ -240,7 +251,9 @@ public:
 	bool IsInLOS()          const { return data->IsInLOS(); }
 	bool IsInRadarOrLOS()   const { return data->IsInRadarOrLOS(); }
 	bool NotInRadarAndLOS() const { return data->NotInRadarAndLOS(); }
-	bool IsHidden()         const { return data->IsHidden(); }
+	// Task view: a closed armored popup (CEnemyUnit::IsClosedIgnored) counts as hidden, so no
+	// target pick takes it (CEnemyUnit::IsHidden, used by the map manager, is unchanged).
+	bool IsHidden()         const { return data->IsHidden() || data->IsClosedIgnored(); }
 
 	CEnemyUnit* GetData() const { return data; }
 

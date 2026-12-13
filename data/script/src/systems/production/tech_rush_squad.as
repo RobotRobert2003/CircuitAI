@@ -28,16 +28,25 @@ namespace TechRushSquad {
     }
 
     // RoleTech::Tech_T3RushProduce, on the opening's first order. O(factories).
-    void Begin(CCircuitUnit@ gantry, const array<string> &in pair, int total) {
+    // Owner 2026-12-12: Armada (Razorback + Vanguard) and Cortex (Shiva + Catapult) stand closer: screen
+    // nearer the guns, utility between them (T3RushSquadCloseTemplate); Legion keeps t3_rush. O(1).
+    string TemplateFor(const string &in side) {
+        const string close = Global::RoleSettings::Tech::T3RushSquadCloseTemplate;
+        if ((side == "armada" || side == "cortex") && close != "" && BattleSquads::Has(close)) return close;
+        return "t3_rush";
+    }
+
+    void Begin(CCircuitUnit@ gantry, const array<string> &in pair, int total, const string &in side) {
         if (squad >= 0 || started >= 0 || !Enabled() || gantry is null) return;
         started = ai.frame;
         deadline = ai.frame + AiMax(60, Global::RoleSettings::Tech::T3RushSquadGatherSeconds) * SECOND;
         rally = BattleSquads::RallyFrom(gantry.GetPos(ai.frame), Global::RoleSettings::Tech::T3RushSquadRallyOffset);
-        squad = aiMilitaryMgr.BattleSquadCreate("t3_rush", "t3 rush", rally);
+        const string tmpl = TemplateFor(side);
+        squad = aiMilitaryMgr.BattleSquadCreate(tmpl, "t3 rush", rally);
         if (squad < 0) return;
         rushNames = pair;
         expected = total;
-        GenericHelpers::LogUtil("[TECH][RushSquad] battle squad " + squad + " holds at (" + int(rally.x) + ", " + int(rally.z)
+        GenericHelpers::LogUtil("[TECH][RushSquad] battle squad " + squad + " (" + tmpl + ") holds at (" + int(rally.x) + ", " + int(rally.z)
             + ") for " + total + " rush units; deadline " + (deadline / SECOND) + " s", 1);
         // owner 2026-11-29: its radar, jammer and flak: our T2 lab, else an allied one (systems/production/squad_utility.as)
         SquadUtility::Request(squad, rally, false, "[TECH][RushSquad] t3 rush");

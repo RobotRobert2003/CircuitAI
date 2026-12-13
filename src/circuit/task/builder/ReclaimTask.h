@@ -32,6 +32,7 @@ public:
 	int GetEnemyWallId() const { return enemyWallId; }
 	// Owner 2026-11-20: map metal (rocks) offered to rez bots stays a rez bot job.
 	void SetRezOnly(bool value) { rezOnly = value; }
+	bool IsRezOnly() const { return rezOnly; }
 
 private:
 	virtual bool Execute(CCircuitUnit* unit) override;

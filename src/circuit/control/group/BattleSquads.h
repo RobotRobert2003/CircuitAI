@@ -146,6 +146,11 @@ struct BattleSquadTemplate {
     //                      with each lagging member's state. 0: off.
     float seekRadius = 0.f, targetMemorySeconds = 0.f, ghostTargetSeconds = 0.f, ghostIgnoreSeconds = 120.f;
     float ghostFire = 0.f, mobileReachMargin = -1.f, stallSeconds = 0.f;
+    //   sight_standoff     > 0: (owner 2026-12-12, Tartar Steppe AI 9: a dive's 4 Mammoths stood 585 elmos from a
+    //                      wind turbine they could not see, sight 510, and never fired for 96 s) a squad with no
+    //                      artillery whose aim is not in our LOS holds its screen no farther than the shortest
+    //                      screen sight minus this many elmos, so it walks in until it sees and fires. 0: off.
+    float sightStandoff = 0.f;
     //   true_reach         1: (owner 2026-12-06, Entrenched Plains: 4 Shellshockers hung just outside reach)
     //                      every reach test of the squad is the engine's height-aware reach between the two
     //                      actual positions (util/WeaponReach.h: longer downhill, shorter uphill), not the
@@ -203,6 +208,11 @@ struct BattleSquadTemplate {
     //     guard) is one long MOVE per hull at most every move_cap_seconds; the route task's idle retry waits
     //     as long. 0: the old paced brush pass.
     float moveCapSeconds = 0.f, engageMoveSeconds = 2.f;
+    // Owner 2026-12-11: "the micro movements to space battlegroups should be limited to 1 per 10 seconds,
+    // although the attacking movement orders should go at normal rate". A Commander Intercept (defense 1) hull's
+    // non-engagement order waits intercept_move_cap_seconds after its last one; its engagement orders (fan slots
+    // within reach of the commander, dodges) keep the normal rate. 0: uncapped (the old intercept).
+    float interceptMoveCapSeconds = 0.f;
     // Owner 2026-12-07 (same thread): "make sure their retreat is no further than 300 elmos behind that lane's
     // frontline porc so that they can respond, and continue to seek trading engagements to enemy units that
     // step beyond the enemy's frontline porc protection". With move_cap_seconds:
@@ -223,6 +233,14 @@ struct BattleSquadTemplate {
     // then its MOVE slot is re-sent. 0: off.
     float interceptDodge = 0.f, interceptDodgeSeconds = 3.f;
     float interceptAttackCycle = 0.f, interceptAttackSeconds = 2.5f;
+    // Owner 2026-12-09 (Glacial Gap: FRONT battlegroups stood in the sea band for 10 minutes, ~230 hulls died in
+    // the water): sea_depth > 0 makes ground deeper than this (elmos below sea level) "the sea" for land-only hulls.
+    // Land-bound groups (most armed hulls neither amphibious, hover nor ship) ignore contacts standing in the sea
+    // (targets, threat counts, Brush Guard openings) and never get a slot there: a slot in the sea walks back
+    // toward the hull, then toward base, to the first dry reachable ground, else the hull keeps its last order.
+    // Any group's Commander Intercept treats a commander in the sea like an underwater one. A defensive site no
+    // land member can reach becomes a hold where the group stands. 0: off.
+    float seaDepth = 10.f;
     // Owner 2026-12-06 lane reserve (control/group/ReserveSquads.cpp; script systems/combat/lane_reserve.as):
     //   listed_artillery_only 1: only the template's "artillery" list is the artillery rank (the role-arty fallback
     //                      puts other guns in the screen), so only those guns go to the back on a snipe.
@@ -322,6 +340,11 @@ public:
     springai::AIFloat3 Position(int squad) const;
     int RepairTarget(int squad) const;
     bool HeavyPorc(const springai::AIFloat3& point, float margin);
+    // Owner 2026-12-09 sea rule (sea_depth). O(1) except DryPoint, O(128) elevation lookups when the point is wet.
+    static bool SeaCapable(const CCircuitDef* def);
+    bool InSea(const springai::AIFloat3& point, float depth) const;
+    float SeaDepthAny() const;
+    bool DryPoint(CCircuitUnit* unit, springai::AIFloat3& point, float depth);
     // Owner 2026-12-06 lane reserve (ReserveSquads.cpp): the squad parks at `post` (behind the furthest front porc,
     // inside our jammer), guards the `porc` positions (furthest first) and the post, pushes armed mobiles that come
     // within reserve_alert of them back from 98% of each member's true reach, then returns; with no such threat its
@@ -379,12 +402,14 @@ private:
         int orderFrame = -1, nextFrame = 0, nextLog = 0, waitSince = -1, target = -1;
         bool ghostHeld = false;
         bool dive = false;       // owner 2026-11-25: rolled at launch (dive_chance)
+        bool sightPulled = false;   // owner 2026-12-12: the screen is held inside its sight (sight_standoff); log edge only
         bool escort = false;     // owner 2026-12-05: Follow made it an escort squad
         std::vector<int> follow; // owner 2026-12-05: the units it escorts (not members)
         trade::Ledger trades;
         float momentum = 0.f, own = 0.f, hostile = 0.f;
         int created = 0;
         int withdrawStreak = 0;  // consecutive withdraw wishes (Settle)
+        int homeSince = -1;      // owner 2026-12-08: a momentum fall-back reached home_radius at this frame
         // Owner 2026-12-05: the current bounded withdrawal leg (withdraw_max): where the guns stood, the
         // way home and how far.
         springai::AIFloat3 legFrom = springai::AIFloat3(-1.f, 0.f, -1.f);
@@ -408,6 +433,7 @@ private:
         int defense=0, focus=-1, guarding=-1, phaseFrame=-1, passSize=0, passLost=0;
         int defenseState=0; // 1 heavy porc blocks, 2 repairing, 3 guarding, 4 assault fighting, 5 assault seeking
         int unreachableSince=-1; // Intercept: 6 patrols inaccessible target, 7 timed out
+        bool focusUnderwater=false; // Intercept: the commander is under water (no target, shore patrol)
         defensive::Phase phase=defensive::Phase::GATHER;
         ranged::Point arcBack{1.f,0.f};
         float arcAngle=0.f, arcSign=1.f;
@@ -436,6 +462,7 @@ private:
 
     int TemplateIndex(const std::string& name) const;
     Rank RankOf(const BattleSquadTemplate& t, const CCircuitDef* def) const;
+    bool LandBound(const Squad& s) const;  // owner 2026-12-09 sea rule, O(M)
     CRouteTask* EnsureRoute(Squad& s);
     void Decide(Squad& s, int frame);
     void DecideEscort(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);

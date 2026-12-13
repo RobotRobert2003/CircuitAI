@@ -1,0 +1,85 @@
+{
+  "stop_minute": 12,
+  "expect": [
+    {
+      "key": "cage",
+      "pattern": "\\[TrappedCommanderTest\\] cage closed: \\d+ of 8",
+      "scope": "any",
+      "by_minute": 4
+    },
+    {
+      "key": "trapped",
+      "pattern": "T:0:F:\\d+:L::\\[TrappedCommander\\] commander \\S+ \\d+ trapped at .* its moves failed for",
+      "scope": "any",
+      "by_minute": 6
+    },
+    {
+      "key": "own_order",
+      "pattern": "T:0:F:\\d+:L::\\[TrappedCommander\\] AIR: ordered own \\w+ for commander",
+      "scope": "any",
+      "by_minute": 7
+    },
+    {
+      "key": "own_built",
+      "pattern": "T:0:F:\\d+:L::\\[TrappedCommander\\] AIR: own heavy transport \\d+ built",
+      "scope": "any",
+      "by_minute": 9
+    },
+    {
+      "key": "received",
+      "pattern": "T:0:F:\\d+:L::\\[TrappedCommander\\] heavy transport \\w+ \\d+ received for commander",
+      "scope": "any",
+      "by_minute": 10
+    },
+    {
+      "key": "lift",
+      "pattern": "T:0:F:\\d+:L::\\[TrappedCommander\\] commander \\d+ trapped at .* lifts it to",
+      "scope": "any",
+      "by_minute": 11
+    },
+    {
+      "key": "set_down",
+      "pattern": "T:0:F:\\d+:L::\\[TrappedCommander\\] commander \\d+ set down at",
+      "scope": "any",
+      "by_minute": 12
+    },
+    {
+      "key": "out",
+      "pattern": "\\[TrappedCommanderTest\\] PASS commander out of the cage",
+      "scope": "any",
+      "by_minute": 12
+    }
+  ],
+  "forbid": [
+    {
+      "key": "script",
+      "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception",
+      "scope": "any"
+    },
+    {
+      "key": "fixture",
+      "pattern": "\\[TrappedCommanderTest\\] ERROR",
+      "scope": "any"
+    },
+    {
+      "key": "cage_open",
+      "pattern": "\\[TrappedCommanderTest\\] cage OPEN",
+      "scope": "any"
+    },
+    {
+      "key": "air_asked_ally",
+      "pattern": "T:0:F:\\d+:L::\\[TrappedCommander\\] .*heavy transport requested from AIR team",
+      "scope": "any"
+    },
+    {
+      "key": "false_alarm",
+      "pattern": "T:[1-9]\\d*:F:\\d+:L::\\[TrappedCommander\\] commander \\S+ \\d+ trapped at",
+      "scope": "any"
+    },
+    {
+      "key": "gave_up",
+      "pattern": "\\[TrappedCommander\\] .* gave up after",
+      "scope": "any"
+    }
+  ]
+}

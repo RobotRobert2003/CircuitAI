@@ -15,6 +15,11 @@ namespace CommanderGroup {
     int economy=-1,desired=0,next=0;
     float decoyM=100,decoyE=2000,decoySeconds=60,decoyReserveM=500,decoyReserveE=2000;
     float firstM=50,firstE=1000,secondM=120,secondE=2500,thirdM=240,thirdE=5000;
+    // Owner 2026-12-07 (live Cells, AI 14): seats 0-2 (T2 constructors) wait for the first fusion
+    // (Front::FusionBeforeT2Programs); radar, jammer and decoy seats are unchanged. O(reactor names).
+    bool HoldT2() {
+        return Global::RoleSettings::Front::FusionBeforeT2Programs && FrontEcoPad::FinishedFusions()==0;
+    }
     bool Eligible(CCircuitUnit@ unit) {
         return unit !is null && !unit.circuitDef.IsAbleToFly()
             && !Team::Ferry::IsGift(unit.id) && !Team::Recovery::IsGift(unit.id);
@@ -146,6 +151,10 @@ namespace CommanderGroup {
         if(t2.find(name)>=0) {
             seat=CommanderGroupMath::Admission(ai.GetTeamUnit(economy)!is null,members,desired);
             if(seat==-2) {economy=unit.id;aiTerrainMgr.SetLayoutInt("front.group.economy",economy);return false;}
+            if(seat>=0 && HoldT2()) {
+                GenericHelpers::LogUtil("[CommanderGroup] T2 "+name+" "+unit.id+" not admitted to seat "+seat+": no fusion stands yet",1);
+                return false;
+            }
         } else if(radars.find(name)>=0 && members[3]<0) seat=3;
         else if(jammers.find(name)>=0 && members[4]<0) seat=4;
         else if(decoys.find(name)>=0 && members[5]<0) seat=5;
@@ -165,6 +174,7 @@ namespace CommanderGroup {
     IUnitTask@ RecruitSeat(CCircuitUnit@ factory,int seat,const array<string>& in names) {
         if(members[seat]>=0) return null;
         if(recruits[seat]!is null && !recruits[seat].IsDead()) return null;
+        if(seat<3 && HoldT2()) return null;
         @recruits[seat]=null;
         // One T2 admission at a time: the first completion can refill economy.
         if(seat<3) for(uint i=0;i<3;++i) if(recruits[i]!is null && !recruits[i].IsDead()) return null;

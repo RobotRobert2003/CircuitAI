@@ -467,6 +467,8 @@ namespace T3Unstick {
                 h.anchorFrame = ai.frame;
                 continue;
             }
+            // a held heavy wave member waits at its rally on purpose (owner 2026-12-12); its 20 s starts at launch
+            if (HeavyWave::Holds(u)) { h.anchorFrame = ai.frame; continue; }
             if (ai.frame < h.added + int(Global::T3Unstick::GraceSeconds) * SECOND) { h.anchorFrame = ai.frame; continue; }
             if (ai.frame < h.nextRound) continue;
             if (h.rounds >= Global::T3Unstick::MaxRounds) {

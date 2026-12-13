@@ -68,6 +68,7 @@ namespace LrpcBlock {
     int Shields = 2;
     int HeavyPorc = 2;
     int Flak = 1;
+    int Jammers = 1;                   // owner 2026-12-08: T2 jammer (Veil / Shroud / Erebus) behind the block, beside the flak
     float ShieldSpread = 320.0f;
     float PorcAhead = 200.0f;
     float PorcSpread = 480.0f;

@@ -548,6 +548,9 @@ void CMilitaryManager::ReadConfig()
 		pulseInfo.probeClearRadius = std::max(0.f, pulse.get("probe_clear_radius", 400.f).asFloat());
 		pulseInfo.probeRepeatFrames = std::max(0, pulse.get("probe_repeat_seconds", 600).asInt()) * FRAMES_PER_SEC;
 		pulseInfo.probeRefreshFrames = std::max(1, pulse.get("probe_refresh_seconds", 5).asInt()) * FRAMES_PER_SEC;
+		pulseInfo.probeJammerImages = pulse.get("probe_jammer_images", true).asBool();
+		pulseInfo.probeJammerMargin = std::max(0.f, pulse.get("probe_jammer_margin", 100.f).asFloat());
+		pulseInfo.staticJammerRadius.clear();
 		pulseInfo.targetClasses.clear();
 		pulseInfo.unitDefs.clear();
 		Json::Value names = pulse["units"];
@@ -563,6 +566,10 @@ void CMilitaryManager::ReadConfig()
 			const bool advanced = level != cp.end() && std::atoi(level->second.c_str()) >= 2;
 			const int cls = strategic::SensorClass(jammer, radar, d.IsMobile(), advanced);
 			if (cls >= 0) pulseInfo.targetClasses[d.GetId()] = cls;
+			if (!d.IsMobile() && !d.IsAbleToFly()) {
+				const float jam = d.GetDef()->GetJammerRadius();
+				if (jam > 0.f) pulseInfo.staticJammerRadius[d.GetId()] = jam;
+			}
 		}
 		pulseInfo.isEnabled = isRoles;
 		circuit->LOG("CONFIG %s: pulse %s | classes=%i mobileMaxAge=%is minTargets=%i",
@@ -959,6 +966,12 @@ void CMilitaryManager::ReadConfig()
 		artySnipeInfo.spamRetreatQuietFrames = int(std::max(1.f, snipeArtyCfg.get("spam_retreat_quiet_seconds", 4.f).asFloat()) * FRAMES_PER_SEC);
 		artySnipeInfo.volleyRetreatWaitFrames = int(std::max(0.f, snipeArtyCfg.get("spam_retreat_volley_wait_seconds", 6.f).asFloat()) * FRAMES_PER_SEC);
 		artySnipeInfo.holdBeforeMove = snipeArtyCfg.get("hold_before_move", true).asBool();
+		artySnipeInfo.radarDriftPad = snipeArtyCfg.get("radar_drift_pad", true).asBool();
+		artySnipeInfo.radarKeepFrames = int(std::max(0.f, snipeArtyCfg.get("radar_keep_seconds", 3.f).asFloat()) * FRAMES_PER_SEC);
+		artySnipeInfo.targetingFacilityDefs.clear();
+		for (CCircuitDef& tdef : circuit->GetCircuitDefs()) {
+			if (tdef.GetDef()->IsTargetingFacility()) artySnipeInfo.targetingFacilityDefs.push_back(tdef.GetId());
+		}
 		artySnipeInfo.visibleMaxVolleys = std::max(0, snipeArtyCfg.get("visible_max_volleys", 0).asInt());
 		auto seconds = [&](const char* key, float def) {
 			return int(std::max(0.f, snipeArtyCfg.get(key, def).asFloat()) * FRAMES_PER_SEC);
@@ -3365,7 +3378,32 @@ const std::vector<strategic::ProbeCluster>& CMilitaryManager::GetProbeClusters()
 	CMapManager* mapMgr = circuit->GetMapManager();
 	std::vector<strategic::Ghost> ghosts;
 	std::vector<strategic::Point> contacts;
-	int imagesOut = 0;
+	int imagesOut = 0, jammedOut = 0;
+	// Owner 2026-12-11: known static jammer images (identified, alive as far as
+	// we know), the evidence for jammed images out of our radar coverage. One
+	// extra pass over the enemy units every probeRefreshFrames; the list is a
+	// handful of jammers, so the per-image test below is a short scan.
+	probeJammers.clear();
+	if (pulseInfo.probeJammerImages && !pulseInfo.staticJammerRadius.empty()) {
+		for (const auto& kv : circuit->GetEnemyManager()->GetEnemyUnits()) {
+			const CEnemyUnit* e = kv.second;
+			const CCircuitDef* d = e->GetCircuitDef();
+			if ((d == nullptr) || (e->GetData().losStatus & (SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD))) continue;
+			const auto it = pulseInfo.staticJammerRadius.find(d->GetId());
+			if (it == pulseInfo.staticJammerRadius.end()) continue;
+			const AIFloat3& p = e->GetPos();
+			if (!std::isfinite(p.x) || !std::isfinite(p.z) || (p.x < 0.f) || (p.z < 0.f)) continue;
+			const float r = it->second + pulseInfo.probeJammerMargin;
+			probeJammers.push_back({p.x, p.z, r * r});
+		}
+	}
+	auto jammed = [this](const AIFloat3& p) {
+		for (const auto& j : probeJammers) {
+			const float dx = p.x - j.x, dz = p.z - j.z;
+			if (dx * dx + dz * dz <= j.sqRadius) return true;
+		}
+		return false;
+	};
 	for (const auto& kv : circuit->GetEnemyManager()->GetEnemyUnits()) {
 		const CEnemyUnit* e = kv.second;
 		const auto status = e->GetData().losStatus;
@@ -3379,9 +3417,16 @@ const std::vector<strategic::ProbeCluster>& CMilitaryManager::GetProbeClusters()
 		const CCircuitDef* d = e->GetCircuitDef();
 		if ((d == nullptr) || d->IsMobile() || d->IsAbleToFly() || e->IsIgnore()
 			|| (status & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL))) continue;
-		if (!mapMgr->IsInRadar(p) || mapMgr->IsInLOS(p)) {
+		if (mapMgr->IsInLOS(p)) {
 			++imagesOut;
 			continue;
+		}
+		if (!mapMgr->IsInRadar(p)) {
+			if (probeJammers.empty() || !jammed(p)) {
+				++imagesOut;
+				continue;
+			}
+			++jammedOut;  // under a known jammer's bubble, out of our radar: counted as jammed
 		}
 		ghosts.push_back({{p.x, p.z}, d->GetCostM()});
 	}
@@ -3389,8 +3434,8 @@ const std::vector<strategic::ProbeCluster>& CMilitaryManager::GetProbeClusters()
 	const size_t before = probeClusters.size();
 	probeClusters = strategic::ProbeClusters(quiet, pulseInfo.probeRadius, pulseInfo.probeMinGhosts);
 	if ((probeClusters.size() != before) || (!probeClusters.empty() && (frame / pulseInfo.probeRefreshFrames) % 12 == 0)) {
-		circuit->LOG("PROBE: clusters=%zu ghostsInRadar=%zu unsigned=%zu imagesOutOfRadar=%i contacts=%zu best=%i at (%.0f,%.0f)",
-				probeClusters.size(), ghosts.size(), quiet.size(), imagesOut, contacts.size(),
+		circuit->LOG("PROBE: clusters=%zu ghostsInRadar=%zu unsigned=%zu imagesOutOfRadar=%i jammedOutOfRadar=%i jammers=%zu contacts=%zu best=%i at (%.0f,%.0f)",
+				probeClusters.size(), ghosts.size(), quiet.size(), imagesOut, jammedOut, probeJammers.size(), contacts.size(),
 				probeClusters.empty() ? 0 : probeClusters[0].count,
 				probeClusters.empty() ? -1.f : probeClusters[0].center.x, probeClusters.empty() ? -1.f : probeClusters[0].center.z);
 	}

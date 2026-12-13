@@ -24,6 +24,9 @@ public:
 
 	virtual void Start(CCircuitUnit* unit) override;
 	virtual void Update() override;
+	// Owner 2026-12-12: a porc guarded builder dropped inside a keep-out patrols to its
+	// escape point instead (the fallback's re-issued in-place patrol cancelled the walk out).
+	void Redirect(CCircuitUnit* unit, const springai::AIFloat3& pos);
 protected:
 	virtual void Finish() override;
 	virtual void Cancel() override;

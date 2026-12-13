@@ -43,7 +43,47 @@ namespace Global { namespace DefensiveGroups {
         "armham", "armwar", "armrock", "armpw", "armstump", "armflash", "armjanus", "armsam", "armzeus", "armfast",
         "armmav", "armbull", "armlatnk",
         "legkark", "leglob", "legcen", "legbal", "leggat", "leghelios", "leghades", "legrail", "legstr", "legshot",
-        "legaskirmtank" };
+        "legaskirmtank",
+        // Owner 2026-12-11: "add hounds recluse Sheldon's and Arquebus to both battlegroups" (T2 ranged bots;
+        // checked against language/en/units.json: Hound armfido, Recluse armsptk, Sheldon cormort, Arquebus legsrail).
+        "armfido", "armsptk", "cormort", "legsrail",
+        // Owner 2026-12-11: Goblin (leggob, units.json) added so both battlegroups can use it.
+        "leggob" };
+    // Owner 2026-12-11: "have the sending FRONTS build fewer grunt/pawm/goblin/blitz/incisor when the enemy is
+    // composed of over 33% of centurion + pounder. They are antispam weapons and trade too well against those
+    // units. Cap the listed 5 at 25% of battle group composition until centurion and pounder percent diminishes."
+    // Both Commander Intercept and Brush Guard: while more than AntiSpamEnemyShare of the armed-looking mobile
+    // ground enemies (no builders, no aircraft) within AntiSpamEnemyRadius of the push are AntiSpamUnits, the
+    // AntiSpamPrey types together may make up at most AntiSpamPreyMaxShare of the group (living members plus
+    // pending recruits, the new one counted). Factories then build the least-represented other MixFill fighter;
+    // allied bot donations switch to a non-prey bot. Re-read every AntiSpamSampleSeconds; with no enemy in
+    // sight the last reading stays. Names checked against language/en/units.json 2026-12-11:
+    // Grunt corak, Pawn armpw, Goblin leggob, Blitz armflash, Incisor corgator; Centurion armwar, Pounder corlevlr.
+    array<string> AntiSpamPrey = {"corak", "armpw", "leggob", "armflash", "corgator"};
+    array<string> AntiSpamUnits = {"armwar", "corlevlr"};
+    float AntiSpamEnemyShare = 0.33f;
+    float AntiSpamPreyMaxShare = 0.25f;
+    float AntiSpamEnemyRadius = 2500.0f;
+    int AntiSpamSampleSeconds = 5;
+    int AntiSpamMinEnemies = 6;       // fewer mobile ground enemies in reach: the last reading stays
+    // Owner 2026-12-11: "I'd like more unit variety in the groups such that units like arquebus, hounds, and
+    // Sheldon's, and recluses regularly get built for both battlegroups by fronts that have made it to t2."
+    // A T2 bot lab answering either battlegroup builds the least-represented RangedT2Bots unit it can (ties keep
+    // this order) while those units are under RangedT2Share of the group (living plus pending, the new one
+    // counted); then it goes back to the mixed list. Hera 12-11: before this, T2 bot labs made 24 battlegroup
+    // units in one game and only 2 were Sheldons.
+    array<string> RangedT2Bots = {"armfido", "armsptk", "cormort", "legsrail"};
+    float RangedT2Share = 0.3f;
+    // Owner 2026-12-11: "Don't count the grunts, pawns, incisors, blitzes, alaris, Phobos, Helios, and goblins ...
+    // against the unit caps for both groups. They are good for vision and damage absorb. But the main killing
+    // power will be from the t2 units ... Commander intercept and brush guard should stop building them when
+    // each AI has at most 40 of them per AI." LightUnits never count toward BrushMaxMembers; factories stop
+    // building them for either battlegroup once this AI has LightMaxPerAI of them in its battlegroups (living
+    // members plus pending recruits) and build the group's other units instead. 0 = no limit.
+    // Names checked against language/en/units.json 2026-12-11: Grunt corak, Pawn armpw, Incisor corgator,
+    // Blitz armflash, Alaris leghades, Phobos legcen, Helios leghelios, Goblin leggob.
+    array<string> LightUnits = {"corak", "armpw", "corgator", "armflash", "leghades", "legcen", "leghelios", "leggob"};
+    int LightMaxPerAI = 40;
     int MinGroup = 5;                 // same muster as air emergency
     float GroupCostRatio = 0.5f;
     float BrushCostRatio = 1.1f;       // unused since 2026-12-06: Brush Guard launches on the Intercept ratios below
@@ -56,14 +96,67 @@ namespace Global { namespace DefensiveGroups {
     // pressure scan already counts only the armed mobile ground units around it). Every responder
     // launches on the leader's common clock. InterceptMinGroup is only a floor for a near-lone commander.
     // InterceptGatherSeconds 0 = no timeout (launch only on the ratio rule).
-    float InterceptCountRatio = 0.75f;
+    // Owner 2026-12-11: count 0.75 -> 0.60 ("minimum 60% of local enemy unit count, and minimum 75% of
+    // local enemy metal value").
+    float InterceptCountRatio = 0.60f;
     float InterceptCostRatio = 0.75f;
+    // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
+    // once, brush-10, brush-12, comm-27111 and comm-9538, each in its own squad with its own leader and launch
+    // clock, so part of an army held at a rally while another part attacked; team 12's main army never joined
+    // and held while teams 10 and 11 lost theirs): "the lane under threat and 1 nearby lane (sometimes more)
+    // should already count their combined strength ... then coordinate their combined armies to attack at the
+    // same time with their full units". With Coalition on:
+    //   - one battlegroup per AI per front: a defense operation opening within CoalitionRadius of one this AI
+    //     already answers shares that operation's squad (a Commander Intercept drives it over a Brush Guard);
+    //   - while an operation gathers, every CoalitionPullSeconds this AI pulls its standing fighters within
+    //     CoalitionPullRadius of the site (MixFill types count for Brush Guard too) and whole lane battlegroups
+    //     (Intercept Lane Attack, Idle Sweep) standing within CoalitionRadius, each one whole or not at all;
+    //   - each AI reports its committed strength (all members, wherever they are) beside its strength at the
+    //     rally; a leader whose coalition is still short of the ratios after CoalitionWidenSeconds calls one
+    //     more FRONT lane, up to CoalitionMaxLanes;
+    //   - the launch needs the ratios at the rallies; once any member of the coalition launches, every leader
+    //     sharing that squad gives its own go, so all squads commit together with all their units; a Brush
+    //     Guard launches without its repair crew CoalitionCrewWaitSeconds after the go.
+    bool Coalition = true;
+    float CoalitionRadius = 3500.0f;
+    float CoalitionPullRadius = 5000.0f;
+    int CoalitionPullSeconds = 5;
+    int CoalitionWidenSeconds = 30;
+    int CoalitionMaxLanes = 3;
+    int CoalitionCrewWaitSeconds = 5;
+    // Before launch, hold the biggest escort estimate this long when the escort drops out of sight.
+    int CoalitionEnemyHoldSeconds = 30;
+    // Owner 2026-12-11 (second pass): "The entirety of the forces should be counted against the minimum 60% units
+    // and 75% enemy metal gates to attack": the gate counts every committed member, wherever it stands. Once it
+    // passes, the coalition waits until CoalitionGatherShare of the committed units stand at the rally, at most
+    // CoalitionGatherSeconds, so the whole force arrives together.
+    float CoalitionGatherShare = 0.75f;
+    int CoalitionGatherSeconds = 20;
+    // Owner 2026-12-11: "The brush guard should be merged into a commander intercept battle group if a commander
+    // is detected among the attackers": a Commander Intercept opening near our Brush Guard moves that battlegroup
+    // whole into a new Commander Intercept battlegroup (its fan, dodge and attack windows), launched if it was.
+    bool InterceptMergesBrush = true;
+    // Owner 2026-12-11: "ignore ... threats from unreachable or long-pathing land bases by land": a FRONT seat
+    // whose land route to the site is over ResponseMaxDetour x the straight line (and the line over
+    // ResponseDetourMinDistance) never answers it; no seat left = the threat is ignored. 0 = off.
+    float ResponseMaxDetour = 2.0f;
+    float ResponseDetourMinDistance = 1500.0f;
+    // Owner 2026-12-11: "Retreats should be at most 300 Elmos behind the front line, so that large mobile units
+    // are not too far away to re-engage": a gathering rally more than RallyMaxBehindFront behind our porc front
+    // line (PorcFrontLine) moves forward toward the site until it is not, but never into known enemy porc reach
+    // and never closer than RallyMinFromSite to the site. < 0 = off; no porc line near the rally = unchanged.
+    float RallyMaxBehindFront = 300.0f;
+    float RallyMinFromSite = 400.0f;
     int InterceptMinGroup = 5;
     int InterceptGatherSeconds = 0;
     int InterceptTimeoutMinGroup = 8;
     // Owner 2026-12-06: a launched intercept whose commander has been out of sight this long becomes a lane
     // battlegroup (Frontline Assault down its lane) instead of waiting at the last sighting. 0 = off.
     int InterceptLostSeconds = 45;
+    // Owner 2026-12-08 (Supreme Isthmus: two intercept groups idled on a commander walking the sea floor): an
+    // intercept, launched or still gathering, whose commander stays under water this long ends the same way
+    // (land weapons cannot target it). 0 = off.
+    int InterceptUnderwaterSeconds = 15;
     // Owner 2026-12-06: the ended intercept's survivors: this share (by metal) to the lane reserve, the rest a
     // caution lane battlegroup on this template (each unit fires from max range, the group moves as one).
     float InterceptReserveShare = 0.25f;
@@ -83,6 +176,25 @@ namespace Global { namespace DefensiveGroups {
     array<string> InterceptVehicleFast = {"armflash", "corgator", "leghelios|leghades"};
     array<string> InterceptVehicleSlow = {"armstump", "corraid", "leggat"};
     float RallyBehind = 1000.0f;
+    // Owner 2026-12-09 (Swirly Rock 12-08, team 11: the rally of a Commander Intercept sat 643 from a Bulwark and
+    // 581 from a Scorpion; 21 members died there before launch, 4 Ambassadors among them): the rally steps
+    // RallyPorcStep further toward our start, up to RallyPorcSteps times, while any known enemy armed
+    // structure (seen or ghost, exact height-aware reach, ground range <= RallyPorcMaxRange so LRPCs and
+    // super weapons do not count) reaches it within RallyPorcMargin. Brush Guard rallies the same way.
+    float RallyPorcMargin = 150.0f;
+    float RallyPorcStep = 200.0f;
+    int RallyPorcSteps = 15;
+    float RallyPorcMaxRange = 1800.0f;
+    // Owner 2026-12-09: long-range launchers keep their siege job; a Commander Intercept never takes a
+    // standing one (Ambassador, Negotiator, Boreas, Arbiter, Thanatos).
+    array<string> InterceptSkip = {"armmerl", "corvroc", "legavroc", "corhrk", "leghrk"};
+    // Owner 2026-12-08 (water/mountain reach): a FRONT seat answers a Commander Intercept or Brush Guard only
+    // when its start has a land route to the site (lane grid, its start lab's movement class) and that route
+    // takes at most ResponseMaxTravelSeconds at the mean speed of the AirEmergencyDefenseUnits its start lab
+    // builds (ResponseFallbackSpeed elmos/s when it builds none). Seats rank by route length, not straight
+    // distance. 0 = no time limit (cut-off seats are still skipped). Shared with the air emergency ranking.
+    int ResponseMaxTravelSeconds = 150;
+    float ResponseFallbackSpeed = 50.0f;
     // Owner 2026-12-06 (Swirly Rock: too few rez bots to repair after each brush pass): one rez bot per
     // CrewPerUnits members, CrewMin..CrewMax; allied rez-bot donations are asked whenever the crew is short of
     // that (was: only below CrewMin, max 6, all on the single most damaged unit).

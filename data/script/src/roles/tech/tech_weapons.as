@@ -11,6 +11,7 @@
 #include "../../systems/combat/spam.as"
 #include "tech_forward.as"
 #include "tech_factories.as"
+#include "../../systems/world/land_route.as"
 
 /******************************************************************************
 
@@ -421,7 +422,8 @@ namespace TechWeapons {
                 artillery.dir = direction; artillery.score = candidate.score;
                 artillery.key = Key(ARTY, artillery.pos, 512.0f);
                 artillery.why = candidate.why;
-                if (OnMap(artillery.pos)) found.insertLast(artillery);
+                // owner 2026-12-08: never on ground our land constructors cannot walk to (island, plateau)
+                if (OnMap(artillery.pos) && LandRoute::GroundReach(base, artillery.pos, 200.0f)) found.insertLast(artillery);
             }
         }
         // TEMPORARILY OFF (owner 2026-11-18): kill zone clusters were denying proper spots to build important land structures.
@@ -469,7 +471,7 @@ namespace TechWeapons {
                 for (int a = -3; a <= 3; ++a) {
                     for (int r = 0; r < 3; ++r) {
                         AIFloat3 p = Along(k, back, 500.0f + 250.0f * r, 220.0f * a);
-                        if (!OnMap(p)) continue;
+                        if (!OnMap(p) || !LandRoute::GroundReach(base, p, 200.0f)) continue;
                         const float reach = aiBattle.EffectiveRange(art, p, k);
                         if (reach < p.distance2D(k) * 1.05f) continue;
                         const float s = (1.0f + Mx(0.0f, aiBattle.HeightAbove(p, 400.0f)) * 0.01f) * reach / (1.0f + aiBattle.SurfThreat(p) * 0.02f);
@@ -519,6 +521,8 @@ namespace TechWeapons {
                 if (!OnMap(p)) continue;
                 if (aiBattle.SurfThreat(p) > 1.0f) continue;   // a safe area
                 if (!CriticalSpaced(p)) continue;
+                // owner 2026-12-08: a land constructor must be able to walk there (no island or plateau sites)
+                if (!LandRoute::GroundReach(Base(), p, 200.0f)) continue;
                 // reach past the fighting, height-boosted: the site's range toward the zone
                 const AIFloat3 far = Along(zone, back, -range * 0.3f, 0.0f);
                 // the height-boosted reach already carries the altitude (played: a
@@ -1018,6 +1022,8 @@ namespace TechWeapons {
             if (!PlacementReleased(c.kind, c.pos)) continue;
             if (c.kind == SUPER && !SuperStartable(c)) continue;
             if (!air && from.distance2D(c.pos) > Global::RoleSettings::Tech::WeaponWorkRadius) continue;
+            // owner 2026-12-08: a land constructor skips a cluster on ground it cannot walk to (area lookup)
+            if (!air && !aiTerrainMgr.CanReachAt(u, c.pos, 300.0f)) continue;
             const bool escort = (c.kind == SUPER);
             // a full metal bank: the economy has nothing to spend it on, so no budget and twice the orders
             const bool flooded = aiEconomyMgr.isMetalFull;

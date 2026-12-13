@@ -7,6 +7,7 @@
 #include "../../helpers/math/lolcannon_math.as"
 #include "lolcannon_scouts.as"
 #include "lolcannon_clear.as"
+#include "../world/land_route.as"
 
 /******************************************************************************
 
@@ -1308,7 +1309,7 @@ namespace LolCannon {
         refusedGun = 0; shortTurrets = 0; bestTurrets = 0;
         bool found = false;
         skipResource = 0; skipLayout = 0; skipFailed = 0;
-        int skipPorc = 0, firstPorc = -1, skipBar = 0;
+        int skipPorc = 0, firstPorc = -1, skipBar = 0, skipIsland = 0;
         // owner 2026-11-18: candidates refused only for what stands on them (footprint not free, ground
         // score short, cannon not reserving, turrets short), nearest home first, for LolCannonClear
         const bool mayClear = LolCannonClear::MayClear();
@@ -1318,6 +1319,9 @@ namespace LolCannon {
         for (uint i = 0; i < best.length() && !found && tried < Global::LolCannon::SiteProbes; ++i) {
             if (NearFailed(best[i])) { ++skipFailed; continue; }
             if (Barred(best[i])) { ++skipBar; continue; }
+            // owner 2026-12-08: a ring spot our land constructors cannot walk to (island, cliff-ringed plateau)
+            // is never a site; one cached sector test per candidate (LandRoute::GroundReach)
+            if (!LandRoute::GroundReach(home, best[i], 200.0f)) { ++skipIsland; continue; }
             const int porcAt = PorcOver(best[i]);
             if (porcAt >= 0) { if (skipPorc++ == 0) firstPorc = porcAt; continue; }
             if (aiTerrainMgr.IsZoneAlly(best[i])) continue;
@@ -1404,7 +1408,7 @@ namespace LolCannon {
                 + " tried (cannon refused " + refusedGun + ", turrets short " + shortTurrets + ", best " + bestTurrets + "/"
                 + Global::LolCannon::MinTurrets + "); skipped: " + skipResource + " on metal/geo spots, " + skipLayout
                 + " on ally layouts, reservations or structures, " + skipFailed + " near a failed site, " + skipPorc + " under enemy porc, "
-                + skipBar + " in a barred area"
+                + skipBar + " in a barred area, " + skipIsland + " out of land reach"
                 + (arcOn ? ", " + skipArc + " terrain-blocked" + (skipArc > 0 ? " (first " + firstArc + ")" : "")
                     + " [" + arcCalls + " arcs, " + arcHits + " cached, " + arcTargets.length() + " roster targets]" : "")
                 + (clr.length() > 0 ? "; " + clr.length() + " blocked by structures kept for clearing"

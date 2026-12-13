@@ -72,6 +72,12 @@ void IPatrolTask::Cancel()
 {
 }
 
+void IPatrolTask::Redirect(CCircuitUnit* unit, const AIFloat3& pos)
+{
+	position = pos;
+	Execute(unit);
+}
+
 bool IPatrolTask::Execute(CCircuitUnit* unit)
 {
 	executors.insert(unit);

@@ -262,6 +262,11 @@
 		"commander_group_juno_behind": 250,
 		"commander_group_juno_hold_seconds": 180,
 		"commander_group_juno_max": 2,
+		// owner 2026-12-11 King's Assault: with juno_bank_metal M and juno_bank_energy E banked, the income
+		// gate above drops to juno_bank_scale of itself (1 turns this off)
+		"commander_group_juno_bank_metal": 1500,
+		"commander_group_juno_bank_energy": 6000,
+		"commander_group_juno_bank_scale": 0.75,
 		"commander_group_jammer_outage": 60,
 		"commander_group_jammer_income": 25,
 		"commander_group_defence_metal": 50,

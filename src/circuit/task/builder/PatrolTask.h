@@ -20,6 +20,9 @@ public:
 	virtual ~CBPatrolTask();
 
 	virtual void AssignTo(CCircuitUnit* unit) override;
+	// Owner 2026-12-12: a rez bot whose fallback patrol is on its own spot holds quietly
+	// until the task times out (no re-issued PATROL every few frames).
+	virtual void OnUnitIdle(CCircuitUnit* unit) override;
 };
 
 } /* namespace circuit */

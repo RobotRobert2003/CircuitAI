@@ -71,5 +71,30 @@ namespace Ferry {
         int TrappedRunSeconds = 150;           // a run with no pickup by then is ended
         int TrappedCooldownSeconds = 120;      // a lifted builder is not lifted again for this long
         int TrappedMaxLifts = 3;               // lifts per builder per game
+
+        // Trapped commander airlift (owner 2026-12-07, systems/team/trapped_commander.as):
+        // after TrappedCommanderSeconds of its moves failing, a FRONT asks AIR for a
+        // heavy transport (AIR waits out an air emergency first), which lifts the
+        // commander a short way and retries a failed drop TrappedCommanderDropRetries times.
+        bool TrappedCommanderEnabled = true;
+        int TrappedCommanderSeconds = 20;                // movement failing this long = trapped
+        array<float> TrappedCommanderDropRings = {256.0f, 384.0f, 512.0f};   // nearest first
+        float TrappedCommanderDropOpen = 0.75f;          // share of open buildable ground at a drop
+        float TrappedCommanderMinDrop = 200.0f;          // the drop is at least this far from the trap
+        int TrappedCommanderDropRetries = 3;             // a failed drop is retried this many times
+        int TrappedCommanderRunSeconds = 150;            // a run with no pickup by then failed
+        int TrappedCommanderHoldSeconds = 5;             // controller hold, renewed every second of a run
+        int TrappedCommanderRequestSeconds = 240;        // re-ask AIR when no transport came by then
+        int TrappedCommanderCooldownSeconds = 120;       // after giving up
+        int TrappedCommanderAfterSeconds = 30;           // after a rescue, before watching again
+        int TrappedCommanderWalledMin = 5;                // sides of 8 walled (56/96 elmos) to call it trapped
+        int TrappedCommanderSameSpotSeconds = 300;       // stuck again where it was lifted from: no lift this long
+        bool RescueWaitsForAirEmergency = true;          // AIR: no rescue transport order during an air emergency
+        // Owner 2026-12-12 (Eight Horses, AI 8 = AIR team 8): AIR rescues its own trapped
+        // commander - it builds its own heavy transport instead of asking an ally.
+        bool TrappedCommanderAirSelf = true;
+        // A drop must not be another pocket: at most this many of its 8 sides walled (56/96 elmos);
+        // one below TrappedCommanderWalledMin, so a drop is never a spot we would call a trap.
+        int TrappedCommanderDropWalledMax = 4;
     }
 }

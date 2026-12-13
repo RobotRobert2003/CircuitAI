@@ -892,7 +892,20 @@ IUnitTask* CCommanderController::GroupJunoProbe(CCircuitUnit* unit,int frame) {
         const int k=(junoHistIdx-1-i+int(junoMetalHist.size()))%int(junoMetalHist.size());
         minM=std::min(minM,junoMetalHist[k]);minE=std::min(minE,junoEnergyHist[k]);
     }
-    if(minM<cfg->group.junoMetal || minE<cfg->group.junoEnergy) return nullptr;
+    // Owner 2026-12-11: a bank that already covers the Juno relaxes the income gate.
+    auto* eco=ai->GetEconomyManager();
+    const bool banked=cfg->group.junoBankScale<1.f && eco->GetMetalCur()>=cfg->group.junoBankMetal
+        && eco->GetEnergyCur()>=cfg->group.junoBankEnergy;
+    const float gate=banked?cfg->group.junoBankScale:1.f;
+    if(minM<cfg->group.junoMetal*gate || minE<cfg->group.junoEnergy*gate) {
+        // The economy gate used to fail silently; log it (30 s) while a cluster is waiting.
+        if(frame>=junoSkipNext && !military->GetProbeClusters().empty()) {
+            junoSkipNext=frame+30*FRAMES_PER_SEC;
+            ai->LOG("[CommanderGroup] juno_probe_econ team=%i minM=%.1f minE=%.0f gate=%.2f bankM=%.0f bankE=%.0f clusters=%zu",
+                ai->GetTeamId(),minM,minE,gate,eco->GetMetalCur(),eco->GetEnergyCur(),military->GetProbeClusters().size());
+        }
+        return nullptr;
+    }
     if(junos>=int(cfg->group.junoMax)) return nullptr;
     for(auto* task:ai->GetBuilderManager()->GetTasks(BT::DEFENCE))
         if(!task->IsDead() && task->GetBuildDef() && pulse.unitDefs.count(task->GetBuildDef()->GetId())) return nullptr;

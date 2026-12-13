@@ -530,6 +530,21 @@ static float ArtyReachTo(CCircuitAI* circuit, const CCircuitDef* cdef, const AIF
 	return (real > 0.f) ? real : range;
 }
 
+// Owner 2026-12-08 (fix 4, Tartar 12-07): the engine gives the AI a never-seen radar contact's
+// position plus the radar error of our ally team (CUnit::GetErrorVector), which drifts smoothly
+// up to 96 elmos and is halved by each active targeting facility (Pinpointer) of the ally team;
+// speed comes without error. Finished allied targeting facilities, refreshed every 10 s. O(defs).
+static float OwnRadarError(CCircuitAI* circuit, const CMilitaryManager::SArtySnipeInfo& si, int frame)
+{
+	if ((frame - si.radarErrorFrame >= FRAMES_PER_SEC * 10) || (frame < si.radarErrorFrame)) {
+		si.radarErrorFrame = frame;
+		int n = 0;
+		for (int id : si.targetingFacilityDefs) n += circuit->GetAllyTeam()->FinishedCount(id);
+		si.radarError = 96.f / float(1 << std::min(n, 6));
+	}
+	return si.radarError;
+}
+
 // Owner 2026-12-06 ("97-100% weapon range calculations in all ranged and artillery units use the true range, so
 // units perched at their actual weapon range aren't just out of range"): the stand at `fraction` of the true reach
 // from `aim`, along base + off (radians from the aim). The flat guess is moved to fraction x the reach from its own
@@ -2351,6 +2366,12 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
         // Owner 2026-12-03: one of the six static artillery in range comes after porc_first and
         // is shot until dead (Amputator, Gauntlet, Agitator, Persecutor, Eviscerator, Rattlesnake).
         int bestTier = 6;
+        // Owner 2026-12-08 (fix 4): a radar-only contact standing still (true speed <= 1 elmo/s) is
+        // in range when its drifting position is within reach + our radar error, so the drift does
+        // not flip it in and out of range. Moving contacts (patrol, repeat, queued orders) keep the
+        // plain test and the speed gate.
+        const float driftPad = info.radarDriftPad ? OwnRadarError(circuit, info, frame) : 0.f;
+        const float stillSq = SQUARE(1.f / FRAMES_PER_SEC);  // elmos/frame
         for (const auto& kv : circuit->GetEnemyInfos()) {
             CEnemyInfo* e = kv.second;
             if (e->IsHidden() || !e->IsInRadarOrLOS() || e->GetData()->IsDead() || e->GetData()->IsDying()
@@ -2362,7 +2383,8 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
             if (!edef && ep.y > std::max(0.f, circuit->GetMap()->GetElevationAt(ep.x, ep.z)) + 100.f) continue;
             const float sq = pos.SqDistance2D(ep);
             // owner 2026-12-03: static artillery by actual weapon reach (height); owner 2026-12-06: every target
-            const float pickReach = ArtyReachTo(circuit, cdef, pos, ep, range);
+            const float pickReach = ArtyReachTo(circuit, cdef, pos, ep, range)
+                    + ((!e->IsInLOS() && (e->GetVel().SqLength2D() <= stillSq)) ? driftPad : 0.f);
             if (sq >= SQUARE(pickReach)) continue;
             int tier = 5;  // unidentified dot
             if (e->IsInLOS() || (edef != nullptr)) {
@@ -2382,6 +2404,8 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
                     best->GetId(), best->IsInLOS() ? "LOS" : "radar");
         }
         if (best) {
+            st.missileLastOk = frame;
+            st.missileGraceFrom = -1;
             if (st.missileTarget != best->GetId() || frame >= st.missileOrderUntil) {
                 if (st.missileTarget != best->GetId()) circuit->LOG("MISSILE: %s %i selects slow %s target %i speed %.2f elmos/s", cdef->GetDef()->GetName(), unit->GetId(), best->IsInLOS() ? "LOS" : "radar", best->GetId(), std::sqrt(best->GetVel().SqLength2D()) * FRAMES_PER_SEC);
                 st.missileTarget = best->GetId();
@@ -2395,7 +2419,22 @@ bool ArtySnipeStep(CCircuitAI* circuit, CCircuitUnit* unit, int frame)
             return true;
         }
         if (st.missileTarget >= 0) {
+            // Owner 2026-12-08 (fix 4): a picked target that drops out (drift past the padded reach,
+            // a radar flicker) is kept radar_keep_seconds with no stop order and no ghost rules, while
+            // it still stands (not dead / hidden); its last attack order runs out on its own.
+            CEnemyInfo* cur = circuit->GetEnemyInfo(st.missileTarget);
+            if ((cur != nullptr) && !cur->IsHidden() && !cur->GetData()->IsDead() && !cur->GetData()->IsDying()
+                    && (st.missileLastOk >= 0) && (frame - st.missileLastOk < info.radarKeepFrames)) {
+                if (st.missileGraceFrom < 0) {
+                    st.missileGraceFrom = frame;
+                    circuit->LOG("MISSILE: %s %i keeps target %i (%s, %.0f from here), up to %.0f s", cdef->GetDef()->GetName(), unit->GetId(),
+                            st.missileTarget, cur->IsInLOS() ? "LOS" : (cur->IsInRadarOrLOS() ? "radar" : "dark"),
+                            std::sqrt(pos.SqDistance2D(cur->GetPos())), float(info.radarKeepFrames) / FRAMES_PER_SEC);
+                }
+                return true;
+            }
             circuit->LOG("MISSILE: %s %i drops live target %i (no eligible slow target), resumes ghost rules", cdef->GetDef()->GetName(), unit->GetId(), st.missileTarget);
+            st.missileGraceFrom = -1;
             st.missileTarget = -1;
             st.missileOrderUntil = -1;
             TRY_UNIT(circuit, unit,

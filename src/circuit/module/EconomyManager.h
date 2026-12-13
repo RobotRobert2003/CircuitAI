@@ -200,7 +200,16 @@ public:
 	// Porc guarded units (rez bots; since 2026-11-18 construction vehicles and
 	// T2 cons too): the straight leg from `from` to `to` cuts a keep-out disc.
 	// A disc that already holds `from` is skipped (the unit may walk out of it).
-	bool IsPorcPathBlocked(const CCircuitUnit* unit, const springai::AIFloat3& from, const springai::AIFloat3& to);
+	// extra: elmos added to every disc (a rez bot picking a new job, owner 2026-12-12).
+	bool IsPorcPathBlocked(const CCircuitUnit* unit, const springai::AIFloat3& from, const springai::AIFloat3& to, float extra = 0.f);
+	// Owner 2026-12-12 (King's Assault, min 12: ~9 rez bots of two FRONTs idle, re-ordered and
+	// interrupted for seconds at a time): the enemy-sight discs move every second, so a job just
+	// outside one was taken, refused on the next update (patrol fallback), and taken again.
+	// A rez bot picking a job needs pick_margin of clearance (path included), and skips for
+	// refuse_seconds any spot within refuse_radius of one it was pulled off. Others: the plain check.
+	bool IsPorcPickBlocked(const CCircuitUnit* unit, const springai::AIFloat3& from, const springai::AIFloat3& at);
+	void NotePorcRefused(const CCircuitUnit* unit, const springai::AIFloat3& spot);
+	bool IsPorcRefused(const CCircuitUnit* unit, const springai::AIFloat3& spot);
 	// Porc guarded units: the unit stands inside a keep-out disc; moves it out
 	// (150 past the edge, away from the porc whose disc it is deepest in).
 	bool MoveOutOfPorc(CCircuitUnit* unit);
@@ -559,11 +568,20 @@ private:
 		float porcMaxRange = 1800.f; // longer-ranged structures (LRPC) are not counted
 		float threat = 1.f;          // THREAT_MIN; builder's threat layer at the spot above this is unsafe
 	} mexSafety;
-	struct SMexPorc { springai::AIFloat3 pos; float reachSq; float reach; CCircuitDef* def; float range; };
+	struct SMexPorc { springai::AIFloat3 pos; float reachSq; float reach; CCircuitDef* def; float range; float keep = 0.f; };  // keep > 0: a rez bot's sight keep-out around an enemy unit (owner 2026-12-11)
 	float PorcKeepRadius(const CCircuitUnit* unit, const SMexPorc& porc);
 	struct SRezPorcKeepout {
 		bool enabled = true;
 		float fraction = .9f;  // of the porc's weapon range
+		// Owner 2026-12-11: rez bots stay out of armed enemy units' sight (not only
+		// porc reach) and wait outside until the enemy dies or leaves.
+		bool sight = true;
+		float sightMargin = 100.f;  // elmos past max(sight, weapon range)
+		bool sightRadar = true;     // radar blips of known type count too
+		// Owner 2026-12-12: hysteresis against pick / refuse churn (IsPorcPickBlocked)
+		float pickMargin = 200.f;   // elmos of clearance a new job needs
+		int refuseFrames = 30 * 30; // a refused spot stays off for this long
+		float refuseRadius = 250.f;
 		std::unordered_set<std::string> units;
 		std::unordered_map<int, bool> byDef;  // circuit def id -> listed (cache)
 	} rezPorcKeepout;
@@ -579,6 +597,12 @@ private:
 	int mexUnsafeLogFrame = -1000;
 	int mexUnsafeCount = 0;
 	void RefreshMexPorc();
+	// Rez bots: mexPorc plus armed enemy units' sight discs (owner 2026-12-11)
+	std::vector<SMexPorc> rezKeep;
+	struct SPorcRefused { springai::AIFloat3 pos; int until; };
+	std::unordered_map<int, std::vector<SPorcRefused>> porcRefused;  // unit id -> spots it was pulled off
+	int rezKeepFrame = -1000;
+	const std::vector<SMexPorc>& KeepList(const CCircuitUnit* unit);
 	int mexOwnershipUntil = 0;
 	struct SMexStart {
 		springai::AIFloat3 pos;

@@ -17,6 +17,10 @@
 // out of a fight within merge_radius merge up to size_max. Unlisted types rank by role
 // (artillery back, support/AA middle, the rest in front). No template: no battle squad.
 // Owner 2026-11-30: the T2 squads are battle squads too (t2_artillery, t2_heavy).
+// Owner 2026-12-09 sea rule (Glacial Gap): every template's "sea_depth" (default 10 elmos, 0 off). Ground deeper than
+// that is the sea for land-only hulls: a land-bound group ignores contacts standing there (targets, threat counts,
+// Brush Guard openings), never gets a slot there (it walks back to dry ground), holds instead of marching to a defensive
+// site no land hull can reach, and Commander Intercept treats a commander in the sea like an underwater one.
 "squad_formations": {
 	// Owner 2026-11-30: the T2 squads (FRONT artillery / bot lab squads -> t2_artillery or t2_heavy,
 	// the FRONT T2 tank wave -> t2_heavy) as battle squads, triggers as coded in front_arty_squad.as / front_wave_escort.as.
@@ -54,7 +58,10 @@
 		"momentum_prior": 600, "momentum_half_life": 120,
 		"break_size": 2, "size_max": 32, "merge_radius": 1500, "home_radius": 1200, "period": 1, "log": 1,
 		// owner 2026-11-25: half the heavy squads dive through the front for the enemy backline, eco first
-		"dive_chance": 0.5
+		"dive_chance": 0.5,
+		// owner 2026-12-12 (Tartar Steppe AI 9: Mammoths stood at 585 elmos, beyond their 510 sight, from a wind
+		// turbine they never saw or shot): an unseen aim pulls the screen within sight - 60 elmos
+		"sight_standoff": 60
 	},
     "commander_intercept": {
         "range_fraction": 0.98, "spacing": 64, "row_depth": 64,
@@ -63,11 +70,15 @@
         // owner 2026-12-06 (Forge): a wider fan round the commander, sideways D-gun dodges and real ATTACK windows
         "intercept_fan": 2.2, "intercept_dodge": 90, "intercept_dodge_seconds": 3,
         "intercept_attack_cycle": 6, "intercept_attack_seconds": 2.5,
+        // owner 2026-12-11: spacing moves at most once per 10 s per hull; attack moves at the normal rate
+        "intercept_move_cap_seconds": 10,
+        "sea_depth": 10,
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "ignored_cover": ["armllt", "corllt", "leglht"]
     },
     "brush_guard": {
         "range_fraction": 0.98, "spacing": 56, "row_depth": 56,
+        "sea_depth": 10,
         "pace_tolerance": 140, "repath": 24, "period": 0.5,
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "engage_radius": 2200, "brush_angle": 0.65, "brush_seconds": 14,
@@ -227,6 +238,29 @@
 		"threat_radius": 2200, "engage_radius": 2800, "static_weight": 1.5,
 		"advantage_enter": 1.1, "advantage_exit": 0.6,
 		"pace_step": 300, "pace_tolerance": 240, "wait_seconds": 25, "repath": 72, "withdraw_step": 600,
+		"withdraw_screen_delay": 2, "order_min_seconds": 5,
+		"momentum_prior": 2000, "momentum_half_life": 180,
+		"break_size": 3, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
+		"ghost_margin": 50, "ghost_max_range": 1800, "period": 1, "log": 1
+	},
+	// Owner 2026-12-12: "the razorback/vanguard and shiva/catapult t3 battlegroups have the razorbacks and shivas
+	// staggered a little too far forward of the vanguards" (Razorback 475 range, Shiva 650/800, Vanguard 1450,
+	// Catapult 1350; units.json + unit defs 12-12). Same as t3_rush (Legion keeps that), but the planned stack is
+	// 200 instead of 300 elmos screen-to-guns, the guns trail the screen's actual place by 150 (was 220) and the
+	// utility by 75, so the order stays screen > utility > guns; pace_tolerance 160 (was 240) holds the advance for
+	// the slow Vanguards (33 vs Razorback 69) instead of letting the screen run 700 ahead. No screen_leash: with it
+	// the guns stop trailing the screen and Catapults walked past the Shivas (headless 12-12 round 1).
+	// Corrections keep correction_seconds (15 s). tech_rush_squad.as picks this template for Armada and Cortex.
+	"t3_rush_close": {
+		"screen": ["armraz", "corshiva"],
+		"utility": ["armmark", "armaser", "armaak", "armseer", "armjam", "armyork", "corvoyr", "corspec", "coraak", "corvrad", "coreter", "corsent"],
+		"artillery": ["armvang", "corcat"],
+		"utility_ahead": 90, "screen_ahead": 110, "spacing": 120, "row_width": 600, "row_depth": 120,
+		"utility_trail": 75, "artillery_trail": 150,
+		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"threat_radius": 2200, "engage_radius": 2800, "static_weight": 1.5,
+		"advantage_enter": 1.1, "advantage_exit": 0.6,
+		"pace_step": 300, "pace_tolerance": 160, "wait_seconds": 25, "repath": 72, "withdraw_step": 600,
 		"withdraw_screen_delay": 2, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
 		"break_size": 3, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
@@ -640,7 +674,11 @@
             "probe_min_ghosts": 3,
             "probe_radius": 700,
             "probe_clear_radius": 400,
-            "probe_repeat_seconds": 600
+            "probe_repeat_seconds": 600,
+            // owner 2026-12-11 King's Assault: identified structure images out of our radar and LOS
+            // inside a known enemy static jammer's jam radius + probe_jammer_margin also count
+            "probe_jammer_images": true,
+            "probe_jammer_margin": 100
 		},
 
 		// EMP weapons (Paralyzer). A paralyzer deals no health damage, so a shot
@@ -899,6 +937,8 @@
 			// identified or unidentified slow (<= 12 elmos/s) radar contact is in range and no ghost structure
 			// in range is still owed its blind volleys (1, heavy porc 3); a skipped ghost is fired on before moving.
 			"hold_before_move": true,
+			"radar_drift_pad": true,      // owner 2026-12-08: a still radar contact is in range within reach + our radar error (96, halved per Pinpointer)
+			"radar_keep_seconds": 3,      // owner 2026-12-08: a picked live target that drops out is kept this long, no stop order
 			"volleys": 3,
 			"visible_max_volleys": 0,     // owner 01:43Z: seen porc until dead (0 = no cap)
 			"confirm_delay_seconds": 3,   // after the 3rd volley, before checking radar/LOS

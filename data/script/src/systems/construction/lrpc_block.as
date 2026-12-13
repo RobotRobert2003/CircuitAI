@@ -42,7 +42,10 @@ the lolcannon program (lolcannon.as), TECH only:
   cover   once the cannons stand, the same crew builds Shields (2) of the
           side's shield just ahead of the block, HeavyPorc (2) heavy porc
           PorcAhead further towards the anchor, PorcSpread apart, and Flak (1)
-          T2 flak behind (as the lolcannon's cover); then the crew is
+          T2 flak behind (as the lolcannon's cover), and (owner 2026-12-08)
+          Jammers (1) of the side's T2 jammer (armveil Veil, corshroud Shroud,
+          legajam Erebus) just behind the block beside the flak, its 700-760
+          elmo jamming radius over every cannon; then the crew is
           released. One block a game; GiveUpSeconds (1800) without it done
           releases the crew and tries a new site after RetrySeconds.
 
@@ -102,6 +105,8 @@ namespace LrpcBlock {
     const array<string> SHIELDS = { "armgate", "corgate", "legdeflector" };
     const array<string> HEAVY_PORC = { "armanni", "cordoom", "legbastion" };
     const array<string> T2_FLAK = { "armflak", "corflak", "legflak" };
+    // owner 2026-12-08: a T2 jammer beside the cannons (Veil, Shroud, Erebus)
+    const array<string> T2_JAMMERS = { "armveil", "corshroud", "legajam" };
     const array<string> T1_CONS = { "armck", "corck", "legck", "armcv", "corcv", "legcv", "armch", "corch", "legch",
         "armca", "corca", "legca", "armbeaver", "cormuskrat", "legotter" };
     const array<string> T2_CONS = { "armack", "corack", "legack", "armacv", "coracv", "legacv", "armaca", "coraca", "legaca" };
@@ -120,16 +125,16 @@ namespace LrpcBlock {
     AIFloat3 blockCentre(-1.0f, 0.0f, -1.0f);
     array<AIFloat3> failedSites;
 
-    // slot groups: 0 cannons, 1 turrets, 2 shields, 3 heavy porc, 4 flak
-    const int GUN = 0, NANO = 1, SHIELD = 2, PORC = 3, FLAK = 4;
-    array<array<AIFloat3>> pos(5);
-    array<array<int>> res(5);
-    array<array<IUnitTask@>> tasks(5);
-    array<array<int>> miss(5);
+    // slot groups: 0 cannons, 1 turrets, 2 shields, 3 heavy porc, 4 flak, 5 jammer
+    const int GUN = 0, NANO = 1, SHIELD = 2, PORC = 3, FLAK = 4, JAM = 5, GROUPS = 6;
+    array<array<AIFloat3>> pos(GROUPS);
+    array<array<int>> res(GROUPS);
+    array<array<IUnitTask@>> tasks(GROUPS);
+    array<array<int>> miss(GROUPS);
     // owner 2026-12-07: when each slot's order went out, since when no safe builder could take it, re-sites
-    array<array<int>> orderedAt(5);
-    array<array<int>> heldSince(5);
-    array<array<int>> resites(5);
+    array<array<int>> orderedAt(GROUPS);
+    array<array<int>> heldSince(GROUPS);
+    array<array<int>> resites(GROUPS);
     array<AIFloat3> deadSpots;       // cannon spots given up this block (a re-site keeps away from them)
     int coverStarted = -1;
 
@@ -197,17 +202,19 @@ namespace LrpcBlock {
         if (g == NANO) return ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(Side()));
         if (g == SHIELD) return ai.GetCircuitDef(SHIELDS[SideIndex()]);
         if (g == PORC) return ai.GetCircuitDef(HEAVY_PORC[SideIndex()]);
+        if (g == JAM) return ai.GetCircuitDef(T2_JAMMERS[SideIndex()]);
         return ai.GetCircuitDef(T2_FLAK[SideIndex()]);
     }
     string What(int g)
     {
-        return g == GUN ? "LRPC" : (g == NANO ? "turret" : (g == SHIELD ? "shield" : (g == PORC ? "heavy porc" : "T2 flak")));
+        return g == GUN ? "LRPC" : (g == NANO ? "turret" : (g == SHIELD ? "shield" : (g == PORC ? "heavy porc" : (g == JAM ? "T2 jammer" : "T2 flak"))));
     }
     Task::BuildType TypeOf(int g)
     {
         if (g == GUN) return Task::BuildType::BIG_GUN;
         if (g == NANO) return Task::BuildType::NANO;
         if (g == PORC) return Task::BuildType::BUNKER;
+        // the jammer as DEFENCE too: a RADAR task was left at once by its builder (lolcannon, headless 11-18)
         return Task::BuildType::DEFENCE;
     }
     float Range()
@@ -233,7 +240,7 @@ namespace LrpcBlock {
 
     void ClearSlots()
     {
-        for (int g = 0; g < 5; ++g) {
+        for (int g = 0; g < GROUPS; ++g) {
             ReleaseAll(res[g]);
             pos[g].resize(0); res[g].resize(0); tasks[g].resize(0); miss[g].resize(0);
             orderedAt[g].resize(0); heldSince[g].resize(0); resites[g].resize(0);
@@ -777,7 +784,7 @@ namespace LrpcBlock {
     bool HoldsOurOrder(CCircuitUnit@ u)
     {
         if (u is null || u.task is null) return false;
-        for (int g = 0; g < 5; ++g)
+        for (int g = 0; g < GROUPS; ++g)
             for (uint k = 0; k < tasks[g].length(); ++k)
                 if (tasks[g][k] !is null && !tasks[g][k].IsDead() && tasks[g][k] is u.task) return true;
         return false;
@@ -868,8 +875,8 @@ namespace LrpcBlock {
             if (t is null) @t = Help(u, NANO);
             if (t is null && guns) @t = Help(u, GUN);
         } else {
-            for (int g = SHIELD; g <= FLAK && t is null; ++g) @t = Order(u, g, 2);
-            for (int g = SHIELD; g <= FLAK && t is null; ++g) @t = Help(u, g);
+            for (int g = SHIELD; g <= JAM && t is null; ++g) @t = Order(u, g, 2);
+            for (int g = SHIELD; g <= JAM && t is null; ++g) @t = Help(u, g);
             if (t is null) @t = Help(u, GUN);   // a damaged or rebuilt cannon frame
         }
         return (t is null) ? Wait(3) : t;
@@ -906,7 +913,7 @@ namespace LrpcBlock {
     {
         CCircuitDef@ gun = Def(GUN);
         CCircuitDef@ nano = Def(NANO);
-        for (int g = SHIELD; g <= FLAK; ++g) { ReleaseAll(res[g]); pos[g].resize(0); res[g].resize(0); }
+        for (int g = SHIELD; g <= JAM; ++g) { ReleaseAll(res[g]); pos[g].resize(0); res[g].resize(0); }
         if (gun is null) return;
         float hA, hL;
         GridHalf(gun, facing, hA, hL);
@@ -949,8 +956,17 @@ namespace LrpcBlock {
             for (int k = 0; k < n; ++k)
                 PlaceOne(flak, At(site, side, LolCannonMath::Offset(k, n, 160.0f), fwd, -(front + half)), FLAK, side, fwd, false);
         }
+        // owner 2026-12-08: the T2 jammer just behind the block, beside the flak (its slot
+        // the nearest free spot round the same point), within jamming reach of every cannon
+        CCircuitDef@ jam = Def(JAM);
+        if (jam !is null) {
+            const float half = LolCannonMath::Pitch(Layout::Along(jam, facing)) * 0.5f;
+            const int n = AiMax(0, Global::LrpcBlock::Jammers);
+            for (int k = 0; k < n; ++k)
+                PlaceOne(jam, At(site, side, LolCannonMath::Offset(k, n, 160.0f), fwd, -(front + half)), JAM, side, fwd, false);
+        }
         if (!layoutOn) aiTerrainMgr.SetLayoutEnabled(false);
-        for (int g = SHIELD; g <= FLAK; ++g) FillTasks(g);
+        for (int g = SHIELD; g <= JAM; ++g) FillTasks(g);
     }
 
     // Group g stands, or every short slot failed three orders and nothing of it is on its way.
@@ -975,7 +991,7 @@ namespace LrpcBlock {
 
     void GiveUp(const string &in why)
     {
-        for (int g = 0; g < 5; ++g)
+        for (int g = 0; g < GROUPS; ++g)
             for (uint k = 0; k < tasks[g].length(); ++k)
                 if (tasks[g][k] !is null && !tasks[g][k].IsDead()) aiBuilderMgr.AbortTask(tasks[g][k]);
         ClearSlots();
@@ -991,10 +1007,10 @@ namespace LrpcBlock {
     string Tally()
     {
         string s = "";
-        for (int g = 0; g < 5; ++g) {
+        for (int g = 0; g < GROUPS; ++g) {
             int done, all;
             Count(g, done, all);
-            s += (g == 0 ? "" : " ") + (g == GUN ? "lrpc" : (g == NANO ? "nanos" : (g == SHIELD ? "shields" : (g == PORC ? "heavy" : "flak"))))
+            s += (g == 0 ? "" : " ") + (g == GUN ? "lrpc" : (g == NANO ? "nanos" : (g == SHIELD ? "shields" : (g == PORC ? "heavy" : (g == JAM ? "jammer" : "flak")))))
                 + "=" + done + "/" + pos[g].length();
         }
         return s;
@@ -1095,16 +1111,16 @@ namespace LrpcBlock {
                 phase = COVER;
                 coverStarted = ai.frame;
                 GenericHelpers::LogUtil("[LrpcBlock] cover begins: " + pos[SHIELD].length() + " shields, " + pos[PORC].length() + " heavy porc, "
-                    + pos[FLAK].length() + " T2 flak towards (" + int(anchor.x) + ", " + int(anchor.z) + "); crew " + crewCount + " kept", 1);
+                    + pos[FLAK].length() + " T2 flak, " + pos[JAM].length() + " T2 jammer towards (" + int(anchor.x) + ", " + int(anchor.z) + "); crew " + crewCount + " kept", 1);
                 return;
             }
         } else if (phase == COVER) {
             bool all = true;
-            for (int g = SHIELD; g <= FLAK; ++g) { int d; if (!GroupDone(g, d)) all = false; }
+            for (int g = SHIELD; g <= JAM; ++g) { int d; if (!GroupDone(g, d)) all = false; }
             if (all) {
                 GenericHelpers::LogUtil("[LrpcBlock] REPORT done " + Tally() + " at=" + (ai.frame / SECOND) + "s took=" + ((ai.frame - started) / SECOND)
                     + "s (cover " + ((ai.frame - coverStarted) / SECOND) + " s)", 1);
-                for (int g = 0; g < 5; ++g) ReleaseAll(res[g]);
+                for (int g = 0; g < GROUPS; ++g) ReleaseAll(res[g]);
                 ReleaseCrew("the block stands");
                 phase = DONE;
                 return;
@@ -1113,7 +1129,7 @@ namespace LrpcBlock {
         if (ai.frame >= nextLog) {
             nextLog = ai.frame + 60 * SECOND;
             GenericHelpers::LogUtil("[LrpcBlock] " + (phase == BUILD ? "building" : "cover") + ": " + Tally() + ", crew " + crewCount
-                + ", orders in flight " + Flying(GUN) + "+" + Flying(NANO) + "+" + (Flying(SHIELD) + Flying(PORC) + Flying(FLAK)), 1);
+                + ", orders in flight " + Flying(GUN) + "+" + Flying(NANO) + "+" + (Flying(SHIELD) + Flying(PORC) + Flying(FLAK) + Flying(JAM)), 1);
         }
     }
 

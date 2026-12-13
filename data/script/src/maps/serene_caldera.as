@@ -8,26 +8,30 @@ namespace SereneCaldera {
 
 	// landLocked heuristic (initial): none flagged yet on this map; future pass may mark
 	// isolated peninsulas requiring hover/amph first. Pass false for all for now.
+	//
+	// Start spots (2026-12-10): the exported spawn points of the map list (StartPos column, 2026-11-24
+	// export) in P1-P16 order, each with its exported role, so the start pick sends every AI to the
+	// map's own spawn point and the AI there plays that spawn's role (sea -> SEA, front -> FRONT,
+	// air -> AIR, tech -> TECH). Coordinates are the export's x / y fed in as AIFloat3(x, 0, y).
     StartSpot@[] spots = {
-    	StartSpot(AIFloat3(  2800, 0,  2900), AiRole::SEA, false), // P1 
-    	StartSpot(AIFloat3(  4500, 0, 1600), AiRole::SEA, false), // P2
-        StartSpot(AIFloat3( 6600, 0, 1000), AiRole::SEA, false), // P3 
-        StartSpot(AIFloat3( 8000, 0,  2900), AiRole::SEA, false), // P4 
-
-        StartSpot(AIFloat3( 8800, 0,  1100), AiRole::AIR, false), // P5 
-        StartSpot(AIFloat3( 10100, 0,  3200), AiRole::SEA, false), // P6 
-    	StartSpot(AIFloat3( 11000, 0,  1600), AiRole::SEA, false),   // P7 
-    	StartSpot(AIFloat3( 12800, 0, 2700), AiRole::SEA, false),   // P8 
-
-    	StartSpot(AIFloat3(  2800, 0,  12600), AiRole::SEA, false),
-    	StartSpot(AIFloat3(  4500, 0, 13800), AiRole::SEA, false),
-        StartSpot(AIFloat3( 6600, 0, 14250), AiRole::AIR, false), 
-        StartSpot(AIFloat3( 8000, 0,  13000), AiRole::SEA, false), 
-
-        StartSpot(AIFloat3( 8800, 0,  14300), AiRole::SEA, false),
-        StartSpot(AIFloat3( 10100, 0,  13000), AiRole::SEA, false), 
-    	StartSpot(AIFloat3( 11000, 0,  14200), AiRole::SEA, false),  
-    	StartSpot(AIFloat3( 12800, 0, 12500), AiRole::SEA, false)
+		// Team 1
+		StartSpot(AIFloat3(  2824, 0,   2838), AiRole::SEA,    false), // P1  sea
+		StartSpot(AIFloat3(  4667, 0,   1404), AiRole::SEA,    false), // P2  sea
+		StartSpot(AIFloat3(  6618, 0,   1093), AiRole::AIR,    false), // P3  air
+		StartSpot(AIFloat3(  8802, 0,   1090), AiRole::TECH,   false), // P4  tech
+		StartSpot(AIFloat3( 10934, 0,   1638), AiRole::SEA,    false), // P5  sea
+		StartSpot(AIFloat3( 12814, 0,   2732), AiRole::SEA,    false), // P6  sea
+		StartSpot(AIFloat3( 10163, 0,   3147), AiRole::SEA,    false), // P7  sea
+		StartSpot(AIFloat3(  5563, 0,   2772), AiRole::SEA,    false), // P8  sea
+		// Team 2
+		StartSpot(AIFloat3(  2583, 0,  12527), AiRole::SEA,    false), // P9  sea
+		StartSpot(AIFloat3(  4022, 0,  14079), AiRole::SEA,    false), // P10 sea
+		StartSpot(AIFloat3(  6770, 0,  14399), AiRole::TECH,   false), // P11 tech
+		StartSpot(AIFloat3(  9004, 0,  14492), AiRole::AIR,    false), // P12 air
+		StartSpot(AIFloat3( 10934, 0,  13965), AiRole::SEA,    false), // P13 sea
+		StartSpot(AIFloat3( 12591, 0,  12645), AiRole::SEA,    false), // P14 sea
+		StartSpot(AIFloat3(  5466, 0,  12255), AiRole::SEA,    false), // P15 sea
+		StartSpot(AIFloat3(  9879, 0,  12451), AiRole::SEA,    false)  // P16 sea
     };
 
 	// Base per-map unit limits
@@ -64,15 +68,16 @@ namespace SereneCaldera {
 		// SEA role
 		dictionary seaArm; seaArm.set("armsy",5); seaArm.set("armhp",1); 
 		dictionary seaCor; seaCor.set("corsy",5); seaCor.set("corhp",1); 
-		dictionary seaLeg; seaLeg.set("legsy",5); seaLeg.set("corhp",1);
+		dictionary seaLeg; seaLeg.set("legsy",5); seaLeg.set("leghp",1);
 
 		dictionary seaRole; seaRole.set("armada", @seaArm); seaRole.set("cortex", @seaCor); seaRole.set("legion", @seaLeg);
 		root.set("SEA", @seaRole);
 
-		// TECH role
-		dictionary techArm; techArm.set("armlab",4);
-		dictionary techCor; techCor.set("corlab",4);
-		dictionary techLeg; techLeg.set("leglab",4);
+		// TECH role (P4, P11): every start is on water and the bot labs are limited to 0 above,
+		// so TECH opens with a shipyard like SEA.
+		dictionary techArm; techArm.set("armsy",4);
+		dictionary techCor; techCor.set("corsy",4);
+		dictionary techLeg; techLeg.set("legsy",4);
 
 		dictionary techRole; techRole.set("armada", @techArm); techRole.set("cortex", @techCor); techRole.set("legion", @techLeg);
 		

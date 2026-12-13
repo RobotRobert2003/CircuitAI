@@ -721,6 +721,8 @@ namespace RoleAir {
         if (infiltrateTask !is null) return infiltrateTask;
         IUnitTask@ edgeTask = AirEdgeWatch::TaskFor(u);   // owner 2026-12-04: edge watch scouts
         if (edgeTask !is null) return edgeTask;
+        IUnitTask@ dropTask = AirDropIntercept::TaskFor(u);   // owner 2026-12-09: drop intercept fighter squad
+        if (dropTask !is null) return dropTask;
         IUnitTask@ defenceTask = AirBaseResponse::TaskFor(u);
         if (defenceTask !is null) { AirScoutSweep::Exclude(u); return defenceTask; }
         IUnitTask@ sweepTask = AirScoutSweep::TaskFor(u);
@@ -748,6 +750,7 @@ namespace RoleAir {
         AirProduction::Removed(unit);
         AirRadarPickets::Removed(unit);
         AirEdgeWatch::Removed(unit);
+        AirDropIntercept::Removed(unit);
         AirEdgeInfiltrate::Removed(unit);
         AirWaves::OnUnitRemoved(unit);
         AirLiches::Removed(unit);

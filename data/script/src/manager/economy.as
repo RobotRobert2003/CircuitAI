@@ -189,6 +189,29 @@ namespace Economy {
 			GenericHelpers::LogUtil("[ECONOMY][MexTracker] Registered owned MEX at (" + pos.x + "," + pos.z + ")", 3);
 		}
 
+		// Owner 2026-12-07 (live Cells, AI 14 FRONT): a mex was registered when built and never forgotten, so
+		// 10 were tracked while 3 stood; the dedicated upgraders cycled dead spots (native aborted each order)
+		// from 22 to 30 min and no T2 constructor reached the fusion. An own mex lost or given away leaves the
+		// list: a T1 mex unless its upgrade is under way (the moho replaces it), a moho once its spot is upgraded.
+		// A rebuilt mex registers again when its MEX task finishes. O(tracked mexes), on own static losses only.
+		void UnitDestroyed(CCircuitUnit@ u)
+		{
+			if (u is null || u.circuitDef is null || u.circuitDef.IsMobile()) return;
+			const float extract = u.circuitDef.GetExtractsMetal();
+			if (extract <= 0.0f) return;
+			const AIFloat3 pos = u.GetPos(ai.frame);
+			const bool moho = UnitHelpers::IsT2Mex(u.circuitDef.GetName());
+			for (uint i = 0; i < myMexes.length(); ++i)
+			{
+				if (!MapHelpers::IsInRange(pos, myMexes[i].pos, 35.0f)) continue;
+				if (moho ? !myMexes[i].isUpgraded : (myMexes[i].isUpgraded || myMexes[i].isUpgradeInProgress)) return;
+				GenericHelpers::LogUtil("[ECONOMY][MexTracker] " + u.circuitDef.GetName() + " lost at (" + int(pos.x) + "," + int(pos.z)
+					+ "): spot dropped, " + (myMexes.length() - 1) + " tracked", 1);
+				myMexes.removeAt(i);
+				return;
+			}
+		}
+
 		void MarkUpgraded(const AIFloat3& in pos)
 		{
 			const float tolerance = 35.0f;

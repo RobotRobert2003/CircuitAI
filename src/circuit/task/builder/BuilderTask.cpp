@@ -7,6 +7,7 @@
 
 #include "task/builder/BuilderTask.h"
 #include "task/builder/RepairTask.h"
+#include "task/common/PatrolTask.h"
 #include "task/DormantTaskChain.h"
 #include "terrain/ReservationClaim.h"
 #include "task/builder/BuildChain.h"
@@ -963,6 +964,12 @@ bool IBuilderTask::IsPorcBlocked(CCircuitUnit* unit) const
 	// position: the order's place (area reclaim centre, guard spot)
 	const AIFloat3 spot = geom::is_valid(buildPos) ? buildPos : position;
 	if (!geom::is_valid(spot)) return false;
+	// Owner 2026-12-12: a unit not on this job yet is picking it: a rez bot needs the pick
+	// margin and no recent refusal near the spot (EconomyManager::IsPorcPickBlocked); a unit
+	// already on it keeps it up to the disc edge. The gap between the two stops the flip-flop.
+	if (unit->GetTask() != this) {
+		return economyMgr->IsPorcPickBlocked(unit, unit->GetPos(manager->GetCircuit()->GetLastFrame()), spot);
+	}
 	if (economyMgr->EnemyPorcClearance(unit, spot) < 0.f) return true;
 	// Owner 2026-11-15: rez bots don't walk through a keep-out to reach the job
 	// either (the straight leg from where the bot stands; checked again on
@@ -1008,6 +1015,11 @@ bool IBuilderTask::LeavePorc(CCircuitUnit* unit, const AIFloat3& spot, const cha
 	circuit->GetEconomyManager()->LogConPorc(unit, spot, where, what);
 	CBuilderManager* builderMgr = dynamic_cast<CBuilderManager*>(manager);
 	CEconomyManager* economyMgr = circuit->GetEconomyManager();
+	{	// Owner 2026-12-12: not this job's spot (or the spot it left) again for a while (rez bots)
+		const AIFloat3 jobSpot = geom::is_valid(buildPos) ? buildPos : position;
+		if (geom::is_valid(jobSpot)) economyMgr->NotePorcRefused(unit, jobSpot);
+		if (geom::is_valid(spot) && !(geom::is_valid(jobSpot) && (jobSpot.SqDistance2D(spot) < 1.f))) economyMgr->NotePorcRefused(unit, spot);
+	}
 	if ((units.size() > 1) && (builderMgr != nullptr)) {
 		builderMgr->LeaveTask(unit);  // others keep the job
 	} else {
@@ -1019,7 +1031,22 @@ bool IBuilderTask::LeavePorc(CCircuitUnit* unit, const AIFloat3& spot, const cha
 	if (!unit->IsDead() && economyMgr->IsPorcGuarded(unit)
 		&& (economyMgr->EnemyPorcClearance(unit, unit->GetPos(circuit->GetLastFrame())) < 0.f))
 	{
-		economyMgr->MoveOutOfPorc(unit);
+		// Owner 2026-12-12 (King's Assault, rez bots of AI 14 + 15 idling and switching orders):
+		// the fallback is a patrol on the spot; every idle re-issued that patrol and cancelled
+		// the MOVE out (replays: PATROL, MOVE out, PATROL on the old spot 0.3-4 s later, again
+		// and again). The patrol itself now leads out, so a re-issue keeps the bot walking out.
+		IUnitTask* now = unit->GetTask();
+		AIFloat3 out;
+		if ((now != nullptr) && !now->IsDead() && (now->GetType() == IUnitTask::Type::BUILDER)
+			&& (static_cast<IBuilderTask*>(now)->GetBuildType() == BuildType::PATROL)
+			&& economyMgr->PorcEscapePoint(unit, unit->GetPos(circuit->GetLastFrame()), 150.f, out))
+		{
+			CTerrainManager::CorrectPosition(out);
+			static_cast<IPatrolTask*>(now)->Redirect(unit, out);
+			economyMgr->LogConPorc(unit, out, "patrol out", economyMgr->IsRezPorcGuarded(unit) ? "rez keep-out" : "porc reach");
+		} else {
+			economyMgr->MoveOutOfPorc(unit);
+		}
 	}
 	return true;  // the task may be dead now: callers must not touch it again
 }

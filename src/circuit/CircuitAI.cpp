@@ -1330,6 +1330,11 @@ int CCircuitAI::UnitMoveFailed(CCircuitUnit* unit)
 		return 0;  // signaling: OK
 	}
 
+	// Owner 2026-12-07: every move failure of a commander, whatever task it is
+	// on, runs its trapped clock (script TrappedCommander). O(1) state lookup.
+	if (commanderController != nullptr) {
+		commanderController->NoteMoveFailed(unit);
+	}
 	if (unit->IsMoveFailed(lastFrame)) {
 		TRY_UNIT(this, unit,
 			unit->CmdStop();

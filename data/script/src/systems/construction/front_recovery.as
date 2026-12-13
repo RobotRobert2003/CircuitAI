@@ -225,6 +225,7 @@ namespace FrontRecovery {
     }
 
     IUnitTask@ RebuildFactoryTask(CCircuitUnit@ u, const AIFloat3 &in anchor) {
+        if (EcoRecovery::OwnsFactoryRebuild()) return null;   // owner 2026-12-10: eco_recovery.as rebuilds the lost plant at its site
         if (rebuildPlant !is null && !rebuildPlant.IsDead()) {
             if (!Stale(rebuildPlant, rebuildPlantFrame)) return rebuildPlant;
             rebuildPlant.Abort();

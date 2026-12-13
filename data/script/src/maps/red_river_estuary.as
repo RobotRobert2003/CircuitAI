@@ -9,26 +9,30 @@ namespace RedRiverEstuary {
 	// landLocked heuristic (initial): none flagged yet on this map; future pass may mark
 	// isolated peninsulas requiring hover/amph first. Pass false for all for now.
 	// Start spots for Eight Horses map (converted from YAML, roles matched to AiRole enum)
+	//
+	// Start spots (2026-12-10): the exported spawn points of the map list (StartPos column, 2026-11-24
+	// export) in P1-P16 order, each with its exported role, so the start pick sends every AI to the
+	// map's own spawn point and the AI there plays that spawn's role (sea -> SEA, front -> FRONT,
+	// air -> AIR, tech -> TECH). Coordinates are the export's x / y fed in as AIFloat3(x, 0, y).
 	StartSpot@[] spots = {
-		StartSpot(AIFloat3(  2000, 0,  900), AiRole::FRONT, false),       
-		StartSpot(AIFloat3(  2100, 0, 2300), AiRole::FRONT, false),       
-		StartSpot(AIFloat3(  2000, 0, 4000), AiRole::FRONT, false),        
-		StartSpot(AIFloat3(  500, 0, 5200), AiRole::TECH, false),    
-
-		StartSpot(AIFloat3(  1900, 0, 7200), AiRole::FRONT, false),     
-		StartSpot(AIFloat3(  300, 0, 7800), AiRole::FRONT, false),      
-		StartSpot(AIFloat3(  1800, 0, 9100), AiRole::SEA, false), 
-		StartSpot(AIFloat3(  400, 0, 9700), AiRole::SEA, false), 
-		    
-		StartSpot(AIFloat3(  8060, 0,  900), AiRole::FRONT, false),       
-		StartSpot(AIFloat3(  8000, 0, 2300), AiRole::FRONT, false),       
-		StartSpot(AIFloat3(  9500, 0, 4500), AiRole::FRONT, false),        
-		StartSpot(AIFloat3(  8200, 0, 5000), AiRole::TECH, false),    
-
-		StartSpot(AIFloat3(  8300, 0, 6700), AiRole::FRONT, false),     
-		StartSpot(AIFloat3(  9800, 0, 7100), AiRole::FRONT, false),      
-		StartSpot(AIFloat3(  8300, 0, 9200), AiRole::SEA, false), 
-		StartSpot(AIFloat3(  9800, 0, 9700), AiRole::SEA, false)     
+		// Team 1
+		StartSpot(AIFloat3(  2219, 0,    811), AiRole::FRONT,  false), // P1  front
+		StartSpot(AIFloat3(  2169, 0,   2375), AiRole::FRONT,  false), // P2  front
+		StartSpot(AIFloat3(  1996, 0,   4626), AiRole::FRONT,  false), // P3  front
+		StartSpot(AIFloat3(   596, 0,   5131), AiRole::TECH,   false), // P4  tech
+		StartSpot(AIFloat3(  1997, 0,   7208), AiRole::FRONT,  false), // P5  front
+		StartSpot(AIFloat3(   342, 0,   7889), AiRole::AIR,    false), // P6  air
+		StartSpot(AIFloat3(  1842, 0,   9119), AiRole::SEA,    false), // P7  sea
+		StartSpot(AIFloat3(   403, 0,   9732), AiRole::SEA,    false), // P8  sea
+		// Team 2
+		StartSpot(AIFloat3(  7872, 0,    768), AiRole::FRONT,  false), // P9  front
+		StartSpot(AIFloat3(  7909, 0,   2203), AiRole::FRONT,  false), // P10 front
+		StartSpot(AIFloat3(  8253, 0,   4846), AiRole::FRONT,  false), // P11 front
+		StartSpot(AIFloat3(  9518, 0,   4534), AiRole::TECH,   false), // P12 tech
+		StartSpot(AIFloat3(  8048, 0,   7960), AiRole::FRONT,  false), // P13 front
+		StartSpot(AIFloat3(  9846, 0,   7100), AiRole::AIR,    false), // P14 air
+		StartSpot(AIFloat3(  8337, 0,   9211), AiRole::SEA,    false), // P15 sea
+		StartSpot(AIFloat3(  9797, 0,   9730), AiRole::SEA,    false)  // P16 sea
 	};
 
 	// Base per-map unit limits

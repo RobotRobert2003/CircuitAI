@@ -212,6 +212,9 @@ namespace Factory {
 		if (anti !is null) return anti;
 		// Only AIR changes ordering: transport obligations precede optional spam and combat.
 		if (Global::AISettings::Role == AiRole::AIR || Global::AISettings::Role == AiRole::TECH) {
+			// owner 2026-12-12: AIR's own trapped commander first - its own heavy transport (trapped_commander.as)
+			IUnitTask@ rescue = Team::TrappedCommander::FactoryTask(u);
+			if (rescue !is null) return rescue;
 			IUnitTask@ ferry = Team::Ferry::FactoryMakeTask(u);
 			if (ferry !is null) return ferry;
 		}
@@ -231,6 +234,8 @@ namespace Factory {
 		@t = BattleGroupAir::Produce(u);   // D-509: the anti-air escort a battle group is short of
 		if (t !is null) return t;
 		@t = BattleGroupCrew::Produce(u);  // D-514: the repair bot a battle group is short of
+		if (t !is null) return t;
+		@t = EcoRecovery::FactoryTask(u);   // owner 2026-12-10: rez bots for a wiped base's wrecks
 		if (t !is null) return t;
 		@t = RezReplenish::FactoryMakeTask(u);   // owner, 2026-10-26: T1 bot labs keep rez bots up once the army is big
 		if (t !is null) return t;

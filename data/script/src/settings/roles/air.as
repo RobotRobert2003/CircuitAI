@@ -232,6 +232,26 @@ int FusionsBeforeAfus = 2;
             int EdgeWatchRestocks = 3;
             float EdgeWatchShadowRange = 3000.0f;   // a suspect transport this near: shadow it
             int EdgeWatchShadowSeconds = 20;        // keep following its track this long after the last sighting
+            // Drop intercept squad (owner 2026-12-09, AirDropIntercept): DropInterceptFighters T1 fighters ordered
+            // after the edge watch scouts, kept apart from the screen at our starts' centroid, sent together to a point
+            // ahead of any suspect transport heading our way (lead point + DropInterceptAheadSeconds of its track),
+            // predicted DropInterceptTrackSeconds past its last sighting. Glacial Gap 12-10: 3-5 escort Valiants.
+            bool DropInterceptEnabled = true;
+            // fixture 12-09 (Glacial Gap route, cheat-given Hephaestus + escort Valiants): 3 escorts: none -> drop
+            // landed 4:24; 6/launch 4 killed it 3:59; 8/6 at 3:43. 5 escorts: 8/6 at 4:12 (13 s short of the
+            // drop); 10/8 at 4:01 (24 s short), 3 lost, all 5 escorts down.
+            int DropInterceptFighters = 10;
+            int DropInterceptLaunchMin = 8;         // planes ready before it flies (the escorts win piecemeal fights)
+            // ...unless the track reaches an allied start within DropInterceptUrgentSeconds: then it flies with
+            // DropInterceptUrgentMin or more (fixture 12-10: a late AIR plant had 5 of 8 ready 25 s before the drop;
+            // 40 s launched 6-7 when 8 were 10 s away and lost to 5 escorts, d5 12-10)
+            int DropInterceptUrgentSeconds = 25;
+            int DropInterceptUrgentMin = 3;
+            int DropInterceptRestocks = 8;          // replacements after the first fill
+            int DropInterceptTrackSeconds = 45;
+            float DropInterceptAheadSeconds = 4.0f;
+            float DropInterceptEngageRange = 2500.0f;   // 1500 left the squad on lead routes at 1,500 while the escorts picked it off (d5 12-10)
+            int DropInterceptUpdateSeconds = 2;
             // Edge infiltration scouts (owner 2026-12-05, AirEdgeInfiltrate): this many extra T1 scouts,
             // built while TECH's first silo is built, sent at its half-stockpile call, half along each
             // side edge (EdgeInfiltrateInset from the border, the pair's second EdgeInfiltratePairStep

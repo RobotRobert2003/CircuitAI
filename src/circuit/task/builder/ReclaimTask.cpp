@@ -211,8 +211,7 @@ bool CBReclaimTask::Reevaluate(CCircuitUnit* unit)
 				if (!terrainMgr->CanReachAtSafe2(unit, featPos, unit->GetCircuitDef()->GetBuildDistance())) {
 					continue;
 				}
-				if (porcGuarded && ((economyMgr->EnemyPorcClearance(unit, featPos) < 0.f)
-					|| economyMgr->IsPorcPathBlocked(unit, pos, featPos)))
+				if (porcGuarded && economyMgr->IsPorcPickBlocked(unit, pos, featPos))  // owner 2026-12-12: a retarget is a new pick
 				{
 					continue;  // a wreck in porc reach is no target for a construction vehicle or rez bot
 				}
