@@ -638,6 +638,9 @@ namespace Sea {
             // Then a rez-only area reclaim circle of this radius (0 = off).
             float RecoverySweepArea = 96.0f;
             float RecoverySweepMinMetal = 1.0f;
+            // Enemy sub/anti-sub contacts a rez sub avoids: seen within this many
+            // seconds (the fleet's 90 s memory kept dead ships on their wrecks).
+            int RecoveryContactSeconds = 15;
             // true restores the fleet-sector gate on rez sub targets.
             bool RecoveryOwnedSectorOnly = false;
             // One [SEA][RecoveryCensus] line per this many seconds (0 = off).

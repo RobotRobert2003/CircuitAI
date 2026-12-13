@@ -64,7 +64,11 @@ namespace SeaRecovery {
     SeaCombat::EnemyContact@ RecoveryThreatAt(
         int body,const AIFloat3 &in position,SeaCombat::EnemyContact@ ignored=null) {
         array<string>@ ids=SeaCombat::enemyContacts.getKeys();
-        const int memory=Global::RoleSettings::Sea::SquadEnemyMemorySeconds*SECOND;
+        // A fleet remembers a contact 90 s, also after it died. For a rez
+        // sub that ghost sat on its own wreck, so every wreck of a sea fight
+        // was refused for 90 s. Recovery counts only recently seen contacts.
+        const int memory=AiMin(Global::RoleSettings::Sea::SquadEnemyMemorySeconds,
+            Global::RoleSettings::Sea::RecoveryContactSeconds)*SECOND;
         for (uint i=0;ids !is null && i<ids.length();++i) {
             SeaCombat::EnemyContact@ contact;
             if (!SeaCombat::enemyContacts.get(ids[i],@contact) || contact is null
