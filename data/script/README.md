@@ -1245,7 +1245,10 @@ selected the required `corroy`. Legacy-layout helper probes passed pending
 anti-sub enqueue/cancellation and non-RR04 submarine-stream compatibility.
 These probes do not establish end-to-end production or performance parity.
 
-For the T2 priority path, `RR04HeavyFleetMetal` defaults to 35,000 of the AI's
+(2026-12-13: the T2 priority path below was replaced by the fleet plan; the
+heavy-fleet steps, `RR04HeavyFleetMetal`, `RR04MinimumCruisers` and
+`RR04MissileShips` are gone. See [SEA production](../../doc/sea-production.md).)
+For the T2 priority path, `RR04HeavyFleetMetal` defaulted to 35,000 of the AI's
 total native army cost, as in the reference; this is not enemy naval cost.
 Above that threshold, the priority adds up to five anti-swarm ships, then
 continues building assault submarines beyond the normal five-ship target.
