@@ -126,6 +126,7 @@ namespace LanePorcArty {
         }
         array<int> teams, heavies, pieces;
         array<float> metal;
+        array<string> kinds;   // per team: "name x n, ..." for the trigger line
         int inLane = 0, building = 0;
         for (uint i = 0; i + 5 < porc.length(); i += 6) {
             const AIFloat3 at(porc[i + 2], 0.0f, porc[i + 3]);
@@ -145,8 +146,10 @@ namespace LanePorcArty {
             int k = teams.find(team);
             if (k < 0) {
                 k = int(teams.length());
-                teams.insertLast(team); heavies.insertLast(0); pieces.insertLast(0); metal.insertLast(0.0f);
+                teams.insertLast(team); heavies.insertLast(0); pieces.insertLast(0); metal.insertLast(0.0f); kinds.insertLast("");
             }
+            CCircuitDef@ pd = ai.GetCircuitDef(int(porc[i + 1]));
+            kinds[k] += (kinds[k] == "" ? "" : " ") + (pd is null ? "?" : pd.GetName());
             if (heavyIds.find(int(porc[i + 1])) >= 0) heavies[k] += 1;
             pieces[k] += 1;
             metal[k] += porc[i + 4];
@@ -157,7 +160,7 @@ namespace LanePorcArty {
             if (!byHeavy && metal[k] < metalLine) continue;
             const string why = "enemy team " + teams[k] + " has " + pieces[k] + " porc in our lane (" + heavies[k]
                 + " heavy laser towers, " + int(metal[k]) + " metal; line " + Global::LanePorcArty::HeavyLaserCount
-                + " or " + int(metalLine) + ")";
+                + " or " + int(metalLine) + "): " + kinds[k];
             pendingTeams.insertLast(teams[k]);
             pendingWhy.insertLast(why);
             Log("TRIGGER: " + why + "; a T2 artillery squad once our T2 factory and its first T2 constructor are out");
