@@ -323,12 +323,18 @@ namespace SeaRecovery {
             if (debug !is null) debug.reason="native reclaim job selected: metal low";
             return task;
         }
-        if (lowMetal || !SeaMath::RecoveryResurrectAllowed(lowMetal)) return null;
-        @task=aiBuilderMgr.FindRecoveryTask(u,2,radius,null,
-            AiMax(1,Global::RoleSettings::Sea::RecoveryResurrectionGroupSize),true);
-        if (task !is null && OwnsRecoveryTask(u,task)) {
-            if (debug !is null) debug.reason="native resurrection job selected";
-            return task;
+        if (!lowMetal && SeaMath::RecoveryResurrectAllowed(lowMetal)) {
+            @task=aiBuilderMgr.FindRecoveryTask(u,2,radius,null,
+                AiMax(1,Global::RoleSettings::Sea::RecoveryResurrectionGroupSize),true);
+            if (task !is null && OwnsRecoveryTask(u,task)) {
+                if (debug !is null) debug.reason="native resurrection job selected";
+                return task;
+            }
+            @task=aiBuilderMgr.FindRecoveryTask(u,0,radius,null);
+            if (task !is null && OwnsRecoveryTask(u,task)) {
+                if (debug !is null) debug.reason="native reclaim fallback selected";
+                return task;
+            }
         }
         return null;
     }

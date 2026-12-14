@@ -492,6 +492,10 @@ namespace SeaMath {
         const int economy=int(income/perIncome), navy=int(fleet/perFleet);
         return One+(economy<navy ? economy : navy);
     }
+    int RecoveryProductionTarget(int opportunity,int economy,int maximum) {
+        const int target=AiMax(0,AiMax(opportunity,economy));
+        return maximum>0 ? AiMin(target,maximum) : target;
+    }
     bool SeaplaneNext(bool enabled, bool advancedShipyardFinished, int platforms, int queued) {
         return enabled && advancedShipyardFinished && platforms==Zero && queued==Zero;
     }

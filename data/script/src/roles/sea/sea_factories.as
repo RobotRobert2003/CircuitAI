@@ -576,8 +576,12 @@ namespace SeaFactories {
         array<string> names;
         if (!advanced && Global::RoleSettings::Sea::EnableEarlyRezSub) {
             CCircuitDef@ rez=ai.GetCircuitDef(side=="armada" ? "armrecl" : side=="cortex" ? "correcl" : "legnavyrezsub");
-            const int target=AiMax(SeaRecovery::Demand(rez),SeaMath::RecoveryCount(aiEconomyMgr.metal.income,SeaCombat::fleet,
-                Global::RoleSettings::Sea::MetalIncomePerRezSub,Global::RoleSettings::Sea::FleetMetalPerRezSub));
+            const int target=SeaMath::RecoveryProductionTarget(
+                SeaRecovery::Demand(rez),
+                SeaMath::RecoveryCount(aiEconomyMgr.metal.income,SeaCombat::fleet,
+                    Global::RoleSettings::Sea::MetalIncomePerRezSub,
+                    Global::RoleSettings::Sea::FleetMetalPerRezSub),
+                Global::RoleSettings::Sea::RezSubMaximum);
             if (rez !is null && rez.count+aiFactoryMgr.GetPendingRecruitCount(rez)<target
                 && aiFactoryMgr.GetPendingRecruitCount(rez)==0) {
                 // A free requesting yard is available capacity. Fund both the

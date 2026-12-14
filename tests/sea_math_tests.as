@@ -105,6 +105,9 @@ void test_fleet_health_fallback_uses_sixty_and_seventy_percent_hysteresis() {
     Check(!SeaMath::BoundedFleetRelease(false,60,60));
     Check(!SeaMath::BoundedFleetRelease(true,59,60));
     Check(SeaMath::BoundedFleetRelease(true,60,60));
+    Check(SeaMath::RecoveryProductionTarget(139,20,50)==50);
+    Check(SeaMath::RecoveryProductionTarget(12,30,50)==30);
+    Check(SeaMath::RecoveryProductionTarget(139,20,0)==139);
 }
 void test_strength_retry_checks_both_budgets_and_expires_while_waiting() {
     const float metal=SeaMath::NativeSurfaceRetryRequirement(100,1000,1.05f,true,false);
