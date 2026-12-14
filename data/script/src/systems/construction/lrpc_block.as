@@ -192,7 +192,9 @@ namespace LrpcBlock {
             }
             return false;
         }
-        why = (extraRunning ? (phase == COVER ? "cover " : "building ") + Tally() : "waiting for its gate/site") + ", " + held + "/"
+        why = (extraRunning ? (phase == COVER ? "cover " : "building ") + Tally()
+            : ((phase == BUILD || phase == COVER) ? "block " + (blocksDone + 1) + " still going up first (" + Tally() + ")" : "waiting for its gate/site"))
+            + ", " + held + "/"
             + Global::LrpcBlock::BeforeLolCannonHoldSeconds + " s";
         return true;
     }
@@ -1077,9 +1079,13 @@ namespace LrpcBlock {
             // already standing no further try (the one-block retry stays for a TECH with none)
             extraRunning = false; extraGaveUp = true;
             if (blocksDone > 0) phase = DONE;
+        } else if (ExtraPending()) {
+            // owner 2026-12-14: the block that was still going up when lolcannon 1's program ended gave up
+            // (Isthmus T9 12-14): the further block is tried 30 s later, not RetrySeconds, while cannon 2 waits
+            nextPlan = ai.frame + 30 * SECOND;
         }
-        GenericHelpers::LogUtil("[LrpcBlock] REPORT given up at=" + (ai.frame / SECOND) + "s: " + why + "; a new site in "
-            + Global::LrpcBlock::RetrySeconds + " s", 1);
+        GenericHelpers::LogUtil("[LrpcBlock] REPORT given up at=" + (ai.frame / SECOND) + "s: " + why + (phase == DONE ? "; no further try"
+            : "; a new site in " + ((nextPlan - ai.frame) / SECOND) + " s"), 1);
     }
 
     string Tally()
