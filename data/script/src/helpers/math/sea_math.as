@@ -82,6 +82,24 @@ namespace SeaMath {
     bool FleetHealthLocalMember(float distanceSquared,float radius) {
         return radius>0.0f && distanceSquared<=radius*radius;
     }
+    bool FleetHealthSampleReady(int localMembers,int totalMembers,float minimumShare) {
+        if (localMembers<=0 || totalMembers<=0 || minimumShare<=0.0f) return false;
+        if (localMembers>=totalMembers) return true;
+        return float(localMembers)>=float(totalMembers)*minimumShare;
+    }
+    bool FleetCohesionReady(int connected,int total,float minimumShare) {
+        if (total<=0 || connected<0 || minimumShare<=0.0f) return false;
+        if (total==1 || connected>=total) return true;
+        return float(connected)>=float(total)*minimumShare;
+    }
+    bool ActiveFleetMaintenanceRegroup(float ownMetal,float enemyMetal,
+        float disadvantageRatio,bool ownCanFire,bool enemyCanFire) {
+        return !ownCanFire && enemyCanFire
+            && ActiveFleetRegroup(ownMetal,enemyMetal,disadvantageRatio);
+    }
+    bool BoundedFleetRelease(bool maintenance,int elapsedSeconds,int waitSeconds) {
+        return maintenance && waitSeconds>=0 && elapsedSeconds>=waitSeconds;
+    }
     bool LegionFrigateHoverCovered(int frigates,int scouts,int destroyers,int scoutsPerFrigate) {
         return frigates<=0 || destroyers>0
             || scoutsPerFrigate>0 && scouts>=frigates*scoutsPerFrigate;

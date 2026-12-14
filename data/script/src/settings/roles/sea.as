@@ -368,6 +368,9 @@ namespace Sea {
             float ActiveFleetRegroupRatio = 1.5f;
             float FleetAverageHealthFallback = 0.0f;
             float FleetAverageHealthResume = 0.0f;
+            float FleetAverageHealthMinimumShare = 1.0f;
+            float FleetCohesionMinimumShare = 1.0f;
+            bool MainFleetCombatRetreat = true;
             int FleetReleaseCount = 7;
             int FleetReleaseSeconds = 60;
             int FleetHarborReleaseSeconds = 1;

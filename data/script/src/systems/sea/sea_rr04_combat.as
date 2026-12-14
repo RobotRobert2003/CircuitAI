@@ -260,6 +260,11 @@ namespace SeaRR04Combat {
                 TaskF::Defend(Task::FightType::ATTACK,aiMilitaryMgr.quota.attack));
             if (task !is null && aiMilitaryMgr.SetSquadSupportAsCombat(task,true)) {
                 @task=ConfigureCasualtyRecovery(unit,task);
+                if (!Global::RoleSettings::Sea::MainFleetCombatRetreat
+                    && !aiMilitaryMgr.SetSquadCombatRetreat(task,false)) {
+                    if (!task.IsDead()) task.Abort();
+                    return null;
+                }
                 if (!aiMilitaryMgr.SetSquadAttackPermission(task,false)) {
                     if (!task.IsDead()) task.Abort();
                     return null;

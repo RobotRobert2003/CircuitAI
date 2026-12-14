@@ -289,7 +289,7 @@ void ISquadTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 
 bool ISquadTask::UpdateCasualtyRecovery()
 {
-	if (!combatRetreat || casualtyRecovery == nullptr || !casualtyRecovery->active) return false;
+	if (casualtyRecovery == nullptr || !casualtyRecovery->active) return false;
 	if (units.empty() || leader == nullptr) return true;
 	CCircuitAI* circuit = manager->GetCircuit();
 	const int frame = circuit->GetLastFrame();

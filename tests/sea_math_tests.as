@@ -93,6 +93,18 @@ void test_fleet_health_fallback_uses_sixty_and_seventy_percent_hysteresis() {
     Check(!SeaMath::FleetHealthFallback(false,.20f,0.0f,0.0f));
     Check(SeaMath::FleetHealthLocalMember(1099.0f*1099.0f,1100.0f));
     Check(!SeaMath::FleetHealthLocalMember(1101.0f*1101.0f,1100.0f));
+    Check(!SeaMath::FleetHealthSampleReady(1,36,.50f));
+    Check(SeaMath::FleetHealthSampleReady(18,36,.50f));
+    Check(SeaMath::FleetHealthSampleReady(5,5,.50f));
+    Check(SeaMath::FleetCohesionReady(35,36,.90f));
+    Check(!SeaMath::FleetCohesionReady(20,36,.90f));
+    Check(SeaMath::FleetCohesionReady(0,1,.90f));
+    Check(!SeaMath::ActiveFleetMaintenanceRegroup(1000,1600,1.5f,true,true));
+    Check(!SeaMath::ActiveFleetMaintenanceRegroup(1000,1600,1.5f,false,false));
+    Check(SeaMath::ActiveFleetMaintenanceRegroup(1000,1600,1.5f,false,true));
+    Check(!SeaMath::BoundedFleetRelease(false,60,60));
+    Check(!SeaMath::BoundedFleetRelease(true,59,60));
+    Check(SeaMath::BoundedFleetRelease(true,60,60));
 }
 void test_strength_retry_checks_both_budgets_and_expires_while_waiting() {
     const float metal=SeaMath::NativeSurfaceRetryRequirement(100,1000,1.05f,true,false);

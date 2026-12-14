@@ -384,6 +384,9 @@ namespace Main {
         Global::RoleSettings::Sea::ActiveFleetRegroupRatio = 1.5f;
         Global::RoleSettings::Sea::FleetAverageHealthFallback = 0.60f;
         Global::RoleSettings::Sea::FleetAverageHealthResume = 0.70f;
+        Global::RoleSettings::Sea::FleetAverageHealthMinimumShare = 0.50f;
+        Global::RoleSettings::Sea::FleetCohesionMinimumShare = 0.90f;
+        Global::RoleSettings::Sea::MainFleetCombatRetreat = false;
         Global::RoleSettings::Sea::FleetHarborReleaseSeconds = 1;
         Global::RoleSettings::Sea::LightAssaultNoRetreat = true;
         Global::RoleSettings::Sea::SquadBreakoutShips = 20;

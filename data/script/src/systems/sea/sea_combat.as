@@ -219,8 +219,9 @@ namespace SeaCombat {
     int PacketMinimum(FleetPacket@ packet) {
         if (packet !is null && packet.lightAssault)
             return AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount);
-        if (packet is null || packet.phase==3)
+        if (packet is null)
             return AiMax(1,Global::RoleSettings::Sea::SquadMinShips);
+        if (packet.phase==3) return 1;
         const int previous=AiMax(0,aiTerrainMgr.GetLayoutInt(
             "sea.packet.waveShips."+packet.body,0));
         return SeaMath::FleetWaveMinimum(previous,
@@ -378,7 +379,10 @@ namespace SeaCombat {
         }
         const bool recovery=SeaRR04Combat::ConfigureCasualtyRecovery(unit,gather,
             !packet.lightAssault || !Global::RoleSettings::Sea::LightAssaultNoRetreat) !is null;
-        if (packet.lightAssault && Global::RoleSettings::Sea::LightAssaultNoRetreat
+        const bool combatRetreat=packet.lightAssault
+            ? !Global::RoleSettings::Sea::LightAssaultNoRetreat
+            : Global::RoleSettings::Sea::MainFleetCombatRetreat;
+        if (!combatRetreat
             && !aiMilitaryMgr.SetSquadCombatRetreat(gather,false)) {
             gather.Abort(); return null;
         }
@@ -585,14 +589,16 @@ namespace SeaCombat {
         }
         if (total==0) return false;
         const float radius=Global::RoleSettings::Sea::SquadReleaseCohesionRadius;
+        int connected=0;
         for (uint i=0;i<total;++i) {
             bool joined=false;
             for (uint j=0;j<positions.length() && !joined;++j)
                 if (i!=j && MapHelpers::SqDist(positions[i],positions[j])<=radius*radius)
                     joined=true;
-            if (!joined) return false;
+            if (joined) ++connected;
         }
-        return true;
+        return SeaMath::FleetCohesionReady(connected,int(total),
+            Global::RoleSettings::Sea::FleetCohesionMinimumShare);
     }
     void PacketGroupForTask(IUnitTask@ task,int body,PacketGroup@ group) {
         @group.task=task; group.ids.resize(0); group.centre=AIFloat3(0,0,0);
@@ -686,8 +692,10 @@ namespace SeaCombat {
         }
         return true;
     }
-    bool LocalEnemyInRange(int body,const PacketGroup@ group) {
-        if (group is null || group.ids.length()==0 || body<0) return false;
+    void LocalEnemyReach(int body,const PacketGroup@ group,
+        bool &out ownCanFire,bool &out enemyCanFire) {
+        ownCanFire=false; enemyCanFire=false;
+        if (group is null || group.ids.length()==0 || body<0) return;
         const int contacts=aiBattle.GetSeaForceCount();
         for (int i=0;i<contacts;++i) {
             const int flags=aiBattle.GetSeaForceFlags(i);
@@ -698,19 +706,26 @@ namespace SeaCombat {
                 continue;
             const bool submerged=(flags&2)!=0;
             const AIFloat3 target=aiBattle.GetSeaForcePos(i);
+            const float enemyRange=AiMax(targetDef.GetMaxRange(1),
+                targetDef.GetMaxRange(2))*1.05f;
             for (uint member=0;member<group.ids.length();++member) {
                 CCircuitUnit@ own=ai.GetTeamUnit(group.ids[member]);
                 if (own is null) continue;
+                const float distance=MapHelpers::SqDist(
+                    own.GetPos(ai.frame),target);
                 const CCircuitDef@ d=own.circuitDef;
                 const bool compatible=submerged ? d.HasSurfToWater() || d.HasSubToWater()
                     : d.HasSurfToLand() || d.HasSurfToWater();
-                if (!compatible) continue;
-                const float range=d.GetMaxRange(submerged ? 2 : 1)*1.05f;
-                if (range>0 && MapHelpers::SqDist(own.GetPos(ai.frame),target)<=range*range)
-                    return true;
+                const float ownRange=d.GetMaxRange(submerged ? 2 : 1)*1.05f;
+                if (compatible && ownRange>0 && distance<=ownRange*ownRange)
+                    ownCanFire=true;
+                if (enemyRange>0 && distance<=enemyRange*enemyRange
+                    && (targetDef.HasSurfToLand() || targetDef.HasSurfToWater()
+                        || targetDef.HasSubToLand() || targetDef.HasSubToWater()))
+                    enemyCanFire=true;
+                if (ownCanFire && enemyCanFire) return;
             }
         }
-        return false;
     }
     bool HarborThreat(const PacketGroup@ group,int body,bool &out homeThreat) {
         homeThreat=false;
@@ -760,26 +775,13 @@ namespace SeaCombat {
         localMembers=0; totalMembers=group is null ? 0 : int(group.ids.length());
         if (group is null || group.ids.length()==0) return 1.0f;
         AIFloat3 anchor=combatCentre;
-        if (!contact) {
-            AIFloat3 goal(-1,0,-1);
-            if (SeaSquads::AssignedGoalForBody(body,goal)) {
-                float nearest=1.0e30f;
-                for (uint i=0;i<group.ids.length();++i) {
-                    CCircuitUnit@ unit=ai.GetTeamUnit(group.ids[i]);
-                    if (unit is null) continue;
-                    const float distance=MapHelpers::SqDist(unit.GetPos(ai.frame),goal);
-                    if (distance<nearest) { nearest=distance; anchor=unit.GetPos(ai.frame); }
-                }
-            } else {
-                anchor=group.centre;
-            }
-        }
         const float radius=Global::RoleSettings::Sea::FleetScreenRadius;
         float health=0.0f; int live=0;
         for (uint i=0;i<group.ids.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(group.ids[i]);
-            if (unit is null || anchor.x<0 || !SeaMath::FleetHealthLocalMember(
-                    MapHelpers::SqDist(unit.GetPos(ai.frame),anchor),radius)) continue;
+            if (unit is null) continue;
+            if (contact && (anchor.x<0 || !SeaMath::FleetHealthLocalMember(
+                    MapHelpers::SqDist(unit.GetPos(ai.frame),anchor),radius))) continue;
             health+=AiMax(0.0f,AiMin(1.0f,unit.GetHealthPercent()));
             ++live;
         }
@@ -794,6 +796,9 @@ namespace SeaCombat {
         const bool fallback=SeaMath::FleetHealthFallback(active,average,
             Global::RoleSettings::Sea::FleetAverageHealthFallback,
             Global::RoleSettings::Sea::FleetAverageHealthResume);
+        if (!SeaMath::FleetHealthSampleReady(localMembers,totalMembers,
+                Global::RoleSettings::Sea::FleetAverageHealthMinimumShare))
+            return active;
         if (fallback && !active) {
             const AIFloat3 rally=FleetLaneRally(body,AIFloat3(-1,0,-1));
             GenericHelpers::LogUtil("[SEA][FleetHealth] fallback body="+body
@@ -991,6 +996,9 @@ namespace SeaCombat {
                 && ai.frame-packet.defendContactFrame
                     >=Global::RoleSettings::Sea::DefendVictorySeconds*SECOND;
         const bool laneAdvance=!packet.lightAssault && enemy<=0 && packet.focusValid;
+        const bool boundedMaintenance=SeaMath::BoundedFleetRelease(packet.phase==3,
+            (ai.frame-packet.started)/SECOND,
+            Global::RoleSettings::Sea::FleetRallyWaitSeconds);
         const int defendState=winning ? 1 : 0;
         if (!packet.lightAssault && packet.defendState!=defendState) {
             packet.defendState=defendState;
@@ -1000,7 +1008,7 @@ namespace SeaCombat {
         }
         GenericHelpers::LogUtil("[SEA][Packet] launch power body="+packet.body
             +" own="+int(own)+" enemy="+int(enemy)+" ships="+ids.length(),2);
-        if (!packet.lightAssault && !winning && !laneAdvance) {
+        if (!packet.lightAssault && !winning && !laneAdvance && !boundedMaintenance) {
             GenericHelpers::LogUtil("[SEA][Packet] launch held body="+packet.body
                 +" ships="+ids.length()+" own="+int(own)+" enemy="+int(enemy),2);
             return false;
@@ -1162,9 +1170,11 @@ namespace SeaCombat {
             if (group.ids.length()<uint(minimum) || ConnectedFleet(group.ids,none)) continue;
             float own=0,enemy=0; AIFloat3 combatCentre(-1,0,-1);
             const bool contact=LocalBattleMetal(group,body,own,enemy,combatCentre);
-            if (!contact || !SeaMath::ActiveFleetRegroup(own,enemy,
-                    Global::RoleSettings::Sea::ActiveFleetRegroupRatio)
-                || LocalEnemyInRange(body,group)) {
+            bool ownCanFire=false, enemyCanFire=false;
+            LocalEnemyReach(body,group,ownCanFire,enemyCanFire);
+            if (!contact || !SeaMath::ActiveFleetMaintenanceRegroup(own,enemy,
+                    Global::RoleSettings::Sea::ActiveFleetRegroupRatio,
+                    ownCanFire,enemyCanFire)) {
                 packetMaintenanceAfter.set(""+body,ai.frame+30*SECOND);
                 continue;
             }
