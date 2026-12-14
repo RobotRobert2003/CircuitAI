@@ -374,7 +374,9 @@ namespace SeaInvasion {
             if (w.route is null) return false;
             w.route.SetLanes(3,128,1); w.route.SetHoldPosition(true);
         }
-        w.route.SetTraversal(true,128,fight); w.route.SetRoute(points);
+        w.route.SetTraversal(true,128,fight);
+        w.route.SetStallSkip(Global::RoleSettings::Sea::SeaRouteStallSeconds);
+        w.route.SetRoute(points);
         for (uint i=0;i<w.ids.length();++i) {
             CCircuitUnit@ u=ai.GetTeamUnit(w.ids[i]);
             if (Member(u) && u.task !is w.route) aiMilitaryMgr.TransferUnit(u,w.route);
@@ -408,7 +410,8 @@ namespace SeaInvasion {
                     // at UnitFinished can cancel the engine's exit movement.
                     array<AIFloat3> hold={u.GetPos(ai.frame),LayoutHelpers::Offset(site,facing,0,350)};
                     w.route.SetHoldPosition(true); w.route.SetLanes(3,128,1);
-                    w.route.SetTraversal(true,128,false); w.route.SetRoute(hold);
+                    w.route.SetTraversal(true,128,false);
+                    w.route.SetStallSkip(Global::RoleSettings::Sea::SeaRouteStallSeconds); w.route.SetRoute(hold);
                 }
             }
             if (w.route !is null && u.task !is w.route) aiMilitaryMgr.TransferUnit(u,w.route);

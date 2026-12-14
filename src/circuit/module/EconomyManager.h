@@ -251,6 +251,7 @@ public:
 	// race), policy announced per ally by script from the roster. See
 	// resource/MexTerritory.h for the rules and MexOwnership.cpp for the fields.
 	void SetMexTheatres(bool enabled, float theatreSeconds, float homeRadius);
+	void SetMexSeaReservation(bool enabled);
 	void SetMexLaneSettings(float mergeRadius, float mergeShare, float bandRadius);
 	void SetMexAllyClaim(int team, const springai::AIFloat3& start, const springai::AIFloat3& anchor,
 			const char* groundDef, const char* classDef, int readyFrame, float secureSeconds,
@@ -673,6 +674,7 @@ private:
 	int mexLaneSide = -1;                 // this team's side index in the table
 	float mexLaneBandRadius = 1200.f;     // a cluster this close to a corridor centre is a lane cluster
 	bool mexTheatresEnabled = false;
+	bool mexSeaReservation = false;
 	bool mexTerritoryDirty = true;
 	bool mexResolvedLandWindow = false, mexResolvedTheatreWindow = false;
 	std::uint64_t mexResolvedRevision = 0;

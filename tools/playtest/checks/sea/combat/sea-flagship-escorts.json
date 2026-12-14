@@ -1,0 +1,24 @@
+{
+  "stop_minute": 4,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "roster", "pattern": "\\[SEA\\]\\[EscortRoster\\] flagships=1 anti=2 jammer=1 aa=4 released=0", "scope": "any", "by_minute": 1},
+    {"key": "anti-guard", "pattern": "\\[SEA\\]\\[AntiNuke\\] id=\\d+ guards flagship=\\d+", "scope": "any", "by_minute": 1},
+    {"key": "jammer-guard", "pattern": "\\[SEA\\]\\[Escort\\] armsjam follows flagship=\\d+ persistent=1", "scope": "any", "by_minute": 1},
+    {"key": "aa-guard", "pattern": "\\[SEA\\]\\[Escort\\] armaas follows flagship=\\d+ persistent=1", "scope": "any", "by_minute": 1},
+    {"key": "flagship-loss", "pattern": "\\[SeaArena\\].*fixture_removed team=0 unit=armepoch count=1", "scope": "any", "after_key": "roster", "by_minute": 2},
+    {"key": "anti-release", "pattern": "\\[SEA\\]\\[AntiNuke\\] id=\\d+ released flagship=\\d+ to main fleet", "scope": "any", "after_key": "flagship-loss", "by_minute": 2.5},
+    {"key": "jammer-release", "pattern": "\\[SEA\\]\\[EscortRelease\\] armsjam escort=\\d+ flagship=\\d+ to main fleet", "scope": "any", "after_key": "flagship-loss", "by_minute": 2.5},
+    {"key": "aa-release", "pattern": "\\[SEA\\]\\[EscortRelease\\] armaas escort=\\d+ flagship=\\d+ to main fleet", "scope": "any", "after_key": "flagship-loss", "by_minute": 2.5},
+    {"key": "anti-main", "pattern": "\\[SEA\\]\\[RR04Guard\\] unit=\\d+ def=armantiship target=\\d+ targetDef=armroy yard=0", "scope": "any", "after_key": "anti-release", "by_minute": 2.5},
+    {"key": "jammer-main", "pattern": "\\[SEA\\]\\[EscortHandoff\\] armsjam escort=\\d+ to main fleet", "scope": "any", "after_key": "flagship-loss", "by_minute": 2.5},
+    {"key": "aa-main", "pattern": "\\[SEA\\]\\[EscortHandoff\\] armaas escort=\\d+ to main fleet", "scope": "any", "after_key": "flagship-loss", "by_minute": 2.5},
+    {"key": "released-roster", "pattern": "\\[SEA\\]\\[EscortRoster\\] flagships=0 anti=1 jammer=0 aa=0 released=6", "scope": "any", "after_key": "aa-release", "by_minute": 3}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

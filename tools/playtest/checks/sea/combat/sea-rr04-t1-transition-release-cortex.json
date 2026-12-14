@@ -1,0 +1,11 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "release", "pattern": "\\[RR04T1TransitionProbe\\] hold=0 contested=0 hulls=10 selected=(coresupp|corpship|corroy)", "scope": "any", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|INVARIANT", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"}
+  ]
+}

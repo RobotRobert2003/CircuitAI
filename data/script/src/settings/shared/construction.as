@@ -26,6 +26,7 @@ namespace RoleSettings {
             bool TechLaneSpots = false;
             bool AirLaneSpots = false;
             bool SeaLaneSpots = false;
+            bool PersistentSeaMexes = false; // NAVAL spots retain their balanced SEA owner after the theatre window
             // Securing structures per role (counts), timed with the constructor's
             // build power and the role's income: the race's secure lead.
             int AirSecureLLT = 1;  int AirSecureAA = 1;

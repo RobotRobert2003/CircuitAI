@@ -1,0 +1,22 @@
+{
+  "stop_minute": 7,
+  "expect": [
+    {
+      "key": "persistent-sample",
+      "pattern": "\\[MexPersistentSeaProbe\\] spot x=\\d+ z=\\d+ owner=0 rule=2",
+      "scope": "any",
+      "by_minute": 7
+    },
+    {
+      "key": "persistent-summary",
+      "pattern": "\\[MexPersistentSeaProbe\\] PASS team=0 naval=[1-9]\\d* owned=[1-9]\\d* samples=[1-9]\\d*",
+      "scope": "any",
+      "after_key": "persistent-sample",
+      "by_minute": 7
+    }
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception|INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

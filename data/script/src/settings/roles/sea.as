@@ -121,7 +121,7 @@ namespace Sea {
             float FlagshipFleetMetal = 12000.0f;
             int MaxFlagships = 1;
             int FlagshipJammerEscort = 1;
-            int FlagshipAAEscort = 5;
+            int FlagshipAAEscort = 4;
             float SiegeShipFleetMetal = 5000.0f;
             int MaxSiegeShips = 4;
             float TierOneSiegeFleetMetal = 3000.0f; // Legion Octeres at the T1 yard
@@ -268,6 +268,8 @@ namespace Sea {
             float OpeningMexRadius = 2400.0f;
             int EconomyTurretSide = 4;
             bool T2EconomyTemplate = false;
+            bool T2EconomyPreferredTemplate = true;
+            int T2EconomyCompactGridTarget = 3;
             int TidalClusterSites = 48;
             float FactoryEconomyClearance = 128.0f;
             int FusionMinimumTurrets = 2;
@@ -320,6 +322,7 @@ namespace Sea {
             int RR04MaximumAA = 5;
             float RR04HeavyAirCost = 2000.0f;
             int RR04AAPerHeavyAir = 3;
+            int T1ProductionPauseT2Hulls = 0;
             int RR04AssaultSubs = 5;
             int RR04SeaWonAssaultSubs = 60;
             int RR04SuperFleetUnits = 20;
@@ -408,6 +411,9 @@ namespace Sea {
             float ActiveFleetRegroupRatio = 1.5f;
             float FleetAverageHealthFallback = 0.0f;
             float FleetAverageHealthResume = 0.0f;
+            float FleetAverageHealthMinimumShare = 1.0f;
+            float FleetCohesionMinimumShare = 1.0f;
+            bool MainFleetCombatRetreat = true;
             int FleetReleaseCount = 7;
             int FleetReleaseSeconds = 60;
             int FleetHarborReleaseSeconds = 1;
@@ -464,6 +470,8 @@ namespace Sea {
             float SquadLeadSwitchRatio = 1.5f;
             float SquadSafeThreat = 0.1f;        // aiBattle.SurfThreat at or below this counts as safe
             int SquadEnemyMemorySeconds = 90;    // keep the largest recent enemy naval metal this long
+            int RecoveryEnemyMemorySeconds = 10; // recovery rejects only recent anti-sub contacts
+            float SeaRouteStallSeconds = 20.0f; // skip a stalled waypoint, never the route end
             float SeaLaneShoreClearance = 300.0f; // interior naval lanes stay this far from dry land
             // Joint allied fleet (SeaFleet): allied SEA squads on one water body
             // share summaries, plan together which enemy fleet to fight, meet

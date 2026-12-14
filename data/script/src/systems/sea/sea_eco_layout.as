@@ -10,7 +10,7 @@ namespace SeaEcoLayout {
         // D-344: converter annexes beside a full block (zone ids), within the
         // block's nano reach. Bounded by ConverterAnnexes.
         array<int> annex;
-        bool active=false, wantsFusion=false;
+        bool active=false, wantsFusion=false, compact=false;
         AIFloat3 centre, harbor;
         float half=320.0f;
     }
@@ -31,6 +31,7 @@ namespace SeaEcoLayout {
         aiTerrainMgr.SetLayoutInt(key+".halfAlong",int(b.halfAlong));
         aiTerrainMgr.SetLayoutInt(key+".active",b.active ? 1 : 0);
         aiTerrainMgr.SetLayoutInt(key+".wantsFusion",b.wantsFusion ? 1 : 0);
+        aiTerrainMgr.SetLayoutInt(key+".compact",b.compact ? 1 : 0);
         aiTerrainMgr.SetLayoutInt(key+".annex",int(b.annex.length()));
         for (uint a=0;a<b.annex.length();++a) aiTerrainMgr.SetLayoutInt(key+".annex."+a,b.annex[a]);
         aiTerrainMgr.SetLayoutInt(key+".x",int(b.centre.x)); aiTerrainMgr.SetLayoutInt(key+".z",int(b.centre.z));
@@ -40,7 +41,7 @@ namespace SeaEcoLayout {
     }
     void Reset() {
         ready=false; blocks.resize(0); exits.deleteAll(); cursor=0; nextSearch=0; backoff=10; dynamic=false; dynamicCursor=0;
-        templateCursor=0; nextTemplate=0; failedSweeps=0; SeaEcoPad::Reset();
+        templateCursor=0; nextTemplate=0; templateCompact=false; failedSweeps=0; SeaEcoPad::Reset();
     }
     void Init() {
         if (ready) return;
@@ -64,6 +65,7 @@ namespace SeaEcoLayout {
             b.halfAcross=float(aiTerrainMgr.GetLayoutInt(key+".halfAcross",0));
             b.halfAlong=float(aiTerrainMgr.GetLayoutInt(key+".halfAlong",0));
             b.wantsFusion=aiTerrainMgr.GetLayoutInt(key+".wantsFusion",0)!=0;
+            b.compact=aiTerrainMgr.GetLayoutInt(key+".compact",0)!=0;
             for (int a=0;a<aiTerrainMgr.GetLayoutInt(key+".annex",0);++a) {
                 const int z=aiTerrainMgr.GetLayoutInt(key+".annex."+a,0); if (z>0) b.annex.insertLast(z);
             }
@@ -71,6 +73,9 @@ namespace SeaEcoLayout {
             b.harbor=AIFloat3(float(aiTerrainMgr.GetLayoutInt(key+".hx",0)),0,float(aiTerrainMgr.GetLayoutInt(key+".hz",0)));
             blocks.insertLast(b);
         }
+        const int savedMode=aiTerrainMgr.GetLayoutInt("sea.eco.templateCompact",-1);
+        templateCompact=!Global::RoleSettings::Sea::T2EconomyPreferredTemplate || savedMode>0;
+        aiTerrainMgr.SetLayoutInt("sea.eco.templateCompact",templateCompact ? 1 : 0);
     }
     bool Managed(const CCircuitDef@ d) {
         if (d is null) return false;
@@ -185,21 +190,28 @@ namespace SeaEcoLayout {
         return group;
     }
     class TemplateShape {
-        int fusionRows;
+        int converterColumns, converterRows, nanoColumns, nanoRows, fusionColumns, fusionRows;
         float width, depth, nanoWidth, nanoDepth, converterWidth, converterDepth, fusionWidth, fusionDepth;
-        TemplateShape(CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion, int rows, int facing) {
-            fusionRows=rows;
+        bool compact;
+        TemplateShape(CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion, int rows, int facing, bool fallback=false) {
+            compact=fallback;
+            converterColumns=2; converterRows=fallback ? 1 : 2;
+            nanoColumns=fallback ? 2 : 3; nanoRows=fallback ? 2 : 3;
+            fusionColumns=fallback ? 1 : 2; fusionRows=fallback ? 1 : rows;
             const float nanoAcross=float(facing%2==0 ? nano.GetFootprintX() : nano.GetFootprintZ());
             const float nanoAlong=float(facing%2==0 ? nano.GetFootprintZ() : nano.GetFootprintX());
             const float converterAcross=float(facing%2==0 ? converter.GetFootprintX() : converter.GetFootprintZ());
             const float converterAlong=float(facing%2==0 ? converter.GetFootprintZ() : converter.GetFootprintX());
             const float fusionAcross=float(facing%2==0 ? fusion.GetFootprintX() : fusion.GetFootprintZ());
             const float fusionAlong=float(facing%2==0 ? fusion.GetFootprintZ() : fusion.GetFootprintX());
-            nanoWidth=48.0f*nanoAcross; nanoDepth=48.0f*nanoAlong;
-            converterWidth=32.0f*converterAcross; converterDepth=32.0f*converterAlong;
-            fusionWidth=32.0f*fusionAcross; fusionDepth=16.0f*fusionAlong*float(rows);
+            nanoWidth=16.0f*nanoAcross*float(nanoColumns); nanoDepth=16.0f*nanoAlong*float(nanoRows);
+            converterWidth=16.0f*converterAcross*float(converterColumns); converterDepth=16.0f*converterAlong*float(converterRows);
+            fusionWidth=16.0f*fusionAcross*float(fusionColumns); fusionDepth=16.0f*fusionAlong*float(fusionRows);
             width=AiMax(nanoWidth,AiMax(converterWidth,fusionWidth)); depth=nanoDepth+converterDepth+fusionDepth;
         }
+        int ConverterCount() const { return converterColumns*converterRows; }
+        int NanoCount() const { return nanoColumns*nanoRows; }
+        int FusionCount() const { return fusionColumns*fusionRows; }
     }
     array<int> templateFailures={0,0,0,0,0,0,0,0,0,0};
     void TemplateFailure(int reason) { if (reason>=0 && reason<int(templateFailures.length())) ++templateFailures[reason]; }
@@ -227,17 +239,21 @@ namespace SeaEcoLayout {
         SeaLayout::PathState@ paths=SeaLayout::Baseline(harbor);
         Block b; b.centre=p; b.harbor=harbor; b.facing=facing; b.half=strategicHalf; b.halfAcross=width*.5f;
         b.halfAlong=depth*.5f;
+        b.compact=shape.compact;
         b.zone=aiTerrainMgr.ReserveZone(p,facing,width*.5f,depth*.5f,false);
         if (b.zone<=0) { TemplateFailure(2); return false; }
         const float nanoFront=depth*.5f-shape.converterDepth, fusionFront=nanoFront-shape.nanoDepth;
-        b.converterBand=TemplateBand(b.zone,converter,LayoutHelpers::Offset(p,facing,(shape.converterWidth-width)*.5f,depth*.5f),facing,2,2);
-        b.group=TemplateBand(b.zone,nano,LayoutHelpers::Offset(p,facing,(shape.nanoWidth-width)*.5f,nanoFront),facing,3,3);
-        b.fusionBand=TemplateBand(b.zone,fusion,LayoutHelpers::Offset(p,facing,(shape.fusionWidth-width)*.5f,fusionFront),facing,2,shape.fusionRows);
+        b.converterBand=TemplateBand(b.zone,converter,LayoutHelpers::Offset(p,facing,(shape.converterWidth-width)*.5f,depth*.5f),facing,
+            shape.converterColumns,shape.converterRows);
+        b.group=TemplateBand(b.zone,nano,LayoutHelpers::Offset(p,facing,(shape.nanoWidth-width)*.5f,nanoFront),facing,
+            shape.nanoColumns,shape.nanoRows);
+        b.fusionBand=TemplateBand(b.zone,fusion,LayoutHelpers::Offset(p,facing,(shape.fusionWidth-width)*.5f,fusionFront),facing,
+            shape.fusionColumns,shape.fusionRows);
         const bool converterFits=b.converterBand>0
-            && aiTerrainMgr.GetGroupCount(b.converterBand,false)==4;
-        const bool nanoFits=b.group>0 && aiTerrainMgr.GetGroupCount(b.group,false)==9;
+            && aiTerrainMgr.GetGroupCount(b.converterBand,false)==shape.ConverterCount();
+        const bool nanoFits=b.group>0 && aiTerrainMgr.GetGroupCount(b.group,false)==shape.NanoCount();
         const bool fusionFits=b.fusionBand>0
-            && aiTerrainMgr.GetGroupCount(b.fusionBand,false)==2*shape.fusionRows;
+            && aiTerrainMgr.GetGroupCount(b.fusionBand,false)==shape.FusionCount();
         const bool activeFits=aiTerrainMgr.GetZoneActivationState(b.zone)==0;
         bool fits=converterFits && nanoFits && fusionFits && activeFits;
         if (!converterFits) TemplateFailure(3);
@@ -245,16 +261,18 @@ namespace SeaEcoLayout {
         else if (!fusionFits) TemplateFailure(5);
         else if (!activeFits) TemplateFailure(6);
         // The outer corners of the reactor band are farthest from the caretakers.
-        for (int col=0;col<2 && fits;++col) {
-            const AIFloat3 target=LayoutHelpers::Offset(p,facing,(shape.fusionWidth-width)*.5f+float(2*col-1)*shape.fusionWidth*.25f,
+        for (int col=0;col<shape.fusionColumns && fits;++col) {
+            const float across=(shape.fusionWidth-width)*.5f
+                +(float(col)-float(shape.fusionColumns-1)*.5f)*shape.fusionWidth/float(shape.fusionColumns);
+            const AIFloat3 target=LayoutHelpers::Offset(p,facing,across,
                 fusionFront-shape.fusionDepth+8.0f*float(fusion.GetFootprintZ()));
             if (fits && aiTerrainMgr.CountGroupSlotsWithin(b.group,target,nano.GetBuildDistance())==0) {
                 fits=false; TemplateFailure(7);
             }
         }
         if (builder !is null && fits) {
-            fits=fits && aiTerrainMgr.NextReachableSlot(builder,fusion,b.zone,b.fusionBand,2*shape.fusionRows)>=0
-                && aiTerrainMgr.NextReachableSlot(builder,converter,b.zone,b.converterBand,4)>=0;
+            fits=fits && aiTerrainMgr.NextReachableSlot(builder,fusion,b.zone,b.fusionBand,shape.FusionCount())>=0
+                && aiTerrainMgr.NextReachableSlot(builder,converter,b.zone,b.converterBand,shape.ConverterCount())>=0;
             if (!fits) TemplateFailure(8);
         }
         if (fits && SeaLayout::NewlyBlocked(paths,harbor)) {
@@ -264,17 +282,57 @@ namespace SeaEcoLayout {
             aiTerrainMgr.ReleaseZone(b.zone); return false;
         }
         blocks.insertLast(b); SeaLayout::geometryFrame=-1; SeaLayout::Invalidate(); Save(blocks.length()-1);
-        GenericHelpers::LogUtil("[SEA][EcoBlock] template centre="+int(p.x)+","+int(p.z)+" team="+ai.teamId+" facing="+facing
-            +" nanos=9 converters=4 fusions="+(2*shape.fusionRows)+" zone="+b.zone,1);
+        GenericHelpers::LogUtil("[SEA][EcoBlock] template"+(shape.compact ? " compact" : "")
+            +" centre="+int(p.x)+","+int(p.z)+" team="+ai.teamId+" facing="+facing
+            +" nanos="+shape.NanoCount()+" converters="+shape.ConverterCount()+" fusions="+shape.FusionCount()
+            +" compact="+CompactModules()+" zone="+b.zone,1);
         return true;
     }
+    bool TryTemplateOptions(const AIFloat3 &in p,const AIFloat3 &in harbor,int facing,int body,
+        CCircuitUnit@ builder,CCircuitDef@ nano,CCircuitDef@ converter,CCircuitDef@ fusion,int fusionRows) {
+        TemplateShape shape(nano,converter,fusion,fusionRows,facing,templateCompact);
+        return TryTemplate(p,harbor,facing,body,builder,nano,converter,fusion,shape);
+    }
     int templateCursor=0, nextTemplate=0;
+    bool templateCompact=false;
     // Full template sweeps that found no site (SeaEcoPad fires its fallback after Sea::EcoPadAfterSweeps).
     int failedSweeps=0;
+    bool TemplateComplete() {
+        int compact=0;
+        for (uint i=0;i<blocks.length();++i) {
+            Block@ b=blocks[i]; if (b.zone==0 || b.fusionBand==0) continue;
+            if (!b.compact) return true;
+            ++compact;
+        }
+        return templateCompact
+            && compact>=AiMax(1,Global::RoleSettings::Sea::T2EconomyCompactGridTarget);
+    }
+    int CompactModules() {
+        int count=0;
+        for (uint i=0;i<blocks.length();++i)
+            if (blocks[i].zone>0 && blocks[i].compact) ++count;
+        return count;
+    }
+    int CompactFusionOrders() {
+        int count=0;
+        for (uint i=0;i<blocks.length();++i) {
+            Block@ b=blocks[i]; if (b.zone==0 || !b.compact || b.fusionBand==0) continue;
+            const int state=aiTerrainMgr.GetReservationState(b.fusion);
+            if (state>=1 && state<=3) ++count;
+        }
+        return count;
+    }
+    void SetTemplateMode(bool compact) {
+        if (templateCompact==compact) return;
+        templateCompact=compact;
+        aiTerrainMgr.SetLayoutInt("sea.eco.templateCompact",compact ? 1 : 0);
+        templateCursor=0; nextTemplate=ai.frame+SECOND;
+    }
     AIFloat3 clearingTemplate(-1,0,-1);
     int clearingFacing=-1, clearingBody=-1;
     bool PlanTemplate(CCircuitUnit@ builder) {
-        if (ai.frame<nextTemplate) return false;
+        if (!Global::RoleSettings::Sea::T2EconomyPreferredTemplate) SetTemplateMode(true);
+        if (TemplateComplete() || ai.frame<nextTemplate) return false;
         const AIFloat3 harbor=Harbor(); if (harbor.x<0) return false;
         nextTemplate=ai.frame+SECOND;
         const int body=aiBattle.WaterBody(harbor,false);
@@ -294,8 +352,7 @@ namespace SeaEcoLayout {
             }
             const AIFloat3 wanted=clearingTemplate; const int facing=clearingFacing;
             clearingTemplate=AIFloat3(-1,0,-1); clearingFacing=-1; clearingBody=-1;
-            const TemplateShape shape(nano,converter,fusion,fusionRows,facing);
-            if (TryTemplate(wanted,harbor,facing,body,builder,nano,converter,fusion,shape))
+            if (TryTemplateOptions(wanted,harbor,facing,body,builder,nano,converter,fusion,fusionRows))
                 return true;
             if (clearingTemplate.x>=0) return false;
         }
@@ -304,10 +361,11 @@ namespace SeaEcoLayout {
             // edges let two modules read as one 3x6 band without reserving it early.
             for (int i=int(blocks.length())-1;i>=0;--i) {
                 Block@ b=blocks[i]; if (b.zone==0 || b.fusionBand==0) continue;
-                const TemplateShape shape(nano,converter,fusion,fusionRows,b.facing);
+                const TemplateShape shape(nano,converter,fusion,fusionRows,b.facing,templateCompact);
                 for (int sign=-1;sign<=1;sign+=2) {
                     const AIFloat3 p=LayoutHelpers::Offset(b.centre,b.facing,float(sign)*(b.halfAcross+shape.width*.5f),0);
-                    if (MapHelpers::SqDist(p,harbor)<=radius*radius && TryTemplate(p,harbor,b.facing,body,builder,nano,converter,fusion,shape)) {
+                    if (MapHelpers::SqDist(p,harbor)<=radius*radius
+                        && TryTemplateOptions(p,harbor,b.facing,body,builder,nano,converter,fusion,fusionRows)) {
                         return true;
                     }
                 }
@@ -318,9 +376,9 @@ namespace SeaEcoLayout {
         // Eight probes per second, trying the assigned lane front and both
         // 90-degree turns. Never reverse converter/fusion order with 180°.
         for (int k=0;k<8;++k) {
-            const int c=templateCursor++, site=c/3, col=site%7;
-            const int rotation=c%3, facing=(direction+(rotation==2 ? 3 : rotation))%4;
-            const TemplateShape shape(nano,converter,fusion,fusionRows,facing);
+            const int c=templateCursor++, site=c/4, col=site%7;
+            const int rotation=c%4, facing=(direction+rotation)%4;
+            const TemplateShape shape(nano,converter,fusion,fusionRows,facing,templateCompact);
             const float width=shape.width, depth=shape.depth;
             const float across=float((col+1)/2)*160.0f*(col%2==0 ? -1.0f : 1.0f);
             const float rear=AiMax(width,depth)*.5f+nano.GetBuildDistance()+64.0f+float(site/7)*160.0f;
@@ -328,21 +386,28 @@ namespace SeaEcoLayout {
             // Snap the envelope edges, not each band's centre, to the reservation lattice.
             const float hx=(facing%2==0 ? width : depth)*.5f, hz=(facing%2==0 ? depth : width)*.5f;
             p.x=floor((p.x-hx)/16.0f)*16.0f+hx; p.z=floor((p.z-hz)/16.0f)*16.0f+hz;
-            if (MapHelpers::SqDist(p,harbor)<=radius*radius && TryTemplate(p,harbor,facing,body,builder,nano,converter,fusion,shape)) {
+            if (MapHelpers::SqDist(p,harbor)<=radius*radius
+                && TryTemplateOptions(p,harbor,facing,body,builder,nano,converter,fusion,fusionRows)) {
                 templateCursor=0; return true;
             }
         }
-        if (templateCursor>=84) {
-            templateCursor=0; nextTemplate=ai.frame+30*SECOND; ++failedSweeps;
-            GenericHelpers::LogUtil("[SEA][EcoBlock] T2 template did not fit; retrying later"+TemplateFailureSummary(),1);
+        if (templateCursor>=112) {
+            if (!templateCompact) {
+                SetTemplateMode(true);
+                GenericHelpers::LogUtil("[SEA][EcoBlock] preferred template did not fit; reserving compact grids"
+                    +TemplateFailureSummary(),1);
+                ResetTemplateFailures();
+            } else {
+                templateCursor=0; nextTemplate=ai.frame+30*SECOND; ++failedSweeps;
+                GenericHelpers::LogUtil("[SEA][EcoBlock] compact template did not fit; retrying later"
+                    +TemplateFailureSummary(),1);
+            }
         }
         return false;
     }
     bool Preplan() {
         if (!Global::RoleSettings::Sea::T2EconomyTemplate || SeaEcoPad::Active()) return false;
-        for (uint i=0;i<blocks.length();++i)
-            if (blocks[i].zone>0
-                && (blocks[i].fusionBand>0 || blocks[i].fusion>=0)) return false;
+        if (TemplateComplete()) return false;
         return PlanTemplate(null);
     }
     bool Plan() {
@@ -427,6 +492,10 @@ namespace SeaEcoLayout {
         bool any=false, templateReserved=false;
         for (uint i=0;i<blocks.length();++i) {
             Block@ b=blocks[i]; if (b.zone==0) continue;
+            if (b.compact && b.fusion>=0) {
+                const int fusionState=aiTerrainMgr.GetReservationState(b.fusion);
+                if (fusionState<1 || fusionState>3) { b.fusion=-1; Save(i); }
+            }
             if (!b.active && (b.fusionBand>0 ? aiTerrainMgr.GetZoneActivationState(b.zone)==1
                 : (aiTerrainMgr.GetGroupActivationState(b.group)==1 || !aiTerrainMgr.IsReservationBuildable(b.fusion)))) {
                 for (uint a=0;a<b.annex.length();++a) aiTerrainMgr.ReleaseZone(b.annex[a]);
@@ -434,9 +503,9 @@ namespace SeaEcoLayout {
                 aiTerrainMgr.ReleaseZone(b.zone); b.zone=0; Save(i); continue;
             }
             any=true;
-            templateReserved=templateReserved || b.fusionBand>0;
+            templateReserved=templateReserved || (b.fusionBand>0 && !b.compact);
         }
-        if (Harbor().x>=0 && !templateReserved) Preplan();
+        if (Harbor().x>=0) Preplan();
         // owner 2026-12-13: the FRONT-style pad once the template has failed (sea_eco_pad.as)
         SeaEcoPad::Tick(failedSweeps,templateReserved);
         if (!any && !Global::RoleSettings::Sea::T2EconomyTemplate) Plan();
@@ -478,7 +547,9 @@ namespace SeaEcoLayout {
             if (!preparing && !building && !(completed && Global::RoleSettings::Sea::T2EconomyCaretakerTarget>0)) continue;
             CCircuitDef@ work=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(Global::AISettings::Side));
             IUnitTask@ task=Nano(u,b,work,preparing,
-                completed ? (b.fusionBand>0 ? 9 : Global::RoleSettings::Sea::T2EconomyCaretakerTarget)
+                completed ? (b.fusionBand>0 ? aiTerrainMgr.GetGroupCount(b.group,false)
+                    : Global::RoleSettings::Sea::T2EconomyCaretakerTarget)
+                    : b.compact ? aiTerrainMgr.GetGroupCount(b.group,false)
                     : Global::RoleSettings::Sea::FusionMinimumTurrets);
             if (task !is null) { Save(i); return task; }
         }
@@ -527,19 +598,44 @@ namespace SeaEcoLayout {
                 if (!b.wantsFusion) { b.wantsFusion=true; Save(i); }
                 IUnitTask@ power=Nano(u,b,d,true);
                 if (power !is null) { Save(i); return power; }
-                if (aiTerrainMgr.GetGroupCount(b.group,false)-aiTerrainMgr.GetGroupCount(b.group,true)
-                    <Global::RoleSettings::Sea::FusionMinimumTurrets) continue;
+                const int caretakerMinimum=b.compact
+                    ? aiTerrainMgr.GetGroupCount(b.group,false)
+                    : Global::RoleSettings::Sea::FusionMinimumTurrets;
+                const int consumed=aiTerrainMgr.GetGroupCount(b.group,false)
+                    -aiTerrainMgr.GetGroupCount(b.group,true);
+                if (consumed<caretakerMinimum) {
+                    if (ai.frame-compactReadyLog>=30*SECOND) {
+                        compactReadyLog=ai.frame;
+                        GenericHelpers::LogUtil("[SEA][EcoCompactReady] team="+ai.teamId
+                            +" block="+i+" consumed="+consumed+" required="+caretakerMinimum
+                            +" slot="+slot,1);
+                    }
+                    continue;
+                }
+                if (ai.frame-compactReadyLog>=30*SECOND) {
+                    compactReadyLog=ai.frame;
+                    GenericHelpers::LogUtil("[SEA][EcoCompactReady] team="+ai.teamId
+                        +" block="+i+" consumed="+consumed+" required="+caretakerMinimum
+                        +" slot="+slot+" placing=1",1);
+                }
                 if (!Rear(b,d,slot)) { Invariants::Violation("INV-137",d.GetName(),"SEA fusion footprint is forward of harbor"); continue; }
             }
             IUnitTask@ task=SeaLayout::Pinned(d,slot,kind,Task::Priority::NORMAL);
-            if (task is null) continue;
+            if (task is null) {
+                if (reactor && b.compact) GenericHelpers::LogUtil("[SEA][EcoCompact] team="+ai.teamId
+                    +" block="+i+" pin_failed=1 slot="+slot,1);
+                continue;
+            }
+            if (reactor && b.compact) b.fusion=slot;
             b.active=true; Save(i);
-            GenericHelpers::LogUtil("[SEA][EcoBlock] build="+d.GetName()+" slot="+slot+" group="+b.group+" template at "+SeaEcoPad::Clock(ai.frame)
-                +" | eco turrets used "+(aiTerrainMgr.GetGroupCount(b.group,false)-aiTerrainMgr.GetGroupCount(b.group,true))+" of "+aiTerrainMgr.GetGroupCount(b.group,false),1);
+            GenericHelpers::LogUtil("[SEA][EcoBlock] build="+d.GetName()+" slot="+slot+" group="+b.group+" template",1);
+            if (reactor && b.compact) GenericHelpers::LogUtil("[SEA][EcoCompact] team="+ai.teamId
+                +" modules="+CompactModules()+" fusion_orders="+CompactFusionOrders(),1);
             return task;
         }
         return null;
     }
+    int compactReadyLog=-100000;
     IUnitTask@ Place(CCircuitUnit@ u, CCircuitDef@ d, Task::BuildType kind) {
         if (d is null || !d.IsAvailable(ai.frame) || !u.circuitDef.CanBuild(d)) return null;
         // Native converter tasks cancel below 55% storage; do not keep issuing

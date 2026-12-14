@@ -253,13 +253,37 @@ namespace SeaRR04Combat {
         return ConfigureScout(aiMilitaryMgr.DefaultMakeTask(unit));
     }
     IUnitTask@ MakeTask(CCircuitUnit@ unit) {
-        if (IsAntiNuke(unit.circuitDef)) return GuardTarget(unit,true);
+        if (IsAntiNuke(unit.circuitDef)) {
+            if (SeaProtection::ReleasedFromFlagship(unit.id)) {
+                if (SeaProtection::ClaimMainFleetHandoff(unit.id))
+                    GenericHelpers::LogUtil("[SEA][EscortHandoff] "
+                        +unit.circuitDef.GetName()+" escort="+unit.id+" to main fleet",1);
+                return GuardTarget(unit,false);
+            }
+            return GuardTarget(unit,true);
+        }
+        if (SeaOperations::Jammer(unit.circuitDef)) {
+            if (SeaProtection::ReleasedFromFlagship(unit.id)
+                && SeaProtection::ClaimMainFleetHandoff(unit.id))
+                GenericHelpers::LogUtil("[SEA][EscortHandoff] "
+                    +unit.circuitDef.GetName()+" escort="+unit.id+" to main fleet",1);
+            return GuardTarget(unit,false);
+        }
         if (SeaOperations::PatrolScout(unit.circuitDef)) return Scout(unit);
         if (SeaOperations::NativeSurfaceUnit(unit) || IsAA(unit.circuitDef)) {
+            if (SeaProtection::ReleasedFromFlagship(unit.id)
+                && SeaProtection::ClaimMainFleetHandoff(unit.id))
+                GenericHelpers::LogUtil("[SEA][EscortHandoff] "
+                    +unit.circuitDef.GetName()+" escort="+unit.id+" to main fleet",1);
             IUnitTask@ task=aiMilitaryMgr.Enqueue(
                 TaskF::Defend(Task::FightType::ATTACK,aiMilitaryMgr.quota.attack));
             if (task !is null && aiMilitaryMgr.SetSquadSupportAsCombat(task,true)) {
                 @task=ConfigureCasualtyRecovery(unit,task);
+                if (!Global::RoleSettings::Sea::MainFleetCombatRetreat
+                    && !aiMilitaryMgr.SetSquadCombatRetreat(task,false)) {
+                    if (!task.IsDead()) task.Abort();
+                    return null;
+                }
                 if (!aiMilitaryMgr.SetSquadAttackPermission(task,false)) {
                     if (!task.IsDead()) task.Abort();
                     return null;

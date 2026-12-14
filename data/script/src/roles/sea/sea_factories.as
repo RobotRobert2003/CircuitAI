@@ -251,6 +251,17 @@ namespace SeaFactories {
         else if (name=="coresuppt3")
             aiTerrainMgr.SetLayoutInt("sea.rr04.extraSuper",ai.frame);
     }
+    IUnitTask@ RR04EscortCount(CCircuitUnit@ yard, const string &in name, int target) {
+        CCircuitDef@ def=ai.GetCircuitDef(name);
+        if (def is null || target<=0) return null;
+        const int committed=SeaProtection::EscortSupply(def)
+            +aiFactoryMgr.GetPendingRecruitCount(def);
+        if (committed>=target) return null;
+        IUnitTask@ task=Recruit(yard,def,Task::RecruitType::FIREPOWER);
+        if (task !is null) GenericHelpers::LogUtil("[SEA][RR04Escort] recruit="+name
+            +" committed="+committed+" target="+target,1);
+        return task;
+    }
     IUnitTask@ RR04Advanced(CCircuitUnit@ yard, const string &in side) {
         // Owner 2026-12-13 rewrite (doc/sea-production.md lists every step
         // removed). Order: AA escort, the first fleet packet, anti-nuke,
@@ -274,18 +285,18 @@ namespace SeaFactories {
             : t1Destroyer.count+aiFactoryMgr.GetPendingRecruitCount(t1Destroyer))
             +(t2Destroyer is null ? 0
                 : t2Destroyer.count+aiFactoryMgr.GetPendingRecruitCount(t2Destroyer));
-        const int aaTarget=SeaMath::AAProductionTarget(
+        const int aaTarget=AiMax(SeaProtection::AADemand(),SeaMath::AAProductionTarget(
             Global::RoleSettings::Sea::RR04MinimumAA,frigates,destroyers,
             Global::RoleSettings::Sea::FrigatesPerAntiAirShip,
-            Global::RoleSettings::Sea::RR04MaximumAA);
-        const int commissioned=SeaCombat::AACommissioned();
+            Global::RoleSettings::Sea::RR04MaximumAA));
+        const int commissioned=SeaProtection::EscortSupply(aa);
         const int pending=aa is null ? 0 : aiFactoryMgr.GetPendingRecruitCount(aa);
         IUnitTask@ task=null;
         if (aa !is null && commissioned+pending<aaTarget) {
             GenericHelpers::LogUtil("[SEA][AATarget] target="+aaTarget
                 +" commissioned="+commissioned+" pending="+pending
                 +" frigates="+frigates+" destroyers="+destroyers,1);
-            @task=RR04Count(yard,aa.GetName(),aaTarget);
+            @task=RR04EscortCount(yard,aa.GetName(),aaTarget);
         }
         if (task !is null) return task;
         // The first packet (3 cruisers, 1 missile ship) comes where the old
@@ -297,7 +308,8 @@ namespace SeaFactories {
         }
         CCircuitDef@ yardDef=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));
         const int yards=yardDef is null ? 0 : AiMax(0,yardDef.count-aiBuilderMgr.GetUnfinishedCount(yardDef));
-        @task=RR04Count(yard,UnitHelpers::GetNavalAntiNukeShipNameForSide(side),yards);
+        @task=RR04EscortCount(yard,UnitHelpers::GetNavalAntiNukeShipNameForSide(side),
+            AiMax(yards,SeaProtection::Demand()));
         if (task !is null) return task;
         // PR #93 submarine battle groups: one long-range rear sub per SubmarineBattleFastShips fast subs.
         const int fastSubs=assault is null ? 0
@@ -315,9 +327,10 @@ namespace SeaFactories {
                 return task;
             }
         }
+        @task=RR04EscortCount(yard,UnitHelpers::GetNavalJammerShipNameForSide(side),
+            SeaProtection::JammerDemand());
+        if (task !is null) return task;
         if (!seaWon) {
-            @task=RR04Count(yard,UnitHelpers::GetNavalJammerShipNameForSide(side),1);
-            if (task !is null) return task;
             @task=RR04Count(yard,UnitHelpers::GetNavalRadarShipNameForSide(side),1);
             if (task !is null) return task;
         }
@@ -363,6 +376,55 @@ namespace SeaFactories {
         GenericHelpers::LogUtil("[SEA][RR04Production] No safe T2 fallback for yard="+yard.id,1);
         return aiFactoryMgr.Enqueue(TaskS::Wait(false,3*SECOND));
     }
+    int t1TransitionState=-1;
+    bool t1TransitionReleased=false;
+    int UsefulT2CombatHulls(const string &in side) {
+        array<string> names={
+            SeaCombat::AssaultSubName(side),
+            UnitHelpers::GetNavalT2DestroyerNameForSide(side),
+            UnitHelpers::GetNavalAAShipNameForSide(side),
+            UnitHelpers::GetNavalMissileShipNameForSide(side),
+            side=="armada" ? "armlship" : side=="cortex" ? "corfship" : "leganavyantiswarm",
+            side=="armada" ? "armserp" : side=="cortex" ? "corssub" : "leganavyheavysub",
+            side=="armada" ? "armbats" : side=="cortex" ? "corbats" : "leganavybattleship"
+        };
+        int count=0;
+        array<Id>@ ids=ai.GetOwnedUnitIds();
+        for (uint i=0;i<ids.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
+            if (unit is null || unit.GetBuildProgress()<1.0f
+                || names.find(unit.circuitDef.GetName())<0) continue;
+            ++count;
+        }
+        return count;
+    }
+    bool T1ProductionTransitionHold(const string &in side) {
+        if (t1TransitionReleased) return false;
+        const int release=Global::RoleSettings::Sea::T1ProductionPauseT2Hulls;
+        if (release<=0) return false;
+        CCircuitDef@ yard=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));
+        CCircuitDef@ constructor=ai.GetCircuitDef(SeaEconomy::Constructor(side,true));
+        const bool yardReady=yard !is null && yard.count>aiBuilderMgr.GetUnfinishedCount(yard);
+        const int completedConstructors=constructor is null ? 0
+            : AiMax(0,constructor.count-aiBuilderMgr.GetUnfinishedCount(constructor));
+        const bool workforceReady=completedConstructors
+            >=AiMax(2,Global::RoleSettings::Sea::T2ConstructionShips);
+        const bool yardLost=yard !is null && yard.count==0 && aiTerrainMgr.GetLayoutInt("sea.tech.branch",0)>0;
+        const bool contested=SeaEconomy::SeaContested();
+        const int hulls=UsefulT2CombatHulls(side);
+        const bool hold=SeaMath::T2TransitionHold(yardReady,workforceReady,yardLost,contested,
+            hulls,release);
+        if (!hold && yardReady && (hulls>=release || contested || yardLost)) t1TransitionReleased=true;
+        const int state=hold ? 1 : 0;
+        if (state!=t1TransitionState) {
+            t1TransitionState=state;
+            GenericHelpers::LogUtil("[SEA][T1Transition] hold="+hold+" hulls="+hulls
+                +" release="+release+" t2Ready="+yardReady+" workers="+completedConstructors
+                +" contested="+contested+" yardLost="+yardLost
+                +" released="+t1TransitionReleased,1);
+        }
+        return hold;
+    }
     IUnitTask@ Utility(CCircuitUnit@ yard) {
         if (!SeaCombat::Active() || yard is null) return null;
         const string side=UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName());
@@ -374,8 +436,12 @@ namespace SeaFactories {
         array<string> names;
         if (!advanced && Global::RoleSettings::Sea::EnableEarlyRezSub) {
             CCircuitDef@ rez=ai.GetCircuitDef(side=="armada" ? "armrecl" : side=="cortex" ? "correcl" : "legnavyrezsub");
-            const int target=AiMax(SeaRecovery::Demand(rez),SeaMath::RecoveryCount(aiEconomyMgr.metal.income,SeaCombat::fleet,
-                Global::RoleSettings::Sea::MetalIncomePerRezSub,Global::RoleSettings::Sea::FleetMetalPerRezSub));
+            const int target=SeaMath::RecoveryProductionTarget(
+                SeaRecovery::Demand(rez),
+                SeaMath::RecoveryCount(aiEconomyMgr.metal.income,SeaCombat::fleet,
+                    Global::RoleSettings::Sea::MetalIncomePerRezSub,
+                    Global::RoleSettings::Sea::FleetMetalPerRezSub),
+                Global::RoleSettings::Sea::RezSubMaximum);
             if (rez !is null && rez.count+aiFactoryMgr.GetPendingRecruitCount(rez)<target
                 && aiFactoryMgr.GetPendingRecruitCount(rez)==0) {
                 // A free requesting yard is available capacity. Fund both the
@@ -389,18 +455,21 @@ namespace SeaFactories {
         }
         if (advanced && SeaCombat::fleet>=5000) {
             CCircuitDef@ protection=ai.GetCircuitDef(UnitHelpers::GetNavalAntiNukeShipNameForSide(side));
-            if (protection !is null && protection.count+aiFactoryMgr.GetPendingRecruitCount(protection)<SeaProtection::Demand()) {
+            if (protection !is null && SeaProtection::EscortSupply(protection)
+                +aiFactoryMgr.GetPendingRecruitCount(protection)<SeaProtection::Demand()) {
                 IUnitTask@ task=Recruit(yard,protection,Task::RecruitType::FIREPOWER);
                 if (task !is null) return task;
             }
             CCircuitDef@ jammer=ai.GetCircuitDef(UnitHelpers::GetNavalJammerShipNameForSide(side));
-            if (jammer !is null && jammer.count+aiFactoryMgr.GetPendingRecruitCount(jammer)<SeaProtection::JammerDemand()) {
+            if (jammer !is null && SeaProtection::EscortSupply(jammer)
+                +aiFactoryMgr.GetPendingRecruitCount(jammer)<SeaProtection::JammerDemand()) {
                 IUnitTask@ task=Recruit(yard,jammer,Task::RecruitType::FIREPOWER);
                 if (task !is null) return task;
             }
             CCircuitDef@ aa=ai.GetCircuitDef(side=="armada" ? "armaas"
                 : side=="cortex" ? "corarch" : "leganavyaaship");
-            if (aa !is null && aa.count+aiFactoryMgr.GetPendingRecruitCount(aa)<SeaProtection::AADemand()) {
+            if (aa !is null && SeaProtection::EscortSupply(aa)
+                +aiFactoryMgr.GetPendingRecruitCount(aa)<SeaProtection::AADemand()) {
                 IUnitTask@ task=Recruit(yard,aa,Task::RecruitType::FIREPOWER);
                 if (task !is null) return task;
             }
@@ -451,8 +520,10 @@ namespace SeaFactories {
         const string side=UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName());
         const bool advanced=UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName());
         CCircuitDef@ con=ai.GetCircuitDef(SeaEconomy::Constructor(side,advanced));
-        IUnitTask@ lightAssault=LightAssaultOpening(yard);
-        if (lightAssault !is null) return lightAssault;
+        if (advanced || !T1ProductionTransitionHold(side)) {
+            IUnitTask@ lightAssault=LightAssaultOpening(yard);
+            if (lightAssault !is null) return lightAssault;
+        }
         if (con !is null && con.count+aiFactoryMgr.GetPendingRecruitCount(con)>=1) {
             CCircuitDef@ counter=SeaCombat::Select(yard,true);
             if (counter !is null) { SeaComposition::Pending(yard,true); IUnitTask@ response=Recruit(yard,counter,Task::RecruitType::FIREPOWER,false,true); if (response !is null) return response; }
@@ -478,6 +549,8 @@ namespace SeaFactories {
             // Shared by both economic implementations; counter emergencies
             // above retain precedence over discretionary utility hulls.
             IUnitTask@ utility=Utility(yard); if (utility !is null) return utility;
+            if (!advanced && T1ProductionTransitionHold(side))
+                return aiFactoryMgr.Enqueue(TaskS::Wait(false,3*SECOND));
             if (!advanced && Global::RoleSettings::Sea::RR04Combat) {
                 IUnitTask@ ratio=RR04T1Ratio(yard,side);
                 if (ratio !is null) { SeaComposition::Pending(yard,true); return ratio; }

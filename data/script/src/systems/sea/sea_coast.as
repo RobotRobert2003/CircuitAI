@@ -461,7 +461,8 @@ namespace SeaCoast {
             screen.ordered=ai.frame; if (route.length()<2) continue;
             if (screen.route is null || screen.route.IsDead()) @screen.route=cast<CRouteTask>(aiMilitaryMgr.Enqueue(TaskF::Route()));
             if (screen.route is null) continue;
-            screen.route.SetHoldPosition(true); screen.route.SetLanes(1,96,1); screen.route.SetTraversal(true,96,true); screen.route.SetRoute(route);
+            screen.route.SetHoldPosition(true); screen.route.SetLanes(1,96,1); screen.route.SetTraversal(true,96,true);
+            screen.route.SetStallSkip(Global::RoleSettings::Sea::SeaRouteStallSeconds); screen.route.SetRoute(route);
             aiMilitaryMgr.TransferUnit(u,screen.route); screen.goal=goal;
         }
         uint live=0;

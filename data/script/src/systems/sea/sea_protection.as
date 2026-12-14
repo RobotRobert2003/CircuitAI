@@ -1,23 +1,26 @@
-// SEA-only anti-nuke ownership. The home ship guards the real production yard;
-// route tasks keep extra interceptors behind flagships. The native stockpile
-// manager retains ammunition ownership.
+// SEA flagship protection: one base anti-nuke guards the real yard and the
+// remaining anti-nuke, jammer and AA leases follow individual flagships.
 namespace SeaProtection {
     class Ship {
         int id=-1, flagship=-1, guardTarget=-1, seen=-1;
+        bool released=false;
         AIFloat3 goal;
         CRouteTask@ route;
         IUnitTask@ guard;
     }
     class AirEscort {
         int id=-1, flagship=-1, seen=-1;
+        bool released=false;
         IUnitTask@ guard;
     }
     array<Ship@> ships;
     array<AirEscort@> airEscorts;
     array<int> flagships;
     dictionary index, airIndex;
+    dictionary antiEscortVips, antiEscortReleased, mainFleetHandoffs;
     int baseShip=-1, baseYard=-1;
     AIFloat3 baseHome(-1,0,-1);
+    string escortRosterLogged;
     bool Handles(const CCircuitDef@ d) {
         if (d is null) return false;
         const string n=d.GetName();
@@ -34,8 +37,44 @@ namespace SeaProtection {
             ? AiMax(1,Global::RoleSettings::Sea::FlagshipJammerEscort*int(flagships.length())) : 1;
     }
     int AADemand() {
-        return AiMin(Global::RoleSettings::Sea::RR04MaximumAA,
-            AiMax(0,Global::RoleSettings::Sea::FlagshipAAEscort*int(flagships.length())));
+        return AiMax(0,Global::RoleSettings::Sea::FlagshipAAEscort
+            *int(flagships.length()));
+    }
+    bool ReleasedFromFlagship(int id) {
+        if (antiEscortReleased.exists(""+id)) return true;
+        for (uint i=0;i<airEscorts.length();++i)
+            if (airEscorts[i].id==id)
+                return airEscorts[i].released
+                    || (airEscorts[i].flagship>=0
+                        && ai.GetTeamUnit(airEscorts[i].flagship) is null);
+        return false;
+    }
+    bool ClaimMainFleetHandoff(int id) {
+        if (!ReleasedFromFlagship(id)
+            || mainFleetHandoffs.exists(""+id)) return false;
+        mainFleetHandoffs.set(""+id,true);
+        return true;
+    }
+    int EscortSupply(CCircuitDef@ definition) {
+        if (definition is null) return 0;
+        if (Handles(definition)) {
+            int count=0;
+            for (uint i=0;i<ships.length();++i)
+                if (!antiEscortReleased.exists(""+ships[i].id)
+                    && ai.GetTeamUnit(ships[i].id) !is null) ++count;
+            return count;
+        }
+        if (SeaOperations::FlagshipAA(definition)
+            || SeaOperations::Jammer(definition)) {
+            int count=0;
+            for (uint i=0;i<airEscorts.length();++i)
+                if (!airEscorts[i].released) {
+                    CCircuitUnit@ unit=ai.GetTeamUnit(airEscorts[i].id);
+                    if (unit !is null && unit.circuitDef is definition) ++count;
+                }
+            return count;
+        }
+        return AiMax(0,definition.count);
     }
     bool Available(CCircuitUnit@ u) {
         return u !is null && u.GetBuildProgress()>=1 && Handles(u.circuitDef)
@@ -51,10 +90,14 @@ namespace SeaProtection {
             if (airEscorts[i].guard !is null && !airEscorts[i].guard.IsDead()) airEscorts[i].guard.Abort();
         ships.resize(0); airEscorts.resize(0); flagships.resize(0);
         index.deleteAll(); airIndex.deleteAll(); baseShip=-1; baseYard=-1; baseHome=AIFloat3(-1,0,-1);
+        antiEscortVips.deleteAll(); antiEscortReleased.deleteAll();
+        mainFleetHandoffs.deleteAll();
+        escortRosterLogged="";
     }
     int Demand() { return 1+int(flagships.length()); }
     void Tick() {
-        if (!Global::RoleSettings::Sea::FleetOperations) { Leave(); return; }
+        if (!Global::RoleSettings::Sea::FleetOperations
+            && !Global::RoleSettings::Sea::RR04Combat) { Leave(); return; }
         flagships.resize(0);
         // Reuse the one-second owned census; O(U + A*F), where A is the small
         // anti-nuke support population. IDs are reacquired after every transfer.
@@ -63,7 +106,8 @@ namespace SeaProtection {
             CCircuitUnit@ u=ai.GetTeamUnit(ownedIds[i]);
             if (u is null || u.GetBuildProgress()<1) continue;
             if (Flagship(u.circuitDef)) flagships.insertLast(u.id);
-            if (SeaOperations::FlagshipAA(u.circuitDef)) {
+            if (SeaOperations::FlagshipAA(u.circuitDef)
+                || SeaOperations::Jammer(u.circuitDef)) {
                 int at=-1;
                 if (!airIndex.get(""+u.id,at)) {
                     AirEscort@ escort=AirEscort(); escort.id=u.id;
@@ -77,6 +121,24 @@ namespace SeaProtection {
                 Ship@ s=Ship(); s.id=u.id; at=int(ships.length()); ships.insertLast(s); index.set(""+u.id,at);
             }
             ships[at].seen=ai.frame;
+        }
+        array<string>@ antiLeases=antiEscortVips.getKeys();
+        for (uint i=0;i<antiLeases.length();++i) {
+            const int escortId=parseInt(antiLeases[i]);
+            CCircuitUnit@ escort=ai.GetTeamUnit(escortId);
+            int vip=-1; antiEscortVips.get(antiLeases[i],vip);
+            if (escort is null) {
+                antiEscortVips.delete(antiLeases[i]);
+                antiEscortReleased.delete(antiLeases[i]);
+                continue;
+            }
+            if (ai.GetTeamUnit(vip) !is null) continue;
+            antiEscortVips.delete(antiLeases[i]);
+            if (antiEscortReleased.exists(antiLeases[i])) continue;
+            antiEscortReleased.set(antiLeases[i],true);
+            GenericHelpers::LogUtil("[SEA][AntiNuke] id="+escortId
+                +" released flagship="+vip+" to main fleet",1);
+            if (escort.task !is null && !escort.task.IsDead()) escort.task.Abort();
         }
         uint live=0;
         for (uint i=0;i<ships.length();++i) {
@@ -121,6 +183,13 @@ namespace SeaProtection {
                 && s.route.IsAtEnd(u) && MapHelpers::SqDist(here,baseHome)>(Global::RoleSettings::Sea::AntiNukeBaseRadius+128)*(Global::RoleSettings::Sea::AntiNukeBaseRadius+128))
                 Invariants::Violation("INV-178",""+s.id,"base anti-nuke settled outside its home radius");
             const int body=aiBattle.WaterBody(here,false);
+            if (antiEscortReleased.exists(""+s.id)) {
+                if (s.guard !is null && !s.guard.IsDead()) s.guard.Abort();
+                if (s.route !is null && !s.route.IsDead()) s.route.Abort();
+                @s.guard=null; @s.route=null; s.guardTarget=-1;
+                s.released=true;
+                continue;
+            }
             if (baseHome.x<0 || baseYard<0) {
                 // A future reserved forward yard is not the home base. Anchor
                 // to the nearest completed real yard, once; retirement never
@@ -162,6 +231,9 @@ namespace SeaProtection {
                         s.guard.Abort(); @s.guard=null; s.guardTarget=-1; continue;
                     }
                     s.goal=yard.GetPos(ai.frame); s.flagship=-1;
+                    s.released=false;
+                    antiEscortVips.delete(""+s.id);
+                    antiEscortReleased.delete(""+s.id);
                     GenericHelpers::LogUtil("[SEA][AntiNuke] id="+s.id+" guards yard="+baseYard,1);
                     continue;
                 }
@@ -180,6 +252,9 @@ namespace SeaProtection {
                         s.guard.Abort(); @s.guard=null; s.guardTarget=-1; continue;
                     }
                     s.goal=vip.GetPos(ai.frame); s.flagship=escort;
+                    s.released=false;
+                    antiEscortVips.set(""+s.id,escort);
+                    antiEscortReleased.delete(""+s.id);
                     GenericHelpers::LogUtil("[SEA][AntiNuke] id="+s.id+" guards flagship="+escort,1);
                     continue;
                 }
@@ -221,6 +296,7 @@ namespace SeaProtection {
             if (s.route is null || s.route.IsDead()) @s.route=cast<CRouteTask>(aiMilitaryMgr.Enqueue(TaskF::Route()));
             if (s.route is null) continue;
             s.route.SetSeaControl(true); s.route.SetHoldPosition(true); s.route.SetTraversal(true,64,false);
+            s.route.SetStallSkip(Global::RoleSettings::Sea::SeaRouteStallSeconds);
             s.route.SetRoute(points);
             if (u.task !is s.route && !aiMilitaryMgr.TransferUnit(u,s.route)) {
                 s.route.Abort(); @s.route=null; continue;
@@ -235,6 +311,16 @@ namespace SeaProtection {
             AirEscort@ escort=airEscorts[i];
             CCircuitUnit@ unit=ai.GetTeamUnit(escort.id);
             if (unit is null || unit.GetBuildProgress()<1) continue;
+            const bool jammer=SeaOperations::Jammer(unit.circuitDef);
+            if (escort.released) continue;
+            if (escort.flagship>=0 && ai.GetTeamUnit(escort.flagship) is null) {
+                if (escort.guard !is null && !escort.guard.IsDead()) escort.guard.Abort();
+                @escort.guard=null;
+                escort.released=true;
+                GenericHelpers::LogUtil("[SEA][EscortRelease] "+unit.circuitDef.GetName()
+                    +" escort="+unit.id+" flagship="+escort.flagship+" to main fleet",1);
+                continue;
+            }
             const int body=aiBattle.WaterBody(unit.GetPos(ai.frame),false);
             SeaDebug::Decision@ debug;
             if (SeaDebug::Active()) {
@@ -249,10 +335,14 @@ namespace SeaProtection {
                 SeaDebug::Candidate@ row;
                 if (debug !is null) @row=SeaDebug::Add(debug,vip.id,ai.teamId,vip.GetPos(ai.frame),vip.circuitDef.costM,"escort VIP");
                 const int vipBody=aiBattle.WaterBody(vip.GetPos(ai.frame),false);
+                const string quotaKey=(jammer ? "jammer:" : "aa:")+vip.id;
                 int used=0;
-                if (!flagshipAA.get(""+vip.id,used)) used=0;
+                if (!flagshipAA.get(quotaKey,used)) used=0;
                 if (body>=0 && vipBody>=0 && body!=vipBody) { SeaDebug::Reject(row,"different water body"); continue; }
-                if (used>=AiMax(1,Global::RoleSettings::Sea::FlagshipAAEscort)
+                const int quota=jammer
+                    ? Global::RoleSettings::Sea::FlagshipJammerEscort
+                    : Global::RoleSettings::Sea::FlagshipAAEscort;
+                if (used>=AiMax(1,quota)
                     && vip.id!=escort.flagship) { SeaDebug::Reject(row,"flagship escort slots filled"); continue; }
                 const float score=MapHelpers::SqDist(unit.GetPos(ai.frame),vip.GetPos(ai.frame))
                     *(vip.id==escort.flagship ? .25f : 1.0f);
@@ -278,12 +368,36 @@ namespace SeaProtection {
                     @escort.guard=null; escort.flagship=-1; continue;
                 }
                 escort.flagship=selected;
+                escort.released=false;
                 GenericHelpers::LogUtil("[SEA][Escort] "+unit.circuitDef.GetName()
                     +" follows flagship="+selected+" persistent=1 escort="+unit.id,1);
             }
             int used=0;
-            if (!flagshipAA.get(""+selected,used)) used=0;
-            flagshipAA.set(""+selected,used+1);
+            const string quotaKey=(jammer ? "jammer:" : "aa:")+selected;
+            if (!flagshipAA.get(quotaKey,used)) used=0;
+            flagshipAA.set(quotaKey,used+1);
+        }
+        int antiAssigned=0,jammerAssigned=0,aaAssigned=0,released=0;
+        for (uint i=0;i<ships.length();++i) {
+            if (antiEscortReleased.exists(""+ships[i].id)) { ++released; continue; }
+            if (ships[i].id==baseShip
+                || ai.GetTeamUnit(ships[i].flagship) !is null) ++antiAssigned;
+        }
+        for (uint i=0;i<airEscorts.length();++i) {
+            AirEscort@ escort=airEscorts[i];
+            if (escort.released) { ++released; continue; }
+            if (ai.GetTeamUnit(escort.flagship) is null) continue;
+            CCircuitUnit@ unit=ai.GetTeamUnit(escort.id);
+            if (unit is null) continue;
+            if (SeaOperations::Jammer(unit.circuitDef)) ++jammerAssigned;
+            else if (SeaOperations::FlagshipAA(unit.circuitDef)) ++aaAssigned;
+        }
+        const string roster="[SEA][EscortRoster] flagships="+flagships.length()
+            +" anti="+antiAssigned+" jammer="+jammerAssigned+" aa="+aaAssigned
+            +" released="+released;
+        if (roster!=escortRosterLogged) {
+            escortRosterLogged=roster;
+            GenericHelpers::LogUtil(roster,1);
         }
     }
 }

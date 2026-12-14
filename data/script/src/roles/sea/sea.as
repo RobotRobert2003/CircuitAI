@@ -242,8 +242,13 @@ namespace RoleSea {
         if (invasion !is null) return invasion;
         if (u !is null && Global::RoleSettings::Sea::SeaplanesAfterT2 && UnitHelpers::IsSeaplanePlatform(u.circuitDef.GetName()))
             return aiFactoryMgr.MakeFactoryTask(u,true,Global::RoleSettings::Sea::KeepFactoriesQueued);
-        IUnitTask@ lightAssault=SeaFactories::LightAssaultOpening(u);
-        if (lightAssault !is null) return lightAssault;
+        const bool t1Transition=u !is null && UnitHelpers::IsT1Shipyard(u.circuitDef.GetName())
+            && SeaFactories::T1ProductionTransitionHold(
+                UnitHelpers::GetSideForUnitName(u.circuitDef.GetName()));
+        if (!t1Transition) {
+            IUnitTask@ lightAssault=SeaFactories::LightAssaultOpening(u);
+            if (lightAssault !is null) return lightAssault;
+        }
         if (SeaLayout::Active()) return SeaFactories::Produce(u);
         const CCircuitDef@ facDef = (u is null ? null : u.circuitDef);
         if (facDef is null) {
@@ -290,6 +295,8 @@ namespace RoleSea {
                 }
                 IUnitTask@ utility=SeaFactories::Utility(u);
                 if (utility !is null) return utility;
+                if (isT1Shipyard && SeaFactories::T1ProductionTransitionHold(side))
+                    return aiFactoryMgr.Enqueue(TaskS::Wait(false,3*SECOND));
                 if (isT1Shipyard && Global::RoleSettings::Sea::RR04Combat) {
                     IUnitTask@ ratio=SeaFactories::RR04T1Ratio(u,side);
                     if (ratio !is null) { SeaComposition::Pending(u,true); return ratio; }

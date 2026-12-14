@@ -1,0 +1,26 @@
+{
+  "name": "sea-flagship-escorts",
+  "description": "Each flagship owns one anti-nuke, one jammer and four T2 AA escorts; all released escorts join the main fleet after the flagship dies.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "role": "SEA",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-flagship-escorts.json",
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "ScoutOpeningChance": "0.0"
+  },
+  "remove_units": [
+    {"team": 0, "unit": "armepoch", "count": 1, "second": 90, "include_untracked": true}
+  ],
+  "groups": [
+    {"unit": "armasy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "armroy", "team": 0, "count": 8, "position": [2700, 4400], "columns": 4, "spacing": 120},
+    {"unit": "armepoch", "team": 0, "count": 1, "position": [2800, 4300]},
+    {"unit": "armantiship", "team": 0, "count": 2, "position": [2450, 4300], "columns": 2, "spacing": 120},
+    {"unit": "armsjam", "team": 0, "count": 1, "position": [2550, 4450]},
+    {"unit": "armaas", "team": 0, "count": 4, "position": [2600, 4550], "columns": 4, "spacing": 120}
+  ]
+}

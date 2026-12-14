@@ -233,7 +233,10 @@ private:
     std::map<CCircuitUnit*, int> issuedVersion;
     // Owner 2026-12-07: SetStallSkip state. Blocked points are keyed by position (32-elmo
     // cell), so a lane recalculation that keeps the point keeps the knowledge.
-    struct SStall { float x = 0.f, z = 0.f, best = 0.f; int since = -1; };
+    struct SStall {
+        float x = 0.f, z = 0.f, best = 0.f;
+        int since = -1, checkFrame = -FRAMES_PER_SEC;
+    };
     std::map<CCircuitUnit*, SStall> stalls;
     std::map<CCircuitUnit*, int> lastSkip;
     std::map<std::pair<int, int>, int> blockedPoints;

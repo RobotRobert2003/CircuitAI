@@ -82,6 +82,24 @@ namespace SeaMath {
     bool FleetHealthLocalMember(float distanceSquared,float radius) {
         return radius>0.0f && distanceSquared<=radius*radius;
     }
+    bool FleetHealthSampleReady(int localMembers,int totalMembers,float minimumShare) {
+        if (localMembers<=0 || totalMembers<=0 || minimumShare<=0.0f) return false;
+        if (localMembers>=totalMembers) return true;
+        return float(localMembers)>=float(totalMembers)*minimumShare;
+    }
+    bool FleetCohesionReady(int connected,int total,float minimumShare) {
+        if (total<=0 || connected<0 || minimumShare<=0.0f) return false;
+        if (total==1 || connected>=total) return true;
+        return float(connected)>=float(total)*minimumShare;
+    }
+    bool ActiveFleetMaintenanceRegroup(float ownMetal,float enemyMetal,
+        float disadvantageRatio,bool ownCanFire,bool enemyCanFire) {
+        return !ownCanFire && enemyCanFire
+            && ActiveFleetRegroup(ownMetal,enemyMetal,disadvantageRatio);
+    }
+    bool BoundedFleetRelease(bool maintenance,int elapsedSeconds,int waitSeconds) {
+        return maintenance && waitSeconds>=0 && elapsedSeconds>=waitSeconds;
+    }
     bool LegionFrigateHoverCovered(int frigates,int scouts,int destroyers,int scoutsPerFrigate) {
         return frigates<=0 || destroyers>0
             || scoutsPerFrigate>0 && scouts>=frigates*scoutsPerFrigate;
@@ -376,6 +394,22 @@ namespace SeaMath {
         const int wanted=One+(cruisers-after)/per;
         return wanted<maximum ? wanted : maximum;
     }
+    // Cruiser growth must not become a hard cap, but a new cruiser cannot skip
+    // the capital cover ratio expected for the current fleet.
+    int CruiserGrowthTarget(int cruisers,int battleships,int minimum,int desired,int per,int maximum) {
+        if (cruisers<minimum) return minimum;
+        const int capital=CapitalTarget(cruisers,minimum,per,maximum);
+        if (battleships<capital) return cruisers;
+        return desired>minimum ? desired : minimum;
+    }
+    bool T2TransitionHold(bool yardReady,bool workforceReady,bool yardLost,bool contested,
+        int combatHulls,int releaseHulls) {
+        return yardReady && workforceReady && !yardLost && !contested
+            && releaseHulls>0 && combatHulls<releaseHulls;
+    }
+    bool ObservationCurrent(int frame,int seen,int memoryFrames) {
+        return memoryFrames>Zero && frame>=seen && frame-seen<=memoryFrames;
+    }
     bool FlagshipReady(float fleetMetal,int cruisers,int battleships,int flagships,
         int maximum,int cruisersRequired,int battleshipsRequired,float minimumFleet,
         bool holdingWater,bool subsSafe) {
@@ -501,6 +535,10 @@ namespace SeaMath {
         if (fleet<MinimumRecoveryFleetMetal || perIncome<=Zero || perFleet<=Zero) return Zero;
         const int economy=int(income/perIncome), navy=int(fleet/perFleet);
         return One+(economy<navy ? economy : navy);
+    }
+    int RecoveryProductionTarget(int opportunity,int economy,int maximum) {
+        const int target=AiMax(0,AiMax(opportunity,economy));
+        return maximum>0 ? AiMin(target,maximum) : target;
     }
     bool SeaplaneNext(bool enabled, bool advancedShipyardFinished, int platforms, int queued) {
         return enabled && advancedShipyardFinished && platforms==Zero && queued==Zero;

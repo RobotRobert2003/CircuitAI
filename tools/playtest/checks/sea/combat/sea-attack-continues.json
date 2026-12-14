@@ -4,7 +4,9 @@
     {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
     {"key": "six-attack", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=6 ", "scope": "any", "by_minute": 2},
     {"key": "losses", "pattern": "\\[SeaArena\\].*fixture_removed team=0 unit=armroy count=4", "scope": "any", "after_key": "six-attack", "by_minute": 2},
-    {"key": "two-continue", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=2 ", "scope": "any", "after_key": "losses", "by_minute": 4}
+    {"key": "loss-recovery", "pattern": "SEA_RECOVERY_WAIT: members=2 target=6", "scope": "any", "after_key": "losses", "by_minute": 2},
+    {"key": "recovered-resume", "pattern": "SEA_RECOVERY: fleet resume live=2 target=6 committed=6 compact=(0|1)", "scope": "any", "after_key": "loss-recovery", "by_minute": 4},
+    {"key": "lane-resume", "pattern": "\\[NativeTaskDebug\\].*live_power=45\\..*activity=assigned coast lane active", "scope": "any", "after_key": "recovered-resume", "by_minute": 5}
   ],
   "forbid": [
     {"key": "minimum-return", "pattern": "hold below minimum attack ships|attack admission waits for minimum pack ships=2", "scope": "any", "after_key": "six-attack"},
