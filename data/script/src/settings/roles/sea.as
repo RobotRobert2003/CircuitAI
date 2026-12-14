@@ -408,6 +408,9 @@ namespace Sea {
             float ActiveFleetRegroupRatio = 1.5f;
             float FleetAverageHealthFallback = 0.0f;
             float FleetAverageHealthResume = 0.0f;
+            // Owner 2026-12-14: hold a wave while the last enemy fleet that engaged ours on this
+            // water body exceeds this share of our living ships' and subs' metal there (0 = off).
+            float FleetStrengthAttackShare = 0.0f;
             int FleetReleaseCount = 7;
             int FleetReleaseSeconds = 60;
             int FleetHarborReleaseSeconds = 1;

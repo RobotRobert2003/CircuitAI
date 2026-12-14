@@ -741,10 +741,21 @@ void CAttackTask::AdvanceNavalLane()
     const int frame = manager->GetCircuit()->GetLastFrame();
     const AIFloat3& start = leader->GetPos(frame);
     const float minimumLeg = 600.f;
-    AIFloat3 waypoint = pPath->posPath.back();
-    for (const AIFloat3& point : pPath->posPath) {
-        if (point.SqDistance2D(start) >= SQUARE(minimumLeg)) {
-            waypoint = point;
+    // 2026-12-14: walk from the route point nearest the leader, never from the route start.
+    // Searching from index 0 picked a point BEHIND the fleet once it was 600 past the start,
+    // so a targetless fleet turned back every 3 s and crept ~600 per 30 s route refresh.
+    // O(P) over the route's P points, every 3 s per naval attack squad.
+    const auto& points = pPath->posPath;
+    size_t nearest = 0;
+    float nearestD = std::numeric_limits<float>::max();
+    for (size_t i = 0; i < points.size(); ++i) {
+        const float d = points[i].SqDistance2D(start);
+        if (d < nearestD) { nearestD = d; nearest = i; }
+    }
+    AIFloat3 waypoint = points.back();
+    for (size_t i = nearest; i < points.size(); ++i) {
+        if (points[i].SqDistance2D(start) >= SQUARE(minimumLeg)) {
+            waypoint = points[i];
             break;
         }
     }

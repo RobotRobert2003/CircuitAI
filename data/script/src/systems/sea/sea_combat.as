@@ -120,6 +120,11 @@ namespace SeaCombat {
     dictionary fleetHealthFallback;
     dictionary waveRearmUnits;
     dictionary legionHoverHold;
+    // Owner 2026-12-14 fleet-strength rule: per water body, the metal of the last enemy fleet
+    // (mobile armed ships/subs + unidentified sonar contacts) seen engaging one of our groups.
+    dictionary lastEnemyFleetMetal;
+    dictionary lastEnemyFleetFrame;
+    dictionary strengthHoldLog;
     bool LightAssaultUnit(int id) { return lightAssaultUnits.exists(""+id); }
     bool T2AAUnit(const CCircuitDef@ d) {
         return d !is null
@@ -717,7 +722,63 @@ namespace SeaCombat {
             if (armed) enemy+=aiBattle.GetSeaForceCost(i);
             else if ((flags&16)!=0) enemy+=Global::RoleSettings::Sea::UnknownSubContactMetal;
         }
+        if (enemy>0) RecordEnemyFleet(body,enemy);
         return true;
+    }
+    void RecordEnemyFleet(int body,float metal) {
+        if (body<0 || metal<=0) return;
+        const string key=""+body;
+        double previous=0; lastEnemyFleetMetal.get(key,previous);
+        int64 seen=-100000; lastEnemyFleetFrame.get(key,seen);
+        // One engagement is sampled by several groups on the same frame: keep the largest.
+        if (int(seen)==ai.frame && previous>=double(metal)) return;
+        lastEnemyFleetMetal.set(key,double(metal));
+        lastEnemyFleetFrame.set(key,int64(ai.frame));
+    }
+    float LastEnemyFleet(int body) {
+        double metal=0; lastEnemyFleetMetal.get(""+body,metal);
+        return float(metal);
+    }
+    // Every living ship and submarine of ours (combat hulls, not construction ships) on the body.
+    float OwnFleetMetal(int body) {
+        float metal=0;
+        for (uint i=0;i<owned.length();++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(owned[i]);
+            if (u is null || u.GetBuildProgress()<1) continue;
+            const CCircuitDef@ d=u.circuitDef;
+            if (!d.IsMobile() || d.IsAbleToFly() || d.GetBuildSpeed()>0) continue;
+            if (!(d.HasSurfToWater() || d.HasSubToWater() || d.HasSurfToLand() || d.HasSubToLand()))
+                continue;
+            const AIFloat3 p=u.GetPos(ai.frame);
+            if (aiBattle.WaterBody(p,false)!=body) continue;
+            metal+=d.costM;
+        }
+        return metal;
+    }
+    bool FleetStrengthReady(FleetPacket@ packet) {
+        if (packet is null || packet.lightAssault || packet.phase==3) return true;
+        const float share=Global::RoleSettings::Sea::FleetStrengthAttackShare;
+        const float enemy=LastEnemyFleet(packet.body);
+        const float own=OwnFleetMetal(packet.body);
+        const bool ready=SeaMath::FleetStrengthAllowsAttack(enemy,own,share);
+        const string key=""+packet.body;
+        int64 logged64=-100000; strengthHoldLog.get(key,logged64);
+        const int logged=int(logged64);
+        if (!ready && ai.frame-logged>=10*SECOND) {
+            strengthHoldLog.set(key,int64(ai.frame));
+            int64 seen64=-100000; lastEnemyFleetFrame.get(key,seen64);
+            const int seen=int(seen64);
+            GenericHelpers::LogUtil("[SEA][Strength] holding body="+packet.body
+                +" ships="+packet.ids.length()+" enemyFleet="+int(enemy)
+                +" seenAgo="+((ai.frame-seen)/SECOND)+"s ownFleet="+int(own)
+                +" share="+share,1);
+        } else if (ready && logged>=0 && enemy>0) {
+            strengthHoldLog.set(key,int64(-100000));
+            GenericHelpers::LogUtil("[SEA][Strength] attack body="+packet.body
+                +" ships="+packet.ids.length()+" enemyFleet="+int(enemy)
+                +" ownFleet="+int(own),1);
+        }
+        return ready;
     }
     bool LocalEnemyInRange(int body,const PacketGroup@ group) {
         if (group is null || group.ids.length()==0 || body<0) return false;
@@ -965,10 +1026,16 @@ namespace SeaCombat {
             int localMembers=0,totalMembers=0;
             const float averageHealth=FleetAverageHealth(group,body,contact,combatCentre,
                 localMembers,totalMembers);
+            const bool healthWasActive=fleetHealthFallback.exists(""+body);
             const bool healthFallback=mainAttack
                 && FleetHealthFallback(body,averageHealth,localMembers,totalMembers);
             if (healthFallback) for (uint member=0;member<group.ids.length();++member)
                 waveRearmUnits.set(""+group.ids[member],true);
+            // Owner 2026-12-14: a resumed fleet is free again; the rearm mark must not outlive
+            // the fallback (it used to last until a bigger wave launched).
+            else if (mainAttack && healthWasActive)
+                for (uint member=0;member<group.ids.length();++member)
+                    waveRearmUnits.delete(""+group.ids[member]);
             int frigates=0,scouts=0,destroyers=0;
             const bool unsupportedHover=mainAttack
                 && LegionFrigateHoverUnsafe(group,body,frigates,scouts,destroyers);
@@ -1008,6 +1075,7 @@ namespace SeaCombat {
             LogPacketTierTwoHold(packet);
             return false;
         }
+        if (!homeDefense && !FleetStrengthReady(packet)) return false;
         if (!homeDefense && !PacketCapitalCoreReady(packet)) {
             GenericHelpers::LogUtil("[SEA][Packet] holding T2 hulls for "
                 +int(Global::RoleSettings::Sea::T2PacketRequiredCruisers)+" cruisers and "
@@ -1109,6 +1177,7 @@ namespace SeaCombat {
                 LogPacketTierTwoHold(packet);
                 continue;
             }
+            if (!harborDefense && packet.phase==0 && !FleetStrengthReady(packet)) continue;
             if (packet.phase==0) {
                 if (harborDefense) {
                     if (harborReleaseReady
@@ -1392,6 +1461,7 @@ namespace SeaCombat {
         fleetHealthFallback.deleteAll();
         waveRearmUnits.deleteAll();
         legionHoverHold.deleteAll();
+        lastEnemyFleetMetal.deleteAll(); lastEnemyFleetFrame.deleteAll(); strengthHoldLog.deleteAll();
         for (uint i=0;i<owned.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
             if (unit !is null) unit.SetRetreatWaypoint(AIFloat3(0,0,0),-1,-1);

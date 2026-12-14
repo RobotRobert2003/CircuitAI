@@ -382,15 +382,18 @@ namespace Main {
         Global::RoleSettings::Sea::SquadOpposingStarts = true;
         Global::RoleSettings::Sea::SquadMinShips = 5;
         Global::RoleSettings::Sea::ActiveFleetRegroupRatio = 1.5f;
-        Global::RoleSettings::Sea::FleetAverageHealthFallback = 0.60f;
-        Global::RoleSettings::Sea::FleetAverageHealthResume = 0.70f;
+        // Owner 2026-12-14: no fleet-health fallback (it parked fleets at the rally); waves are
+        // held only by the fleet-strength rule below.
+        Global::RoleSettings::Sea::FleetAverageHealthFallback = 0.0f;
+        Global::RoleSettings::Sea::FleetAverageHealthResume = 0.0f;
+        Global::RoleSettings::Sea::FleetStrengthAttackShare = 0.90f;
         Global::RoleSettings::Sea::FleetHarborReleaseSeconds = 1;
         Global::RoleSettings::Sea::LightAssaultNoRetreat = true;
         Global::RoleSettings::Sea::SquadBreakoutShips = 20;
         Global::RoleSettings::Sea::SquadBreakoutStartSeconds = 900;
         Global::RoleSettings::Sea::SquadBreakoutStep = 5;
         Global::RoleSettings::Sea::SquadBreakoutSeconds = 30;
-        Global::RoleSettings::Sea::SquadWaveGrowth = 2;
+        Global::RoleSettings::Sea::SquadWaveGrowth = 0;   // owner 2026-12-14: no growing waves
         Global::RoleSettings::Sea::SquadSharedWaypoint = true;
         Global::RoleSettings::Sea::SquadAttackWaypointMaximum = 4;
         Global::RoleSettings::Sea::SquadLossShare = 0.4f;
@@ -447,7 +450,7 @@ namespace Main {
         Global::RoleSettings::Sea::FlagshipRequiredCruisers = 15;
         Global::RoleSettings::Sea::FlagshipRequiredBattleships = 5;
         Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
-        Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 2;
+        Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 0;   // owner 2026-12-14: fixed 2, no ratchet
         Global::RoleSettings::Sea::MissileShipMinimumFrontlineT2 = 0;  // owner 12-13 fleet plan: 3 cruisers per missile ship from the first packet (PR #93 had 10)
         Global::RoleSettings::Sea::FrigateDestroyerScreen = true;
         Global::RoleSettings::Sea::LegionFrigateHoverScoutsPerShip = 2;

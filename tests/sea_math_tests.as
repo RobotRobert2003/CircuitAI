@@ -61,6 +61,13 @@ void test_main_fleet_wave_grows_from_actual_committed_ship_count() {
     Check(SeaMath::FleetWaveMinimum(0,5,2)==5);
     Check(SeaMath::FleetWaveMinimum(3,5,2)==5);
     Check(SeaMath::FleetWaveMinimum(11,5,2)==13);
+    Check(SeaMath::FleetWaveMinimum(68,5,0)==5);   // growth 0: fixed minimum, no ratchet
+    Check(SeaMath::TierTwoWaveMinimum(true,7,2,0)==2);
+    Check(SeaMath::FleetStrengthAllowsAttack(0.0f,1000.0f,.9f));
+    Check(SeaMath::FleetStrengthAllowsAttack(900.0f,1000.0f,.9f));
+    Check(!SeaMath::FleetStrengthAllowsAttack(901.0f,1000.0f,.9f));
+    Check(!SeaMath::FleetStrengthAllowsAttack(10.0f,0.0f,.9f));
+    Check(SeaMath::FleetStrengthAllowsAttack(5000.0f,1000.0f,0.0f));
 }
 void test_missile_ship_waits_for_ten_completed_frontline_t2() {
     Check(SeaMath::MissileShipProductionReady(0,0));
