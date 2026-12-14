@@ -180,6 +180,9 @@ void CAttackTask::Update()
 		if (capture) seaDecision.activity = "casualty recovery patrol";
 		return;
 	}
+	// 2026-12-13: a fleet hand-off can leave this task without a leader before the scheduler
+	// removes it (Glacial Gap headless crash: GetMergeTask -> IsMergeSafe -> null leader).
+	if (leader == nullptr) return;
 
 	/*
 	 * Merge tasks if possible

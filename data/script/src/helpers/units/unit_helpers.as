@@ -1905,6 +1905,16 @@ namespace UnitHelpers {
         return ids;
     }
 
+    // Advanced construction subs: armacsub and coracsub ("Advanced Construction Sub") and
+    // leganavyconsub ("Advanced Construction Submarine"), names checked against BAR's
+    // language/en/units.json 2026-12-12. Name compares only: no array built per call.
+    bool IsAdvancedConSub(const CCircuitDef@ d)
+    {
+        if (d is null) return false;
+        const string n = d.GetName();
+        return n == "armacsub" || n == "coracsub" || n == "leganavyconsub";
+    }
+
     // Side-specific aircraft plant names
     string GetT1AirPlantForSide(const string &in side)
     {

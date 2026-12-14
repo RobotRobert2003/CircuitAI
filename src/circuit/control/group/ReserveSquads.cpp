@@ -327,8 +327,9 @@ void CBattleSquads::DecideReserve(Squad& s, const BattleSquadTemplate& t, const 
         int pick = -1; float pickD = 0.f;
         if (!reserveGuns.empty()) for (int i : nearby) {
             const auto& c = contacts[i];
+            // Owner 2026-12-13 (D1): a snipe is fire from range; the gun's stand spot must be in reach, not the target.
             if (c.def == nullptr || c.ghost || c.mobile || !c.armed || c.def->IsAbleToFly() || c.pos.y < -20.f
-                || !GroundReachable(s, c.pos) || wet(c.pos)) continue;
+                || wet(c.pos)) continue;
             if (!c.def->IsRoleArty() && c.groundRange < t.snipeMinRange) continue;
             const float d = c.pos.SqDistance2D(s.post);
             if (d > snipe2 || (pick >= 0 && d >= pickD)) continue;

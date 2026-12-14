@@ -27,7 +27,10 @@ namespace EarlyMexUpgraders {
 
     bool IsT2Constructor(CCircuitUnit@ u) {
         return u !is null && u.circuitDef !is null && u.circuitDef.IsMobile()
-            && !UnitHelpers::IsCommander(u.circuitDef) && UnitHelpers::GetConstructorTier(u.circuitDef) == 2;
+            && !UnitHelpers::IsCommander(u.circuitDef) && UnitHelpers::GetConstructorTier(u.circuitDef) == 2
+            // owner 2026-12-12: an advanced con sub is never a mex upgrader (live Supreme Isthmus: coracsub
+            // 3586 assisted land mex upgrades from the shore); SEA's own ladder upgrades its water mexes
+            && !UnitHelpers::IsAdvancedConSub(u.circuitDef);
     }
 
     bool IsAir(const string &in name) {
@@ -393,11 +396,8 @@ namespace EarlyMexUpgraders {
         array<string> names = UnitHelpers::GetT2BotConstructors(side);
         array<string> veh = UnitHelpers::GetT2VehicleConstructors(side);
         for (uint i = 0; i < veh.length(); ++i) names.insertLast(veh[i]);
-        if (Global::AISettings::Role != AiRole::TECH) {
-            names.insertLast(UnitHelpers::GetT2AirConstructorNameForSide(side));
-            array<string> sea = UnitHelpers::GetAllT2SeaConstructors();
-            for (uint i = 0; i < sea.length(); ++i) names.insertLast(sea[i]);
-        }
+        // owner 2026-12-12: no advanced con subs for mex upgrades (a T2 shipyard builds none for this program)
+        if (Global::AISettings::Role != AiRole::TECH) names.insertLast(UnitHelpers::GetT2AirConstructorNameForSide(side));
         for (uint i = 0; i < names.length(); ++i) {
             CCircuitDef@ d = ai.GetCircuitDef(names[i]);
             if (d is null || !factory.circuitDef.CanBuild(d) || !d.IsAvailable(ai.frame)) continue;

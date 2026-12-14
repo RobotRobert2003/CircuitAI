@@ -20,7 +20,8 @@ namespace FrontMexUp {
 
     bool IsT2Constructor(CCircuitUnit@ u) {
         return u !is null && u.circuitDef !is null && u.circuitDef.IsMobile()
-            && !UnitHelpers::IsCommander(u.circuitDef) && UnitHelpers::GetConstructorTier(u.circuitDef) == 2;
+            && !UnitHelpers::IsCommander(u.circuitDef) && UnitHelpers::GetConstructorTier(u.circuitDef) == 2
+            && !UnitHelpers::IsAdvancedConSub(u.circuitDef);   // owner 2026-12-12: subs take no land work
     }
 
     CCircuitDef@ Moho(CCircuitUnit@ u) {

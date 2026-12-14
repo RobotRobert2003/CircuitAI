@@ -31,8 +31,10 @@ namespace TechRushSquad {
     // Owner 2026-12-12: Armada (Razorback + Vanguard) and Cortex (Shiva + Catapult) stand closer: screen
     // nearer the guns, utility between them (T3RushSquadCloseTemplate); Legion keeps t3_rush. O(1).
     string TemplateFor(const string &in side) {
-        const string close = Global::RoleSettings::Tech::T3RushSquadCloseTemplate;
-        if ((side == "armada" || side == "cortex") && close != "" && BattleSquads::Has(close)) return close;
+        // owner 2026-12-12 later: Legion's Daedalus + Myrmidon get their own close template (with a screen leash)
+        const string close = side == "legion" ? Global::RoleSettings::Tech::T3RushSquadCloseTemplateLegion
+                                              : Global::RoleSettings::Tech::T3RushSquadCloseTemplate;
+        if (close != "" && BattleSquads::Has(close)) return close;
         return "t3_rush";
     }
 

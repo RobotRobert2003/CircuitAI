@@ -23,6 +23,8 @@
 #include "../systems/construction/idle_reclaim.as"
 #include "../systems/construction/lolcannon.as"
 #include "../systems/construction/early_mex_upgraders.as"
+#include "../systems/sea/sub_land_guard.as"
+#include "../systems/sea/sea_con_safety.as"
 #include "../systems/construction/tech_air_squads.as"
 #include "../systems/construction/tech_gantry_fill.as"
 #include "../systems/construction/lrpc_block.as"
@@ -2022,9 +2024,19 @@ namespace Builder {
 			return;
 		}
 		GenericHelpers::LogUtil("[BUILDER] AiTaskAssigned id=" + unit.id, 4);
+		SubLandGuard::Assigned(unit);   // owner 2026-12-12: reports a land task handed to an advanced con sub
 	}
 
+	// owner 2026-12-12: advanced construction subs never take land work, from any program
+	// below (sub_land_guard.as); every other builder's answer passes through unchanged
 	IUnitTask@ AiMakeTask(CCircuitUnit@ u) {
+		IUnitTask@ t = AiMakeTaskAny(u);
+		if (u is null) return t;
+		@t = SubLandGuard::Filter(u, t);
+		return SeaConSafety::Filter(u, t);   // owner 2026-12-12: no work inside a seen enemy ship's reach
+	}
+
+	IUnitTask@ AiMakeTaskAny(CCircuitUnit@ u) {
         IUnitTask@ defensive = DefensiveGroups::BuilderTask(u);
         if (defensive !is null) return defensive;
 		// Ferry gifts belong to logistics before shared spam/track providers.
@@ -2612,6 +2624,7 @@ namespace Builder {
 		if (Team::Recovery::OnUnitAdded(unit)) return;
 		Team::TrappedLift::BuilderAdded(unit);   // owner 2026-12-06: watched for getting penned in
 		LolCannon::UnitAdded(unit);   // owner, 2026-10-21: the lolcannon crew is claimed as it comes out
+		SeaConSafety::Added(unit);    // owner 2026-12-12: naval constructors keep out of seen ships' reach
 
 		// Role-independent, like the mex bookkeeping in AiTaskAdded: SEA counts
 		// its construction ships here, TACTICAL unlocks its shipyard caps the
@@ -3003,6 +3016,7 @@ namespace Builder {
 		if (unit is null) return;
 
 		Team::SeaAssist::OnUnitRemoved(unit);
+		SeaConSafety::Removed(unit);
 		Team::TrappedLift::BuilderRemoved(unit);
 		Team::TrappedCommander::CommanderRemoved(unit);   // owner 2026-12-07: a lifted commander lost
 		IdleReclaim::UnitRemoved(unit); // a lost unit marks a wreck site

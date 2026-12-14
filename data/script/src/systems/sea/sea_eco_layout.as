@@ -1,4 +1,5 @@
 #include "sea_economy.as"
+#include "sea_eco_pad.as"
 
 // SEA owns policy/state; the native reservation layer owns the pins.
 namespace SeaEcoLayout {
@@ -39,7 +40,7 @@ namespace SeaEcoLayout {
     }
     void Reset() {
         ready=false; blocks.resize(0); exits.deleteAll(); cursor=0; nextSearch=0; backoff=10; dynamic=false; dynamicCursor=0;
-        templateCursor=0; nextTemplate=0;
+        templateCursor=0; nextTemplate=0; failedSweeps=0; SeaEcoPad::Reset();
     }
     void Init() {
         if (ready) return;
@@ -268,6 +269,8 @@ namespace SeaEcoLayout {
         return true;
     }
     int templateCursor=0, nextTemplate=0;
+    // Full template sweeps that found no site (SeaEcoPad fires its fallback after Sea::EcoPadAfterSweeps).
+    int failedSweeps=0;
     AIFloat3 clearingTemplate(-1,0,-1);
     int clearingFacing=-1, clearingBody=-1;
     bool PlanTemplate(CCircuitUnit@ builder) {
@@ -330,13 +333,13 @@ namespace SeaEcoLayout {
             }
         }
         if (templateCursor>=84) {
-            templateCursor=0; nextTemplate=ai.frame+30*SECOND;
+            templateCursor=0; nextTemplate=ai.frame+30*SECOND; ++failedSweeps;
             GenericHelpers::LogUtil("[SEA][EcoBlock] T2 template did not fit; retrying later"+TemplateFailureSummary(),1);
         }
         return false;
     }
     bool Preplan() {
-        if (!Global::RoleSettings::Sea::T2EconomyTemplate) return false;
+        if (!Global::RoleSettings::Sea::T2EconomyTemplate || SeaEcoPad::Active()) return false;
         for (uint i=0;i<blocks.length();++i)
             if (blocks[i].zone>0
                 && (blocks[i].fusionBand>0 || blocks[i].fusion>=0)) return false;
@@ -434,6 +437,8 @@ namespace SeaEcoLayout {
             templateReserved=templateReserved || b.fusionBand>0;
         }
         if (Harbor().x>=0 && !templateReserved) Preplan();
+        // owner 2026-12-13: the FRONT-style pad once the template has failed (sea_eco_pad.as)
+        SeaEcoPad::Tick(failedSweeps,templateReserved);
         if (!any && !Global::RoleSettings::Sea::T2EconomyTemplate) Plan();
     }
     IUnitTask@ Nano(CCircuitUnit@ u, Block@ b, CCircuitDef@ work, bool preparing=false, int minimum=0) {
@@ -477,7 +482,7 @@ namespace SeaEcoLayout {
                     : Global::RoleSettings::Sea::FusionMinimumTurrets);
             if (task !is null) { Save(i); return task; }
         }
-        return null;
+        return SeaEcoPad::Turret(u);
     }
     // D-344: reserve a small zone beside block b (ring around its centre at
     // the block's edge, never forward of the harbor, teammates' cells shrunk
@@ -529,7 +534,8 @@ namespace SeaEcoLayout {
             IUnitTask@ task=SeaLayout::Pinned(d,slot,kind,Task::Priority::NORMAL);
             if (task is null) continue;
             b.active=true; Save(i);
-            GenericHelpers::LogUtil("[SEA][EcoBlock] build="+d.GetName()+" slot="+slot+" group="+b.group+" template",1);
+            GenericHelpers::LogUtil("[SEA][EcoBlock] build="+d.GetName()+" slot="+slot+" group="+b.group+" template at "+SeaEcoPad::Clock(ai.frame)
+                +" | eco turrets used "+(aiTerrainMgr.GetGroupCount(b.group,false)-aiTerrainMgr.GetGroupCount(b.group,true))+" of "+aiTerrainMgr.GetGroupCount(b.group,false),1);
             return task;
         }
         return null;
@@ -560,6 +566,8 @@ namespace SeaEcoLayout {
             bool held=false;
             IUnitTask@ task=PlaceTemplate(u,d,kind,reactor,held);
             if (task !is null || held) return task;
+            // With the fallback pad planned, the pad is the geometry owner (sea_eco_pad.as).
+            if (SeaEcoPad::Active()) return SeaEcoPad::Place(u,d,kind);
             if (PlanTemplate(u)) return PlaceTemplate(u,d,kind,reactor,held);
             // T2 conversion and reactors have one exact geometry owner.
             return null;

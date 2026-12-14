@@ -115,7 +115,7 @@ namespace SeaSubmarines {
         if (screenDistance>1 && targetPosition.x>=0) {
             direction=AIFloat3(-direction.x/screenDistance,0,-direction.z/screenDistance);
             const float desired=AiMax(0.0f,AiMin(
-                AiMax(0.0f,range*.90f),
+                AiMax(0.0f,range*Global::RoleSettings::Sea::SubmarineBattleRangeFraction),
                 screenDistance+Global::RoleSettings::Sea::SubmarineBattleRearGap));
             station=targetPosition+(from-targetPosition).Normalize2D()*desired;
             station.y=0;

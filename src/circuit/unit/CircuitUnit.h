@@ -312,6 +312,11 @@ private:
     int sentFireFrame=-100000, sentMoveFrame=-100000, sentCloakFrame=-100000;
     bool RepeatState(int& sent, int& sentFrame, int value);
     int commMoveFrame=-100000; // owner 2026-10-24: last new commander MOVE
+    // Owner 2026-12-12 (Supreme Isthmus lag, throttle C): the last plain (non-queued) MOVE we sent and when.
+    // The same goal (within MOVE_FLOOR_RADIUS) is not resent within MOVE_FLOOR_FRAMES while that order is
+    // still live or the unit has gone idle (CmdMoveTo).
+    int plainMoveFrame=-100000;
+    springai::AIFloat3 plainMoveGoal{-1.f,0.f,-1.f};
     // Owner 2026-12-02: the 2-waypoint catch-all counts the orders this unit was
     // sent since its last queue replace in the SAME frame: the engine queue is
     // stale until the server echoes them (MoveQueueFull, NoteMoveOrder).
