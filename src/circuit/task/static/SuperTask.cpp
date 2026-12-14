@@ -2101,7 +2101,7 @@ void CSuperTask::ArcScan(CCircuitUnit* unit, std::vector<tier::Candidate>& cands
 	CCircuitDef* cdef = unit->GetCircuitDef();
 	for (size_t i = 0; i < cands.size(); ++i) {
 		const SEnemyData& e = *datas[i];
-		const float r = battle->CannonArcBlock(cdef, position, e.pos, tierArcMuzzle, tierArcStep);
+		const float r = battle->CannonArcBlockClear(cdef, position, e.pos, tierArcMuzzle, tierArcStep, tierArcClearance);
 		if (r == -2.f) return;   // not a cannon: nothing to test
 		const int at = (r > 0.f) ? std::max(1, int(r)) : 0;
 		const auto logged = tierArcLogged.find(e.id);

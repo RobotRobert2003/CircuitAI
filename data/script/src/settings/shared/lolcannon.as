@@ -79,6 +79,11 @@ namespace LolCannon {
     bool ArcCheck = true;
     int ArcNeed = 2;
     float ArcStep = 48.0f;
+    // owner 2026-12-14 (All That Glitters, AI 8's Calamity: fire arcs that cleared a hill crest by 1-6 elmos lost
+    // 40-80% of their shells to it): the shell must pass at least ArcClearance elmos over the ground, in the site
+    // search and in fire-target choice alike (aiBattle.CannonArcBlockClear; the last 96 elmos before the target,
+    // where the shell comes down onto the target's ground, keep the plain test). 0 = the old test.
+    float ArcClearance = 16.0f;
     float ArcMuzzleRagnarok = 133.0f;   // armvulc.s3o flare piece
     float ArcMuzzleCalamity = 118.0f;   // corbuzz.s3o spindle (its six flares turn round it, 59..177)
     int ArcCacheSeconds = 120;

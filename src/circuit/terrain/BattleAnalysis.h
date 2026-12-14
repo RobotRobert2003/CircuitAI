@@ -105,6 +105,10 @@ public:
 	// O(apex / step) heightmap reads, early exit on the first block.
 	float CannonArcBlock(const CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to,
 		float muzzle, float step) const;
+	// The same test with `clearance` elmos kept between the shell and the ground (owner 2026-12-14: 16), except
+	// on the last 96 elmos before the target, where the shell comes down onto the target's ground.
+	float CannonArcBlockClear(const CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to,
+		float muzzle, float step, float clearance) const;
 	float HeightAbove(const springai::AIFloat3& pos, float radius) const;  // height minus the ring's mean at radius
 	// Owner 2026-11-24 (Swirly Rock: AI 8 Tzars and Daedalus kept going for a Persecutor on a
 	// high cliff their shots can't reach): predictive reachability, asked BEFORE a target is

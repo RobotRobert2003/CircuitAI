@@ -102,6 +102,8 @@ public:
 	// script's site search (LolCannon::ArcOk) uses; a blocked one falls `penalty` tiers and adds no
 	// metal to its area. penalty 0: off (the Starfall's high arc is not tested).
 	void SetTierArc(int penalty, float muzzle, float step);
+	// owner 2026-12-14: the shell must pass this many elmos over the ground (CannonArcBlockClear)
+	void SetTierArcClearance(float clearance) { tierArcClearance = std::max(0.f, clearance); }
 	// Owner 2026-11-24 (Starfall held a target 6020 away that its shells could not reach):
 	// roster targets count only within the engine's height-aware reach (CBattleAnalysis::ReachFrom)
 	// from the gun's aim-from piece, aimHeight above its base, less `margin` elmos; a gun on
@@ -305,6 +307,7 @@ private:
 	int tierArcPenalty = 0;            // off until the script sets it
 	float tierArcMuzzle = 120.f;
 	float tierArcStep = 48.f;
+	float tierArcClearance = 0.f;
 	std::unordered_map<int, int> tierArcLogged;           // candidate id -> blocked distance last logged (0 clear)
 	void ArcScan(CCircuitUnit* unit, std::vector<tier::Candidate>& cands, const std::vector<const SEnemyData*>& datas);
 	std::unordered_map<int, tier::Dwell> tierDwellByDef;   // def id -> dwell line

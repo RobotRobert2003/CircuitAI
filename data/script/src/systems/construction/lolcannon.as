@@ -1175,7 +1175,7 @@ namespace LolCannon {
         double v = 0.0;
         if (arcCache.get(key, v)) { ++arcHits; return float(v); }
         ++arcCalls;
-        const float r = aiBattle.CannonArcBlock(gun, from, to, muzzle, Global::LolCannon::ArcStep);
+        const float r = aiBattle.CannonArcBlockClear(gun, from, to, muzzle, Global::LolCannon::ArcStep, AiMax(0.0f, Global::LolCannon::ArcClearance));
         arcCache.set(key, double(r));
         return r;
     }
@@ -2716,6 +2716,7 @@ namespace LolCannon {
         // owner 2026-11-23: fire targets get the site search's arc test (ArcMuzzle < 0: Starfall, or ArcCheck off)
         const float arcMuzzle = ArcMuzzle(u.circuitDef);
         st.SetTierArc(arcMuzzle >= 0.0f ? AiMax(0, Global::LolCannon::ArcFireTierPenalty) : 0, AiMax(0.0f, arcMuzzle), Global::LolCannon::ArcStep);
+        st.SetTierArcClearance(AiMax(0.0f, Global::LolCannon::ArcClearance));   // owner 2026-12-14: 16 elmos, as the site search
         // owner 2026-11-24: roster targets only within the height-aware reach, a target never held without a shot
         st.SetTierReach(AimHeight(u.circuitDef), Global::LolCannon::ReachMargin, Global::LolCannon::NoFireSeconds, Global::LolCannon::NoFireSkipSeconds);
         if (Global::LolCannon::ShieldMax <= 0) return;
