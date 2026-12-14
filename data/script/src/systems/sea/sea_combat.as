@@ -611,6 +611,7 @@ namespace SeaCombat {
             CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
             if (!MainFleetUnit(unit) || unit is null || unit.task is null
                 || PacketTask(unit.task) || unit.task.IsExternalControlled()
+                || harborDefenseActive.exists(""+unit.id)
                 || unit.task.GetType()==int(Task::Type::PLAYER)
                 || unit.task.GetType()==int(Task::Type::RETREAT)) continue;
             IFighterTask@ fighter=cast<IFighterTask>(unit.task);
@@ -823,7 +824,8 @@ namespace SeaCombat {
             if (targetDef is null || targetDef.GetBuildSpeed()>0 || targetDef.IsAbleToFly())
                 continue;
             const AIFloat3 target=aiBattle.GetSeaForcePos(i);
-            if (nearHome && MapHelpers::SqDist(target,home)<=homeRadius*homeRadius) {
+            if (SeaMath::HarborDefenseThreat(
+                    nearHome,MapHelpers::SqDist(target,home),homeRadius)) {
                 homeThreat=true;
                 return true;
             }
@@ -998,9 +1000,9 @@ namespace SeaCombat {
                 GenericHelpers::LogUtil("[SEA][LightAssault] harbor-defense return unit="
                     +unit.id,1);
             }
-            if (MainFleetUnit(unit) && emergencyAttack && homeThreat)
+            if (MainFleetUnit(unit) && harborDefenseUnits.exists(""+unit.id) && homeThreat)
                 harborDefenseActive.set(""+unit.id,true);
-            else if (MainFleetUnit(unit) && emergencyAttack
+            else if (MainFleetUnit(unit) && harborDefenseUnits.exists(""+unit.id)
                 && harborDefenseActive.exists(""+unit.id)) {
                 harborDefenseActive.delete(""+unit.id);
                 GenericHelpers::LogUtil("[SEA][MainFleet] harbor-defense clear unit="
@@ -1089,8 +1091,10 @@ namespace SeaCombat {
             Global::RoleSettings::Sea::TaskForceRadius,
             Global::RoleSettings::Sea::AlliedHarborDefenseRadius,homeDefense)) return false;
         if (homeDefense) {
-            for (uint i=0;i<ids.length();++i)
+            for (uint i=0;i<ids.length();++i) {
                 harborDefenseUnits.set(""+ids[i],true);
+                harborDefenseActive.set(""+ids[i],true);
+            }
         }
         if (homeDefense && packet.lightAssault) {
             for (uint i=0;i<ids.length();++i)
@@ -1145,7 +1149,9 @@ namespace SeaCombat {
             const int minimum=PacketMinimum(packet);
             PacketGroup@ current=PacketGroup();
             PacketGroupForTask(packet.gather,packet.body,current);
-            const bool harborDefense=HarborThreat(current,packet.body);
+            bool homeThreat=false;
+            HarborThreat(current,packet.body,homeThreat);
+            const bool harborDefense=homeThreat;
             const bool harborReleaseReady=harborDefense
                 && ai.frame-packet.started
                     >=AiMax(0,Global::RoleSettings::Sea::FleetHarborReleaseSeconds)*SECOND;
