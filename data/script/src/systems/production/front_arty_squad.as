@@ -63,6 +63,7 @@ namespace FrontArtySquad {
         int paceSince;          // frame the lead began pacing for a member short of its place, -1 when not
         bool ghostHeld;         // held or backing out at ghost porc reach (owner, 2026-11-02), for the log
         int native;             // owner 2026-11-24: the native battle squad (-1: this script squad moves itself)
+        bool keepLane;          // owner 2026-12-14: never switched off its own lane (lane porc artillery squads)
     }
     array<Squad@> squads;
     int nextSquadId = 1;
@@ -120,6 +121,7 @@ namespace FrontArtySquad {
             s.slots.resize(0);
             aiMilitaryMgr.BattleSquadLaunch(s.native);
             BattleSquads::Track(s.native, s.leadGoal);
+            if (s.keepLane) BattleSquads::KeepLane(s.native);   // owner 2026-12-14: lane porc artillery stays in its lane
         }
         if (aiMilitaryMgr.BattleSquadSize(s.native) < 0) {
             GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + ": battle squad " + s.native
@@ -231,12 +233,13 @@ namespace FrontArtySquad {
     }
 
     // Queue a squad's members at lab u (and optional botLab); returns u's first recruit, null when nothing is buildable
+    // tmpl: the native battle squad template ("" = t2_artillery for an artillery label, else t2_heavy)
     IUnitTask@ Queue(CCircuitUnit@ u, CCircuitUnit@ botLab, const string &in side, const array<string> &in names,
-                     int leadDefId, const string &in label, int gatherSeconds) {
+                     int leadDefId, const string &in label, int gatherSeconds, const string &in tmpl = "") {
         Squad@ s = Squad();
         s.id = nextSquadId++; s.factoryId = u.id; s.started = ai.frame; s.leadDefId = leadDefId; s.label = label;
         s.deadline = ai.frame + AiMax(1, gatherSeconds) * SECOND;
-        s.leader = -1; s.released = false; s.nextLog = 0; s.waitSince = -1; s.paceSince = -1; s.ghostHeld = false; s.native = -1;
+        s.leader = -1; s.released = false; s.nextLog = 0; s.waitSince = -1; s.paceSince = -1; s.ghostHeld = false; s.native = -1; s.keepLane = false;
         s.botLabId = botLab is null ? (leadDefId < 0 ? u.id : -1) : botLab.id;
         s.leadGoal = u.GetPos(ai.frame); s.followGoal = s.leadGoal; s.frontGoal = s.leadGoal; s.leadHeavy = false;
         string queued = "", skipped = "";
@@ -260,7 +263,7 @@ namespace FrontArtySquad {
             return null;
         }
         squads.insertLast(s);
-        StartNative(s, u, label.findFirst("artillery") >= 0 ? "t2_artillery" : "t2_heavy");
+        StartNative(s, u, tmpl != "" ? tmpl : (label.findFirst("artillery") >= 0 ? "t2_artillery" : "t2_heavy"));
         GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " (" + label + ") at factory " + u.id + " (" + side + "): queued " + queued
             + (skipped == "" ? "" : "; unavailable " + skipped), 1);
         return first;
@@ -291,15 +294,25 @@ namespace FrontArtySquad {
         return null;
     }
 
+    // Owner 2026-12-14: the squad queued last keeps its own lane once launched, and is relabelled for the log.
+    void KeepLaneLast(const string &in label) {
+        if (squads.length() == 0) return;
+        Squad@ s = squads[squads.length() - 1];
+        s.keepLane = true;
+        if (label != "") s.label = label;
+    }
+
     bool Gathering(int factoryId) {
         for (uint i = 0; i < squads.length(); ++i)
             if (squads[i].factoryId == factoryId && !squads[i].released) return true;
         return false;
     }
 
-    // Queue the squad at plant u; returns the plant's first recruit, null when the squad can't be built
-    IUnitTask@ Begin(CCircuitUnit@ u, const string &in side, int gatherSeconds) {
-        if (!Enabled() || u is null || u.circuitDef is null) return null;
+    // Queue the squad at plant u; returns the plant's first recruit, null when the squad can't be built.
+    // Owner 2026-12-14: tmpl names another native template; forced queues it even with the rolls off
+    // (VehicleT2ArtySquadChance 0), for the lane porc artillery squad (lane_porc_arty.as).
+    IUnitTask@ Begin(CCircuitUnit@ u, const string &in side, int gatherSeconds, const string &in tmpl = "", bool forced = false) {
+        if ((!forced && !Enabled()) || u is null || u.circuitDef is null) return null;
         array<string> vehicles, bots; string lead;
         Composition(side, vehicles, bots, lead);
         CCircuitDef@ leadDef = ai.GetCircuitDef(lead);
@@ -315,7 +328,7 @@ namespace FrontArtySquad {
         Squad@ s = Squad();
         s.id = nextSquadId++; s.factoryId = u.id; s.started = ai.frame; s.leadDefId = leadDef.id; s.label = "artillery squad";
         s.deadline = ai.frame + AiMax(1, gatherSeconds) * SECOND;
-        s.leader = -1; s.released = false; s.nextLog = 0; s.waitSince = -1; s.paceSince = -1; s.ghostHeld = false; s.native = -1;
+        s.leader = -1; s.released = false; s.nextLog = 0; s.waitSince = -1; s.paceSince = -1; s.ghostHeld = false; s.native = -1; s.keepLane = false;
         s.botLabId = botLab is null ? -1 : botLab.id;
         s.leadGoal = u.GetPos(ai.frame); s.followGoal = s.leadGoal; s.frontGoal = s.leadGoal; s.leadHeavy = false;
         string queued = "", skipped = "";
@@ -349,7 +362,7 @@ namespace FrontArtySquad {
             GenericHelpers::LogUtil("[FRONT][ArtySquad] squad lead '" + lead + "' unavailable at roll; members queued anyway: " + queued, 1);
         }
         squads.insertLast(s);
-        StartNative(s, u, "t2_artillery");
+        StartNative(s, u, tmpl != "" ? tmpl : "t2_artillery");
         GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " at factory " + u.id + " (" + side + "): queued " + queued
             + (skipped == "" ? "" : "; unavailable " + skipped), 1);
         return first;

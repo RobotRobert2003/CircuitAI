@@ -14,6 +14,7 @@
 #include "../../systems/production/front_tank_mass.as"
 #include "../../systems/production/front_wave_escort.as"
 #include "../../systems/production/front_arty_squad.as"
+#include "../../systems/production/lane_porc_arty.as"
 #include "../../systems/production/front_gantry.as"
 #include "../../systems/combat/land_siege.as"
 #include "../../systems/construction/front_geothermal.as"
@@ -241,6 +242,7 @@ namespace RoleFront {
         FrontEcoPad::Tick();          // owner 2026-11-30: mini TECH eco pad after the second fusion; native AFUS orders moved onto it
         FrontReclaim::HelpTurrets();  // owner 2026-12-07: construction turrets in reach help reclaim retired T1 eco (front_reclaim.as)
         FrontEdgeAA::Tick();          // owner 2026-12-09: 2 T1 AA turrets at each map edge we are nearest (front_edge_aa.as)
+        LanePorcArty::Tick();         // owner 2026-12-14: enemy porc in our lane -> one T2 artillery squad (lane_porc_arty.as)
         // Delay dynamic quota adjustments until 5 minutes into the game to avoid
         // early-game oscillations while armies and caches are still forming.
         if (ai.frame < FRONT_DYNAMIC_QUOTA_DELAY_FRAMES) {
@@ -526,6 +528,13 @@ namespace RoleFront {
         if (!constructorsOnly) {
             IUnitTask@ heavy = FrontGantry::Produce(u, side);
             if (heavy !is null) return heavy;
+        }
+
+        // Owner 2026-12-14: an enemy's porc in our lane (2 heavy laser towers or their metal) -> one T2 artillery
+        // squad from a T2 lab of ours that already turned out its first T2 constructor (lane_porc_arty.as)
+        if (!constructorsOnly) {
+            IUnitTask@ lanePorc = LanePorcArty::Produce(u, factoryName, side);
+            if (lanePorc !is null) return lanePorc;
         }
 
         // Owner (2026-10-31): extra T2 constructors (and assist bots) for converter blocks and mex upgrades
