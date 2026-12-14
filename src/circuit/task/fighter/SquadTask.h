@@ -34,6 +34,7 @@ public:
 	virtual void AssignTo(CCircuitUnit* unit) override;
 	virtual void OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 	virtual void RemoveAssignee(CCircuitUnit* unit) override;
+	virtual bool ForgetUnit(CCircuitUnit* unit) override;
 	virtual void OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 
 	virtual void Merge(ISquadTask* task);
@@ -72,6 +73,7 @@ public:
 
 private:
 	void FindLeader(decltype(units)::iterator itBegin, decltype(units)::iterator itEnd);
+	void RebuildLeader();
 
 	bool IsMergeSafe() const;
 	ISquadTask* CheckMergeTask();

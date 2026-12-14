@@ -34,7 +34,14 @@ CBGuardTask::~CBGuardTask()
 
 bool CBGuardTask::CanAssignTo(CCircuitUnit* unit) const
 {
-	return true;
+	if (unit == nullptr || unit->IsDead()) return false;
+	CCircuitDef* definition = unit->GetCircuitDef();
+	if (definition == nullptr) return false;
+	CCircuitUnit* vip = manager->GetCircuit()->GetTeamUnit(vipId);
+	return vip != nullptr && !vip->IsDead()
+		&& manager->GetCircuit()->GetTerrainManager()->CanReachAt(
+			unit, vip->GetPos(manager->GetCircuit()->GetLastFrame()),
+			definition->GetBuildDistance());
 }
 
 void CBGuardTask::AssignTo(CCircuitUnit* unit)

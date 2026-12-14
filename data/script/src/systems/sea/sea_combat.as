@@ -117,7 +117,6 @@ namespace SeaCombat {
     dictionary lightAssaultDefenseActive;
     dictionary harborDefenseUnits;
     dictionary harborDefenseActive;
-    dictionary fleetHealthFallback;
     dictionary waveRearmUnits;
     dictionary legionHoverHold;
     bool LightAssaultUnit(int id) { return lightAssaultUnits.exists(""+id); }
@@ -787,14 +786,15 @@ namespace SeaCombat {
         localMembers=live;
         return live>0 ? health/float(live) : 1.0f;
     }
-    bool FleetHealthFallback(int body,float average,int localMembers,int totalMembers) {
-        const string key=""+body;
-        const bool active=fleetHealthFallback.exists(key);
+    bool FleetHealthFallback(const PacketGroup@ group,int body,float average,
+        int localMembers,int totalMembers) {
+        bool active=false;
+        if (group !is null) for (uint i=0;i<group.ids.length();++i)
+            if (waveRearmUnits.exists(""+group.ids[i])) { active=true; break; }
         const bool fallback=SeaMath::FleetHealthFallback(active,average,
             Global::RoleSettings::Sea::FleetAverageHealthFallback,
             Global::RoleSettings::Sea::FleetAverageHealthResume);
         if (fallback && !active) {
-            fleetHealthFallback.set(key,true);
             const AIFloat3 rally=FleetLaneRally(body,AIFloat3(-1,0,-1));
             GenericHelpers::LogUtil("[SEA][FleetHealth] fallback body="+body
                 +" average="+int(average*100.0f)
@@ -802,7 +802,8 @@ namespace SeaCombat {
                 +" local="+localMembers+"/"+totalMembers
                 +" rally="+int(rally.x)+","+int(rally.z),1);
         } else if (!fallback && active) {
-            fleetHealthFallback.delete(key);
+            for (uint i=0;i<group.ids.length();++i)
+                waveRearmUnits.delete(""+group.ids[i]);
             GenericHelpers::LogUtil("[SEA][FleetHealth] resume body="+body
                 +" average="+int(average*100.0f)
                 +" local="+localMembers+"/"+totalMembers
@@ -934,7 +935,7 @@ namespace SeaCombat {
             const float averageHealth=FleetAverageHealth(group,body,contact,combatCentre,
                 localMembers,totalMembers);
             const bool healthFallback=mainAttack
-                && FleetHealthFallback(body,averageHealth,localMembers,totalMembers);
+                && FleetHealthFallback(group,body,averageHealth,localMembers,totalMembers);
             if (healthFallback) for (uint member=0;member<group.ids.length();++member)
                 waveRearmUnits.set(""+group.ids[member],true);
             int frigates=0,scouts=0,destroyers=0;
@@ -1349,7 +1350,6 @@ namespace SeaCombat {
         lightAssaultUnits.deleteAll(); lightAssaultDefense.deleteAll();
         lightAssaultDefenseActive.deleteAll();
         harborDefenseUnits.deleteAll(); harborDefenseActive.deleteAll();
-        fleetHealthFallback.deleteAll();
         waveRearmUnits.deleteAll();
         legionHoverHold.deleteAll();
         for (uint i=0;i<owned.length();++i) {

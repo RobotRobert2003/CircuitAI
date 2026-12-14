@@ -650,6 +650,7 @@ namespace SeaOperations {
                 : transit && !withdrawing && (!hold || !cautious)));
         RepairPolicy(g);
         g.route.SetTraversal(true,64,false);
+        g.route.SetStallSkip(Global::RoleSettings::Sea::SeaRouteStallSeconds);
         g.route.SetRoute(points);
         g.perimeterAligned=false; // SetRoute clears the per-member shoreline overrides.
         for (uint i=0;i<g.ids.length();++i) {

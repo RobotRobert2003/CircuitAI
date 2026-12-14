@@ -128,20 +128,44 @@ void ISquadTask::RemoveAssignee(CCircuitUnit* unit)
 		rangeUnits.erase(range);
 	}
 
+	RebuildLeader();
+}
+
+void ISquadTask::RebuildLeader()
+{
 	leader = nullptr;
 	lowestRange = lowestSpeed = std::numeric_limits<float>::max();
 	highestRange = highestSpeed = .0f;
+	if (!units.empty()) FindLeader(units.begin(), units.end());
+}
 
-	if (units.empty()) {
-		return;
+bool ISquadTask::ForgetUnit(CCircuitUnit* unit)
+{
+	const bool removedLeader = leader == unit;
+	const bool removed = IFighterTask::ForgetUnit(unit);
+	if (casualtyRecovery != nullptr) casualtyRecovery->Remove(unit->GetId());
+
+	bool removedRange = false;
+	for (auto it = rangeUnits.begin(); it != rangeUnits.end();) {
+		removedRange = (it->second.erase(unit) > 0) || removedRange;
+		if (it->second.empty()) it = rangeUnits.erase(it);
+		else ++it;
 	}
-
-	FindLeader(units.begin(), units.end());
+	if (removed || removedRange || removedLeader) {
+		RebuildLeader();
+		if (removedLeader) {
+			manager->GetCircuit()->LOG("SQUAD: departed leader=%i replacement=%i remaining=%u task=%p",
+				unit->GetId(), leader == nullptr ? -1 : leader->GetId(), unsigned(units.size()), (void*)this);
+		}
+	}
+	return removed || removedRange || removedLeader;
 }
 
 void ISquadTask::Merge(ISquadTask* task)
 {
 	const std::set<CCircuitUnit*>& rookies = task->GetAssignees();
+	RebuildLeader();
+	if (leader == nullptr) return;
 	IAction::State state = leader->GetTravelAct()->GetState();
 	const std::shared_ptr<CPathInfo>& lPath = leader->GetTravelAct()->GetPath();
 	for (CCircuitUnit* unit : rookies) {
@@ -417,6 +441,7 @@ void ISquadTask::FindLeader(decltype(units)::iterator itBegin, decltype(units)::
 
 bool ISquadTask::IsMergeSafe() const
 {
+	if (leader == nullptr || units.empty()) return false;
 	CCircuitAI* circuit = manager->GetCircuit();
 	const AIFloat3& pos = leader->GetPos(circuit->GetLastFrame());
 	return (circuit->GetInflMap()->GetInfluenceAt(pos) > -INFL_EPS);

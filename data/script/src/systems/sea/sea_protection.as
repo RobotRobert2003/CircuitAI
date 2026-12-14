@@ -221,6 +221,7 @@ namespace SeaProtection {
             if (s.route is null || s.route.IsDead()) @s.route=cast<CRouteTask>(aiMilitaryMgr.Enqueue(TaskF::Route()));
             if (s.route is null) continue;
             s.route.SetSeaControl(true); s.route.SetHoldPosition(true); s.route.SetTraversal(true,64,false);
+            s.route.SetStallSkip(Global::RoleSettings::Sea::SeaRouteStallSeconds);
             s.route.SetRoute(points);
             if (u.task !is s.route && !aiMilitaryMgr.TransferUnit(u,s.route)) {
                 s.route.Abort(); @s.route=null; continue;

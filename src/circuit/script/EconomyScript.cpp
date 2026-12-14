@@ -173,6 +173,7 @@ static bool CanReachMex(CEconomyManager* mgr, CCircuitUnit* unit, const AIFloat3
 static bool IsMexSpotSafe(CEconomyManager* mgr, CCircuitUnit* unit, const AIFloat3& pos) { return mgr->IsMexSpotSafe(unit, pos); }  // owner 2026-11-02
 // D-352 mex theatres: policy from the roster (claims, enemy classes, settings), queries for the roles and the widget.
 static void CEconomyManager_SetMexTheatres(CEconomyManager* mgr, bool enabled, float theatreSeconds, float homeRadius) { mgr->SetMexTheatres(enabled, theatreSeconds, homeRadius); }
+static void CEconomyManager_SetMexSeaReservation(CEconomyManager* mgr, bool enabled) { mgr->SetMexSeaReservation(enabled); }
 static void CEconomyManager_SetMexLaneSettings(CEconomyManager* mgr, float mergeRadius, float mergeShare, float bandRadius) { mgr->SetMexLaneSettings(mergeRadius, mergeShare, bandRadius); }
 static void CEconomyManager_SetMexAllyClaim(CEconomyManager* mgr, int team, const AIFloat3& start, const AIFloat3& anchor,
 		const std::string& groundDef, const std::string& classDef, int readyFrame, float secureSeconds,
@@ -359,6 +360,7 @@ CEconomyScript::CEconomyScript(CScriptManager* scr, CEconomyManager* mgr)
 	r = engine->RegisterObjectMethod("CEconomyManager", "bool IsMexTaskUsable(IUnitTask@)", asFUNCTION(CEconomyManager_IsMexTaskUsable), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	// D-352 mex theatres (resource/MexTerritory.h): claims and enemy classes are policy from the roster.
 	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexTheatres(bool, float theatreSeconds, float homeRadius)", asFUNCTION(CEconomyManager_SetMexTheatres), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexSeaReservation(bool)", asFUNCTION(CEconomyManager_SetMexSeaReservation), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexLaneSettings(float mergeRadius, float mergeShare, float bandRadius)", asFUNCTION(CEconomyManager_SetMexLaneSettings), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexAllyClaim(int team, const AIFloat3& in start, const AIFloat3& in anchor, const string& in groundDef, const string& in classDef, int readyFrame, float secureSeconds, const string& in combatDef, int combatReadyFrame, bool laneSpots)", asFUNCTION(CEconomyManager_SetMexAllyClaim), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "void RemoveMexAllyClaim(int)", asFUNCTION(CEconomyManager_RemoveMexAllyClaim), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

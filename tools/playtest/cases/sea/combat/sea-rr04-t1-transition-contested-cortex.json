@@ -1,0 +1,21 @@
+{
+  "name": "sea-rr04-t1-transition-contested-cortex",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-rr04-t1-transition-contested-cortex.json",
+  "rr04_t1_production_observer": true,
+  "rr04_t1_transition_fixture": true,
+  "groups": [
+    {"unit": "corsy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corasy", "team": 0, "count": 1, "position": [2500, 4400]},
+    {"unit": "coracsub", "team": 0, "count": 3, "position": [2700, 4200], "columns": 3, "spacing": 120},
+    {"unit": "corpt", "team": 0, "count": 3, "position": [2800, 4000], "columns": 3, "spacing": 100},
+    {"unit": "corroy", "team": 0, "count": 3, "position": [2900, 4400], "columns": 3, "spacing": 120},
+    {"unit": "corcrus", "team": 0, "count": 3, "position": [3200, 4400], "columns": 3, "spacing": 120},
+    {"unit": "corarch", "team": 0, "count": 3, "position": [3500, 4400], "columns": 3, "spacing": 120},
+    {"unit": "cormship", "team": 0, "count": 3, "position": [3800, 4400], "columns": 3, "spacing": 120},
+    {"unit": "corbats", "team": 1, "count": 20, "position": [4100, 4400], "columns": 5, "spacing": 140}
+  ]
+}

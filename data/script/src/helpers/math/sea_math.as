@@ -376,6 +376,22 @@ namespace SeaMath {
         const int wanted=One+(cruisers-after)/per;
         return wanted<maximum ? wanted : maximum;
     }
+    // Cruiser growth must not become a hard cap, but a new cruiser cannot skip
+    // the capital cover ratio expected for the current fleet.
+    int CruiserGrowthTarget(int cruisers,int battleships,int minimum,int desired,int per,int maximum) {
+        if (cruisers<minimum) return minimum;
+        const int capital=CapitalTarget(cruisers,minimum,per,maximum);
+        if (battleships<capital) return cruisers;
+        return desired>minimum ? desired : minimum;
+    }
+    bool T2TransitionHold(bool yardReady,bool workforceReady,bool yardLost,bool contested,
+        int combatHulls,int releaseHulls) {
+        return yardReady && workforceReady && !yardLost && !contested
+            && releaseHulls>0 && combatHulls<releaseHulls;
+    }
+    bool ObservationCurrent(int frame,int seen,int memoryFrames) {
+        return memoryFrames>Zero && frame>=seen && frame-seen<=memoryFrames;
+    }
     bool FlagshipReady(float fleetMetal,int cruisers,int battleships,int flagships,
         int maximum,int cruisersRequired,int battleshipsRequired,float minimumFleet,
         bool holdingWater,bool subsSafe) {

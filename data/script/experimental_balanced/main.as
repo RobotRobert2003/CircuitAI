@@ -145,6 +145,7 @@ namespace Main {
 		// D-352: mex ownership by theatre (home, sea, lanes, the race); the claim
 		// numbers go out with the roster once the role and start are known.
 		Global::RoleSettings::MexClaim::TheatresEnabled = true;
+        Global::RoleSettings::MexClaim::PersistentSeaMexes = true;
 		Team::MexClaim::Setup();
 		Global::RoleSettings::Air::FundFirstLab = true;
 		// AIR Armada (owner, 2026-10-17): Liches from 150 metal/s (10 s minimum), launched with each bomber wave,
@@ -409,6 +410,7 @@ namespace Main {
         Global::RoleSettings::Sea::SquadPressureMinimumStep = 500.0f;
         Global::RoleSettings::Sea::SquadPressureMaximumStep = 800.0f;
         Global::RoleSettings::Sea::SquadPressureResumeShare = 90;
+        Global::RoleSettings::Sea::SeaRouteStallSeconds = 20.0f;
         Global::RoleSettings::Sea::SquadGatherRouteRefreshSeconds = 15;
         Global::RoleSettings::Sea::SquadMinPower = 150.0f;
         Global::RoleSettings::Sea::ScoutOpeningChance = 0.5f;
@@ -443,6 +445,8 @@ namespace Main {
         Global::RoleSettings::Sea::CruisersPerBattleship = 3;
         Global::RoleSettings::Sea::CapitalAfterCruisers = 3;
         Global::RoleSettings::Sea::MaxBattleships = 5;
+        Global::RoleSettings::Sea::RR04CruiserTarget = 30;
+        Global::RoleSettings::Sea::T1ProductionPauseT2Hulls = 10;
         Global::RoleSettings::Sea::FlagshipRequiredCruisers = 15;
         Global::RoleSettings::Sea::FlagshipRequiredBattleships = 5;
         Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
@@ -469,6 +473,8 @@ namespace Main {
         Global::RoleSettings::Sea::T2ConstructionShips = 3;
         Global::RoleSettings::Sea::SeaplaneBranchChance = .45f;
         Global::RoleSettings::Sea::T2EconomyTemplate = true;
+        Global::RoleSettings::Sea::T2EconomyPreferredTemplate = true;
+        Global::RoleSettings::Sea::T2EconomyCompactGridTarget = 3;
         // Keep the 2x2 grid for compact fallback sites.
         Global::RoleSettings::Sea::EconomyTurretSide = 2;
         Global::RoleSettings::Sea::T2EconomyCaretakerTarget = 9;
@@ -487,6 +493,7 @@ namespace Main {
         Global::RoleSettings::Sea::RecoverySplitRoles = true;
         Global::RoleSettings::Sea::RecoveryScanSeconds = 5;
         Global::RoleSettings::Sea::RecoveryDynamicRoleAssist = true;
+        Global::RoleSettings::Sea::RecoveryEnemyMemorySeconds = 10;
         Global::RoleSettings::Sea::RecoveryRepairAreaRadius = 500.0f;
         Global::RoleSettings::Sea::CommanderEnergyStore = true;
         Global::RoleSettings::Sea::CommanderEnergyIncome = 500.0f;

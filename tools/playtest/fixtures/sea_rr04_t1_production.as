@@ -1,7 +1,7 @@
 namespace SeaRR04T1Probe {
     int last=-100000;
     int readyCruisers=0, readyAssaultSubs=0;
-    bool injectPending=false, injected=false, cleared=false, ratioProbe=false, ratioProbed=false, advancedProbe=false, gateProbe=false, extraProbe=false, missileProbe=false;
+    bool injectPending=false, injected=false, cleared=false, ratioProbe=false, ratioProbed=false, advancedProbe=false, transitionProbe=false, gateProbe=false, extraProbe=false, missileProbe=false;
     int missileProbeStage=0;
     int extraProbeFrame=-1;
     array<IUnitTask@> pendingTasks;
@@ -112,6 +112,10 @@ namespace SeaRR04T1Probe {
             IUnitTask@ task=RoleSea::Sea_FactoryAiMakeTask(yard);
             IBuilderTask@ build=task is null ? null : cast<IBuilderTask>(task);
             const string chosen=build is null || build.buildDef is null ? "none" : build.buildDef.GetName();
+            if (transitionProbe) AiLog("[RR04T1TransitionProbe] hold="
+                +(SeaFactories::T1ProductionTransitionHold(side) ? 1 : 0)
+                +" contested="+(SeaEconomy::SeaContested() ? 1 : 0)
+                +" hulls="+SeaFactories::UsefulT2CombatHulls(side)+" selected="+chosen);
             AiLog("[RR04T1RatioProbe] layout="+(SeaLayout::Active() ? 1 : 0)+" selected="+chosen);
             if (task !is null && !task.IsDead()) {
                 if (build is null || build.target !is null || task.GetUnits().length()>0)

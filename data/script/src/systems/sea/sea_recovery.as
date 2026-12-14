@@ -64,12 +64,12 @@ namespace SeaRecovery {
     SeaCombat::EnemyContact@ RecoveryThreatAt(
         int body,const AIFloat3 &in position,SeaCombat::EnemyContact@ ignored=null) {
         array<string>@ ids=SeaCombat::enemyContacts.getKeys();
-        const int memory=Global::RoleSettings::Sea::SquadEnemyMemorySeconds*SECOND;
+        const int memory=AiMax(1,Global::RoleSettings::Sea::RecoveryEnemyMemorySeconds)*SECOND;
         for (uint i=0;ids !is null && i<ids.length();++i) {
             SeaCombat::EnemyContact@ contact;
             if (!SeaCombat::enemyContacts.get(ids[i],@contact) || contact is null
                 || contact is ignored
-                || ai.frame-contact.seen>memory || contact.body!=body
+                || !SeaMath::ObservationCurrent(ai.frame,contact.seen,memory) || contact.body!=body
                 || (!contact.submarine && !contact.antiSub)) continue;
             const float clearance=SeaMath::RecoveryDangerRadius(
                 Global::RoleSettings::Sea::RecoveryRepairCombatClearance,
@@ -171,6 +171,7 @@ namespace SeaRecovery {
             escort.route.SetCombatRetreat(false); escort.route.SetRepairThreshold(0);
         }
         escort.route.SetTraversal(true,64,false);
+        escort.route.SetStallSkip(Global::RoleSettings::Sea::SeaRouteStallSeconds);
         escort.route.SetRoute(path);
         escort.goal=goal;
         escort.points=path;
@@ -261,6 +262,7 @@ namespace SeaRecovery {
             escort.route.SetCombatRetreat(false); escort.route.SetRepairThreshold(0);
         }
         escort.route.SetTraversal(true,64,false);
+        escort.route.SetStallSkip(Global::RoleSettings::Sea::SeaRouteStallSeconds);
         escort.route.SetRoute(points);
         escort.goal=goal;
         escort.points=points;
