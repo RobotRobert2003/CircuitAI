@@ -10,6 +10,7 @@
 #include "../systems/production/gantry_fallback.as"
 #include "../systems/production/rez_replenish.as"
 #include "../systems/production/heavy_wave.as"
+#include "../systems/production/lane_porc_arty.as"
 #include "../systems/production/t1_factory_lock.as"
 
 namespace Factory {
@@ -184,6 +185,10 @@ namespace Factory {
 		// builds one escort per launcher (2 per Tremor) plus a flak, radar and jammer (rocket_arty_escort.as)
 		IUnitTask@ rocketEscort = RocketArtyEscort::FactoryMakeTask(u);
 		if (rocketEscort !is null) return rocketEscort;
+		// owner, 2026-12-14: an enemy's porc in this FRONT's lane (2 heavy laser towers or their metal) -> one T2
+		// artillery squad from a T2 lab that already turned out its first T2 constructor (lane_porc_arty.as)
+		IUnitTask@ lanePorc = LanePorcArty::Produce(u);
+		if (lanePorc !is null) return lanePorc;
 		// owner, 2026-12-07: 2+ free Fatboys together -> this Armada T2 bot lab builds 4 Sharpshooters, 1 radar, 2 jammers, 2 flak (fatboy_group.as)
 		IUnitTask@ fatboyGroup = FatboyGroup::FactoryMakeTask(u);
 		if (fatboyGroup !is null) return fatboyGroup;

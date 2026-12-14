@@ -911,6 +911,8 @@ namespace DefensiveGroups {
                 // (owner 2026-12-06: T2 bot labs escort Arbiters/Thanatos too).
                 IUnitTask@ rocketEscort=RocketArtyEscort::FactoryMakeTask(f);
                 if (rocketEscort !is null) return rocketEscort;
+                IUnitTask@ lanePorc=LanePorcArty::Produce(f);   // owner 2026-12-14 (lane_porc_arty.as)
+                if (lanePorc !is null) return lanePorc;
                 IUnitTask@ fatboyGroup=FatboyGroup::FactoryMakeTask(f);   // owner 2026-12-07 (armalab only)
                 if (fatboyGroup !is null) return fatboyGroup;
             }

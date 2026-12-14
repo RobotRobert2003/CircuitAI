@@ -36,7 +36,8 @@ FRONT only.
           HeavyLaserCount heavy laser towers (HeavyLasers), or metal at least
           HeavyLaserCount x the cheapest heavy laser tower x MetalShare. Each
           triggering team is served once, MaxSquads per game.
-  squad   on the next ask of a finished T2 bot lab or vehicle plant of ours
+  squad   on the next ask (factory.as, and inside Brush Guard production)
+          of a finished T2 bot lab or vehicle plant of ours
           (not an edge or spam lab) that has already turned out a finished T2
           constructor (producer = that lab): the faction's T2 artillery squad
           through FrontArtySquad (vehicle plant: Begin, the vehicle squad with its
@@ -203,9 +204,13 @@ namespace LanePorcArty {
         return false;
     }
 
-    // FRONT factory MakeTask: the squad's first recruit at a ready T2 lab, else null.
-    IUnitTask@ Produce(CCircuitUnit@ u, const string &in factoryName, const string &in side) {
+    // Factory MakeTask (FRONT): the squad's first recruit at a ready T2 lab, else null. Asked in manager/factory.as
+    // beside the rocket artillery escort, and inside a Brush Guard's production (defensive_groups.as) the same way,
+    // so continuous Brush Guard production does not starve it.
+    IUnitTask@ Produce(CCircuitUnit@ u) {
         if (!Enabled() || pendingTeams.length() == 0 || u is null || u.circuitDef is null) return null;
+        const string factoryName = u.circuitDef.GetName();
+        const string side = UnitHelpers::GetSideForUnitName(factoryName);
         if (queued >= Global::LanePorcArty::MaxSquads || ai.frame < retryAt || u.GetBuildProgress() < 1.0f) return null;
         const bool bot = UnitHelpers::IsT2BotLab(factoryName);
         if (!bot && !UnitHelpers::IsT2VehicleLab(factoryName)) return null;

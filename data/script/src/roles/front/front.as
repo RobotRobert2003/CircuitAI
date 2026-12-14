@@ -14,7 +14,6 @@
 #include "../../systems/production/front_tank_mass.as"
 #include "../../systems/production/front_wave_escort.as"
 #include "../../systems/production/front_arty_squad.as"
-#include "../../systems/production/lane_porc_arty.as"
 #include "../../systems/production/front_gantry.as"
 #include "../../systems/combat/land_siege.as"
 #include "../../systems/construction/front_geothermal.as"
@@ -528,13 +527,6 @@ namespace RoleFront {
         if (!constructorsOnly) {
             IUnitTask@ heavy = FrontGantry::Produce(u, side);
             if (heavy !is null) return heavy;
-        }
-
-        // Owner 2026-12-14: an enemy's porc in our lane (2 heavy laser towers or their metal) -> one T2 artillery
-        // squad from a T2 lab of ours that already turned out its first T2 constructor (lane_porc_arty.as)
-        if (!constructorsOnly) {
-            IUnitTask@ lanePorc = LanePorcArty::Produce(u, factoryName, side);
-            if (lanePorc !is null) return lanePorc;
         }
 
         // Owner (2026-10-31): extra T2 constructors (and assist bots) for converter blocks and mex upgrades
