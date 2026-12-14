@@ -577,6 +577,21 @@ namespace Sea {
             float SubCounterRatio = 1.2f;
             int FleetThreatMemorySeconds = 30; // retain a lost contact's cost, never its live hidden position
             int SubThreatMemorySeconds = 120;  // D-347: submarines vanish between sonar pings; keep their cost longer
+            // Owner 2026-12-14: unidentified surface radar blips closing on the
+            // harbour count as urgent home threats (SeaCombat inbound blips).
+            bool InboundBlips = true;
+            float InboundBlipRadius = 4500.0f;        // from the harbour
+            float InboundBlipMinClosing = 12.0f;      // elmos per second toward the harbour
+            float UnknownSurfaceContactMetal = 300.0f; // per blip; its UnitDef is not known yet
+            // Owner 2026-12-14: low-priority picket radars (SeaPicket).
+            bool PicketRadarsEnabled = true;
+            int PicketRadars = 1;                     // map config SeaPicketRadars overrides
+            float PicketRadarDistance = 2400.0f;      // along the route from the harbour, at most 45% of it
+            float PicketRadarSpacing = 1500.0f;       // a second picket at least this far from the first
+            int PicketRadarStartSeconds = 240;
+            float PicketRadarMinMetalIncome = 8.0f;
+            float PicketRadarEnemyClearance = 900.0f;
+            int PicketRadarRetrySeconds = 120;
             float UnknownSubContactMetal = 500.0f; // conservative sonar uncertainty, not a revealed UnitDef cost
             float FleetAirCoverShare = 0.06f;
             float FleetSubCoverShare = 0.3f;

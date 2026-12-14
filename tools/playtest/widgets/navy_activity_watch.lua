@@ -19,6 +19,23 @@ for id, d in pairs(UnitDefs) do
     if #(d.weapons or {}) > 0 and not d.isBuilder then naval[id] = d.metalCost or 0 end
   end
 end
+-- Capital-ship counts (owner 2026-12-14: how many flagships get built). Names checked
+-- against BAR language/en/units.json: armcrus Paladin, corcrus Buccaneer, leganavycruiser
+-- Thalassa; armbats Dreadnought, corbats Despot, leganavybattleship Scylla; armepoch Epoch,
+-- corblackhy Black Hydra, leganavyflagship Neptune, leganavyartyship Corinth; armmship
+-- Longbow, cormship Messenger, leganavymissileship Ultor.
+local HULL = {armcrus="cruiser", corcrus="cruiser", leganavycruiser="cruiser",
+  armbats="battleship", corbats="battleship", leganavybattleship="battleship",
+  armepoch="flagship", corblackhy="flagship", leganavyflagship="flagship", leganavyartyship="flagship",
+  armmship="missile", cormship="missile", leganavymissileship="missile"}
+local hullOf = {}
+for id, d in pairs(UnitDefs) do if HULL[d.name] then hullOf[id] = HULL[d.name] end end
+local built = {}   -- team -> kind -> count finished
+function widget:UnitFinished(u, def, team)
+  local k = hullOf[def]; if not k then return end
+  built[team] = built[team] or {}; built[team][k] = (built[team][k] or 0) + 1
+  if k == "flagship" then Spring.Echo(string.format("[NavyHulls] flagship_finished frame=%d team=%d def=%s", Spring.GetGameFrame(), team, UnitDefs[def].name)) end
+end
 local win, tot = {}, {}               -- team -> {naval,other,moving,idle}
 local function bucket(t, team)
   local b = t[team]; if not b then b = {naval=0, other=0, moving=0, idle=0}; t[team] = b end
@@ -45,9 +62,13 @@ local function pct(b, k)
   return n > 0 and string.format("%.1f", 100 * b[k] / n) or "0.0"
 end
 local function report(f)
-  local live = {}
+  local live, hulls = {}, {}
   for _, u in ipairs(Spring.GetAllUnits()) do
     local def = GetUnitDefID(u)
+    if def and hullOf[def] and not select(1, Spring.GetUnitIsBeingBuilt(u)) then
+      local team = GetUnitTeam(u); hulls[team] = hulls[team] or {}
+      hulls[team][hullOf[def]] = (hulls[team][hullOf[def]] or 0) + 1
+    end
     if def and naval[def] and not select(1, Spring.GetUnitIsBeingBuilt(u)) then
       local team = GetUnitTeam(u)
       local l = live[team]; if not l then l = {count=0, metal=0}; live[team] = l end
@@ -65,6 +86,12 @@ local function report(f)
       f, math.floor(f / 1800), team, ally or -1, l.count, math.floor(l.metal),
       pct(w, "naval"), pct(w, "other"), pct(w, "moving"), pct(w, "idle"),
       pct(t, "naval"), pct(t, "other"), pct(t, "moving"), pct(t, "idle")))
+  end
+  for team in pairs(teams) do
+    local h, b = hulls[team] or {}, built[team] or {}
+    Spring.Echo(string.format("[NavyHulls] frame=%d min=%d team=%d live cruiser=%d battleship=%d flagship=%d missile=%d | built cruiser=%d battleship=%d flagship=%d missile=%d",
+      f, math.floor(f / 1800), team, h.cruiser or 0, h.battleship or 0, h.flagship or 0, h.missile or 0,
+      b.cruiser or 0, b.battleship or 0, b.flagship or 0, b.missile or 0))
   end
   win = {}
 end

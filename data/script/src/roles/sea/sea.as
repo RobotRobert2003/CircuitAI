@@ -11,6 +11,7 @@
 #include "../../systems/sea/sea_recovery.as"
 #include "../../systems/sea/sea_invasion.as"
 #include "../../systems/sea/sea_coast.as"
+#include "../../systems/sea/sea_picket.as"
 
 namespace RoleSea {
 
@@ -483,6 +484,13 @@ namespace RoleSea {
             IBuilderTask@ current=cast<IBuilderTask>(builder.task);
             if (current is null || current.IsDead() || current.GetBuildType()>=int(Task::BuildType::REPAIR)) {
                 IUnitTask@ invasion=SeaInvasion::Build(builder); if (invasion !is null) return invasion;
+            }
+        }
+        if (builder !is null && (builder.task is null || (!builder.task.IsEnemyReclaim()
+            && builder.task.GetType()!=int(Task::Type::PLAYER) && builder.task.GetType()!=int(Task::Type::RETREAT)))) {
+            IBuilderTask@ current=cast<IBuilderTask>(builder.task);
+            if (current is null || current.IsDead() || current.GetBuildType()>=int(Task::BuildType::REPAIR)) {
+                IUnitTask@ picket=SeaPicket::Make(builder); if (picket !is null) return picket;
             }
         }
         if (SeaLayout::Active()) return SeaBuild::MakeTask(builder);

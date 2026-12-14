@@ -38,6 +38,7 @@ class MapConfig {
     int TechOpeningMexCap = 0;           // 0 = every spot inside the radius
     int TechLayoutNanoRows = 0;          // turret rows in the box
     bool TechCompactEconomy = false;     // independent small clusters on constrained terrain
+    int SeaPicketRadars = 0;             // SEA picket radars out from the harbour; 0 = role default (owner 2026-12-14)
 
     MapConfig(string mapNameMatch, dictionary unitLimits) {
         _mapNameMatch = mapNameMatch;

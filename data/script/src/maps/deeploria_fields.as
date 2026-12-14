@@ -49,7 +49,12 @@ namespace DeeploriaFields {
 	// Base per-map unit limits
 	dictionary mapUnitLimits; // add per-map unit restrictions here if needed
 
-	MapConfig config = MapConfig("Deeploria Fields", mapUnitLimits, spots, getFactoryWeights());
+	MapConfig config = MakeConfig();
+	MapConfig MakeConfig() {
+		MapConfig result("Deeploria Fields", mapUnitLimits, spots, getFactoryWeights());
+		result.SeaPicketRadars = 2; // owner 2026-12-14: big lake, two SEA picket radars
+		return result;
+	}
 
 	// Factory weights per role (higher weight = more likely).
 	// Schema: role -> ( side -> (factory -> weight) )

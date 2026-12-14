@@ -1477,6 +1477,7 @@ int CBattleAnalysis::GetSeaForceCount() {
     // AIR's five-second membership snapshot untouched. One O(F+E) pass with
     // retained vector capacity; no per-ship scans or hidden-position callbacks.
     seaForces.clear();
+    seaBlips.clear();
     for (const auto& force : navalForces) {
         if (!(force.flags & 1)) continue;
         auto it = circuit->GetFriendlyUnits().find(force.id);
@@ -1504,6 +1505,7 @@ int CBattleAnalysis::GetSeaForceCount() {
         if (body<0) continue;
         if (d==nullptr) {
             if (p.y < -1.f) seaForces.push_back({p,0.f,e->GetId(),-1,2|16,body});
+            else if (e->IsInRadar() && !e->IsInLOS()) seaBlips.push_back({p,e->GetVel(),e->GetId(),body});
             continue;
         }
         const bool submerged=d->IsInWater(Height(p),p.y);

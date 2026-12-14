@@ -195,6 +195,14 @@ public:
     // Owning team of an enemy contact while it is in LOS, else -1 (allied
     // contacts and radar-only blips). Read once per snapshot; no extra scan.
     int GetSeaForceTeam(int i) const { return i>=0 && i<int(seaForces.size()) ? seaForces[i].team : -1; }
+    // Unidentified surface radar blips on water (no UnitDef known yet), filled by
+    // GetSeaForceCount() on the same frame. Kept apart from seaForces so no
+    // existing consumer changes. Velocity in elmos per frame (engine units).
+    int GetSeaBlipCount() const { return int(seaBlips.size()); }
+    int GetSeaBlipId(int i) const { return i>=0 && i<int(seaBlips.size()) ? seaBlips[i].id : -1; }
+    int GetSeaBlipBody(int i) const { return i>=0 && i<int(seaBlips.size()) ? seaBlips[i].body : -1; }
+    springai::AIFloat3 GetSeaBlipPos(int i) const { return i>=0 && i<int(seaBlips.size()) ? seaBlips[i].pos : springai::AIFloat3(-1.f,0.f,-1.f); }
+    springai::AIFloat3 GetSeaBlipVel(int i) const { return i>=0 && i<int(seaBlips.size()) ? seaBlips[i].vel : springai::AIFloat3(0.f,0.f,0.f); }
 	int GetAirContactCount() const { return static_cast<int>(airContacts.size()); }
     int GetAirContactId(int index) const { return index >= 0 && static_cast<size_t>(index) < airContacts.size() ? airContacts[index].id : -1; }
 	springai::AIFloat3 GetAirContactPos(int index) const;
@@ -396,6 +404,8 @@ private:
     struct NavalForce { springai::AIFloat3 pos; float cost; int id, defId, flags, body; int team = -1; };
     std::vector<NavalForce> navalForces;
     std::vector<NavalForce> seaForces;
+    struct SeaBlip { springai::AIFloat3 pos, vel; int id, body; };
+    std::vector<SeaBlip> seaBlips;
     int seaForceFrame = -100000;
     unsigned int groundPublication = 0, waterWeaponPublication = ~0u;
     int waterWeaponFrame = -100000;

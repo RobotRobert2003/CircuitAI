@@ -27,6 +27,46 @@ namespace SeaCombat {
     float surface=0, underwater=0, air=0, shore=0, fleet=0;
     float enemySeenMetal=0;
     int enemySeenSubmarines=0, ownSubmarines=0;
+    // Owner 2026-12-14: an enemy hull seen only on radar, never in sight, has
+    // no UnitDef, so it was missing from every SEA count. A blip on our water
+    // body within InboundBlipRadius of the harbour and closing on it at
+    // InboundBlipMinClosing or more is an urgent home contact worth
+    // UnknownSurfaceContactMetal, which releases the native home-defence wave
+    // toward it. O(B) over the blips of this frame's sea-force snapshot.
+    dictionary inboundLogged;
+    int inboundCount=0;
+    void RecordInboundBlips(const AIFloat3 &in origin,int basin) {
+        inboundCount=0;
+        if (!Global::RoleSettings::Sea::InboundBlips || basin<0) return;
+        const int blips=aiBattle.GetSeaBlipCount();
+        const float radius=Global::RoleSettings::Sea::InboundBlipRadius;
+        for (int i=0;i<blips;++i) {
+            if (aiBattle.GetSeaBlipBody(i)!=basin) continue;
+            const AIFloat3 p=aiBattle.GetSeaBlipPos(i);
+            const float dx=origin.x-p.x, dz=origin.z-p.z, sq=dx*dx+dz*dz;
+            if (sq>radius*radius || sq<1.0f) continue;
+            const float dist=sqrt(sq);
+            const AIFloat3 v=aiBattle.GetSeaBlipVel(i);
+            const float closing=(v.x*dx+v.z*dz)/dist*float(SECOND);   // elmos per second
+            if (!(closing>=Global::RoleSettings::Sea::InboundBlipMinClosing)) continue;
+            const int id=aiBattle.GetSeaBlipId(i);
+            const string key=""+id;
+            EnemyContact@ contact;
+            if (!enemyContacts.exists(key) || !enemyContacts.get(key,@contact) || contact is null) {
+                @contact=EnemyContact();
+                enemyContacts.set(key,@contact);
+            }
+            contact.metal=Global::RoleSettings::Sea::UnknownSurfaceContactMetal;
+            contact.seen=ai.frame; contact.submarine=false; contact.antiSub=false; contact.antiSubRange=0;
+            contact.body=basin; contact.position=p; contact.urgent=true;
+            ++inboundCount;
+            if (!inboundLogged.exists(key)) {
+                inboundLogged.set(key,true);
+                GenericHelpers::LogUtil("[SEA][Inbound] blip id="+id+" body="+basin+" dist="+int(dist)
+                    +" closing="+int(closing)+" x="+int(p.x)+" z="+int(p.z),1);
+            }
+        }
+    }
     class EnemyContact {
         float metal=0;
         int seen=-100000;
@@ -1465,7 +1505,7 @@ namespace SeaCombat {
         fleetHealthFallback.deleteAll();
         waveRearmUnits.deleteAll();
         legionHoverHold.deleteAll();
-        lastEnemyFleetMetal.deleteAll(); lastEnemyFleetFrame.deleteAll(); strengthHoldLog.deleteAll();
+        lastEnemyFleetMetal.deleteAll(); lastEnemyFleetFrame.deleteAll(); strengthHoldLog.deleteAll(); inboundLogged.deleteAll();
         for (uint i=0;i<owned.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
             if (unit !is null) unit.SetRetreatWaypoint(AIFloat3(0,0,0),-1,-1);
@@ -1608,6 +1648,7 @@ namespace SeaCombat {
             if (MapHelpers::SqDist(origin,aiBattle.GetSeaForcePos(i))<=radius*radius)
                 nextSub+=Global::RoleSettings::Sea::UnknownSubContactMetal;
         }
+        RecordInboundBlips(origin,basin);
         // One second, O(R) over remembered naval IDs. Expired records are
         // removed, so dead/vanished contacts can affect admission for at most
         // SquadEnemyMemorySeconds instead of forever or only for one frame.
