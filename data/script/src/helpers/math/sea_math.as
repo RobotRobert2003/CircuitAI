@@ -412,9 +412,6 @@ namespace SeaMath {
         return (fleetNearHome || defenseAssigned) && homeRadius>Zero
             && targetDistanceSquared<=homeRadius*homeRadius;
     }
-    bool HarborDefenseResume(int survivors,int required) {
-        return required<=Zero || survivors>=required;
-    }
     bool ObservationCurrent(int frame,int seen,int memoryFrames) {
         return memoryFrames>Zero && frame>=seen && frame-seen<=memoryFrames;
     }

@@ -625,16 +625,7 @@ namespace SeaCombat {
         }
     }
     void CaptureHarborRebuildPackets() {
-        dictionary survivors;
-        for (uint i=0;i<owned.length();++i) {
-            CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
-            if (unit is null || !harborDefenseUnits.exists(""+unit.id)) continue;
-            const int body=aiBattle.WaterBody(unit.GetPos(ai.frame),false);
-            if (body<0) continue;
-            const string key=""+body;
-            int count=0; survivors.get(key,count); survivors.set(key,count+1);
-        }
-        dictionary resumed;
+        dictionary regrouped;
         for (uint i=0;i<owned.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
             if (!MainFleetUnit(unit) || unit.task is null
@@ -648,18 +639,12 @@ namespace SeaCombat {
             if (fighter is null
                 || fighter.GetFightType()!=int(Task::FightType::ATTACK)) continue;
             const int body=aiBattle.WaterBody(unit.GetPos(ai.frame),false);
-            const string bodyKey=""+body;
-            int count=0; survivors.get(bodyKey,count);
-            const int required=AiMax(0,aiTerrainMgr.GetLayoutInt(
-                "sea.packet.rebuildShips."+body,0));
-            if (body>=0 && SeaMath::HarborDefenseResume(count,required)) {
-                harborDefenseUnits.delete(""+unit.id);
-                if (!resumed.exists(bodyKey)) {
-                    resumed.set(bodyKey,true);
-                    GenericHelpers::LogUtil("[SEA][MainFleet] harbor-defense resume body="
-                        +body+" ships="+count+" required="+required,1);
-                }
-                continue;
+            const string key=""+body;
+            if (body>=0 && !regrouped.exists(key)) {
+                regrouped.set(key,true);
+                GenericHelpers::LogUtil("[SEA][MainFleet] harbor-defense regroup body="
+                    +body+" ships="+unit.task.GetUnits().length()
+                    +" floor="+aiTerrainMgr.GetLayoutInt("sea.packet.rebuildShips."+body,0),1);
             }
             IUnitTask@ gather=PacketMilitaryTask(unit);
             if (gather !is null && gather !is unit.task

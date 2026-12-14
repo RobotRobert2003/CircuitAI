@@ -63,10 +63,6 @@ void test_harbor_defense_needs_an_enemy_at_home() {
     Check(SeaMath::HarborDefenseThreat(false,true,1200.0f*1200.0f,1800.0f));
     Check(!SeaMath::HarborDefenseThreat(true,true,1801.0f*1801.0f,1800.0f));
     Check(!SeaMath::HarborDefenseThreat(true,true,0.0f,0.0f));
-    Check(SeaMath::HarborDefenseResume(5,5));
-    Check(SeaMath::HarborDefenseResume(6,5));
-    Check(!SeaMath::HarborDefenseResume(4,5));
-    Check(SeaMath::HarborDefenseResume(0,0));
 }
 void test_squad_wave_requires_two_more_hulls_after_each_launch() {
     Check(SeaMath::SquadNextWaveShips(5,2)==7);
