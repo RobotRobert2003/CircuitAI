@@ -10,6 +10,8 @@
 
 #include "task/common/RepairTask.h"
 
+#include <unordered_map>
+
 namespace circuit {
 
 class CEconomyManager;
@@ -44,6 +46,8 @@ private:
     int stationaryCommander = -1;
 	springai::AIFloat3 repairAreaCentre = springai::AIFloat3(-1.f, 0.f, -1.f);
 	float repairAreaRadius = 0.f;
+	// Owner 2026-12-12 (lag): the frame each assignee last got the repair-with-area order (Execute resends at most 1/s).
+	std::unordered_map<int, int> areaSent;
 };
 
 } // namespace circuit

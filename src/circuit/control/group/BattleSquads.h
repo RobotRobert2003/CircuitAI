@@ -118,6 +118,9 @@ struct BattleSquadTemplate {
     //                     ahead of where the guns actually are along the axis, so the fast screen does not
     //                     run to the fight slot while the guns are still driving up. -1: off.
     float overwhelmRatio = 0.f, staticReachMargin = -1.f, screenLeash = -1.f;
+    // Owner 2026-12-12 (Daedalus ran ahead of the Myrmidons): 1 keeps artillery_trail on the guns while
+    // screen_leash holds the screen (0: the leash alone, the guns keep their planned row; 12-06 rule).
+    float leashTrailGuns = 0.f;
     // Owner 2026-12-05 ("when they retreat backwards for the potshots routine, it should only be 450-700
     // elmos backwards, and then return to in range of their targets"): withdraw_max > 0 makes a withdrawal
     // a bounded leg: the guns walk withdraw_min..withdraw_max elmos back from where they stood (the

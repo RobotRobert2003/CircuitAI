@@ -161,6 +161,24 @@ namespace Global { namespace DefensiveGroups {
     // caution lane battlegroup on this template (each unit fires from max range, the group moves as one).
     float InterceptReserveShare = 0.25f;
     string InterceptLaneTemplate = "lane_caution";
+    // Owner 2026-12-12 (Supreme Isthmus lag: brush-14 inherited a merged Commander Intercept squad and flooded
+    // 860 orders/s): an ended Commander Intercept never hands its squad back to a Brush Guard. Its survivors
+    // (every unit of the squad, the merged Brush Guards' too) join this AI's one artillery screen battlegroup
+    // on ScreenTemplate: artillery at the back by its usual target priorities, the rest a screen in front,
+    // the group fighting down the land lane nearest it. While it stands, our existing factories add the
+    // ScreenArtillery units (least represented first) until ScreenArtilleryMax of them live or are ordered,
+    // at most ScreenPendingMax orders at a time. Def IDs checked against language/en/units.json:
+    // Mauser armmart, Starlight armmanni, Ambassador armmerl, Sharpshooter armsnipe, Fatboy armfboy,
+    // Negotiator corvroc, Quaker cormart, Banisher corban, Tremor cortrem, Tzar corgol, Mammoth corsumo,
+    // Sheldon cormort, Arbiter corhrk, Incinerator leginc, Belcher legbart, Inferno leginf, Thanatos leghrk,
+    // Arquebus legsrail, Cleaver legamcluster, Boreas legavroc, Prometheus legaheattank.
+    bool Screen = true;
+    string ScreenTemplate = "artillery_screen";
+    array<string> ScreenArtillery = {"armmart", "armmanni", "armmerl", "armsnipe", "armfboy", "corvroc", "cormart",
+        "corban", "cortrem", "corgol", "corsumo", "cormort", "corhrk", "leginc", "legbart", "leginf", "leghrk",
+        "legsrail", "legamcluster", "legavroc", "legaheattank"};
+    int ScreenArtilleryMax = 16;
+    int ScreenPendingMax = 2;
     // Owner 2026-12-06: a gantry builds T3 for an intercept only before launch and while the operation's living +
     // pending T3 members are under this; then it returns to normal production.
     int InterceptGantryMax = 6;

@@ -469,10 +469,11 @@ namespace Tech {
             int T3RushSquadUtilityEach = 2;
             int T3RushSquadGatherSeconds = 1500;
             float T3RushSquadRallyOffset = 300.0f;
-            // Owner 2026-12-12: the Razorback + Vanguard and Shiva + Catapult rush squads use this tighter template
-            // (behaviour.json t3_rush_close: screen nearer the guns, utility still between); Legion keeps t3_rush.
+            // Owner 2026-12-12: the Razorback + Vanguard and Shiva + Catapult (later 12-12 also Daedalus + Myrmidon) rush squads use this tighter template
+            // (behaviour.json t3_rush_close: screen nearer the guns, utility still between).
             // Empty or a missing template: t3_rush for every side.
             string T3RushSquadCloseTemplate = "t3_rush_close";
+            string T3RushSquadCloseTemplateLegion = "t3_rush_close_legion";   // owner 2026-12-12 later: Daedalus + Myrmidon
             int FrontReclaimAtCount = 3;                    // D-114: this many land factories on the map retire the base's land factories
             float FrontBaseRadius = 1200.0f;                // D-114: a land factory within this of the base centre is the base's
             int FrontBaseReclaimSeconds = 240;              // D-114: INV-044: a base land factory still standing this long after the count is reached

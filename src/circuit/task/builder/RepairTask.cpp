@@ -78,6 +78,16 @@ bool CBRepairTask::Execute(CCircuitUnit* unit)
 	executors.insert(unit);
 	CCircuitAI* circuit = manager->GetCircuit();
 	const int frame = circuit->GetLastFrame();
+	// Owner 2026-12-12 (Supreme Isthmus headless test, Legion sea: 8 advanced con subs sent ~25 repair-with-area
+	// orders a second each, up to 14 in one frame, to the same target): an order the engine ends at once makes
+	// the unit idle and Execute runs again. At most one order per assignee per second; the next idle or update
+	// after that resends it.
+	auto sent = areaSent.find(unit->GetId());
+	if (sent != areaSent.end() && frame - sent->second < FRAMES_PER_SEC) {
+		unit->SetTaskState(CCircuitUnit::ETaskState::EXECUTE);
+		return true;
+	}
+	areaSent[unit->GetId()] = frame;
 	const AIFloat3 here = unit->GetPos(frame);
 	const float reach = unit->GetCircuitDef()->GetBuildDistance();
 	std::array<float,5> params = {

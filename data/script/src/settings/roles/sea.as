@@ -99,6 +99,25 @@ namespace Sea {
             int T2PacketInitialFrontline = 0;
             int T2PacketFrontlineGrowth = 0;
             int MissileShipMinimumFrontlineT2 = 0;
+            int T2PacketRequiredCruisers = 3;
+            int T2PacketRequiredBattleships = 1;
+            // Owner 2026-12-13: before battleships a packet's core is
+            // T2PacketRequiredCruisers cruisers and this many missile ships.
+            int T2PacketRequiredMissileShips = 1;
+            // Owner 2026-12-13 SEA fleet plan (doc/sea-production.md). After
+            // the advanced constructors the T2 yard builds cruisers and
+            // missile ships FleetCruisersPerMissileShip:1 over the standing
+            // inventory. Once cruisers + missile ships (built and queued)
+            // reach FleetBattleshipPhaseShips it builds battleships, cruisers
+            // and missile ships FleetPhaseTwo* (2:2:1) from then on. There is
+            // no cap on any of the three. FleetOpeningShips fleet hulls come
+            // before the anti-nuke ship, jammer, radar and the submarine steps.
+            int FleetCruisersPerMissileShip = 3;
+            int FleetBattleshipPhaseShips = 15;
+            int FleetPhaseTwoBattleships = 2;
+            int FleetPhaseTwoCruisers = 2;
+            int FleetPhaseTwoMissileShips = 1;
+            int FleetOpeningShips = 4;
             float FlagshipFleetMetal = 12000.0f;
             int MaxFlagships = 1;
             int FlagshipJammerEscort = 1;
@@ -161,6 +180,16 @@ namespace Sea {
             // (crowded allied coast) before SEA keeps the native placement for it.
             // 0 keeps layout-only placement (the old behaviour).
             int LayoutFallbackSeconds = 60;
+            // owner 2026-12-12: advanced naval constructors whose layout order is deferred assist water builds within this radius
+            float WaterAssistRadius = 1600.0f;
+            // owner 2026-12-12: naval constructors (ships, advanced subs, naval engineers) keep out of
+            // the true weapon reach of enemy ships an ally sees (systems/sea/sea_con_safety.as):
+            // reach * ConSafetyFactor + ConSafetyPad, withdrawing ConSafetyWithdrawExtra past that
+            // edge on a Wait of ConSafetyWaitSeconds
+            float ConSafetyFactor = 1.02f;
+            float ConSafetyPad = 32.0f;
+            float ConSafetyWithdrawExtra = 160.0f;
+            int ConSafetyWaitSeconds = 6;
             // D-343: every SEA economy/turret reservation must leave the side's
             // flagship a path from each yard's exit mouth LanePathDistance out to
             // open water and RearPathDistance back behind the yard.
@@ -247,6 +276,26 @@ namespace Sea {
             int T2EconomyCaretakerTarget = 2;
             int T2EconomyArmadaFusionTarget = 4;
             int T2EconomyOtherFusionTarget = 6;
+            // Owner 2026-12-13: FRONT-style eco pad when the T2 template never fits (systems/sea/sea_eco_pad.as).
+            bool EcoPad = false;
+            int EcoPadAfterSweeps = 2;           // failed 84-probe template sweeps (~40 s each) before the fallback
+            int EcoPadShapes = 3;                // 1 = 4x4 turrets, 2 = 2x8, 3 = both
+            int EcoPadConverterLayers = 2;
+            float EcoPadConverterShare = 0.8f;   // of four naval fusions' energy
+            int EcoPadMaxConverters = 16;
+            int EcoPadMinReactorBays = 2;
+            int EcoPadMinSupport = 8;
+            int EcoPadCandidates = 144;
+            float EcoPadSearchRadius = 256.0f;
+            float EcoPadNeighbourClearance = 0.0f;
+            int EcoPadPlanTries = 16;
+            int EcoPadRetrySeconds = 120;
+            int EcoPadFirstNanos = 4;
+            int EcoPadNanosPerFusion = 3;
+            int EcoPadNanosInFlight = 2;
+            int EcoPadNanoWaitSeconds = 90;      // the first fusion waits at most this long for FusionMinimumTurrets
+            int EcoPadOverflowCandidates = 48;
+            int EcoPadPrintMinutes = 10;
             // SEA layout economies size conversion from actual surplus, not
             // the legacy 40 M/s ceiling (still retained for legacy callers).
             int ConverterParallelProjects = 3;
@@ -273,19 +322,12 @@ namespace Sea {
             int RR04MaximumAA = 5;
             float RR04HeavyAirCost = 2000.0f;
             int RR04AAPerHeavyAir = 3;
-            int RR04MinimumCruisers = 3;
-            int RR04CruiserTarget = 15;
             int T1ProductionPauseT2Hulls = 0;
-            int RR04MissileShips = 5;
             int RR04AssaultSubs = 5;
             int RR04SeaWonAssaultSubs = 60;
-            float RR04HeavyFleetMetal = 35000.0f;
-            int RR04AntiSwarmShips = 5;
             int RR04SuperFleetUnits = 20;
             int RR04FirstCapitalFleetUnits = 12;
-            int RR04LateFusions = 6;
             int RR04ExtraNukeCooldownSeconds = 120;
-            int RR04ExtraSuperCooldownSeconds = 180;
             int RR04FrigatesPerDestroyer = 2;
             int RR04T1AntiSubShips = 3;
             bool NativeSurfaceCombat = false; // RR04-compatible native DEFEND/ATTACK surface squads
@@ -331,6 +373,7 @@ namespace Sea {
             int SubmarineBattleFastShips = 4;
             float SubmarineBattleJoinRadius = 2400.0f;
             float SubmarineBattleRearGap = 480.0f;
+            float SubmarineBattleRangeFraction = 0.98f; // owner 12-06 rule: 98% of true range (PR #93 had 0.90 nominal)
             float SubmarineReplacementRatio = 1.15f;
             float SubmarineReplacementRadius = 384.0f;
             int SubmarineReplacementSeconds = 90;
@@ -653,6 +696,19 @@ namespace Sea {
             bool CommanderEnergyStore = false;
             float CommanderEnergyIncome = 500.0f;
             float RecoveryRepairCombatClearance = 600.0f;
+            // Owner 2026-12-12: rez subs always resurrect or reclaim.
+            // Reclaim any feature when no resurrection is open (was: only at low metal).
+            bool RecoveryReclaimAlways = true;
+            // Then a rez-only area reclaim circle of this radius (0 = off).
+            float RecoverySweepArea = 96.0f;
+            float RecoverySweepMinMetal = 1.0f;
+            // Enemy sub/anti-sub contacts a rez sub avoids: seen within this many
+            // seconds (the fleet's 90 s memory kept dead ships on their wrecks).
+            int RecoveryContactSeconds = 15;
+            // true restores the fleet-sector gate on rez sub targets.
+            bool RecoveryOwnedSectorOnly = false;
+            // One [SEA][RecoveryCensus] line per this many seconds (0 = off).
+            int RecoveryCensusSeconds = 60;
             // Target = 1 + min(income / MetalIncomePerRezSub, fleet / FleetMetalPerRezSub), rounded down.
             float MetalIncomePerRezSub = 60.0f;
 
@@ -699,9 +755,8 @@ namespace Sea {
             int MaxT2Shipyards = 1;
 
             /******************** SEA FACTORY OUTPUT TARGETS ********************/
-            // Maintain at least this many T2 destroyers; when below, enqueue in batches
-            int MinT2DestroyerCount = 5;
-            int T2DestroyerBatchSize = 5;
+            // MinT2DestroyerCount / T2DestroyerBatchSize removed 2026-12-13:
+            // the cruiser count is the fleet plan's (doc/sea-production.md).
             int T2ConstructionShips = 2;
             bool ReclaimTidalsForT2 = false;
             bool ReclaimT1ConvertersForT2 = false;

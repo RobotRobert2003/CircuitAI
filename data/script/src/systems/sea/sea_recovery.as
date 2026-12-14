@@ -64,7 +64,11 @@ namespace SeaRecovery {
     SeaCombat::EnemyContact@ RecoveryThreatAt(
         int body,const AIFloat3 &in position,SeaCombat::EnemyContact@ ignored=null) {
         array<string>@ ids=SeaCombat::enemyContacts.getKeys();
-        const int memory=AiMax(1,Global::RoleSettings::Sea::RecoveryEnemyMemorySeconds)*SECOND;
+        // A fleet remembers a contact 90 s, also after it died. For a rez
+        // sub that ghost sat on its own wreck, so every wreck of a sea fight
+        // was refused for 90 s. Recovery counts only recently seen contacts.
+        const int memory=AiMax(1,AiMin(Global::RoleSettings::Sea::RecoveryEnemyMemorySeconds,
+            Global::RoleSettings::Sea::RecoveryContactSeconds))*SECOND;
         for (uint i=0;ids !is null && i<ids.length();++i) {
             SeaCombat::EnemyContact@ contact;
             if (!SeaCombat::enemyContacts.get(ids[i],@contact) || contact is null
@@ -192,10 +196,12 @@ namespace SeaRecovery {
         AIFloat3 target=build.GetBuildPos();
         if (build.target !is null) target=build.target.GetPos(ai.frame);
         const int body=aiBattle.WaterBody(worker.GetPos(ai.frame),false);
-        // Recovery is a local economy/repair job, not fleet-sector ownership.
-        // A wreck beside a recovery sub must not be rejected merely because it
-        // is closer to another SEA AI's strategic endpoint.
+        // Recovery is a local economy/repair job: the target must be on the sub's
+        // own water body (PR #93). The fleet's sector split is for warships; a rez
+        // sub may work the whole reachable sea unless RecoveryOwnedSectorOnly.
         if (body<0 || aiBattle.WaterBody(target,false)!=body) return false;
+        if (Global::RoleSettings::Sea::RecoveryOwnedSectorOnly
+            && !SeaSquads::OwnsPosition(body,target)) return false;
         array<AIFloat3> targetPath={target};
         SeaCombat::EnemyContact@ threat=RecoveryThreatOnPath(worker,body,targetPath);
         if (threat is null) return true;
@@ -306,7 +312,9 @@ namespace SeaRecovery {
     IUnitTask@ FindRepairWork(CCircuitUnit@ u,float radius,SeaDebug::Decision@ debug=null) {
         IUnitTask@ task=aiBuilderMgr.FindRecoveryTask(u,1,radius,null,1,false,
             Global::RoleSettings::Sea::RecoveryRepairCombatClearance);
-        if (task is null || !OwnsRecoveryTask(u,task)) return null;
+        if (task is null) return null;
+        array<IBuilderTask@> refused;
+        if (!Admit(u,task,refused)) { DropRefused(refused); return null; }
         IBuilderTask@ repair=cast<IBuilderTask>(task);
         if (repair is null || Global::RoleSettings::Sea::RecoveryRepairAreaRadius>0
             && !ConfigureRepairArea(u,repair)) {
@@ -316,26 +324,65 @@ namespace SeaRecovery {
         if (debug !is null) debug.reason="native combat repair area selected";
         return task;
     }
+    // Owner 2026-12-12 (Supreme Isthmus ~15:00, 4 rez subs idle): a rez sub is
+    // always resurrecting or reclaiming while any safe, reachable feature is
+    // left in its sea. Order: ship wrecks to resurrect (metal not low), then
+    // the nearest reclaimable feature (wrecks of any kind, heaps, rocks), then
+    // a rez-only area sweep. A pick refused by the anti-sub contact check is
+    // held until the next search has run, so that search skips its feature
+    // (native skips a feature another task already claims), then dropped if
+    // nobody joined it. Before: reclaim ran only at low metal, the sector
+    // ownership gate refused most of the sea, and a refused new task stayed
+    // queued with no crew, so the same nearest wreck was offered and refused
+    // every scan (the sub waited for ever). No handle outlives this call.
+    // Cost per sub per RecoveryScanSeconds: at most 3 native searches, O(F)
+    // each over the 1 s feature snapshot (the sweep sorts, O(F log F)).
+    int rejectedPicks=0;
+    bool Admit(CCircuitUnit@ u,IUnitTask@ task,array<IBuilderTask@>@ refused) {
+        if (task is null) return false;
+        if (OwnsRecoveryTask(u,task)) return true;
+        ++rejectedPicks;
+        IBuilderTask@ b=cast<IBuilderTask>(task);
+        if (b !is null && !b.IsDead() && b.GetUnits().length()==0) refused.insertLast(b);
+        return false;
+    }
+    void DropRefused(array<IBuilderTask@>@ refused) {
+        for (uint i=0;i<refused.length();++i)
+            if (refused[i] !is null && !refused[i].IsDead() && refused[i].GetUnits().length()==0)
+                aiBuilderMgr.AbortTask(refused[i]);
+        refused.resize(0);
+    }
     IUnitTask@ FindSalvageWork(CCircuitUnit@ u,float radius,SeaDebug::Decision@ debug=null) {
+        array<IBuilderTask@> refused;
         IUnitTask@ task=null;
-        if (lowMetal) @task=aiBuilderMgr.FindRecoveryTask(u,0,radius,null);
-        if (task !is null && OwnsRecoveryTask(u,task)) {
-            if (debug !is null) debug.reason="native reclaim job selected: metal low";
-            return task;
-        }
         if (!lowMetal && SeaMath::RecoveryResurrectAllowed(lowMetal)) {
             @task=aiBuilderMgr.FindRecoveryTask(u,2,radius,null,
                 AiMax(1,Global::RoleSettings::Sea::RecoveryResurrectionGroupSize),true);
-            if (task !is null && OwnsRecoveryTask(u,task)) {
+            if (Admit(u,task,refused)) {
+                DropRefused(refused);
                 if (debug !is null) debug.reason="native resurrection job selected";
                 return task;
             }
+        }
+        if (lowMetal || Global::RoleSettings::Sea::RecoveryReclaimAlways) {
             @task=aiBuilderMgr.FindRecoveryTask(u,0,radius,null);
-            if (task !is null && OwnsRecoveryTask(u,task)) {
-                if (debug !is null) debug.reason="native reclaim fallback selected";
+            if (Admit(u,task,refused)) {
+                DropRefused(refused);
+                if (debug !is null) debug.reason="native reclaim job selected";
                 return task;
             }
         }
+        if (Global::RoleSettings::Sea::RecoverySweepArea>0) {
+            @task=aiBuilderMgr.FindSweepTask(u,u.GetPos(ai.frame),radius,
+                Global::RoleSettings::Sea::RecoverySweepArea,Global::RoleSettings::Sea::RecoverySweepArea,
+                Global::RoleSettings::Sea::RecoverySweepMinMetal,1.0e9f);
+            if (Admit(u,task,refused)) {
+                DropRefused(refused);
+                if (debug !is null) debug.reason="rez-only sweep circle selected";
+                return task;
+            }
+        }
+        DropRefused(refused);
         return null;
     }
     IUnitTask@ Make(CCircuitUnit@ u) {
@@ -458,7 +505,7 @@ namespace SeaRecovery {
     void Reset() {
         subs.resize(0); jobs.deleteAll(); repairBodies.deleteAll(); repairUnits.deleteAll(); repairCount=0; salvageCount=0;
         escorts.deleteAll(); nextScan.deleteAll();
-        resurrectSince.deleteAll(); nextUpdate=0; lowMetal=false; opportunityFrame=-100000; safeWreckMetal=0; damagedMetal=0;
+        resurrectSince.deleteAll(); nextUpdate=0; censusAt=0; rejectedPicks=0; lowMetal=false; opportunityFrame=-100000; safeWreckMetal=0; damagedMetal=0;
         array<Id>@ ids=ai.GetOwnedUnitIds();
         for (uint i=0;i<ids.length();++i) Added(ai.GetTeamUnit(ids[i]));
     }
@@ -472,11 +519,43 @@ namespace SeaRecovery {
         for (uint i=0;i<subs.length();++i) StopEscort(subs[i]);
         subs.resize(0); repairBodies.deleteAll();
     }
+    // What every rez sub is doing, one line a minute (O(S), no orders).
+    int censusAt=0;
+    void Census() {
+        const int every=Global::RoleSettings::Sea::RecoveryCensusSeconds*SECOND;
+        if (every<=0 || ai.frame<censusAt || subs.length()==0) return;
+        censusAt=ai.frame+every;
+        int rez=0, recl=0, rep=0, wait=0, escort=0, retreat=0, other=0;
+        for (uint i=0;i<subs.length();++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(subs[i]);
+            if (u is null || u.GetBuildProgress()<1) continue;
+            IUnitTask@ t=u.task;
+            if (Standby(t)) { ++wait; continue; }
+            if (t.GetType()==int(Task::Type::RETREAT)) { ++retreat; continue; }
+            IBuilderTask@ b=cast<IBuilderTask>(t);
+            if (b !is null) {
+                const int kind=b.GetBuildType();
+                if (kind==int(Task::BuildType::RESURRECT)) ++rez;
+                else if (kind==int(Task::BuildType::RECLAIM)) ++recl;
+                else if (kind==int(Task::BuildType::REPAIR)) ++rep;
+                else ++other;
+                continue;
+            }
+            Escort@ e;
+            if (escorts.get(""+u.id,@e) && e !is null && e.route !is null && t is e.route) ++escort;
+            else ++other;
+        }
+        GenericHelpers::LogUtil("[SEA][RecoveryCensus] subs="+subs.length()+" resurrect="+rez+" reclaim="+recl
+            +" repair="+rep+" wait="+wait+" escort="+escort+" retreat="+retreat+" other="+other
+            +" refused="+rejectedPicks+" lowMetal="+lowMetal,1);
+        rejectedPicks=0;
+    }
     void Tick() {
         if (Global::AISettings::Role!=AiRole::SEA || ai.frame<nextUpdate) return;
         nextUpdate=ai.frame+SECOND;
         lowMetal=SeaMath::RecoveryLowMetal(lowMetal,aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage,
             Global::RoleSettings::Sea::RecoveryMetalLowFraction,Global::RoleSettings::Sea::RecoveryMetalResumeFraction);
+        Census();
         // IDs survive callbacks; borrowed units/tasks are resolved only while
         // this AI owns the callback. O(S) calls reuse native feature snapshots.
         for (int i=int(subs.length())-1;i>=0;--i) {

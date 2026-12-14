@@ -53,11 +53,16 @@ namespace DefensiveGroups {
     array<Ticket@> tickets;
     array<int> army;
     dictionary factoryTurn;
+    dictionary unreachableInterceptLog;  // commander id -> frame of the last "ignored unreachable" log
     int nextTick = 0, nextDetect = 0;
     int lastPruneLog = -100000;
     // Owner 2026-12-11 coalition: lane battlegroups this AI made (Intercept Lane Attack, Idle Sweep); a gathering
     // defense operation near one takes it over whole. Pruned when the squad is gone. O(lane squads).
     array<int> laneSquads;
+    // Owner 2026-12-12 (Supreme Isthmus lag): this AI's one artillery screen battlegroup (-1 none) and the key
+    // its production tickets carry (Global::DefensiveGroups::Screen*).
+    int screenSquad = -1;
+    const string SCREEN = "artillery-screen";
 
     void Log(const string &in s) { GenericHelpers::LogUtil("[DefensiveGroups] " + s, 1); }
     bool Enabled() { return Global::DefensiveGroups::Enabled; }
@@ -497,8 +502,13 @@ namespace DefensiveGroups {
                     && aiTerrainMgr.CanReachAt(u,site,250.0f)) reachable=true;
             }
             if (!reachable) {
-                Log("ignored unreachable commander intercept target="+target
-                    +" at "+int(site.x)+","+int(site.z));
+                // 2026-12-13: Salt Reef headless logged the same commander ~100 times; once per target per 30 s.
+                int64 lastLog=-1000000;
+                if (!unreachableInterceptLog.get(""+target,lastLog) || ai.frame-int(lastLog)>=30*30) {
+                    unreachableInterceptLog.set(""+target,int64(ai.frame));
+                    Log("ignored unreachable commander intercept target="+target
+                        +" at "+int(site.x)+","+int(site.z));
+                }
                 return null;
             }
         }
@@ -880,6 +890,7 @@ namespace DefensiveGroups {
     IUnitTask@ FactoryTask(CCircuitUnit@ f) {
         if (!Enabled() || f is null || f.circuitDef is null || Lifecycle::IsRetiring(f)) return null;
         IUnitTask@ donation=BotFactoryTask(f); if (donation !is null) return donation;
+        IUnitTask@ screen=ScreenFactoryTask(f); if (screen !is null) return screen;
         if (operations.length()==0) return null;
         const string n=f.circuitDef.GetName();
         // Commander protection outranks Brush Guard. All roles can answer with T3.
@@ -1048,6 +1059,10 @@ namespace DefensiveGroups {
             tickets.removeAt(i);
             Operation@ op=Find(ticket.key);
             if (op !is null) Add(op,u,true);
+            else if (ticket.key==SCREEN && ScreenOn()) {
+                array<CCircuitUnit@> one = {u};
+                ToScreen(one,u.GetPos(ai.frame),"artillery screen recruit "+u.circuitDef.GetName()+" "+u.id);
+            }
             SquadUtility::Unhold(ticket.name); return;
         }
         // Air-emergency recruits that arrive after Intercept opened are eligible too.
@@ -1058,6 +1073,7 @@ namespace DefensiveGroups {
     bool Owns(int id) {
         const int squad=aiMilitaryMgr.BattleSquadOf(id);
         if (squad<0) return false;
+        if (squad==screenSquad) return true;
         for (uint i=0; i<operations.length(); ++i) if (operations[i].squad==squad) return true;
         return false;
     }
@@ -1340,6 +1356,130 @@ namespace DefensiveGroups {
         }
         return false;
     }
+    bool ScreenOn() { return Enabled() && Global::DefensiveGroups::Screen; }
+    bool ScreenAlive() {
+        if (screenSquad>=0 && aiMilitaryMgr.BattleSquadSize(screenSquad)<0) screenSquad=-1;
+        return screenSquad>=0;
+    }
+    // Owner 2026-12-12 (Supreme Isthmus lag): units join this AI's one artillery screen battlegroup, made (and
+    // launched down the land lane nearest `at`) when none stands. The caller has taken them out of their old
+    // squad. Returns the units added, -1 when no battlegroup could be made. O(units).
+    int ToScreen(const array<CCircuitUnit@> &in units,const AIFloat3 &in at,const string &in why) {
+        if (units.length()==0) return 0;
+        bool made=false;
+        if (!ScreenAlive()) {
+            string tmpl=Global::DefensiveGroups::ScreenTemplate;
+            if (!BattleSquads::Has(tmpl)) tmpl=BattleSquads::Has(Global::DefensiveGroups::InterceptLaneTemplate) ? Global::DefensiveGroups::InterceptLaneTemplate : Global::DefensiveGroups::BrushTemplate;
+            screenSquad=aiMilitaryMgr.BattleSquadCreate(tmpl,"Artillery Screen",at);
+            if (screenSquad<0) { Log(why+": no artillery screen battlegroup could be made"); return -1; }
+            made=true;
+        }
+        int added=0;
+        for (uint k=0; k<units.length(); ++k) {
+            CCircuitUnit@ u=units[k];
+            if (u is null || ai.GetTeamUnit(u.id) is null || !aiMilitaryMgr.BattleSquadAdd(screenSquad,u)) continue;
+            IUnitTask@ route=aiMilitaryMgr.BattleSquadTask(u);
+            if (route !is null && u.task !is route) aiMilitaryMgr.TransferUnit(u,route);
+            ++added;
+        }
+        if (made) {
+            if (added==0) { aiMilitaryMgr.BattleSquadRelease(screenSquad); screenSquad=-1; Log(why+": the units refused the artillery screen"); return -1; }
+            aiMilitaryMgr.BattleSquadLaunch(screenSquad);
+            BattleSquads::TrackNearestLane(screenSquad,at);
+        }
+        Log(why+": "+added+" of "+units.length()+" unit(s) join "+(made ? "the new " : "")+"artillery screen squad="+screenSquad);
+        return added;
+    }
+    // An operation that shared an ending intercept's squad ends with it: no hand-over, its tickets and crew stop.
+    void EndShared(uint index,const string &in why) {
+        Operation@ op=operations[index];
+        operations.removeAt(index);
+        if (op.leader==ai.teamId) AiSendMessage(MSG+"|end|"+op.key);
+        if (op.kind==1) AiSendMessage(MSG+"|botend|"+op.key);
+        for (int k=int(tickets.length())-1; k>=0; --k) if (tickets[k].key==op.key) {
+            Ticket@ ticket=tickets[k]; tickets.removeAt(uint(k));
+            if (ticket.task !is null && !ticket.task.IsDead()) ticket.task.Abort();
+            SquadUtility::Unhold(ticket.name);
+        }
+        for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].task !is null && !op.crew[k].task.IsDead()) op.crew[k].task.Abort();
+        Log(op.key+" ends with the squad ("+why+"): no hand-over");
+    }
+    // Owner 2026-12-12 (Supreme Isthmus 12-12: comm-10242 ended 6 s after brush-14/brush-15 merged into it, the
+    // squad went back to brush-14 and its repair crew and members flooded 860 orders/s for 8 minutes): an ended
+    // Commander Intercept (already out of `operations`) is never handed to a Brush Guard. Every Brush Guard
+    // sharing its squad ends too; InterceptReserveShare of the survivors (by metal, whole units, cheapest first)
+    // go to the lane reserve, the rest join the artillery screen. False: the screen is off. O(army + members).
+    bool InterceptToScreen(Operation@ op,const string &in why) {
+        if (!ScreenOn() || op.squad<0 || aiMilitaryMgr.BattleSquadSize(op.squad)<0) return false;
+        const int squad=op.squad;
+        for (int k=int(operations.length())-1; k>=0; --k) if (operations[uint(k)].squad==squad) EndShared(uint(k),op.key+" "+why);
+        array<CCircuitUnit@> units;
+        for (uint i=0; i<army.length(); ++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
+            if (u is null || aiMilitaryMgr.BattleSquadOf(u.id)!=squad) continue;
+            uint at=0;
+            while (at<units.length() && units[at].circuitDef.costM>=u.circuitDef.costM) ++at;
+            units.insertAt(at,u);
+        }
+        const AIFloat3 centre=aiMilitaryMgr.BattleSquadPosition(squad);
+        for (uint k=0; k<units.length(); ++k) aiMilitaryMgr.BattleSquadRemove(squad,units[k]);
+        aiMilitaryMgr.BattleSquadRelease(squad);
+        if (units.length()==0) { Log(op.key+" ended ("+why+"): no survivors"); return true; }
+        const AIFloat3 at=centre.x>=0.0f ? centre : units[0].GetPos(ai.frame);
+        float total=0.0f; for (uint k=0; k<units.length(); ++k) total+=units[k].circuitDef.costM;
+        const float share=total*Global::DefensiveGroups::InterceptReserveShare;
+        const int lane=BattleSquads::LaneAt(at);
+        array<CCircuitUnit@> keep;
+        float given=0.0f; int donated=0;
+        for (int k=int(units.length())-1; k>=0; --k) {
+            CCircuitUnit@ u=units[uint(k)];
+            if (given+u.circuitDef.costM<=share && DonateToReserve(u,lane,op.key)) { given+=u.circuitDef.costM; ++donated; }
+            else keep.insertLast(u);
+        }
+        ToScreen(keep,at,op.key+" ended ("+why+"), "+donated+" unit(s) to the lane reserve of lane "+lane);
+        return true;
+    }
+    // While the artillery screen stands, our existing factories add Screen artillery/ranged units, least
+    // represented first, up to ScreenArtilleryMax living + ordered (ScreenPendingMax orders at a time).
+    // Commander Intercept production comes first. O(army + tickets x list).
+    IUnitTask@ ScreenFactoryTask(CCircuitUnit@ f) {
+        if (!ScreenOn() || !ScreenAlive()) return null;
+        for (uint i=0; i<operations.length(); ++i) if (operations[i].kind==1) return null;
+        const array<string>@ names=@Global::DefensiveGroups::ScreenArtillery;
+        array<int> have(names.length(),0);
+        int pending=0, total=0;
+        for (uint k=0; k<tickets.length(); ++k) if (tickets[k].key==SCREEN) {
+            ++pending; ++total;
+            const int n=names.find(tickets[k].name); if (n>=0) ++have[uint(n)];
+        }
+        if (pending>=Global::DefensiveGroups::ScreenPendingMax) return null;
+        for (uint i=0; i<army.length(); ++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
+            if (u is null || aiMilitaryMgr.BattleSquadOf(u.id)!=screenSquad) continue;
+            const int n=names.find(u.circuitDef.GetName()); if (n<0) continue;
+            ++have[uint(n)]; ++total;
+        }
+        if (total>=Global::DefensiveGroups::ScreenArtilleryMax) return null;
+        const AIFloat3 at=aiMilitaryMgr.BattleSquadPosition(screenSquad);
+        int best=-1;
+        for (uint k=0; k<names.length(); ++k) {
+            CCircuitDef@ d=ai.GetCircuitDef(names[k]);
+            if (d is null || !f.circuitDef.CanBuild(d) || (best>=0 && have[k]>=have[uint(best)])) continue;
+            if (at.x>=0.0f && !Reachable(d,f.GetPos(ai.frame),at)) continue;
+            best=int(k);
+        }
+        if (best<0) return null;
+        const string n=names[uint(best)];
+        CCircuitDef@ d=ai.GetCircuitDef(n);
+        SquadUtility::Hold(d,1);
+        if (!d.IsAvailable(ai.frame)) { SquadUtility::Unhold(n); return null; }
+        IUnitTask@ task=aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER,Task::Priority::HIGH,d,f.GetPos(ai.frame),64.0f),true);
+        if (task is null) { SquadUtility::Unhold(n); return null; }
+        Ticket@ ticket=Ticket(); ticket.key=SCREEN; ticket.name=n; ticket.factory=f.id; ticket.frame=ai.frame; @ticket.task=task;
+        tickets.insertLast(ticket);
+        Log("artillery screen squad="+screenSquad+" factory="+f.id+" builds "+n+" ("+have[uint(best)]+" of it, "+total+" of "+Global::DefensiveGroups::ScreenArtilleryMax+")");
+        return task;
+    }
     void Close(uint index) {
         Operation@ op=operations[index];
         // Remove policy ownership before Abort can synchronously ask for a task.
@@ -1352,6 +1492,8 @@ namespace DefensiveGroups {
             SquadUtility::Unhold(ticket.name);
         }
         for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].task !is null && !op.crew[k].task.IsDead()) op.crew[k].task.Abort();
+        // Owner 2026-12-12: an ended Commander Intercept's squad becomes the artillery screen, never a Brush Guard's.
+        if (op.kind==1 && InterceptToScreen(op,"released")) return;
         // Owner 2026-12-11 coalition: a squad another operation of ours shares stays with it.
         if (shared && HandOver(op,"released")) return;
         aiMilitaryMgr.BattleSquadRelease(op.squad);
@@ -1375,6 +1517,8 @@ namespace DefensiveGroups {
             SquadUtility::Unhold(ticket.name);
         }
         for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].task !is null && !op.crew[k].task.IsDead()) op.crew[k].task.Abort();
+        // Owner 2026-12-12: an ended Commander Intercept's squad becomes the artillery screen, never a Brush Guard's.
+        if (op.kind==1 && InterceptToScreen(op,why)) return;
         // Owner 2026-12-11 coalition: survivors in a squad another operation of ours shares keep fighting there.
         if (HandOver(op,why)) return;
         // The survivors, before the squad goes. Most expensive first, so the reserve share is whole units.
@@ -1484,6 +1628,11 @@ namespace DefensiveGroups {
         BotTick();
         IdleSweep();
         if (!Enabled()) { while (operations.length()>0) Close(operations.length()-1); return; }
+        if (ScreenAlive() && aiMilitaryMgr.BattleSquadSize(screenSquad)==0) {
+            bool waiting=false;
+            for (uint k=0; k<tickets.length(); ++k) if (tickets[k].key==SCREEN) waiting=true;
+            if (!waiting) { aiMilitaryMgr.BattleSquadRelease(screenSquad); Log("artillery screen squad="+screenSquad+" released: no members"); screenSquad=-1; }
+        }
         for (int k=int(tickets.length())-1; k>=0; --k) if (tickets[k].task is null || tickets[k].task.IsDead()) {
             if (tickets[k].stale<0) tickets[k].stale=ai.frame;
             // Bounded completion grace; UnitAdded normally consumes it in the
@@ -1518,6 +1667,7 @@ namespace DefensiveGroups {
             }
         }
         for (int i=int(operations.length())-1; i>=0; --i) {
+            if (uint(i)>=operations.length()) continue; // an ended intercept took its sharers with it (EndShared)
             Operation@ op=operations[i];
             const int nativeState=aiMilitaryMgr.BattleSquadDefenseState(op.squad);
             // Owner 2026-12-11 coalition: one operation drives a shared squad (mode, crew, relocation, pulls);
@@ -1627,7 +1777,7 @@ namespace DefensiveGroups {
     void Load() {
         BotClear();
         while (operations.length()>0) Close(operations.length()-1);
-        army.resize(0); nextTick=0; nextDetect=0; laneSquads.resize(0);
+        army.resize(0); nextTick=0; nextDetect=0; laneSquads.resize(0); screenSquad=-1;
         const array<Id>@ ids=ai.GetOwnedUnitIds();
         for (uint i=0; i<ids.length(); ++i) { CCircuitUnit@ u=ai.GetTeamUnit(ids[i]); if (u !is null) UnitAdded(u); }
     }

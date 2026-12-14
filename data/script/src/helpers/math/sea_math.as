@@ -421,6 +421,50 @@ namespace SeaMath {
         int cruisersRequired,int battleshipsRequired) {
         return !tierTwo || cruisers>=cruisersRequired && battleships>=battleshipsRequired;
     }
+    // Owner 2026-12-13: a T2 packet's core is its cruisers plus either a
+    // battleship or, before the battleship phase, a missile ship.
+    bool FleetPacketCoreReady(bool tierTwo,int cruisers,int battleships,int missiles,
+        int cruisersRequired,int battleshipsRequired,int missilesRequired) {
+        if (!tierTwo) return true;
+        if (cruisers<cruisersRequired) return false;
+        return battleships>=battleshipsRequired
+            || missilesRequired>0 && missiles>=missilesRequired;
+    }
+    // Owner 2026-12-13 SEA fleet plan (doc/sea-production.md). Battleships
+    // start once cruisers plus missile ships, built and queued, reach
+    // phaseShips (15).
+    bool FleetPhaseTwo(int cruisers,int missiles,int phaseShips) {
+        return phaseShips>0 && cruisers+missiles>=phaseShips;
+    }
+    // The long-range submarine share the T2 balanced composition gave
+    // (doc/sea-production.md): a long-range sub is due while
+    // subs/subRatio <= cruisers/cruiserRatio, ties to the sub as before.
+    bool LongRangeSubDue(int subs,int cruisers,float subRatio,float cruiserRatio) {
+        return subRatio>0 && cruiserRatio>0
+            && float(AiMax(0,subs))*cruiserRatio<=float(AiMax(0,cruisers))*subRatio;
+    }
+    const int FleetCruiser = 0, FleetMissile = 1, FleetBattleship = 2;
+    // The next fleet hull: the one whose next unit leaves it least over its
+    // weight ((count+1)/weight, lowest wins). Ties go in the order battleship,
+    // cruiser, missile ship, so phase one runs C C C M and phase two
+    // B C B C M. A weight of 0 or a clear allowed bit (1 cruiser, 2 missile
+    // ship, 4 battleship) drops the hull. -1 when no hull is left. O(1).
+    int FleetPlanPick(int cruisers,int missiles,int battleships,
+        int cruiserWeight,int missileWeight,int battleshipWeight,int allowed) {
+        int best=-1; float score=0;
+        for (int i=0;i<3;++i) {
+            const int hull=i==0 ? FleetBattleship : i==1 ? FleetCruiser : FleetMissile;
+            if ((allowed&(1<<hull))==0) continue;
+            const int weight=hull==FleetCruiser ? cruiserWeight
+                : hull==FleetMissile ? missileWeight : battleshipWeight;
+            if (weight<=0) continue;
+            const int count=hull==FleetCruiser ? cruisers
+                : hull==FleetMissile ? missiles : battleships;
+            const float next=float(AiMax(0,count)+1)/float(weight);
+            if (best<0 || next<score) { best=hull; score=next; }
+        }
+        return best;
+    }
     bool Engagement(float distance, float enemyRange, float healthLoss) {
         return distance<=enemyRange+EngagementRangeMargin || healthLoss>SignificantHealthLossFraction;
     }

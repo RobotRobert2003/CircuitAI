@@ -413,6 +413,33 @@ void CCircuitUnit::CmdMoveTo(const AIFloat3& pos, short options, int timeout)
 		// replay showed 27-frame gaps with a bare 30-frame floor.
 		if (now - commMoveFrame < FRAMES_PER_SEC + 6) return;
 		commMoveFrame = now;
+	} else if (!(options & UNIT_COMMAND_OPTION_SHIFT_KEY) && manager != nullptr) {
+		// Owner 2026-12-12 (Supreme Isthmus lag, throttle C): 12 rez bots got ~4.5 MOVEs per frame each to one
+		// point and squad members two MOVEs a second ~60 elmos apart (860 orders/s, owner 3.9 s behind). A plain
+		// MOVE to within MOVE_FLOOR_RADIUS of the last one sent less than MOVE_FLOOR_FRAMES ago is dropped while
+		// that order is still live (a move in the queue) or the unit went idle on it (empty queue). Another
+		// order in between (an ATTACK while kiting) lets it through. Owners re-ask on their next tick.
+		constexpr int MOVE_FLOOR_FRAMES = FRAMES_PER_SEC;
+		constexpr float MOVE_FLOOR_RADIUS = 64.f;
+		auto* circuit = manager->GetCircuit();
+		const int now = circuit->GetLastFrame();
+		if (now - plainMoveFrame < MOVE_FLOOR_FRAMES && pos.SqDistance2D(plainMoveGoal) < SQUARE(MOVE_FLOOR_RADIUS)) {
+			auto* api = circuit->GetUnitAPI();
+			if (now == plainMoveFrame || api->CountMoveOrders(id) > 0 || api->GetCMDQueueSize(id) == 0) {
+				struct Dropped { int count = 0, logged = -100000; };
+				static std::map<int, Dropped> dropped;  // by skirmish AI id
+				Dropped& d = dropped[circuit->GetSkirmishAIId()];
+				++d.count;
+				if (now - d.logged >= 60 * FRAMES_PER_SEC) {
+					circuit->LOG("[MoveFloor] frame=%d dropped %d repeat MOVE(s) since the last report (last: unit=%d def=%s)",
+						now, d.count, id, circuitDef->GetDef()->GetName());
+					d.count = 0; d.logged = now;
+				}
+				return;
+			}
+		}
+		plainMoveFrame = now;
+		plainMoveGoal = pos;
 	}
 	NoteMoveOrder(options);
 	unit->MoveTo(GroundGoal(this, manager, pos), options, timeout);

@@ -3,6 +3,7 @@
   "description": "Each flagship owns one anti-nuke, one jammer and four T2 AA escorts; all released escorts join the main fleet after the flagship dies.",
   "map": "Glacial Gap v1.1",
   "map_key": "glacial",
+  "role": "SEA",
   "profile": "experimental_balanced",
   "starts": [[2300, 4400], [12925, 4000]],
   "checks": "sea/combat/sea-flagship-escorts.json",

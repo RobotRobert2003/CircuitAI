@@ -1624,8 +1624,14 @@ namespace SeaOperations {
             }
             if (SeaSubmarines::BattleRear(g)) {
                 AIFloat3 battleStation;
-                const float rearRange=def.GetMaxRange(SeaMath::NavalRangeSlot(
+                float rearRange=def.GetMaxRange(SeaMath::NavalRangeSlot(
                     targetSub,submarine,subWeapon,surfaceGun));
+                // Owner 2026-12-06/12-13 (D2): stand-off is a share of the TRUE (height-aware) reach
+                // to the target, not of nominal range: scale the weapon slot's range by the lead's ratio.
+                if (target>=0 && g.ids.length()>0 && def.GetMaxRange()>0) {
+                    CCircuitUnit@ lead=ai.GetTeamUnit(g.ids[0]);
+                    if (lead !is null) rearRange*=AiTrueReach(lead,targetPosition)/def.GetMaxRange();
+                }
                 if (SeaSubmarines::BattleRearStation(g,target>=0 ? targetPosition
                         : AIFloat3(-1,0,-1),rearRange,battleStation)
                     && (g.route is null || g.route.IsDead()

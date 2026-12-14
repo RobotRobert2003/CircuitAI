@@ -165,16 +165,19 @@ void ISquadTask::Merge(ISquadTask* task)
 {
 	const std::set<CCircuitUnit*>& rookies = task->GetAssignees();
 	RebuildLeader();
-	if (leader == nullptr) return;
-	IAction::State state = leader->GetTravelAct()->GetState();
-	const std::shared_ptr<CPathInfo>& lPath = leader->GetTravelAct()->GetPath();
+	// 2026-12-13: a leader or rookie without a travel action is skipped, not dereferenced
+	ITravelAction* leaderAct = (leader != nullptr) ? leader->GetTravelAct() : nullptr;
+	const IAction::State state = (leaderAct != nullptr) ? leaderAct->GetState() : IAction::State::WAIT;
+	const std::shared_ptr<CPathInfo> lPath = (leaderAct != nullptr) ? leaderAct->GetPath() : nullptr;
 	for (CCircuitUnit* unit : rookies) {
 		unit->SetTask(this);
 		if (IsSupportFollower(unit->GetCircuitDef())) {
 			continue;
 		}
-		unit->GetTravelAct()->SetPath(lPath);
-		unit->GetTravelAct()->SetState(state);
+		if (ITravelAction* travelAct = unit->GetTravelAct(); (travelAct != nullptr) && (lPath != nullptr)) {
+			travelAct->SetPath(lPath);
+			travelAct->SetState(state);
+		}
 	}
 	units.insert(rookies.begin(), rookies.end());
 	attackPower += task->GetAttackPower();
@@ -469,6 +472,11 @@ ISquadTask* ISquadTask::CheckMergeTask()
 			continue;
 		}
 		const ISquadTask* candy = static_cast<const ISquadTask*>(candidate);
+		// 2026-12-13: a leaderless squad (fleet hand-off, ForgetUnit) is no merge target: its
+		// CanAssignTo reads its own leader (Glacial Gap headless crash in CAttackTask::CanAssignTo).
+		if (candy->GetLeader() == nullptr) {
+			continue;
+		}
 		const bool recoveryCandidate = candy->IsCasualtyRecoveryActive();
 		if (!CanMergeCasualtyRecovery(*candy)
 			|| !candidate->CanAssignTo(leader)
@@ -501,6 +509,20 @@ ISquadTask* ISquadTask::CheckMergeTask()
 ISquadTask* ISquadTask::GetMergeTask()
 {
 	if (updCount % 32 == 1) {
+		// Hellas 2026-12-13: a leader that is no longer one of this squad's
+		// units is a stale pointer (the unit may already be freed). Re-pick
+		// before anything reads its position.
+		if ((leader != nullptr) && (units.find(leader) == units.end())) {
+			manager->GetCircuit()->LOG("[INVARIANT] SQUAD: %p leader is not a member; %u members left",
+					(void*)this, unsigned(units.size()));
+			leader = nullptr;
+			lowestRange = lowestSpeed = std::numeric_limits<float>::max();
+			highestRange = highestSpeed = .0f;
+			FindLeader(units.begin(), units.end());
+		}
+		if (leader == nullptr) {
+			return nullptr;
+		}
 		return IsMergeSafe() ? CheckMergeTask() : nullptr;
 	}
 	return nullptr;
@@ -932,7 +954,7 @@ void ISquadTask::Log()
 
 	CCircuitAI* circuit = manager->GetCircuit();
 	circuit->LOG("pPath: %p | size: %i | TravelAct: %i", pPath.get(), pPath ? pPath->posPath.size() : 0,
-			leader->GetTravelAct()->GetState());
+			(leader != nullptr && leader->GetTravelAct() != nullptr) ? int(leader->GetTravelAct()->GetState()) : -1);
 	if (leader != nullptr) {
 		circuit->GetDrawer()->AddPoint(leader->GetPos(circuit->GetLastFrame()), leader->GetCircuitDef()->GetDef()->GetName());
 	}

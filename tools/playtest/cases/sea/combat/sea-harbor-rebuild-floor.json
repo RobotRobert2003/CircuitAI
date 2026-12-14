@@ -3,6 +3,8 @@
   "description": "After a ten-ship harbor defense loses three hulls, the seven survivors must regroup in DEFEND until the fleet rebuilds to ten.",
   "map": "Glacial Gap v1.1",
   "map_key": "glacial",
+  "role": "SEA",
+  "side": "cortex",
   "profile": "experimental_balanced",
   "starts": [[2300, 4400], [12925, 4000]],
   "checks": "sea/combat/sea-harbor-rebuild-floor.json",

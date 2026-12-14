@@ -284,6 +284,7 @@ namespace Main {
         PorcFrontLine::Tick();  // owner 2026-11-18: our porc front line for site clearing (systems/world/porc_front_line.as)
         Team::AllyPaths::Tick(); // owner 2026-11-27: publish our T2 lab / gantry exit paths to the allies (systems/team/ally_paths.as)
         T3Unstick::Tick();      // free T3 units penned in by our T1 porc, eco and construction turrets
+        SeaConSafety::Tick();   // owner 2026-12-12: naval constructors withdraw from seen enemy ships' reach (systems/sea/sea_con_safety.as)
         AirSightAA::Update();   // owner 2026-11-24: builders that see enemy air drop one AA turret (systems/construction/air_sight_aa.as)
         BattleGroupSize::Update();  // D-501: battle group size target from the army
 
@@ -448,13 +449,12 @@ namespace Main {
         Global::RoleSettings::Sea::CruisersPerBattleship = 3;
         Global::RoleSettings::Sea::CapitalAfterCruisers = 3;
         Global::RoleSettings::Sea::MaxBattleships = 5;
-        Global::RoleSettings::Sea::RR04CruiserTarget = 30;
         Global::RoleSettings::Sea::T1ProductionPauseT2Hulls = 10;
         Global::RoleSettings::Sea::FlagshipRequiredCruisers = 15;
         Global::RoleSettings::Sea::FlagshipRequiredBattleships = 5;
         Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
         Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 2;
-        Global::RoleSettings::Sea::MissileShipMinimumFrontlineT2 = 10;
+        Global::RoleSettings::Sea::MissileShipMinimumFrontlineT2 = 0;  // owner 12-13 fleet plan: 3 cruisers per missile ship from the first packet (PR #93 had 10)
         Global::RoleSettings::Sea::FrigateDestroyerScreen = true;
         Global::RoleSettings::Sea::LegionFrigateHoverScoutsPerShip = 2;
         Global::RoleSettings::Sea::PreferStrongestInRange = true;
@@ -467,6 +467,7 @@ namespace Main {
         Global::RoleSettings::Sea::SubmarineBattleFastShips = 4;
         Global::RoleSettings::Sea::SubmarineBattleJoinRadius = 2400.0f;
         Global::RoleSettings::Sea::SubmarineBattleRearGap = 480.0f;
+        Global::RoleSettings::Sea::SubmarineBattleRangeFraction = 0.98f;
         Global::RoleSettings::Sea::FirelineSubmarineDefinitions = {
             "armsub","corsub","legnavysub","armserp","corssub","leganavyheavysub"
         };
@@ -478,6 +479,7 @@ namespace Main {
         Global::RoleSettings::Sea::T2EconomyTemplate = true;
         Global::RoleSettings::Sea::T2EconomyPreferredTemplate = true;
         Global::RoleSettings::Sea::T2EconomyCompactGridTarget = 3;
+        Global::RoleSettings::Sea::EcoPad = true;   // owner 2026-12-13: FRONT-style fallback pad
         // Keep the 2x2 grid for compact fallback sites.
         Global::RoleSettings::Sea::EconomyTurretSide = 2;
         Global::RoleSettings::Sea::T2EconomyCaretakerTarget = 9;
