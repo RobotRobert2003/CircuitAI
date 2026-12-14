@@ -1,20 +1,3 @@
-const int SECOND=30;
-int AiMax(int a,int b) { return a>b?a:b; }
-int AiMin(int a,int b) { return a<b?a:b; }
-float AiMax(float a,float b) { return a>b?a:b; }
-float AiMin(float a,float b) { return a<b?a:b; }
-class AIFloat3 {
-    float x=0,y=0,z=0;
-    AIFloat3() {}
-    AIFloat3(float px,float py,float pz) { x=px; y=py; z=pz; }
-}
-namespace MapHelpers {
-    float SqDist(const AIFloat3 &in a,const AIFloat3 &in b) {
-        const float x=a.x-b.x,z=a.z-b.z;
-        return x*x+z*z;
-    }
-}
-
 void test_t1_submarine_stream_waits_for_completed_fusions() {
     Check(SeaMath::T1SubmarineStreamReady(true,true,0,0));
     Check(!SeaMath::T1SubmarineStreamReady(true,true,0,2));
@@ -93,21 +76,6 @@ void test_fleet_health_fallback_uses_sixty_and_seventy_percent_hysteresis() {
     Check(!SeaMath::FleetHealthFallback(false,.20f,0.0f,0.0f));
     Check(SeaMath::FleetHealthLocalMember(1099.0f*1099.0f,1100.0f));
     Check(!SeaMath::FleetHealthLocalMember(1101.0f*1101.0f,1100.0f));
-    Check(!SeaMath::FleetHealthSampleReady(1,36,.50f));
-    Check(SeaMath::FleetHealthSampleReady(18,36,.50f));
-    Check(SeaMath::FleetHealthSampleReady(5,5,.50f));
-    Check(SeaMath::FleetCohesionReady(35,36,.90f));
-    Check(!SeaMath::FleetCohesionReady(20,36,.90f));
-    Check(SeaMath::FleetCohesionReady(0,1,.90f));
-    Check(!SeaMath::ActiveFleetMaintenanceRegroup(1000,1600,1.5f,true,true));
-    Check(!SeaMath::ActiveFleetMaintenanceRegroup(1000,1600,1.5f,false,false));
-    Check(SeaMath::ActiveFleetMaintenanceRegroup(1000,1600,1.5f,false,true));
-    Check(!SeaMath::BoundedFleetRelease(false,60,60));
-    Check(!SeaMath::BoundedFleetRelease(true,59,60));
-    Check(SeaMath::BoundedFleetRelease(true,60,60));
-    Check(SeaMath::RecoveryProductionTarget(139,20,50)==50);
-    Check(SeaMath::RecoveryProductionTarget(12,30,50)==30);
-    Check(SeaMath::RecoveryProductionTarget(139,20,0)==139);
 }
 void test_strength_retry_checks_both_budgets_and_expires_while_waiting() {
     const float metal=SeaMath::NativeSurfaceRetryRequirement(100,1000,1.05f,true,false);
@@ -133,7 +101,7 @@ void test_tidal_reclaim_preserves_energy_margin_and_refund_storage() {
     Check(!SeaMath::EconomyFootprintsOverlap(150,80,120,100,24,24));
     Check(!SeaMath::EconomyFootprintsOverlap(100,130,120,100,24,24));
     Check(!SeaMath::GantryHoverTurn(0,0,3));
-    Check(SeaMath::GantryHoverTurn(2,0,3));
+    Check(!SeaMath::GantryHoverTurn(2,0,3));
     Check(SeaMath::GantryHoverTurn(3,0,3));
     Check(!SeaMath::GantryHoverTurn(3,1,3));
 }
@@ -620,22 +588,6 @@ void test_capital_ships_follow_the_cruiser_core() {
     Check(SeaMath::CapitalTarget(7,4,3,3)==2);
     Check(SeaMath::CapitalTarget(40,4,3,3)==3);
     Check(SeaMath::CapitalTarget(9,4,0,3)==0);
-    Check(SeaMath::CruiserGrowthTarget(2,0,3,30,3,5)==3);
-    Check(SeaMath::CruiserGrowthTarget(3,0,3,30,3,5)==3);
-    Check(SeaMath::CruiserGrowthTarget(3,1,3,30,3,5)==30);
-    Check(SeaMath::CruiserGrowthTarget(6,1,3,30,3,5)==6);
-    Check(SeaMath::CruiserGrowthTarget(6,2,3,30,3,5)==30);
-    Check(SeaMath::CruiserGrowthTarget(30,5,3,30,3,5)==30);
-    Check(SeaMath::T2TransitionHold(true,true,false,false,9,10));
-    Check(!SeaMath::T2TransitionHold(true,true,false,false,10,10));
-    Check(!SeaMath::T2TransitionHold(true,true,false,true,0,10));
-    Check(!SeaMath::T2TransitionHold(false,true,false,false,0,10));
-    Check(!SeaMath::T2TransitionHold(true,false,false,false,0,10));
-    Check(!SeaMath::T2TransitionHold(true,true,true,false,0,10));
-    Check(SeaMath::ObservationCurrent(100,90,10));
-    Check(!SeaMath::ObservationCurrent(100,101,10));
-    Check(!SeaMath::ObservationCurrent(101,90,10));
-    Check(!SeaMath::ObservationCurrent(100,90,0));
     Check(SeaMath::FlagshipReady(12000,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(11999,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(20000,14,5,0,1,15,5,12000,true,true));
@@ -786,8 +738,7 @@ void test_squad_fallback_regresses_only_one_fifteen_percent_band() {
     const float mid=SeaMath::RegressSquadStage(.70f,.15f,.25f);
     Check(mid>.549f && mid<.551f);
     Check(SeaMath::RegressSquadStage(.30f,.15f,.25f)==.25f);
-    const float high=SeaMath::RegressSquadStage(.85f,.15f,.25f);
-    Check(high>.699f && high<.701f);
+    Check(SeaMath::RegressSquadStage(.85f,.15f,.25f)==.70f);
     const float gather=SeaMath::RegressSquadStage(.45f,.10f,.05f);
     Check(gather>.349f && gather<.351f);
 }

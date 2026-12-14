@@ -1414,22 +1414,8 @@ int CCircuitAI::UnitGiven(ICoreUnit::Id unitId, int oldTeamId, int newTeamId)
 		allyTeam->DyingEnemy(enemy->GetData(), lastFrame);
 	}
 
-	// An outgoing Give event is a transfer, but some engine paths emit neither
-	// UnitCaptured nor UnitDestroyed for the old owner. Run the same cleanup
-	// used by explicit GiveUnits before the unit is removed from this AI.
-	// A unit explicitly given through GiveUnits may already be unregistered:
-	// UnregisterTeamUnit is idempotent and the event remains a safe no-op.
+	// it might not have been given to us! Could have been given to another team
 	if (teamId != newTeamId) {
-		if (teamId == oldTeamId) {
-			CCircuitUnit* unit = GetTeamUnit(unitId);
-			if (unit != nullptr && IsOwnedUnit(unit)) {
-				const bool wasGiving = givingUnit;
-				givingUnit = true;
-				UnitDestroyed(unit, nullptr);
-				givingUnit = wasGiving;
-				UnregisterTeamUnit(unit);
-			}
-		}
 		return 0;  // signaling: OK
 	}
 

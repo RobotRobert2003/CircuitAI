@@ -157,12 +157,6 @@ static void TestWindowOpenings() {
     in.window = false; in.theatreWindow = true;
     in.entrants = { Ground(0, 300.f, 1500.f), Ship(1, 800.f) };
     Require(Resolve(in).rule == Rule::SEA && Resolve(in).owner == 1, "a longer theatre window keeps the sea exclusive");
-    in.theatreWindow = false;
-    in.persistentSea = true;
-    in.entrants = { Ground(0, 300.f, 1500.f), Ship(1, 900.f), Air(2, 1200.f) };
-    Require(Resolve(in).rule == Rule::SEA && Resolve(in).owner == 1, "persistent NAVAL reservation survives the theatre-window expiry and excludes AIR");
-    in.entrants = { Air(2, 1200.f) };
-    Require(Resolve(in).rule == Rule::OPEN_CLASS && Resolve(in).owner == 2, "persistent SEA reservation does not reserve air-only spots");
 }
 
 static void TestBalance() {
@@ -178,13 +172,6 @@ static void TestBalance() {
     const auto again = BalanceSea(c);
     Require(again[8] == 5, "a spot only one seat reaches goes to it");
     Require(BalanceSea({ { {4, Unreachable} } })[0] == -1, "nobody reaches: nobody's");
-    std::vector<std::vector<std::pair<int, float>>> basins = {
-        {{4, 100.f}, {5, 500.f}}, {{4, 100.f}, {5, 500.f}},
-        {{6, 100.f}, {7, 500.f}}, {{6, 500.f}, {7, 100.f}}
-    };
-    const auto lanes = BalanceSea(basins, {0, 0, 9, 9});
-    Require(lanes[0] == 4 && lanes[1] == 5, "connected basin 0 is dealt independently");
-    Require(lanes[2] == 6 && lanes[3] == 7, "connected basin 9 is dealt independently");
 }
 
 static void TestValue() {

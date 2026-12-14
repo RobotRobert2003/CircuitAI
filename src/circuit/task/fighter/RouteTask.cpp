@@ -158,17 +158,15 @@ bool CRouteTask::IsBlockedPoint(const AIFloat3& p) const
 
 bool CRouteTask::StallStep(CCircuitUnit* unit, int frame)
 {
-	if ((unit == nullptr) || (stallFrames <= 0) || !preserveWaypoints || patrol) return false;
+	if ((unit == nullptr) || (stallFrames <= 0) || !preserveWaypoints || patrol || ManagedControl()) return false;
 	if ((unit->GetTask() != this) || unit->IsDead() || (issuing.count(unit) != 0) || (unitRoutes.count(unit) != 0)) return false;
 	CCircuitAI* circuit = manager->GetCircuit();
 	if ((circuit == nullptr) || (circuit->GetUnitAPI() == nullptr)) return false;
-	auto& s = stalls[unit];
-	if (frame - s.checkFrame < FRAMES_PER_SEC) return false;
-	s.checkFrame = frame;
 	float hx = 0.f, hz = 0.f;
 	if (!circuit->GetUnitAPI()->HeadMove(unit->GetId(), hx, hz)) { stalls.erase(unit); return false; }
 	const AIFloat3& pos = unit->GetPos(frame);
 	const float d = std::sqrt(SQUARE(pos.x - hx) + SQUARE(pos.z - hz));
+	auto& s = stalls[unit];
 	if ((s.since < 0) || (SQUARE(s.x - hx) + SQUARE(s.z - hz) > SQUARE(SQUARE_SIZE * 2))) {
 		s.x = hx; s.z = hz; s.best = d; s.since = frame;  // a new head order: new clock
 		return false;
@@ -217,7 +215,7 @@ void CRouteTask::OnUnitMoveFailed(CCircuitUnit* unit)
 	// Owner 2026-12-07: with SetStallSkip a failed move goes on from the next waypoint, not a
 	// 1 s sideways move followed by the same waypoint again. At most once per 3 s per unit;
 	// otherwise (and without SetStallSkip) the usual handling.
-	if ((unit != nullptr) && (stallFrames > 0) && preserveWaypoints && !patrol
+	if ((unit != nullptr) && (stallFrames > 0) && preserveWaypoints && !patrol && !ManagedControl()
 		&& (held.count(unit) == 0) && (engaging.count(unit) == 0) && (sniping.count(unit) == 0)
 		&& (unit->GetTask() == this) && !unit->IsDead())
 	{

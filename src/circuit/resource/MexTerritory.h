@@ -80,7 +80,6 @@ struct Inputs {
     bool forward = false;                  // the cluster lies past its lane's midpoint
     bool window = true;                    // the land window (MexOwnershipSeconds) still runs
     bool theatreWindow = true;             // the sea/race window (MexTheatreSeconds) still runs
-    bool persistentSea = false;            // reachable NAVAL spots stay with balanced SEA seats
     float framesPerSecond = 30.f;
 };
 struct Result {
@@ -134,7 +133,7 @@ inline Result Resolve(const Inputs& in) {
         if (home >= 0) { out.rule = Rule::HOME; out.owner = home; return out; }
     }
     // 3. Sea: water a SEA claimant's ships reach is that claimant's by sailing distance.
-    if ((in.theatreWindow || in.persistentSea) && (out.mask & NAVAL)) {
+    if (in.theatreWindow && (out.mask & NAVAL)) {
         const int sea = nearest(cls, [](const Entrant& e) { return e.kind == NAVAL; });
         if (sea >= 0) { out.rule = Rule::SEA; out.owner = sea; return out; }
     }
@@ -241,7 +240,7 @@ inline float Value(float income, float readyFrame, float distance, float speed, 
 // differ by at most one and every seat's share is the water nearest its yard.
 // candidates[i]: the naval claimants that reach spot i as (team, sailing
 // distance), any order. Returns the owner per spot (-1 when nobody reaches it).
-inline std::vector<int> BalanceSeaOne(const std::vector<std::vector<std::pair<int, float>>>& candidates) {
+inline std::vector<int> BalanceSea(const std::vector<std::vector<std::pair<int, float>>>& candidates) {
     std::vector<int> owner(candidates.size(), -1);
     std::vector<int> teams;
     for (const auto& c : candidates) for (const auto& [team, d] : c) if (std::isfinite(d)) teams.push_back(team);
@@ -263,26 +262,6 @@ inline std::vector<int> BalanceSeaOne(const std::vector<std::vector<std::pair<in
         if (!progress) break;
     }
     return owner;
-}
-inline std::vector<int> BalanceSea(const std::vector<std::vector<std::pair<int, float>>>& candidates,
-        const std::vector<int>& bodies = {}) {
-    if (bodies.size() != candidates.size()) return BalanceSeaOne(candidates);
-    std::vector<int> result(candidates.size(), -1);
-    std::vector<int> values = bodies;
-    std::sort(values.begin(), values.end());
-    values.erase(std::unique(values.begin(), values.end()), values.end());
-    for (int body : values) {
-        std::vector<std::size_t> indices;
-        std::vector<std::vector<std::pair<int, float>>> local;
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-            if (bodies[i] != body) continue;
-            indices.push_back(i);
-            local.push_back(candidates[i]);
-        }
-        const auto owners = BalanceSeaOne(local);
-        for (std::size_t i = 0; i < indices.size(); ++i) result[indices[i]] = owners[i];
-    }
-    return result;
 }
 
 // D-387: capture for the owner. Ownership names who receives a spot's new
