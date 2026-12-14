@@ -1,14 +1,15 @@
 function widget:GetInfo() return {name="Navy activity watch",layer=131,enabled=true} end
 -- Read-only (owner 2026-12-14 sea aggression test). Every second, every finished combat
 -- ship and submarine of every team is put in one state:
---   naval  - fired at an enemy ship/sub in the last 3 s (damage dealt, or a reloading
---            weapon whose target is an enemy ship/sub)
---   other  - fired at any other enemy in the last 3 s
+--   naval  - a weapon is reloading (it fired) and its current target is an enemy ship/sub
+--   other  - a weapon is reloading at any other target (shore, ground)
+-- (BAR's widget handler passes no attacker to widget:UnitDamaged, so fire is read from
+-- weapon state only.)
 --   moving - none of the above, speed > 0.3 elmo/frame
 --   idle   - none of the above (sitting still)
 -- Every 60 s of game time, one [NavyWatch] line per team that owns ships: live count,
 -- metal, and the share of unit-seconds per state for that minute and for the game so far.
-local SAMPLE, WINDOW, RECENT = 30, 1800, 90
+local SAMPLE, WINDOW = 30, 1800
 local naval = {}      -- unitDefID -> metal (combat ships and subs)
 local navalDef = {}   -- unitDefID -> true for any ship/sub (target classification)
 for id, d in pairs(UnitDefs) do
@@ -18,33 +19,26 @@ for id, d in pairs(UnitDefs) do
     if #(d.weapons or {}) > 0 and not d.isBuilder then naval[id] = d.metalCost or 0 end
   end
 end
-local lastNaval, lastOther = {}, {}   -- unitID -> frame it last damaged an enemy ship / other
 local win, tot = {}, {}               -- team -> {naval,other,moving,idle}
 local function bucket(t, team)
   local b = t[team]; if not b then b = {naval=0, other=0, moving=0, idle=0}; t[team] = b end
   return b
 end
 local GetUnitTeam, GetUnitDefID = Spring.GetUnitTeam, Spring.GetUnitDefID
-function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID, projectileID, attackerID, attackerDefID, attackerTeam)
-  if not attackerID or not attackerTeam or damage <= 0 then return end
-  if Spring.AreTeamsAllied(unitTeam, attackerTeam) then return end
-  local f = Spring.GetGameFrame()
-  if navalDef[unitDefID] then lastNaval[attackerID] = f else lastOther[attackerID] = f end
-end
-function widget:UnitDestroyed(unitID) lastNaval[unitID] = nil; lastOther[unitID] = nil end
-local function weaponOnShip(u, def, team, f)
-  local d = UnitDefs[def]
+local function weaponState(u, def, team, f)
+  local d, fired = UnitDefs[def], false
   for w = 1, #(d.weapons or {}) do
     local reload = Spring.GetUnitWeaponState(u, w, "reloadState")
     if reload and reload > f then
+      fired = true
       local ok, kind, _, target = pcall(Spring.GetUnitWeaponTarget, u, w)
       if ok and kind == 1 and target then
         local td, tt = GetUnitDefID(target), GetUnitTeam(target)
-        if td and navalDef[td] and tt and not Spring.AreTeamsAllied(team, tt) then return true end
+        if td and navalDef[td] and tt and not Spring.AreTeamsAllied(team, tt) then return "naval" end
       end
     end
   end
-  return false
+  return fired and "other" or nil
 end
 local function pct(b, k)
   local n = b.naval + b.other + b.moving + b.idle
@@ -80,10 +74,8 @@ function widget:GameFrame(f)
     local def = GetUnitDefID(u)
     if def and naval[def] and not select(1, Spring.GetUnitIsBeingBuilt(u)) then
       local team = GetUnitTeam(u)
-      local state
-      if (lastNaval[u] and f - lastNaval[u] <= RECENT) or weaponOnShip(u, def, team, f) then state = "naval"
-      elseif lastOther[u] and f - lastOther[u] <= RECENT then state = "other"
-      else
+      local state = weaponState(u, def, team, f)
+      if not state then
         local vx, vy, vz = Spring.GetUnitVelocity(u)
         state = (vx and (vx * vx + vz * vz) > 0.09) and "moving" or "idle"
       end
