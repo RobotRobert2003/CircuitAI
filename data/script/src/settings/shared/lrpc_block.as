@@ -17,6 +17,14 @@ namespace LrpcBlock {
     // 11-26..12-06: 13-23 min at 178-417 metal/s) and before the lolcannon program (its gate
     // 600 metal/s, 23-28 min); the heavy-defence anchor below. 0: the roll decides, as before.
     int AfterGantries = 1;
+    // Owner 2026-12-14: with the lolcannons on, TECH builds a further block once lolcannon
+    // BeforeLolCannon-1's program (cannon, storages, cover) has ended, and lolcannon BeforeLolCannon
+    // is not placed until that block stands (or gave up once, or BeforeLolCannonHoldSeconds pass
+    // from the program's end). A block still going up then finishes first; the next one is the
+    // further block. Same layout, crew and gate as the first; it keeps SiteAvoidRadius from every
+    // block that stands. 0 off; 2 = between the first and the second lolcannon.
+    int BeforeLolCannon = 2;
+    int BeforeLolCannonHoldSeconds = 2400;
     // the gate: our 10 s minimum metal income (Economy::GetMinMetalIncomeLast10s)
     float MetalIncomeGate = 500.0f;    // owner 2026-12-06: between the first gantry and the lolcannon gate (600)
     float MinEnergyIncome = 0.0f;      // none asked; each shot costs 5000-6000 energy

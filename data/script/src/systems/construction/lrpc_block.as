@@ -54,6 +54,14 @@ builds the block (no roll) once its first gantry stands and MetalIncomeGate (500
 holds, before the lolcannon program's 600 gate; heavy-defence anchor as above.
 AfterLolCannons is now 0 (was 2: the block almost never came).
 
+Owner 2026-12-14: a further block between the first and the second lolcannon
+(BeforeLolCannon 2). Once lolcannon 1's program (cannon, storages, cover) has
+ended, TECH builds another block with the same gate, anchor, layout and crew,
+SiteAvoidRadius (500) from every block that stands; a block still going up
+finishes first. LolCannon Advance holds cannon 2's planning (HoldsLolCannon)
+until that block stands, gives up once, or BeforeLolCannonHoldSeconds (2400)
+pass. A give-up with a block already standing ends the program (no retry).
+
 Owner 2026-12-07 (Tartar Steppe, TECH team 8, 33-34 min): 54 air constructors
 idled while slow T2 bots walked to the block and a T2 air constructor (coraca)
 stood by. Three causes, three changes:
@@ -144,7 +152,70 @@ namespace LrpcBlock {
     // Owner 2026-12-06: with the lolcannons on, every TECH builds the block after its AfterGantries-th
     // gantry, at MetalIncomeGate - before the lolcannon program's own gate
     bool FollowsGantry() { return Global::LolCannon::Enabled && Global::LrpcBlock::AfterGantries > 0 && !FollowsLolCannons(); }
-    bool On() { return (Global::LrpcBlock::Enabled || FollowsLolCannons() || FollowsGantry()) && Global::AISettings::Role == AiRole::TECH; }
+    bool BaseOn() { return (Global::LrpcBlock::Enabled || FollowsLolCannons() || FollowsGantry()) && Global::AISettings::Role == AiRole::TECH; }
+    // Owner 2026-12-14: a further block between lolcannon BeforeLolCannon-1 and lolcannon BeforeLolCannon
+    bool ExtraOn() { return Global::LolCannon::Enabled && Global::LrpcBlock::BeforeLolCannon >= 2 && Global::AISettings::Role == AiRole::TECH; }
+    bool On() { return BaseOn() || ExtraOn(); }
+
+    // the further block (owner 2026-12-14)
+    int blocksDone = 0;
+    array<AIFloat3> doneSites;       // every block that stood (the next keeps SiteAvoidRadius away)
+    int extraFrom = -1;              // the frame lolcannon BeforeLolCannon-1's program was seen ended, -1 not yet
+    bool extraRunning = false;       // the program now running is the further block
+    bool extraDone = false, extraGaveUp = false, extraExpired = false;
+    bool ExtraPending() { return extraFrom >= 0 && !extraDone && !extraGaveUp; }
+
+    // Once a second (and from the lolcannon's hold): lolcannon BeforeLolCannon-1's program has ended.
+    void CheckExtra()
+    {
+        if (extraFrom >= 0 || !ExtraOn() || !LolCannon::ProgramOverAfter(Global::LrpcBlock::BeforeLolCannon - 1)) return;
+        extraFrom = ai.frame;
+        GenericHelpers::LogUtil("[LrpcBlock] lolcannon " + (Global::LrpcBlock::BeforeLolCannon - 1) + "'s program ended at=" + (ai.frame / SECOND)
+            + "s: a further block goes up before lolcannon " + Global::LrpcBlock::BeforeLolCannon + " (block phase "
+            + (phase == IDLE ? "idle" : (phase == DONE ? "done" : "busy: it finishes first")) + ", " + blocksDone + " stand)", 1);
+        if (phase == IDLE) nextPlan = AiMin(nextPlan, ai.frame);
+    }
+
+    // Public (owner 2026-12-14, LolCannon Advance before it plans cannon n): hold it while the further
+    // block is wanted and neither stands nor gave up, for at most BeforeLolCannonHoldSeconds.
+    bool HoldsLolCannon(int n, string &out why)
+    {
+        if (!ExtraOn() || n != Global::LrpcBlock::BeforeLolCannon) return false;
+        CheckExtra();
+        if (!ExtraPending()) return false;
+        const int held = (ai.frame - extraFrom) / SECOND;
+        if (held >= Global::LrpcBlock::BeforeLolCannonHoldSeconds) {
+            if (!extraExpired) {
+                extraExpired = true;
+                GenericHelpers::LogUtil("[LrpcBlock] REPORT lolcannon " + n + " no longer held after " + held + " s (block "
+                    + (extraRunning ? (phase == COVER ? "in cover: " : "building: ") + Tally() : "not started") + ")", 1);
+            }
+            return false;
+        }
+        why = (extraRunning ? (phase == COVER ? "cover " : "building ") + Tally() : "waiting for its gate/site") + ", " + held + "/"
+            + Global::LrpcBlock::BeforeLolCannonHoldSeconds + " s";
+        return true;
+    }
+
+    // The program begins (phase BUILD): the further block once lolcannon BeforeLolCannon-1's program ended.
+    void Began()
+    {
+        if (ExtraPending() && !extraRunning) extraRunning = true;
+    }
+
+    // The further block after one already stood: the slots and site start over.
+    void NewBlock()
+    {
+        ClearSlots();
+        site = AIFloat3(-1.0f, 0.0f, -1.0f);
+        anchor = AIFloat3(-1.0f, 0.0f, -1.0f);
+        anchorWhat = "";
+        started = -1; coverStarted = -1;
+        nextPlan = ai.frame; nextAnchor = 0; nextCrew = 0; nextLog = 0;
+        phase = IDLE;
+        GenericHelpers::LogUtil("[LrpcBlock] block " + (blocksDone + 1) + " (before lolcannon " + Global::LrpcBlock::BeforeLolCannon
+            + "): a new site, " + int(Global::LrpcBlock::SiteAvoidRadius) + "+ from the " + blocksDone + " that stand", 1);
+    }
 
     // Our finished gantries (land and water). O(our units); called at most every 30 s while waiting.
     int OwnGantries()
@@ -409,6 +480,7 @@ namespace LrpcBlock {
     {
         const float r = Global::LrpcBlock::SiteAvoidRadius;
         for (uint i = 0; i < failedSites.length(); ++i) if (MapHelpers::SqDist(failedSites[i], p) < r * r) return true;
+        for (uint i = 0; i < doneSites.length(); ++i) if (MapHelpers::SqDist(doneSites[i], p) < r * r) return true;
         return false;
     }
 
@@ -1000,6 +1072,12 @@ namespace LrpcBlock {
         ReleaseCrew(why);
         phase = IDLE;
         nextPlan = ai.frame + Global::LrpcBlock::RetrySeconds * SECOND;
+        if (extraRunning) {
+            // owner 2026-12-14: the further block gave up - the held lolcannon goes ahead; with a block
+            // already standing no further try (the one-block retry stays for a TECH with none)
+            extraRunning = false; extraGaveUp = true;
+            if (blocksDone > 0) phase = DONE;
+        }
         GenericHelpers::LogUtil("[LrpcBlock] REPORT given up at=" + (ai.frame / SECOND) + "s: " + why + "; a new site in "
             + Global::LrpcBlock::RetrySeconds + " s", 1);
     }
@@ -1021,7 +1099,9 @@ namespace LrpcBlock {
         if (phase == DONE) return;
         if (phase == IDLE) {
             if (ai.frame < nextPlan) return;
-            if (FollowsLolCannons()) {
+            // owner 2026-12-14: no block before the further one unless the base program wants one
+            if (!BaseOn() && !ExtraPending()) return;
+            if (FollowsLolCannons() && !ExtraPending()) {
                 // owner 2026-11-11: once the second lolcannon stands, the block goes up in
                 // range of a third enemy start (not the two the lolcannons were sited against)
                 const int have = LolCannon::Built(), want = Global::LrpcBlock::AfterLolCannons;
@@ -1042,6 +1122,7 @@ namespace LrpcBlock {
                 started = ai.frame;
                 nextCrew = 0;
                 phase = BUILD;
+                Began();
                 GenericHelpers::LogUtil("[LrpcBlock] program starts: " + pos[GUN].length() + " " + Def(GUN).GetName() + ", " + pos[NANO].length()
                     + " turrets, crew " + int(Global::LrpcBlock::CrewShare * 100.0f) + "% of our T1/T2 constructors; anchor " + anchorWhat, 1);
                 ClaimCrew();
@@ -1086,8 +1167,10 @@ namespace LrpcBlock {
             started = ai.frame;
             nextCrew = 0;
             phase = BUILD;
-            GenericHelpers::LogUtil("[LrpcBlock] program starts: " + pos[GUN].length() + " " + Def(GUN).GetName() + ", " + pos[NANO].length()
-                + " turrets, crew " + int(Global::LrpcBlock::CrewShare * 100.0f) + "% of our T1/T2 constructors", 1);
+            Began();
+            GenericHelpers::LogUtil("[LrpcBlock] program starts: block " + (blocksDone + 1) + (extraRunning ? " (before lolcannon "
+                + Global::LrpcBlock::BeforeLolCannon + ")" : "") + " at=" + (ai.frame / SECOND) + "s, " + pos[GUN].length() + " " + Def(GUN).GetName() + ", " + pos[NANO].length()
+                + " turrets, crew " + int(Global::LrpcBlock::CrewShare * 100.0f) + "% of our T1/T2 constructors; anchor " + anchorWhat, 1);
             ClaimCrew();
             return;
         }
@@ -1123,6 +1206,14 @@ namespace LrpcBlock {
                 for (int g = 0; g < GROUPS; ++g) ReleaseAll(res[g]);
                 ReleaseCrew("the block stands");
                 phase = DONE;
+                ++blocksDone;
+                if (site.x >= 0.0f) doneSites.insertLast(site);
+                if (extraRunning) {
+                    extraRunning = false; extraDone = true;
+                    GenericHelpers::LogUtil("[LrpcBlock] REPORT block " + blocksDone + " before lolcannon " + Global::LrpcBlock::BeforeLolCannon
+                        + " stands at=" + (ai.frame / SECOND) + "s, " + ((ai.frame - extraFrom) / SECOND) + " s after lolcannon "
+                        + (Global::LrpcBlock::BeforeLolCannon - 1) + "'s program ended", 1);
+                }
                 return;
             }
         }
@@ -1136,8 +1227,14 @@ namespace LrpcBlock {
     // Economy AiUpdateEconomy: once a second
     void Tick()
     {
-        if (!On() || phase == DONE || ai.frame < nextTick) return;
+        if (!On() || ai.frame < nextTick) return;
         nextTick = ai.frame + SECOND;
+        CheckExtra();
+        if (phase == DONE) {
+            // owner 2026-12-14: the further block once lolcannon BeforeLolCannon-1's program ended
+            if (!ExtraPending() || extraRunning) return;
+            NewBlock();
+        }
         Advance();
     }
 }

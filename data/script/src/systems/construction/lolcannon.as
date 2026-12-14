@@ -394,6 +394,9 @@ namespace LolCannon {
     // program, and the enemy starts they were sited against.
     int Built() { return built; }
     bool TargetedStart(const AIFloat3 &in p) { return Targeted(p); }
+    // Public (owner 2026-12-14, for the LRPC block): n cannons stand and the program that built the
+    // last of them (storages and cover included) has ended; the program is idle.
+    bool ProgramOverAfter(int n) { return n > 0 && built >= n && lastProgramEnd >= 0 && phase == IDLE; }
 
     // The program ended (cover included): the next cannon's delay counts from here.
     void ProgramEnded()
@@ -3698,6 +3701,15 @@ namespace LolCannon {
             // a further cannon only while every earlier one stands (a lost one is rebuilt first, above)
             for (uint i = 0; i < doneSites.length(); ++i)
                 if (aiBuilderMgr.FindOwnNear(doneSites[i], 96.0f, Gun()) is null) return;
+            // owner 2026-12-14: TECH's further LRPC block goes up between these two cannons
+            string holdWhy;
+            if (LrpcBlock::HoldsLolCannon(built + 1, holdWhy)) {
+                if (ai.frame >= nextGateLog) {
+                    nextGateLog = ai.frame + 60 * SECOND;
+                    GenericHelpers::LogUtil("[LolCannon] cannon " + (built + 1) + " held for the LRPC block: " + holdWhy, 1);
+                }
+                return;
+            }
             string why;
             if (!Gates(why)) {
                 if (ai.frame >= nextGateLog && Economy::GetMinMetalIncomeLast10s() >= Gate() * 0.5f) {
