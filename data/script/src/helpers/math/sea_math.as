@@ -407,9 +407,13 @@ namespace SeaMath {
         return yardReady && workforceReady && !yardLost && !contested
             && releaseHulls>0 && combatHulls<releaseHulls;
     }
-    bool HarborDefenseThreat(bool fleetNearHome,float targetDistanceSquared,float homeRadius) {
-        return fleetNearHome && homeRadius>Zero
+    bool HarborDefenseThreat(bool fleetNearHome,bool defenseAssigned,
+        float targetDistanceSquared,float homeRadius) {
+        return (fleetNearHome || defenseAssigned) && homeRadius>Zero
             && targetDistanceSquared<=homeRadius*homeRadius;
+    }
+    bool HarborDefenseResume(int survivors,int required) {
+        return required<=Zero || survivors>=required;
     }
     bool ObservationCurrent(int frame,int seen,int memoryFrames) {
         return memoryFrames>Zero && frame>=seen && frame-seen<=memoryFrames;

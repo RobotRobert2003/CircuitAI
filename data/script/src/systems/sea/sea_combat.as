@@ -625,6 +625,16 @@ namespace SeaCombat {
         }
     }
     void CaptureHarborRebuildPackets() {
+        dictionary survivors;
+        for (uint i=0;i<owned.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
+            if (unit is null || !harborDefenseUnits.exists(""+unit.id)) continue;
+            const int body=aiBattle.WaterBody(unit.GetPos(ai.frame),false);
+            if (body<0) continue;
+            const string key=""+body;
+            int count=0; survivors.get(key,count); survivors.set(key,count+1);
+        }
+        dictionary resumed;
         for (uint i=0;i<owned.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
             if (!MainFleetUnit(unit) || unit.task is null
@@ -637,6 +647,20 @@ namespace SeaCombat {
             IFighterTask@ fighter=cast<IFighterTask>(unit.task);
             if (fighter is null
                 || fighter.GetFightType()!=int(Task::FightType::ATTACK)) continue;
+            const int body=aiBattle.WaterBody(unit.GetPos(ai.frame),false);
+            const string bodyKey=""+body;
+            int count=0; survivors.get(bodyKey,count);
+            const int required=AiMax(0,aiTerrainMgr.GetLayoutInt(
+                "sea.packet.rebuildShips."+body,0));
+            if (body>=0 && SeaMath::HarborDefenseResume(count,required)) {
+                harborDefenseUnits.delete(""+unit.id);
+                if (!resumed.exists(bodyKey)) {
+                    resumed.set(bodyKey,true);
+                    GenericHelpers::LogUtil("[SEA][MainFleet] harbor-defense resume body="
+                        +body+" ships="+count+" required="+required,1);
+                }
+                continue;
+            }
             IUnitTask@ gather=PacketMilitaryTask(unit);
             if (gather !is null && gather !is unit.task
                 && !aiMilitaryMgr.TransferUnit(unit,gather)) {
@@ -809,12 +833,15 @@ namespace SeaCombat {
         const float homeRadius=Global::RoleSettings::Sea::AlliedHarborDefenseRadius;
         const float localRadius=Global::RoleSettings::Sea::TaskForceRadius;
         bool nearHome=false;
+        bool defenseAssigned=false;
         for (uint i=0;i<group.ids.length() && !nearHome;++i) {
             CCircuitUnit@ own=ai.GetTeamUnit(group.ids[i]);
             if (own !is null
                 && MapHelpers::SqDist(own.GetPos(ai.frame),home)<=homeRadius*homeRadius)
                 nearHome=true;
         }
+        for (uint i=0;i<group.ids.length() && !defenseAssigned;++i)
+            defenseAssigned=harborDefenseUnits.exists(""+group.ids[i]);
         const int contacts=aiBattle.GetSeaForceCount();
         for (int i=0;i<contacts;++i) {
             const int flags=aiBattle.GetSeaForceFlags(i);
@@ -825,7 +852,7 @@ namespace SeaCombat {
                 continue;
             const AIFloat3 target=aiBattle.GetSeaForcePos(i);
             if (SeaMath::HarborDefenseThreat(
-                    nearHome,MapHelpers::SqDist(target,home),homeRadius)) {
+                    nearHome,defenseAssigned,MapHelpers::SqDist(target,home),homeRadius)) {
                 homeThreat=true;
                 return true;
             }
