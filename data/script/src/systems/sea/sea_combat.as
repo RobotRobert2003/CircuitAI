@@ -267,9 +267,11 @@ namespace SeaCombat {
         if (packet.phase==3) return 1;
         const int previous=AiMax(0,aiTerrainMgr.GetLayoutInt(
             "sea.packet.waveShips."+packet.body,0));
-        return SeaMath::FleetWaveMinimum(previous,
+        const int rebuild=AiMax(0,aiTerrainMgr.GetLayoutInt(
+            "sea.packet.rebuildShips."+packet.body,0));
+        return AiMax(rebuild,SeaMath::FleetWaveMinimum(previous,
             Global::RoleSettings::Sea::SquadMinShips,
-            Global::RoleSettings::Sea::SquadWaveGrowth);
+            Global::RoleSettings::Sea::SquadWaveGrowth));
     }
     int PacketTierTwoCount(FleetPacket@ packet) {
         if (packet is null) return 0;
@@ -336,6 +338,7 @@ namespace SeaCombat {
         const int actual=int(packet.ids.length());
         if (actual<PacketMinimum(packet)) return;
         aiTerrainMgr.SetLayoutInt("sea.packet.waveShips."+packet.body,actual);
+        aiTerrainMgr.SetLayoutInt("sea.packet.rebuildShips."+packet.body,0);
         for (uint i=0;i<packet.ids.length();++i) {
             waveRearmUnits.delete(""+packet.ids[i]);
             harborDefenseUnits.delete(""+packet.ids[i]);
@@ -617,6 +620,27 @@ namespace SeaCombat {
             if (gather !is null && gather !is unit.task
                 && !aiMilitaryMgr.TransferUnit(unit,gather)) {
                 GenericHelpers::LogUtil("[SEA][Packet] capture failed unit="+unit.id,1);
+            }
+        }
+    }
+    void CaptureHarborRebuildPackets() {
+        for (uint i=0;i<owned.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
+            if (!MainFleetUnit(unit) || unit.task is null
+                || !harborDefenseUnits.exists(""+unit.id)
+                || harborDefenseActive.exists(""+unit.id)
+                || PacketTask(unit.task)
+                || unit.task.GetType()==int(Task::Type::PLAYER)
+                || unit.task.GetType()==int(Task::Type::RETREAT)
+                || unit.task.IsExternalControlled()) continue;
+            IFighterTask@ fighter=cast<IFighterTask>(unit.task);
+            if (fighter is null
+                || fighter.GetFightType()!=int(Task::FightType::ATTACK)) continue;
+            IUnitTask@ gather=PacketMilitaryTask(unit);
+            if (gather !is null && gather !is unit.task
+                && !aiMilitaryMgr.TransferUnit(unit,gather)) {
+                GenericHelpers::LogUtil("[SEA][Packet] rebuild capture failed unit="
+                    +unit.id,1);
             }
         }
     }
@@ -1078,6 +1102,14 @@ namespace SeaCombat {
                 +ids.length(),1);
         }
         if (!aiMilitaryMgr.ReleaseGather(gather,ids)) return false;
+        if (homeDefense && !packet.lightAssault) {
+            const string key="sea.packet.rebuildShips."+packet.body;
+            const int previous=AiMax(0,aiTerrainMgr.GetLayoutInt(key,0));
+            const int floor=AiMax(previous,int(ids.length()));
+            aiTerrainMgr.SetLayoutInt(key,floor);
+            GenericHelpers::LogUtil("[SEA][PacketRebuild] body="+packet.body
+                +" floor="+floor+" defense="+ids.length(),1);
+        }
         CommitPacketWave(packet,homeDefense);
         CommitPacketTierTwoWave(packet,homeDefense);
         if (packet.lightAssault) {
@@ -1095,6 +1127,7 @@ namespace SeaCombat {
         if (ai.frame-packetTick<SECOND || !Global::RoleSettings::Sea::RR04Combat) return;
         packetTick=ai.frame;
         CaptureNativeSurfacePackets();
+        CaptureHarborRebuildPackets();
         array<string>@ keys=fleetPackets.getKeys();
         for (uint p=0;keys !is null && p<keys.length();++p) {
             FleetPacket@ packet;

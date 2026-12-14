@@ -1,0 +1,21 @@
+{
+  "name": "sea-harbor-rebuild-floor",
+  "description": "After a ten-ship harbor defense loses three hulls, the seven survivors must regroup in DEFEND until the fleet rebuilds to ten.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-harbor-rebuild-floor.json",
+  "settings": {
+    "ScoutOpeningChance": "0.0",
+    "AlliedHarborDefenseRadius": "1800"
+  },
+  "remove_units": [
+    {"team": 0, "unit": "corroy", "count": 3, "second": 30}
+  ],
+  "groups": [
+    {"unit": "armdecade", "team": 1, "count": 1, "position": [2700, 4400]},
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corroy", "team": 0, "count": 10, "position": [2400, 4400], "columns": 5, "spacing": 100}
+  ]
+}
