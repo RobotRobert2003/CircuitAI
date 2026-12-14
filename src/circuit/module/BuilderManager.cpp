@@ -2491,6 +2491,18 @@ void CBuilderManager::RefreshRecoveryFeatures()
     }
 }
 
+// Owner 2026-12-14 (Rock Jungle, Syracusia): a submarine's recovery pick
+// ignores surface weapons. The influence map (and the amph threat layer in
+// shallow water) draws every enemy at its surface range, so a heatray that
+// cannot hit a submerged hull kept rez subs off wrecks while torpedo-only
+// ships drew nothing. Subs skip that gate here; the SEA script admits each
+// pick with its anti-sub contact check (torpedoes/depth charges only).
+static bool RecoveryReach(CTerrainManager* terrain, CCircuitUnit* unit, const AIFloat3& at, float reach)
+{
+    return unit->GetCircuitDef()->IsSubmarine() ? terrain->CanReachAt(unit, at, reach)
+        : terrain->CanReachAtSafe2(unit, at, reach);
+}
+
 float CBuilderManager::GetRecoveryMetal(CCircuitUnit* worker, float radius)
 {
     if (worker == nullptr || !std::isfinite(radius) || radius <= 0) return 0.f;
@@ -2500,7 +2512,7 @@ float CBuilderManager::GetRecoveryMetal(CCircuitUnit* worker, float radius)
     float value=0;
     for (const auto& feature : recoveryFeatures) {
         if (!feature.resurrect || origin.SqDistance2D(feature.pos)>radius*radius) continue;
-        if (circuit->GetTerrainManager()->CanReachAtSafe2(worker,feature.pos,worker->GetCircuitDef()->GetBuildDistance()))
+        if (RecoveryReach(circuit->GetTerrainManager(),worker,feature.pos,worker->GetCircuitDef()->GetBuildDistance()))
             value+=feature.metal;
     }
     return value;
@@ -2653,7 +2665,7 @@ IBuilderTask* CBuilderManager::FindRecoveryTask(CCircuitUnit* unit, int mode, fl
             const bool continuing = old != nullptr && old->GetBuildType() == type
                 && static_cast<CBRepairTask*>(old)->GetTargetId() == id;
             if (distance > radius * radius || (!continuing && distance > best)
-                || !terrain->CanReachAtSafe2(unit, at, reach)) continue;
+                || !RecoveryReach(terrain, unit, at, reach)) continue;
             // A still-valid selected repair is sticky within its priority.
             if (old != nullptr && old->GetBuildType() == type
                 && static_cast<CBRepairTask*>(old)->GetTargetId() == id) return old;
@@ -2737,7 +2749,7 @@ IBuilderTask* CBuilderManager::FindRecoveryTask(CCircuitUnit* unit, int mode, fl
         if (matching != nullptr && matching != old
             && (groupLimit == 1 || !matching->recoveryControlled || matching->IsDead()
                 || matching->GetAssignees().size() >= static_cast<size_t>(groupLimit))) continue;
-        if (!terrain->CanReachAtSafe2(unit, f.pos, reach)) continue;
+        if (!RecoveryReach(terrain, unit, f.pos, reach)) continue;
         {   // Owner 2026-11-15: rez bot keep-out (no-op for other units)
             CEconomyManager* economyMgr = circuit->GetEconomyManager();
             if (economyMgr->IsPorcGuarded(unit) && ((economyMgr->EnemyPorcClearance(unit, f.pos) < 0.f)
@@ -2879,6 +2891,7 @@ IBuilderTask* CBuilderManager::FindSweepTask(CCircuitUnit* unit, const AIFloat3&
 	const AIFloat3 pos = unit->GetPos(frame);
 	const float reach = unit->GetCircuitDef()->GetBuildDistance();
 	const bool porcGuarded = economyMgr->IsPorcGuarded(unit);
+	const bool submarine = unit->GetCircuitDef()->IsSubmarine();  // see RecoveryReach
 	const float sqRadius = SQUARE(radius);
 	int nIn[3] = {0, 0, 0}, nBlocked = 0, nCovered = 0, nThreat = 0, nPorc = 0, nPath = 0;
 
@@ -2924,7 +2937,7 @@ IBuilderTask* CBuilderManager::FindSweepTask(CCircuitUnit* unit, const AIFloat3&
 				++nCovered;
 				continue;
 			}
-			if (threatMap->GetThreatAt(f.pos) > THREAT_MIN) {
+			if (!submarine && threatMap->GetThreatAt(f.pos) > THREAT_MIN) {
 				++nThreat;
 				continue;
 			}
@@ -2937,7 +2950,7 @@ IBuilderTask* CBuilderManager::FindSweepTask(CCircuitUnit* unit, const AIFloat3&
 			if (++pathTests > 12) {
 				break;  // bound path queries per ask; nearer ones come next time
 			}
-			if (!terrainMgr->CanReachAtSafe2(unit, f.pos, reach)) {
+			if (!RecoveryReach(terrainMgr, unit, f.pos, reach)) {
 				++nPath;
 				continue;
 			}
