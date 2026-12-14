@@ -1603,7 +1603,6 @@ bool CMilitaryManager::ReleaseSquadCasualtyRecovery(ISquadTask* caller,
 	if (attack == nullptr || attack->IsDead()) return false;
 	auto mission = caller->GetNavalCombat();
 	mission.defend = false;
-	attack->CopyNavalCombatPolicyFrom(*caller);
 	attack->SetNavalCombat(mission);
 
 	// Transfer the complete validated fleet before clearing the latch. Every

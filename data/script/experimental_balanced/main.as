@@ -145,7 +145,6 @@ namespace Main {
 		// D-352: mex ownership by theatre (home, sea, lanes, the race); the claim
 		// numbers go out with the roster once the role and start are known.
 		Global::RoleSettings::MexClaim::TheatresEnabled = true;
-        Global::RoleSettings::MexClaim::PersistentSeaMexes = true;
 		Team::MexClaim::Setup();
 		Global::RoleSettings::Air::FundFirstLab = true;
 		// AIR Armada (owner, 2026-10-17): Liches from 150 metal/s (10 s minimum), launched with each bomber wave,
@@ -385,9 +384,6 @@ namespace Main {
         Global::RoleSettings::Sea::ActiveFleetRegroupRatio = 1.5f;
         Global::RoleSettings::Sea::FleetAverageHealthFallback = 0.60f;
         Global::RoleSettings::Sea::FleetAverageHealthResume = 0.70f;
-        Global::RoleSettings::Sea::FleetAverageHealthMinimumShare = 0.50f;
-        Global::RoleSettings::Sea::FleetCohesionMinimumShare = 0.90f;
-        Global::RoleSettings::Sea::MainFleetCombatRetreat = false;
         Global::RoleSettings::Sea::FleetHarborReleaseSeconds = 1;
         Global::RoleSettings::Sea::LightAssaultNoRetreat = true;
         Global::RoleSettings::Sea::SquadBreakoutShips = 20;
@@ -398,7 +394,7 @@ namespace Main {
         Global::RoleSettings::Sea::SquadSharedWaypoint = true;
         Global::RoleSettings::Sea::SquadAttackWaypointMaximum = 4;
         Global::RoleSettings::Sea::SquadLossShare = 0.4f;
-        Global::RoleSettings::Sea::SquadCasualtyLossShare = 0.40f;
+        Global::RoleSettings::Sea::SquadCasualtyLossShare = 0.75f;
         Global::RoleSettings::Sea::SquadLargeFleetShips = 30;
         Global::RoleSettings::Sea::SquadLargeFleetLossShare = 0.50f;
         Global::RoleSettings::Sea::SquadCasualtyOverfillShare = 0.0f;
@@ -414,7 +410,6 @@ namespace Main {
         Global::RoleSettings::Sea::SquadPressureMinimumStep = 500.0f;
         Global::RoleSettings::Sea::SquadPressureMaximumStep = 800.0f;
         Global::RoleSettings::Sea::SquadPressureResumeShare = 90;
-        Global::RoleSettings::Sea::SeaRouteStallSeconds = 20.0f;
         Global::RoleSettings::Sea::SquadGatherRouteRefreshSeconds = 15;
         Global::RoleSettings::Sea::SquadMinPower = 150.0f;
         Global::RoleSettings::Sea::ScoutOpeningChance = 0.5f;
@@ -449,7 +444,6 @@ namespace Main {
         Global::RoleSettings::Sea::CruisersPerBattleship = 3;
         Global::RoleSettings::Sea::CapitalAfterCruisers = 3;
         Global::RoleSettings::Sea::MaxBattleships = 5;
-        Global::RoleSettings::Sea::T1ProductionPauseT2Hulls = 10;
         Global::RoleSettings::Sea::FlagshipRequiredCruisers = 15;
         Global::RoleSettings::Sea::FlagshipRequiredBattleships = 5;
         Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
@@ -477,8 +471,6 @@ namespace Main {
         Global::RoleSettings::Sea::T2ConstructionShips = 3;
         Global::RoleSettings::Sea::SeaplaneBranchChance = .45f;
         Global::RoleSettings::Sea::T2EconomyTemplate = true;
-        Global::RoleSettings::Sea::T2EconomyPreferredTemplate = true;
-        Global::RoleSettings::Sea::T2EconomyCompactGridTarget = 3;
         Global::RoleSettings::Sea::EcoPad = true;   // owner 2026-12-13: FRONT-style fallback pad
         // Keep the 2x2 grid for compact fallback sites.
         Global::RoleSettings::Sea::EconomyTurretSide = 2;
@@ -488,7 +480,7 @@ namespace Main {
         Global::RoleSettings::Sea::T1CaretakerTarget = 10;
         Global::RoleSettings::Sea::MaxFlagships = 10;
         Global::RoleSettings::Sea::FlagshipJammerEscort = 1;
-        Global::RoleSettings::Sea::FlagshipAAEscort = 4;
+        Global::RoleSettings::Sea::FlagshipAAEscort = 5;
         Global::RoleSettings::Sea::ReclaimTidalsForT2 = true;
         Global::RoleSettings::Sea::ReclaimT1ConvertersForT2 = true;
         Global::RoleSettings::Sea::ContinuousEconomy = true;
@@ -498,7 +490,6 @@ namespace Main {
         Global::RoleSettings::Sea::RecoverySplitRoles = true;
         Global::RoleSettings::Sea::RecoveryScanSeconds = 5;
         Global::RoleSettings::Sea::RecoveryDynamicRoleAssist = true;
-        Global::RoleSettings::Sea::RecoveryEnemyMemorySeconds = 10;
         Global::RoleSettings::Sea::RecoveryRepairAreaRadius = 500.0f;
         Global::RoleSettings::Sea::CommanderEnergyStore = true;
         Global::RoleSettings::Sea::CommanderEnergyIncome = 500.0f;

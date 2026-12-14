@@ -1,5 +1,4 @@
 #include "module/EconomyManager.h"
-#include "terrain/BattleAnalysis.h"
 #include <algorithm>
 #include <iterator>
 #include "resource/MexNavigation.h"
@@ -506,12 +505,6 @@ void CEconomyManager::SetMexTheatres(bool enabled, float theatreSeconds, float h
     mexTerritoryDirty = true;
 }
 
-void CEconomyManager::SetMexSeaReservation(bool enabled) {
-    if (mexSeaReservation == enabled) return;
-    mexSeaReservation = enabled;
-    mexTerritoryDirty = true;
-}
-
 // D-358: the partition is the field's corridor table, so the merge radius and
 // share that shaped the old proximity merge are retired (accepted and ignored,
 // the registered signature kept); the band radius still bounds a lane cluster.
@@ -903,13 +896,11 @@ void CEconomyManager::RebuildMexTerritory() {
     // that reach them after the pass (mex_territory::BalanceSea).
     mexResolved.assign(spots.size(), SMexResolved());
     std::vector<int> seaSpots;
-    std::vector<int> seaBodies;
     std::vector<std::vector<std::pair<int, float>>> seaCandidates;
     mex_territory::Inputs in;
     in.homeRadius = mexHomeRadius;
     in.window = landWindow;
     in.theatreWindow = theatreWindow;
-    in.persistentSea = mexSeaReservation;
     in.framesPerSecond = float(FRAMES_PER_SEC);
     in.entrants.reserve(mexClaims.size());
     for (std::size_t i = 0; i < spots.size(); ++i) {
@@ -966,12 +957,11 @@ void CEconomyManager::RebuildMexTerritory() {
         out.arrive = r.arriveSeconds; out.secure = r.secureSeconds; out.enemy = r.enemySeconds;
         if (r.rule == Rule::SEA) {
             seaSpots.push_back(int(i));
-            seaBodies.push_back(circuit->GetBattle()->WaterBody(pos, false));
             seaCandidates.emplace_back();
             for (const auto& e : in.entrants) if (e.kind == mex_territory::NAVAL && std::isfinite(e.classDistance)) seaCandidates.back().emplace_back(e.team, e.classDistance);
         }
     }
-    const auto dealt = mex_territory::BalanceSea(seaCandidates, seaBodies);
+    const auto dealt = mex_territory::BalanceSea(seaCandidates);
     for (std::size_t k = 0; k < seaSpots.size(); ++k) if (dealt[k] >= 0) mexResolved[seaSpots[k]].owner = dealt[k];
 }
 

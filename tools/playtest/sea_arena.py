@@ -153,8 +153,8 @@ def audit_native_surface(text):
     if gathers==0: failures.append('No native metal-wave gather was created')
     if not releases: failures.append('No native metal wave released')
     if not targets: failures.append('No native surface SET_TARGET order was observed')
-    if len(aa_escorts)<4:
-        failures.append(f'Only {len(aa_escorts)} T2 AA ships attached to the flagship; expected 4')
+    if len(aa_escorts)<5:
+        failures.append(f'Only {len(aa_escorts)} T2 AA ships attached to the flagship; expected 5')
     return failures,dict(owner_samples=owners,mixed_native_tasks=mixed_tasks,
                          gathers=gathers,releases=releases,focuses=focuses,targets=targets,
                          recalls=recalls)
@@ -249,20 +249,11 @@ def prepare(a):
     for name,manager,wait in [('builder','aiBuilderMgr','TaskB::Wait(60*SECOND)'),('factory','aiFactoryMgr','TaskS::Wait(false,60*SECOND)')]:
         if name=='factory' and case.get('production'): continue
         p=staged/'src/manager'/(name+'.as');s=p.read_text();b=s.index('{',s.index('IUnitTask@ AiMakeTask(CCircuitUnit@ u)'))
-        probe=''
-        if name=='builder' and case.get('fusion_policy_probe'):
-            probe=(' if (SeaConstructor::IsT2(u.circuitDef)) {'
-                   ' CCircuitDef@ probeFusion=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(UnitHelpers::GetSideForUnitName(u.circuitDef.GetName())));'
-                   ' IUnitTask@ probeTask=SeaEcoLayout::Place(u,probeFusion,Task::BuildType::ENERGY);'
-                   ' if (probeTask !is null) return probeTask;'
-                   ' }')
         # Recovery submarines must retain their native reclaim/repair task and
         # leave the yard. Freezing them like construction ships can obstruct
         # subsequent hulls and turn a response test into a fixture artifact.
-        condition=('!SeaConstructor::IsT1(u.circuitDef) && !SeaConstructor::IsT2(u.circuitDef)'
-            if name=='builder' and case.get('builder_policy')
-            else frozen_actor_condition(name,case.get('support_turrets',False)))
-        p.write_text(s[:b+1]+probe+'\n if ('+condition+') return '+manager+'.Enqueue('+wait+'); // supplied fixture only\n'+s[b+1:])
+        condition=frozen_actor_condition(name,case.get('support_turrets',False))
+        p.write_text(s[:b+1]+'\n if ('+condition+') return '+manager+'.Enqueue('+wait+'); // supplied fixture only\n'+s[b+1:])
     if case.get('production'):
         # Finish the supplied initial workforce before the first recruitment
         # decision; otherwise the just-spawned yard creates an extra builder.
@@ -460,9 +451,6 @@ namespace SeaRetreatProbe {
             probe=probe.replace('bool injectPending=false,', 'bool injectPending=true,', 1)
         if case.get('rr04_t1_ratio_fixture'):
             probe=probe.replace('ratioProbe=false,', 'ratioProbe=true,', 1)
-        if case.get('rr04_t1_transition_fixture'):
-            probe=probe.replace('ratioProbe=false,', 'ratioProbe=true,', 1)
-            probe=probe.replace('transitionProbe=false,', 'transitionProbe=true,', 1)
         if case.get('rr04_t2_factory_fixture'):
             probe=probe.replace('ratioProbe=false,', 'ratioProbe=true,', 1)
             probe=probe.replace('advancedProbe=false,', 'advancedProbe=true,', 1)

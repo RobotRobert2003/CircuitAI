@@ -75,7 +75,6 @@ public:
 
 private:
 	void FindLeader(decltype(units)::iterator itBegin, decltype(units)::iterator itEnd);
-	void RebuildLeader();
 
 	bool IsMergeSafe() const;
 	ISquadTask* CheckMergeTask();

@@ -33,11 +33,6 @@ namespace GuardHelpers {
             GenericHelpers::LogUtil("[Guard] guard unit is not a builder: id=" + guard.id + " name=" + gdef.GetName(), 3);
             return null;
         }
-        if (!aiTerrainMgr.CanReachAt(guard,target.GetPos(ai.frame),gdef.GetBuildDistance())) {
-            GenericHelpers::LogUtil("[Guard] target is unreachable for builder id="+guard.id
-                +" name="+gdef.GetName()+" target="+target.id,2);
-            return null;
-        }
         // if (!tdef.IsRoleAny(Unit::Role::BUILDER.mask)) {
         //     GenericHelpers::LogUtil("[Guard] target unit is not a builder: id=" + target.id + " name=" + tdef.GetName(), 3);
         //     return null;
