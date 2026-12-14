@@ -591,18 +591,21 @@ namespace SeaFactories {
         }
         if (advanced && SeaCombat::fleet>=5000) {
             CCircuitDef@ protection=ai.GetCircuitDef(UnitHelpers::GetNavalAntiNukeShipNameForSide(side));
-            if (protection !is null && protection.count+aiFactoryMgr.GetPendingRecruitCount(protection)<SeaProtection::Demand()) {
+            if (protection !is null && SeaProtection::EscortSupply(protection)
+                +aiFactoryMgr.GetPendingRecruitCount(protection)<SeaProtection::Demand()) {
                 IUnitTask@ task=Recruit(yard,protection,Task::RecruitType::FIREPOWER);
                 if (task !is null) return task;
             }
             CCircuitDef@ jammer=ai.GetCircuitDef(UnitHelpers::GetNavalJammerShipNameForSide(side));
-            if (jammer !is null && jammer.count+aiFactoryMgr.GetPendingRecruitCount(jammer)<SeaProtection::JammerDemand()) {
+            if (jammer !is null && SeaProtection::EscortSupply(jammer)
+                +aiFactoryMgr.GetPendingRecruitCount(jammer)<SeaProtection::JammerDemand()) {
                 IUnitTask@ task=Recruit(yard,jammer,Task::RecruitType::FIREPOWER);
                 if (task !is null) return task;
             }
             CCircuitDef@ aa=ai.GetCircuitDef(side=="armada" ? "armaas"
                 : side=="cortex" ? "corarch" : "leganavyaaship");
-            if (aa !is null && aa.count+aiFactoryMgr.GetPendingRecruitCount(aa)<SeaProtection::AADemand()) {
+            if (aa !is null && SeaProtection::EscortSupply(aa)
+                +aiFactoryMgr.GetPendingRecruitCount(aa)<SeaProtection::AADemand()) {
                 IUnitTask@ task=Recruit(yard,aa,Task::RecruitType::FIREPOWER);
                 if (task !is null) return task;
             }

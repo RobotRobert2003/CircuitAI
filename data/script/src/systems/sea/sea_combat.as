@@ -445,6 +445,9 @@ namespace SeaCombat {
     }
     IUnitTask@ PacketMilitaryTask(CCircuitUnit@ u) {
         if (u is null || !Global::RoleSettings::Sea::RR04Combat || !PacketHull(u)) return null;
+        if (SeaProtection::ClaimMainFleetHandoff(u.id))
+            GenericHelpers::LogUtil("[SEA][EscortHandoff] "
+                +u.circuitDef.GetName()+" escort="+u.id+" to main fleet",1);
         const int body=aiBattle.WaterBody(u.GetPos(ai.frame),false);
         if (body<0) return null;
         FleetPacket@ packet;

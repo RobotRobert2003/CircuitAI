@@ -102,7 +102,7 @@ namespace Sea {
             float FlagshipFleetMetal = 12000.0f;
             int MaxFlagships = 1;
             int FlagshipJammerEscort = 1;
-            int FlagshipAAEscort = 5;
+            int FlagshipAAEscort = 4;
             float SiegeShipFleetMetal = 5000.0f;
             int MaxSiegeShips = 4;
             float TierOneSiegeFleetMetal = 3000.0f; // Legion Octeres at the T1 yard

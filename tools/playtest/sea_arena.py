@@ -153,8 +153,8 @@ def audit_native_surface(text):
     if gathers==0: failures.append('No native metal-wave gather was created')
     if not releases: failures.append('No native metal wave released')
     if not targets: failures.append('No native surface SET_TARGET order was observed')
-    if len(aa_escorts)<5:
-        failures.append(f'Only {len(aa_escorts)} T2 AA ships attached to the flagship; expected 5')
+    if len(aa_escorts)<4:
+        failures.append(f'Only {len(aa_escorts)} T2 AA ships attached to the flagship; expected 4')
     return failures,dict(owner_samples=owners,mixed_native_tasks=mixed_tasks,
                          gathers=gathers,releases=releases,focuses=focuses,targets=targets,
                          recalls=recalls)

@@ -486,7 +486,7 @@ namespace Main {
         Global::RoleSettings::Sea::T1CaretakerTarget = 10;
         Global::RoleSettings::Sea::MaxFlagships = 10;
         Global::RoleSettings::Sea::FlagshipJammerEscort = 1;
-        Global::RoleSettings::Sea::FlagshipAAEscort = 5;
+        Global::RoleSettings::Sea::FlagshipAAEscort = 4;
         Global::RoleSettings::Sea::ReclaimTidalsForT2 = true;
         Global::RoleSettings::Sea::ReclaimT1ConvertersForT2 = true;
         Global::RoleSettings::Sea::ContinuousEconomy = true;
