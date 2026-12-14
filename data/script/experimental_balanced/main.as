@@ -397,7 +397,7 @@ namespace Main {
         Global::RoleSettings::Sea::SquadSharedWaypoint = true;
         Global::RoleSettings::Sea::SquadAttackWaypointMaximum = 4;
         Global::RoleSettings::Sea::SquadLossShare = 0.4f;
-        Global::RoleSettings::Sea::SquadCasualtyLossShare = 0.75f;
+        Global::RoleSettings::Sea::SquadCasualtyLossShare = 0.40f;
         Global::RoleSettings::Sea::SquadLargeFleetShips = 30;
         Global::RoleSettings::Sea::SquadLargeFleetLossShare = 0.50f;
         Global::RoleSettings::Sea::SquadCasualtyOverfillShare = 0.0f;
