@@ -68,6 +68,7 @@ void test_main_fleet_wave_grows_from_actual_committed_ship_count() {
     Check(!SeaMath::FleetStrengthAllowsAttack(901.0f,1000.0f,.9f));
     Check(!SeaMath::FleetStrengthAllowsAttack(10.0f,0.0f,.9f));
     Check(SeaMath::FleetStrengthAllowsAttack(5000.0f,1000.0f,0.0f));
+    Check(SeaMath::FleetStrengthAllowsAttack(-2147483648.0f,1000.0f,.9f));
 }
 void test_missile_ship_waits_for_ten_completed_frontline_t2() {
     Check(SeaMath::MissileShipProductionReady(0,0));

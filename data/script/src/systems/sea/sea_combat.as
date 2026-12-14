@@ -728,16 +728,20 @@ namespace SeaCombat {
     void RecordEnemyFleet(int body,float metal) {
         if (body<0 || metal<=0) return;
         const string key=""+body;
-        double previous=0; lastEnemyFleetMetal.get(key,previous);
-        int64 seen=-100000; lastEnemyFleetFrame.get(key,seen);
+        // dictionary::get on a missing key writes garbage into the out-arg in BARb scripts:
+        // always check exists() first (headless 12-14: enemyFleet read as NaN, every wave held).
+        double previous=0; if (lastEnemyFleetMetal.exists(key)) lastEnemyFleetMetal.get(key,previous);
+        int64 seen=-100000; if (lastEnemyFleetFrame.exists(key)) lastEnemyFleetFrame.get(key,seen);
         // One engagement is sampled by several groups on the same frame: keep the largest.
         if (int(seen)==ai.frame && previous>=double(metal)) return;
         lastEnemyFleetMetal.set(key,double(metal));
         lastEnemyFleetFrame.set(key,int64(ai.frame));
     }
     float LastEnemyFleet(int body) {
-        double metal=0; lastEnemyFleetMetal.get(""+body,metal);
-        return float(metal);
+        const string key=""+body;
+        double metal=0;
+        if (lastEnemyFleetMetal.exists(key)) lastEnemyFleetMetal.get(key,metal);
+        return metal>0 && metal<1.0e9 ? float(metal) : 0.0f;
     }
     // Every living ship and submarine of ours (combat hulls, not construction ships) on the body.
     float OwnFleetMetal(int body) {
@@ -762,11 +766,11 @@ namespace SeaCombat {
         const float own=OwnFleetMetal(packet.body);
         const bool ready=SeaMath::FleetStrengthAllowsAttack(enemy,own,share);
         const string key=""+packet.body;
-        int64 logged64=-100000; strengthHoldLog.get(key,logged64);
+        int64 logged64=-100000; if (strengthHoldLog.exists(key)) strengthHoldLog.get(key,logged64);
         const int logged=int(logged64);
         if (!ready && ai.frame-logged>=10*SECOND) {
             strengthHoldLog.set(key,int64(ai.frame));
-            int64 seen64=-100000; lastEnemyFleetFrame.get(key,seen64);
+            int64 seen64=-100000; if (lastEnemyFleetFrame.exists(key)) lastEnemyFleetFrame.get(key,seen64);
             const int seen=int(seen64);
             GenericHelpers::LogUtil("[SEA][Strength] holding body="+packet.body
                 +" ships="+packet.ids.length()+" enemyFleet="+int(enemy)

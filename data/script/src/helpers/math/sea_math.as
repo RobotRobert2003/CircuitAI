@@ -78,7 +78,8 @@ namespace SeaMath {
     // this water body is at most `share` (0.9) of our living ships' and subs' metal there.
     // share<=0 turns the rule off.
     bool FleetStrengthAllowsAttack(float lastEnemyFleet,float ownFleet,float share) {
-        if (share<=0.0f || lastEnemyFleet<=0.0f) return true;
+        // NaN-safe: anything that is not a real positive enemy metal never holds a wave.
+        if (share<=0.0f || !(lastEnemyFleet>0.0f) || !(lastEnemyFleet<1.0e9f)) return true;
         return ownFleet>0.0f && lastEnemyFleet<=ownFleet*share;
     }
     bool MissileShipProductionReady(int completedFrontlineT2,int minimum) {
