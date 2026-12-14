@@ -192,6 +192,48 @@ namespace SeaCombat {
             && !SeaRR04Combat::IsAntiNuke(u.circuitDef)
             && !SeaOperations::PatrolScout(u.circuitDef);
     }
+    // A disconnected enemy start still supplies a direction: advance to the
+    // furthest reachable point in this water body instead of idling at muster.
+    bool PacketLaneAdvance(int body,const AIFloat3 &in origin,
+        AIFloat3 &out focus) {
+        focus=AIFloat3(-1,0,-1);
+        array<AIFloat3>@ starts=Lanes::EnemyStarts();
+        float best=0;
+        const array<float> offsets={0.0f,128.0f,256.0f,512.0f};
+        const array<float> turns={0.0f,.7854f,1.5708f,2.3562f,
+            3.1416f,3.9270f,4.7124f,5.4978f};
+        for (uint i=0;i<starts.length();++i) {
+            const AIFloat3 delta=starts[i]-origin;
+            const float length=sqrt(delta.x*delta.x+delta.z*delta.z);
+            if (length<=512.0f) continue;
+            bool found=false;
+            for (int step=19;step>=1 && !found;--step) {
+                const float fraction=float(step)/20.0f;
+                const AIFloat3 onLine=origin+delta*fraction;
+                for (uint radius=0;radius<offsets.length() && !found;++radius) {
+                    for (uint turn=0;turn<turns.length() && !found;++turn) {
+                        const AIFloat3 candidate(onLine.x+cos(turns[turn])*offsets[radius],
+                            0,onLine.z+sin(turns[turn])*offsets[radius]);
+                        if (candidate.x<0 || candidate.z<0
+                            || candidate.x>=AiTerrainWidth()
+                            || candidate.z>=AiTerrainHeight()
+                            || aiBattle.Height(candidate)>=-8.0f
+                            || aiBattle.WaterBody(candidate,false)!=body) continue;
+                        const float distance=MapHelpers::SqDist(origin,candidate);
+                        if (distance<=256.0f*256.0f || distance<=best) continue;
+                        array<AIFloat3>@ route=aiBattle.GetTerrainRoute(
+                            origin,candidate,5,10,1,3,1000000);
+                        if (route is null || route.length()<2) continue;
+                        focus=candidate; best=distance; found=true;
+                    }
+                }
+            }
+        }
+        if (focus.x<0) return false;
+        GenericHelpers::LogUtil("[SEA][Packet] lane-advance body="+body
+            +" goal="+int(focus.x)+","+int(focus.z),1);
+        return true;
+    }
     bool PacketAttackFocus(int body,const AIFloat3 &in origin,AIFloat3 &out focus) {
         focus=AIFloat3(-1,0,-1);
         if (SeaSquads::AssignedGoalForBody(body,focus)) return true;
@@ -214,7 +256,8 @@ namespace SeaCombat {
                 if (distance<best) { best=distance; focus=water; }
             }
         }
-        return focus.x>=0;
+        if (focus.x>=0) return true;
+        return PacketLaneAdvance(body,origin,focus);
     }
     int PacketMinimum(FleetPacket@ packet) {
         if (packet !is null && packet.lightAssault)
