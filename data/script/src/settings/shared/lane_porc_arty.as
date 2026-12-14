@@ -1,9 +1,9 @@
 // Lane porc artillery (owner 2026-12-14; systems/production/lane_porc_arty.as).
 namespace Global { namespace LanePorcArty {
     bool Enabled = true;
-    // behaviour.json "squad_formations" template of the squad: t2_artillery's members, bombarding from 98% of
-    // the true (height-aware) reach. Missing template: the squad falls back to t2_artillery.
-    string Template = "lane_porc_artillery";
+    // behaviour.json "squad_formations" template of the squad. Owner 2026-12-14: the normal T2 artillery
+    // battlegroup, following the lane of the AI that builds it.
+    string Template = "t2_artillery";
     // Heavy laser towers, checked against BAR language/en/units.json 2026-12-14: armhlt Overwatch, corhlt Warden
     // ("Area Control Laser Tower"), armfhlt Manta, corfhlt Coral ("Floating Heavy Laser Tower"). Legion has none:
     // its porc counts by metal.

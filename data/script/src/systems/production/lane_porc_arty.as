@@ -42,7 +42,7 @@ FRONT only.
           constructor (producer = that lab): the faction's T2 artillery squad
           through FrontArtySquad (vehicle plant: Begin, the vehicle squad with its
           radar/jammer/flak; bot lab: the artillery bot squad), as the native
-          battle squad Template (t2_artillery members, 98% true reach). It
+          battle squad Template (the normal t2_artillery battlegroup). It
           gathers at the rally, then walks our own lane and keeps it
           (BattleSquads::KeepLane); the fighting is the native artillery
           controller's.
