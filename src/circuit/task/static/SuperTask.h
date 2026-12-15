@@ -309,6 +309,8 @@ private:
 	float tierArcStep = 48.f;
 	float tierArcClearance = 0.f;
 	std::unordered_map<int, int> tierArcLogged;           // candidate id -> blocked distance last logged (0 clear)
+	std::unordered_set<long long> tierArcChainLogged;    // (blocked id, chain seed id) pairs already logged
+	std::vector<int> tierArcBase;                         // this scan, per candidate: its tier before the arc penalty, -1 arc clear
 	void ArcScan(CCircuitUnit* unit, std::vector<tier::Candidate>& cands, const std::vector<const SEnemyData*>& datas);
 	std::unordered_map<int, tier::Dwell> tierDwellByDef;   // def id -> dwell line
 	std::vector<tier::Sphere> tierSpheres;                 // this scan's shields (reused)

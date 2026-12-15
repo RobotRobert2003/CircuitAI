@@ -262,7 +262,9 @@ namespace LolCannon {
     // killed). The top ShieldDwellAreas areas dwell by their aim's shields (the
     // lines below). ShieldChain: a downranked target that a lesser-protected roster
     // target's death blasts would kill makes that one worth its tier (blasts are not
-    // stopped by shields). ShieldMax 0: off.
+    // stopped by shields). Owner 2026-12-14: a target whose arc is blocked by terrain is
+    // in the chain too: a hittable neighbour whose death blasts would kill it takes its
+    // tier and adds its metal (needs ShieldChain). ShieldMax 0: off.
     int ShieldMax = 7;
     int ShieldTierPenalty = 8;      // owner 2026-11-30: 8 tiers now (was 7)
     int ShieldDwellAreas = 3;

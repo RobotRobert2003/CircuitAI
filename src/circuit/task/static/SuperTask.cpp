@@ -1970,10 +1970,11 @@ void CSuperTask::UpdateTiered(CCircuitUnit* unit)
 			}
 		}
 	}
+	tierArcBase.assign(candidates.size(), -1);
 	if (arcOn) {
 		ArcScan(unit, candidates, candidateDatas);
 	}
-	if (shieldsOn) {
+	if (shieldsOn || (arcOn && tierChain)) {
 		ShieldScan(unit, candidates, candidateDatas);
 	}
 	if (byArea) {
@@ -2108,6 +2109,7 @@ void CSuperTask::ArcScan(CCircuitUnit* unit, std::vector<tier::Candidate>& cands
 		const auto logged = tierArcLogged.find(e.id);
 		if (at > 0) {
 			const int before = cands[i].tier;
+			if (i < tierArcBase.size()) tierArcBase[i] = before;
 			cands[i].tier += tierArcPenalty;
 			cands[i].cost = 0.f;
 			if ((logged == tierArcLogged.end()) || (logged->second == 0)) {
@@ -2150,7 +2152,8 @@ int CSuperTask::AreaDwell(int index, bool shots) const
  * Each candidate counts the spheres its shot's arc enters (ArcSpheres): behind
  * tierShieldMax or more it falls tierShieldPenalty tiers, adds no metal to its
  * area, and its shield count sets the dwell of the area it aims (AreaDwell).
- * Chains: a downranked candidate that a lesser-protected candidate's death
+ * Chains: a downranked candidate (behind shields, or since 2026-12-14 with its arc
+ * blocked by terrain: ArcScan) that a lesser-protected candidate's death
  * blasts would kill (its blast and every blast after: ChainFrom, the nuke
  * ChainKill rule; blasts are not stopped by shields) hands that one its tier.
  * Cost per scan (every tierRetargetFrames, one or two cannons an AI): enemies
@@ -2207,7 +2210,11 @@ void CSuperTask::ShieldScan(CCircuitUnit* unit, std::vector<tier::Candidate>& ca
 			if (n < 0) n = tier::CoveringSpheres(e.pos.x, ty, e.pos.z, tierSpheres);
 		}
 		tierShieldsOf[cands[i].id] = n;
-		baseTier[i] = cands[i].tier;
+		// owner 2026-12-14: a target whose arc is blocked by terrain is downranked like one behind shields, so
+		// a hittable neighbour whose death blasts would kill it takes its tier and metal (the chain below)
+		const bool arcBlocked = (i < tierArcBase.size()) && (tierArcBase[i] >= 0);
+		baseTier[i] = arcBlocked ? tierArcBase[i] : cands[i].tier;
+		if (arcBlocked) protectedHi[i] = anyProtected = true;
 		const bool down = (tierShieldMax > 0) && (n >= tierShieldMax);
 		if (down) {
 			cands[i].tier += tierShieldPenalty;
@@ -2256,9 +2263,13 @@ void CSuperTask::ShieldScan(CCircuitUnit* unit, std::vector<tier::Candidate>& ca
 			if (!haveSeed || !haveTarget) continue;
 			const std::vector<bool> dead = ChainFrom(seed, chainUnits);
 			if (!dead[target]) continue;
-			circuit->LOG("TIER: team=%i %s(%i): %s(%i) behind %i shields dies in the chain from %s(%i) (%i shields): tier %i -> %i",
-					circuit->GetTeamId(), cdef->GetDef()->GetName(), unit->GetId(), ex.cdef->GetDef()->GetName(), ex.id,
-					tierShieldsOf[ex.id], ey.cdef->GetDef()->GetName(), ey.id, tierShieldsOf[ey.id], cands[y].tier, baseTier[x]);
+			const bool xArc = (x < tierArcBase.size()) && (tierArcBase[x] >= 0);
+			// an arc-blocked target is logged once per chain seed (they last; the shield lines are as they were)
+			if (!xArc || tierArcChainLogged.insert((static_cast<long long>(ex.id) << 32) | static_cast<unsigned>(ey.id)).second) {
+				circuit->LOG("TIER: team=%i %s(%i): %s(%i) behind %i shields%s dies in the chain from %s(%i) (%i shields): tier %i -> %i",
+						circuit->GetTeamId(), cdef->GetDef()->GetName(), unit->GetId(), ex.cdef->GetDef()->GetName(), ex.id,
+						tierShieldsOf[ex.id], xArc ? ", arc blocked," : "", ey.cdef->GetDef()->GetName(), ey.id, tierShieldsOf[ey.id], cands[y].tier, baseTier[x]);
+			}
 			cands[y].tier = baseTier[x];
 			cands[y].cost += ex.cost;
 		}
