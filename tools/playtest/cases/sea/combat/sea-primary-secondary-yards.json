@@ -1,0 +1,24 @@
+{
+  "name": "sea-primary-secondary-yards",
+  "description": "A newly observed second enemy shipyard is queued as secondary; the fleet switches only after the primary yard is destroyed.",
+  "map": "Supreme Isthmus v2.1",
+  "map_key": "supreme",
+  "profile": "experimental_balanced",
+  "starts": [[7492, 1220], [4814, 11077]],
+  "checks": "sea/combat/sea-primary-secondary-yards.json",
+  "protect_health": {"armsy": 1, "armasy": 1},
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "ScoutOpeningChance": "0.0"
+  },
+  "remove_units": [
+    {"team": 1, "unit": "armsy", "count": 1, "second": 45}
+  ],
+  "groups": [
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [6192, 1216]},
+    {"unit": "corroy", "team": 0, "count": 5, "position": [6400, 1400], "columns": 2, "spacing": 100},
+    {"unit": "armsy", "team": 1, "count": 1, "position": [6500, 1400], "after_seconds": 15},
+    {"unit": "armasy", "team": 1, "count": 1, "position": [6500, 1800], "after_seconds": 30}
+  ]
+}

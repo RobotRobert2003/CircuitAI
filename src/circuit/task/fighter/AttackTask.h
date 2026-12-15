@@ -47,6 +47,7 @@ private:
     float attackFocusRadius = 0.f;
 	springai::AIFloat3 navalLaneGoal = springai::AIFloat3(-1.f, 0.f, -1.f);
 	int navalLaneFrame = -1;
+	size_t navalLaneIndex = 0;
 	unsigned navalRevision = 0;
     bool staticDefenceWait = false;
     bool staticDefenceOrder = false;

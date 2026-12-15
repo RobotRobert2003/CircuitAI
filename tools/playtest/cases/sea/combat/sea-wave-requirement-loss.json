@@ -1,0 +1,27 @@
+{
+  "name": "sea-wave-requirement-loss",
+  "description": "After the seven-ship opening wave loses all ordinary hulls, the next available five-ship replacement wave must not wait for the previous nine-ship floor.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-wave-requirement-loss.json",
+  "settings": {
+    "ScoutOpeningChance": "0.0",
+    "SquadMinShips": "5",
+    "T2PacketInitialFrontline": "2",
+    "T2PacketFrontlineGrowth": "2"
+  },
+  "remove_units": [
+    {"team": 0, "unit": "corroy", "count": 3, "second": 20}
+  ],
+  "groups": [
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [2300, 4300]},
+    {"unit": "corroy", "team": 0, "count": 3, "position": [2400, 4400], "columns": 3, "spacing": 90},
+    {"unit": "corcrus", "team": 0, "count": 3, "position": [2400, 4300], "columns": 3, "spacing": 90},
+    {"unit": "cormship", "team": 0, "count": 1, "position": [2700, 4300]},
+    {"unit": "corcrus", "team": 0, "count": 3, "position": [2500, 4500], "columns": 3, "spacing": 90, "after_seconds": 30},
+    {"unit": "cormship", "team": 0, "count": 1, "position": [2800, 4500], "after_seconds": 30},
+    {"unit": "corroy", "team": 0, "count": 1, "position": [2900, 4500], "after_seconds": 30}
+  ]
+}

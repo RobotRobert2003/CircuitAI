@@ -1,3 +1,10 @@
+void test_naval_endpoints_reject_map_corner_and_invalid_water() {
+    Check(SeaMath::NavalEndpointValid(3136,6496,8192,8192,-20,0,0,64));
+    Check(!SeaMath::NavalEndpointValid(0,0,8192,8192,-20,0,0,64));
+    Check(!SeaMath::NavalEndpointValid(32,512,8192,8192,-20,0,0,64));
+    Check(!SeaMath::NavalEndpointValid(3136,6496,8192,8192,-7,0,0,64));
+    Check(!SeaMath::NavalEndpointValid(3136,6496,8192,8192,-20,1,0,64));
+}
 void test_t1_submarine_stream_waits_for_completed_fusions() {
     Check(SeaMath::T1SubmarineStreamReady(true,true,0,0));
     Check(!SeaMath::T1SubmarineStreamReady(true,true,0,2));
@@ -5,6 +12,19 @@ void test_t1_submarine_stream_waits_for_completed_fusions() {
     Check(SeaMath::T1SubmarineStreamReady(true,true,2,2));
     Check(!SeaMath::T1SubmarineStreamReady(true,false,3,2));
     Check(!SeaMath::T1SubmarineStreamReady(false,true,3,2));
+}
+void test_recovery_lane_waits_until_main_fleet_passes_the_wreck() {
+    Check(SeaMath::RecoveryLaneSide(1000,1600,384)==1);
+    Check(SeaMath::RecoveryLaneSide(1600,1000,384)==-1);
+    Check(SeaMath::RecoveryLaneSide(1000,1200,384)==0);
+    Check(SeaMath::RecoveryLaneSide(-1,1000,384)==2);
+}
+void test_recovery_ignores_known_surface_hulls_without_anti_sub() {
+    Check(!SeaMath::RecoveryContactDanger(true,true,false));
+    Check(!SeaMath::RecoveryContactDanger(true,false,false));
+    Check(SeaMath::RecoveryContactDanger(true,true,true));
+    Check(SeaMath::RecoveryContactDanger(true,false,true));
+    Check(SeaMath::RecoveryContactDanger(false,true,false));
 }
 void test_native_wave_recall_uses_losses_not_the_launch_ship_floor() {
     Check(!SeaMath::NativeSurfaceBattleRebuild(13,14,.4f));
@@ -47,6 +67,13 @@ void test_harbor_defense_needs_an_enemy_at_home() {
     Check(!SeaMath::HarborDefenseThreat(true,true,1801.0f*1801.0f,1800.0f));
     Check(!SeaMath::HarborDefenseThreat(true,true,0.0f,0.0f));
 }
+void test_all_sea_maps_do_not_share_too_few_naval_corridors() {
+    Check(SeaMath::NavalCorridorSeatsDistinct(8,8));
+    Check(SeaMath::NavalCorridorSeatsDistinct(9,8));
+    Check(!SeaMath::NavalCorridorSeatsDistinct(4,8));
+    Check(!SeaMath::NavalCorridorSeatsDistinct(1,2));
+    Check(SeaMath::NavalCorridorSeatsDistinct(0,0));
+}
 void test_squad_wave_requires_two_more_hulls_after_each_launch() {
     Check(SeaMath::SquadNextWaveShips(5,2)==7);
     Check(SeaMath::SquadNextWaveShips(7,2)==9);
@@ -56,6 +83,17 @@ void test_squad_wave_requires_two_more_hulls_after_each_launch() {
     Check(SeaMath::SquadWaveMinimum(false,5,7)==7);
     Check(SeaMath::SquadWaveMinimum(false,5,9)==9);
     Check(SeaMath::SquadWaveMinimum(false,5,0)==5);
+}
+void test_fleet_wave_requirement_never_waits_for_missing_dead_hulls() {
+    Check(SeaMath::FleetWaveRequirement(68,5,2,5)==5);
+    Check(SeaMath::FleetWaveRequirement(68,5,2,55)==55);
+    Check(SeaMath::FleetWaveRequirement(68,5,2,70)==70);
+    Check(SeaMath::FleetWaveRequirement(0,5,2,3)==5);
+    Check(SeaMath::TierTwoWaveRequirement(true,60,2,2,4)==4);
+    Check(SeaMath::TierTwoWaveRequirement(true,60,2,2,64)==62);
+    Check(SeaMath::TierTwoWaveRequirement(true,60,2,2,0)==0);
+    Check(SeaMath::TierTwoWaveRequirement(true,0,2,2,1)==1);
+    Check(SeaMath::TierTwoWaveRequirement(false,60,2,2,64)==0);
 }
 void test_t2_wave_core_escalates_from_last_committed_frontline_count() {
     Check(SeaMath::TierTwoWaveMinimum(false,4,2,2)==0);
@@ -107,10 +145,12 @@ void test_tidal_reclaim_preserves_energy_margin_and_refund_storage() {
     Check(SeaMath::EconomyFootprintsOverlap(100,80,120,100,24,24));
     Check(!SeaMath::EconomyFootprintsOverlap(150,80,120,100,24,24));
     Check(!SeaMath::EconomyFootprintsOverlap(100,130,120,100,24,24));
-    Check(!SeaMath::GantryHoverTurn(0,0,3));
-    Check(!SeaMath::GantryHoverTurn(2,0,3));
-    Check(SeaMath::GantryHoverTurn(3,0,3));
-    Check(!SeaMath::GantryHoverTurn(3,1,3));
+    Check(SeaMath::GantryHoverTurn(0,0,10));
+    Check(SeaMath::GantryHoverTurn(0,9,10));
+    Check(!SeaMath::GantryHoverTurn(0,10,10));
+    Check(SeaMath::GantryHoverTurn(1,10,10));
+    Check(SeaMath::GantryHoverTurn(1,19,10));
+    Check(!SeaMath::GantryHoverTurn(1,20,10));
 }
 void test_assault_sub_response_forms_a_swarm_for_any_live_threat() {
     Check(SeaMath::AssaultSubResponseTarget(true,0,3,2.0f)==0);
@@ -602,6 +642,9 @@ void test_capital_ships_follow_the_cruiser_core() {
     Check(!SeaMath::FlagshipReady(20000,15,5,1,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(20000,15,5,0,1,15,5,12000,false,true));
     Check(!SeaMath::FlagshipReady(20000,15,5,0,1,15,5,12000,true,false));
+    Check(SeaMath::CapitalSubSafe(300,0,400,1.25f));
+    Check(!SeaMath::CapitalSubSafe(5000,5000,400,1.25f));
+    Check(SeaMath::CapitalSubSafe(5000,6250,400,1.25f));
     Check(SeaMath::CapitalPacketReady(false,0,0,3,1));
     Check(!SeaMath::CapitalPacketReady(true,2,1,3,1));
     Check(!SeaMath::CapitalPacketReady(true,3,0,3,1));
@@ -927,31 +970,31 @@ void test_fleet_plan_runs_three_cruisers_per_missile_ship() {
     Check(SeaMath::FleetPlanPick(0,0,0,3,1,0,2)==SeaMath::FleetMissile);
     Check(SeaMath::FleetPlanPick(0,0,0,3,1,0,0)==-1);
 }
-void test_fleet_plan_phase_two_builds_two_battleships_two_cruisers_one_missile_ship() {
-    Check(!SeaMath::FleetPhaseTwo(11,3,15));
-    Check(SeaMath::FleetPhaseTwo(12,3,15));
-    Check(SeaMath::FleetPhaseTwo(15,0,15));
+void test_fleet_plan_phase_two_builds_three_cruisers_one_battleship_per_cycle() {
+    Check(!SeaMath::FleetPhaseTwo(2,1,4));
+    Check(SeaMath::FleetPhaseTwo(3,1,4));
+    Check(SeaMath::FleetPhaseTwo(4,0,4));
     Check(!SeaMath::FleetPhaseTwo(40,40,0));
     int order=0, b=0, c=0, m=0;
     for (int i=0;i<5;++i) {
-        const int hull=SeaMath::FleetPlanPick(c,m,b,2,1,2,7);
+        const int hull=SeaMath::FleetPlanPick(c,m,b,3,1,1,7);
         if (hull==SeaMath::FleetBattleship) ++b;
         else if (hull==SeaMath::FleetCruiser) ++c;
         else if (hull==SeaMath::FleetMissile) ++m;
         order=order*10+hull+1;
     }
-    Check(order==31312);   // B C B C M
+    Check(order==11132);   // C C C B M
     for (int i=0;i<5;++i) {
-        const int hull=SeaMath::FleetPlanPick(c,m,b,2,1,2,7);
+        const int hull=SeaMath::FleetPlanPick(c,m,b,3,1,1,7);
         if (hull==SeaMath::FleetBattleship) ++b;
         else if (hull==SeaMath::FleetCruiser) ++c;
         else if (hull==SeaMath::FleetMissile) ++m;
     }
-    Check(b==4 && c==4 && m==2);
+    Check(b==2 && c==6 && m==2);
     // A battleship refused (one heavy at a time) yields a cruiser and is
     // caught up afterwards.
-    Check(SeaMath::FleetPlanPick(0,0,0,2,1,2,3)==SeaMath::FleetCruiser);
-    Check(SeaMath::FleetPlanPick(1,0,0,2,1,2,7)==SeaMath::FleetBattleship);
+    Check(SeaMath::FleetPlanPick(0,0,0,3,1,1,3)==SeaMath::FleetCruiser);
+    Check(SeaMath::FleetPlanPick(3,0,0,3,1,1,7)==SeaMath::FleetBattleship);
 }
 void test_fleet_packet_core_accepts_a_missile_ship_before_battleships() {
     Check(SeaMath::FleetPacketCoreReady(false,0,0,0,3,1,1));

@@ -1,0 +1,20 @@
+{
+  "name": "sea-supreme-yard-endpoint",
+  "description": "A newly observed enemy shipyard replaces the fallback enemy SEA start as the main fleet endpoint and forces a rally-based retarget.",
+  "map": "Supreme Isthmus v2.1",
+  "map_key": "supreme",
+  "profile": "experimental_balanced",
+  "starts": [[7492, 1220], [4814, 11077]],
+  "checks": "sea/combat/sea-supreme-yard-endpoint.json",
+  "protect_health": {"armasy": 1},
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "ScoutOpeningChance": "0.0"
+  },
+  "groups": [
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [6192, 1216]},
+    {"unit": "corroy", "team": 0, "count": 5, "position": [6400, 1400], "columns": 2, "spacing": 100},
+    {"unit": "armasy", "team": 1, "count": 1, "position": [6500, 1400], "after_seconds": 15}
+  ]
+}

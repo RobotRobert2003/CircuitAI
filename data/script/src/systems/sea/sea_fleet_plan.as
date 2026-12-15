@@ -1,9 +1,7 @@
 // Owner 2026-12-13: the SEA T2 surface fleet (doc/sea-production.md).
 // After the advanced constructors the T2 yard builds cruisers and missile
-// ships 3:1 over the standing inventory. Once cruisers plus missile ships,
-// built and queued, reach FleetBattleshipPhaseShips (15) it builds
-// battleships, cruisers and missile ships 2:2:1 from then on. No count of
-// any of the three is a cap.
+// ships over the standing inventory. Each profile then sets the capital
+// threshold and weighted cruiser/battleship/missile cycle; no count is a cap.
 //
 // Unit names (checked against BAR language/en/units.json, 2026-12-13):
 //   cruiser     armcrus Paladin, corcrus Buccaneer, leganavycruiser Thalassa
@@ -22,8 +20,8 @@ namespace SeaFleetPlan {
         return d is null ? 0 : d.count+aiFactoryMgr.GetPendingRecruitCount(d);
     }
     // Live (built, building and queued) cruisers plus missile ships; the
-    // phase follows the inventory, so heavy losses return the yard to 3:1
-    // until the screen is back at 15.
+    // phase follows the inventory, so heavy losses return the yard to its
+    // opening ratio until the screen is restored.
     bool PhaseTwo(const string &in side) {
         return SeaMath::FleetPhaseTwo(Have(ai.GetCircuitDef(CruiserName(side))),
             Have(ai.GetCircuitDef(MissileName(side))),
@@ -32,8 +30,8 @@ namespace SeaFleetPlan {
     bool Battleship(const string &in side,const string &in name) {
         return name==BattleshipName(side);
     }
-    // Hulls queued in phase two, per AI, so the 2:2:1 is the production
-    // stream after the threshold, not the whole standing fleet.
+    // Hulls queued in phase two, per AI, so the configured weights shape the
+    // production stream after the threshold, not the whole standing fleet.
     int Queued(int hull) { return aiTerrainMgr.GetLayoutInt("sea.fleet.phase2."+hull,0); }
     void NoteQueued(int hull) { aiTerrainMgr.SetLayoutInt("sea.fleet.phase2."+hull,Queued(hull)+1); }
     int Allowed(CCircuitUnit@ yard,CCircuitDef@ d,int hull) {

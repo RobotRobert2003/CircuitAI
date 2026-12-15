@@ -378,7 +378,9 @@ namespace CoverageLanes {
         lastCorridor=-1;
         array<int>@ corridors=aiBattle.CorridorsForClass(cls,a,b,minWidth);
         if(cls!=Lanes::NAVAL)classCorridors.resize(0);   // the sea lanes (sea_lanes.as) route here too; the FRONT list is the land one
-        if(corridors !is null && corridors.length()>0) {
+        const bool corridorSeatsDistinct=cls!=Lanes::NAVAL
+            || SeaMath::NavalCorridorSeatsDistinct(int(corridors is null ? 0 : corridors.length()),seats);
+        if(corridors !is null && corridors.length()>0 && corridorSeatsDistinct) {
             if(cls!=Lanes::NAVAL)for(uint i=0;i<corridors.length();++i)classCorridors.insertLast(corridors[i]);
             // D-361: the matched lane when the seats were matched, else the rank share
             int pick=AiMin(int(corridors.length())-1,int(share*float(corridors.length())));
@@ -393,6 +395,10 @@ namespace CoverageLanes {
                 return centre;
             }
             lastCorridor=-1;
+        }
+        if(cls==Lanes::NAVAL && corridors !is null && corridors.length()>0) {
+            GenericHelpers::LogUtil("[CoverageLane] distributed NAVAL seats="+seats
+                +" corridors="+int(corridors.length())+" rank-share="+share,1);
         }
         array<AIFloat3>@ route=aiBattle.GetDistributedRoute(from,to,a,b,cls,share,seats,tolerance,spacingWeight,resourceWeight);
         if(cls==Lanes::NAVAL && route !is null)NavalOffshoreRoute(route,aiBattle.WaterBody(from,false));

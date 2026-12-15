@@ -37,16 +37,8 @@ namespace TacticalMath {
         return projected<wanted ? wanted-projected : 0;
     }
 
-    bool StartLandGantry(float metalIncome,float energyIncome,
-        float requiredMetalIncome,float requiredEnergyIncome,
-        int t2Constructors,int requiredT2Constructors,
-        int advancedFusions,int requiredAdvancedFusions,
-        int standingGantries,int unfinishedGantries) {
-        return metalIncome>=requiredMetalIncome
-            && energyIncome>=requiredEnergyIncome
-            && t2Constructors>=requiredT2Constructors
-            && advancedFusions>=requiredAdvancedFusions
-            && standingGantries<=0 && unfinishedGantries<=0;
+    bool StartLandGantry(bool economicGate,int standingGantries,int unfinishedGantries) {
+        return economicGate && standingGantries<=0 && unfinishedGantries<=0;
     }
 
     int AmphibiousWaveSize(float metalIncome,int minimum,int maximum,

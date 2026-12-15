@@ -52,6 +52,22 @@ namespace ProductionMath {
         if (!Valid(minimum) || !Valid(threshold) || !Valid(bank) || !Valid(cost) || cost <= ZeroValue || threshold <= ZeroValue) return false;
         return bank >= cost || (fullWindow && minimum >= threshold);
     }
+    bool GantryReady(float metalIncome,float energyIncome,float metalBank,float energyBank,
+        float energyStorage,float cost,float metalIncomeRequired,float energyIncomeRequired,
+        float bankMetalCosts,float bankEnergyFill)
+    {
+        if (!Valid(metalIncome) || !Valid(energyIncome) || !Valid(metalBank)
+            || !Valid(energyBank) || !Valid(energyStorage) || !Valid(cost)
+            || !Valid(metalIncomeRequired) || !Valid(energyIncomeRequired)
+            || cost <= ZeroValue || metalIncomeRequired <= ZeroValue
+            || energyIncomeRequired <= ZeroValue) return false;
+        const bool incomeReady=metalIncome>=metalIncomeRequired
+            && energyIncome>=energyIncomeRequired;
+        const bool bankPaid=bankMetalCosts>ZeroValue && bankEnergyFill>=ZeroValue
+            && energyStorage>ZeroValue && metalBank>=bankMetalCosts*cost
+            && energyBank>=bankEnergyFill*energyStorage;
+        return incomeReady || bankPaid;
+    }
     int StrikeTarget(float income, float perUnit, int floor, int maximumCount)
     {
         if (!Valid(income) || !Valid(perUnit) || perUnit <= ZeroValue || floor < Zero || maximumCount < floor) return Zero;

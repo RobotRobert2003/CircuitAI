@@ -799,8 +799,8 @@ local function detailRows(g)
 			{ "Goal", string.format("%d, %d", d.x, d.z) },
 			{ "Target", d.target >= 0 and ("#" .. d.target) or "-" },
 			{ "Task state", d.state or "-" },
-			{ "Known enemy mobile (M)", d.enemyMobileMetal and string.format("%d", d.enemyMobileMetal) or "-" },
-			{ "Seen naval (M)", snapshot.enemyNavalMetal and string.format("%d", snapshot.enemyNavalMetal) or "-" },
+			{ "Enemy mobile, map-wide (M)", d.enemyMobileMetal and string.format("%d", d.enemyMobileMetal) or "-" },
+			{ "Naval seen now (M)", snapshot.enemyNavalMetal and string.format("%d", snapshot.enemyNavalMetal) or "-" },
 		}, nil
 	end
 end

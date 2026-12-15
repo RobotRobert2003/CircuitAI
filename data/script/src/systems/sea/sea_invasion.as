@@ -1,6 +1,7 @@
 // D-212: SEA-only conversion of verified water control into a protected landing.
 // Native owns legal sensor samples, reservations and movement. Script owns all
 // thresholds/production/mission choices. IDs, not borrowed units, survive ticks.
+#include "../../helpers/math/production_math.as"
 namespace SeaInvasion {
     class Wave {
         int defId=-1, born=0, phase=0, ordered=-100000;
@@ -41,10 +42,16 @@ namespace SeaInvasion {
     CCircuitDef@ GantryProduct(CCircuitUnit@ yard,const string &in side) {
         CCircuitDef@ assault=ai.GetCircuitDef(Product(side,true));
         CCircuitDef@ hover=ai.GetCircuitDef(HoverProduct(side));
-        if (hover is null || !yard.circuitDef.CanBuild(hover) || !hover.IsAvailable(ai.frame)) return assault;
-        const int assaultCount=assault is null ? 0 : assault.count+aiFactoryMgr.GetPendingRecruitCount(assault);
+        const bool hoverReady=hover !is null && yard.circuitDef.CanBuild(hover)
+            && hover.IsAvailable(ai.frame);
+        const bool signatureReady=assault !is null && yard.circuitDef.CanBuild(assault)
+            && assault.IsAvailable(ai.frame);
+        if (!hoverReady) return signatureReady ? assault : null;
+        if (!signatureReady) return hover;
+        const int assaultCount=assault.count+aiFactoryMgr.GetPendingRecruitCount(assault);
         const int hoverCount=hover.count+aiFactoryMgr.GetPendingRecruitCount(hover);
-        return SeaMath::GantryHoverTurn(assaultCount,hoverCount,3) ? hover : assault;
+        return SeaMath::GantryHoverTurn(assaultCount,hoverCount,
+            Global::RoleSettings::Sea::GantryHoversPerSignature) ? hover : assault;
     }
     bool Factory(const CCircuitDef@ d) {
         if (d is null) return false;
@@ -298,10 +305,20 @@ namespace SeaInvasion {
     }
     bool Ready(CCircuitDef@ d,bool advanced) {
         CCircuitUnit@ lab=At(ai.GetCircuitDef(Lab(Global::AISettings::Side)),site);
-        return d !is null && SeaMath::InvasionFactoryReady(secured,Protected(site),!advanced || (lab !is null && lab.GetBuildProgress()>=1),Economy::IncomeWindowReady(),
-            Economy::GetMinMetalIncomeLast10s(),Economy::GetMinEnergyIncomeLast10s(),
-            advanced ? Global::RoleSettings::Sea::InvasionGantryMetal : Global::RoleSettings::Sea::InvasionMinMetal,
-            advanced ? Global::RoleSettings::Sea::InvasionGantryEnergy : Global::RoleSettings::Sea::InvasionMinEnergy);
+        if (d is null || !secured || !Protected(site)) return false;
+        if (!advanced) return SeaMath::InvasionFactoryReady(true,true,true,
+            Economy::IncomeWindowReady(),Economy::GetMinMetalIncomeLast10s(),
+            Economy::GetMinEnergyIncomeLast10s(),Global::RoleSettings::Sea::InvasionMinMetal,
+            Global::RoleSettings::Sea::InvasionMinEnergy);
+        return lab !is null && lab.GetBuildProgress()>=1
+            && ProductionMath::GantryReady(
+                Economy::GetMinMetalIncomeLast10s(),Economy::GetMinEnergyIncomeLast10s(),
+                aiEconomyMgr.metal.current,aiEconomyMgr.energy.current,
+                aiEconomyMgr.energy.storage,d.costM,
+                Global::RoleSettings::Front::MetalIncomeForGantry,
+                Global::RoleSettings::Front::EnergyIncomeForGantry,
+                Global::RoleSettings::Front::GantryBankMetalCosts,
+                Global::RoleSettings::Front::GantryBankEnergyFill);
     }
     int Turrets(const AIFloat3 &in p,CCircuitDef@ nano) {
         if (nano is null) return 0;

@@ -8,6 +8,16 @@ void test_expansion_support_loss_closes_gate() { Check(ProductionMath::Expansion
 void test_expansion_invalid_snapshot_fails_closed() { Check(!ProductionMath::ExpansionSupportReady(-1, 0, 20, 20) && !ProductionMath::ExpansionSupportReady(1, 1, 20, 0)); }
 
 void test_float_target_small_bank_does_not_trigger() { Check(!ProductionMath::MetalFloating(299, 300) && ProductionMath::MetalFloating(750, 1000)); }
+void test_gantry_income_gate_matches_both_resources() {
+    Check(ProductionMath::GantryReady(125,2300,0,0,1000,10000,125,2300,1,0.5f));
+    Check(!ProductionMath::GantryReady(124.9f,2300,0,0,1000,10000,125,2300,1,0.5f));
+    Check(!ProductionMath::GantryReady(125,2299,0,0,1000,10000,125,2300,1,0.5f));
+}
+void test_gantry_bank_waives_income_only_with_funded_energy_storage() {
+    Check(ProductionMath::GantryReady(0,0,10000,500,1000,10000,125,2300,1,0.5f));
+    Check(!ProductionMath::GantryReady(0,0,9999,500,1000,10000,125,2300,1,0.5f));
+    Check(!ProductionMath::GantryReady(0,0,10000,499,1000,10000,125,2300,1,0.5f));
+}
 
 void test_overflow_short_recruitment_forecast_can_pay_for_worker() { Check(ProductionMath::Funded(5000, 15, 150, 0, 120, 30) && ProductionMath::Funded(4000, 210, 300, 0, 5000, 30) && !ProductionMath::Funded(4000, 210, 300, 20000, 5000, 30)); }
 void test_rate_zero_power_returns_zero() { Check(ProductionMath::Rate(100.0f, 0.0f, 0.5f) == 0.0f); }
