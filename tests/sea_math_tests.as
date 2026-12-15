@@ -64,6 +64,15 @@ void test_squad_wave_requires_two_more_hulls_after_each_launch() {
     Check(SeaMath::SquadWaveMinimum(false,5,9)==9);
     Check(SeaMath::SquadWaveMinimum(false,5,0)==5);
 }
+void test_fleet_wave_requirement_never_waits_for_missing_dead_hulls() {
+    Check(SeaMath::FleetWaveRequirement(68,5,2,5)==5);
+    Check(SeaMath::FleetWaveRequirement(68,5,2,55)==55);
+    Check(SeaMath::FleetWaveRequirement(68,5,2,70)==70);
+    Check(SeaMath::FleetWaveRequirement(0,5,2,3)==5);
+    Check(SeaMath::TierTwoWaveRequirement(true,60,2,2,4)==4);
+    Check(SeaMath::TierTwoWaveRequirement(true,60,2,2,64)==62);
+    Check(SeaMath::TierTwoWaveRequirement(false,60,2,2,64)==0);
+}
 void test_t2_wave_core_escalates_from_last_committed_frontline_count() {
     Check(SeaMath::TierTwoWaveMinimum(false,4,2,2)==0);
     Check(SeaMath::TierTwoWaveMinimum(true,0,2,2)==2);

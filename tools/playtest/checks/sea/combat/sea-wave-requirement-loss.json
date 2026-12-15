@@ -1,0 +1,17 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "opening-wave", "pattern": "\\[SEA\\]\\[PacketWave\\] committed body=0 ships=7 next=9", "scope": "any", "by_minute": 1},
+    {"key": "losses", "pattern": "\\[SeaArena\\].*fixture_removed team=0 unit=corroy count=3", "scope": "any", "after_key": "opening-wave", "by_minute": 1},
+    {"key": "replacement-wave", "pattern": "\\[SEA\\]\\[PacketWave\\] committed body=0 ships=5 next=7", "scope": "any", "after_key": "losses", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "dead-floor", "pattern": "\\[SEA\\]\\[PacketWave\\] holding body=0 ships=5 required=9", "scope": "any"},
+    {"key": "dead-t2-floor", "pattern": "\\[SEA\\]\\[PacketT2\\] holding body=0 .*frontline=4 required=6", "scope": "any"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

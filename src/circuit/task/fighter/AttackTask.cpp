@@ -6,6 +6,7 @@
  */
 
 #include "task/fighter/AttackTask.h"
+#include "control/kernel/NavalLane.h"
 #include "task/fighter/TargetPreference.h"
 #include "map/InfluenceMap.h"
 #include "map/ThreatMap.h"
@@ -54,6 +55,7 @@ void CAttackTask::SetAttackFocus(const AIFloat3& pos, float radius)
     position = geom::is_valid(attackFocus) ? attackFocus : position;
     navalLaneGoal = AIFloat3(-1.f, 0.f, -1.f);
     navalLaneFrame = -1;
+    navalLaneIndex = 0;
 }
 
 void CAttackTask::SetNavalCombat(const SNavalCombat& value)
@@ -719,6 +721,7 @@ void CAttackTask::FallbackFocusPos()
             pPath = std::move(lane);
             navalLaneGoal = goal;
             navalLaneFrame = frame;
+            navalLaneIndex = 0;
             AdvanceNavalLane();
             if (CapturesSeaDecision()) seaDecision.activity = "assigned coast lane accepted";
             return;
@@ -741,13 +744,10 @@ void CAttackTask::AdvanceNavalLane()
     const int frame = manager->GetCircuit()->GetLastFrame();
     const AIFloat3& start = leader->GetPos(frame);
     const float minimumLeg = 600.f;
-    AIFloat3 waypoint = pPath->posPath.back();
-    for (const AIFloat3& point : pPath->posPath) {
-        if (point.SqDistance2D(start) >= SQUARE(minimumLeg)) {
-            waypoint = point;
-            break;
-        }
-    }
+	const auto& route = pPath->posPath;
+	navalLaneIndex = naval_lane::NextWaypointIndex(route, start, navalLaneIndex, minimumLeg,
+		[](const AIFloat3& a, const AIFloat3& b) { return a.SqDistance2D(b); });
+	const AIFloat3 waypoint = route[navalLaneIndex];
     for (CCircuitUnit* unit : units) {
         if (unit == nullptr || unit->GetTask() != this) continue;
         TRY_UNIT(manager->GetCircuit(), unit,

@@ -224,9 +224,10 @@ namespace SeaCombat {
             return AiMax(1,Global::RoleSettings::Sea::SquadMinShips);
         const int previous=AiMax(0,aiTerrainMgr.GetLayoutInt(
             "sea.packet.waveShips."+packet.body,0));
-        return SeaMath::FleetWaveMinimum(previous,
+        return SeaMath::FleetWaveRequirement(previous,
             Global::RoleSettings::Sea::SquadMinShips,
-            Global::RoleSettings::Sea::SquadWaveGrowth);
+            Global::RoleSettings::Sea::SquadWaveGrowth,
+            int(packet.ids.length()));
     }
     int PacketTierTwoCount(FleetPacket@ packet) {
         if (packet is null) return 0;
@@ -254,9 +255,10 @@ namespace SeaCombat {
             || !PacketTierTwoActive()) return 0;
         const int previous=AiMax(0,aiTerrainMgr.GetLayoutInt(
             PacketTierTwoWaveKey(packet.body),0));
-        return SeaMath::TierTwoWaveMinimum(true,previous,
+        return SeaMath::TierTwoWaveRequirement(true,previous,
             Global::RoleSettings::Sea::T2PacketInitialFrontline,
-            Global::RoleSettings::Sea::T2PacketFrontlineGrowth);
+            Global::RoleSettings::Sea::T2PacketFrontlineGrowth,
+            PacketTierTwoCount(packet));
     }
     bool PacketTierTwoReady(FleetPacket@ packet) {
         const int required=PacketTierTwoRequired(packet);
@@ -1002,8 +1004,16 @@ namespace SeaCombat {
                 localMembers,totalMembers);
             const bool healthFallback=mainAttack
                 && FleetHealthFallback(body,averageHealth,localMembers,totalMembers);
-            if (healthFallback) for (uint member=0;member<group.ids.length();++member)
-                waveRearmUnits.set(""+group.ids[member],true);
+            bool clearedRearm=false;
+            for (uint member=0;member<group.ids.length();++member) {
+                if (healthFallback) waveRearmUnits.set(""+group.ids[member],true);
+                else if (waveRearmUnits.exists(""+group.ids[member])) {
+                    waveRearmUnits.delete(""+group.ids[member]);
+                    clearedRearm=true;
+                }
+            }
+            if (clearedRearm) GenericHelpers::LogUtil(
+                "[SEA][FleetHealth] rearm clear body="+body+" ships="+group.ids.length(),1);
             int frigates=0,scouts=0,destroyers=0;
             const bool unsupportedHover=mainAttack
                 && LegionFrigateHoverUnsafe(group,body,frigates,scouts,destroyers);
@@ -1022,6 +1032,8 @@ namespace SeaCombat {
                 Global::RoleSettings::Sea::AlliedHarborDefenseRadius,
                 homeThreat || emergencyRally || mainRearm || unsupportedHover);
             aiMilitaryMgr.SetSquadAttackPermission(unit.task,attack);
+            if (clearedRearm && attack) GenericHelpers::LogUtil(
+                "[SEA][FleetHealth] attack resume body="+body+" ships="+group.ids.length(),1);
         }
     }
     bool ReleasePacket(FleetPacket@ packet,IUnitTask@ gather,bool homeDefense=false) {

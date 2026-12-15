@@ -68,9 +68,20 @@ namespace SeaMath {
     int FleetWaveMinimum(int previousWave,int initial,int growth) {
         return previousWave>0 ? previousWave+AiMax(0,growth) : AiMax(1,initial);
     }
+    int FleetWaveRequirement(int previousWave,int initial,int growth,int available) {
+        const int required=FleetWaveMinimum(previousWave,initial,growth);
+        const int ready=AiMax(AiMax(1,initial),AiMax(0,available));
+        return required<ready ? required : ready;
+    }
     int TierTwoWaveMinimum(bool tierTwoActive,int previousWave,int initial,int growth) {
         if (!tierTwoActive || initial<=0) return 0;
         return previousWave>0 ? previousWave+AiMax(0,growth) : initial;
+    }
+    int TierTwoWaveRequirement(bool tierTwoActive,int previousWave,int initial,int growth,int available) {
+        const int required=TierTwoWaveMinimum(tierTwoActive,previousWave,initial,growth);
+        if (required<=0) return 0;
+        const int ready=AiMax(initial,AiMax(0,available));
+        return required<ready ? required : ready;
     }
     bool MissileShipProductionReady(int completedFrontlineT2,int minimum) {
         return minimum<=0 || completedFrontlineT2>=minimum;
