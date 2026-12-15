@@ -275,7 +275,7 @@ namespace SeaEcoLayout {
             +" nanos=9 converters=4 fusions="+(2*shape.fusionRows)+" zone="+b.zone,1);
         return true;
     }
-    int templateCursor=0, nextTemplate=0;
+    int templateCursor=0, nextTemplate=0, compactDiag=0;
     // Full template sweeps that found no site (SeaEcoPad fires its fallback after Sea::EcoPadAfterSweeps).
     int failedSweeps=0;
     AIFloat3 clearingTemplate(-1,0,-1);
@@ -344,6 +344,18 @@ namespace SeaEcoLayout {
             TemplateFailure(0); return false;
         }
         if (!aiTerrainMgr.CanReserveArea(p,facing,s.halfAcross,s.halfAlong)) { TemplateFailure(1); return false; }
+        // Played 2026-12-15 (8 Horses): a wet centre still left pieces on the
+        // shore. Every piece in water first (cheap), then every footprint
+        // alone (terrain, free cells, factory exit lanes, the engine's own
+        // ground test), at most 12 such shapes a call.
+        for (uint i=0;i<s.items.length();++i)
+            if (aiBattle.Height(LayoutHelpers::Offset(p,facing,s.items[i].across,s.items[i].along))>=-4.0f) { TemplateFailure(0); return false; }
+        ++compactMedium;
+        for (uint i=0;i<s.items.length();++i) {
+            CompactItem@ it=s.items[i];
+            CCircuitDef@ d=it.kind==0 ? converter : it.kind==1 ? fusion : nano;
+            if (!aiTerrainMgr.CanReserveBuilding(d,LayoutHelpers::Offset(p,facing,it.across,it.along),facing)) { TemplateFailure(1); return false; }
+        }
         ++compactHeavy;
         SeaLayout::PathState@ paths=SeaLayout::Baseline(harbor);
         Block b; b.centre=p; b.harbor=harbor; b.facing=facing; b.shape=s.kind; b.nanos=s.nanos;
@@ -371,21 +383,40 @@ namespace SeaEcoLayout {
         else if (builder !is null && (aiTerrainMgr.NextReachableSlot(builder,fusion,b.zone,b.fusionBand,4)<0
             || aiTerrainMgr.NextReachableSlot(builder,converter,b.zone,b.converterBand,8)<0)) reason=8;
         else if (SeaLayout::NewlyBlocked(paths,harbor)) reason=9;
-        if (reason>=0) { TemplateFailure(reason); aiTerrainMgr.ReleaseZone(b.zone); return false; }
+        if (reason>=0) {
+            TemplateFailure(reason); aiTerrainMgr.ReleaseZone(b.zone);
+            if (reason<=5 && compactDiag<8) {
+                // Which item would not lay: each footprint tested alone once the zone is gone
+                // (terrain, free cells, factory exit lanes, engine ground test).
+                ++compactDiag;
+                string row="";
+                for (uint i=0;i<s.items.length();++i) {
+                    CompactItem@ it=s.items[i];
+                    CCircuitDef@ d=it.kind==0 ? converter : it.kind==1 ? fusion : nano;
+                    const AIFloat3 q=LayoutHelpers::Offset(p,facing,it.across,it.along);
+                    if (!aiTerrainMgr.CanReserveBuilding(d,q,facing))
+                        row+=" "+(it.kind==0 ? "C" : it.kind==1 ? "F" : "N")+"@"+int(q.x)+","+int(q.z)+"h"+int(aiBattle.Height(q));
+                }
+                GenericHelpers::LogUtil("[SEA][EcoBlock] compact probe "+(s.kind==1 ? "strip" : "square")+" centre="+int(p.x)+","+int(p.z)
+                    +" facing="+facing+" reason="+reason+" conv="+aiTerrainMgr.GetGroupCount(b.converterBand,false)
+                    +" refused:"+(row.isEmpty() ? " none alone" : row),1);
+            }
+            return false;
+        }
         blocks.insertLast(b); SeaLayout::geometryFrame=-1; SeaLayout::Invalidate(); Save(blocks.length()-1);
         GenericHelpers::LogUtil("[SEA][EcoBlock] compact "+(s.kind==1 ? "strip" : "square")+" centre="+int(p.x)+","+int(p.z)
             +" team="+ai.teamId+" facing="+facing+" nanos="+s.nanos+" converters=8 fusions=4 reachAll="+reach
             +" along="+int(Along(p,harbor))+" zone="+b.zone,1);
         return true;
     }
-    int compactCursor=0, compactHeavy=0;
+    int compactCursor=0, compactHeavy=0, compactMedium=0;
     // Rings round the harbor, CompactTemplateRingStep apart from
     // CompactTemplateInner to EconomyBlockRadius; on each ring the bearing
     // straight behind the harbor first, then alternately either side, so the
     // rear wins ties and forward water is the last resort. Four variants per
     // site (square/strip x two facings). At most 48 cheap probes (height,
-    // water body, threat, free envelope) and 4 full reservations per second;
-    // a sweep that fails waits 30 s.
+    // water body, threat, free envelope, every piece wet), 12 footprint
+    // tests and 4 full reservations per second; a sweep that fails waits 30 s.
     bool PlanCompact(CCircuitUnit@ builder, const AIFloat3 &in harbor, int body,
         CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
         const float inner=Global::RoleSettings::Sea::CompactTemplateInner;
@@ -394,8 +425,8 @@ namespace SeaEcoLayout {
         const AIFloat3 ahead=LayoutHelpers::Offset(AIFloat3(0,0,0),direction,0,1.0f);
         const float rear=atan2(-ahead.z,-ahead.x);
         if (compactCursor==0) ResetTemplateFailures();
-        compactHeavy=0;
-        for (int k=0;k<48 && compactHeavy<4;++k) {
+        compactHeavy=0; compactMedium=0;
+        for (int k=0;k<48 && compactHeavy<4 && compactMedium<12;++k) {
             // Decode the cursor: ring, bearing on that ring, variant.
             int c=compactCursor, ring=0;
             float r=inner; int perRing=0;
@@ -569,13 +600,16 @@ namespace SeaEcoLayout {
     }
     void Tick() {
         Init();
+        SeaLayout::EarlyTechBerth();
         // Actual yards (including inherited/amphibious factories) keep their exits.
         for (uint i=0;i<SeaEconomy::productionFactories.length();++i) {
             CCircuitUnit@ factory=ai.GetTeamUnit(SeaEconomy::productionFactories[i]);
             if (factory is null || exits.exists(""+factory.id)) continue;
             const string key="sea.eco.exit."+factory.id;
             int zone=aiTerrainMgr.GetLayoutInt(key,0);
-            if (zone==0) zone=aiTerrainMgr.ReserveExitCone(factory,Global::RoleSettings::Sea::ExitLength,Global::RoleSettings::Sea::ExitMargin);
+            // Owner 2026-12-15: with flagship lanes a yard keeps the berth's lane length
+            // (the route beyond is the path check's), not the old 800.
+            if (zone==0) zone=aiTerrainMgr.ReserveExitCone(factory,SeaLayout::LaneLength(),Global::RoleSettings::Sea::ExitMargin);
             if (zone>0) { exits.set(""+factory.id,zone); aiTerrainMgr.SetLayoutInt(key,zone); }
         }
         bool any=false, templateReserved=false;

@@ -305,6 +305,9 @@ namespace Sea {
             float CompactTemplateInner = 256.0f;
             float CompactTemplateRingStep = 64.0f;
             int CompactBerthWaitSeconds = 90;
+            // Owner 2026-12-15: with FlagshipLane, plan the first T2 berth as soon
+            // as the first T1 yard stands (SeaLayout::EarlyTechBerth).
+            bool EarlyTechBerth = false;
             // Owner 2026-12-13: FRONT-style eco pad when the T2 template never fits (systems/sea/sea_eco_pad.as).
             bool EcoPad = false;
             int EcoPadAfterSweeps = 2;           // failed 84-probe template sweeps (~40 s each) before the fallback

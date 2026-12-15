@@ -479,6 +479,7 @@ namespace Main {
         Global::RoleSettings::Sea::EcoPad = true;   // owner 2026-12-13: FRONT-style fallback pad
         Global::RoleSettings::Sea::FlagshipLane = true;     // owner 2026-12-15: flagship-sized yard exits
         Global::RoleSettings::Sea::CompactTemplate = true;  // owner 2026-12-15: 4 fusion / 8 converter blueprints
+        Global::RoleSettings::Sea::EarlyTechBerth = true;   // owner 2026-12-15: T2 berth + lane before the T1 eco
         // Keep the 2x2 grid for compact fallback sites.
         Global::RoleSettings::Sea::EconomyTurretSide = 2;
         Global::RoleSettings::Sea::T2EconomyCaretakerTarget = 9;
