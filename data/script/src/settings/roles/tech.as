@@ -85,6 +85,10 @@ namespace Tech {
             float HeavyRushIncomeShare = 0.70f;
             float HeavyRushEnergyMargin = 200.0f;
             float HeavyRushStableEnergy = 1000.0f;
+            // Owner 2026-12-15: like the nuke rush, no advanced fusion is started until the whole heavy
+            // batch (HeavyRushCountMin-Max) has finished building. Safety: the hold lifts at this game
+            // time even if the batch is stuck (no lab, no FRONT ally to receive it); 0 = no limit.
+            float HeavyRushAfusHoldMaxSeconds = 1500.0f;
             dictionary HeavyRushUnits = {{"armada", "armfboy"}, {"cortex", "corsumo"}, {"legion", "leginc"}};
             bool HeavyTransportPoolEnabled = true;
             float HeavyTransportAdditionalIncomeStart = 40.0f;
