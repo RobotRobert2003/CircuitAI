@@ -383,8 +383,9 @@ namespace SeaEcoLayout {
     // CompactTemplateInner to EconomyBlockRadius; on each ring the bearing
     // straight behind the harbor first, then alternately either side, so the
     // rear wins ties and forward water is the last resort. Four variants per
-    // site (square/strip x two facings). At most 16 cheap probes and 4 full
-    // reservations per second; a sweep that fails waits 30 s.
+    // site (square/strip x two facings). At most 48 cheap probes (height,
+    // water body, threat, free envelope) and 4 full reservations per second;
+    // a sweep that fails waits 30 s.
     bool PlanCompact(CCircuitUnit@ builder, const AIFloat3 &in harbor, int body,
         CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
         const float inner=Global::RoleSettings::Sea::CompactTemplateInner;
@@ -394,7 +395,7 @@ namespace SeaEcoLayout {
         const float rear=atan2(-ahead.z,-ahead.x);
         if (compactCursor==0) ResetTemplateFailures();
         compactHeavy=0;
-        for (int k=0;k<16 && compactHeavy<4;++k) {
+        for (int k=0;k<48 && compactHeavy<4;++k) {
             // Decode the cursor: ring, bearing on that ring, variant.
             int c=compactCursor, ring=0;
             float r=inner; int perRing=0;
@@ -404,7 +405,7 @@ namespace SeaEcoLayout {
                     GenericHelpers::LogUtil("[SEA][EcoBlock] compact T2 blueprint did not fit; retrying later"+TemplateFailureSummary(),1);
                     return false;
                 }
-                perRing=4*AiMax(8,int(6.2831853f*r/192.0f));
+                perRing=4*AiMax(8,int(6.2831853f*r/128.0f));
                 if (c<perRing) break;
                 c-=perRing; ++ring; r+=step;
             }

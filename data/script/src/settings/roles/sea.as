@@ -303,7 +303,7 @@ namespace Sea {
             bool CompactTemplate = false;
             float CompactReachShare = 0.8f;
             float CompactTemplateInner = 256.0f;
-            float CompactTemplateRingStep = 96.0f;
+            float CompactTemplateRingStep = 64.0f;
             int CompactBerthWaitSeconds = 90;
             // Owner 2026-12-13: FRONT-style eco pad when the T2 template never fits (systems/sea/sea_eco_pad.as).
             bool EcoPad = false;
