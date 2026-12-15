@@ -382,6 +382,18 @@ namespace SeaSquads {
             : s.regrouping ? s.regroupPoint : HoldPoint(s);
         return point.x>=0 && point.z>=0;
     }
+    int RecoveryLaneSide(int body,const AIFloat3 &in target) {
+        Squad@ s;
+        if (!squads.get(""+body,@s) || s is null || !s.present || !s.hasStages
+            || s.stageRoute.length()<2) return 2;
+        const float length=RouteLength(s.stageRoute);
+        if (length<=0) return 2;
+        // -1: fleet already passed; 0: alongside; +1: target ahead; 2: no lane.
+        return SeaMath::RecoveryLaneSide(
+            RouteProgress(s.stageRoute,s.leadCentre)*length,
+            RouteProgress(s.stageRoute,target)*length,
+            Global::RoleSettings::Sea::RecoveryPassedMargin);
+    }
     int State(SeaOperations::Cohort@ g) {
         Squad@ s=Of(g);
         if (s is null || !s.attacking || !s.joined.exists(""+g.serial)) return Gather;
@@ -540,9 +552,14 @@ namespace SeaSquads {
             const float a=float(spoke)*6.2831853f/16.0f, distance=float(ring)*128.0f;
             const AIFloat3 point(start.x+cos(a)*distance,0,start.z+sin(a)*distance);
             if (point.x<0 || point.z<0 || point.x>=AiTerrainWidth() || point.z>=AiTerrainHeight()) continue;
-            if (aiBattle.Height(point)<-8.0f && aiBattle.WaterBody(point,false)==body) return point;
+            if (ValidEndpoint(body,point)) return point;
         }
         return AIFloat3(-1,0,-1);
+    }
+    bool ValidEndpoint(int body,const AIFloat3 &in point) {
+        return body>=0 && SeaMath::NavalEndpointValid(
+            point.x,point.z,float(AiTerrainWidth()),float(AiTerrainHeight()),
+            aiBattle.Height(point),aiBattle.WaterBody(point,false),body,64.0f);
     }
     bool EnemySeaStart(const AIFloat3 &in start) {
         if (Global::Map::Config.StartSpots is null) return false;
@@ -551,7 +568,8 @@ namespace SeaSquads {
             && Global::Map::Config.StartSpots[index].aiRole==AiRole::SEA
             && start.SqDistance2D(Global::Map::Config.StartSpots[index].pos)<=512.0f*512.0f;
     }
-    bool InsertEndpoint(array<AIFloat3> &inout endpoints,const AIFloat3 &in point) {
+    bool InsertEndpoint(int body,array<AIFloat3> &inout endpoints,const AIFloat3 &in point) {
+        if (!ValidEndpoint(body,point)) return false;
         for (uint i=0;i<endpoints.length();++i)
             if (MapHelpers::SqDist(endpoints[i],point)<=256.0f*256.0f) return false;
         endpoints.insertLast(point);
@@ -575,7 +593,7 @@ namespace SeaSquads {
                 if (definition is null
                     || (!UnitHelpers::IsT1Shipyard(definition.GetName())
                         && !UnitHelpers::IsT2Shipyard(definition.GetName()))) continue;
-                InsertEndpoint(endpoints,aiBattle.GetSeaForcePos(i));
+                InsertEndpoint(body,endpoints,aiBattle.GetSeaForcePos(i));
             }
             if (endpoints.length()>0) return true;
         }
@@ -607,7 +625,7 @@ namespace SeaSquads {
         for (uint i=0;i<starts.length();++i) {
             if (!EnemySeaStart(starts[i])) continue;
             const AIFloat3 water=EnemyWater(body,starts[i]);
-            if (water.x>=0) InsertEndpoint(endpoints,water);
+            if (water.x>=0) InsertEndpoint(body,endpoints,water);
         }
         // Dedicated map start locations are authoritative even when the
         // lobby's actual spawn is offset from the configured map spot.
@@ -617,7 +635,7 @@ namespace SeaSquads {
                 if (spot is null || spot.aiRole!=AiRole::SEA
                     || aiSetupMgr.EnemyStartBoxAt(spot.pos)!=1) continue;
                 const AIFloat3 water=EnemyWater(body,spot.pos);
-                if (water.x>=0) InsertEndpoint(endpoints,water);
+                if (water.x>=0) InsertEndpoint(body,endpoints,water);
             }
         }
         SortEndpoints(endpoints,axisStart,axisEnd);
@@ -630,7 +648,8 @@ namespace SeaSquads {
         const string key=""+body;
         EndpointAssignment@ cached;
         if (endpointAssignments.get(key,@cached) && cached !is null
-            && ai.frame-cached.refreshFrame<SECOND) {
+            && ai.frame-cached.refreshFrame<SECOND && ValidEndpoint(body,cached.goal)
+            && cached.selected>=0 && cached.selected<int(cached.endpoints.length())) {
             endpoint=cached.goal; selected=cached.selected;
             for (uint i=0;i<cached.endpoints.length();++i) endpoints.insertLast(cached.endpoints[i]);
             return selected>=0;
@@ -645,8 +664,8 @@ namespace SeaSquads {
             array<AIFloat3> ordered;
             for (uint i=0;i<cached.endpoints.length();++i)
                 if (EndpointIndex(endpoints,cached.endpoints[i])>=0)
-                    InsertEndpoint(ordered,cached.endpoints[i]);
-            for (uint i=0;i<endpoints.length();++i) InsertEndpoint(ordered,endpoints[i]);
+                    InsertEndpoint(body,ordered,cached.endpoints[i]);
+            for (uint i=0;i<endpoints.length();++i) InsertEndpoint(body,ordered,endpoints[i]);
             endpoints.resize(0);
             for (uint i=0;i<ordered.length();++i) endpoints.insertLast(ordered[i]);
             selected=EndpointIndex(endpoints,cached.goal);
@@ -771,6 +790,12 @@ namespace SeaSquads {
         // endpoint whenever our contact set is quiet makes both SEA AIs
         // bounce onto one fight and leaves the abandoned coast exposed.
         return s !is null && s.assignedEndpoint>=0;
+    }
+    bool AtAssignedGoal(SeaOperations::Cohort@ g,float radius) {
+        AIFloat3 goal(-1,0,-1);
+        return g !is null && AssignedGoalForBody(g.body,goal)
+            && ValidEndpoint(g.body,goal)
+            && MapHelpers::SqDist(g.centre,goal)<=radius*radius;
     }
     bool AssignedGoal(SeaOperations::Cohort@ g,AIFloat3 &out goal) {
         if (g is null) return false;

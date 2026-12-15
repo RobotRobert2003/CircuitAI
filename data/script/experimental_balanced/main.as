@@ -321,6 +321,8 @@ namespace Main {
 	//Use this to modify global.as and apply difficulty/profile settings
 	void ApplyProfileSettings()
 	{
+        // Advanced/T2 metal storage is not the normal T1 metal-store quota.
+        UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllAdvancedMetalStorages(),3);
         // Native RR04 owns surface combat; scripted operations retain the
         // submarine cohorts that native surface tasks cannot represent.
         Global::RoleSettings::Sea::NativeSurfaceCombat = true;
@@ -444,8 +446,17 @@ namespace Main {
         Global::RoleSettings::Sea::CruisersPerBattleship = 3;
         Global::RoleSettings::Sea::CapitalAfterCruisers = 3;
         Global::RoleSettings::Sea::MaxBattleships = 5;
-        Global::RoleSettings::Sea::FlagshipRequiredCruisers = 15;
-        Global::RoleSettings::Sea::FlagshipRequiredBattleships = 5;
+        // After the opening 3 cruisers + 1 missile ship, repeat
+        // C C C B M: one battleship per three cruisers, with artillery cover.
+        Global::RoleSettings::Sea::FleetBattleshipPhaseShips = 4;
+        Global::RoleSettings::Sea::FleetPhaseTwoCruisers = 3;
+        Global::RoleSettings::Sea::FleetPhaseTwoBattleships = 1;
+        Global::RoleSettings::Sea::FleetPhaseTwoMissileShips = 1;
+        // A flagship supports the push after a T2 screen, not a complete capital fleet:
+        // 10 cruisers and 2 battleships, with the normal AA/sub/home-water gates.
+        Global::RoleSettings::Sea::FlagshipRequiredCruisers = 10;
+        Global::RoleSettings::Sea::FlagshipRequiredBattleships = 2;
+        Global::RoleSettings::Sea::FlagshipFleetMetal = 8000.0f;
         Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
         Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 2;
         Global::RoleSettings::Sea::MissileShipMinimumFrontlineT2 = 0;  // owner 12-13 fleet plan: 3 cruisers per missile ship from the first packet (PR #93 had 10)
@@ -465,7 +476,7 @@ namespace Main {
         Global::RoleSettings::Sea::FirelineSubmarineDefinitions = {
             "armsub","corsub","legnavysub","armserp","corssub","leganavyheavysub"
         };
-        Global::RoleSettings::Sea::RR04MinimumAA = 3;
+        Global::RoleSettings::Sea::RR04MinimumAA = 2;
         Global::RoleSettings::Sea::RR04MaximumAA = 5;
         Global::RoleSettings::Sea::FrigatesPerAntiAirShip = 3;
         Global::RoleSettings::Sea::T2ConstructionShips = 3;

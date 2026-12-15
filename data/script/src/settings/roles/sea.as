@@ -119,6 +119,7 @@ namespace Sea {
             int FleetPhaseTwoMissileShips = 1;
             int FleetOpeningShips = 4;
             float FlagshipFleetMetal = 12000.0f;
+            float FlagshipSubCoverRatio = 1.25f;
             int MaxFlagships = 1;
             int FlagshipJammerEscort = 1;
             int FlagshipAAEscort = 5;
@@ -258,8 +259,8 @@ namespace Sea {
             float InvasionOffshoreDistance = 640;
             float InvasionWeaponMargin = 256;
             float InvasionMinMetal = 60, InvasionMinEnergy = 1200;
-            float InvasionGantryMetal = 150, InvasionGantryEnergy = 5000;
             int InvasionLabTurrets = 6, InvasionGantryTurrets = 12;
+            int GantryHoversPerSignature = 10;
             int InvasionWaveSize = 6, InvasionWaveSeconds = 90;
             bool CompactEconomy = true; // compact layout/economy policy; independent of experimental fleet/production
             bool ContinuousEconomy = false;
@@ -463,7 +464,7 @@ namespace Sea {
             int SquadRearmSeconds = 30;
             float SquadLeadSwitchRatio = 1.5f;
             float SquadSafeThreat = 0.1f;        // aiBattle.SurfThreat at or below this counts as safe
-            int SquadEnemyMemorySeconds = 90;    // keep the largest recent enemy naval metal this long
+            int SquadEnemyMemorySeconds = 15;    // retain last-seen naval strength without blocking dead fleets for a full wave
             float SeaLaneShoreClearance = 300.0f; // interior naval lanes stay this far from dry land
             // Joint allied fleet (SeaFleet): allied SEA squads on one water body
             // share summaries, plan together which enemy fleet to fight, meet
@@ -681,6 +682,10 @@ namespace Sea {
             float RecoveryMetalLowFraction = 0.20f;
             float RecoveryMetalResumeFraction = 0.40f;
             float RecoverySearchRadius = 24000.0f;
+            // Bounded side-aware candidate searches per recovery kind.
+            int RecoveryForwardSearchAttempts = 3;
+            // Wrecks within this distance of the fleet's lane progress count as alongside.
+            float RecoveryPassedMargin = 384.0f;
             int RecoveryResurrectionGroupSize = 4;
             int RecoveryScanSeconds = 5;
             bool RecoveryDynamicRoleAssist = false;

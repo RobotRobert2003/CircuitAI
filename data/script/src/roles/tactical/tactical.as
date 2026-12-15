@@ -9,6 +9,7 @@
 #include "../../types/strategic_objectives.as"
 #include "../../helpers/construction/sea_constructor_helpers.as"
 #include "../../systems/construction/tactical_layout.as"
+#include "../../helpers/math/production_math.as"
 #include "../../helpers/math/tactical_math.as"
 
 namespace RoleTactical {
@@ -155,12 +156,13 @@ namespace RoleTactical {
 			Global::RoleSettings::Tactical::T2VehicleConstructorTarget);
 		CCircuitDef@ gantry=ai.GetCircuitDef(
 			UnitHelpers::GetLandGantryForSide(Global::AISettings::Side));
-		if (gantry !is null && (Tactical_T2VehicleConstructorCount()
-			>=Global::RoleSettings::Tactical::T2VehicleConstructorTarget)
-			&& FrontEcoLadder::AdvFusions()
-			>=Global::RoleSettings::Tactical::RequiredAdvancedFusionsForLandGantry
-			&& metalIncome>=Global::RoleSettings::Tactical::RequiredMetalIncomeForLandGantry
-			&& energyIncome>=Global::RoleSettings::Tactical::RequiredEnergyIncomeForLandGantry) {
+		if (gantry !is null && ProductionMath::GantryReady(
+			metalIncome,energyIncome,aiEconomyMgr.metal.current,aiEconomyMgr.energy.current,
+			aiEconomyMgr.energy.storage,gantry.costM,
+			Global::RoleSettings::Front::MetalIncomeForGantry,
+			Global::RoleSettings::Front::EnergyIncomeForGantry,
+			Global::RoleSettings::Front::GantryBankMetalCosts,
+			Global::RoleSettings::Front::GantryBankEnergyFill)) {
 			array<string> gantryCap={gantry.GetName()};
 			UnitHelpers::BatchApplyUnitCaps(
 				gantryCap,
@@ -585,6 +587,34 @@ namespace RoleTactical {
 		return false;
 	}
 
+	int Tactical_ReserveFactorySite(const CCircuitDef@ definition,
+		const AIFloat3& in anchor,AIFloat3& out site) {
+		site=anchor;
+		if (definition is null) return -1;
+		const AIFloat3 centre(float(aiTerrainMgr.GetTerrainWidth())*0.5f,0.0f,
+			float(aiTerrainMgr.GetTerrainHeight())*0.5f);
+		const int facing=LayoutHelpers::FacingToward(anchor,centre);
+		int reservation=aiTerrainMgr.ReserveBuilding(definition,anchor,facing,0);
+		if (reservation>=0) {
+			site=aiTerrainMgr.GetReservationPos(reservation);
+			return reservation;
+		}
+		for (int ring=1;ring<=16;++ring) {
+			for (int spoke=0;spoke<12;++spoke) {
+				const float angle=0.5235988f*float(spoke);
+				const float radius=SQUARE_SIZE*4.0f*float(ring);
+				const AIFloat3 candidate(anchor.x+cos(angle)*radius,0.0f,
+					anchor.z+sin(angle)*radius);
+				if (!Tactical_ValidFactoryAnchor(candidate)) continue;
+				reservation=aiTerrainMgr.ReserveBuilding(definition,candidate,facing,0);
+				if (reservation<0) continue;
+				site=aiTerrainMgr.GetReservationPos(reservation);
+				return reservation;
+			}
+		}
+		return -1;
+	}
+
 	IUnitTask@ Tactical_TryT2VehiclePlant(CCircuitUnit@ builder) {
 		if (builder is null || builder.circuitDef is null) return null;
 		if (tacticalT2FactoryTask !is null) {
@@ -693,17 +723,16 @@ namespace RoleTactical {
 		CCircuitDef@ gantry=ai.GetCircuitDef(UnitHelpers::GetLandGantryForSide(side));
 		const float metalIncome=Economy::GetMinMetalIncomeLast10s();
 		const float energyIncome=Economy::GetMinEnergyIncomeLast10s();
-		const int advancedFusions=FrontEcoLadder::AdvFusions();
 		const int standing=gantry is null ? 0 : gantry.count;
 		const int unfinished=gantry is null ? 0 : aiBuilderMgr.GetUnfinishedCount(gantry);
-		if (!TacticalMath::StartLandGantry(metalIncome,energyIncome,
-			Global::RoleSettings::Tactical::RequiredMetalIncomeForLandGantry,
-			Global::RoleSettings::Tactical::RequiredEnergyIncomeForLandGantry,
-			Tactical_T2VehicleConstructorCount(),
-			Global::RoleSettings::Tactical::T2VehicleConstructorTarget,
-			advancedFusions,
-			Global::RoleSettings::Tactical::RequiredAdvancedFusionsForLandGantry,
-			standing,unfinished)) return null;
+		const bool economicGate=gantry !is null && ProductionMath::GantryReady(
+			metalIncome,energyIncome,aiEconomyMgr.metal.current,aiEconomyMgr.energy.current,
+			aiEconomyMgr.energy.storage,gantry.costM,
+			Global::RoleSettings::Front::MetalIncomeForGantry,
+			Global::RoleSettings::Front::EnergyIncomeForGantry,
+			Global::RoleSettings::Front::GantryBankMetalCosts,
+			Global::RoleSettings::Front::GantryBankEnergyFill);
+		if (!TacticalMath::StartLandGantry(economicGate,standing,unfinished)) return null;
 		if (gantry is null || !builder.circuitDef.CanBuild(gantry)
 			|| !gantry.IsAvailable(ai.frame) || Builder::LandGantryQueuedCount>0) return null;
 		array<string> gantryCap={gantry.GetName()};
@@ -714,11 +743,29 @@ namespace RoleTactical {
 		if (!gantry.IsAvailable(ai.frame)) return null;
 		const AIFloat3 preferred=Tactical_FactoryAnchor(builder);
 		AIFloat3 site=preferred;
-		const bool reserved=Tactical_FactorySite(gantry,preferred,site);
+		const int reservation=Tactical_ReserveFactorySite(gantry,preferred,site);
+		if (reservation<0) {
+			tacticalLandGantryRetryFrame=ai.frame+30*SECOND;
+			GenericHelpers::LogUtil("[TACTICAL][T3] "+gantry.GetName()
+				+" no reservable site near "+int(preferred.x)+","+int(preferred.z)
+				+"; retry in 30 s",1);
+			return null;
+		}
 		IUnitTask@ task=aiBuilderMgr.Enqueue(TaskB::Factory(
-			Task::Priority::NOW,gantry,site,gantry,
-			SQUARE_SIZE*(reserved ? 4.0f : 48.0f),false,true,600*SECOND));
-		if (task is null) return null;
+			Task::Priority::NOW,gantry,site,null,0.0f,false,true,600*SECOND));
+		if (task is null) {
+			aiTerrainMgr.ReleaseReservation(reservation);
+			tacticalLandGantryRetryFrame=ai.frame+30*SECOND;
+			return null;
+		}
+		if (!AiPinReservation(task,reservation)) {
+			aiBuilderMgr.AbortTask(task);
+			aiTerrainMgr.ReleaseReservation(reservation);
+			tacticalLandGantryRetryFrame=ai.frame+30*SECOND;
+			GenericHelpers::LogUtil("[TACTICAL][T3] "+gantry.GetName()
+				+" reservation "+reservation+" could not be pinned; retry in 30 s",1);
+			return null;
+		}
 		IBuilderTask@ build=cast<IBuilderTask>(task);
 		if (build !is null) build.canAutoAbort=false;
 		@tacticalLandGantryTask=task;
@@ -726,7 +773,7 @@ namespace RoleTactical {
 		GenericHelpers::LogUtil("[TACTICAL][T3] "+gantry.GetName()+" ordered by "
 			+builder.circuitDef.GetName()+" "+builder.id+" M="+int(metalIncome)
 			+" E="+int(energyIncome)+" T2="+Tactical_T2VehicleConstructorCount()
-			+" AFUS="+advancedFusions+" at "+int(site.x)+","+int(site.z),1);
+			+" at "+int(site.x)+","+int(site.z)+" pinned-slot="+reservation,1);
 		return task;
 	}
 
