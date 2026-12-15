@@ -1226,7 +1226,7 @@ namespace DefensiveGroups {
             AiSendMessage(MSG+"|ready|"+op.key+"|"+count+"|"+metal+(coalition ? "|"+committed+"|"+committedMetal : ""));
         }
         if (op.leader==ai.teamId && op.launchAt<0) {
-            bool enough=false, timeout=false; float total=0.0f, committedTotal=0.0f; int units=0, committedUnits=0;
+            bool enough=false, timeout=false, shelled=false; float total=0.0f, committedTotal=0.0f; int units=0, committedUnits=0;
             int need=0; float needMetal=0.0f;
             int teams=0;
             {
@@ -1263,14 +1263,28 @@ namespace DefensiveGroups {
                     const bool gathered=float(units)>=Global::DefensiveGroups::CoalitionGatherShare*float(committedUnits);
                     enough=gate && (gathered || ai.frame-op.enoughAt>=Global::DefensiveGroups::CoalitionGatherSeconds*SECOND);
                 }
+                // Owner 2026-12-14 (Rock Jungle): the timeout needs the unit gate too (committed units in a coalition).
+                const int gateUnits=coalition ? committedUnits : units;
                 timeout=Global::DefensiveGroups::InterceptGatherSeconds>0
                     && ai.frame-op.started>=Global::DefensiveGroups::InterceptGatherSeconds*SECOND
-                    && units>=Global::DefensiveGroups::InterceptTimeoutMinGroup;
+                    && units>=Global::DefensiveGroups::InterceptTimeoutMinGroup && gateUnits>=need;
                 if (op.kind==2) timeout=false; // Brush Guard has never had a gather timeout
+                // Owner 2026-12-14 ("artillery under fire should be engaged/charged, not sat in"): shelled at the
+                // rally, go with the unit gate and ShelledMetalShare of the metal gate. O(1) native query.
+                if (!enough && !timeout && Global::DefensiveGroups::ShelledLaunchSeconds>0) {
+                    const int shelledFor=aiMilitaryMgr.BattleSquadShelled(op.squad);
+                    const float gateMetal=coalition ? committedTotal : total;
+                    if (shelledFor>=Global::DefensiveGroups::ShelledLaunchSeconds && gateUnits>=need
+                        && gateMetal>=Global::DefensiveGroups::ShelledMetalShare*needMetal) {
+                        shelled=true;
+                        Log(op.key+" shelled at the rally "+shelledFor+" s: goes with "+gateUnits+"/"+need+" units, "
+                            +int(gateMetal)+"/"+int(needMetal)+" metal");
+                    }
+                }
                 // Owner 2026-12-11: "count their combined strength to determine whether or not they need more
                 // units": the coalition's committed strength (every member, at the rally or on its way) still
                 // short of the ratios after CoalitionWidenSeconds calls one more FRONT lane.
-                if (coalition && !enough && !timeout && (committedUnits<need || committedTotal<needMetal)) {
+                if (coalition && !enough && !timeout && !shelled && (committedUnits<need || committedTotal<needMetal)) {
                     const int lanes=LanesOf(op);
                     if (lanes<Global::DefensiveGroups::CoalitionMaxLanes
                         && ai.frame-op.widenAt>=Global::DefensiveGroups::CoalitionWidenSeconds*SECOND) {
@@ -1280,18 +1294,18 @@ namespace DefensiveGroups {
                         AiSendMessage(CallMessage(op));
                     }
                 }
-                if (!enough && !timeout && ai.frame-op.lastStatus>=15*SECOND) {
+                if (!enough && !timeout && !shelled && ai.frame-op.lastStatus>=15*SECOND) {
                     op.lastStatus=ai.frame;
                     Log(op.key+" gathering "+units+"/"+need+" units, "+int(total)+"/"+int(needMetal)
                         +" metal vs escort "+enemyCount+" units "+int(enemyMetal)+" metal"
                         +(coalition ? "; committed "+committedUnits+" units "+int(committedTotal)+" metal from "+teams+" team(s), "+LanesOf(op)+" lanes" : ""));
                 }
             }
-            if (enough || timeout) {
+            if (enough || timeout || shelled) {
                 Log(op.key+" musters "+units+" units, "+int(total)+" metal"
                     +" vs escort "+op.enemyCount+" units "+int(op.enemyMetal)+" metal"
                     +(coalition ? " from "+teams+" team(s); committed "+committedUnits+"/"+need+" units, "+int(committedTotal)+"/"+int(needMetal)+" metal" : "")
-                    +(timeout ? " (gather timeout)" : ""));
+                    +(timeout ? " (gather timeout)" : "")+(shelled ? " (shelled)" : ""));
                 op.launchAt=((ai.frame+3*SECOND-1)/SECOND)*SECOND;
                 AiSendMessage(MSG+"|go|"+op.key+"|"+op.launchAt);
             }

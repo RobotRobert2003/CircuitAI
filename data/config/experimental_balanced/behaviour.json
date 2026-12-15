@@ -75,12 +75,24 @@
         // owner 2026-12-11: spacing moves at most once per 10 s per hull; attack moves at the normal rate
         "intercept_move_cap_seconds": 10,
         "sea_depth": 10,
+        // owner 2026-12-14 (Rock Jungle AI 14): never sit under outranging fire (BattleSquads.h shelled_*): held at
+        // the rally the group pulls out of reach after 12 s (script launches at 8 s when strong enough); launched, it
+        // charges the shooter when the metal round it is under 1.5 x ours, else stands 150 outside its reach;
+        // each charge/pull holds 15 s
+        "shelled_seconds": 8, "shelled_window": 10, "shelled_pull_seconds": 12, "shelled_step_seconds": 15,
+        "shelled_charge_ratio": 1.5, "shelled_margin": 150,
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "ignored_cover": ["armllt", "corllt", "leglht"]
     },
     "brush_guard": {
         "range_fraction": 0.98, "spacing": 56, "row_depth": 56,
         "sea_depth": 10,
+        // owner 2026-12-14 (Rock Jungle AI 14): never sit under outranging fire (BattleSquads.h shelled_*): held at
+        // the rally the group pulls out of reach after 12 s (script launches at 8 s when strong enough); launched, it
+        // charges the shooter when the metal round it is under 1.5 x ours, else stands 150 outside its reach;
+        // each charge/pull holds 15 s
+        "shelled_seconds": 8, "shelled_window": 10, "shelled_pull_seconds": 12, "shelled_step_seconds": 15,
+        "shelled_charge_ratio": 1.5, "shelled_margin": 150,
         "pace_tolerance": 140, "repath": 24, "period": 0.5,
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "engage_radius": 2200, "brush_angle": 0.65, "brush_seconds": 14,
@@ -125,6 +137,12 @@
     // priorities from its reach; everything else screens in front and fires at what is in range. Its factories add
     // the owner's artillery/ranged list (DefensiveGroups::ScreenArtillery). Unlisted types rank by role.
     "artillery_screen": {
+        // owner 2026-12-14 (Rock Jungle AI 14): never sit under outranging fire (BattleSquads.h shelled_*): held at
+        // the rally the group pulls out of reach after 12 s (script launches at 8 s when strong enough); launched, it
+        // charges the shooter when the metal round it is under 1.5 x ours, else stands 150 outside its reach;
+        // each charge/pull holds 15 s
+        "shelled_seconds": 8, "shelled_window": 10, "shelled_pull_seconds": 12, "shelled_step_seconds": 15,
+        "shelled_charge_ratio": 1.5, "shelled_margin": 150,
         "screen": ["armfboy", "corgol", "corsumo", "leginc", "legaheattank", "legbart", "armbull", "armzeus", "armmav",
             "corcan", "correap", "legstr", "legshot"],
         "utility": ["armjam", "armseer", "armyork", "armmark", "armaser", "armaak", "coreter", "corvrad", "corsent", "corvoyr", "corspec", "coraak",

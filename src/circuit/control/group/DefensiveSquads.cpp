@@ -508,7 +508,24 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     // would pull every destination backwards, then forwards on the next tick,
     // making the ball brake/turn precisely while it should fire in passing.
     if(!brushPass) s.travelDirection={0.f,0.f};
-    if(!s.launched) { s.anchor=s.rally; PlaceDefense(s,t,frame,nullptr,false); return; }
+    if(!s.launched) {
+        // Owner 2026-12-14 (Rock Jungle AI 14: the Commander Intercept stood 3+ min at its rally under Sheldons it
+        // could not reach): shelled for shelled_pull_seconds, the rally moves outside every shooter's shown reach,
+        // at most once per shelled_step_seconds. Script launches earlier when the strength allows. O(H x 8).
+        int shooter=-1; AIFloat3 shooterPos; float reach=0.f;
+        if(ShelledFor(s,t,t.shelledPullSeconds,centre,frame,shooter,shooterPos,reach)
+            && frame-s.shellFrame>=int(t.shelledStepSeconds*FRAMES_PER_SEC)) {
+            const AIFloat3 out=OutOfShelling(s,t,s.rally);
+            s.shellFrame=frame;
+            if(out.x>=0.f) {
+                ai->LOG("SQUAD: shelled squad=%i team=%i label=%s rally %.0f,%.0f -> %.0f,%.0f shooter=%i at=%.0f,%.0f reach=%.0f shells=%u for=%is frame=%i",
+                    s.id,ai->GetTeamId(),s.label.c_str(),s.rally.x,s.rally.z,out.x,out.z,shooter,shooterPos.x,shooterPos.z,reach,
+                    unsigned(s.shells.size()),(frame-s.shelledSince)/FRAMES_PER_SEC,frame);
+                s.rally=out;
+            }
+        }
+        s.anchor=s.rally; PlaceDefense(s,t,frame,nullptr,false); return;
+    }
     auto w=military->GetRangedWorld(); w->Refresh();
     const auto& contacts=w->Contacts();
     const CRangedWorld::Contact* target=nullptr;

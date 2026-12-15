@@ -148,8 +148,19 @@ namespace Global { namespace DefensiveGroups {
     float RallyMaxBehindFront = 300.0f;
     float RallyMinFromSite = 400.0f;
     int InterceptMinGroup = 5;
-    int InterceptGatherSeconds = 0;
+    // Owner 2026-12-14 (Rock Jungle AI 14: comm-17443 gathered 15:15-18:30+, unit gate met 19/18 but metal stuck near
+    // half while the escort grew 4,230 -> 14,155 metal): a Commander Intercept launches InterceptGatherSeconds after
+    // it opened once its unit gate is met (committed units >= the InterceptCountRatio need, and at least
+    // InterceptTimeoutMinGroup at the rally), whatever the metal. Was 0 (no timeout).
+    int InterceptGatherSeconds = 90;
     int InterceptTimeoutMinGroup = 8;
+    // Owner 2026-12-14 ("artillery under fire should be engaged/charged, not sat in"): a gathering group (either
+    // kind) shelled at its rally for ShelledLaunchSeconds (BattleSquadShelled: hits from enemies beyond the hit
+    // member's reach) launches once its unit gate is met and its committed metal is at least ShelledMetalShare of
+    // the metal gate. Otherwise the native squad moves its rally out of the shooters' reach (shelled_pull_seconds
+    // in the template). 0 = off.
+    int ShelledLaunchSeconds = 8;
+    float ShelledMetalShare = 0.5f;
     // Owner 2026-12-06: a launched intercept whose commander has been out of sight this long becomes a lane
     // battlegroup (Frontline Assault down its lane) instead of waiting at the last sighting. 0 = off.
     int InterceptLostSeconds = 45;

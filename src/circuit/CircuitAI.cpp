@@ -1360,6 +1360,16 @@ int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int we
 	CEnemyInfo* attacker = GetEnemyInfo(attackerId);
     if (militaryManager && militaryManager->GetBattleSquads()) {
         militaryManager->GetBattleSquads()->PressureHit(unit, attacker, false);
+        // Owner 2026-12-14 shelled_*: where the shot came from (the attacker, else its weapon range back along the
+        // damage direction), for squads that must not sit under outranging fire.
+        AIFloat3 from(-1.f, 0.f, -1.f);
+        if (attacker != nullptr) {
+            from = attacker->GetPos();
+        } else if (IsValidWeaponDefId(weaponId) && (dir != ZeroVector) && (GetFriendlyUnit(attackerId) == nullptr)) {
+            float range = weaponDefs[weaponId].GetRange();
+            from = CTerrainManager::CorrectPosition(unit->GetPos(lastFrame), dir, range);
+        }
+        militaryManager->GetBattleSquads()->ShellHit(unit, attacker != nullptr ? attacker->GetId() : -1, from);
     }
 	if (battle != nullptr) {
 		battle->OnOwnDamaged(unit->GetPos(lastFrame));  // D-126: combat heat

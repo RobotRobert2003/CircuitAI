@@ -14,6 +14,7 @@
 #include "Log.h"
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <cstdlib>
 
@@ -127,6 +128,14 @@ const Lever LEVERS[] = {
     {"intercept_attack_cycle", &BattleSquadTemplate::interceptAttackCycle, 0.f, 60.f},
     {"intercept_attack_seconds", &BattleSquadTemplate::interceptAttackSeconds, .5f, 30.f},
     {"sea_depth", &BattleSquadTemplate::seaDepth, 0.f, 500.f},  // owner 2026-12-09 sea rule
+    // owner 2026-12-14 shelled_* (Rock Jungle: squads sat under outranging artillery)
+    {"shelled_seconds", &BattleSquadTemplate::shelledSeconds, 0.f, 120.f},
+    {"shelled_window", &BattleSquadTemplate::shelledWindow, 2.f, 60.f},
+    {"shelled_pull_seconds", &BattleSquadTemplate::shelledPullSeconds, 1.f, 300.f},
+    {"shelled_step_seconds", &BattleSquadTemplate::shelledStepSeconds, 1.f, 120.f},
+    {"shelled_charge_ratio", &BattleSquadTemplate::shelledChargeRatio, 0.f, 20.f},
+    {"shelled_margin", &BattleSquadTemplate::shelledMargin, 0.f, 1500.f},
+    {"shelled_unarmed_reach", &BattleSquadTemplate::shelledUnarmedReach, 0.f, 3000.f},
     // owner 2026-12-06 lane reserve (ReserveSquads.cpp)
     {"listed_artillery_only", &BattleSquadTemplate::listedArtilleryOnly, 0.f, 1.f},
     {"reserve_alert", &BattleSquadTemplate::reserveAlert, 100.f, 4000.f},
@@ -385,6 +394,97 @@ int CBattleSquads::SquadOf(int unitId) const
 {
     const auto it = squadOf.find(unitId);
     return it == squadOf.end() ? -1 : it->second;
+}
+
+// Owner 2026-12-14 shelled_* (Rock Jungle AI 14): see BattleSquadTemplate. O(H) for the squad's H shells (<= SHELL_MAX).
+void CBattleSquads::ShellHit(CCircuitUnit* victim, int attackerId, const AIFloat3& from)
+{
+    if (victim == nullptr || !Valid(from)) return;
+    const auto it = squadOf.find(victim->GetId());
+    if (it == squadOf.end()) return;
+    const auto sq = squads.find(it->second);
+    if (sq == squads.end()) return;
+    Squad& s = sq->second;
+    if (s.tmpl < 0 || size_t(s.tmpl) >= templates.size() || templates[s.tmpl].shelledSeconds <= 0.f) return;
+    const BattleSquadTemplate& t = templates[s.tmpl];
+    const int frame = ai->GetLastFrame();
+    const AIFloat3 at = victim->GetPos(frame);
+    const float d = std::sqrt(at.SqDistance2D(from));
+    CCircuitDef* def = victim->GetCircuitDef();
+    const float own = def != nullptr && def->IsAttacker() ? def->GetMaxRange(CCircuitDef::RangeType::LAND) : 0.f;
+    // In reach of the victim (or near an unarmed one): an ordinary fight, not shelling.
+    if (d <= (own > 0.f ? own + 16.f : t.shelledUnarmedReach)) return;
+    constexpr size_t SHELL_MAX = 24;
+    for (auto& h : s.shells) if (attackerId >= 0 && h.attacker == attackerId) {
+        h.frame = frame; h.from = from; h.at = at; h.reach = std::max(h.reach, d);
+        return;
+    }
+    if (s.shells.size() >= SHELL_MAX) {
+        auto oldest = std::min_element(s.shells.begin(), s.shells.end(),
+            [](const Squad::Shell& a, const Squad::Shell& b) { return a.frame < b.frame; });
+        *oldest = {attackerId, frame, from, at, d};
+    } else {
+        s.shells.push_back({attackerId, frame, from, at, d});
+    }
+    if (s.shelledSince < 0) s.shelledSince = frame;
+}
+
+int CBattleSquads::Shelled(int squad)
+{
+    const auto it = squads.find(squad);
+    if (it == squads.end()) return -1;
+    Squad& s = it->second;
+    if (s.tmpl < 0 || size_t(s.tmpl) >= templates.size()) return 0;
+    int shooter = -1; AIFloat3 pos; float reach = 0.f;
+    const int frame = ai->GetLastFrame();
+    ShelledFor(s, templates[s.tmpl], 0.f, s.rally, frame, shooter, pos, reach);
+    return s.shelledSince < 0 ? 0 : std::max(1, (frame - s.shelledSince) / FRAMES_PER_SEC);
+}
+
+bool CBattleSquads::ShelledFor(Squad& s, const BattleSquadTemplate& t, float seconds, const AIFloat3& centre, int frame,
+    int& shooter, AIFloat3& shooterPos, float& reach)
+{
+    shooter = -1; shooterPos = NONE_POS; reach = 0.f;
+    if (t.shelledSeconds <= 0.f) { s.shells.clear(); s.shelledSince = -1; return false; }
+    const int window = int(t.shelledWindow * FRAMES_PER_SEC);
+    s.shells.erase(std::remove_if(s.shells.begin(), s.shells.end(),
+        [&](const Squad::Shell& h) { return frame - h.frame > window; }), s.shells.end());
+    if (s.shells.empty()) { s.shelledSince = -1; return false; }
+    float best = 0.f;
+    for (const auto& h : s.shells) {
+        reach = std::max(reach, h.reach);
+        const float d = h.from.SqDistance2D(centre);
+        if (!Valid(shooterPos) || d < best) { best = d; shooterPos = h.from; shooter = h.attacker; }
+    }
+    return s.shelledSince >= 0 && frame - s.shelledSince >= int(seconds * FRAMES_PER_SEC);
+}
+
+AIFloat3 CBattleSquads::OutOfShelling(const Squad& s, const BattleSquadTemplate& t, const AIFloat3& from)
+{
+    if (s.shells.empty()) return NONE_POS;
+    const auto clear = [&](const AIFloat3& p) {
+        for (const auto& h : s.shells) {
+            const float r = h.reach + t.shelledMargin;
+            if (h.from.SqDistance2D(p) < r * r) return false;
+        }
+        return true;
+    };
+    // Away from the nearest shooter first, then toward base; 8 steps of a quarter of the needed distance.
+    const auto* closest = &s.shells.front();
+    for (const auto& h : s.shells) if (h.from.SqDistance2D(from) < closest->from.SqDistance2D(from)) closest = &h;
+    const AIFloat3& base = ai->GetSetupManager()->GetBasePos();
+    const ranged::Point dirs[2] = {
+        squad_formation::Toward(P(closest->from), P(from), {0.f, 1.f}),
+        squad_formation::Toward(P(from), P(base), {0.f, 1.f})};
+    const float need = std::max(200.f, closest->reach + t.shelledMargin - std::sqrt(closest->from.SqDistance2D(from)));
+    for (const auto& dir : dirs) {
+        for (int k = 1; k <= 8; ++k) {
+            AIFloat3 p(from.x + dir.x * need * .25f * float(k + 3), 0.f, from.z + dir.z * need * .25f * float(k + 3));
+            CTerrainManager::CorrectPosition(p);
+            if (clear(p) && GroundReachable(s, p)) return p;
+        }
+    }
+    return NONE_POS;
 }
 
 int CBattleSquads::Size(int squad) const
@@ -1084,7 +1184,63 @@ void CBattleSquads::Decide(Squad& s, int frame)
     }
     if (s.homeward) wanted = Order::WITHDRAW;
     if (assaultIndex >= 0) wanted = Order::ATTACK;   // owner 2026-12-04: outrange assault, whatever the balance
+    // Owner 2026-12-14 (Rock Jungle AI 14 Artillery Screen: withdrew to a home anchor still inside Sheldon reach and
+    // stood there for minutes): shelled by shooters beyond our reach, never sit in it. Charge the nearest shooter
+    // while the metal round it is below shelled_charge_ratio x ours, else stand outside every shooter's shown reach.
+    // A charge or pull stands shelled_step_seconds before it is re-decided. O(H + guard query).
+    {
+        int shooter = -1; AIFloat3 shooterPos; float shellReach = 0.f;
+        const bool shelled = !s.homeward && !s.dive
+            && ShelledFor(s, t, t.shelledSeconds, centre, frame, shooter, shooterPos, shellReach);
+        const bool hold = s.shellMode != 0 && frame - s.shellFrame < int(t.shelledStepSeconds * FRAMES_PER_SEC);
+        if (!hold) {
+            int mode = 0; int chargeId = -1; float guard = 0.f;
+            if (shelled) {
+                guard = std::numeric_limits<float>::max();
+                const CRangedWorld::Contact* c = nullptr;
+                if (shooter >= 0) for (int i : nearby) if (contacts[i].id == shooter) { c = &contacts[i]; break; }
+                if (c != nullptr && !c->ghost && GroundReachable(s, c->pos)) {
+                    guard = world->GuardMetal(c->id, c->pos, t.outrangeAssaultRadius) + c->cost;
+                    shooterPos = c->pos;
+                } else if (Valid(shooterPos) && GroundReachable(s, shooterPos)) {
+                    // An unseen shooter: the armed enemy metal we know of round where it fired from.
+                    guard = 0.f;
+                    for (int i : nearby) {
+                        const auto& k = contacts[i];
+                        if (k.armed && !k.ghost && k.def != nullptr && !k.def->IsAbleToFly()
+                            && k.pos.SqDistance2D(shooterPos) < t.outrangeAssaultRadius * t.outrangeAssaultRadius) guard += k.cost;
+                    }
+                }
+                if (own > 0.f && guard < own * t.shelledChargeRatio) { mode = 1; chargeId = shooter; }
+                else { mode = 2; }
+            }
+            if (mode == 2) {
+                const AIFloat3 out = OutOfShelling(s, t, centre);
+                if (Valid(out)) s.shellAnchor = out; else mode = 0;
+            }
+            if (mode != s.shellMode || (mode == 1 && chargeId != s.shellTarget)) {
+                if (t.log > 0.f) ai->LOG("SQUAD: shelled squad=%i team=%i label=%s %s shooter=%i at=%.0f,%.0f reach=%.0f guard=%.0f own=%.0f shells=%u for=%is frame=%i",
+                    s.id, ai->GetTeamId(), s.label.c_str(), mode == 1 ? "charge" : mode == 2 ? "pull" : "over", shooter,
+                    shooterPos.x, shooterPos.z, shellReach, guard < 1e30f ? guard : -1.f, own, unsigned(s.shells.size()),
+                    s.shelledSince >= 0 ? (frame - s.shelledSince) / FRAMES_PER_SEC : 0, frame);
+            }
+            if (mode != s.shellMode || mode == 0) s.shellFrame = frame;
+            s.shellMode = mode; s.shellTarget = mode == 1 ? chargeId : -1;
+            if (mode == 1) s.shellAnchor = shooterPos;
+        } else if (s.shellMode == 1) {
+            // Follow the charged shooter while it is seen.
+            for (int i : nearby) if (contacts[i].id == s.shellTarget && !contacts[i].ghost) { s.shellAnchor = contacts[i].pos; break; }
+        }
+        if (s.shellMode == 1 && Valid(s.shellAnchor)) {
+            wanted = Order::ATTACK;
+            aim = true; aimPos = s.shellAnchor; aimId = s.shellTarget; aimReach = 0.f; aimFrom = "shelled";
+            s.target = aimId;
+        } else if (s.shellMode == 2 && Valid(s.shellAnchor)) {
+            wanted = Order::WITHDRAW;
+        }
+    }
     bool newLeg = bounded && legDone && s.order == Order::WITHDRAW && wanted == Order::WITHDRAW;  // still outmatched: another leg
+    if (s.shellMode == 2) newLeg = false;
     if (s.order == Order::NONE || battle_group::Replace(s.order, wanted, frame - s.orderFrame, int(t.orderMinSeconds * FRAMES_PER_SEC))) {
         if (wanted != s.order) {
             if (wanted == Order::WITHDRAW && bounded) newLeg = true;
@@ -1117,6 +1273,9 @@ void CBattleSquads::Decide(Squad& s, int frame)
     const ranged::Point c2 = P(centre);
     if (target != nullptr) {
         s.forward = squad_formation::Toward(c2, P(*target), s.forward);
+    } else if (s.order == Order::WITHDRAW && s.shellMode == 2 && Valid(s.shellAnchor)) {
+        // Owner 2026-12-14 shelled_*: out of the shooters' reach, wherever home is.
+        s.anchor = s.shellAnchor;
     } else if (s.order == Order::WITHDRAW && bounded && Valid(s.legFrom)) {
         // Owner 2026-12-05: a bounded leg: the guns' row stands legDist back from where they stood.
         s.anchor = AIFloat3(s.legFrom.x + s.legDir.x * s.legDist, 0.f, s.legFrom.z + s.legDir.z * s.legDist);

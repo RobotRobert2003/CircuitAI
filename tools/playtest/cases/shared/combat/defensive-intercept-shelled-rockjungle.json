@@ -1,0 +1,389 @@
+{
+  "name": "defensive-intercept-shelled-rockjungle",
+  "unit": "armstump",
+  "side": "armada",
+  "role": "FRONT",
+  "description": "Owner 2026-12-14 (Rock Jungle live, AI 14): a FRONT Commander Intercept gathers 1000 behind the push site with its unit gate met (18 of 30) but its metal gate short (4400 of 0.75 x 6932), while the escort's Sheldons hold ~780 elmos from the rally, beyond the Stouts/Blitzes/Jaguars/Bull reach, and shell it. Before the shelled_* fix the group sits; after it, it launches on the shelled gate (unit gate + 50% metal) or pulls its rally out of reach. Mexes and Beholder cameras are re-supplied every 40 s near the push so the commander stays in sight and the escort keeps scoring kills (the Intercept trigger).",
+  "map": "The Rock Jungle 2.1.1",
+  "map_key": "rockjungle",
+  "starts": [
+    [
+      7700,
+      7600
+    ],
+    [
+      2500,
+      800
+    ]
+  ],
+  "camera": [
+    7400,
+    800,
+    6600
+  ],
+  "photos": [],
+  "enemy_destination": [
+    7334,
+    6338
+  ],
+  "hold_friendly": false,
+  "command_breakdown": true,
+  "batch_spawn": true,
+  "min_spawn_spacing": 38,
+  "groups": [
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 8,
+      "position": [
+        7450,
+        6950
+      ],
+      "spacing": 70,
+      "columns": 4,
+      "after_seconds": 10
+    },
+    {
+      "unit": "armflash",
+      "team": 0,
+      "count": 6,
+      "position": [
+        7550,
+        7050
+      ],
+      "spacing": 60,
+      "columns": 3,
+      "after_seconds": 10
+    },
+    {
+      "unit": "armbull",
+      "team": 0,
+      "count": 1,
+      "position": [
+        7500,
+        7120
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armlatnk",
+      "team": 0,
+      "count": 3,
+      "position": [
+        7380,
+        7060
+      ],
+      "spacing": 70,
+      "columns": 3,
+      "after_seconds": 10
+    },
+    {
+      "unit": "armrad",
+      "team": 0,
+      "count": 1,
+      "position": [
+        7650,
+        7150
+      ],
+      "after_seconds": 12
+    },
+    {
+      "unit": "corcom",
+      "team": 1,
+      "count": 1,
+      "position": [
+        7150,
+        5800
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "cormort",
+      "team": 1,
+      "count": 8,
+      "position": [
+        6950,
+        5650
+      ],
+      "spacing": 70,
+      "columns": 4,
+      "after_seconds": 18
+    },
+    {
+      "unit": "corlevlr",
+      "team": 1,
+      "count": 10,
+      "position": [
+        7150,
+        5650
+      ],
+      "spacing": 70,
+      "columns": 5,
+      "after_seconds": 18
+    },
+    {
+      "unit": "corwolv",
+      "team": 1,
+      "count": 8,
+      "position": [
+        6950,
+        5850
+      ],
+      "spacing": 70,
+      "columns": 4,
+      "after_seconds": 18
+    },
+    {
+      "unit": "corak",
+      "team": 1,
+      "count": 4,
+      "position": [
+        7250,
+        5900
+      ],
+      "spacing": 60,
+      "columns": 4,
+      "after_seconds": 18
+    },
+    {
+      "unit": "corfink",
+      "team": 1,
+      "count": 1,
+      "position": [
+        7300,
+        6250
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7200,
+        6450
+      ],
+      "spacing": 120,
+      "columns": 2,
+      "after_seconds": 10
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7120,
+        6180
+      ],
+      "spacing": 250,
+      "columns": 2,
+      "after_seconds": 10
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7240,
+        6450
+      ],
+      "spacing": 120,
+      "columns": 2,
+      "after_seconds": 50
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7150,
+        6180
+      ],
+      "spacing": 250,
+      "columns": 2,
+      "after_seconds": 50
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7280,
+        6450
+      ],
+      "spacing": 120,
+      "columns": 2,
+      "after_seconds": 90
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7180,
+        6180
+      ],
+      "spacing": 250,
+      "columns": 2,
+      "after_seconds": 90
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7200,
+        6450
+      ],
+      "spacing": 120,
+      "columns": 2,
+      "after_seconds": 130
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7120,
+        6180
+      ],
+      "spacing": 250,
+      "columns": 2,
+      "after_seconds": 130
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7240,
+        6450
+      ],
+      "spacing": 120,
+      "columns": 2,
+      "after_seconds": 170
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7150,
+        6180
+      ],
+      "spacing": 250,
+      "columns": 2,
+      "after_seconds": 170
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7280,
+        6450
+      ],
+      "spacing": 120,
+      "columns": 2,
+      "after_seconds": 210
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7180,
+        6180
+      ],
+      "spacing": 250,
+      "columns": 2,
+      "after_seconds": 210
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7200,
+        6450
+      ],
+      "spacing": 120,
+      "columns": 2,
+      "after_seconds": 250
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7120,
+        6180
+      ],
+      "spacing": 250,
+      "columns": 2,
+      "after_seconds": 250
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7240,
+        6450
+      ],
+      "spacing": 120,
+      "columns": 2,
+      "after_seconds": 290
+    },
+    {
+      "unit": "armeyes",
+      "team": 0,
+      "count": 2,
+      "position": [
+        7150,
+        6180
+      ],
+      "spacing": 250,
+      "columns": 2,
+      "after_seconds": 290
+    }
+  ],
+  "completion_after_seconds": 420,
+  "checks": "defensive-intercept",
+  "commander_all_teams": true,
+  "commander_override_all_teams": true,
+  "commander_observation": true,
+  "height_probe": [],
+  "commander_overrides": {
+    "cloak_posture": 0,
+    "front_cloak_income": 1000000,
+    "fallback_metal": 20000,
+    "health_retreat": 0
+  },
+  "assertions": {
+    "min_kills": 0,
+    "min_shooters": 0,
+    "min_damage": 0,
+    "max_losses": 18
+  },
+  "fixture_coordinates": "eastward",
+  "enemy_commander_route": {
+    "approach": [
+      7250,
+      6050
+    ],
+    "retreat": [
+      7250,
+      6050
+    ],
+    "retreat_seconds": 999
+  },
+  "defensive_motion_observation": true,
+  "formation_observation": true,
+  "observe_children": true,
+  "defensive_priority_observation": true,
+  "expect_commander_selection": false,
+  "defensive_hold_free": true,
+  "defensive_admission_trace": true,
+  "storage_scenario": "dg-intercept-shelled"
+}

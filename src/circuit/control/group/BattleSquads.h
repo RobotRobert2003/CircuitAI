@@ -244,6 +244,20 @@ struct BattleSquadTemplate {
     // Any group's Commander Intercept treats a commander in the sea like an underwater one. A defensive site no
     // land member can reach becomes a hold where the group stands. 0: off.
     float seaDepth = 10.f;
+    // Owner 2026-12-14 (Rock Jungle AI 14: a gathering Commander Intercept and the Artillery Screen sat for
+    // minutes while Sheldons outside their reach shelled them; "artillery under fire should be engaged/charged,
+    // not sat in"). A hit on a member from an enemy beyond that member's reach (an unarmed member: beyond
+    // shelled_unarmed_reach; an unseen shooter: where its weapon range puts it) is a shell. Shells within the last
+    // shelled_window seconds, the first of them shelled_seconds ago or more, make the squad shelled:
+    //   a launched ordinary squad charges the nearest shooter while the enemy metal round it (GuardMetal within
+    //     outrange_assault_radius, the shooter included) is below shelled_charge_ratio x its armed metal, else it
+    //     withdraws to shelled_margin outside the shooters' shown reach (not "home reached, stay put");
+    //   a squad still held at its rally (Commander Intercept / Brush Guard before the go) moves its rally to
+    //     shelled_margin outside the shooters' reach once shelled for shelled_pull_seconds (script launches it
+    //     earlier when its strength allows: BattleSquadShelled).
+    // A charge or pull stands at least shelled_step_seconds before the squad re-decides. 0 shelled_seconds: off.
+    float shelledSeconds = 0.f, shelledWindow = 10.f, shelledPullSeconds = 12.f, shelledStepSeconds = 15.f;
+    float shelledChargeRatio = 1.5f, shelledMargin = 150.f, shelledUnarmedReach = 600.f;
     // Owner 2026-12-06 lane reserve (control/group/ReserveSquads.cpp; script systems/combat/lane_reserve.as):
     //   listed_artillery_only 1: only the template's "artillery" list is the artillery rank (the role-arty fallback
     //                      puts other guns in the screen), so only those guns go to the back on a snipe.
@@ -328,6 +342,11 @@ public:
     void UnitDestroyed(CCircuitUnit* unit, int frame);
     void EnemyKilled(int attackerId, float metal, int frame);
     void PressureHit(CCircuitUnit* victim, CEnemyInfo* attacker, bool killed);
+    // Owner 2026-12-14: a hit on a squad member (shelled_*). `from` is the shooter's known or estimated
+    // position (-1 x when unknown). O(1) expected, the squad's shell list bounded by SHELL_MAX.
+    void ShellHit(CCircuitUnit* victim, int attackerId, const springai::AIFloat3& from);
+    // Seconds the squad has been shelled (0 not shelled, -1 gone). O(H) for H recent shells.
+    int Shelled(int squad);
     void PressureDead(int enemyId);
     std::string Pressure(const springai::AIFloat3& home, const springai::AIFloat3& enemy,
         float boundary, float radius, int sustain, int minimum);
@@ -461,7 +480,22 @@ private:
         float laneProgress = 0.f, resistance = 0.f;
         int advanceFrame = -1, advanceCooldown = -1, collapseCheck = -1;
         int pushTarget = -1;   // the enemy the last push placed against (-1: not pushing)
+        // Owner 2026-12-14 shelled_*: recent outranged hits on members (one per shooter, latest), the first frame
+        // of the current shelling (-1 none), the charge/pull in force (0 none, 1 charge, 2 pull) since shellFrame,
+        // the shooter charged and the pulled anchor/rally.
+        struct Shell { int attacker, frame; springai::AIFloat3 from, at; float reach; };
+        std::vector<Shell> shells;
+        int shelledSince = -1, shellMode = 0, shellFrame = -100000, shellTarget = -1;
+        springai::AIFloat3 shellAnchor = springai::AIFloat3(-1.f, 0.f, -1.f);
     };
+
+    // Owner 2026-12-14 shelled_*: prunes old shells, updates shelledSince; true once shelled for `seconds`.
+    // Out: the nearest live shell's shooter (id, position) to `centre`, and the farthest shown reach. O(H).
+    bool ShelledFor(Squad& s, const BattleSquadTemplate& t, float seconds, const springai::AIFloat3& centre, int frame,
+        int& shooter, springai::AIFloat3& shooterPos, float& reach);
+    // A point shelled_margin outside every live shooter's shown reach, from `from` away from the nearest shooter
+    // (toward base when that is blocked). Invalid (x -1) when none is found. O(H x 8).
+    springai::AIFloat3 OutOfShelling(const Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& from);
 
     int TemplateIndex(const std::string& name) const;
     Rank RankOf(const BattleSquadTemplate& t, const CCircuitDef* def) const;
