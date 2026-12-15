@@ -98,15 +98,16 @@ public:
 	// Owner 2026-11-19 (lolcannon terrain blockers): the main weapon's low cannon arc from a
 	// muzzle `muzzle` elmos over the ground at `from` to the ground at `to` (the engine's
 	// low-trajectory solution from the def's projectile speed and gravity, map gravity when
-	// it has none). Only the rising half (muzzle to apex, or the target if it comes first)
-	// is tested, every `step` elmos (>= 8, the heightmap's own square). Returns 0 clear,
+	// it has none). The whole flight is tested since 2026-12-14 (before: only the rising half,
+	// muzzle to apex), every `step` elmos (>= 8, the heightmap's own square). Returns 0 clear,
 	// > 0 the 2-D distance from `from` of the first sample whose ground stands above the
 	// shell, -1 no low solution (out of reach for that height), -2 not a cannon.
-	// O(apex / step) heightmap reads, early exit on the first block.
 	float CannonArcBlock(const CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to,
 		float muzzle, float step) const;
-	// The same test with `clearance` elmos kept between the shell and the ground (owner 2026-12-14: 16), except
-	// on the last 96 elmos before the target, where the shell comes down onto the target's ground.
+	// Owner 2026-12-14: the whole flight, rising and falling half (gun to 32 elmos before the target), with
+	// `clearance` elmos kept between the shell and the ground (16), except on the last 96 elmos before the
+	// target, where the shell comes down onto the target's ground. CannonArcBlock calls it with clearance 0.
+	// O(dist / step) heightmap reads, early exit on the first block.
 	float CannonArcBlockClear(const CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to,
 		float muzzle, float step, float clearance) const;
 	float HeightAbove(const springai::AIFloat3& pos, float radius) const;  // height minus the ring's mean at radius

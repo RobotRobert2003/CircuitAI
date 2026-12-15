@@ -71,17 +71,17 @@ namespace LolCannon {
     // highest-rated roster targets in its range (best tier, then metal; seen or ghost enemy
     // structures, the second at least AreaRadius from the first). Each arc is the engine's
     // low-trajectory solution from the muzzle (the model's flare piece over the ground) with
-    // the weapon's projectile speed and gravity (aiBattle.CannonArcBlock); only its rising
-    // half, cannon to apex, is checked, every ArcStep elmos, and ground above the shell
-    // blocks it. The site needs ArcNeed of the aim points clear (fewer when fewer are known;
+    // the weapon's projectile speed and gravity (aiBattle.CannonArcBlockClear); the whole
+    // flight, rising and falling half (owner 2026-12-14; before: rising half only), is checked
+    // every ArcStep elmos, and ground within ArcClearance of the shell blocks it. The site needs ArcNeed of the aim points clear (fewer when fewer are known;
     // an aim point out of reach for its height is left out of the vote). Results are cached
     // per site and aim point (32 / 64 elmo cells) for ArcCacheSeconds. false = off.
     bool ArcCheck = true;
     int ArcNeed = 2;
     float ArcStep = 48.0f;
     // owner 2026-12-14 (All That Glitters, AI 8's Calamity: fire arcs that cleared a hill crest by 1-6 elmos lost
-    // 40-80% of their shells to it): the shell must pass at least ArcClearance elmos over the ground, in the site
-    // search and in fire-target choice alike (aiBattle.CannonArcBlockClear; the last 96 elmos before the target,
+    // 40-80% of their shells to it): the shell must pass at least ArcClearance elmos over the ground, on the rising
+    // and the falling half of its flight, in the site search and in fire-target choice alike (aiBattle.CannonArcBlockClear; the last 96 elmos before the target,
     // where the shell comes down onto the target's ground, keep the plain test). 0 = the old test.
     float ArcClearance = 16.0f;
     float ArcMuzzleRagnarok = 133.0f;   // armvulc.s3o flare piece

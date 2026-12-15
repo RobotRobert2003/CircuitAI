@@ -342,8 +342,9 @@ float CBattleAnalysis::CannonArcBlock(const CCircuitDef* cdef, const AIFloat3& f
 
 // Owner 2026-12-14 (All That Glitters, AI 8's Calamity: arcs that cleared a hill crest by 1-6 elmos lost 40-80%
 // of their shells to it, accuracy 750 spreads a shell about +-16 elmos there): the shell must pass at least
-// `clearance` elmos over the ground. The last ARC_LANDING elmos before the target are where the shell comes
-// down onto the target's own ground, so only the plain test (ground above the shell) applies there.
+// `clearance` elmos over the ground along its whole flight, rising and falling half. The last ARC_LANDING elmos
+// before the target are where the shell comes down onto the target's own ground, so only the plain test
+// (ground above the shell) applies there. CannonArcBlock (clearance 0) is this test too.
 float CBattleAnalysis::CannonArcBlockClear(const CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& to,
 	float muzzle, float step, float clearance) const
 {
@@ -363,12 +364,14 @@ float CBattleAnalysis::CannonArcBlockClear(const CCircuitDef* cdef, const AIFloa
 	if (disc < 0.f) return -1.f;
 	const float tanA = (v2 - std::sqrt(disc)) / (g * dist);
 	const float k = g * (1.f + tanA * tanA) / (2.f * v2);   // y(x) = y0 + x tanA - k x^2
-	// the apex: dy/dx = 0 at x = tanA / (2k); a shell fired downwards has no rising half
-	const float apex = (tanA > 0.f) ? std::min(dist, tanA / (2.f * k)) : 0.f;
 	const float s = std::max(8.f, step);
 	const float ux = dx / dist, uz = dz / dist;
 	const float clear = std::max(0.f, clearance);
-	for (float x = s; x <= apex; x += s) {
+	// Owner 2026-12-14 (Glitters tests: with the rising half clear by 16, every shell still lost to terrain hit a
+	// ridge past the apex): the whole flight is tested, gun to target, not only the rising half. The last
+	// ARC_TOUCH elmos are where the shell meets the target's own ground (the aim point), so they are not tested.
+	constexpr float ARC_TOUCH = 32.f;
+	for (float x = s; x <= dist - ARC_TOUCH; x += s) {
 		const float ground = Height(AIFloat3(from.x + ux * x, 0.f, from.z + uz * x));
 		const float need = (x <= dist - ARC_LANDING) ? clear : 0.f;
 		if (ground + need > y0 + x * (tanA - k * x)) return x;

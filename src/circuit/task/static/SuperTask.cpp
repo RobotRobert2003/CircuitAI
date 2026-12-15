@@ -2088,10 +2088,11 @@ void CSuperTask::SetTierArc(int penalty, float muzzle, float step)
  * tested: a Calamity on Baryon Tar Lake opened on an AFUS cluster behind a
  * ridge 650-850 elmos in front of it and spent its first 40 s on the hill.
  * Each candidate now gets the same CBattleAnalysis::CannonArcBlock test (the
- * engine's low root, rising half, every tierArcStep): blocked, it falls
+ * engine's low root, whole flight since 2026-12-14, ArcClearance elmos over the
+ * ground, every tierArcStep): blocked, it falls
  * tierArcPenalty tiers and adds no metal to its area; out of reach for its
  * height (< 0) it is left as it is, as in the site vote. Cost per scan:
- * candidates x (apex / step) height reads, every tierRetargetFrames.
+ * candidates x (distance / step) height reads, every tierRetargetFrames.
  */
 void CSuperTask::ArcScan(CCircuitUnit* unit, std::vector<tier::Candidate>& cands, const std::vector<const SEnemyData*>& datas)
 {
