@@ -431,7 +431,7 @@ namespace SeaEcoLayout {
     }
     int compactCursor=0, compactHeavy=0, compactMedium=0;
     // Rings round the harbor, CompactTemplateRingStep apart from
-    // CompactTemplateInner to EconomyBlockRadius; on each ring the bearing
+    // CompactTemplateInner to CompactTemplateRadius; on each ring the bearing
     // straight behind the harbor first, then alternately either side, so the
     // rear wins ties and forward water is the last resort. Four variants per
     // site (square/strip x two facings). At most 48 cheap probes (height,
@@ -441,7 +441,7 @@ namespace SeaEcoLayout {
         CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
         const float inner=Global::RoleSettings::Sea::CompactTemplateInner;
         const float step=AiMax(32.0f,Global::RoleSettings::Sea::CompactTemplateRingStep);
-        const float radius=Global::RoleSettings::Sea::EconomyBlockRadius;
+        const float radius=AiMax(Global::RoleSettings::Sea::EconomyBlockRadius,Global::RoleSettings::Sea::CompactTemplateRadius);
         const AIFloat3 ahead=LayoutHelpers::Offset(AIFloat3(0,0,0),direction,0,1.0f);
         const float rear=atan2(-ahead.z,-ahead.x);
         if (compactCursor==0) ResetTemplateFailures();
