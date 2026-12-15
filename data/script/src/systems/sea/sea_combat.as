@@ -591,6 +591,7 @@ namespace SeaCombat {
             CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
             if (!MainFleetUnit(unit) || unit is null || unit.task is null
                 || PacketTask(unit.task) || unit.task.IsExternalControlled()
+                || harborDefenseActive.exists(""+unit.id)
                 || unit.task.GetType()==int(Task::Type::PLAYER)
                 || unit.task.GetType()==int(Task::Type::RETREAT)) continue;
             IFighterTask@ fighter=cast<IFighterTask>(unit.task);
@@ -600,6 +601,36 @@ namespace SeaCombat {
             if (gather !is null && gather !is unit.task
                 && !aiMilitaryMgr.TransferUnit(unit,gather)) {
                 GenericHelpers::LogUtil("[SEA][Packet] capture failed unit="+unit.id,1);
+            }
+        }
+    }
+    void CaptureHarborRebuildPackets() {
+        dictionary regrouped;
+        for (uint i=0;i<owned.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
+            if (!MainFleetUnit(unit) || unit.task is null
+                || !harborDefenseUnits.exists(""+unit.id)
+                || harborDefenseActive.exists(""+unit.id)
+                || PacketTask(unit.task)
+                || unit.task.GetType()==int(Task::Type::PLAYER)
+                || unit.task.GetType()==int(Task::Type::RETREAT)
+                || unit.task.IsExternalControlled()) continue;
+            IFighterTask@ fighter=cast<IFighterTask>(unit.task);
+            if (fighter is null
+                || fighter.GetFightType()!=int(Task::FightType::ATTACK)) continue;
+            const int body=aiBattle.WaterBody(unit.GetPos(ai.frame),false);
+            const string key=""+body;
+            if (body>=0 && !regrouped.exists(key)) {
+                regrouped.set(key,true);
+                GenericHelpers::LogUtil("[SEA][MainFleet] harbor-defense regroup body="
+                    +body+" ships="+unit.task.GetUnits().length()
+                    +" floor="+aiTerrainMgr.GetLayoutInt("sea.packet.rebuildShips."+body,0),1);
+            }
+            IUnitTask@ gather=PacketMilitaryTask(unit);
+            if (gather !is null && gather !is unit.task
+                && !aiMilitaryMgr.TransferUnit(unit,gather)) {
+                GenericHelpers::LogUtil("[SEA][Packet] rebuild capture failed unit="
+                    +unit.id,1);
             }
         }
     }
@@ -756,12 +787,15 @@ namespace SeaCombat {
         const float homeRadius=Global::RoleSettings::Sea::AlliedHarborDefenseRadius;
         const float localRadius=Global::RoleSettings::Sea::TaskForceRadius;
         bool nearHome=false;
+        bool defenseAssigned=false;
         for (uint i=0;i<group.ids.length() && !nearHome;++i) {
             CCircuitUnit@ own=ai.GetTeamUnit(group.ids[i]);
             if (own !is null
                 && MapHelpers::SqDist(own.GetPos(ai.frame),home)<=homeRadius*homeRadius)
                 nearHome=true;
         }
+        for (uint i=0;i<group.ids.length() && !defenseAssigned;++i)
+            defenseAssigned=harborDefenseUnits.exists(""+group.ids[i]);
         const int contacts=aiBattle.GetSeaForceCount();
         for (int i=0;i<contacts;++i) {
             const int flags=aiBattle.GetSeaForceFlags(i);
@@ -771,7 +805,8 @@ namespace SeaCombat {
             if (targetDef is null || targetDef.GetBuildSpeed()>0 || targetDef.IsAbleToFly())
                 continue;
             const AIFloat3 target=aiBattle.GetSeaForcePos(i);
-            if (nearHome && MapHelpers::SqDist(target,home)<=homeRadius*homeRadius) {
+            if (SeaMath::HarborDefenseThreat(
+                    nearHome,defenseAssigned,MapHelpers::SqDist(target,home),homeRadius)) {
                 homeThreat=true;
                 return true;
             }
@@ -954,9 +989,9 @@ namespace SeaCombat {
                 GenericHelpers::LogUtil("[SEA][LightAssault] harbor-defense return unit="
                     +unit.id,1);
             }
-            if (MainFleetUnit(unit) && emergencyAttack && homeThreat)
+            if (MainFleetUnit(unit) && harborDefenseUnits.exists(""+unit.id) && homeThreat)
                 harborDefenseActive.set(""+unit.id,true);
-            else if (MainFleetUnit(unit) && emergencyAttack
+            else if (MainFleetUnit(unit) && harborDefenseUnits.exists(""+unit.id)
                 && harborDefenseActive.exists(""+unit.id)) {
                 harborDefenseActive.delete(""+unit.id);
                 GenericHelpers::LogUtil("[SEA][MainFleet] harbor-defense clear unit="
@@ -1050,8 +1085,10 @@ namespace SeaCombat {
             Global::RoleSettings::Sea::TaskForceRadius,
             Global::RoleSettings::Sea::AlliedHarborDefenseRadius,homeDefense)) return false;
         if (homeDefense) {
-            for (uint i=0;i<ids.length();++i)
+            for (uint i=0;i<ids.length();++i) {
                 harborDefenseUnits.set(""+ids[i],true);
+                harborDefenseActive.set(""+ids[i],true);
+            }
         }
         if (homeDefense && packet.lightAssault) {
             for (uint i=0;i<ids.length();++i)
@@ -1080,6 +1117,7 @@ namespace SeaCombat {
         if (ai.frame-packetTick<SECOND || !Global::RoleSettings::Sea::RR04Combat) return;
         packetTick=ai.frame;
         CaptureNativeSurfacePackets();
+        CaptureHarborRebuildPackets();
         array<string>@ keys=fleetPackets.getKeys();
         for (uint p=0;keys !is null && p<keys.length();++p) {
             FleetPacket@ packet;
@@ -1097,7 +1135,9 @@ namespace SeaCombat {
             const int minimum=PacketMinimum(packet);
             PacketGroup@ current=PacketGroup();
             PacketGroupForTask(packet.gather,packet.body,current);
-            const bool harborDefense=HarborThreat(current,packet.body);
+            bool homeThreat=false;
+            HarborThreat(current,packet.body,homeThreat);
+            const bool harborDefense=homeThreat;
             const bool harborReleaseReady=harborDefense
                 && ai.frame-packet.started
                     >=AiMax(0,Global::RoleSettings::Sea::FleetHarborReleaseSeconds)*SECOND;

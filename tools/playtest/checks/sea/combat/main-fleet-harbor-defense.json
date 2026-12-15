@@ -4,7 +4,8 @@
     {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
     {"key": "partial-release", "pattern": "\\[SEA\\]\\[MainFleet\\] harbor-defense release ships=3", "scope": "any", "by_minute": 1},
     {"key": "rearm", "pattern": "\\[SEA\\]\\[MainFleet\\] harbor-defense clear unit=\\d+", "scope": "any", "after_key": "partial-release", "by_minute": 1},
-    {"key": "muster", "pattern": "\\[SEA\\]\\[PacketWave\\] committed body=0 ships=5 next=7", "scope": "any", "after_key": "rearm", "by_minute": 2}
+    {"key": "rally", "pattern": "\\[SEA\\]\\[MainFleet\\] harbor-defense regroup body=0", "scope": "any", "after_key": "rearm", "by_minute": 1},
+    {"key": "muster", "pattern": "\\[SEA\\]\\[PacketWave\\] committed body=0 ships=5 next=7", "scope": "any", "after_key": "rally", "by_minute": 2}
   ],
   "forbid": [
     {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},

@@ -376,6 +376,11 @@ namespace SeaMath {
         const int wanted=One+(cruisers-after)/per;
         return wanted<maximum ? wanted : maximum;
     }
+    bool HarborDefenseThreat(bool fleetNearHome,bool defenseAssigned,
+        float targetDistanceSquared,float homeRadius) {
+        return (fleetNearHome || defenseAssigned) && homeRadius>Zero
+            && targetDistanceSquared<=homeRadius*homeRadius;
+    }
     bool FlagshipReady(float fleetMetal,int cruisers,int battleships,int flagships,
         int maximum,int cruisersRequired,int battleshipsRequired,float minimumFleet,
         bool holdingWater,bool subsSafe) {
