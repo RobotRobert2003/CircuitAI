@@ -351,8 +351,10 @@ namespace SeaEcoLayout {
         // (terrain, free cells and zones, factory exit lanes, the engine's own
         // ground test), at most 12 such shapes a call; the zone then claims
         // only the free cells between them (ReserveZone).
+        // (unit defs: naval fusions need 25 deep, advanced naval converters 15.)
         for (uint i=0;i<s.items.length();++i)
-            if (aiBattle.Height(LayoutHelpers::Offset(p,facing,s.items[i].across,s.items[i].along))>=-12.0f) { TemplateFailure(0); return false; }
+            if (aiBattle.Height(LayoutHelpers::Offset(p,facing,s.items[i].across,s.items[i].along))
+                >=(s.items[i].kind==1 ? -26.0f : s.items[i].kind==0 ? -16.0f : -12.0f)) { TemplateFailure(0); return false; }
         ++compactMedium;
         for (uint i=0;i<s.items.length();++i) {
             CompactItem@ it=s.items[i];
