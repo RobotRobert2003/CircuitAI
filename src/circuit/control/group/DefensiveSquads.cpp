@@ -698,13 +698,15 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         } else if(s.unreachableSince>=0) s.defenseState=6;
         s.forward=squad_formation::Toward(P(centre),P(s.goal),s.forward);
         bool covered=false;
-        // Only retreat behind substantial static cover stops pursuit. LLTs
-        // built by the commander never provide that exception.
+        // Only retreat behind substantial static cover stops pursuit. Owner 2026-12-15 (All That Simmers:
+        // the commander sat at 534 hp beside a Twin Guard while three intercepts held 1,000+ back): cover
+        // is a heavy defence only, the templates' heavy_porc lists (IsHeavy); light turrets never stop it.
+        // ignored_cover still exempts a def even if it is listed heavy. Same O(contacts+ghosts) scan.
         const auto towardsHome=squad_formation::Toward(P(s.goal),P(base),{-s.forward.x,-s.forward.z});
         const bool retreating=target && target->velocity.x*towardsHome.x+target->velocity.z*towardsHome.z<-.05f;
         bool staticCover=false;
         auto cover=[&](const CRangedWorld::Contact& c) {
-            if(c.def && !c.mobile && c.armed && !std::binary_search(t.ignoredCover.begin(),t.ignoredCover.end(),c.def->GetId())
+            if(IsHeavy(c,templates) && !std::binary_search(t.ignoredCover.begin(),t.ignoredCover.end(),c.def->GetId())
                 && c.pos.SqDistance2D(s.goal)<SQUARE(c.groundRange+c.radius)) staticCover=true;
         };
         for(const auto& c:contacts) cover(c);
