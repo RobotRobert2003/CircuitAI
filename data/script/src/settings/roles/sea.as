@@ -94,8 +94,10 @@ namespace Sea {
             int CapitalAfterCruisers = 3;
             int CruisersPerBattleship = 3;
             int MaxBattleships = 5;
-            int FlagshipRequiredCruisers = 8;
+            int FlagshipRequiredCruisers = 0;
             int FlagshipRequiredBattleships = 5;
+            // Owner 2026-12-14: finished fusion reactors (naval, land or advanced).
+            int FlagshipRequiredFusions = 1;
             int T2PacketInitialFrontline = 0;
             int T2PacketFrontlineGrowth = 0;
             int MissileShipMinimumFrontlineT2 = 0;
@@ -107,13 +109,13 @@ namespace Sea {
             // Owner 2026-12-13 SEA fleet plan (doc/sea-production.md). After
             // the advanced constructors the T2 yard builds cruisers and
             // missile ships FleetCruisersPerMissileShip:1 over the standing
-            // inventory. Once cruisers + missile ships (built and queued)
+            // inventory. Once cruisers (built and queued; owner 2026-12-14: 3)
             // reach FleetBattleshipPhaseShips it builds battleships, cruisers
             // and missile ships FleetPhaseTwo* (2:2:1) from then on. There is
             // no cap on any of the three. FleetOpeningShips fleet hulls come
             // before the anti-nuke ship, jammer, radar and the submarine steps.
             int FleetCruisersPerMissileShip = 3;
-            int FleetBattleshipPhaseShips = 15;
+            int FleetBattleshipPhaseShips = 3;
             int FleetPhaseTwoBattleships = 2;
             int FleetPhaseTwoCruisers = 2;
             int FleetPhaseTwoMissileShips = 1;

@@ -1,7 +1,7 @@
 // Owner 2026-12-13: the SEA T2 surface fleet (doc/sea-production.md).
 // After the advanced constructors the T2 yard builds cruisers and missile
-// ships 3:1 over the standing inventory. Once cruisers plus missile ships,
-// built and queued, reach FleetBattleshipPhaseShips (15) it builds
+// ships 3:1 over the standing inventory. Once cruisers, built and queued,
+// reach FleetBattleshipPhaseShips (3, owner 2026-12-14) it builds
 // battleships, cruisers and missile ships 2:2:1 from then on. No count of
 // any of the three is a cap.
 //
@@ -25,8 +25,8 @@ namespace SeaFleetPlan {
     // phase follows the inventory, so heavy losses return the yard to 3:1
     // until the screen is back at 15.
     bool PhaseTwo(const string &in side) {
-        return SeaMath::FleetPhaseTwo(Have(ai.GetCircuitDef(CruiserName(side))),
-            Have(ai.GetCircuitDef(MissileName(side))),
+        // Owner 2026-12-14: cruisers alone count toward the threshold (3).
+        return SeaMath::FleetPhaseTwo(Have(ai.GetCircuitDef(CruiserName(side))),0,
             Global::RoleSettings::Sea::FleetBattleshipPhaseShips);
     }
     bool Battleship(const string &in side,const string &in name) {
@@ -84,6 +84,18 @@ namespace SeaFleetPlan {
             if (n<smallest) { smallest=n; @pick=d; }
         }
         if (pick is null) return null;
+        // Owner 2026-12-14: a finished fusion reactor of any kind is also
+        // required: Naval Fusion Reactor (armuwfus/coruwfus/leganavalfusion),
+        // Fusion Reactor (armfus/corfus/legfus), Cloakable Fusion Reactor
+        // armckfus, or Advanced Fusion Reactor (armafus/corafus/legafus).
+        array<string> fusionNames={"armuwfus","coruwfus","leganavalfusion","armfus","corfus","legfus",
+            "armckfus","armafus","corafus","legafus"};
+        int fusions=0;
+        for (uint i=0;i<fusionNames.length();++i) {
+            CCircuitDef@ f=ai.GetCircuitDef(fusionNames[i]);
+            if (f !is null) fusions+=AiMax(0,f.count-aiBuilderMgr.GetUnfinishedCount(f));
+        }
+        if (fusions<Global::RoleSettings::Sea::FlagshipRequiredFusions) return null;
         CCircuitDef@ cruiser=ai.GetCircuitDef(CruiserName(side));
         CCircuitDef@ battleship=ai.GetCircuitDef(BattleshipName(side));
         const int cruisers=cruiser is null ? 0 : AiMax(0,cruiser.count-aiBuilderMgr.GetUnfinishedCount(cruiser));
@@ -97,7 +109,7 @@ namespace SeaFleetPlan {
             return null;
         IUnitTask@ task=SeaFactories::Recruit(yard,pick,Task::RecruitType::FIREPOWER);
         if (task !is null) GenericHelpers::LogUtil("[SEA][Capital] flagship "+pick.GetName()+" fleet="+SeaCombat::fleet
-            +" cruisers="+cruisers+" battleships="+battleships+" flagships="+flagships,1);
+            +" cruisers="+cruisers+" battleships="+battleships+" fusions="+fusions+" flagships="+flagships,1);
         return task;
     }
     IUnitTask@ Produce(CCircuitUnit@ yard,const string &in side) {
@@ -108,7 +120,7 @@ namespace SeaFleetPlan {
         CCircuitDef@ missile=ai.GetCircuitDef(MissileName(side));
         CCircuitDef@ battleship=ai.GetCircuitDef(BattleshipName(side));
         const int cruisers=Have(cruiser), missiles=Have(missile);
-        const bool two=SeaMath::FleetPhaseTwo(cruisers,missiles,
+        const bool two=SeaMath::FleetPhaseTwo(cruisers,0,
             Global::RoleSettings::Sea::FleetBattleshipPhaseShips);
         int allowed=Allowed(yard,cruiser,SeaMath::FleetCruiser)
             |Allowed(yard,missile,SeaMath::FleetMissile)
