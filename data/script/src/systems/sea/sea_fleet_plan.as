@@ -62,8 +62,48 @@ namespace SeaFleetPlan {
             +" subs="+Have(sub),1);
         return task;
     }
+    // Owner 2026-12-14: the flagship gate lived only in SeaComposition::Select,
+    // which a T2 yard never reaches under RR04 (this plan always has a hull),
+    // so 15 sneaky-coast games built none. Ask it here, ahead of the hulls.
+    // Gates unchanged in kind (FlagshipReady): completed cruisers and
+    // battleships, fleet metal, holding the water, no sub threat; the
+    // flagship count stays under MaxFlagships and RR04HeavyAllowed (one heavy
+    // hull at a time) applies through Recruit. Names (units.json): armepoch
+    // Epoch, corblackhy Black Hydra, leganavyflagship Neptune,
+    // leganavyartyship Corinth. Cost: four def lookups, no unit scan.
+    IUnitTask@ Flagship(CCircuitUnit@ yard,const string &in side) {
+        array<string> names={side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship"};
+        if (side=="legion") names.insertLast("leganavyartyship");
+        CCircuitDef@ pick=null;
+        int flagships=0, smallest=1000000;
+        for (uint i=0;i<names.length();++i) {
+            CCircuitDef@ d=ai.GetCircuitDef(names[i]);
+            if (d is null || !d.IsAvailable(ai.frame) || !yard.circuitDef.CanBuild(d)) continue;
+            const int n=Have(d);
+            flagships+=n;
+            if (n<smallest) { smallest=n; @pick=d; }
+        }
+        if (pick is null) return null;
+        CCircuitDef@ cruiser=ai.GetCircuitDef(CruiserName(side));
+        CCircuitDef@ battleship=ai.GetCircuitDef(BattleshipName(side));
+        const int cruisers=cruiser is null ? 0 : AiMax(0,cruiser.count-aiBuilderMgr.GetUnfinishedCount(cruiser));
+        const int battleships=battleship is null ? 0 : AiMax(0,battleship.count-aiBuilderMgr.GetUnfinishedCount(battleship));
+        const bool subSafe=SeaComposition::EnemySubMetal()<Global::RoleSettings::Sea::SiegeMaxEnemySubMetal;
+        if (!SeaMath::FlagshipReady(SeaCombat::fleet,cruisers,battleships,flagships,
+                Global::RoleSettings::Sea::MaxFlagships,
+                Global::RoleSettings::Sea::FlagshipRequiredCruisers,
+                Global::RoleSettings::Sea::FlagshipRequiredBattleships,
+                Global::RoleSettings::Sea::FlagshipFleetMetal,SeaEconomy::HoldingWater(),subSafe))
+            return null;
+        IUnitTask@ task=SeaFactories::Recruit(yard,pick,Task::RecruitType::FIREPOWER);
+        if (task !is null) GenericHelpers::LogUtil("[SEA][Capital] flagship "+pick.GetName()+" fleet="+SeaCombat::fleet
+            +" cruisers="+cruisers+" battleships="+battleships+" flagships="+flagships,1);
+        return task;
+    }
     IUnitTask@ Produce(CCircuitUnit@ yard,const string &in side) {
         if (yard is null || !UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName())) return null;
+        IUnitTask@ capital=Flagship(yard,side);
+        if (capital !is null) return capital;
         CCircuitDef@ cruiser=ai.GetCircuitDef(CruiserName(side));
         CCircuitDef@ missile=ai.GetCircuitDef(MissileName(side));
         CCircuitDef@ battleship=ai.GetCircuitDef(BattleshipName(side));

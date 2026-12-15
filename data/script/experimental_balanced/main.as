@@ -447,7 +447,7 @@ namespace Main {
         Global::RoleSettings::Sea::CruisersPerBattleship = 3;
         Global::RoleSettings::Sea::CapitalAfterCruisers = 3;
         Global::RoleSettings::Sea::MaxBattleships = 5;
-        Global::RoleSettings::Sea::FlagshipRequiredCruisers = 15;
+        Global::RoleSettings::Sea::FlagshipRequiredCruisers = 8;
         Global::RoleSettings::Sea::FlagshipRequiredBattleships = 5;
         Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
         Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 0;   // owner 2026-12-14: fixed 2, no ratchet

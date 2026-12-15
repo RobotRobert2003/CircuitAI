@@ -94,7 +94,7 @@ namespace Sea {
             int CapitalAfterCruisers = 3;
             int CruisersPerBattleship = 3;
             int MaxBattleships = 5;
-            int FlagshipRequiredCruisers = 15;
+            int FlagshipRequiredCruisers = 8;
             int FlagshipRequiredBattleships = 5;
             int T2PacketInitialFrontline = 0;
             int T2PacketFrontlineGrowth = 0;
