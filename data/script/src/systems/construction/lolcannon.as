@@ -8,6 +8,7 @@
 #include "lolcannon_scouts.as"
 #include "lolcannon_clear.as"
 #include "../world/land_route.as"
+#include "site_safety.as"
 
 /******************************************************************************
 
@@ -282,6 +283,10 @@ namespace LolCannon {
     array<int> barUntil;
     array<AIFloat3> badStoreSpots;   // storage spots whose orders kept failing: not chosen again
     array<AIFloat3> failedSites;     // sites this cannon moved back from: later searches keep SiteAvoidRadius off them
+    // owner 2026-12-15: a site given up is replaced only by one nearer home (SiteSafety::StepBackElmos), and
+    // the crews wait at home until a moved (or fought-over) site is safe
+    float stepCap = -1.0f;           // no site further from home than this (-1 none); reset per cannon
+    SiteSafety::Hold hold;
 
     // the fire roster: def id -> tier 1..8, 0 none
     array<int> tierByDef;
@@ -422,6 +427,9 @@ namespace LolCannon {
     {
         return Gate() >= 0.0f && (Global::LolCannon::MaxCannons <= 0 || built < Global::LolCannon::MaxCannons);
     }
+
+    // Public (owner 2026-12-15): the program's crews are clearing a site (LolCannonClear is ours)
+    bool Clearing() { return phase == CLEAR; }
 
     int Level()
     {
@@ -1321,6 +1329,9 @@ namespace LolCannon {
         bool found = false;
         skipResource = 0; skipLayout = 0; skipFailed = 0;
         int skipPorc = 0, firstPorc = -1, skipBar = 0, skipIsland = 0;
+        // owner 2026-12-15: never further forward than a site given up; our side, no live fight, a safe flight
+        int skipForward = 0, skipUnsafe = 0;
+        string firstUnsafe = "";
         // owner 2026-11-18: candidates refused only for what stands on them (footprint not free, ground
         // score short, cannon not reserving, turrets short), nearest home first, for LolCannonClear
         const bool mayClear = LolCannonClear::MayClear();
@@ -1336,6 +1347,14 @@ namespace LolCannon {
             const int porcAt = PorcOver(best[i]);
             if (porcAt >= 0) { if (skipPorc++ == 0) firstPorc = porcAt; continue; }
             if (aiTerrainMgr.IsZoneAlly(best[i])) continue;
+            if (stepCap >= 0.0f && bestD[i] > stepCap * stepCap) { ++skipForward; continue; }
+            {
+                const string unsafe = SiteSafety::Refuse(best[i], home);
+                if (unsafe.length() > 0) {
+                    if (skipUnsafe++ == 0) firstUnsafe = "(" + int(best[i].x) + ", " + int(best[i].z) + ") " + unsafe;
+                    continue;
+                }
+            }
             if (arcOn) {
                 // before the footprint tests: terrain no clearing can fix keeps a candidate off the clear list too
                 string arcWhy;
@@ -1400,6 +1419,8 @@ namespace LolCannon {
                     + " (ground " + int(aiBattle.Height(site)) + " here, " + int(aiBattle.Height(siteTarget)) + " there; " + heightSkips + " ring spots out of reach skipped): " + targetWhy + backWhy
                     + (skipPorc > 0 ? "; " + skipPorc + " nearer candidate(s) under enemy porc (first: " + aiBattle.DescribeEnemy(firstPorc) + ")" : "")
                     + (skipBar > 0 ? "; " + skipBar + " nearer candidate(s) in an abandoned site's barred area" : "")
+                    + (skipUnsafe > 0 ? "; " + skipUnsafe + " nearer candidate(s) unsafe (first " + firstUnsafe + ")" : "")
+                    + (stepCap >= 0.0f ? "; step-back cap " + int(stepCap) + " from home (" + skipForward + " further skipped)" : "")
                     + (arcOn ? "; arc " + siteArc + (skipArc > 0 ? "; " + skipArc + " nearer candidate(s) terrain-blocked (first " + firstArc + ")" : "")
                         + " [" + arcCalls + " arcs, " + arcHits + " cached, " + arcTargets.length() + " roster targets]" : ""), 1);
         }
@@ -1419,11 +1440,13 @@ namespace LolCannon {
                 + " tried (cannon refused " + refusedGun + ", turrets short " + shortTurrets + ", best " + bestTurrets + "/"
                 + Global::LolCannon::MinTurrets + "); skipped: " + skipResource + " on metal/geo spots, " + skipLayout
                 + " on ally layouts, reservations or structures, " + skipFailed + " near a failed site, " + skipPorc + " under enemy porc, "
-                + skipBar + " in a barred area, " + skipIsland + " out of land reach"
+                + skipBar + " in a barred area, " + skipIsland + " out of land reach, " + skipUnsafe + " unsafe"
+                + (skipUnsafe > 0 ? " (first " + firstUnsafe + ")" : "")
+                + (stepCap >= 0.0f ? ", " + skipForward + " further from home than the step-back cap " + int(stepCap) : "")
                 + (arcOn ? ", " + skipArc + " terrain-blocked" + (skipArc > 0 ? " (first " + firstArc + ")" : "")
                     + " [" + arcCalls + " arcs, " + arcHits + " cached, " + arcTargets.length() + " roster targets]" : "")
                 + (clr.length() > 0 ? "; " + clr.length() + " blocked by structures kept for clearing"
-                    + (LolCannonClear::Active() ? " (clearing " + LolCannonClear::At(LolCannonClear::site) + ")" : " (none clearable)") : "")
+                    + (LolCannonClear::Ours() ? " (clearing " + LolCannonClear::At(LolCannonClear::site) + ")" : " (none clearable)") : "")
                 + (firstPorc >= 0 ? " (first: " + aiBattle.DescribeEnemy(firstPorc) + ")" : "") + backWhy + "; retry in 30 s", 1);
         return found;
     }
@@ -1639,7 +1662,7 @@ namespace LolCannon {
     // search runs at once (a free site, or another round), else the crews go.
     void AdvanceClear()
     {
-        if (!LolCannonClear::Active()) {
+        if (!LolCannonClear::Ours()) {
             ReleaseCrew("no clearing round");
             phase = IDLE;
             nextPlan = ai.frame + 30 * SECOND;
@@ -1658,7 +1681,7 @@ namespace LolCannon {
         LolCannonClear::Result(ok);
         if (ok) { Begin(false); return; }
         if (Plan()) { Begin(false); return; }
-        if (LolCannonClear::Active()) return;   // Plan started another round: the crews stay
+        if (LolCannonClear::Ours()) return;   // Plan started another round: the crews stay
         ++fails;
         ReleaseCrew("no lolcannon site after clearing");
         phase = IDLE;
@@ -2375,6 +2398,47 @@ namespace LolCannon {
 
     // The cannon orders keep failing: a new site further back (the crews stay), or,
     // for a rebuild on a done site, that site given up and the cannon planned afresh.
+    // owner 2026-12-15: under a step-back cap the search steps back at once, level by level (rings further out
+    // from the enemy start, so nearer home), instead of a 30 s retry per BackOffAfter failures
+    bool PlanBack()
+    {
+        if (Plan()) return true;
+        if (stepCap < 0.0f || LolCannonClear::Ours()) return false;
+        while (Level() < Global::LolCannon::SiteBackLevels) {
+            fails = (Level() + 1) * Global::LolCannon::BackOffAfter;
+            if (Plan()) return true;
+            if (LolCannonClear::Ours()) return false;
+        }
+        return false;
+    }
+
+    // Once a second in BUILD (owner 2026-12-15): a live fight at the site or enemy air threat on the flight
+    // from home, before the cannon frame is down, holds the crews at home (BuilderTask, StageTick); the hold
+    // ends once the site has been safe HoldQuietSeconds, and HoldMaxSeconds unsafe moves the site one step back.
+    void HoldTick()
+    {
+        if (site.x < 0.0f) return;
+        const string unsafe = SiteSafety::Unsafe(site, Home());
+        if (!hold.Active()) {
+            if (unsafe.length() == 0 || ProjectGun() !is null) return;
+            hold.Begin(unsafe);
+            GenericHelpers::LogUtil("[LolCannon] site (" + int(site.x) + ", " + int(site.z) + "): " + unsafe + "; the crews wait at home until it is safe", 1);
+            return;
+        }
+        const int r = hold.Tick(unsafe);
+        if (r > 0) {
+            GenericHelpers::LogUtil("[LolCannon] site (" + int(site.x) + ", " + int(site.z) + ") safe for " + Global::SiteSafety::HoldQuietSeconds
+                + " s: the crews go to work", 1);
+        } else if (r < 0) {
+            GenericHelpers::LogUtil("[LolCannon] site (" + int(site.x) + ", " + int(site.z) + ") still unsafe after " + hold.Seconds() + " s ("
+                + hold.why + "); moving the site one step back", 1);
+            hold.End();
+            moveBack = true;
+            forceMove = true;
+            casualtyMove = true;
+        }
+    }
+
     void MoveBack()
     {
         moveBack = false;
@@ -2397,6 +2461,12 @@ namespace LolCannon {
         ReleaseAll(turretRes); ReleaseAll(storeRes);
         turretRes.resize(0); storeRes.resize(0);
         const AIFloat3 old = site;
+        // owner 2026-12-15: the next site stands nearer home than this one (StepBackElmos), never further forward
+        const float oldHome = sqrt(MapHelpers::SqDist(old, Home()));
+        if (!rebuild && old.x >= 0.0f) {
+            const float cap = AiMax(0.0f, oldHome - Global::SiteSafety::StepBackElmos);
+            stepCap = (stepCap < 0.0f) ? cap : AiMin(stepCap, cap);
+        }
         // owner 2026-11-11: a lost cannon's own site is not avoided (its ground is restored
         // and close by is still good ground); only sites a first build moved back from are
         if (!rebuild) failedSites.insertLast(old);
@@ -2411,13 +2481,16 @@ namespace LolCannon {
             rebuild = false;
             GenericHelpers::LogUtil("[LolCannon] the rebuild at (" + int(old.x) + ", " + int(old.z) + ") keeps failing; that site is given up and cannon "
                 + (built + 1) + " is planned afresh", 1);
-        } else if (Plan()) {
+        } else if (PlanBack()) {
             ResetSlots();
             orderFrame = -1; frameFrame = -1;
-            GenericHelpers::LogUtil("[LolCannon] site moved back from (" + int(old.x) + ", " + int(old.z) + ") to (" + int(site.x) + ", " + int(site.z)
-                + "), back level " + siteLevel + "; the crews stay", 1);
+            hold.End();
+            hold.Begin("moved");
+            GenericHelpers::LogUtil("[LolCannon] site moved back from (" + int(old.x) + ", " + int(old.z) + ") " + int(oldHome) + " from home to ("
+                + int(site.x) + ", " + int(site.z) + ") " + int(sqrt(MapHelpers::SqDist(site, Home()))) + " from home, back level " + siteLevel
+                + "; the crews stay and wait at home until it has been safe " + Global::SiteSafety::HoldQuietSeconds + " s", 1);
             return;
-        } else if (LolCannonClear::Active()) {
+        } else if (LolCannonClear::Ours()) {
             BeginClear("the site moved from (" + int(old.x) + ", " + int(old.z) + ")");
             return;
         }
@@ -2472,6 +2545,12 @@ namespace LolCannon {
                 if (w is null) @w = TurretWork(u);
             }
             return (w is null) ? Wait(3) : w;   // the phase ends in FinishStores, not on one crew member's empty hand
+        }
+        if (hold.Active() && ProjectGun() is null) {
+            // owner 2026-12-15: the site is not safe yet - wait at home (StageTick flies the crew there)
+            IUnitTask@ hw = Wait(3);
+            if (hw !is null) stageWait.set(Key(u.id), @hw);
+            return hw;
         }
         IUnitTask@ t = null;
         // the starter keeps its cannon order when native asks again (Swirly Rock: a
@@ -2548,7 +2627,8 @@ namespace LolCannon {
             casualtyMove = true;   // no new site: the crews walk home
         }
         starterId = -1; starterGround = false; starterFar = false;
-        const AIFloat3 stage = StagePoint();
+        const bool holding = hold.Active();
+        const AIFloat3 stage = holding ? Home() : StagePoint();
         const float r = Global::LolCannon::StageRadius;
         array<string>@ keys = crewOf.getKeys();
         for (uint k = 0; k < keys.length(); ++k) {
@@ -2572,12 +2652,13 @@ namespace LolCannon {
             IUnitTask@ w;
             if (!stageWait.get(keys[k], @w) || w is null || w.IsDead() || u.task !is w) { stageWait.delete(keys[k]); continue; }
             const bool unsafeHere = !aiTerrainMgr.CanReachAtSafe(u, p, 0.0f);
-            if (sq <= r * r && !unsafeHere) continue;
+            if (!holding && sq <= r * r && !unsafeHere) continue;
             int64 last = 0;
             if (stageMoved.get(keys[k], last) && ai.frame - int(last) < Global::LolCannon::StageMoveSeconds * SECOND) continue;
             AIFloat3 to = stage;
             if (!aiTerrainMgr.CanReachAtSafe(u, to, 0.0f)) to = Home();
-            if (MapHelpers::SqDist(p, to) < 200.0f * 200.0f) continue;
+            const float near = holding ? 600.0f : 200.0f;
+            if (MapHelpers::SqDist(p, to) < near * near) continue;
             u.CmdMoveTo(to);
             stageMoved.set(keys[k], int64(ai.frame));
         }
@@ -2867,6 +2948,7 @@ namespace LolCannon {
         }
         rebuild = false;
         fails = 0; siteLevel = 0; moveBack = false; failedSites.resize(0);
+        stepCap = -1.0f; hold.End();
         LolCannonClear::NewCannon();   // the next cannon gets its own clearing rounds
         allyOnlyAsked = false;
         CountSite();
@@ -3479,6 +3561,7 @@ namespace LolCannon {
             for (uint k = 0; k < tp.length(); ++k) turretRes.insertLast(-1);
             for (uint k = 0; k < sp.length(); ++k) storeRes.insertLast(-1);
             fails = 0; siteLevel = 0; moveBack = false; failedSites.resize(0);
+            stepCap = -1.0f; hold.End();
             GenericHelpers::LogUtil("[LolCannon] the cannon at (" + int(site.x) + ", " + int(site.z) + ") was lost; the crews rebuild it there", 1);
             Begin(true);
             return true;
@@ -3494,6 +3577,7 @@ namespace LolCannon {
     // dictionary lookup, and the window is pruned as it grows (at most a few dozen entries).
     void Destroyed(CCircuitUnit@ unit)
     {
+        SiteSafety::Loss(unit);   // owner 2026-12-15: live-fight test for the lolcannon and LRPC block sites
         const int removed = lastRemovedCrew;
         lastRemovedCrew = -1;
         if (!Enabled() || phase != BUILD || unit is null || unit.circuitDef is null || site.x < 0.0f) return;
@@ -3635,7 +3719,7 @@ namespace LolCannon {
         stageWait.deleteAll(); stageMoved.deleteAll();
         phase = IDLE;
         // a clearing round: its reclaims and its protected ground
-        if (was == CLEAR && LolCannonClear::Active()) {
+        if (was == CLEAR && LolCannonClear::Ours()) {
             LolCannonClear::End("lolcannon program abandoned: " + why);
             LolCannonClear::DropEarlyGun();
             LolCannonClear::ReleaseProtection();
@@ -3735,12 +3819,14 @@ namespace LolCannon {
             nextPlan = ai.frame + 30 * SECOND;
             if (Gun() is null || Store() is null) return;
             if (!Plan()) {
-                if (LolCannonClear::Active()) { BeginClear("gates open: " + why); return; }
+                if (LolCannonClear::Ours()) { BeginClear("gates open: " + why); return; }
                 ++fails;   // BackOffAfter of these move the next search's rings further out
                 // nothing even at the last level: start over from the first rings (the
                 // ground and the layouts change as the game goes); failed sites stay avoided
                 if (fails >= Global::LolCannon::BackOffAfter * (Global::LolCannon::SiteBackLevels + 1)) {
                     fails = 0;
+                    if (stepCap >= 0.0f) GenericHelpers::LogUtil("[LolCannon] the step-back cap " + int(stepCap) + " from home is lifted", 1);
+                    stepCap = -1.0f;
                     GenericHelpers::LogUtil("[LolCannon] no site even " + int(LolCannonMath::BackShift(Global::LolCannon::SiteBackLevels,
                         Global::LolCannon::SiteBackStep)) + " further back; the search starts over from the first rings", 1);
                 }
@@ -3757,6 +3843,7 @@ namespace LolCannon {
                 if (phase != BUILD) return;
             }
         }
+        if (phase == BUILD && !moveBack) HoldTick();
         if (phase == BUILD && !moveBack && Global::LolCannon::SitePorcCheckSeconds > 0 && ai.frame >= nextPorcCheck) {
             nextPorcCheck = ai.frame + Global::LolCannon::SitePorcCheckSeconds * SECOND;
             // owner 2026-11-15: the whole layout, every second; a frame under CannonKeepProgress is given up too

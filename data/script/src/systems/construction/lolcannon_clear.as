@@ -273,6 +273,10 @@ namespace LolCannonClear {
     int nPicks = 0, nRounds = 0, nCleared = 0, nBlocked = 0, nReclaimed = 0;
 
     bool Active() { return active; }
+    // owner 2026-12-15: the LRPC block (lrpc_block.as) may run a round when the lolcannon has none; the
+    // lolcannon then acts only on its own (Ours)
+    bool lrpc = false;
+    bool Ours() { return active && !lrpc; }
     bool Allowed(const string &in n) { return Kind(n) || DeepKind(n); }   // a round's blockers were judged by Assess
     bool Failed(const AIFloat3 &in p)
     {
@@ -288,7 +292,7 @@ namespace LolCannonClear {
     // A cannon finished, or the program ended: the next cannon gets its own rounds and failures
     void NewCannon()
     {
-        ReleaseProtection();
+        if (!(active && lrpc)) ReleaseProtection();   // an LRPC block round keeps its lease
         roundsThisCannon = 0;
         failed.resize(0);
     }
@@ -435,6 +439,7 @@ namespace LolCannonClear {
     {
         Release(false);
         ReleaseProtection();
+        lrpc = false;
         site = p; facing = f; startIndex = s; target = tgt;
         rectCentre = c; rectHX = hx; rectHZ = hz;
         if (Global::AISettings::Role == AiRole::TECH) {

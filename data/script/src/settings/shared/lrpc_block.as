@@ -44,6 +44,22 @@ namespace LrpcBlock {
     int SiteProbes = 80;               // candidates tried, nearest our base first
     float SiteMinScore = 0.6f;         // flat x buildable over the block (TECH's layout measure)
     float SiteAvoidRadius = 500.0f;    // a site given up is not tried again this near
+    // Owner 2026-12-15 (All That Glitters 12-15: the first site sat among 25 enemy Lazarus; site 2 lost
+    // 17 air constructors): candidates must pass SiteSafety (our side, no live fight, a safe flight;
+    // settings/shared/site_safety.as). With none in RangeNear..RangeFar the rings grow SiteBackStep
+    // further from the anchor per level, up to SiteBackLevels (past the anchor's reach if need be).
+    float SiteBackStep = 400.0f;
+    int SiteBackLevels = 3;
+    // A site whose cannons could not be ordered, or that stayed unsafe SiteSafety::HoldMaxSeconds before
+    // anything stood, moves one step back (no further from home than it): at most MaxSiteMoves per block.
+    int MaxSiteMoves = 3;
+    // Blocked candidates (our own T1 eco and porc behind the porc line) are cleared as for the lolcannon
+    // (LolCannonClear rules and kinds), when no free site is found or the first free one stands
+    // ClearPreferElmos further from home: at most ClearMaxRounds rounds per block.
+    bool ClearSites = true;
+    int ClearProbes = 16;
+    int ClearMaxRounds = 2;
+    float ClearPreferElmos = 500.0f;
     // the anchor: an enemy structure, armed against the ground, not a super weapon,
     // of at least HeavyMinMetal metal (Pulsar 3500, Bulwark 3000, Bastion 4200,
     // Rattlesnake/Ambusher 2500, Perdition 1250), in sight or a ghost (last seen,
