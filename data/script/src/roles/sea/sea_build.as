@@ -290,6 +290,16 @@ namespace SeaBuild {
         if (SeaLayout::Active() && SeaLayout::berths.length()==0 && !SeaLayout::hadFactory)
             SeaLayout::Add(UnitHelpers::GetT1ShipyardForSide(side),Global::Map::StartPos);
         Preplan(side,planAir);
+        // Diagnostic (2026-12-15 Erebos: the T2 order died in 5 s and the
+        // berth never came back): each berth's state once a minute. O(berths).
+        if (ai.frame-berthStateLog>=60*SECOND) {
+            berthStateLog=ai.frame;
+            for (uint i=0; i<SeaLayout::berths.length(); ++i) {
+                SeaLayout::Berth@ s=SeaLayout::berths[i];
+                GenericHelpers::LogUtil("[SEA][BerthState] "+s.key+" "+s.name+" slot="+s.slot+" state="+aiTerrainMgr.GetReservationState(s.slot)
+                    +" active="+s.active+" retired="+s.retired+" unit="+s.unit+" old="+s.oldUnit+" at="+int(s.centre.x)+","+int(s.centre.z),1);
+            }
+        }
         for (uint i=0; i<SeaLayout::berths.length(); ++i) {
             SeaLayout::Validate(SeaLayout::berths[i]);
             if (SeaLayout::berths[i].slot<0 && !SeaLayout::berths[i].active && !SeaLayout::berths[i].retired) { SeaLayout::Search(SeaLayout::berths[i]); break; }
@@ -396,6 +406,7 @@ namespace SeaBuild {
             if (!SeaLayout::berths[i].retired && SeaLayout::berths[i].name==name) return SeaLayout::berths[i];
         return null;
     }
+    int berthStateLog=-100000;
     void Preplan(const string &in side,bool planAir) {
         if (!SeaLayout::hadFactory) return;
         SeaLayout::Berth@ t2=Planned(UnitHelpers::GetT2ShipyardForSide(side));
@@ -1415,7 +1426,9 @@ namespace SeaBuild {
         if (task !is techOrder) return;
         @techOrder=null;
         techFundingWait=false;
-        GenericHelpers::LogUtil("[SEA][TechSave] order released done="+done,1);
+        IBuilderTask@ b=cast<IBuilderTask>(task);
+        GenericHelpers::LogUtil("[SEA][TechSave] order released done="+done
+            +(b is null ? "" : " at="+int(b.GetBuildPos().x)+","+int(b.GetBuildPos().z)+" frame="+(b.target !is null)+" units="+b.GetUnits().length()),1);
     }
     IUnitTask@ PrepareTech(CCircuitUnit@ u,CCircuitDef@ yard,SeaLayout::Berth@ berth,bool &out ready) {
         ready=false; techFundingWait=false;
