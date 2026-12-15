@@ -276,6 +276,7 @@ namespace SeaEcoLayout {
         return true;
     }
     int templateCursor=0, nextTemplate=0, compactDiag=0;
+    dictionary compactWhy;  // first refusal reason of each refused footprint test, per sweep
     // Full template sweeps that found no site (SeaEcoPad fires its fallback after Sea::EcoPadAfterSweeps).
     int failedSweeps=0;
     AIFloat3 clearingTemplate(-1,0,-1);
@@ -354,7 +355,24 @@ namespace SeaEcoLayout {
         for (uint i=0;i<s.items.length();++i) {
             CompactItem@ it=s.items[i];
             CCircuitDef@ d=it.kind==0 ? converter : it.kind==1 ? fusion : nano;
-            if (!aiTerrainMgr.CanReserveBuilding(d,LayoutHelpers::Offset(p,facing,it.across,it.along),facing)) { TemplateFailure(1); return false; }
+            const AIFloat3 q=LayoutHelpers::Offset(p,facing,it.across,it.along);
+            if (!aiTerrainMgr.CanReserveBuilding(d,q,facing)) {
+                TemplateFailure(1);
+                // What refuses it (CanReserveBuilding's order; empty = the engine's ground test).
+                array<int> none; string allies;
+                string why=aiTerrainMgr.ClearedReserveBlock(d,q,facing,none,false,allies);
+                if (why.isEmpty()) why="engine-ground";
+                const int cut=why.findFirst(" ");
+                const string key=cut>0 ? why.substr(0,cut) : why;
+                int n=0; compactWhy.get(key,n); compactWhy.set(key,n+1);
+                if (compactDiag<10) {
+                    ++compactDiag;
+                    GenericHelpers::LogUtil("[SEA][EcoBlock] compact piece refused "+(it.kind==0 ? "C" : it.kind==1 ? "F" : "N")
+                        +"@"+int(q.x)+","+int(q.z)+" h="+int(aiBattle.Height(q))+" shape="+(s.kind==1 ? "strip" : "square")
+                        +" centre="+int(p.x)+","+int(p.z)+" why="+why+(allies.isEmpty() ? "" : " allies="+allies),1);
+                }
+                return false;
+            }
         }
         ++compactHeavy;
         SeaLayout::PathState@ paths=SeaLayout::Baseline(harbor);
@@ -433,7 +451,12 @@ namespace SeaEcoLayout {
             while (true) {
                 if (r>radius) {
                     compactCursor=0; nextTemplate=ai.frame+30*SECOND; ++failedSweeps;
-                    GenericHelpers::LogUtil("[SEA][EcoBlock] compact T2 blueprint did not fit; retrying later"+TemplateFailureSummary(),1);
+                    string whys="";
+                    const array<string>@ keys=compactWhy.getKeys();
+                    for (uint w=0;w<keys.length();++w) { int n=0; compactWhy.get(keys[w],n); whys+=" "+keys[w]+"="+n; }
+                    compactWhy.deleteAll();
+                    GenericHelpers::LogUtil("[SEA][EcoBlock] compact T2 blueprint did not fit; retrying later"+TemplateFailureSummary()
+                        +(whys.isEmpty() ? "" : " refusedBy:"+whys),1);
                     return false;
                 }
                 perRing=4*AiMax(8,int(6.2831853f*r/128.0f));
