@@ -74,7 +74,8 @@ namespace SeaRecovery {
             if (!SeaCombat::enemyContacts.get(ids[i],@contact) || contact is null
                 || contact is ignored
                 || ai.frame-contact.seen>memory || contact.body!=body
-                || (!contact.submarine && !contact.antiSub)) continue;
+                || !SeaMath::RecoveryContactDanger(
+                    contact.identified,contact.submarine,contact.antiSub)) continue;
             const float clearance=SeaMath::RecoveryDangerRadius(
                 Global::RoleSettings::Sea::RecoveryRepairCombatClearance,
                 contact.antiSubRange);
@@ -210,6 +211,15 @@ namespace SeaRecovery {
                 +" target="+int(target.x)+","+int(target.z)+" threat=static destination=reject",2);
             return false;
         }
+        if (build.GetBuildType()==int(Task::BuildType::RESURRECT)) {
+            const int laneSide=SeaSquads::RecoveryLaneSide(body,target);
+            if (laneSide==0 || laneSide==1) {
+                GenericHelpers::LogUtil("[SEA][RecoveryAvoid] sub="+worker.id
+                    +" resurrection="+int(target.x)+","+int(target.z)
+                    +" fleet_lane="+laneSide+" destination=wait-until-passed",2);
+                return false;
+            }
+        }
         array<AIFloat3> targetPath={target};
         SeaCombat::EnemyContact@ threat=RecoveryThreatOnPath(worker,body,targetPath);
         if (threat is null) return true;
@@ -342,8 +352,10 @@ namespace SeaRecovery {
     // ownership gate refused most of the sea, and a refused new task stayed
     // queued with no crew, so the same nearest wreck was offered and refused
     // every scan (the sub waited for ever). No handle outlives this call.
-    // Cost per sub per RecoveryScanSeconds: at most 3 native searches, O(F)
-    // each over the 1 s feature snapshot (the sweep sorts, O(F log F)).
+    // Cost per sub per RecoveryScanSeconds: a bounded candidate pass of at
+    // most RecoveryForwardSearchAttempts native searches per recovery kind,
+    // plus the existing sweep. Each search is O(F) over the 1 s feature
+    // snapshot; the sweep sorts, O(F log F).
     int rejectedPicks=0;
     bool Admit(CCircuitUnit@ u,IUnitTask@ task,array<IBuilderTask@>@ refused) {
         if (task is null) return false;
@@ -359,25 +371,63 @@ namespace SeaRecovery {
                 aiBuilderMgr.AbortTask(refused[i]);
         refused.resize(0);
     }
+    int RecoveryTaskLaneSide(int body,IUnitTask@ task) {
+        IBuilderTask@ build=cast<IBuilderTask>(task);
+        if (build is null || build.IsDead() || body<0) return 2;
+        return SeaSquads::RecoveryLaneSide(body,build.GetBuildPos());
+    }
+    void HoldRecoveryCandidate(IUnitTask@ task,array<IBuilderTask@>@ refused) {
+        IBuilderTask@ build=cast<IBuilderTask>(task);
+        if (build is null || build.IsDead() || build.GetUnits().length()>0) return;
+        for (uint i=0;i<refused.length();++i) if (refused[i] is build) return;
+        refused.insertLast(build);
+    }
     IUnitTask@ FindSalvageWork(CCircuitUnit@ u,float radius,SeaDebug::Decision@ debug=null) {
         array<IBuilderTask@> refused;
         IUnitTask@ task=null;
+        const int body=aiBattle.WaterBody(u.GetPos(ai.frame),false);
+        const int attempts=AiMax(1,Global::RoleSettings::Sea::RecoveryForwardSearchAttempts);
         if (!lowMetal && SeaMath::RecoveryResurrectAllowed(lowMetal)) {
-            @task=aiBuilderMgr.FindRecoveryTask(u,2,radius,null,
-                AiMax(1,Global::RoleSettings::Sea::RecoveryResurrectionGroupSize),true);
-            if (Admit(u,task,refused)) {
-                DropRefused(refused);
-                if (debug !is null) debug.reason="native resurrection job selected";
-                return task;
+            for (int attempt=0;attempt<attempts;++attempt) {
+                @task=aiBuilderMgr.FindRecoveryTask(u,2,radius,null,
+                    AiMax(1,Global::RoleSettings::Sea::RecoveryResurrectionGroupSize),true);
+                if (task is null) break;
+                const int laneSide=RecoveryTaskLaneSide(body,task);
+                if (laneSide==2 || laneSide<0) {
+                    if (Admit(u,task,refused)) {
+                        DropRefused(refused);
+                        if (debug !is null) debug.reason=laneSide<0
+                            ? "resurrect wreck behind main fleet"
+                            : "native resurrection job selected";
+                        return task;
+                    }
+                } else HoldRecoveryCandidate(task,refused);
             }
+            DropRefused(refused);
         }
         if (lowMetal || Global::RoleSettings::Sea::RecoveryReclaimAlways) {
+            for (int attempt=0;attempt<attempts;++attempt) {
+                @task=aiBuilderMgr.FindRecoveryTask(u,0,radius,null);
+                if (task is null) break;
+                const int laneSide=RecoveryTaskLaneSide(body,task);
+                if (laneSide==2 || laneSide>0) {
+                    if (Admit(u,task,refused)) {
+                        DropRefused(refused);
+                        if (debug !is null) debug.reason=laneSide>0
+                            ? "reclaim wreck ahead of main fleet"
+                            : "native reclaim job selected";
+                        return task;
+                    }
+                } else HoldRecoveryCandidate(task,refused);
+            }
+            DropRefused(refused);
             @task=aiBuilderMgr.FindRecoveryTask(u,0,radius,null);
             if (Admit(u,task,refused)) {
                 DropRefused(refused);
-                if (debug !is null) debug.reason="native reclaim job selected";
+                if (debug !is null) debug.reason="nearest reclaim fallback selected";
                 return task;
             }
+            DropRefused(refused);
         }
         if (Global::RoleSettings::Sea::RecoverySweepArea>0) {
             @task=aiBuilderMgr.FindSweepTask(u,u.GetPos(ai.frame),radius,
@@ -423,9 +473,16 @@ namespace SeaRecovery {
                 }
             }
             if ((salvage || dynamicAssist) && (kind==int(Task::BuildType::RECLAIM)
-                || kind==int(Task::BuildType::RESURRECT)) && OwnsRecoveryTask(u,current)) {
-                if (debug !is null) debug.reason="retain native reclaim/resurrection task";
-                return current;
+                || kind==int(Task::BuildType::RESURRECT))) {
+                if (OwnsRecoveryTask(u,current)) {
+                    if (debug !is null) debug.reason="retain native reclaim/resurrection task";
+                    return current;
+                }
+                if (kind==int(Task::BuildType::RESURRECT) && !current.IsDead()) {
+                    current.Abort();
+                    resurrectSince.delete(""+u.id);
+                    if (debug !is null) debug.reason="release resurrection ahead of main fleet";
+                }
             }
         }
         if (salvage && SeaMath::RecoveryResurrectAllowed(lowMetal)

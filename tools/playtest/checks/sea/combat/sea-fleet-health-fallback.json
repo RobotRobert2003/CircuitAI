@@ -6,7 +6,9 @@
     {"key": "damaged", "pattern": "\\[SeaArena\\].*fixture_health team=0 unit=corroy count=5 percent=40", "scope": "any", "by_minute": 1.2},
     {"key": "fallback", "pattern": "\\[SEA\\]\\[FleetHealth\\] fallback body=0 average=40 enter=60 local=5/5 rally=\\d+,\\d+", "scope": "any", "after_key": "damaged", "by_minute": 1.4},
     {"key": "healed", "pattern": "\\[SeaArena\\].*fixture_health team=0 unit=corroy count=5 percent=70", "scope": "any", "after_key": "fallback", "by_minute": 1.8},
-    {"key": "resume", "pattern": "\\[SEA\\]\\[FleetHealth\\] resume body=0 average=70 local=5/5 clear=70", "scope": "any", "after_key": "healed", "by_minute": 2}
+    {"key": "resume", "pattern": "\\[SEA\\]\\[FleetHealth\\] resume body=0 average=70 local=5/5 clear=70", "scope": "any", "after_key": "healed", "by_minute": 2},
+    {"key": "rearm-clear", "pattern": "\\[SEA\\]\\[FleetHealth\\] rearm clear body=0 ships=5", "scope": "any", "after_key": "resume", "by_minute": 2},
+    {"key": "attack-resume", "pattern": "\\[SEA\\]\\[FleetHealth\\] attack resume body=0 ships=5", "scope": "any", "after_key": "rearm-clear", "by_minute": 2.5}
   ],
   "forbid": [
     {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},

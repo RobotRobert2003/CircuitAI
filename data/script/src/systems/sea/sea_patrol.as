@@ -108,6 +108,31 @@ namespace SeaPatrol {
             sectors.insertLast(s);
         }
     }
+    bool CoastalSweepPoint(int body,const AIFloat3 &in centre,float searchRadius,
+        float attackRange,int phase,AIFloat3 &out point) {
+        point=AIFloat3(-1,0,-1);
+        if (body<0 || searchRadius<=0 || attackRange<=0) return false;
+        Grid();
+        SeaShorelines::Init();
+        array<int> candidates;
+        for (int pass=0;pass<2;++pass) {
+            candidates.resize(0);
+            for (uint i=0;i<sectors.length();++i) {
+                Sector@ sector=sectors[i];
+                if (sector.body!=body || !sector.scoutShore || sector.landAnchor.x<0
+                    || (pass==0 && !sector.enemyScoutShore)
+                    || MapHelpers::SqDist(sector.pos,centre)>searchRadius*searchRadius
+                    || MapHelpers::SqDist(sector.pos,sector.landAnchor)
+                        >(attackRange+cell)*(attackRange+cell)) continue;
+                candidates.insertLast(int(i));
+            }
+            if (candidates.length()>0) break;
+        }
+        if (candidates.length()==0) return false;
+        const int selected=candidates[uint(AiMax(0,phase))%candidates.length()];
+        point=sectors[selected].pos;
+        return SeaSquads::ValidEndpoint(body,point);
+    }
     Raid@ Basin(int body) {
         for (uint i=0;i<raids.length();++i) if (raids[i].body==body) return raids[i];
         Raid@ r=Raid(); r.body=body; raids.insertLast(r); return r;

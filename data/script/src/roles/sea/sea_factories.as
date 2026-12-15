@@ -1,6 +1,7 @@
 #include "../../systems/sea/sea_economy.as"
 #include "../../systems/sea/sea_combat.as"
 #include "../../systems/sea/sea_fleet_plan.as"
+#include "../../helpers/math/production_math.as"
 
 namespace SeaFactories {
     bool T2Finished(const string &in side) {
@@ -39,6 +40,21 @@ namespace SeaFactories {
     }
     bool AirBranch(const string &in side) { return TechBranch(side)==TechBranchSeaplane; }
     bool GantryBranch(const string &in side) { return TechBranch(side)==TechBranchGantry; }
+    bool GantryGate(const CCircuitDef@ gantry) {
+        if (gantry is null) return false;
+        CCircuitDef@ live=ai.GetCircuitDef(gantry.id);
+        return live !is null
+            && live.count+aiBuilderMgr.GetQueuedBuildCount(
+                int(Task::BuildType::FACTORY),live)==0
+            && ProductionMath::GantryReady(
+                Economy::GetMinMetalIncomeLast10s(),Economy::GetMinEnergyIncomeLast10s(),
+                aiEconomyMgr.metal.current,aiEconomyMgr.energy.current,
+                aiEconomyMgr.energy.storage,gantry.costM,
+                Global::RoleSettings::Front::MetalIncomeForGantry,
+                Global::RoleSettings::Front::EnergyIncomeForGantry,
+                Global::RoleSettings::Front::GantryBankMetalCosts,
+                Global::RoleSettings::Front::GantryBankEnergyFill);
+    }
     bool NeedSeaplane(const string &in side) {
         CCircuitDef@ d=ai.GetCircuitDef(UnitHelpers::GetSeaplanePlatformNameForSide(side));
         return AirBranch(side) && d !is null && d.IsAvailable(ai.frame) && SeaMath::SeaplaneNext(Global::RoleSettings::Sea::SeaplanesAfterT2,
@@ -66,7 +82,8 @@ namespace SeaFactories {
             }
             if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return AirBranch(side)
                 && T2Finished(side) && SeaEconomy::SeaplaneReady(ai.GetCircuitDef(d.id));
-            if (UnitHelpers::IsWaterGantry(d.GetName())) return GantryBranch(side);
+            if (UnitHelpers::IsWaterGantry(d.GetName()))
+                return GantryBranch(side) && GantryGate(d);
             if (UnitHelpers::IsT2Shipyard(d.GetName())) return T2Finished(side) || SeaEconomy::TechCommitted() || SeaEconomy::TechReady(ai.GetCircuitDef(d.id));
             return UnitHelpers::IsT1Shipyard(d.GetName()) || (SeaInvasion::Active() && SeaInvasion::Factory(d) && T2Finished(side));
         }
@@ -77,7 +94,8 @@ namespace SeaFactories {
         if (UnitHelpers::IsT2Shipyard(d.GetName()) && d.count==0 && !SeaEconomy::TechCommitted() && !SeaEconomy::TechReady(ai.GetCircuitDef(d.id))) return false;
         if (UnitHelpers::IsSeaplanePlatform(d.GetName())) return AirBranch(side)
             && T2Finished(side) && SeaEconomy::SeaplaneReady(d);
-        if (UnitHelpers::IsWaterGantry(d.GetName())) return GantryBranch(side);
+        if (UnitHelpers::IsWaterGantry(d.GetName()))
+            return GantryBranch(side) && GantryGate(d);
         // A lost opening yard must remain recoverable. Other discretionary
         // factory purchases wait for the post-T2 platform commitment.
         return (UnitHelpers::IsT1Shipyard(d.GetName()) && d.count==0) || !NeedSeaplane(side);
@@ -252,10 +270,9 @@ namespace SeaFactories {
             aiTerrainMgr.SetLayoutInt("sea.rr04.extraSuper",ai.frame);
     }
     IUnitTask@ RR04Advanced(CCircuitUnit@ yard, const string &in side) {
-        // Owner 2026-12-13 rewrite (doc/sea-production.md lists every step
-        // removed). Order: AA escort, the first fleet packet, anti-nuke,
-        // jammer, radar, the submarine steps (unchanged), then the fleet
-        // plan, which never runs out. No cruiser count is a cap any more.
+        // Opening order: anti-nuke, one attack packet, jammer, two AA escorts,
+        // then radar/submarine support and the continuing fleet plan.
+        // Live air counters still preempt this normal sequence in Produce().
         CCircuitDef@ assault=ai.GetCircuitDef(SeaCombat::AssaultSubName(side));
         int assaultCount=assault is null ? 0 : assault.count;
         if (Global::ModOptions::ExperimentalExtraUnits && side!="legion") {
@@ -281,15 +298,12 @@ namespace SeaFactories {
         const int commissioned=SeaCombat::AACommissioned();
         const int pending=aa is null ? 0 : aiFactoryMgr.GetPendingRecruitCount(aa);
         IUnitTask@ task=null;
-        if (aa !is null && commissioned+pending<aaTarget) {
-            GenericHelpers::LogUtil("[SEA][AATarget] target="+aaTarget
-                +" commissioned="+commissioned+" pending="+pending
-                +" frigates="+frigates+" destroyers="+destroyers,1);
-            @task=RR04Count(yard,aa.GetName(),aaTarget);
-        }
+        CCircuitDef@ yardDef=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));
+        const int yards=yardDef is null ? 0 : AiMax(0,yardDef.count-aiBuilderMgr.GetUnfinishedCount(yardDef));
+        @task=RR04Count(yard,UnitHelpers::GetNavalAntiNukeShipNameForSide(side),yards);
         if (task !is null) return task;
         // The first packet (3 cruisers, 1 missile ship) comes where the old
-        // three-cruiser minimum stood: ahead of the anti-nuke ship.
+        // AA escort block stood.
         if (SeaFleetPlan::Have(t2Destroyer)+SeaFleetPlan::Have(ai.GetCircuitDef(
                 SeaFleetPlan::MissileName(side)))<Global::RoleSettings::Sea::FleetOpeningShips) {
             // Owner 2026-12-14: the opening packet stays 3 cruisers and a
@@ -298,9 +312,16 @@ namespace SeaFactories {
             @task=SeaFleetPlan::Produce(yard,side,true);
             if (task !is null) return task;
         }
-        CCircuitDef@ yardDef=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));
-        const int yards=yardDef is null ? 0 : AiMax(0,yardDef.count-aiBuilderMgr.GetUnfinishedCount(yardDef));
-        @task=RR04Count(yard,UnitHelpers::GetNavalAntiNukeShipNameForSide(side),yards);
+        @task=RR04Count(yard,UnitHelpers::GetNavalJammerShipNameForSide(side),1);
+        if (task !is null) return task;
+        const int openingAATarget=AiMin(aaTarget,
+            AiMax(0,Global::RoleSettings::Sea::RR04MinimumAA));
+        if (aa !is null && commissioned+pending<openingAATarget) {
+            GenericHelpers::LogUtil("[SEA][AATarget] target="+openingAATarget
+                +" commissioned="+commissioned+" pending="+pending
+                +" frigates="+frigates+" destroyers="+destroyers,1);
+            @task=RR04Count(yard,aa.GetName(),openingAATarget);
+        }
         if (task !is null) return task;
         // PR #93 submarine battle groups: one long-range rear sub per SubmarineBattleFastShips fast subs.
         const int fastSubs=assault is null ? 0
@@ -319,8 +340,6 @@ namespace SeaFactories {
             }
         }
         if (!seaWon) {
-            @task=RR04Count(yard,UnitHelpers::GetNavalJammerShipNameForSide(side),1);
-            if (task !is null) return task;
             @task=RR04Count(yard,UnitHelpers::GetNavalRadarShipNameForSide(side),1);
             if (task !is null) return task;
         }

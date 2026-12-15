@@ -32,8 +32,8 @@ namespace SeaFleetPlan {
     bool Battleship(const string &in side,const string &in name) {
         return name==BattleshipName(side);
     }
-    // Hulls queued in phase two, per AI, so the 2:2:1 is the production
-    // stream after the threshold, not the whole standing fleet.
+    // Hulls queued in phase two, per AI, so the configured weights shape the
+    // production stream after the threshold, not the whole standing fleet.
     int Queued(int hull) { return aiTerrainMgr.GetLayoutInt("sea.fleet.phase2."+hull,0); }
     void NoteQueued(int hull) { aiTerrainMgr.SetLayoutInt("sea.fleet.phase2."+hull,Queued(hull)+1); }
     int Allowed(CCircuitUnit@ yard,CCircuitDef@ d,int hull) {

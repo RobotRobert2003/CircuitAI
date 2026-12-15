@@ -257,7 +257,21 @@ namespace SeaOperations {
     }
     AIFloat3 Search(Cohort@ g) {
         AIFloat3 assigned;
-        if (SeaSquads::AssignedGoal(g,assigned)) return assigned;
+        if (SeaSquads::AssignedGoal(g,assigned)) {
+            const float searchRadius=Global::RoleSettings::Sea::TaskForceRadius;
+            CCircuitDef@ definition=ai.GetCircuitDef(g.defId);
+            AIFloat3 sweep;
+            if (definition !is null
+                && SeaSquads::AtAssignedGoal(g,searchRadius)
+                && SeaPatrol::CoastalSweepPoint(g.body,assigned,searchRadius,
+                    definition.GetMaxRange(1),g.search+g.serial,sweep)) {
+                GenericHelpers::LogUtil("[SEA][CoastSweep] cohort="+g.serial
+                    +" base="+int(assigned.x)+","+int(assigned.z)
+                    +" sweep="+int(sweep.x)+","+int(sweep.z),1);
+                return sweep;
+            }
+            return assigned;
+        }
         // Different scouts sweep different bearings. Destinations are advisory
         // known start geometry, not omniscient enemy unit positions.
         array<AIFloat3>@ starts=Spam::EnemyStartSpots();
@@ -1847,7 +1861,9 @@ namespace SeaOperations {
                 // line: screen it against naval threats, then resume pursuit
                 // when a valid target exists on the next census.
                 if (!fleetMember && !scout && DestroyerScreen(g,def)) continue;
-                if (!fleetMember && !scout && Coast(g,def,reserve==g.serial)) continue;
+                if (!scout && (!fleetMember
+                    || SeaSquads::AtAssignedGoal(g,Global::RoleSettings::Sea::TaskForceRadius))
+                    && Coast(g,def,reserve==g.serial)) continue;
                 Failed(g,-1); // expire exclusions even when contacts vanish
                 if (!scout && g.failedIds.length()>0) {
                     // No alternative objective: finish the withdrawal. A new

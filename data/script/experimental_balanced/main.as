@@ -321,6 +321,8 @@ namespace Main {
 	//Use this to modify global.as and apply difficulty/profile settings
 	void ApplyProfileSettings()
 	{
+        // Advanced/T2 metal storage is not the normal T1 metal-store quota.
+        UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllAdvancedMetalStorages(),3);
         // Native RR04 owns surface combat; scripted operations retain the
         // submarine cohorts that native surface tasks cannot represent.
         Global::RoleSettings::Sea::NativeSurfaceCombat = true;
@@ -468,7 +470,7 @@ namespace Main {
         Global::RoleSettings::Sea::FirelineSubmarineDefinitions = {
             "armsub","corsub","legnavysub","armserp","corssub","leganavyheavysub"
         };
-        Global::RoleSettings::Sea::RR04MinimumAA = 3;
+        Global::RoleSettings::Sea::RR04MinimumAA = 2;
         Global::RoleSettings::Sea::RR04MaximumAA = 5;
         Global::RoleSettings::Sea::FrigatesPerAntiAirShip = 3;
         Global::RoleSettings::Sea::T2ConstructionShips = 3;

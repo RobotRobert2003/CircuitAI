@@ -45,15 +45,12 @@ namespace Tactical {
 
             // Minimum metal income to trigger building an Advanced Vehicle Plant (T2 Vehicle Lab)
             float RequiredMetalIncomeForT2VehiclePlant = 25.0f;
-            // Keep the T2 vehicle plant for amphibious vehicles and seed a
-            // reliable T2 construction crew before moving to T3.
+            // Keep the T2 vehicle plant for amphibious vehicles and maintain a
+            // three-unit construction crew independently of the gantry gate.
             int T2VehicleConstructorTarget = 3;
-            float RequiredMetalIncomeForLandGantry = 125.0f;
-            float RequiredEnergyIncomeForLandGantry = 2300.0f;
-            int RequiredAdvancedFusionsForLandGantry = 1;
             int MaxLandGantries = 1;
-            int T3HoverGroupSize = 3;
-            int T3SignatureEvery = 4; // three hover groups, then one signature group
+            int T3HoverGroupSize = 10;
+            int T3SignatureEvery = 2; // one 10-hover batch, then one signature
             // T2 amphibious combat leaves in complete production waves. These
             // are the only T2 vehicle products TACTICAL recruits.
             int AmphibiousWaveMinimum = 5;

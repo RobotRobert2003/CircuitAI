@@ -1,5 +1,11 @@
 // Deterministic SEA admission and handover decisions, independent of engine state.
 namespace SeaMath {
+    bool NavalEndpointValid(float x,float z,float width,float height,float waterDepth,
+        int body,int expectedBody,float margin) {
+        return body>=0 && body==expectedBody && width>margin*2.0f && height>margin*2.0f
+            && x>margin && z>margin && x<width-margin && z<height-margin
+            && waterDepth<-8.0f;
+    }
     bool T1SubmarineStreamReady(bool enabled, bool t2Finished, int completedFusions, int requiredFusions) {
         return enabled && t2Finished && completedFusions>=requiredFusions;
     }
@@ -15,15 +21,21 @@ namespace SeaMath {
         return across>=0 && along>=0 && halfAcross>0 && halfAlong>0 && otherAcross>0 && otherAlong>0
             && across<halfAcross+otherAcross && along<halfAlong+otherAlong;
     }
-    bool GantryHoverTurn(int assaultCount,int hoverCount,int assaultPerHover) {
-        return assaultPerHover>0 && assaultCount>0
-            && hoverCount*assaultPerHover<assaultCount;
+    bool GantryHoverTurn(int signatureCount,int hoverCount,int hoverPerSignature) {
+        return hoverPerSignature>0 && signatureCount>=0 && hoverCount>=0
+            && hoverCount<(signatureCount+1)*hoverPerSignature;
     }
     int AssaultSubResponseTarget(bool enabled,int enemySubmarines,int minimum,float ratio) {
         if (!enabled || minimum<=0 || ratio<=0 || enemySubmarines<=0) return 0;
         const float target=float(enemySubmarines)*ratio;
         const int whole=int(target);
         return AiMax(minimum,float(whole)<target ? whole+1 : whole);
+    }
+    int RecoveryLaneSide(float fleetDistance,float targetDistance,float passedMargin) {
+        if (fleetDistance<0 || targetDistance<0 || passedMargin<0) return 2;
+        if (targetDistance-fleetDistance>passedMargin) return 1;
+        if (fleetDistance-targetDistance>passedMargin) return -1;
+        return 0;
     }
     int AssaultSubResponseAllowed(int target,int initial,int completedFrontline,int surfacePerSub) {
         if (target<=0) return 0;
@@ -70,6 +82,11 @@ namespace SeaMath {
     int FleetWaveMinimum(int previousWave,int initial,int growth) {
         return previousWave>0 && growth>0 ? previousWave+growth : AiMax(1,initial);
     }
+    int FleetWaveRequirement(int previousWave,int initial,int growth,int available) {
+        const int required=FleetWaveMinimum(previousWave,initial,growth);
+        const int ready=AiMax(AiMax(1,initial),AiMax(0,available));
+        return required<ready ? required : ready;
+    }
     int TierTwoWaveMinimum(bool tierTwoActive,int previousWave,int initial,int growth) {
         if (!tierTwoActive || initial<=0) return 0;
         return previousWave>0 && growth>0 ? previousWave+growth : initial;
@@ -81,6 +98,12 @@ namespace SeaMath {
         // NaN-safe: anything that is not a real positive enemy metal never holds a wave.
         if (share<=0.0f || !(lastEnemyFleet>0.0f) || !(lastEnemyFleet<1.0e9f)) return true;
         return ownFleet>0.0f && lastEnemyFleet<=ownFleet*share;
+    }
+    int TierTwoWaveRequirement(bool tierTwoActive,int previousWave,int initial,int growth,int available) {
+        const int required=TierTwoWaveMinimum(tierTwoActive,previousWave,initial,growth);
+        const int ready=AiMax(0,available);
+        if (required<=0 || ready<=0) return 0;
+        return required<ready ? required : ready;
     }
     bool MissileShipProductionReady(int completedFrontlineT2,int minimum) {
         return minimum<=0 || completedFrontlineT2>=minimum;
@@ -386,12 +409,23 @@ namespace SeaMath {
         const int wanted=One+(cruisers-after)/per;
         return wanted<maximum ? wanted : maximum;
     }
+    bool HarborDefenseThreat(bool fleetNearHome,bool defenseAssigned,
+        float targetDistanceSquared,float homeRadius) {
+        return (fleetNearHome || defenseAssigned) && homeRadius>Zero
+            && targetDistanceSquared<=homeRadius*homeRadius;
+    }
     bool FlagshipReady(float fleetMetal,int cruisers,int battleships,int flagships,
         int maximum,int cruisersRequired,int battleshipsRequired,float minimumFleet,
         bool holdingWater,bool subsSafe) {
         return maximum>0 && fleetMetal>=minimumFleet && cruisers>=cruisersRequired
             && battleships>=battleshipsRequired && flagships<maximum
             && holdingWater && subsSafe;
+    }
+    bool CapitalSubSafe(float enemySubMetal,float antiSubMetal,
+        float legacyMaximum,float coverRatio) {
+        if (enemySubMetal<legacyMaximum) return true;
+        return enemySubMetal>=0 && antiSubMetal>=0 && coverRatio>0
+            && antiSubMetal>=enemySubMetal*coverRatio;
     }
     bool CapitalPacketReady(bool tierTwo,int cruisers,int battleships,
         int cruisersRequired,int battleshipsRequired) {
@@ -421,15 +455,15 @@ namespace SeaMath {
     }
     const int FleetCruiser = 0, FleetMissile = 1, FleetBattleship = 2;
     // The next fleet hull: the one whose next unit leaves it least over its
-    // weight ((count+1)/weight, lowest wins). Ties go in the order battleship,
-    // cruiser, missile ship, so phase one runs C C C M and phase two
-    // B C B C M. A weight of 0 or a clear allowed bit (1 cruiser, 2 missile
+    // weight ((count+1)/weight, lowest wins). Ties prefer cruiser, then
+    // battleship, then missile ship, so a 3:1 capital cycle runs C C C B
+    // before its next missile ship. A weight of 0 or a clear allowed bit (1 cruiser, 2 missile
     // ship, 4 battleship) drops the hull. -1 when no hull is left. O(1).
     int FleetPlanPick(int cruisers,int missiles,int battleships,
         int cruiserWeight,int missileWeight,int battleshipWeight,int allowed) {
         int best=-1; float score=0;
         for (int i=0;i<3;++i) {
-            const int hull=i==0 ? FleetBattleship : i==1 ? FleetCruiser : FleetMissile;
+            const int hull=i==0 ? FleetCruiser : i==1 ? FleetBattleship : FleetMissile;
             if ((allowed&(1<<hull))==0) continue;
             const int weight=hull==FleetCruiser ? cruiserWeight
                 : hull==FleetMissile ? missileWeight : battleshipWeight;
@@ -486,6 +520,9 @@ namespace SeaMath {
         const float safeRange=underwaterRange>Zero ? underwaterRange : Zero;
         const float weaponClearance=safeRange>Zero ? safeRange+128.0f : Zero;
         return safeClearance>weaponClearance ? safeClearance : weaponClearance;
+    }
+    bool RecoveryContactDanger(bool identified,bool submerged,bool antiSub) {
+        return antiSub || (!identified && submerged);
     }
     bool ExpansionFortFunded(float metal,float metalIncome,float energy,float energyIncome,float metalCost,float energyCost) {
         return metalCost>Zero && energyCost>=Zero && metalIncome>Zero && energyIncome>Zero
@@ -725,6 +762,9 @@ namespace SeaMath {
         // Keep each SEA seat on its closest side instead of crossing the map.
         const int selected=int(float(safeRank%safeSeats)*float(sectors)/float(safeSeats));
         return selected<sectors ? selected : sectors-1;
+    }
+    bool NavalCorridorSeatsDistinct(int corridors,int seats) {
+        return seats<=0 || corridors>=seats;
     }
     int SquadStage(bool crossedMidline, bool fallingBack) {
         return !fallingBack && crossedMidline ? 1 : 0; // 0 rear, 1 midline

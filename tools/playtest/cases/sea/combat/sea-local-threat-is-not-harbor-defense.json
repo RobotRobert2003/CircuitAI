@@ -1,0 +1,18 @@
+{
+  "name": "sea-local-threat-is-not-harbor-defense",
+  "description": "An enemy within combat reach of a forward fleet but outside its harbor must not recapture the fleet as harbor defense.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-local-threat-is-not-harbor-defense.json",
+  "settings": {
+    "ScoutOpeningChance": "0.0",
+    "AlliedHarborDefenseRadius": "1800"
+  },
+  "groups": [
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corroy", "team": 0, "count": 5, "position": [5000, 4400], "columns": 5, "spacing": 100},
+    {"unit": "armdecade", "team": 1, "count": 1, "position": [5400, 4400]}
+  ]
+}
