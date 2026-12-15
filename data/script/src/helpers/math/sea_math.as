@@ -721,6 +721,9 @@ namespace SeaMath {
         const int selected=int(float(safeRank%safeSeats)*float(sectors)/float(safeSeats));
         return selected<sectors ? selected : sectors-1;
     }
+    bool NavalCorridorSeatsDistinct(int corridors,int seats) {
+        return seats<=0 || corridors>=seats;
+    }
     int SquadStage(bool crossedMidline, bool fallingBack) {
         return !fallingBack && crossedMidline ? 1 : 0; // 0 rear, 1 midline
     }

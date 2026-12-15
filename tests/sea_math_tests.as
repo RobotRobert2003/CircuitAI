@@ -47,6 +47,13 @@ void test_harbor_defense_needs_an_enemy_at_home() {
     Check(!SeaMath::HarborDefenseThreat(true,true,1801.0f*1801.0f,1800.0f));
     Check(!SeaMath::HarborDefenseThreat(true,true,0.0f,0.0f));
 }
+void test_all_sea_maps_do_not_share_too_few_naval_corridors() {
+    Check(SeaMath::NavalCorridorSeatsDistinct(8,8));
+    Check(SeaMath::NavalCorridorSeatsDistinct(9,8));
+    Check(!SeaMath::NavalCorridorSeatsDistinct(4,8));
+    Check(!SeaMath::NavalCorridorSeatsDistinct(1,2));
+    Check(SeaMath::NavalCorridorSeatsDistinct(0,0));
+}
 void test_squad_wave_requires_two_more_hulls_after_each_launch() {
     Check(SeaMath::SquadNextWaveShips(5,2)==7);
     Check(SeaMath::SquadNextWaveShips(7,2)==9);
