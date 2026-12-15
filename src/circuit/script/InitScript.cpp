@@ -2162,6 +2162,7 @@ void CInitScript::RegisterCSuperTask(asIScriptEngine* engine)
 	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierCluster(const CCircuitDef@, float, int)", asMETHOD(CSuperTask, SetTierCluster), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierArc(int, float, float)", asMETHOD(CSuperTask, SetTierArc), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierArcClearance(float)", asMETHOD(CSuperTask, SetTierArcClearance), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierUnderwaterMex(float)", asMETHOD(CSuperTask, SetTierUnderwaterMex), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CSuperTask", "void SetTierReach(float, float, int, int)", asMETHOD(CSuperTask, SetTierReach), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CSuperTask", "int GetTierAreaShields(int) const", asMETHOD(CSuperTask, GetTierAreaShields), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CSuperTask", "int GetTierBlastSerial() const", asMETHOD(CSuperTask, GetTierBlastSerial), asCALL_THISCALL); ASSERT(r >= 0);

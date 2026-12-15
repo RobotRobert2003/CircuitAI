@@ -1904,6 +1904,11 @@ void CSuperTask::UpdateTiered(CCircuitUnit* unit)
 			if (it == tierByDef.end()) {
 				continue;
 			}
+			// owner 2026-12-14: a metal extractor under water is no target (the splash barely reaches it)
+			if ((tierUwMexDepth >= 0.f) && (e.cdef->GetExtractsM() > 0.f)
+				&& (circuit->GetMap()->GetElevationAt(e.pos.x, e.pos.z) < -tierUwMexDepth)) {
+				continue;
+			}
 			const bool likelyKilled = IsMarked(e);
 			const int tierOf = it->second + (likelyKilled ? std::max(0, tierBlastPenalty) : 0);
 			if (!collect && (bestData != nullptr) && (tierOf > best.tier)) {

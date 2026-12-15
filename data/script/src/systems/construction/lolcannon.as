@@ -1150,6 +1150,7 @@ namespace LolCannon {
             if (d is null || d.IsMobile()) continue;
             const AIFloat3 p = (i < nc) ? aiBattle.GetGroundContactPos(i) : aiBattle.GetGhostPos(i - nc);
             if (p.x < 0.0f || p.z < 0.0f) continue;
+            if (UnderwaterMex(d, p)) continue;   // owner 2026-12-14
             const int t = tierByDef[defId];
             const float m = d.costM;
             if (int(arcTargets.length()) >= keep) {
@@ -1181,6 +1182,13 @@ namespace LolCannon {
         const float r = aiBattle.CannonArcBlockClear(gun, from, to, muzzle, Global::LolCannon::ArcStep, AiMax(0.0f, Global::LolCannon::ArcClearance));
         arcCache.set(key, double(r));
         return r;
+    }
+
+    // owner 2026-12-14: a metal extractor standing deeper than UnderwaterMexDepth under water
+    bool UnderwaterMex(const CCircuitDef@ d, const AIFloat3 &in p)
+    {
+        return d !is null && Global::LolCannon::UnderwaterMexDepth >= 0.0f && d.GetExtractsMetal() > 0.0f
+            && aiBattle.Height(p) < -Global::LolCannon::UnderwaterMexDepth;
     }
 
     string ArcWord(float r)
@@ -2617,6 +2625,11 @@ namespace LolCannon {
         const int n = ai.GetDefCount() + 1;
         tierByDef.resize(n);
         for (int i = 0; i < n; ++i) tierByDef[i] = 0;
+        // owner 2026-12-14: never on the roster (-1 blocks every Tier() below): the naval T2 metal extractors
+        for (uint i = 0; i < Global::LolCannon::UnderwaterMexDefs.length(); ++i) {
+            CCircuitDef@ d = ai.GetCircuitDef(Global::LolCannon::UnderwaterMexDefs[i]);
+            if (d !is null && d.id > 0 && d.id < n) tierByDef[d.id] = -1;
+        }
         const array<string> sides = { "armada", "cortex", "legion" };
         // 1 advanced fusions and advanced geothermals
         TierNames(1, UnitHelpers::GetAllAdvancedFusionReactors());
@@ -2720,6 +2733,7 @@ namespace LolCannon {
         const float arcMuzzle = ArcMuzzle(u.circuitDef);
         st.SetTierArc(arcMuzzle >= 0.0f ? AiMax(0, Global::LolCannon::ArcFireTierPenalty) : 0, AiMax(0.0f, arcMuzzle), Global::LolCannon::ArcStep);
         st.SetTierArcClearance(AiMax(0.0f, Global::LolCannon::ArcClearance));   // owner 2026-12-14: 16 elmos, as the site search
+        st.SetTierUnderwaterMex(Global::LolCannon::UnderwaterMexDepth);         // owner 2026-12-14: no underwater metal extractors
         // owner 2026-11-24: roster targets only within the height-aware reach, a target never held without a shot
         st.SetTierReach(AimHeight(u.circuitDef), Global::LolCannon::ReachMargin, Global::LolCannon::NoFireSeconds, Global::LolCannon::NoFireSkipSeconds);
         if (Global::LolCannon::ShieldMax <= 0) return;

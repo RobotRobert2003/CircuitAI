@@ -102,6 +102,9 @@ public:
 	// script's site search (LolCannon::ArcOk) uses; a blocked one falls `penalty` tiers and adds no
 	// metal to its area. penalty 0: off (the Starfall's high arc is not tested).
 	void SetTierArc(int penalty, float muzzle, float step);
+	// owner 2026-12-14 (RobotRobert: lolcannons fired at underwater metal extractors, the splash barely reaches
+	// them): a roster target that extracts metal on ground deeper than `depth` under water is skipped; < 0 off
+	void SetTierUnderwaterMex(float depth) { tierUwMexDepth = depth; }
 	// owner 2026-12-14: the shell must pass this many elmos over the ground (CannonArcBlockClear)
 	void SetTierArcClearance(float clearance) { tierArcClearance = std::max(0.f, clearance); }
 	// Owner 2026-11-24 (Starfall held a target 6020 away that its shells could not reach):
@@ -308,6 +311,7 @@ private:
 	float tierArcMuzzle = 120.f;
 	float tierArcStep = 48.f;
 	float tierArcClearance = 0.f;
+	float tierUwMexDepth = -1.f;      // off until the script sets it (SetTierUnderwaterMex)
 	std::unordered_map<int, int> tierArcLogged;           // candidate id -> blocked distance last logged (0 clear)
 	std::unordered_set<long long> tierArcChainLogged;    // (blocked id, chain seed id) pairs already logged
 	std::vector<int> tierArcBase;                         // this scan, per candidate: its tier before the arc penalty, -1 arc clear

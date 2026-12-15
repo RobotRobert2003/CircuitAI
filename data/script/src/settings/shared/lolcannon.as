@@ -84,6 +84,12 @@ namespace LolCannon {
     // and the falling half of its flight, in the site search and in fire-target choice alike (aiBattle.CannonArcBlockClear; the last 96 elmos before the target,
     // where the shell comes down onto the target's ground, keep the plain test). 0 = the old test.
     float ArcClearance = 16.0f;
+    // owner 2026-12-14 (RobotRobert: lolcannons targeted underwater metal extractors, T1 and T2; the splash
+    // barely touches them and they are very bad targets): the naval T2 extractors below are off the fire roster,
+    // and any metal extractor standing in water deeper than UnderwaterMexDepth elmos (a T1 one built on the
+    // sea floor) is skipped, as a fire target and as a site-search aim point. UnderwaterMexDepth < 0: off.
+    array<string> UnderwaterMexDefs = { "armuwmme", "coruwmme", "leganavalmex" };
+    float UnderwaterMexDepth = 0.0f;
     float ArcMuzzleRagnarok = 133.0f;   // armvulc.s3o flare piece
     float ArcMuzzleCalamity = 118.0f;   // corbuzz.s3o spindle (its six flares turn round it, 59..177)
     int ArcCacheSeconds = 120;
