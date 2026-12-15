@@ -202,6 +202,20 @@ namespace Sea {
             // D-343: finished yards (own and teammates') within this distance of a
             // new SEA reservation are path-checked; farther yards cannot be affected.
             float YardPathRadius = 2500.0f;
+            // Owner 2026-12-15 (narrow sea spawns: 8 Horses, Rock Jungle, Erebos
+            // Lakes): size each shipyard berth's exit by the biggest hull it
+            // builds, not by the yard: hull half-width (68 for a flagship's
+            // 136-elmo move footprint) + FlagshipLaneClearance each side, for
+            // FlagshipLaneLength straight past the yard front (the flagship turns
+            // after ~140 elmos at full speed). Then the flagship must still sail
+            // from the lane end to FlagshipEscapeRadius from the yard past every
+            // structure and reservation, at planning and for every later
+            // reservation (FlagshipPathCheck). Off: the old ExitLength x
+            // (yard width + 2*ExitMargin) lane and the 800-elmo straight probe.
+            bool FlagshipLane = false;
+            float FlagshipLaneLength = 300.0f;
+            float FlagshipLaneClearance = 12.0f;
+            float FlagshipEscapeRadius = 1800.0f;
             // D-343: when the planned turret block cannot fit behind the harbor,
             // search rings around the shipyard and shrink the block (4x4 to 2x2).
             bool DynamicTurrets = true;
@@ -277,6 +291,20 @@ namespace Sea {
             int T2EconomyCaretakerTarget = 2;
             int T2EconomyArmadaFusionTarget = 4;
             int T2EconomyOtherFusionTarget = 6;
+            // Owner 2026-12-15: the T2 template is one of two compact blueprints,
+            // each 4 naval fusions + 8 advanced naval converters + 8 (strip,
+            // 592x304) or 9 (square, 432x416) naval turrets, laid so at least
+            // CompactReachShare of the turrets reach every fusion and converter.
+            // Sites are searched in rings round the harbour (rear first, then
+            // the sides, then forward), CompactTemplateRingStep apart out to
+            // EconomyBlockRadius; the flagship's escape vetoes a site. The plan
+            // waits for the first T2 berth (at most CompactBerthWaitSeconds) so
+            // the yard and its lane are reserved first.
+            bool CompactTemplate = false;
+            float CompactReachShare = 0.8f;
+            float CompactTemplateInner = 256.0f;
+            float CompactTemplateRingStep = 96.0f;
+            int CompactBerthWaitSeconds = 90;
             // Owner 2026-12-13: FRONT-style eco pad when the T2 template never fits (systems/sea/sea_eco_pad.as).
             bool EcoPad = false;
             int EcoPadAfterSweeps = 2;           // failed 84-probe template sweeps (~40 s each) before the fallback

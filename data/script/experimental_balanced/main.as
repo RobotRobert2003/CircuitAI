@@ -477,6 +477,8 @@ namespace Main {
         Global::RoleSettings::Sea::SeaplaneBranchChance = .45f;
         Global::RoleSettings::Sea::T2EconomyTemplate = true;
         Global::RoleSettings::Sea::EcoPad = true;   // owner 2026-12-13: FRONT-style fallback pad
+        Global::RoleSettings::Sea::FlagshipLane = true;     // owner 2026-12-15: flagship-sized yard exits
+        Global::RoleSettings::Sea::CompactTemplate = true;  // owner 2026-12-15: 4 fusion / 8 converter blueprints
         // Keep the 2x2 grid for compact fallback sites.
         Global::RoleSettings::Sea::EconomyTurretSide = 2;
         Global::RoleSettings::Sea::T2EconomyCaretakerTarget = 9;

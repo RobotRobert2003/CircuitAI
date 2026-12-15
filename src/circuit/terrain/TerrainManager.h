@@ -149,6 +149,12 @@ public:
 	bool IsAreaVisible(const springai::AIFloat3& pos, float radius) const;
 	bool PlanNavalBerth(const std::string& key, CCircuitDef* cdef, const springai::AIFloat3& pos,
 	                    int facing, float length, float margin);
+	// Owner 2026-12-15: a berth whose exit lane is sized by the biggest hull the
+	// yard builds (hull half-width + clearance each side, `length` straight),
+	// and, when escape > 0, whose biggest hull can still sail from the lane end
+	// to `escape` elmos from the yard past every structure and reservation.
+	bool PlanNavalBerthLane(const std::string& key, CCircuitDef* cdef, const springai::AIFloat3& pos,
+	                        int facing, float length, float clearance, float escape);
 	bool CanNavalRoute(CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to);
 	void ReleasePersistentBuilding(int id);
 	int GetReservationState(int id) const; // -1 absent, 0 free, 1 claimed, 2 framed, 3 complete, 4 dead
@@ -309,6 +315,13 @@ public:
 	int NavalYardBlockMask(CCircuitDef* hull, const springai::AIFloat3& centre, float radius,
 		float exitLength, float lane, float rear);
 	bool NavalPath(CCircuitDef* hull, const springai::AIFloat3& from, const springai::AIFloat3& to, bool withReservations) const;
+	// Owner 2026-12-15: can `hull` sail from `mouth` to `radius` elmos from
+	// `centre` (out of the base)? IsNavalEscapeBlocked: terrain lets it out but
+	// structures or reservations do not. One bounded window; planning-time only.
+	bool NavalEscape(CCircuitDef* hull, const springai::AIFloat3& mouth, const springai::AIFloat3& centre,
+		float radius, bool withReservations) const;
+	bool IsNavalEscapeBlocked(CCircuitDef* hull, const springai::AIFloat3& mouth, const springai::AIFloat3& centre,
+		float radius) const;
 	// D-343: the nearest finished naval factory (own or allied) within radius,
 	// or (-1, 0, -1).
 	springai::AIFloat3 NearestFriendlyNavalYard(const springai::AIFloat3& pos, float radius);
@@ -451,6 +464,14 @@ public:
 	bool IsExitWalkable(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, float length) const;
 	// D-096: the cells a factory's exit lane covers (IsExitClear's rectangle)
 	bool ExitLaneCells(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, float length, float margin, int2& c1, int2& c2) const;
+	// IsExitClear's cell test over any lane rectangle: no standing structure,
+	// resource spot or planned footprint inside.
+	bool IsLaneCellsClear(const int2& c1, const int2& c2) const;
+	bool PlanNavalBerthEx(const std::string& key, CCircuitDef* cdef, const springai::AIFloat3& pos,
+		int facing, float length, float margin, float clearance, float escape);
+	// The local water window NavalPath and NavalEscape flood (D-343).
+	bool NavalWindow(CCircuitDef* hull, int x1, int z1, int x2, int z2, bool withReservations,
+		std::vector<char>& open, int& clearance) const;
 	// D-096: the exit lanes of every planned and standing factory of the layout;
 	// nothing is packed into one
 	std::vector<layout_rank::CellRect> FactoryExitLanes() const;
@@ -460,6 +481,9 @@ public:
 	int PackNearGroupMost(int zone, CCircuitDef* cdef, int nanoGroup, int facing, float reach, float flush, int group, const springai::AIFloat3& seed);
 	// slots of a group (standing or planned) within radius of pos
 	int CountGroupSlotsWithin(int group, const springai::AIFloat3& pos, float radius) const;
+	// slots of a group that reach every slot of two other groups (Owner 2026-12-15)
+	int CountGroupSlotsReachingGroups(int group, int targetA, int targetB, float reach) const;
+	bool IsNavalEscapeClear(CCircuitDef* hull, const springai::AIFloat3& mouth, const springai::AIFloat3& centre, float radius) const;
 	// The dry run of PackNearGroup: would a footprint fit? Nothing is marked.
 	bool CanPackNearGroup(int zone, CCircuitDef* cdef, int nanoGroup, int facing, float maxReach, float minNanoDist);
 	int PackNearBuiltPower(int zone, CCircuitDef* cdef, int nanoGroup, int facing,

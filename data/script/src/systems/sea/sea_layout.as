@@ -7,6 +7,10 @@ namespace SeaLayout {
         int slot = -1, exitZone = 0, facing = 0, unit = -1;
         int cursor = 0, nextSearch = 0, oldUnit = -1, supportSince = -1;
         int reasonNext = 0;
+        // Owner 2026-12-15: terrain-only flagship escape from this berth's
+        // mouth (-1 unknown, 0 no, 1 yes). Water never changes, so one flood
+        // fill per berth; not saved (recomputed after load).
+        int escapeTerrain = -1;
         bool active = false, exited = false, retired = false;
         AIFloat3 centre, anchor;
     }
@@ -297,6 +301,27 @@ namespace SeaLayout {
         if (side=="legion") return ai.GetCircuitDef("leganavyflagship");
         return ai.GetCircuitDef(side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship");
     }
+    // Owner 2026-12-15: the protected straight exit beyond a yard front.
+    float LaneLength() {
+        return Global::RoleSettings::Sea::FlagshipLane ? Global::RoleSettings::Sea::FlagshipLaneLength
+            : Global::RoleSettings::Sea::ExitLength;
+    }
+    // Owner 2026-12-15: the first T2 berth has a site, or has searched long
+    // enough; the compact T2 template waits for it so the yard and its lane
+    // are reserved first. O(berths).
+    int firstTechBerthFrame=-1;
+    bool TechBerthSettled() {
+        bool any=false;
+        for (uint i=0;i<berths.length();++i) {
+            Berth@ b=berths[i];
+            if (b.retired || !UnitHelpers::IsT2Shipyard(b.name)) continue;
+            if (b.slot>=0 || b.active) return true;
+            any=true;
+        }
+        if (!any) return false;
+        if (firstTechBerthFrame<0) firstTechBerthFrame=ai.frame;
+        return ai.frame-firstTechBerthFrame>=Global::RoleSettings::Sea::CompactBerthWaitSeconds*SECOND;
+    }
     // Nearest water point at most `along` from p in direction f, stepping back.
     AIFloat3 WaterAlong(const AIFloat3 &in p, int f, float along) {
         for (float d=along; d>=128.0f; d-=128.0f) {
@@ -322,10 +347,18 @@ namespace SeaLayout {
             if (b.slot<0 || b.retired) continue;
             CCircuitDef@ yard=ai.GetCircuitDef(b.name); if (yard is null) continue;
             const float halfDepth=float(yard.GetFootprintZ())*4.0f;
-            const AIFloat3 mouth=LayoutHelpers::Offset(b.centre,b.facing,0,halfDepth+Global::RoleSettings::Sea::ExitLength);
+            const AIFloat3 mouth=LayoutHelpers::Offset(b.centre,b.facing,0,halfDepth+LaneLength());
             if (aiBattle.Height(mouth)>=0) continue;
-            const AIFloat3 lane=WaterAlong(mouth,b.facing,Global::RoleSettings::Sea::LanePathDistance);
-            if (lane.x>=0 && aiTerrainMgr.IsNavalPathReservationBlocked(hull,mouth,lane)) mask|=1<<(2*i);
+            const float escape=Global::RoleSettings::Sea::FlagshipEscapeRadius;
+            if (Global::RoleSettings::Sea::FlagshipLane && escape>0 && UnitHelpers::IsT2Shipyard(b.name)) {
+                // Owner 2026-12-15: the flagship's way out of the base, not
+                // only 800 elmos straight ahead. Terrain part cached per berth.
+                if (b.escapeTerrain<0) b.escapeTerrain=aiTerrainMgr.NavalEscape(hull,mouth,b.centre,escape,false) ? 1 : 0;
+                if (b.escapeTerrain==1 && !aiTerrainMgr.NavalEscape(hull,mouth,b.centre,escape,true)) mask|=1<<(2*i);
+            } else {
+                const AIFloat3 lane=WaterAlong(mouth,b.facing,Global::RoleSettings::Sea::LanePathDistance);
+                if (lane.x>=0 && aiTerrainMgr.IsNavalPathReservationBlocked(hull,mouth,lane)) mask|=1<<(2*i);
+            }
             for (int k=0;k<3;++k) {
                 const AIFloat3 q=LayoutHelpers::Offset(b.centre,b.facing,k==0 ? 0.0f : (k==1 ? 400.0f : -400.0f),-Global::RoleSettings::Sea::RearPathDistance);
                 if (aiBattle.Height(q)>=-8.0f) continue;
@@ -341,7 +374,7 @@ namespace SeaLayout {
         CCircuitDef@ hull=PathHull(); if (hull is null) return state;
         state.berths=BerthBlockMask(hull);
         state.yards=aiTerrainMgr.NavalYardBlockMask(hull,near,Global::RoleSettings::Sea::YardPathRadius,
-            Global::RoleSettings::Sea::ExitLength,Global::RoleSettings::Sea::LanePathDistance,Global::RoleSettings::Sea::RearPathDistance);
+            LaneLength(),Global::RoleSettings::Sea::LanePathDistance,Global::RoleSettings::Sea::RearPathDistance);
         return state;
     }
     // The baseline for this frame, measured on first use. Failed candidates
@@ -420,7 +453,12 @@ namespace SeaLayout {
                 const AIFloat3 snapped=aiTerrainMgr.GetReservationPos(b.slot);
                 aiTerrainMgr.SetLayoutInt(b.key+".x",int(snapped.x)); aiTerrainMgr.SetLayoutInt(b.key+".z",int(snapped.z));
             } else {
-                if (!aiTerrainMgr.PlanNavalBerth(b.key,d,p,f,Global::RoleSettings::Sea::ExitLength,Global::RoleSettings::Sea::ExitMargin)) continue;
+                const bool planned=Global::RoleSettings::Sea::FlagshipLane
+                    ? aiTerrainMgr.PlanNavalBerthLane(b.key,d,p,f,Global::RoleSettings::Sea::FlagshipLaneLength,
+                        Global::RoleSettings::Sea::FlagshipLaneClearance,
+                        UnitHelpers::IsT2Shipyard(b.name) ? Global::RoleSettings::Sea::FlagshipEscapeRadius : 0.0f)
+                    : aiTerrainMgr.PlanNavalBerth(b.key,d,p,f,Global::RoleSettings::Sea::ExitLength,Global::RoleSettings::Sea::ExitMargin);
+                if (!planned) continue;
                 b.slot=aiTerrainMgr.GetLayoutInt(b.key+".slot",-1); b.exitZone=aiTerrainMgr.GetLayoutInt(b.key+".exit",0);
             }
             b.facing=f; b.centre=aiTerrainMgr.GetReservationPos(b.slot);
@@ -428,8 +466,9 @@ namespace SeaLayout {
                 aiTerrainMgr.ReleasePersistentBuilding(b.slot); aiTerrainMgr.ReleaseZone(b.exitZone);
                 b.slot=-1; b.exitZone=0; continue;
             }
-            Save(b);
-            GenericHelpers::LogUtil("[SEA][Layout] berth "+b.key+" "+b.name+" at="+int(b.centre.x)+","+int(b.centre.z)+" facing="+f,1);
+            Save(b); b.escapeTerrain=-1;
+            GenericHelpers::LogUtil("[SEA][Layout] berth "+b.key+" "+b.name+" at="+int(b.centre.x)+","+int(b.centre.z)+" facing="+f
+                +" lane="+int(LaneLength()),1);
             return true;
         }
         return false;

@@ -2500,39 +2500,74 @@ bool CTerrainManager::CanNavalRoute(CCircuitDef* cdef, const AIFloat3& from, con
 bool CTerrainManager::PlanNavalBerth(const std::string& key, CCircuitDef* cdef,
         const AIFloat3& pos, int facing, float length, float margin)
 {
+	return PlanNavalBerthEx(key, cdef, pos, facing, length, margin, -1.f, 0.f);
+}
+
+bool CTerrainManager::PlanNavalBerthLane(const std::string& key, CCircuitDef* cdef,
+        const AIFloat3& pos, int facing, float length, float clearance, float escape)
+{
+	if ((clearance < 0.f) || (clearance > 256.f) || (escape < 0.f) || (escape > 2400.f)) return false;
+	return PlanNavalBerthEx(key, cdef, pos, facing, length, 0.f, clearance, escape);
+}
+
+bool CTerrainManager::PlanNavalBerthEx(const std::string& key, CCircuitDef* cdef,
+        const AIFloat3& pos, int facing, float length, float margin, float clearance, float escape)
+{
 	if (!layoutEnabled || cdef == nullptr || facing < 0 || facing > 3 || length <= 0.f
 	    || length > 2048.f || margin < 0.f || margin > 256.f
 	    || !CanReserveBuilding(cdef, pos, facing)) return false;
 	const AIFloat3 p = Pos2BuildPos(cdef, pos, facing);
 	const float halfDepth = cdef->GetDef()->GetZSize() * SQUARE_SIZE * .5f;
-	const float halfWidth = cdef->GetDef()->GetXSize() * SQUARE_SIZE * .5f + margin;
 	const AIFloat3 forward(facing == 1 ? 1.f : facing == 3 ? -1.f : 0.f, 0.f,
 	                      facing == 0 ? 1.f : facing == 2 ? -1.f : 0.f);
 	bool hasShip = false;
 	float hullHalf = 0.f, draft = 0.f;
+	CCircuitDef* biggest = nullptr;
 	for (const auto id : cdef->GetBuildOptions()) {
 		auto* product = circuit->GetCircuitDef(id);
 		if (product == nullptr || !product->IsMobile() || product->GetDef()->IsAbleToFly()) continue;
 		std::unique_ptr<MoveData> move(product->GetDef()->GetMoveData());
 		if (!move || move->GetSpeedModClass() != MoveDef::Ship) continue;
 		hasShip = true;
-		hullHalf = std::max(hullHalf, float(std::max(move->GetXSize(), move->GetZSize())) * SQUARE_SIZE * .5f);
+		const float half = float(std::max(move->GetXSize(), move->GetZSize())) * SQUARE_SIZE * .5f;
+		if ((biggest == nullptr) || (half > hullHalf)) biggest = product;
+		hullHalf = std::max(hullHalf, half);
 		draft = std::max(draft, move->GetDepth());
 		if (!CanNavalRoute(product, p, p + forward * (halfDepth + length))) return false;
 	}
+	// Legacy berth: the yard's width plus margin. Lane berth (owner 2026-12-15,
+	// narrow sea spawns): the biggest hull this yard builds plus `clearance`
+	// each side, e.g. a flagship's 136-elmo move footprint + 12 = 160 wide.
+	const bool lane = clearance >= 0.f;
+	const float halfWidth = lane ? hullHalf + clearance
+	    : cdef->GetDef()->GetXSize() * SQUARE_SIZE * .5f + margin;
 	if (!hasShip || hullHalf > halfWidth) return false;
 	const auto elevation = [this](float x, float z) {
 		return geom::is_in_map(AIFloat3(x,0.f,z)) ? areaData->GetElevationAt(x,z)
 		    : std::numeric_limits<float>::quiet_NaN();
 	};
-	if (!naval::Corridor(p.x,p.z,facing,halfDepth+length,hullHalf,draft,elevation)
-	    || !IsExitClear(cdef,p,facing,length,margin)) return false;
+	if (!naval::Corridor(p.x,p.z,facing,halfDepth+length,hullHalf,draft,elevation)) return false;
 	int2 low, high;
-	if (!ExitLaneCells(cdef,p,facing,length,margin,low,high) || IsAllyLayoutRectBlocked(low,high)) return false;
+	if (lane) {
+		if (!RectCells(p + forward * (halfDepth + length * .5f), facing, halfWidth, length * .5f, low, high)
+		    || !IsLaneCellsClear(low, high)) return false;
+	} else if (!IsExitClear(cdef,p,facing,length,margin)
+	    || !ExitLaneCells(cdef,p,facing,length,margin,low,high)) return false;
+	if (IsAllyLayoutRectBlocked(low,high)) return false;
 	const int slot = ReservePersistentBuilding(cdef,p,facing);
 	if (slot < 0) return false;
 	const int exit = ReserveZone(p + forward * (halfDepth + length*.5f), facing, halfWidth, length*.5f, true);
 	if (exit <= 0) { ReleasePersistentBuilding(slot); return false; }
+	// The flagship must still leave the base with the yard standing: terrain
+	// lets it out, so the yard's own footprint or an earlier reservation must
+	// not wall the escape. A pocket the hull cannot leave at all is refused.
+	if (lane && (escape > 0.f) && (biggest != nullptr)) {
+		const AIFloat3 mouth = p + forward * (halfDepth + length);
+		if (!NavalEscape(biggest, mouth, p, escape, true)) {
+			ReleaseZone(exit); ReleasePersistentBuilding(slot);
+			return false;
+		}
+	}
 	SetLayoutInt(key+".slot",slot);
 	SetLayoutInt(key+".exit",exit);
 	SetLayoutInt(key+".facing",facing);
@@ -5396,10 +5431,9 @@ bool CTerrainManager::IsNavalPathReservationBlocked(CCircuitDef* hull, const AIF
 	return NavalPath(hull, from, to, false) && !NavalPath(hull, from, to, true);
 }
 
-bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const AIFloat3& to, bool withReservations) const
+bool CTerrainManager::NavalWindow(CCircuitDef* hull, int x1, int z1, int x2, int z2, bool withReservations,
+	std::vector<char>& open, int& clearance) const
 {
-	performance::Scope measured(circuit, performance::POCKET);
-	SSlowCall slow("IsNavalPathClear", circuit);
 	// D-343: SEA reserves turrets and economy anywhere on flat water, so a new
 	// footprint must not cut the flagship off between its yard mouth and the
 	// sea lane (or the rear repair area). CanNavalRoute only compares terrain
@@ -5412,17 +5446,6 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 	if ((mobile == nullptr) || !mobile->canFloat) {
 		return false;
 	}
-	// Ships: their negative draft. Hovers: water only (D-340's rule).
-	const float elevationLimit = std::min(mobile->maxElevation, 0.f);
-	constexpr float CELL = float(base_layout::CELL_ELMOS);
-	const int fromX = int(from.x / CELL), fromZ = int(from.z / CELL);
-	const int toX = int(to.x / CELL), toZ = int(to.z / CELL);
-	const int clearance = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
-	const int snap = clearance + 4;
-	const int pad = 2 * clearance + 24;  // 384+ elmos of water beside the straight line
-	const int x1 = std::max(0, std::min(fromX, toX) - pad), z1 = std::max(0, std::min(fromZ, toZ) - pad);
-	const int x2 = std::min(blockingMap.columns, std::max(fromX, toX) + pad + 1);
-	const int z2 = std::min(blockingMap.rows, std::max(fromZ, toZ) + pad + 1);
 	const int w = x2 - x1, h = z2 - z1;
 	// A planning query spans one harbor (a few thousand elmos). Refuse a
 	// map-sized window rather than spend tens of milliseconds on it.
@@ -5430,7 +5453,11 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 	if ((w <= 0) || (h <= 0) || (w * h > MAX_CELLS)) {
 		return false;
 	}
-	std::vector<char> open(std::size_t(w) * h, 0);
+	// Ships: their negative draft. Hovers: water only (D-340's rule).
+	const float elevationLimit = std::min(mobile->maxElevation, 0.f);
+	constexpr float CELL = float(base_layout::CELL_ELMOS);
+	clearance = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
+	open.assign(std::size_t(w) * h, 0);
 	for (int z = 0; z < h; ++z) {
 		for (int x = 0; x < w; ++x) {
 			const int cx = x1 + x, cz = z1 + z;
@@ -5439,6 +5466,9 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 			open[z * w + x] = (std::isfinite(elevation) && (elevation <= elevationLimit) && !structure) ? 1 : 0;
 		}
 	}
+	if (!withReservations) {
+		return true;
+	}
 	const auto close = [&](int ax1, int az1, int ax2, int az2) {
 		for (int z = std::max(az1, z1); z < std::min(az2, z2); ++z) {
 			for (int x = std::max(ax1, x1); x < std::min(ax2, x2); ++x) {
@@ -5446,9 +5476,6 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 			}
 		}
 	};
-	if (!withReservations) {
-		return layout_rank::HullPathClear(open, w, h, fromX - x1, fromZ - z1, toX - x1, toZ - z1, clearance, snap);
-	}
 	// Own slots, planned or served: each becomes a footprint. O(reservations).
 	for (const auto& kv : reservations) {
 		const SReservation& r = kv.second;
@@ -5463,7 +5490,69 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 			allied_layout::Reservations::SLOT, {x1, z1, x2, z2},
 			[&](const allied_layout::Rect& r) { close(r.x1, r.z1, r.x2, r.z2); });
 	}
-	return layout_rank::HullPathClear(open, w, h, fromX - x1, fromZ - z1, toX - x1, toZ - z1, clearance, snap);
+	return true;
+}
+
+bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const AIFloat3& to, bool withReservations) const
+{
+	performance::Scope measured(circuit, performance::POCKET);
+	SSlowCall slow("IsNavalPathClear", circuit);
+	if ((hull == nullptr) || (hull->GetDef() == nullptr)) {
+		return false;
+	}
+	constexpr float CELL = float(base_layout::CELL_ELMOS);
+	const int fromX = int(from.x / CELL), fromZ = int(from.z / CELL);
+	const int toX = int(to.x / CELL), toZ = int(to.z / CELL);
+	const int hullCells = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
+	const int snap = hullCells + 4;
+	const int pad = 2 * hullCells + 24;  // 384+ elmos of water beside the straight line
+	const int x1 = std::max(0, std::min(fromX, toX) - pad), z1 = std::max(0, std::min(fromZ, toZ) - pad);
+	const int x2 = std::min(blockingMap.columns, std::max(fromX, toX) + pad + 1);
+	const int z2 = std::min(blockingMap.rows, std::max(fromZ, toZ) + pad + 1);
+	std::vector<char> open;
+	int clearance = 0;
+	if (!NavalWindow(hull, x1, z1, x2, z2, withReservations, open, clearance)) {
+		return false;
+	}
+	return layout_rank::HullPathClear(open, x2 - x1, z2 - z1, fromX - x1, fromZ - z1, toX - x1, toZ - z1, clearance, snap);
+}
+
+bool CTerrainManager::NavalEscape(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius,
+	bool withReservations) const
+{
+	// Owner 2026-12-15 (narrow sea spawns): the flagship must be able to sail
+	// from the yard mouth out of its base, past any channel the harbour opens
+	// on, not only 800 elmos straight ahead. One window of (radius + pad) round
+	// the base; O(window cells), at most MAX_CELLS. Planning-time only.
+	performance::Scope measured(circuit, performance::POCKET);
+	SSlowCall slow("NavalEscape", circuit);
+	if ((hull == nullptr) || (hull->GetDef() == nullptr) || (radius <= 0.f)) {
+		return false;
+	}
+	constexpr float CELL = float(base_layout::CELL_ELMOS);
+	const int hullCells = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
+	const int snap = hullCells + 4;
+	const int r = int(radius / CELL);
+	const int pad = 2 * hullCells + 4;
+	const int cx = int(centre.x / CELL), cz = int(centre.z / CELL);
+	const int x1 = std::max(0, cx - r - pad), z1 = std::max(0, cz - r - pad);
+	const int x2 = std::min(blockingMap.columns, cx + r + pad + 1);
+	const int z2 = std::min(blockingMap.rows, cz + r + pad + 1);
+	std::vector<char> open;
+	int clearance = 0;
+	if (!NavalWindow(hull, x1, z1, x2, z2, withReservations, open, clearance)) {
+		return false;
+	}
+	// The map edge is not open sea: a window clipped by it simply has no cell
+	// beyond the radius on that side.
+	return layout_rank::HullEscapeClear(open, x2 - x1, z2 - z1, int(mouth.x / CELL) - x1, int(mouth.z / CELL) - z1,
+		cx - x1, cz - z1, r, clearance, snap);
+}
+
+bool CTerrainManager::IsNavalEscapeBlocked(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius) const
+{
+	// Only an escape that terrain allows can be blamed on reservations (D-343's rule).
+	return NavalEscape(hull, mouth, centre, radius, false) && !NavalEscape(hull, mouth, centre, radius, true);
 }
 
 bool CTerrainManager::IsNavalFactoryDef(CCircuitDef* def) const
@@ -5601,6 +5690,42 @@ int CTerrainManager::NavalYardBlockMask(CCircuitDef* hull, const AIFloat3& centr
 	return mask;
 }
 
+bool CTerrainManager::IsNavalEscapeClear(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius) const
+{
+	return NavalEscape(hull, mouth, centre, radius, true);
+}
+
+int CTerrainManager::CountGroupSlotsReachingGroups(int group, int targetA, int targetB, float reach) const
+{
+	// Owner 2026-12-15 (T2 eco blueprints): how many slots of `group` reach
+	// every slot of targetA and targetB (2D centre distance <= reach; the
+	// engine also adds the buildee's radius, which covers a seabed fusion's
+	// depth). O(G*T) for G group slots and T target slots; planning-time only.
+	if ((group == 0) || (reach <= 0.f)) {
+		return 0;
+	}
+	std::vector<AIFloat3> targets;
+	std::vector<AIFloat3> members;
+	for (const auto& kv : reservations) {
+		const SReservation& r = kv.second;
+		if (r.group == group) {
+			members.push_back(r.pos);
+		} else if ((r.group != 0) && ((r.group == targetA) || (r.group == targetB))) {
+			targets.push_back(r.pos);
+		}
+	}
+	const float sq = SQUARE(reach);
+	int n = 0;
+	for (const AIFloat3& m : members) {
+		bool all = true;
+		for (const AIFloat3& t : targets) {
+			if (m.SqDistance2D(t) > sq) { all = false; break; }
+		}
+		n += all ? 1 : 0;
+	}
+	return n;
+}
+
 int CTerrainManager::CountGroupSlotsWithin(int group, const AIFloat3& pos, float radius) const
 {
 	int n = 0;
@@ -5715,6 +5840,16 @@ bool CTerrainManager::IsExitClear(CCircuitDef* cdef, const AIFloat3& pos, int fa
 	if (!ExitLaneCells(cdef, pos, facing, length, margin, c1, c2)) {
 		return false;
 	}
+	if (!IsLaneCellsClear(c1, c2)) {
+		return false;
+	}
+	// Owner 2026-12-08: a gantry's exit must also be walkable ground for its largest units
+	// (Swirly Rock: gantry 9593's lane dropped off the plateau rim); last, the dearest test
+	return IsExitWalkable(cdef, pos, facing, length);
+}
+
+bool CTerrainManager::IsLaneCellsClear(const int2& c1, const int2& c2) const
+{
 	for (int z = c1.y; z < c2.y; ++z) {
 		for (int x = c1.x; x < c2.x; ++x) {
 			// D-092: a layout zone marks every cell RESERVED; that mark alone is open
@@ -5751,9 +5886,7 @@ bool CTerrainManager::IsExitClear(CCircuitDef* cdef, const AIFloat3& pos, int fa
 			return false;
 		}
 	}
-	// Owner 2026-12-08: a gantry's exit must also be walkable ground for its largest units
-	// (Swirly Rock: gantry 9593's lane dropped off the plateau rim); last, the dearest test
-	return IsExitWalkable(cdef, pos, facing, length);
+	return true;
 }
 
 int CTerrainManager::PickMost(int zone, CCircuitDef* cdef, int nanoGroup, int facing, float reach, float flush, const AIFloat3& seed, AIFloat3& outPos) const
