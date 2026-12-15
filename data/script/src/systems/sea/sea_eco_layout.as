@@ -286,8 +286,9 @@ namespace SeaEcoLayout {
     // Sea::CompactReachShare of its turrets reach every fusion and converter.
     // Measured offline on the real maps: strip 592x304 (8/8 turrets reach all,
     // worst 381 elmos), square 432x416 (9/9, worst 351).
-    float AcrossOf(CCircuitDef@ d, int facing) { return float(facing%2==0 ? d.GetFootprintX() : d.GetFootprintZ())*8.0f; }
-    float AlongOf(CCircuitDef@ d, int facing) { return float(facing%2==0 ? d.GetFootprintZ() : d.GetFootprintX())*8.0f; }
+    // Footprints are in 16-elmo units (TemplateShape's half-cell rule).
+    float AcrossOf(CCircuitDef@ d, int facing) { return float(facing%2==0 ? d.GetFootprintX() : d.GetFootprintZ())*16.0f; }
+    float AlongOf(CCircuitDef@ d, int facing) { return float(facing%2==0 ? d.GetFootprintZ() : d.GetFootprintX())*16.0f; }
     class CompactItem {
         int kind; float across, along; // kind 0 converter, 1 fusion, 2 turret
         CompactItem(int k, float a, float l) { kind=k; across=a; along=l; }
