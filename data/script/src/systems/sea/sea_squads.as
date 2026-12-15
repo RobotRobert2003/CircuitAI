@@ -68,6 +68,8 @@ namespace SeaSquads {
         AIFloat3 goal(-1,0,-1);
         array<AIFloat3> endpoints;
         int selected=-1;
+        int refreshFrame=-100000;
+        bool shipyard=false;
     }
     dictionary endpointAssignments;
     int BreakoutThreshold(Squad@ s) {
@@ -555,11 +557,47 @@ namespace SeaSquads {
         endpoints.insertLast(point);
         return true;
     }
-    bool DedicatedEndpoints(int body,array<AIFloat3> &out endpoints) {
+    bool EnemyShipyardEndpoints(int body,array<AIFloat3> &out endpoints) {
         endpoints.resize(0);
+        const int contacts=aiBattle.GetSeaForceCount();
+        for (int pass=0;pass<2;++pass) {
+            for (int i=0;i<contacts;++i) {
+                const int flags=aiBattle.GetSeaForceFlags(i);
+                if ((flags&1)!=0 || aiBattle.GetSeaForceBody(i)!=body
+                    || (flags&8)==0 || (flags&32)==0
+                    || (((flags&128)!=0) != (pass==1))) continue;
+                CCircuitDef@ definition=ai.GetCircuitDef(aiBattle.GetSeaForceDefId(i));
+                if (definition is null
+                    || (!UnitHelpers::IsT1Shipyard(definition.GetName())
+                        && !UnitHelpers::IsT2Shipyard(definition.GetName()))) continue;
+                InsertEndpoint(endpoints,aiBattle.GetSeaForcePos(i));
+            }
+            if (endpoints.length()>0) return true;
+        }
+        return false;
+    }
+    void SortEndpoints(array<AIFloat3> &inout endpoints,
+        const AIFloat3 &in axisStart,const AIFloat3 &in axisEnd) {
+        for (uint i=1;i<endpoints.length();++i) {
+            const AIFloat3 point=endpoints[i]; uint at=i;
+            while (at>0 && CoverageLanes::Side(endpoints[at-1],axisStart,axisEnd)
+                >CoverageLanes::Side(point,axisStart,axisEnd)) {
+                endpoints[at]=endpoints[at-1]; --at;
+            }
+            endpoints[at]=point;
+        }
+    }
+    bool DedicatedEndpoints(int body,array<AIFloat3> &out endpoints,bool &out shipyard) {
+        endpoints.resize(0);
+        shipyard=false;
         AIFloat3 axisStart,axisEnd;
         CoverageLanes::Load();
         if (!CoverageLanes::Axis(axisStart,axisEnd)) return false;
+        if (EnemyShipyardEndpoints(body,endpoints)) {
+            shipyard=true;
+            SortEndpoints(endpoints,axisStart,axisEnd);
+            return true;
+        }
         array<AIFloat3>@ starts=Lanes::EnemyStarts();
         for (uint i=0;i<starts.length();++i) {
             if (!EnemySeaStart(starts[i])) continue;
@@ -577,14 +615,7 @@ namespace SeaSquads {
                 if (water.x>=0) InsertEndpoint(endpoints,water);
             }
         }
-        for (uint i=1;i<endpoints.length();++i) {
-            const AIFloat3 point=endpoints[i]; uint at=i;
-            while (at>0 && CoverageLanes::Side(endpoints[at-1],axisStart,axisEnd)
-                >CoverageLanes::Side(point,axisStart,axisEnd)) {
-                endpoints[at]=endpoints[at-1]; --at;
-            }
-            endpoints[at]=point;
-        }
+        SortEndpoints(endpoints,axisStart,axisEnd);
         return endpoints.length()>0;
     }
     bool DedicatedAssignment(int body,AIFloat3 &out endpoint,array<AIFloat3> &out endpoints,
@@ -593,23 +624,31 @@ namespace SeaSquads {
         if (!Global::RoleSettings::Sea::SquadOpposingStarts) return false;
         const string key=""+body;
         EndpointAssignment@ cached;
-        if (endpointAssignments.get(key,@cached) && cached !is null) {
+        if (endpointAssignments.get(key,@cached) && cached !is null
+            && ai.frame-cached.refreshFrame<SECOND) {
             endpoint=cached.goal; selected=cached.selected;
             for (uint i=0;i<cached.endpoints.length();++i) endpoints.insertLast(cached.endpoints[i]);
             return selected>=0;
         }
-        if (!DedicatedEndpoints(body,endpoints)) return false;
+        bool shipyard=false;
+        if (!DedicatedEndpoints(body,endpoints,shipyard)) return false;
         AIFloat3 axisStart,axisEnd; int rank=0,count=1;
         if (!CoverageLanes::Axis(axisStart,axisEnd)) return false;
         CoverageLanes::Seat(AiRole::SEA,axisStart,axisEnd,rank,count);
         selected=SeaMath::AssignedSector(rank,count,int(endpoints.length()));
         if (selected<0 || selected>=int(endpoints.length())) return false;
         endpoint=endpoints[selected];
+        const bool changed=cached is null || cached.shipyard!=shipyard
+            || cached.selected!=selected
+            || cached.endpoints.length()!=endpoints.length()
+            || MapHelpers::SqDist(cached.goal,endpoint)>1.0f;
         @cached=EndpointAssignment(); cached.goal=endpoint; cached.selected=selected;
+        cached.refreshFrame=ai.frame; cached.shipyard=shipyard;
         for (uint i=0;i<endpoints.length();++i) cached.endpoints.insertLast(endpoints[i]);
         endpointAssignments.set(key,@cached);
-        GenericHelpers::LogUtil("[SEA][Endpoint] team="+ai.teamId+" body="+body
+        if (changed) GenericHelpers::LogUtil("[SEA][Endpoint] team="+ai.teamId+" body="+body
             +" seat="+rank+"/"+count+" endpoint="+selected+"/"+endpoints.length()
+            +" source="+(shipyard ? "shipyard" : "start")
             +" goal="+int(endpoint.x)+","+int(endpoint.z),1);
         return true;
     }
@@ -713,21 +752,29 @@ namespace SeaSquads {
         return s !is null && s.assignedEndpoint>=0;
     }
     bool AssignedGoal(SeaOperations::Cohort@ g,AIFloat3 &out goal) {
-        Squad@ s=Of(g);
-        if (s is null || s.assignedEndpoint<0 || s.assignedEndpoint>=int(s.sectorEndpoints.length())) return false;
-        goal=s.sectorEndpoints[s.assignedEndpoint]; return true;
+        if (g is null) return false;
+        return AssignedGoalForBody(g.body,goal);
     }
     bool AssignedGoalForBody(int body,AIFloat3 &out goal) {
+        array<AIFloat3> endpoints; AIFloat3 endpoint(-1,0,-1); int selected=-1;
+        if (!DedicatedAssignment(body,endpoint,endpoints,selected)) return false;
         Squad@ s;
-        if (squads.get(""+body,@s) && s !is null && s.assignedEndpoint>=0
-            && s.assignedEndpoint<int(s.sectorEndpoints.length())) {
-            goal=s.sectorEndpoints[s.assignedEndpoint]; return true;
+        if (squads.get(""+body,@s) && s !is null) {
+            bool changed=s.assignedEndpoint!=selected
+                || s.sectorEndpoints.length()!=endpoints.length();
+            for (uint i=0;!changed && i<endpoints.length();++i)
+                changed=MapHelpers::SqDist(s.sectorEndpoints[i],endpoints[i])>1.0f;
+            if (changed) {
+                s.sectorEndpoints.resize(0);
+                for (uint i=0;i<endpoints.length();++i)
+                    s.sectorEndpoints.insertLast(endpoints[i]);
+                s.assignedEndpoint=selected;
+                s.hasStages=false;
+                s.stageRetry=0;
+            }
         }
-        // RR04 native surface combat does not create SeaOperations cohorts or
-        // SeaSquads. Sea lanes still need the same deterministic SEA-seat
-        // assignment rather than collapsing onto the nearest enemy water.
-        array<AIFloat3> endpoints; int selected=-1;
-        return DedicatedAssignment(body,goal,endpoints,selected);
+        goal=endpoint;
+        return true;
     }
     bool AttackGuide(SeaOperations::Cohort@ g,const AIFloat3 &in goal,array<AIFloat3> &inout points) {
         Squad@ s=Of(g);

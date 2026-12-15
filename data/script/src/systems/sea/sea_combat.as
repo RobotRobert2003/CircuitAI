@@ -1100,6 +1100,11 @@ namespace SeaCombat {
                 +ids.length(),1);
         }
         if (!aiMilitaryMgr.ReleaseGather(gather,ids)) return false;
+        if (packet.focusValid && !homeDefense) {
+            const string goalKey="sea.packet.goal."+packet.body;
+            aiTerrainMgr.SetLayoutInt(goalKey+".x",int(packet.focus.x));
+            aiTerrainMgr.SetLayoutInt(goalKey+".z",int(packet.focus.z));
+        }
         CommitPacketWave(packet,homeDefense);
         CommitPacketTierTwoWave(packet,homeDefense);
         if (packet.lightAssault) {
@@ -1113,9 +1118,45 @@ namespace SeaCombat {
             +" ships="+ids.length(),1);
         return true;
     }
+    void CaptureEndpointChanges() {
+        for (uint i=0;i<owned.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
+            if (!MainFleetUnit(unit) || unit is null || unit.task is null
+                || PacketTask(unit.task) || unit.task.IsExternalControlled()
+                || unit.task.GetType()==int(Task::Type::PLAYER)
+                || unit.task.GetType()==int(Task::Type::RETREAT)
+                || aiMilitaryMgr.IsSquadCasualtyRecoveryActive(unit.task)) continue;
+            IFighterTask@ fighter=cast<IFighterTask>(unit.task);
+            if (fighter is null || fighter.GetFightType()!=int(Task::FightType::ATTACK)
+                || harborDefenseUnits.exists(""+unit.id)) continue;
+            const int body=aiBattle.WaterBody(unit.GetPos(ai.frame),false);
+            AIFloat3 goal(-1,0,-1);
+            if (body<0 || !SeaSquads::AssignedGoalForBody(body,goal)) continue;
+            const string key="sea.packet.goal."+body;
+            const int oldX=aiTerrainMgr.GetLayoutInt(key+".x",-1);
+            const int oldZ=aiTerrainMgr.GetLayoutInt(key+".z",-1);
+            if (oldX<0 || oldZ<0) {
+                aiTerrainMgr.SetLayoutInt(key+".x",int(goal.x));
+                aiTerrainMgr.SetLayoutInt(key+".z",int(goal.z));
+                continue;
+            }
+            if (MapHelpers::SqDist(AIFloat3(float(oldX),0,float(oldZ)),goal)
+                <=256.0f*256.0f) continue;
+            IUnitTask@ gather=PacketMilitaryTask(unit);
+            if (gather is null || gather is unit.task
+                || !aiMilitaryMgr.TransferUnit(unit,gather)) continue;
+            aiTerrainMgr.SetLayoutInt(key+".x",int(goal.x));
+            aiTerrainMgr.SetLayoutInt(key+".z",int(goal.z));
+            GenericHelpers::LogUtil("[SEA][Endpoint] retarget body="+body
+                +" from="+oldX+","+oldZ+" to="+int(goal.x)+","+int(goal.z)
+                +" via rally",1);
+            return;
+        }
+    }
     void AdvanceNativeSurfacePackets() {
         if (ai.frame-packetTick<SECOND || !Global::RoleSettings::Sea::RR04Combat) return;
         packetTick=ai.frame;
+        CaptureEndpointChanges();
         CaptureNativeSurfacePackets();
         CaptureHarborRebuildPackets();
         array<string>@ keys=fleetPackets.getKeys();

@@ -1,0 +1,15 @@
+{
+  "stop_minute": 3,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "start-endpoint", "pattern": "\\[SEA\\]\\[Endpoint\\].* source=start", "scope": "any", "by_minute": 1},
+    {"key": "yard-endpoint", "pattern": "\\[SEA\\]\\[Endpoint\\].* source=shipyard", "scope": "any", "after_key": "start-endpoint", "by_minute": 1.5},
+    {"key": "retarget", "pattern": "\\[SEA\\]\\[Endpoint\\] retarget body=0 .* via rally", "scope": "any", "after_key": "yard-endpoint", "by_minute": 1.5}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}
