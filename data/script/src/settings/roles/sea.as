@@ -308,6 +308,9 @@ namespace Sea {
             // Owner 2026-12-15: compact search reach from the harbour (8 Horses:
             // the channel near the yard holds its exits, tidals and defences).
             float CompactTemplateRadius = 2200.0f;
+            // Owner 2026-12-15: the free cluster's reach for fusions and
+            // converters from its turret grid centre (turrets within 113).
+            float CompactClusterRadius = 287.0f;
             // Owner 2026-12-15: length of a standing yard's straight exit zone;
             // 0 keeps ExitLength (test lever for narrow channels).
             float YardExitCone = 0.0f;

@@ -338,6 +338,66 @@ namespace SeaEcoLayout {
         }
         return s;
     }
+    // Owner 2026-12-15 (8 Horses: the rigid strip and square found no flat,
+    // free seabed): any arrangement of 4 fusions, 8 converters and 8-9 turrets
+    // with 80% of the turrets reaching every fusion and converter. Turrets on
+    // a 3x3 grid (pitch = turret + 32) round p, then fusions, then converters
+    // on a 32-elmo lattice nearest p first, out to CompactClusterRadius
+    // (centre distance, so every turret within 113 of p reaches every piece
+    // within 287; TryCompact recounts the reach). Each spot: depth for its
+    // def, 16-elmo gaps to the pieces taken, then CanReserveBuilding. At most
+    // ~410 lattice points and 160 footprint tests. Null when short.
+    string ShapeName(int kind) { return kind==1 ? "strip" : kind==2 ? "square" : "cluster"; }
+    CompactShape@ Cluster(const AIFloat3 &in p, int facing, CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
+        CompactShape s; s.kind=3;
+        array<float> ta, tl, ha, hl;
+        int tests=0;
+        const float q=AiMax(AlongOf(nano,facing),AcrossOf(nano,facing))+32.0f;
+        for (int r=-1;r<=1;++r) for (int c=-1;c<=1;++c) {
+            const float a=float(c)*q, l=float(r)*q;
+            const AIFloat3 x=LayoutHelpers::Offset(p,facing,a,l);
+            if (aiBattle.Height(x)>=-12.0f) continue;
+            ++tests; if (!aiTerrainMgr.CanReserveBuilding(nano,x,facing)) continue;
+            s.items.insertLast(CompactItem(2,a,l));
+            ta.insertLast(a); tl.insertLast(l); ha.insertLast(AcrossOf(nano,facing)*.5f); hl.insertLast(AlongOf(nano,facing)*.5f);
+        }
+        if (s.items.length()<8) return null;
+        s.nanos=int(s.items.length());
+        const float reach=Global::RoleSettings::Sea::CompactClusterRadius;
+        array<float> la, ll;
+        for (float a=-reach;a<=reach;a+=32.0f) for (float l=-reach;l<=reach;l+=32.0f)
+            if (a*a+l*l<=reach*reach) { la.insertLast(a); ll.insertLast(l); }
+        // nearest first (insertion sort on squared radius; ~410 points)
+        for (uint i=1;i<la.length();++i) {
+            const float a=la[i], l=ll[i], d=a*a+l*l; int j=int(i)-1;
+            while (j>=0 && la[j]*la[j]+ll[j]*ll[j]>d) { la[j+1]=la[j]; ll[j+1]=ll[j]; --j; }
+            la[j+1]=a; ll[j+1]=l;
+        }
+        for (int kind=1;kind>=0;--kind) {
+            CCircuitDef@ d=kind==1 ? fusion : converter;
+            const int want=kind==1 ? 4 : 8;
+            const float hA=AcrossOf(d,facing)*.5f, hL=AlongOf(d,facing)*.5f, deep=kind==1 ? -26.0f : -16.0f;
+            int got=0;
+            for (uint i=0;i<la.length() && got<want && tests<160;++i) {
+                bool clear=true;
+                for (uint k=0;k<ta.length() && clear;++k)
+                    if (abs(la[i]-ta[k])<hA+ha[k]+16.0f && abs(ll[i]-tl[k])<hL+hl[k]+16.0f) clear=false;
+                if (!clear) continue;
+                const AIFloat3 x=LayoutHelpers::Offset(p,facing,la[i],ll[i]);
+                if (aiBattle.Height(x)>=deep) continue;
+                ++tests; if (!aiTerrainMgr.CanReserveBuilding(d,x,facing)) continue;
+                s.items.insertLast(CompactItem(kind,la[i],ll[i]));
+                ta.insertLast(la[i]); tl.insertLast(ll[i]); ha.insertLast(hA); hl.insertLast(hL);
+                ++got;
+            }
+            if (got<want) return null;
+        }
+        for (uint k=0;k<ta.length();++k) {
+            s.halfAcross=AiMax(s.halfAcross,abs(ta[k])+ha[k]);
+            s.halfAlong=AiMax(s.halfAlong,abs(tl[k])+hl[k]);
+        }
+        return s;
+    }
     bool TryCompact(const AIFloat3 &in p, const AIFloat3 &in harbor, int facing, int body, CCircuitUnit@ builder,
         CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion, CompactShape@ s) {
         if (aiBattle.Height(p)>=0 || (body>=0 && aiBattle.WaterBody(p,false)!=body)
@@ -372,7 +432,7 @@ namespace SeaEcoLayout {
                 if (compactDiag<10) {
                     ++compactDiag;
                     GenericHelpers::LogUtil("[SEA][EcoBlock] compact piece refused "+(it.kind==0 ? "C" : it.kind==1 ? "F" : "N")
-                        +"@"+int(q.x)+","+int(q.z)+" h="+int(aiBattle.Height(q))+" shape="+(s.kind==1 ? "strip" : "square")
+                        +"@"+int(q.x)+","+int(q.z)+" h="+int(aiBattle.Height(q))+" shape="+ShapeName(s.kind)
                         +" centre="+int(p.x)+","+int(p.z)+" why="+why+(allies.isEmpty() ? "" : " allies="+allies),1);
                 }
                 return false;
@@ -419,14 +479,14 @@ namespace SeaEcoLayout {
                     if (!aiTerrainMgr.CanReserveBuilding(d,q,facing))
                         row+=" "+(it.kind==0 ? "C" : it.kind==1 ? "F" : "N")+"@"+int(q.x)+","+int(q.z)+"h"+int(aiBattle.Height(q));
                 }
-                GenericHelpers::LogUtil("[SEA][EcoBlock] compact probe "+(s.kind==1 ? "strip" : "square")+" centre="+int(p.x)+","+int(p.z)
+                GenericHelpers::LogUtil("[SEA][EcoBlock] compact probe "+ShapeName(s.kind)+" centre="+int(p.x)+","+int(p.z)
                     +" facing="+facing+" reason="+reason+" conv="+aiTerrainMgr.GetGroupCount(b.converterBand,false)
                     +" refused:"+(row.isEmpty() ? " none alone" : row),1);
             }
             return false;
         }
         blocks.insertLast(b); SeaLayout::geometryFrame=-1; SeaLayout::Invalidate(); Save(blocks.length()-1);
-        GenericHelpers::LogUtil("[SEA][EcoBlock] compact "+(s.kind==1 ? "strip" : "square")+" centre="+int(p.x)+","+int(p.z)
+        GenericHelpers::LogUtil("[SEA][EcoBlock] compact "+ShapeName(s.kind)+" centre="+int(p.x)+","+int(p.z)
             +" team="+ai.teamId+" facing="+facing+" nanos="+s.nanos+" converters=8 fusions=4 reachAll="+reach
             +" along="+int(Along(p,harbor))+" zone="+b.zone,1);
         return true;
@@ -463,17 +523,25 @@ namespace SeaEcoLayout {
                         +(whys.isEmpty() ? "" : " refusedBy:"+whys),1);
                     return false;
                 }
-                perRing=4*AiMax(8,int(6.2831853f*r/128.0f));
+                perRing=5*AiMax(8,int(6.2831853f*r/128.0f));
                 if (c<perRing) break;
                 c-=perRing; ++ring; r+=step;
             }
             ++compactCursor;
-            const int variant=c%4, bearing=c/4, bearings=perRing/4;
+            const int variant=c%5, bearing=c/5, bearings=perRing/5;
             const float slice=6.2831853f/float(bearings);
             const float a=rear+float((bearing+1)/2)*slice*(bearing%2==0 ? 1.0f : -1.0f);
             const int facing=(direction+(variant%2))%4;
-            CompactShape@ s=Compact(variant<2 ? 2 : 1,nano,converter,fusion,facing);
             AIFloat3 p(harbor.x+cos(a)*r,0,harbor.z+sin(a)*r);
+            CompactShape@ s=null;
+            if (variant==4) {
+                // The free cluster: pieces wherever the seabed takes them (below).
+                p.x=floor(p.x/16.0f)*16.0f; p.z=floor(p.z/16.0f)*16.0f;
+                if (aiBattle.Height(p)>=-26.0f || (body>=0 && aiBattle.WaterBody(p,false)!=body)) { TemplateFailure(0); continue; }
+                compactMedium+=3;
+                @s=Cluster(p,facing,nano,converter,fusion);
+                if (s is null) { TemplateFailure(1); continue; }
+            } else @s=Compact(variant<2 ? 2 : 1,nano,converter,fusion,facing);
             // Snap the envelope edges to the reservation lattice.
             const float hx=facing%2==0 ? s.halfAcross : s.halfAlong, hz=facing%2==0 ? s.halfAlong : s.halfAcross;
             p.x=floor((p.x-hx)/16.0f)*16.0f+hx; p.z=floor((p.z-hz)/16.0f)*16.0f+hz;
