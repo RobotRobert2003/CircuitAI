@@ -600,16 +600,17 @@ namespace SeaEcoLayout {
     }
     void Tick() {
         Init();
-        SeaLayout::EarlyTechBerth();
         // Actual yards (including inherited/amphibious factories) keep their exits.
         for (uint i=0;i<SeaEconomy::productionFactories.length();++i) {
             CCircuitUnit@ factory=ai.GetTeamUnit(SeaEconomy::productionFactories[i]);
             if (factory is null || exits.exists(""+factory.id)) continue;
             const string key="sea.eco.exit."+factory.id;
             int zone=aiTerrainMgr.GetLayoutInt(key,0);
-            // Owner 2026-12-15: with flagship lanes a yard keeps the berth's lane length
-            // (the route beyond is the path check's), not the old 800.
-            if (zone==0) zone=aiTerrainMgr.ReserveExitCone(factory,SeaLayout::LaneLength(),Global::RoleSettings::Sea::ExitMargin);
+            // Owner 2026-12-15 (narrow channels): YardExitCone > 0 shortens the standing
+            // yard's straight exit zone (the old 800 covered 8 Horses' whole channel).
+            const float cone=Global::RoleSettings::Sea::YardExitCone>0 ? Global::RoleSettings::Sea::YardExitCone
+                : Global::RoleSettings::Sea::ExitLength;
+            if (zone==0) zone=aiTerrainMgr.ReserveExitCone(factory,cone,Global::RoleSettings::Sea::ExitMargin);
             if (zone>0) { exits.set(""+factory.id,zone); aiTerrainMgr.SetLayoutInt(key,zone); }
         }
         bool any=false, templateReserved=false;

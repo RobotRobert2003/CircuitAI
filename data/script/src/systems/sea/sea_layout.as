@@ -322,29 +322,6 @@ namespace SeaLayout {
         if (firstTechBerthFrame<0) firstTechBerthFrame=ai.frame;
         return ai.frame-firstTechBerthFrame>=Global::RoleSettings::Sea::CompactBerthWaitSeconds*SECOND;
     }
-    // Owner 2026-12-15 (narrow sea spawns): reserve the first T2 berth and its
-    // flagship lane as soon as the first T1 yard stands, before the harbour
-    // patch, defences, tidals and T1 converters take the water; the compact
-    // T2 template follows at once (TechBerthSettled). Factory() later adopts
-    // this berth (same name, not active, no old unit). Search throttles
-    // itself (1 s, 10 s after a full sweep). O(berths) a call.
-    void EarlyTechBerth() {
-        if (!Global::RoleSettings::Sea::FlagshipLane || !Global::RoleSettings::Sea::EarlyTechBerth
-            || Global::AISettings::Role!=AiRole::SEA || Factory::primaryT1Shipyard is null) return;
-        const string name=UnitHelpers::GetT2ShipyardForSide(Global::AISettings::Side);
-        CCircuitDef@ d=ai.GetCircuitDef(name);
-        if (d is null || SeaEconomy::Have(d)>0) return;
-        for (uint i=0;i<berths.length();++i) {
-            Berth@ b=berths[i];
-            if (b.name!=name || b.retired) continue;
-            if (!b.active && b.slot<0 && b.oldUnit<0) { Validate(b); Search(b); }
-            return;
-        }
-        const AIFloat3 harbor=SeaEcoLayout::Harbor();
-        Berth@ b=Add(name,harbor.x>=0 ? harbor : Factory::primaryT1Shipyard.GetPos(ai.frame));
-        GenericHelpers::LogUtil("[SEA][Layout] early T2 berth "+b.key+" for "+name,1);
-        Validate(b); Search(b);
-    }
     // Nearest water point at most `along` from p in direction f, stepping back.
     AIFloat3 WaterAlong(const AIFloat3 &in p, int f, float along) {
         for (float d=along; d>=128.0f; d-=128.0f) {
