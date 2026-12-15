@@ -58,7 +58,6 @@ def main():
     p.add_argument('--base-observer',action='store_true',help='Observe completed later-yard facing and economy separation')
     p.add_argument('--expansion-observer',action='store_true',help='Record mex advance, naval defenses and worker losses')
     p.add_argument('--capacity-observer',action='store_true',help='Read-only commander, worker and factory capacity diagnostics')
-    p.add_argument('--mex-persistent-observer',action='store_true',help='Read-only post-window SEA mex ownership probe')
     p.add_argument('--checks',help='Explicit categorized gameplay assertions; default is the existing SEA smoke suite')
     p.add_argument('--fixture',choices=['harbor','conversion'])
     p.add_argument('--modoption',action='append',default=[],help='key=value passed to playtest stage, e.g. date_month=10 to pin the BAR holiday calendar')
@@ -123,12 +122,6 @@ def main():
         needle='LayoutHelpers::CheckAlliedPlacements();'
         assert text.count(needle)==1
         build.write_text('#include "sea_capacity_probe.as"\n'+text.replace(needle,needle+'\n        SeaCapacityProbe::Tick();'))
-    if a.mex_persistent_observer:
-        build=role_script_path(scripts, 'sea_build')
-        probe=build.parent/'mex_persistent_sea_probe.as'
-        probe.write_text((playtest.HERE/'fixtures/mex_persistent_sea_probe.as').read_text())
-        text=build.read_text(); needle='LayoutHelpers::CheckAlliedPlacements();'; assert text.count(needle)==1
-        build.write_text('#include "mex_persistent_sea_probe.as"\n'+text.replace(needle,needle+'\n        MexPersistentSeaProbe::Tick();'))
     s=globals_file.read_text()
     if 'namespace Sea {' in s and 'bool ExperimentalBuild' in s.split('namespace Sea {',1)[1].split('namespace ',1)[0]:
         before,sea=s.split('namespace Sea {',1)

@@ -1,5 +1,6 @@
 #include "../../systems/sea/sea_economy.as"
 #include "../../systems/sea/sea_combat.as"
+#include "../../systems/sea/sea_fleet_plan.as"
 
 namespace SeaFactories {
     bool T2Finished(const string &in side) {
@@ -188,10 +189,15 @@ namespace SeaFactories {
             if (def !is null) fleet+=def.count;
         }
         const bool firstCapital=RR04FirstCapital(side,d.GetName())
-            && Global::RoleSettings::Sea::RR04MinimumCruisers>0
             && d.count+aiFactoryMgr.GetPendingRecruitCount(d)<1
             && fleet>=Global::RoleSettings::Sea::RR04FirstCapitalFleetUnits;
-        if (fleet<Global::RoleSettings::Sea::RR04SuperFleetUnits && !firstCapital) return false;
+        // Owner 2026-12-13: in the fleet plan's battleship phase (15 cruisers
+        // plus missile ships) the battleship needs no conventional-fleet
+        // count; one heavy hull at a time still applies below.
+        const bool planBattleship=SeaFleetPlan::Battleship(side,d.GetName())
+            && SeaFleetPlan::PhaseTwo(side);
+        if (fleet<Global::RoleSettings::Sea::RR04SuperFleetUnits && !firstCapital
+            && !planBattleship) return false;
         // Per heavy candidate: O(C+H+U), over conventional/heavy definitions
         // and owned heavy hulls. The def index is updated on ownership changes;
         // reread build progress because pending recruits exclude started frames.
@@ -233,64 +239,6 @@ namespace SeaFactories {
         if (task !is null) GenericHelpers::LogUtil("[SEA][RR04Production] recruit="+name+" target="+target,1);
         return task;
     }
-    IUnitTask@ RR04CoreCapital(CCircuitUnit@ yard,const string &in side) {
-        if (!Global::RoleSettings::Sea::CapitalShips) return null;
-        CCircuitDef@ cruiser=ai.GetCircuitDef(
-            side=="armada" ? "armcrus" : side=="cortex" ? "corcrus" : "leganavycruiser");
-        if (cruiser is null) return null;
-        const int cruisers=cruiser.count+aiFactoryMgr.GetPendingRecruitCount(cruiser);
-        const int required=Global::RoleSettings::Sea::RR04MinimumCruisers;
-        if (required<=0) return null;
-        if (cruisers<required) return null;
-        CCircuitDef@ battleship=ai.GetCircuitDef(
-            side=="armada" ? "armbats" : side=="cortex" ? "corbats" : "leganavybattleship");
-        const int battleships=battleship is null ? 0
-            : battleship.count+aiFactoryMgr.GetPendingRecruitCount(battleship);
-        const int wanted=SeaMath::CapitalTarget(cruisers,required,
-            Global::RoleSettings::Sea::CruisersPerBattleship,
-            Global::RoleSettings::Sea::MaxBattleships);
-        if (battleships<wanted) {
-            IUnitTask@ task=Recruit(yard,battleship,Task::RecruitType::FIREPOWER);
-            if (task !is null) {
-                GenericHelpers::LogUtil("[SEA][RR04Capital] recruit="+battleship.GetName()
-                    +" cruisers="+cruisers+" conventional="+Global::RoleSettings::Sea::RR04FirstCapitalFleetUnits,1);
-                return task;
-            }
-        }
-        array<string> capitalNames;
-        if (side=="armada") capitalNames.insertLast("armepoch");
-        else if (side=="cortex") capitalNames.insertLast("corblackhy");
-        else {
-            capitalNames.insertLast("leganavyflagship");
-            capitalNames.insertLast("leganavyartyship");
-        }
-        CCircuitDef@ selected=null;
-        int flagships=0, smallest=2147483647;
-        for (uint i=0;i<capitalNames.length();++i) {
-            CCircuitDef@ candidate=ai.GetCircuitDef(capitalNames[i]);
-            if (candidate is null || !candidate.IsAvailable(ai.frame)
-                || !yard.circuitDef.CanBuild(candidate)) continue;
-            const int count=candidate.count+aiFactoryMgr.GetPendingRecruitCount(candidate);
-            flagships+=count;
-            if (count<smallest) { smallest=count; @selected=candidate; }
-        }
-        const bool subsSafe=SeaComposition::EnemySubMetal()
-            <Global::RoleSettings::Sea::SiegeMaxEnemySubMetal;
-        if (selected !is null && SeaMath::FlagshipReady(SeaCombat::fleet,cruisers,
-            battleships,flagships,Global::RoleSettings::Sea::MaxFlagships,
-            Global::RoleSettings::Sea::FlagshipRequiredCruisers,
-            Global::RoleSettings::Sea::FlagshipRequiredBattleships,
-            Global::RoleSettings::Sea::FlagshipFleetMetal,
-            SeaEconomy::HoldingWater(),subsSafe)) {
-            IUnitTask@ task=Recruit(yard,selected,Task::RecruitType::FIREPOWER);
-            if (task !is null) {
-                GenericHelpers::LogUtil("[SEA][RR04Capital] recruit="+selected.GetName()
-                    +" fleet="+int(SeaCombat::fleet)+" cruisers="+cruisers,1);
-                return task;
-            }
-        }
-        return null;
-    }
     bool RR04ExtraReady(const string &in name, const string &in clock, int cooldown, float metal, float energy) {
         CCircuitDef@ d=ai.GetCircuitDef(name);
         return d !is null && d.count+aiFactoryMgr.GetPendingRecruitCount(d)<1
@@ -303,54 +251,11 @@ namespace SeaFactories {
         else if (name=="coresuppt3")
             aiTerrainMgr.SetLayoutInt("sea.rr04.extraSuper",ai.frame);
     }
-    IUnitTask@ RR04LateProduction(CCircuitUnit@ yard, const string &in side) {
-        array<string> names={
-            side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship",
-            side=="armada" ? "armbats" : side=="cortex" ? "corbats" : "leganavybattleship",
-            side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyartyship",
-            SeaCombat::AssaultSubName(side),
-            side=="armada" ? "armserp" : side=="cortex" ? "corssub" : "leganavyheavysub",
-            UnitHelpers::GetNavalT2DestroyerNameForSide(side),UnitHelpers::GetNavalMissileShipNameForSide(side),
-            side=="armada" ? "armlship" : side=="cortex" ? "corfship" : "leganavyantiswarm",
-            UnitHelpers::GetNavalJammerShipNameForSide(side)
-        };
-        array<int> weights={30,20,10,25,10,20,1,1,1};
-        if (Global::ModOptions::ExperimentalExtraUnits && side!="legion") {
-            names.insertLast(side=="armada" ? "armexcalibur" : "coronager"); weights.insertLast(25);
-            if (side=="cortex") { names.insertLast("corprince"); weights.insertLast(10); }
-            const string nuke=side=="armada" ? "armseadragon" : "cordesolator";
-            if (RR04ExtraReady(nuke,"sea.rr04.extraNuke",Global::RoleSettings::Sea::RR04ExtraNukeCooldownSeconds,2.0f,20.0f)) {
-                names.insertLast(nuke); weights.insertLast(10);
-            }
-            if (side=="cortex" && RR04ExtraReady("coresuppt3","sea.rr04.extraSuper",
-                Global::RoleSettings::Sea::RR04ExtraSuperCooldownSeconds,3.5f,70.0f)) {
-                names.insertLast("coresuppt3"); weights.insertLast(10);
-            }
-        }
-        int total=0;
-        for (uint i=0;i<names.length();++i) {
-            CCircuitDef@ d=ai.GetCircuitDef(names[i]);
-            if (d is null || !d.IsAvailable(ai.frame) || !yard.circuitDef.CanBuild(d)
-                || !RR04HeavyAllowed(yard,d)
-                || (SeaCombat::MissileShip(d) && !SeaCombat::MissileShipReady(side))) weights[i]=0;
-            total+=weights[i];
-        }
-        if (total<=0) return null;
-        int roll=AiRandom(0,total-1);
-        for (uint i=0;i<names.length();++i) {
-            if (roll>=weights[i]) { roll-=weights[i]; continue; }
-            IUnitTask@ task=Recruit(yard,ai.GetCircuitDef(names[i]),Task::RecruitType::FIREPOWER);
-            if (task is null) GenericHelpers::LogUtil("[SEA][RR04Production] Late selection failed for "+names[i],1);
-            else {
-                RR04NoteExtra(names[i]);
-                GenericHelpers::LogUtil("[SEA][RR04Production] late recruit="+names[i],2);
-            }
-            return task;
-        }
-        GenericHelpers::LogUtil("[SEA][RR04Production] Late selection exhausted its weights",1);
-        return null;
-    }
     IUnitTask@ RR04Advanced(CCircuitUnit@ yard, const string &in side) {
+        // Owner 2026-12-13 rewrite (doc/sea-production.md lists every step
+        // removed). Order: AA escort, the first fleet packet, anti-nuke,
+        // jammer, radar, the submarine steps (unchanged), then the fleet
+        // plan, which never runs out. No cruiser count is a cap any more.
         CCircuitDef@ assault=ai.GetCircuitDef(SeaCombat::AssaultSubName(side));
         int assaultCount=assault is null ? 0 : assault.count;
         if (Global::ModOptions::ExperimentalExtraUnits && side!="legion") {
@@ -383,35 +288,18 @@ namespace SeaFactories {
             @task=RR04Count(yard,aa.GetName(),aaTarget);
         }
         if (task !is null) return task;
-        if (!seaWon) {
-            @task=RR04Count(yard,UnitHelpers::GetNavalT2DestroyerNameForSide(side),
-                Global::RoleSettings::Sea::RR04MinimumCruisers);
+        // The first packet (3 cruisers, 1 missile ship) comes where the old
+        // three-cruiser minimum stood: ahead of the anti-nuke ship.
+        if (SeaFleetPlan::Have(t2Destroyer)+SeaFleetPlan::Have(ai.GetCircuitDef(
+                SeaFleetPlan::MissileName(side)))<Global::RoleSettings::Sea::FleetOpeningShips) {
+            @task=SeaFleetPlan::Produce(yard,side);
             if (task !is null) return task;
         }
         CCircuitDef@ yardDef=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));
         const int yards=yardDef is null ? 0 : AiMax(0,yardDef.count-aiBuilderMgr.GetUnfinishedCount(yardDef));
         @task=RR04Count(yard,UnitHelpers::GetNavalAntiNukeShipNameForSide(side),yards);
         if (task !is null) return task;
-        @task=RR04CoreCapital(yard,side);
-        if (task !is null) return task;
-        if (!seaWon && Global::RoleSettings::Sea::RR04MinimumCruisers>0) {
-            CCircuitDef@ cruiser=ai.GetCircuitDef(
-                UnitHelpers::GetNavalT2DestroyerNameForSide(side));
-            CCircuitDef@ battleship=ai.GetCircuitDef(
-                side=="armada" ? "armbats" : side=="cortex" ? "corbats" : "leganavybattleship");
-            const int cruisers=cruiser is null ? 0
-                : cruiser.count+aiFactoryMgr.GetPendingRecruitCount(cruiser);
-            const int battleships=battleship is null ? 0
-                : battleship.count+aiFactoryMgr.GetPendingRecruitCount(battleship);
-            const int cruiserTarget=SeaMath::CruiserGrowthTarget(
-                cruisers,battleships,Global::RoleSettings::Sea::RR04MinimumCruisers,
-                Global::RoleSettings::Sea::RR04CruiserTarget,
-                Global::RoleSettings::Sea::CruisersPerBattleship,
-                Global::RoleSettings::Sea::MaxBattleships);
-            @task=RR04Count(yard,UnitHelpers::GetNavalT2DestroyerNameForSide(side),
-                cruiserTarget);
-            if (task !is null) return task;
-        }
+        // PR #93 submarine battle groups: one long-range rear sub per SubmarineBattleFastShips fast subs.
         const int fastSubs=assault is null ? 0
             : assault.count+aiFactoryMgr.GetPendingRecruitCount(assault);
         CCircuitDef@ rearSub=ai.GetCircuitDef(side=="armada" ? "armserp"
@@ -427,33 +315,15 @@ namespace SeaFactories {
                 return task;
             }
         }
-        CCircuitDef@ fusion=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(side));
-        const int completedFusions=fusion is null ? 0 : AiMax(0,fusion.count-aiBuilderMgr.GetUnfinishedCount(fusion));
-        if (completedFusions>=Global::RoleSettings::Sea::RR04LateFusions)
-            return RR04LateProduction(yard,side);
         if (!seaWon) {
             @task=RR04Count(yard,UnitHelpers::GetNavalJammerShipNameForSide(side),1);
             if (task !is null) return task;
             @task=RR04Count(yard,UnitHelpers::GetNavalRadarShipNameForSide(side),1);
             if (task !is null) return task;
         }
-        if (SeaCombat::MissileShipReady(side)) {
-            @task=RR04Count(yard,UnitHelpers::GetNavalMissileShipNameForSide(side),
-                Global::RoleSettings::Sea::RR04MissileShips);
-            if (task !is null) return task;
-        }
-        const bool heavyFleet=aiMilitaryMgr.armyCost>=Global::RoleSettings::Sea::RR04HeavyFleetMetal;
-        if (!seaWon && heavyFleet) {
-            const string antiSwarm=side=="armada" ? "armlship" : side=="cortex" ? "corfship" : "leganavyantiswarm";
-            @task=RR04Count(yard,antiSwarm,Global::RoleSettings::Sea::RR04AntiSwarmShips);
-            if (task !is null) return task;
-        }
+        // Submarine steps: gates, targets and order unchanged.
         if (!seaWon && Global::ModOptions::ExperimentalExtraUnits && side!="legion") {
             @task=RR04Count(yard,side=="armada" ? "armexcalibur" : "coronager",2);
-            if (task !is null) return task;
-        }
-        if (!seaWon && heavyFleet) {
-            @task=Recruit(yard,assault,Task::RecruitType::FIREPOWER);
             if (task !is null) return task;
         }
         if (!seaWon) {
@@ -468,32 +338,9 @@ namespace SeaFactories {
                 if (task !is null) { RR04NoteExtra(nuke); return task; }
             }
         }
-        const string artillery=side=="armada" ? "armepoch" : side=="cortex"
-            ? (Global::ModOptions::ExperimentalExtraUnits ? "corprince" : "corblackhy") : "leganavyartyship";
-        CCircuitDef@ art=ai.GetCircuitDef(artillery);
-        const bool extraArtillery=Global::ModOptions::ExperimentalExtraUnits && side=="cortex";
-        if (art !is null && ((!extraArtillery && heavyFleet)
-            || art.count+aiFactoryMgr.GetPendingRecruitCount(art)<1)) {
-            @task=Recruit(yard,art,Task::RecruitType::FIREPOWER);
-            if (task !is null) return task;
-        }
-        if (heavyFleet) {
-            @task=RR04Count(yard,side=="armada" ? "armbats" : side=="cortex" ? "corbats" : "leganavybattleship",5);
-            if (task !is null) return task;
-        }
-        const string flagship=side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship";
-        CCircuitDef@ flag=ai.GetCircuitDef(flagship);
-        if (flag !is null && (heavyFleet || flag.count+aiFactoryMgr.GetPendingRecruitCount(flag)<1)) {
-            @task=Recruit(yard,flag,Task::RecruitType::FIREPOWER);
-            if (task !is null) return task;
-        }
-        if (Global::ModOptions::ExperimentalExtraUnits && side=="cortex" && heavyFleet
-            && RR04ExtraReady("coresuppt3","sea.rr04.extraSuper",
-                Global::RoleSettings::Sea::RR04ExtraSuperCooldownSeconds,3.5f,70.0f)) {
-            @task=Recruit(yard,ai.GetCircuitDef("coresuppt3"),Task::RecruitType::FIREPOWER);
-            if (task !is null) { RR04NoteExtra("coresuppt3"); return task; }
-        }
-        return null;
+        @task=SeaFleetPlan::LongRangeSubShare(yard,side);
+        if (task !is null) return task;
+        return SeaFleetPlan::Produce(yard,side);
     }
     IUnitTask@ RR04T1Ratio(CCircuitUnit@ yard, const string &in side) {
         CCircuitDef@ frigate=ai.GetCircuitDef(side=="armada" ? "armpship" : side=="cortex" ? "corpship" : "legnavyfrigate");
@@ -515,55 +362,6 @@ namespace SeaFactories {
         }
         GenericHelpers::LogUtil("[SEA][RR04Production] No safe T2 fallback for yard="+yard.id,1);
         return aiFactoryMgr.Enqueue(TaskS::Wait(false,3*SECOND));
-    }
-    int t1TransitionState=-1;
-    bool t1TransitionReleased=false;
-    int UsefulT2CombatHulls(const string &in side) {
-        array<string> names={
-            SeaCombat::AssaultSubName(side),
-            UnitHelpers::GetNavalT2DestroyerNameForSide(side),
-            UnitHelpers::GetNavalAAShipNameForSide(side),
-            UnitHelpers::GetNavalMissileShipNameForSide(side),
-            side=="armada" ? "armlship" : side=="cortex" ? "corfship" : "leganavyantiswarm",
-            side=="armada" ? "armserp" : side=="cortex" ? "corssub" : "leganavyheavysub",
-            side=="armada" ? "armbats" : side=="cortex" ? "corbats" : "leganavybattleship"
-        };
-        int count=0;
-        array<Id>@ ids=ai.GetOwnedUnitIds();
-        for (uint i=0;i<ids.length();++i) {
-            CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
-            if (unit is null || unit.GetBuildProgress()<1.0f
-                || names.find(unit.circuitDef.GetName())<0) continue;
-            ++count;
-        }
-        return count;
-    }
-    bool T1ProductionTransitionHold(const string &in side) {
-        if (t1TransitionReleased) return false;
-        const int release=Global::RoleSettings::Sea::T1ProductionPauseT2Hulls;
-        if (release<=0) return false;
-        CCircuitDef@ yard=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));
-        CCircuitDef@ constructor=ai.GetCircuitDef(SeaEconomy::Constructor(side,true));
-        const bool yardReady=yard !is null && yard.count>aiBuilderMgr.GetUnfinishedCount(yard);
-        const int completedConstructors=constructor is null ? 0
-            : AiMax(0,constructor.count-aiBuilderMgr.GetUnfinishedCount(constructor));
-        const bool workforceReady=completedConstructors
-            >=AiMax(2,Global::RoleSettings::Sea::T2ConstructionShips);
-        const bool yardLost=yard !is null && yard.count==0 && aiTerrainMgr.GetLayoutInt("sea.tech.branch",0)>0;
-        const bool contested=SeaEconomy::SeaContested();
-        const int hulls=UsefulT2CombatHulls(side);
-        const bool hold=SeaMath::T2TransitionHold(yardReady,workforceReady,yardLost,contested,
-            hulls,release);
-        if (!hold && yardReady && (hulls>=release || contested || yardLost)) t1TransitionReleased=true;
-        const int state=hold ? 1 : 0;
-        if (state!=t1TransitionState) {
-            t1TransitionState=state;
-            GenericHelpers::LogUtil("[SEA][T1Transition] hold="+hold+" hulls="+hulls
-                +" release="+release+" t2Ready="+yardReady+" workers="+completedConstructors
-                +" contested="+contested+" yardLost="+yardLost
-                +" released="+t1TransitionReleased,1);
-        }
-        return hold;
     }
     IUnitTask@ Utility(CCircuitUnit@ yard) {
         if (!SeaCombat::Active() || yard is null) return null;
@@ -591,21 +389,18 @@ namespace SeaFactories {
         }
         if (advanced && SeaCombat::fleet>=5000) {
             CCircuitDef@ protection=ai.GetCircuitDef(UnitHelpers::GetNavalAntiNukeShipNameForSide(side));
-            if (protection !is null && SeaProtection::EscortSupply(protection)
-                +aiFactoryMgr.GetPendingRecruitCount(protection)<SeaProtection::Demand()) {
+            if (protection !is null && protection.count+aiFactoryMgr.GetPendingRecruitCount(protection)<SeaProtection::Demand()) {
                 IUnitTask@ task=Recruit(yard,protection,Task::RecruitType::FIREPOWER);
                 if (task !is null) return task;
             }
             CCircuitDef@ jammer=ai.GetCircuitDef(UnitHelpers::GetNavalJammerShipNameForSide(side));
-            if (jammer !is null && SeaProtection::EscortSupply(jammer)
-                +aiFactoryMgr.GetPendingRecruitCount(jammer)<SeaProtection::JammerDemand()) {
+            if (jammer !is null && jammer.count+aiFactoryMgr.GetPendingRecruitCount(jammer)<SeaProtection::JammerDemand()) {
                 IUnitTask@ task=Recruit(yard,jammer,Task::RecruitType::FIREPOWER);
                 if (task !is null) return task;
             }
             CCircuitDef@ aa=ai.GetCircuitDef(side=="armada" ? "armaas"
                 : side=="cortex" ? "corarch" : "leganavyaaship");
-            if (aa !is null && SeaProtection::EscortSupply(aa)
-                +aiFactoryMgr.GetPendingRecruitCount(aa)<SeaProtection::AADemand()) {
+            if (aa !is null && aa.count+aiFactoryMgr.GetPendingRecruitCount(aa)<SeaProtection::AADemand()) {
                 IUnitTask@ task=Recruit(yard,aa,Task::RecruitType::FIREPOWER);
                 if (task !is null) return task;
             }
@@ -656,10 +451,8 @@ namespace SeaFactories {
         const string side=UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName());
         const bool advanced=UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName());
         CCircuitDef@ con=ai.GetCircuitDef(SeaEconomy::Constructor(side,advanced));
-        if (advanced || !T1ProductionTransitionHold(side)) {
-            IUnitTask@ lightAssault=LightAssaultOpening(yard);
-            if (lightAssault !is null) return lightAssault;
-        }
+        IUnitTask@ lightAssault=LightAssaultOpening(yard);
+        if (lightAssault !is null) return lightAssault;
         if (con !is null && con.count+aiFactoryMgr.GetPendingRecruitCount(con)>=1) {
             CCircuitDef@ counter=SeaCombat::Select(yard,true);
             if (counter !is null) { SeaComposition::Pending(yard,true); IUnitTask@ response=Recruit(yard,counter,Task::RecruitType::FIREPOWER,false,true); if (response !is null) return response; }
@@ -685,8 +478,6 @@ namespace SeaFactories {
             // Shared by both economic implementations; counter emergencies
             // above retain precedence over discretionary utility hulls.
             IUnitTask@ utility=Utility(yard); if (utility !is null) return utility;
-            if (!advanced && T1ProductionTransitionHold(side))
-                return aiFactoryMgr.Enqueue(TaskS::Wait(false,3*SECOND));
             if (!advanced && Global::RoleSettings::Sea::RR04Combat) {
                 IUnitTask@ ratio=RR04T1Ratio(yard,side);
                 if (ratio !is null) { SeaComposition::Pending(yard,true); return ratio; }
@@ -706,12 +497,14 @@ namespace SeaFactories {
             }
         }
         if (advanced && !SeaCombat::Active()) {
-            // Preserve the existing fleet mix; queue-aware deficits avoid overshoot.
-            array<string> names={UnitHelpers::GetNavalT2DestroyerNameForSide(side),UnitHelpers::GetNavalAAShipNameForSide(side),
+            // Support hulls by queue-aware deficits; the cruiser goal
+            // (MinT2DestroyerCount) and missile goal (5) gave way to the fleet
+            // plan below on 2026-12-13.
+            array<string> names={UnitHelpers::GetNavalAAShipNameForSide(side),
                 UnitHelpers::GetNavalJammerShipNameForSide(side),UnitHelpers::GetNavalRadarShipNameForSide(side),
-                UnitHelpers::GetNavalMissileShipNameForSide(side),UnitHelpers::GetNavalAntiNukeShipNameForSide(side),
+                UnitHelpers::GetNavalAntiNukeShipNameForSide(side),
                 side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship"};
-            array<int> goals={Global::RoleSettings::Sea::MinT2DestroyerCount,2,1,1,5,1,1};
+            array<int> goals={2,1,1,1,1};
             if (side=="legion") { names.insertLast("leganavyartyship"); goals.insertLast(1); }
             for (uint i=0; i<names.length(); ++i) {
                 CCircuitDef@ d=ai.GetCircuitDef(names[i]);
@@ -721,6 +514,7 @@ namespace SeaFactories {
                     IUnitTask@ t=Recruit(yard,d,Task::RecruitType::FIREPOWER); if (t !is null) return t;
                 }
             }
+            IUnitTask@ fleet=SeaFleetPlan::Produce(yard,side); if (fleet !is null) return fleet;
         }
         if (advanced && SeaCombat::Active() && Global::RoleSettings::Sea::RR04Combat)
             return RR04AdvancedFallback(yard,side);

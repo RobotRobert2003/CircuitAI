@@ -49,6 +49,9 @@ void CCommanderGroupFollowTask::Follow(CCircuitUnit* unit) {
     // No GUARD, PATROL or builder auto-work is issued by this task.
     if(!waiting && frame<sent+2*FRAMES_PER_SEC && goal.SqDistance2D(at)<SQUARE(64.f)
         && ai->GetUnitAPI()->GetCMDQueueSize(unit->GetId())>0) return;
+    // Owner 2026-12-12 (Supreme Isthmus lag, throttle A): a repair-crew rez bot whose MOVE ended at once went
+    // idle and got the same MOVE again ~4.5 times a frame. At most one MOVE per second to the same goal.
+    if(!waiting && frame<sent+FRAMES_PER_SEC && goal.SqDistance2D(at)<SQUARE(64.f)) return;
     waiting=false;goal=at;sent=frame;
     TRY_UNIT(ai,unit,unit->CmdMoveTo(goal,0,frame+3*FRAMES_PER_SEC);)
 }

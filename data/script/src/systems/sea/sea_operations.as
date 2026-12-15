@@ -46,7 +46,6 @@ namespace SeaOperations {
     array<Contact> contactSnapshot;
     dictionary byKey, memberGroup;
     dictionary persistentEscortVips;
-    dictionary persistentEscortReleased;
     dictionary escortAssignmentLog;
     int nextSerial=0;
     // O(1): byKey is rebuilt by every census; the key is the serial.
@@ -162,8 +161,7 @@ namespace SeaOperations {
             if (groups[i].escortGuard !is null && !groups[i].escortGuard.IsDead()) groups[i].escortGuard.Abort();
         }
         groups.resize(0); repairSites.resize(0); contactSnapshot.resize(0);
-        byKey.deleteAll(); memberGroup.deleteAll(); persistentEscortVips.deleteAll();
-        persistentEscortReleased.deleteAll(); nextSerial=0;
+        byKey.deleteAll(); memberGroup.deleteAll(); persistentEscortVips.deleteAll(); nextSerial=0;
     }
     void Census() {
         // Persistent unit->cohort leases avoid reshuffling every second. A
@@ -420,7 +418,6 @@ namespace SeaOperations {
         }
     }
     void PersistentFlagshipEscorts() {
-        if (Global::RoleSettings::Sea::RR04Combat) return;
         array<int> flagships;
         for (uint i=0;i<SeaCombat::owned.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(SeaCombat::owned[i]);
@@ -428,28 +425,19 @@ namespace SeaOperations {
                 && SeaProtection::Flagship(unit.circuitDef))
                 flagships.insertLast(unit.id);
         }
+        if (flagships.length()==0) return;
         dictionary used;
         array<string>@ existing=persistentEscortVips.getKeys();
         for (uint i=0;i<existing.length();++i) {
             CCircuitUnit@ escort=ai.GetTeamUnit(parseInt(existing[i]));
             int vip=-1; persistentEscortVips.get(existing[i],vip);
-            if (escort is null) {
+            if (escort is null || ai.GetTeamUnit(vip) is null)
                 persistentEscortVips.delete(existing[i]);
-                persistentEscortReleased.delete(existing[i]);
-            } else if (ai.GetTeamUnit(vip) is null) {
-                persistentEscortVips.delete(existing[i]);
-                persistentEscortReleased.set(existing[i],true);
-                GenericHelpers::LogUtil("[SEA][EscortRelease] "
-                    +escort.circuitDef.GetName()+" escort="+escort.id
-                    +" flagship="+vip+" to main fleet",1);
-            }
         }
-        if (flagships.length()==0) return;
         for (uint i=0;i<SeaCombat::owned.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(SeaCombat::owned[i]);
             if (unit is null || unit.GetBuildProgress()<1 || unit.circuitDef.GetBuildSpeed()>0
                 || !Jammer(unit.circuitDef)) continue;
-            if (persistentEscortReleased.exists(""+unit.id)) continue;
             const int body=aiBattle.WaterBody(unit.GetPos(ai.frame),false);
             const int quota=Jammer(unit.circuitDef)
                 ? AiMax(1,Global::RoleSettings::Sea::FlagshipJammerEscort)
@@ -511,7 +499,6 @@ namespace SeaOperations {
                 continue;
             }
             persistentEscortVips.set(""+unit.id,selected);
-            persistentEscortReleased.delete(""+unit.id);
             int count=0; used.get(""+selected,count); used.set(""+selected,count+1);
             int logged=-100000;
             escortAssignmentLog.get("assigned:"+unit.id,logged);
@@ -663,7 +650,6 @@ namespace SeaOperations {
                 : transit && !withdrawing && (!hold || !cautious)));
         RepairPolicy(g);
         g.route.SetTraversal(true,64,false);
-        g.route.SetStallSkip(Global::RoleSettings::Sea::SeaRouteStallSeconds);
         g.route.SetRoute(points);
         g.perimeterAligned=false; // SetRoute clears the per-member shoreline overrides.
         for (uint i=0;i<g.ids.length();++i) {
@@ -1063,7 +1049,6 @@ namespace SeaOperations {
     }
     void Tick() {
         if (!SeaCombat::Active()) return;
-        bool escortsUpdated=false;
         if (!Global::RoleSettings::Sea::FleetOperations) {
             bool hasCombatSubmarine=false;
             for (uint i=0;i<SeaCombat::owned.length();++i) {
@@ -1073,10 +1058,7 @@ namespace SeaOperations {
                 }
             }
             // Native surface combat owns RR04 ships, but it has no submarine
-            // cohort owner. Assign persistent surface escorts before returning;
-            // keep the rest of this loop available for combat subs only.
-            PersistentFlagshipEscorts();
-            escortsUpdated=true;
+            // cohort owner. Keep this loop available for combat subs only.
             if (!hasCombatSubmarine) return;
         }
         Census();
@@ -1087,7 +1069,7 @@ namespace SeaOperations {
         if (Global::RoleSettings::Sea::CoordinatedFleet) SeaRetreat::Publish();
         SeaSubmarines::BeginDecisions();
         SeaSubmarines::PrepareReplacements();
-        if (!escortsUpdated) PersistentFlagshipEscorts();
+        PersistentFlagshipEscorts();
         dictionary reserves;
         // One pass rather than an extra fleet scan for every coastal mission.
         for (uint i=0;i<groups.length();++i) {
@@ -1624,8 +1606,14 @@ namespace SeaOperations {
             }
             if (SeaSubmarines::BattleRear(g)) {
                 AIFloat3 battleStation;
-                const float rearRange=def.GetMaxRange(SeaMath::NavalRangeSlot(
+                float rearRange=def.GetMaxRange(SeaMath::NavalRangeSlot(
                     targetSub,submarine,subWeapon,surfaceGun));
+                // Owner 2026-12-06/12-13 (D2): stand-off is a share of the TRUE (height-aware) reach
+                // to the target, not of nominal range: scale the weapon slot's range by the lead's ratio.
+                if (target>=0 && g.ids.length()>0 && def.GetMaxRange()>0) {
+                    CCircuitUnit@ lead=ai.GetTeamUnit(g.ids[0]);
+                    if (lead !is null) rearRange*=AiTrueReach(lead,targetPosition)/def.GetMaxRange();
+                }
                 if (SeaSubmarines::BattleRearStation(g,target>=0 ? targetPosition
                         : AIFloat3(-1,0,-1),rearRange,battleStation)
                     && (g.route is null || g.route.IsDead()

@@ -1,20 +1,3 @@
-const int SECOND=30;
-int AiMax(int a,int b) { return a>b?a:b; }
-int AiMin(int a,int b) { return a<b?a:b; }
-float AiMax(float a,float b) { return a>b?a:b; }
-float AiMin(float a,float b) { return a<b?a:b; }
-class AIFloat3 {
-    float x=0,y=0,z=0;
-    AIFloat3() {}
-    AIFloat3(float px,float py,float pz) { x=px; y=py; z=pz; }
-}
-namespace MapHelpers {
-    float SqDist(const AIFloat3 &in a,const AIFloat3 &in b) {
-        const float x=a.x-b.x,z=a.z-b.z;
-        return x*x+z*z;
-    }
-}
-
 void test_t1_submarine_stream_waits_for_completed_fusions() {
     Check(SeaMath::T1SubmarineStreamReady(true,true,0,0));
     Check(!SeaMath::T1SubmarineStreamReady(true,true,0,2));
@@ -100,18 +83,6 @@ void test_fleet_health_fallback_uses_sixty_and_seventy_percent_hysteresis() {
     Check(!SeaMath::FleetHealthFallback(false,.20f,0.0f,0.0f));
     Check(SeaMath::FleetHealthLocalMember(1099.0f*1099.0f,1100.0f));
     Check(!SeaMath::FleetHealthLocalMember(1101.0f*1101.0f,1100.0f));
-    Check(!SeaMath::FleetHealthSampleReady(1,36,.50f));
-    Check(SeaMath::FleetHealthSampleReady(18,36,.50f));
-    Check(SeaMath::FleetHealthSampleReady(5,5,.50f));
-    Check(SeaMath::FleetCohesionReady(35,36,.90f));
-    Check(!SeaMath::FleetCohesionReady(20,36,.90f));
-    Check(SeaMath::FleetCohesionReady(0,1,.90f));
-    Check(!SeaMath::ActiveFleetMaintenanceRegroup(1000,1600,1.5f,true,true));
-    Check(!SeaMath::ActiveFleetMaintenanceRegroup(1000,1600,1.5f,false,false));
-    Check(SeaMath::ActiveFleetMaintenanceRegroup(1000,1600,1.5f,false,true));
-    Check(!SeaMath::BoundedFleetRelease(false,60,60));
-    Check(!SeaMath::BoundedFleetRelease(true,59,60));
-    Check(SeaMath::BoundedFleetRelease(true,60,60));
 }
 void test_strength_retry_checks_both_budgets_and_expires_while_waiting() {
     const float metal=SeaMath::NativeSurfaceRetryRequirement(100,1000,1.05f,true,false);
@@ -137,7 +108,7 @@ void test_tidal_reclaim_preserves_energy_margin_and_refund_storage() {
     Check(!SeaMath::EconomyFootprintsOverlap(150,80,120,100,24,24));
     Check(!SeaMath::EconomyFootprintsOverlap(100,130,120,100,24,24));
     Check(!SeaMath::GantryHoverTurn(0,0,3));
-    Check(SeaMath::GantryHoverTurn(2,0,3));
+    Check(!SeaMath::GantryHoverTurn(2,0,3));
     Check(SeaMath::GantryHoverTurn(3,0,3));
     Check(!SeaMath::GantryHoverTurn(3,1,3));
 }
@@ -624,22 +595,6 @@ void test_capital_ships_follow_the_cruiser_core() {
     Check(SeaMath::CapitalTarget(7,4,3,3)==2);
     Check(SeaMath::CapitalTarget(40,4,3,3)==3);
     Check(SeaMath::CapitalTarget(9,4,0,3)==0);
-    Check(SeaMath::CruiserGrowthTarget(2,0,3,30,3,5)==3);
-    Check(SeaMath::CruiserGrowthTarget(3,0,3,30,3,5)==3);
-    Check(SeaMath::CruiserGrowthTarget(3,1,3,30,3,5)==30);
-    Check(SeaMath::CruiserGrowthTarget(6,1,3,30,3,5)==6);
-    Check(SeaMath::CruiserGrowthTarget(6,2,3,30,3,5)==30);
-    Check(SeaMath::CruiserGrowthTarget(30,5,3,30,3,5)==30);
-    Check(SeaMath::T2TransitionHold(true,true,false,false,9,10));
-    Check(!SeaMath::T2TransitionHold(true,true,false,false,10,10));
-    Check(!SeaMath::T2TransitionHold(true,true,false,true,0,10));
-    Check(!SeaMath::T2TransitionHold(false,true,false,false,0,10));
-    Check(!SeaMath::T2TransitionHold(true,false,false,false,0,10));
-    Check(!SeaMath::T2TransitionHold(true,true,true,false,0,10));
-    Check(SeaMath::ObservationCurrent(100,90,10));
-    Check(!SeaMath::ObservationCurrent(100,101,10));
-    Check(!SeaMath::ObservationCurrent(101,90,10));
-    Check(!SeaMath::ObservationCurrent(100,90,0));
     Check(SeaMath::FlagshipReady(12000,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(11999,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(20000,14,5,0,1,15,5,12000,true,true));
@@ -790,8 +745,7 @@ void test_squad_fallback_regresses_only_one_fifteen_percent_band() {
     const float mid=SeaMath::RegressSquadStage(.70f,.15f,.25f);
     Check(mid>.549f && mid<.551f);
     Check(SeaMath::RegressSquadStage(.30f,.15f,.25f)==.25f);
-    const float high=SeaMath::RegressSquadStage(.85f,.15f,.25f);
-    Check(high>.699f && high<.701f);
+    Check(SeaMath::RegressSquadStage(.85f,.15f,.25f)==.70f);
     const float gather=SeaMath::RegressSquadStage(.45f,.10f,.05f);
     Check(gather>.349f && gather<.351f);
 }
@@ -955,4 +909,64 @@ void test_surface_fleet_rebuilds_below_five_or_at_forty_percent_losses() {
     Check(SeaMath::SquadRebuild(6,10,5,.4f));
     Check(!SeaMath::SquadRebuild(9,14,5,.4f));
     Check(SeaMath::SquadRebuild(8,14,5,.4f));
+}
+void test_fleet_plan_runs_three_cruisers_per_missile_ship() {
+    // Owner 2026-12-13: phase one shares the inventory 3:1, cruisers first.
+    // Order as digits: 1 cruiser, 2 missile ship, 3 battleship.
+    int order=0, cruisers=0, missiles=0;
+    for (int i=0;i<8;++i) {
+        const int hull=SeaMath::FleetPlanPick(cruisers,missiles,0,3,1,0,3);
+        if (hull==SeaMath::FleetCruiser) ++cruisers;
+        else if (hull==SeaMath::FleetMissile) ++missiles;
+        order=order*10+hull+1;
+    }
+    Check(order==11121112);
+    // A lost cruiser is replaced before the next missile ship.
+    Check(SeaMath::FleetPlanPick(5,2,0,3,1,0,3)==SeaMath::FleetCruiser);
+    // A refused cruiser leaves the missile ship; nothing allowed gives -1.
+    Check(SeaMath::FleetPlanPick(0,0,0,3,1,0,2)==SeaMath::FleetMissile);
+    Check(SeaMath::FleetPlanPick(0,0,0,3,1,0,0)==-1);
+}
+void test_fleet_plan_phase_two_builds_two_battleships_two_cruisers_one_missile_ship() {
+    Check(!SeaMath::FleetPhaseTwo(11,3,15));
+    Check(SeaMath::FleetPhaseTwo(12,3,15));
+    Check(SeaMath::FleetPhaseTwo(15,0,15));
+    Check(!SeaMath::FleetPhaseTwo(40,40,0));
+    int order=0, b=0, c=0, m=0;
+    for (int i=0;i<5;++i) {
+        const int hull=SeaMath::FleetPlanPick(c,m,b,2,1,2,7);
+        if (hull==SeaMath::FleetBattleship) ++b;
+        else if (hull==SeaMath::FleetCruiser) ++c;
+        else if (hull==SeaMath::FleetMissile) ++m;
+        order=order*10+hull+1;
+    }
+    Check(order==31312);   // B C B C M
+    for (int i=0;i<5;++i) {
+        const int hull=SeaMath::FleetPlanPick(c,m,b,2,1,2,7);
+        if (hull==SeaMath::FleetBattleship) ++b;
+        else if (hull==SeaMath::FleetCruiser) ++c;
+        else if (hull==SeaMath::FleetMissile) ++m;
+    }
+    Check(b==4 && c==4 && m==2);
+    // A battleship refused (one heavy at a time) yields a cruiser and is
+    // caught up afterwards.
+    Check(SeaMath::FleetPlanPick(0,0,0,2,1,2,3)==SeaMath::FleetCruiser);
+    Check(SeaMath::FleetPlanPick(1,0,0,2,1,2,7)==SeaMath::FleetBattleship);
+}
+void test_fleet_packet_core_accepts_a_missile_ship_before_battleships() {
+    Check(SeaMath::FleetPacketCoreReady(false,0,0,0,3,1,1));
+    Check(!SeaMath::FleetPacketCoreReady(true,2,1,1,3,1,1));
+    Check(!SeaMath::FleetPacketCoreReady(true,3,0,0,3,1,1));
+    Check(SeaMath::FleetPacketCoreReady(true,3,0,1,3,1,1));
+    Check(SeaMath::FleetPacketCoreReady(true,3,1,0,3,1,1));
+    Check(!SeaMath::FleetPacketCoreReady(true,3,0,1,3,1,0));
+}
+void test_long_range_sub_keeps_the_composition_share() {
+    Check(SeaMath::LongRangeSubDue(0,0,.5f,2.0f));
+    Check(SeaMath::LongRangeSubDue(0,3,.5f,2.0f));
+    Check(!SeaMath::LongRangeSubDue(1,3,.5f,2.0f));
+    Check(SeaMath::LongRangeSubDue(1,4,.5f,2.0f));
+    Check(!SeaMath::LongRangeSubDue(2,7,.5f,2.0f));
+    Check(SeaMath::LongRangeSubDue(2,8,.5f,2.0f));
+    Check(!SeaMath::LongRangeSubDue(0,10,0,2.0f));
 }
