@@ -557,6 +557,11 @@ namespace SeaSquads {
         endpoints.insertLast(point);
         return true;
     }
+    int EndpointIndex(const array<AIFloat3>& in endpoints,const AIFloat3 &in point) {
+        for (uint i=0;i<endpoints.length();++i)
+            if (MapHelpers::SqDist(endpoints[i],point)<=256.0f*256.0f) return int(i);
+        return -1;
+    }
     bool EnemyShipyardEndpoints(int body,array<AIFloat3> &out endpoints) {
         endpoints.resize(0);
         const int contacts=aiBattle.GetSeaForceCount();
@@ -635,7 +640,18 @@ namespace SeaSquads {
         AIFloat3 axisStart,axisEnd; int rank=0,count=1;
         if (!CoverageLanes::Axis(axisStart,axisEnd)) return false;
         CoverageLanes::Seat(AiRole::SEA,axisStart,axisEnd,rank,count);
-        selected=SeaMath::AssignedSector(rank,count,int(endpoints.length()));
+        const int priorEndpoints=cached !is null ? int(cached.endpoints.length()) : 0;
+        if (cached !is null && cached.shipyard && shipyard) {
+            array<AIFloat3> ordered;
+            for (uint i=0;i<cached.endpoints.length();++i)
+                if (EndpointIndex(endpoints,cached.endpoints[i])>=0)
+                    InsertEndpoint(ordered,cached.endpoints[i]);
+            for (uint i=0;i<endpoints.length();++i) InsertEndpoint(ordered,endpoints[i]);
+            endpoints.resize(0);
+            for (uint i=0;i<ordered.length();++i) endpoints.insertLast(ordered[i]);
+            selected=EndpointIndex(endpoints,cached.goal);
+        }
+        if (selected<0) selected=SeaMath::AssignedSector(rank,count,int(endpoints.length()));
         if (selected<0 || selected>=int(endpoints.length())) return false;
         endpoint=endpoints[selected];
         const bool changed=cached is null || cached.shipyard!=shipyard
@@ -646,6 +662,11 @@ namespace SeaSquads {
         cached.refreshFrame=ai.frame; cached.shipyard=shipyard;
         for (uint i=0;i<endpoints.length();++i) cached.endpoints.insertLast(endpoints[i]);
         endpointAssignments.set(key,@cached);
+        if (shipyard && endpoints.length()>uint(priorEndpoints)) {
+            GenericHelpers::LogUtil("[SEA][Endpoint] secondary body="+body
+                +" bases="+endpoints.length()+" primary="
+                +int(endpoint.x)+","+int(endpoint.z),1);
+        }
         if (changed) GenericHelpers::LogUtil("[SEA][Endpoint] team="+ai.teamId+" body="+body
             +" seat="+rank+"/"+count+" endpoint="+selected+"/"+endpoints.length()
             +" source="+(shipyard ? "shipyard" : "start")
