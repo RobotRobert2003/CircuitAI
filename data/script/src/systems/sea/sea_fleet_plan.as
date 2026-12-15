@@ -21,9 +21,9 @@ namespace SeaFleetPlan {
     int Have(CCircuitDef@ d) {
         return d is null ? 0 : d.count+aiFactoryMgr.GetPendingRecruitCount(d);
     }
-    // Live (built, building and queued) cruisers plus missile ships; the
-    // phase follows the inventory, so heavy losses return the yard to 3:1
-    // until the screen is back at 15.
+    // Live (built, building and queued) cruisers; the phase follows the
+    // inventory, so heavy losses return the yard to 3:1 until 3 cruisers
+    // stand again.
     bool PhaseTwo(const string &in side) {
         // Owner 2026-12-14: cruisers alone count toward the threshold (3).
         return SeaMath::FleetPhaseTwo(Have(ai.GetCircuitDef(CruiserName(side))),0,
@@ -98,8 +98,8 @@ namespace SeaFleetPlan {
         if (fusions<Global::RoleSettings::Sea::FlagshipRequiredFusions) return null;
         CCircuitDef@ cruiser=ai.GetCircuitDef(CruiserName(side));
         CCircuitDef@ battleship=ai.GetCircuitDef(BattleshipName(side));
-        const int cruisers=cruiser is null ? 0 : AiMax(0,cruiser.count-aiBuilderMgr.GetUnfinishedCount(cruiser));
-        const int battleships=battleship is null ? 0 : AiMax(0,battleship.count-aiBuilderMgr.GetUnfinishedCount(battleship));
+        const int cruisers=Finished(cruiser);
+        const int battleships=Finished(battleship);
         const bool subSafe=SeaComposition::EnemySubMetal()<Global::RoleSettings::Sea::SiegeMaxEnemySubMetal;
         if (!SeaMath::FlagshipReady(SeaCombat::fleet,cruisers,battleships,flagships,
                 Global::RoleSettings::Sea::MaxFlagships,
@@ -112,7 +112,19 @@ namespace SeaFleetPlan {
             +" cruisers="+cruisers+" battleships="+battleships+" fusions="+fusions+" flagships="+flagships,1);
         return task;
     }
-    IUnitTask@ Produce(CCircuitUnit@ yard,const string &in side) {
+    // Finished hulls only: a hull still in the yard's build frame is left out.
+    int Finished(CCircuitDef@ d) {
+        if (d is null || d.count<=0) return 0;
+        array<Id> ids;
+        ai.GetOwnedUnitIdsForDef(d,ids);
+        int n=0;
+        for (uint i=0;i<ids.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
+            if (unit !is null && unit.GetBuildProgress()>=1.0f) ++n;
+        }
+        return n;
+    }
+    IUnitTask@ Produce(CCircuitUnit@ yard,const string &in side,bool opening=false) {
         if (yard is null || !UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName())) return null;
         IUnitTask@ capital=Flagship(yard,side);
         if (capital !is null) return capital;
@@ -120,7 +132,7 @@ namespace SeaFleetPlan {
         CCircuitDef@ missile=ai.GetCircuitDef(MissileName(side));
         CCircuitDef@ battleship=ai.GetCircuitDef(BattleshipName(side));
         const int cruisers=Have(cruiser), missiles=Have(missile);
-        const bool two=SeaMath::FleetPhaseTwo(cruisers,0,
+        const bool two=!opening && SeaMath::FleetPhaseTwo(cruisers,0,
             Global::RoleSettings::Sea::FleetBattleshipPhaseShips);
         int allowed=Allowed(yard,cruiser,SeaMath::FleetCruiser)
             |Allowed(yard,missile,SeaMath::FleetMissile)

@@ -191,8 +191,8 @@ namespace SeaFactories {
         const bool firstCapital=RR04FirstCapital(side,d.GetName())
             && d.count+aiFactoryMgr.GetPendingRecruitCount(d)<1
             && fleet>=Global::RoleSettings::Sea::RR04FirstCapitalFleetUnits;
-        // Owner 2026-12-13: in the fleet plan's battleship phase (15 cruisers
-        // plus missile ships) the battleship needs no conventional-fleet
+        // Owner 2026-12-13: in the fleet plan's battleship phase (3 cruisers,
+        // owner 2026-12-14) the battleship needs no conventional-fleet
         // count; one heavy hull at a time still applies below.
         const bool planBattleship=SeaFleetPlan::Battleship(side,d.GetName())
             && SeaFleetPlan::PhaseTwo(side);
@@ -292,7 +292,10 @@ namespace SeaFactories {
         // three-cruiser minimum stood: ahead of the anti-nuke ship.
         if (SeaFleetPlan::Have(t2Destroyer)+SeaFleetPlan::Have(ai.GetCircuitDef(
                 SeaFleetPlan::MissileName(side)))<Global::RoleSettings::Sea::FleetOpeningShips) {
-            @task=SeaFleetPlan::Produce(yard,side);
+            // Owner 2026-12-14: the opening packet stays 3 cruisers and a
+            // missile ship (no battleship) so the anti-nuke ship, jammer,
+            // radar and subs are not held behind a heavy hull.
+            @task=SeaFleetPlan::Produce(yard,side,true);
             if (task !is null) return task;
         }
         CCircuitDef@ yardDef=ai.GetCircuitDef(UnitHelpers::GetT2ShipyardForSide(side));

@@ -407,8 +407,8 @@ namespace SeaMath {
             || missilesRequired>0 && missiles>=missilesRequired;
     }
     // Owner 2026-12-13 SEA fleet plan (doc/sea-production.md). Battleships
-    // start once cruisers plus missile ships, built and queued, reach
-    // phaseShips (15).
+    // start once the cruiser count passed in (callers pass missiles 0),
+    // built and queued, reaches phaseShips (3, owner 2026-12-14).
     bool FleetPhaseTwo(int cruisers,int missiles,int phaseShips) {
         return phaseShips>0 && cruisers+missiles>=phaseShips;
     }
