@@ -2232,47 +2232,63 @@ void CSuperTask::ShieldScan(CCircuitUnit* unit, std::vector<tier::Candidate>& ca
 	}
 	if (!tierChain || !anyProtected) return;
 
-	// Chains: X (downranked) through Y (not), by Y's death blast and the blasts after it.
+	// Chains: X (downranked) through Y (not), by Y's death blast and the blasts after it. Every Y whose chain kills X
+	// and ranks below X's own tier takes that tier. Owner 2026-12-14 (chain damage counts): X's metal is added once,
+	// to the best such Y (best tier, then most metal), even when Y already ranks as high, so a blocked or shielded
+	// target still counts in the area of the hittable neighbour that would chain it (once, not per neighbour).
+	// The chain from one Y does not depend on X: worked out once per Y this scan (the roster deaths it causes).
 	std::vector<SChainUnit> chainUnits;
 	std::vector<size_t> nearIdx;
+	std::vector<char> chainDone(cands.size(), 0);
+	std::vector<std::vector<size_t>> chainDead(cands.size());
 	for (size_t x = 0; x < cands.size(); ++x) {
 		if (!protectedHi[x]) continue;
 		const SEnemyData& ex = *datas[x];
 		const float reachX = DeathBlastOf(ex.cdef).volume * 2.f;
+		const bool xArc = (x < tierArcBase.size()) && (tierArcBase[x] >= 0);
+		size_t bestY = cands.size();
 		for (size_t y = 0; y < cands.size(); ++y) {
-			if (protectedHi[y] || (cands[y].tier <= baseTier[x])) continue;
+			if (protectedHi[y]) continue;
 			const SEnemyData& ey = *datas[y];
 			const SDeathBlast by = DeathBlastOf(ey.cdef);
 			if ((by.damage <= 0.f) || (ey.pos.SqDistance2D(ex.pos) > SQUARE(by.radius + reachX + 600.f))) continue;
-			// the roster structures round Y that its chain could pass through
-			chainUnits.clear();
-			nearIdx.clear();
-			for (size_t j = 0; (j < cands.size()) && (chainUnits.size() < 48); ++j) {
-				const SEnemyData& ej = *datas[j];
-				if (ej.cdef->IsMobile() || (ej.pos.SqDistance2D(ey.pos) > SQUARE(1500.f))) continue;
-				const float hp = (ej.IsInLOS() && (ej.health > 0.f)) ? ej.health : ej.cdef->GetHealth();
-				nearIdx.push_back(j);
-				chainUnits.push_back({ej.pos, cands[j].cost, hp, ej.cdef, FacingOf(ej.id, DeathBlastOf(ej.cdef))});
+			if (!chainDone[y]) {
+				chainDone[y] = 1;
+				// the roster structures round Y that its chain could pass through
+				chainUnits.clear();
+				nearIdx.clear();
+				for (size_t j = 0; (j < cands.size()) && (chainUnits.size() < 48); ++j) {
+					const SEnemyData& ej = *datas[j];
+					if (ej.cdef->IsMobile() || (ej.pos.SqDistance2D(ey.pos) > SQUARE(1500.f))) continue;
+					const float hp = (ej.IsInLOS() && (ej.health > 0.f)) ? ej.health : ej.cdef->GetHealth();
+					nearIdx.push_back(j);
+					chainUnits.push_back({ej.pos, cands[j].cost, hp, ej.cdef, FacingOf(ej.id, DeathBlastOf(ej.cdef))});
+				}
+				for (unsigned k = 0; k < nearIdx.size(); ++k) {
+					if (nearIdx[k] != y) continue;
+					const std::vector<bool> dead = ChainFrom(k, chainUnits);
+					for (unsigned d = 0; d < nearIdx.size(); ++d) {
+						if (dead[d] && (d != k)) chainDead[y].push_back(nearIdx[d]);
+					}
+					break;
+				}
 			}
-			unsigned seed = 0, target = 0;
-			bool haveSeed = false, haveTarget = false;
-			for (unsigned k = 0; k < nearIdx.size(); ++k) {
-				if (nearIdx[k] == y) { seed = k; haveSeed = true; }
-				if (nearIdx[k] == x) { target = k; haveTarget = true; }
-			}
-			if (!haveSeed || !haveTarget) continue;
-			const std::vector<bool> dead = ChainFrom(seed, chainUnits);
-			if (!dead[target]) continue;
-			const bool xArc = (x < tierArcBase.size()) && (tierArcBase[x] >= 0);
-			// an arc-blocked target is logged once per chain seed (they last; the shield lines are as they were)
-			if (!xArc || tierArcChainLogged.insert((static_cast<long long>(ex.id) << 32) | static_cast<unsigned>(ey.id)).second) {
+			if (std::find(chainDead[y].begin(), chainDead[y].end(), x) == chainDead[y].end()) continue;
+			const int before = cands[y].tier;
+			// a blocked target is logged once per chain seed (they last); a shielded one when it raises the seed's tier
+			if ((!xArc && (before > baseTier[x])) || (xArc && tierArcChainLogged.insert((static_cast<long long>(ex.id) << 32) | static_cast<unsigned>(ey.id)).second)) {
 				circuit->LOG("TIER: team=%i %s(%i): %s(%i) behind %i shields%s dies in the chain from %s(%i) (%i shields): tier %i -> %i",
 						circuit->GetTeamId(), cdef->GetDef()->GetName(), unit->GetId(), ex.cdef->GetDef()->GetName(), ex.id,
-						tierShieldsOf[ex.id], xArc ? ", arc blocked," : "", ey.cdef->GetDef()->GetName(), ey.id, tierShieldsOf[ey.id], cands[y].tier, baseTier[x]);
+						tierShieldsOf[ex.id], xArc ? ", arc blocked," : "", ey.cdef->GetDef()->GetName(), ey.id, tierShieldsOf[ey.id],
+						before, std::min(before, baseTier[x]));
 			}
-			cands[y].tier = baseTier[x];
-			cands[y].cost += ex.cost;
+			if (before > baseTier[x]) cands[y].tier = baseTier[x];
+			if ((bestY == cands.size()) || (cands[y].tier < cands[bestY].tier)
+				|| ((cands[y].tier == cands[bestY].tier) && (cands[y].cost > cands[bestY].cost))) {
+				bestY = y;
+			}
 		}
+		if (bestY < cands.size()) cands[bestY].cost += ex.cost;
 	}
 }
 
