@@ -102,7 +102,10 @@ namespace SeaEconomy {
         if (MetalStarvedEnergyFloat()) {
             if (aiEconomyMgr.IsMetalMap()) { ConversionRefused("metal-map"); return false; }
             int starvedPending=0; ConversionCapacity(starvedPending);
-            if (starvedPending>=Global::RoleSettings::Sea::ConverterParallelProjects) {
+            const int starvedCap=AiMax(Global::RoleSettings::Sea::ConverterParallelProjects,
+                Global::RoleSettings::Sea::StarvedConverterParallelProjects>0
+                ? Global::RoleSettings::Sea::StarvedConverterParallelProjects : int(SeaExpansion::ships.length()));
+            if (starvedPending>=starvedCap) {
                 ConversionRefused("pending-capacity"); return false;
             }
             return true;

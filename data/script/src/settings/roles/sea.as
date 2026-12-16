@@ -728,11 +728,15 @@ namespace Sea {
             // (0 = EnergyPerMetal / TidalEnergyIncomeMinimum as before).
             float EnergyPerMetalT1 = 0.0f;
             float TidalEnergyIncomeMinimumT1 = 0.0f;
-            // Owner 2026-12-16: before the T2 shipyard stands, no new tidal or converter while the metal
-            // bank is under MetalStarvedBankShare and the energy bank over EnergyFloatBankShare.
+            // Owner 2026-12-16: before the T2 shipyard stands, no new tidal while the metal bank is under
+            // MetalStarvedBankShare and the energy bank over EnergyFloatBankShare; converters go first instead
+            // (Rock Jungle AI 10: blocking converters too deadlocked T1 metal at 21.5 with energy full).
             bool T1MetalStarvedEnergyGate = false;
             float MetalStarvedBankShare = 0.10f;
             float EnergyFloatBankShare = 0.50f;
+            // Converters in flight while starved+floating: 0 = one per live T1 construction ship (every idle
+            // T1 ship converts); never below ConverterParallelProjects.
+            int StarvedConverterParallelProjects = 0;
             // Role switch cadence (seconds)
             int MinAiSwitchTime = 20;
             int MaxAiSwitchTime = 60;
