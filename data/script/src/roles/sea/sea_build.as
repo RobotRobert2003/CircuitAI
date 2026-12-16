@@ -300,6 +300,7 @@ namespace SeaBuild {
                     +" active="+s.active+" retired="+s.retired+" unit="+s.unit+" old="+s.oldUnit+" at="+int(s.centre.x)+","+int(s.centre.z),1);
             }
         }
+        HoldEscapeRoutes();
         for (uint i=0; i<SeaLayout::berths.length(); ++i) {
             SeaLayout::Validate(SeaLayout::berths[i]);
             if (SeaLayout::berths[i].slot<0 && !SeaLayout::berths[i].active && !SeaLayout::berths[i].retired) { SeaLayout::Search(SeaLayout::berths[i]); break; }
@@ -407,6 +408,26 @@ namespace SeaBuild {
         return null;
     }
     int berthStateLog=-100000;
+    // Owner 2026-12-15 (8 Horses arena: a native Harpoon walled the flagship in
+    // at 16:53): once the T2 eco block stands, the T2 yard is ordered, or 10
+    // minutes pass, hold each planned T2 berth's escape route as zones and
+    // re-route it each minute round what SEA placed. Native placers avoid the
+    // zones. O(T2 berths) per minute, one bounded flood each.
+    int routeNext=0;
+    void HoldEscapeRoutes() {
+        if (!Global::RoleSettings::Sea::FlagshipLane || ai.frame<routeNext) return;
+        bool eco=false;
+        for (uint i=0;i<SeaEcoLayout::blocks.length() && !eco;++i) eco=SeaEcoLayout::blocks[i].zone>0;
+        routeNext=ai.frame+60*SECOND;
+        for (uint i=0; i<SeaLayout::berths.length(); ++i) {
+            SeaLayout::Berth@ b=SeaLayout::berths[i];
+            if (b.retired || b.slot<0 || !UnitHelpers::IsT2Shipyard(b.name)) continue;
+            if (!eco && !b.active && ai.frame<10*60*SECOND) continue;
+            const int held=aiTerrainMgr.HoldNavalEscapeRoute(b.key,Global::RoleSettings::Sea::FlagshipLaneClearance,
+                Global::RoleSettings::Sea::FlagshipEscapeRadius);
+            GenericHelpers::LogUtil("[SEA][EscapeRoute] "+b.key+" zones="+held+" eco="+eco+" active="+b.active,1);
+        }
+    }
     void Preplan(const string &in side,bool planAir) {
         if (!SeaLayout::hadFactory) return;
         SeaLayout::Berth@ t2=Planned(UnitHelpers::GetT2ShipyardForSide(side));

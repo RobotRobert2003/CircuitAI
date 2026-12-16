@@ -2563,13 +2563,10 @@ bool CTerrainManager::PlanNavalBerthEx(const std::string& key, CCircuitDef* cdef
 	// not wall the escape. A pocket the hull cannot leave at all is refused.
 	if (lane && (escape > 0.f) && (biggest != nullptr)) {
 		const AIFloat3 mouth = p + forward * (halfDepth + length);
-		std::vector<AIFloat3> route;
-		if (!NavalEscapeRoute(biggest, mouth, p, escape, route)) {
+		if (!NavalEscape(biggest, mouth, p, escape, true)) {
 			ReleaseZone(exit); ReleasePersistentBuilding(slot);
 			return false;
 		}
-		const int held = ReserveEscapeRoute(exit, route, halfWidth);
-		circuit->LOG("RESERVE: berth %s escape route %i cells, %i zones", key.c_str(), int(route.size()), held);
 	}
 	SetLayoutInt(key+".slot",slot);
 	SetLayoutInt(key+".exit",exit);
@@ -4667,20 +4664,10 @@ void CTerrainManager::ReleaseZone(int id)
 	if (it == zones.end()) {
 		return;
 	}
-	{
-		// A berth's exit owns its escape route zones (ReserveEscapeRoute).
-		const std::string key = "native.route." + std::to_string(id);
-		const int n = GetLayoutInt(key + ".n", 0);
-		if (n > 0) {
-			layoutInts.erase(key + ".n");
-			for (int k = 0; k < n; ++k) {
-				const int route = GetLayoutInt(key + "." + std::to_string(k), 0);
-				layoutInts.erase(key + "." + std::to_string(k));
-				if ((route > 0) && (route != id)) ReleaseZone(route);
-			}
-			it = zones.find(id);
-			if (it == zones.end()) return;
-		}
+	if (GetLayoutInt("native.route." + std::to_string(id) + ".n", 0) > 0) {
+		ReleaseEscapeRoute(id);  // a berth's exit owns its escape route zones
+		it = zones.find(id);
+		if (it == zones.end()) return;
 	}
 	std::vector<int> ids;
 	for (const auto& kv : reservations) {
@@ -5630,6 +5617,57 @@ int CTerrainManager::ReserveEscapeRoute(int exit, const std::vector<AIFloat3>& r
 	}
 	SetLayoutInt(key + ".n", count);
 	return count;
+}
+
+void CTerrainManager::ReleaseEscapeRoute(int exit)
+{
+	const std::string key = "native.route." + std::to_string(exit);
+	const int n = GetLayoutInt(key + ".n", 0);
+	layoutInts.erase(key + ".n");
+	for (int k = 0; k < n; ++k) {
+		const int route = GetLayoutInt(key + "." + std::to_string(k), 0);
+		layoutInts.erase(key + "." + std::to_string(k));
+		if ((route > 0) && (route != exit)) ReleaseZone(route);
+	}
+}
+
+int CTerrainManager::HoldNavalEscapeRoute(const std::string& key, float clearance, float escape)
+{
+	// Owner 2026-12-15: (re)hold the planned berth `key`'s flagship escape
+	// route from its current state. Called by SEA once its eco block stands or
+	// its yard is ordered, then each minute, so the route bends round what SEA
+	// itself placed and native placers (defences) never cut it. -1 when the
+	// berth has no route now (old route kept). O(window cells + zones).
+	const int slot = GetLayoutInt(key + ".slot", -1), exit = GetLayoutInt(key + ".exit", 0);
+	const int facing = GetLayoutInt(key + ".facing", -1);
+	const auto it = reservations.find(slot);
+	if ((exit <= 0) || (facing < 0) || (facing > 3) || (it == reservations.end()) || (it->second.def == nullptr)
+	    || (zones.find(exit) == zones.end()) || (escape <= 0.f) || (clearance < 0.f)) {
+		return -1;
+	}
+	CCircuitDef* cdef = it->second.def;
+	const AIFloat3 p = it->second.pos;
+	const auto ez = zones.find(exit)->second;
+	CCircuitDef* biggest = nullptr;
+	float hullHalf = 0.f;
+	for (const auto id : cdef->GetBuildOptions()) {
+		auto* product = circuit->GetCircuitDef(id);
+		if (product == nullptr || !product->IsMobile() || product->GetDef()->IsAbleToFly()) continue;
+		std::unique_ptr<MoveData> move(product->GetDef()->GetMoveData());
+		if (!move || move->GetSpeedModClass() != MoveDef::Ship) continue;
+		const float half = float(std::max(move->GetXSize(), move->GetZSize())) * SQUARE_SIZE * .5f;
+		if ((biggest == nullptr) || (half > hullHalf)) { biggest = product; hullHalf = half; }
+	}
+	if (biggest == nullptr) return -1;
+	// The lane end: the exit zone's far edge along the facing.
+	const float cx = (ez.c1.x + ez.c2.x) * .5f * SQUARE_SIZE * 2, cz = (ez.c1.y + ez.c2.y) * .5f * SQUARE_SIZE * 2;
+	const float halfAlong = ((facing & 1) ? (ez.c2.x - ez.c1.x) : (ez.c2.y - ez.c1.y)) * SQUARE_SIZE;
+	const AIFloat3 forward(facing == 1 ? 1.f : facing == 3 ? -1.f : 0.f, 0.f, facing == 0 ? 1.f : facing == 2 ? -1.f : 0.f);
+	const AIFloat3 mouth = AIFloat3(cx, 0.f, cz) + forward * halfAlong;
+	ReleaseEscapeRoute(exit);  // our own route zones are open water to the flood anyway
+	std::vector<AIFloat3> route;
+	if (!NavalEscapeRoute(biggest, mouth, p, escape, route)) return -1;
+	return ReserveEscapeRoute(exit, route, hullHalf + clearance);
 }
 
 bool CTerrainManager::IsNavalEscapeBlocked(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius) const

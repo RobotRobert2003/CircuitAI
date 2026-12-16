@@ -329,6 +329,8 @@ public:
 	// Zones along `route` (squares of half-size `half` every 64 elmos), owned
 	// by zone `exit`: ReleaseZone(exit) releases them too. Returns the count.
 	int ReserveEscapeRoute(int exit, const std::vector<springai::AIFloat3>& route, float half);
+	void ReleaseEscapeRoute(int exit);
+	int HoldNavalEscapeRoute(const std::string& key, float clearance, float escape);
 	// D-343: the nearest finished naval factory (own or allied) within radius,
 	// or (-1, 0, -1).
 	springai::AIFloat3 NearestFriendlyNavalYard(const springai::AIFloat3& pos, float radius);
