@@ -235,6 +235,10 @@ struct BattleSquadTemplate {
     //                     ground reach x range_fraction + engage_reach (else it advances to its goal); the aim
     //                     lock holds an aim only inside that reach too. -1: engage_radius as before.
     float hunt = 0.f, huntSpamCost = 150.f, huntHoldSeconds = 60.f, engageReach = -1.f;
+    // Owner 2026-12-16 later: no_retreat 1 = the squad never withdraws, whatever it meets (balance, momentum,
+    // overwhelm or shelling by guns beyond its reach): a withdraw becomes attack (a target in reach) or advance.
+    // A broken squad (break_size) still walks home.
+    float noRetreat = 0.f;
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;

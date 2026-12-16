@@ -26,6 +26,7 @@
 	// the FRONT T2 tank wave -> t2_heavy) as battle squads, triggers as coded in front_arty_squad.as / front_wave_escort.as.
 	// owner 2026-12-14: every artillery battlegroup (t1_vehicle_artillery, t2_artillery, artillery_screen,
 	// t3_artillery) fires from 98% of the true, height-aware reach (range_fraction 0.98 + true_reach 1)
+	// Owner 2026-12-16 later: artillery battlegroups (t2/t3 artillery, artillery_screen, t1_vehicle_artillery, t2_fatboy, t3_rush*) never retreat: "no_retreat": 1 turns any withdraw (outnumbered, momentum, shelled) into attack/advance; break_size 0 keeps them on until the guns are dead.
 	"t2_artillery": {
 		"screen": ["armbull", "armzeus", "armfboy", "armmav", "corcan", "corsumo", "correap", "leginc", "legaheattank", "legstr"],
 		"utility": ["armjam", "armseer", "armyork", "armmark", "armaser", "armaak", "coreter", "corvrad", "corsent", "corvoyr", "corspec", "coraak",
@@ -46,7 +47,7 @@
 		// owner 2026-12-16 (Tartar Steppe AI 12: the Artillery Screen walked ~2,450 elmos home at 21:29 with no enemy near, on a
 		// losing trade ledger): no momentum fall-back; it presses on down its lane and pulls back 300-500 elmos only from an
 		// armed force of 2.5 x its own value (BattleSquads.h overwhelm_ratio, as t1_vehicle_artillery / t2_fatboy)
-		"overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		"no_retreat": 1, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
 		"break_size": 0, "size_max": 32, "merge_radius": 1500, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1500, "period": 1, "log": 1
 	},
@@ -166,7 +167,7 @@
         // owner 2026-12-16 (Tartar Steppe AI 12: the Artillery Screen walked ~2,450 elmos home at 21:29 with no enemy near, on a
         // losing trade ledger): no momentum fall-back; it presses on down its lane and pulls back 300-500 elmos only from an
         // armed force of 2.5 x its own value (BattleSquads.h overwhelm_ratio, as t1_vehicle_artillery / t2_fatboy)
-        "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+        "no_retreat": 1, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
         "sea_depth": 10,
         // owner 2026-12-16 (Salt Reef AI 14: guns got a MOVE every 2-3 s from three movers, drove ~10 km for <1.1 km
         // gained): the squad alone moves its guns, keeps its aim 15 s, turns only past 25 degrees, keeps each gun's
@@ -210,7 +211,7 @@
 		// owner 2026-12-05: bombard from 98% of the terrain-adjusted reach (range_fraction), the screen within
 		// screen_leash of the guns, withdraw only from 2.5 x our value (overwhelm_ratio), porc counted only
 		// while it reaches the guns (static_reach_margin, set below)
-		"overwhelm_ratio": 2.5, "screen_leash": 200,
+		"no_retreat": 1, "overwhelm_ratio": 2.5, "screen_leash": 200,
 		// owner 2026-12-06: close to range, fire, and pull back only 300-500 elmos from where the guns stood
 		"withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
 		// owner 2026-12-06 (live 12-05: 50-81% of squad time advancing with nothing in engage radius, attack and
@@ -230,7 +231,7 @@
 		// is the true, height-aware one between the two positions (true_reach: longer downhill, shorter uphill), and an
 		// enemy counts as a threat only once a gun stands exactly inside its reach (both margins 0)
 		"true_reach": 1, "static_reach_margin": 0, "mobile_reach_margin": 0,
-		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
+		"break_size": 0, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},
 	// Owner 2026-12-05: heavy rocket artillery escort (systems/production/rocket_arty_escort.as). Once 3 of our
@@ -292,13 +293,13 @@
 		"withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
 		"momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0,
 		// the T1 artillery group levers (owner 2026-12-05/06): overwhelm-only withdrawal, 300-500 pull-back, seek and fire first
-		"overwhelm_ratio": 2.5, "screen_leash": 250,
+		"no_retreat": 1, "overwhelm_ratio": 2.5, "screen_leash": 250,
 		"withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
 		"seek_radius": 2600, "target_memory_seconds": 10, "ghost_target_seconds": 40, "ghost_ignore_seconds": 120,
 		"ghost_fire": 1, "stall_seconds": 30,
 		"fire_first": 1, "fire_approach": 300, "fire_hold_seconds": 20,
 		"true_reach": 1, "static_reach_margin": 0, "mobile_reach_margin": 0,
-		"break_size": 2, "size_max": 24, "merge_radius": 1500, "home_radius": 1200,
+		"break_size": 0, "size_max": 24, "merge_radius": 1500, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},
 	"t3_rush": {
@@ -316,7 +317,7 @@
 		"withdraw_screen_delay": 2, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
 		// owner 2026-12-16 (Tartar Steppe: no momentum fall-back, same as the lane artillery groups; overwhelm-only pull-back)
-		"momentum_fall_back": 0, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		"momentum_fall_back": 0, "no_retreat": 1, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
 		// owner 2026-12-16 (Tartar Steppe AI 8: 5 Daedalus + 5 Myrmidons "attacked" contacts up to 2,800 away, twice the
 		// Myrmidons' reach, re-picked the target every second, got a MOVE every 2-3 s and crept ~100 elmos per 30 s): no lane,
 		// it marches on the nearest valid enemy (not air, sea, or a mobile of 150 metal or less), held 60 s; attacks only
@@ -348,7 +349,7 @@
 		"withdraw_screen_delay": 2, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
 		// owner 2026-12-16 (Tartar Steppe: no momentum fall-back, same as the lane artillery groups; overwhelm-only pull-back)
-		"momentum_fall_back": 0, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		"momentum_fall_back": 0, "no_retreat": 1, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
 		// owner 2026-12-16 (Tartar Steppe AI 8: 5 Daedalus + 5 Myrmidons "attacked" contacts up to 2,800 away, twice the
 		// Myrmidons' reach, re-picked the target every second, got a MOVE every 2-3 s and crept ~100 elmos per 30 s): no lane,
 		// it marches on the nearest valid enemy (not air, sea, or a mobile of 150 metal or less), held 60 s; attacks only
@@ -379,7 +380,7 @@
 		"withdraw_screen_delay": 2, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
 		// owner 2026-12-16 (Tartar Steppe: no momentum fall-back, same as the lane artillery groups; overwhelm-only pull-back)
-		"momentum_fall_back": 0, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		"momentum_fall_back": 0, "no_retreat": 1, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
 		// owner 2026-12-16 (Tartar Steppe AI 8: 5 Daedalus + 5 Myrmidons "attacked" contacts up to 2,800 away, twice the
 		// Myrmidons' reach, re-picked the target every second, got a MOVE every 2-3 s and crept ~100 elmos per 30 s): no lane,
 		// it marches on the nearest valid enemy (not air, sea, or a mobile of 150 metal or less), held 60 s; attacks only
@@ -424,7 +425,7 @@
 		"withdraw_screen_delay": 2, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
 		// owner 2026-12-16 (Tartar Steppe AI 12: artillery groups press on): no momentum fall-back, overwhelm-only pull-back
-		"momentum_fall_back": 0, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		"momentum_fall_back": 0, "no_retreat": 1, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
 		"break_size": 0, "size_max": 16, "merge_radius": 2000, "home_radius": 1500,
 		"ghost_margin": 50, "ghost_max_range": 2000, "period": 1, "log": 1
 	},

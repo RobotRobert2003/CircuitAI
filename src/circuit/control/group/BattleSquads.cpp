@@ -125,6 +125,7 @@ const Lever LEVERS[] = {
     {"hunt_spam_cost", &BattleSquadTemplate::huntSpamCost, 0.f, 5000.f},
     {"hunt_hold_seconds", &BattleSquadTemplate::huntHoldSeconds, 5.f, 600.f},
     {"engage_reach", &BattleSquadTemplate::engageReach, -1.f, 3000.f},
+    {"no_retreat", &BattleSquadTemplate::noRetreat, 0.f, 1.f},
     {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
     {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
     {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
@@ -1627,6 +1628,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
                 if (own > 0.f && guard < own * t.shelledChargeRatio) { mode = 1; chargeId = shooter; }
                 else { mode = 2; }
             }
+            if (mode == 2 && t.noRetreat > 0.f) mode = 0;   // owner 2026-12-16: no pull out of shelling
             if (mode == 2) {
                 const AIFloat3 out = OutOfShelling(s, t, centre);
                 if (Valid(out)) s.shellAnchor = out; else mode = 0;
@@ -1652,6 +1654,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
             wanted = Order::WITHDRAW;
         }
     }
+    // Owner 2026-12-16 later: "Do not retreat artillery battlegroups no matter what forces are found opposing it."
+    if (t.noRetreat > 0.f && !s.homeward && wanted == Order::WITHDRAW) wanted = aim ? Order::ATTACK : Order::ADVANCE;
     bool newLeg = bounded && legDone && s.order == Order::WITHDRAW && wanted == Order::WITHDRAW;  // still outmatched: another leg
     if (s.shellMode == 2) newLeg = false;
     if (s.order == Order::NONE || battle_group::Replace(s.order, wanted, frame - s.orderFrame, int(t.orderMinSeconds * FRAMES_PER_SEC))) {
