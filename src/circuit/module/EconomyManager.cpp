@@ -1266,7 +1266,8 @@ IBuilderTask* CEconomyManager::EnqueueMexWithin(
 					const int owner = MexSpotOwner(pos), rule = MexSpotRule(pos);
 					if (owner >= 0 && owner != circuit->GetTeamId() && MexCaptureOwner(pos) < 0
 						&& (rule == int(mex_territory::Rule::SEA) || rule == int(mex_territory::Rule::RACE_SECURED)
-							|| rule == int(mex_territory::Rule::RACE_CONTESTED) || rule == int(mex_territory::Rule::RACE_AIR)))
+							|| rule == int(mex_territory::Rule::RACE_CONTESTED) || rule == int(mex_territory::Rule::RACE_AIR)
+							|| rule == int(mex_territory::Rule::SEA_LANE)))
 						circuit->LOG("[INVARIANT] INV-232 mex admitted on another ally's theatre spot team=%i x=%.0f z=%.0f theatre=%i owner=%i",
 							circuit->GetTeamId(), pos.x, pos.z, MexTheatre(pos), owner);
 				}
@@ -1780,7 +1781,8 @@ IBuilderTask* CEconomyManager::UpdateMetalTasks(const AIFloat3& position, CCircu
 					const int owner = MexSpotOwner(pos), rule = MexSpotRule(pos);
 					if (owner >= 0 && owner != circuit->GetTeamId() && MexCaptureOwner(pos) < 0
 						&& (rule == int(mex_territory::Rule::SEA) || rule == int(mex_territory::Rule::RACE_SECURED)
-							|| rule == int(mex_territory::Rule::RACE_CONTESTED) || rule == int(mex_territory::Rule::RACE_AIR)))
+							|| rule == int(mex_territory::Rule::RACE_CONTESTED) || rule == int(mex_territory::Rule::RACE_AIR)
+							|| rule == int(mex_territory::Rule::SEA_LANE)))
 						circuit->LOG("[INVARIANT] INV-232 mex admitted on another ally's theatre spot team=%i x=%.0f z=%.0f theatre=%i owner=%i",
 							circuit->GetTeamId(), pos.x, pos.z, MexTheatre(pos), owner);
 				}

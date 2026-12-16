@@ -597,6 +597,166 @@ void CEconomyManager::SetMexCorridor(int team, const std::vector<AIFloat3>& poin
     mexTerritoryDirty = true;
 }
 
+void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius) {
+    std::vector<AIFloat3> spots;
+    for (const auto& q : seaSpots) if (ValidMexPosition(q)) spots.push_back(q);
+    const float distance = std::isfinite(laneDistance) ? std::clamp(laneDistance, 0.f, 4096.f) : 0.f;
+    const float margin = std::isfinite(slack) ? std::clamp(slack, 0.f, 2.f) : 0.15f;
+    const float home = std::isfinite(homeRadius) ? std::clamp(homeRadius, 0.f, 8192.f) : 900.f;
+    const bool same = distance == mexSeaLaneDistance && margin == mexSeaLaneSlack && home == mexSeaLaneHome
+        && spots.size() == mexSeaSpots.size()
+        && std::equal(spots.begin(), spots.end(), mexSeaSpots.begin(), [](const AIFloat3& a, const AIFloat3& b) { return a.SqDistance2D(b) < 1.f; });
+    if (same) return;
+    mexSeaSpots = std::move(spots);
+    mexSeaLaneDistance = distance;
+    mexSeaLaneSlack = margin;
+    mexSeaLaneHome = home;
+    mexSeaEnemyFields.clear();
+    mexTerritoryDirty = true;
+}
+
+// Owner 2026-12-16 (The Rock Jungle M42/M50/M51/M59): the sea-lane island spots.
+// O(naval claimants x sectors + spots x lane-radius sectors), with the territory.
+//   enemy harbours: the configured SEA spots on the enemy side (nearest script
+//     start within 1024 is an enemy's; else the enemy start box);
+//   lane: for each allied naval claimant, the water sectors whose sailing
+//     distance from its harbour plus to an enemy harbour is within (1 + slack)
+//     of the shortest route, so both channels round an island count;
+//   island: a dry spot no sector of the walking constructor class (BOT3, the
+//     20-elmo wading depth of every land unit) within build range shares an
+//     area with any start, beyond the home radius of every start;
+//   owner: the claimant whose lane passes within laneDistance, nearest harbour first.
+void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
+    mexSeaLaneSpots = 0;
+    if (!(mexSeaLaneDistance > 0.f) || mexSeaSpots.empty()) return;
+    auto* terrain = circuit->GetTerrainManager();
+    const auto* data = terrain->GetAreaData();
+    const int width = terrain->GetSectorXSize(), height = terrain->GetSectorZSize();
+    const std::size_t cells = std::size_t(width) * height;
+    const float pitch = float(terrain->GetConvertStoP());
+    auto* setup = circuit->GetSetupManager();
+    const auto& spots = circuit->GetMetalManager()->GetSpots();
+    // Enemy SEA spots.
+    std::vector<AIFloat3> harbours;
+    for (const auto& p : mexSeaSpots) {
+        int side = -1; float best = SQUARE(1024.f);
+        for (int i = 0; i < setup->GetScriptStartCount(); ++i) {
+            const float d = setup->GetScriptStart(i).SqDistance2D(p);
+            if (d < best) { best = d; side = setup->IsScriptStartEnemy(i) ? 1 : 0; }
+        }
+        if (side < 0 && setup->HasStartBoxes()) side = setup->EnemyStartBoxAt(p) == 1 ? 1 : 0;
+        if (side == 1) harbours.push_back(p);
+    }
+    if (harbours.empty()) return;
+    // Every start: home exclusion and the walking areas that are not islands.
+    std::vector<AIFloat3> starts;
+    for (int i = 0; i < setup->GetScriptStartCount(); ++i) starts.push_back(setup->GetScriptStart(i));
+    for (const auto& [team, claim] : mexClaims) starts.push_back(claim.start);
+    for (const auto& p : mexSeaSpots) starts.push_back(p);
+    CCircuitDef* walker = nullptr;
+    for (const char* name : {"armck", "corck", "legck"}) if ((walker = circuit->GetCircuitDef(name)) != nullptr) break;
+    const int walkMobile = walker ? walker->GetMobileId() : -1;
+    if (walkMobile < 0 || std::size_t(walkMobile) >= data->mobileType.size()) return;
+    const auto& walkSectors = data->mobileType[walkMobile].sector;
+    std::set<const void*> startAreas;
+    for (const auto& p : starts) {
+        if (!ValidMexPosition(p)) continue;
+        const int c = terrain->GetSectorIndex(p), cx = c % width, cz = c / width;
+        for (int z = std::max(0, cz - 1); z <= std::min(height - 1, cz + 1); ++z)
+            for (int x = std::max(0, cx - 1); x <= std::min(width - 1, cx + 1); ++x)
+                if (walkSectors[z * width + x].area != nullptr) startAreas.insert(walkSectors[z * width + x].area);
+    }
+    const float walkRange = std::max(pitch, walker->GetBuildDistance()) + pitch;
+    // One lane band per allied naval claimant.
+    struct SLane { int team; const std::vector<float>* own; std::vector<char> band; };
+    std::vector<SLane> lanes;
+    for (const auto& [team, claim] : mexClaims) {
+        if (MexTheatreKind(claim.classDef) != mex_territory::NAVAL) continue;
+        const SMexField& own = claim.classDef == claim.groundDef ? claim.ground : claim.cls;
+        if (own.distance.size() != cells) continue;
+        auto* def = circuit->GetCircuitDefSafe(claim.classDef);
+        const int mobile = def ? def->GetMobileId() : -1;
+        if (mobile < 0 || std::size_t(mobile) >= data->mobileType.size()) continue;
+        SMexField& enemy = mexSeaEnemyFields[claim.classDef];
+        if (enemy.revision != data->heightRevision || enemy.distance.size() != cells) {
+            // A harbour's water: the class's nearest sector within 2048 elmos (a SEA spot may stand ashore).
+            const auto& sectors = data->mobileType[mobile].sector;
+            std::vector<std::pair<int, float>> seeds;
+            for (const auto& h : harbours) {
+                int chosen = -1; float nearest = 2048.f;
+                const int c = terrain->GetSectorIndex(h), cx = c % width, cz = c / width, r = int(2048.f / pitch) + 1;
+                for (int z = std::max(0, cz - r); z <= std::min(height - 1, cz + r); ++z)
+                    for (int x = std::max(0, cx - r); x <= std::min(width - 1, cx + r); ++x) {
+                        const int i = z * width + x;
+                        if (sectors[i].area == nullptr) continue;
+                        const auto& q = data->sector[i].position;
+                        const float d = std::hypot(q.x - h.x, q.z - h.z);
+                        if (d < nearest) { nearest = d; chosen = i; }
+                    }
+                if (chosen >= 0) seeds.emplace_back(chosen, 0.f);
+            }
+            if (seeds.empty()) { enemy.distance.assign(cells, mex_navigation::Unreachable); enemy.revision = data->heightRevision; enemy.definition = claim.classDef; continue; }
+            BuildMexField(enemy, claim.classDef, seeds);
+        }
+        float shortest = mex_navigation::Unreachable;
+        for (std::size_t i = 0; i < cells; ++i) {
+            const float sum = own.distance[i] + enemy.distance[i];
+            if (std::isfinite(sum)) shortest = std::min(shortest, sum);
+        }
+        if (!std::isfinite(shortest)) continue;
+        SLane lane{team, &own.distance, std::vector<char>(cells, 0)};
+        const float limit = shortest * (1.f + mexSeaLaneSlack);
+        for (std::size_t i = 0; i < cells; ++i) {
+            const float sum = own.distance[i] + enemy.distance[i];
+            if (std::isfinite(sum) && sum <= limit) lane.band[i] = 1;
+        }
+        lanes.push_back(std::move(lane));
+    }
+    if (lanes.empty()) return;
+    std::string logged;
+    for (std::size_t s = 0; s < spots.size() && s < owner.size(); ++s) {
+        const AIFloat3& pos = spots[s].position;
+        if (!(data->GetElevationAt(pos.x, pos.z) > 0.f)) continue;
+        bool home = false;
+        for (const auto& p : starts) if (p.SqDistance2D(pos) <= SQUARE(mexSeaLaneHome)) { home = true; break; }
+        if (home) continue;
+        const int c = terrain->GetSectorIndex(pos), cx = c % width, cz = c / width;
+        bool reached = false;
+        const int wr = int(walkRange / pitch) + 1;
+        for (int z = std::max(0, cz - wr); z <= std::min(height - 1, cz + wr) && !reached; ++z)
+            for (int x = std::max(0, cx - wr); x <= std::min(width - 1, cx + wr) && !reached; ++x) {
+                const int i = z * width + x;
+                const auto* area = walkSectors[i].area;
+                if (area == nullptr || startAreas.find(area) == startAreas.end()) continue;
+                const auto& q = data->sector[i].position;
+                if (std::hypot(q.x - pos.x, q.z - pos.z) <= walkRange) reached = true;
+            }
+        if (reached) continue;
+        int chosen = -1; float bestHarbour = mex_navigation::Unreachable;
+        const int lr = int(mexSeaLaneDistance / pitch) + 1;
+        for (const auto& lane : lanes) {
+            float laneBest = mex_navigation::Unreachable;
+            for (int z = std::max(0, cz - lr); z <= std::min(height - 1, cz + lr); ++z)
+                for (int x = std::max(0, cx - lr); x <= std::min(width - 1, cx + lr); ++x) {
+                    const int i = z * width + x;
+                    if (!lane.band[i]) continue;
+                    const auto& q = data->sector[i].position;
+                    if (std::hypot(q.x - pos.x, q.z - pos.z) <= mexSeaLaneDistance) laneBest = std::min(laneBest, (*lane.own)[i]);
+                }
+            if (mex_navigation::Better(laneBest, lane.team, bestHarbour, chosen)) { bestHarbour = laneBest; chosen = lane.team; }
+        }
+        if (chosen < 0) continue;
+        owner[s] = chosen;
+        ++mexSeaLaneSpots;
+        logged += utils::int_to_string(int(pos.x)) + "," + utils::int_to_string(int(pos.z)) + ">" + utils::int_to_string(chosen) + " ";
+    }
+    if (logged != mexSeaLaneLogged) {
+        mexSeaLaneLogged = logged;
+        circuit->LOG("[SEA] lane islands team=%i harbours=%i lanes=%i spots=%i: %s", circuit->GetTeamId(),
+            int(harbours.size()), int(lanes.size()), mexSeaLaneSpots, logged.c_str());
+    }
+}
+
 // Nearest corridor holding the point (distance to the polyline within its
 // half-width); ties to the lower team id. Progress along it decides forward.
 static int CorridorOwner(const std::map<int, CEconomyManager::SMexCorridor>& corridors, const AIFloat3& pos, bool& forward) {
@@ -897,6 +1057,8 @@ void CEconomyManager::RebuildMexTerritory() {
     mexResolved.assign(spots.size(), SMexResolved());
     std::vector<int> seaSpots;
     std::vector<std::vector<std::pair<int, float>>> seaCandidates;
+    std::vector<int> seaLaneOwner(spots.size(), -1);
+    ComputeMexSeaLanes(seaLaneOwner);
     mex_territory::Inputs in;
     in.homeRadius = mexHomeRadius;
     in.window = landWindow;
@@ -949,6 +1111,7 @@ void CEconomyManager::RebuildMexTerritory() {
             if (!(edef->GetWorkerTime() > 0.f)) in.enemyCombatSeconds = std::min(in.enemyCombatSeconds, at);
         }
         in.dryLand = data->GetElevationAt(pos.x, pos.z) > 0.f;
+        in.seaLane = seaLaneOwner[i];
         const int cluster = mexSpotCluster[i];
         in.lane = cluster >= 0 && std::size_t(cluster) < mexLanes.clusterLane.size() ? mexLanes.clusterLane[cluster] : -1;
         in.forward = in.lane >= 0 && mexLanes.clusterForward[cluster] != 0;

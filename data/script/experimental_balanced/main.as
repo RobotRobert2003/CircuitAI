@@ -145,6 +145,7 @@ namespace Main {
 		// D-352: mex ownership by theatre (home, sea, lanes, the race); the claim
 		// numbers go out with the roster once the role and start are known.
 		Global::RoleSettings::MexClaim::TheatresEnabled = true;
+		Global::RoleSettings::MexClaim::SeaLaneIslands = true;  // owner 2026-12-16: sea-lane island mexes go to SEA
 		Team::MexClaim::Setup();
 		Global::RoleSettings::Air::FundFirstLab = true;
 		// AIR Armada (owner, 2026-10-17): Liches from 150 metal/s (10 s minimum), launched with each bomber wave,

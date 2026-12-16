@@ -355,6 +355,23 @@ namespace MexClaim {
         // radius is still read (merge radius and share are retired, see KI-668).
         aiEconomyMgr.SetMexLaneSettings(Global::RoleSettings::MexClaim::LaneMergeRadius,
             Global::RoleSettings::MexClaim::LaneMergeShare, Global::RoleSettings::MexClaim::LaneBandRadius);
+        SetupSeaLane();
+    }
+
+    // Owner 2026-12-16: every AI sends the map's SEA spots (both sides); C++ picks the
+    // enemy ones, the lanes from each allied SEA seat and the islands on them. Map
+    // spots, not occupants: the lane is the map's harbour-to-harbour route.
+    void SetupSeaLane()
+    {
+        if (!Global::RoleSettings::MexClaim::SeaLaneIslands || !Global::Map::MapResolved) return;
+        if (Global::Map::Config.StartSpots is null) return;
+        array<AIFloat3> sea;
+        for (uint i = 0; i < Global::Map::Config.StartSpots.length(); ++i) {
+            const StartSpot@ spot = Global::Map::Config.StartSpots[i];
+            if (spot !is null && spot.aiRole == AiRole::SEA) sea.insertLast(spot.pos);
+        }
+        aiEconomyMgr.SetMexSeaLane(sea, Global::RoleSettings::MexClaim::SeaLaneDistance,
+            Global::RoleSettings::MexClaim::SeaLaneSlack, Global::RoleSettings::MexClaim::HomeRadius);
     }
 
     // Roster::Update, every 30 frames: recompute, re-announce on a change,

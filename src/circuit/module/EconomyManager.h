@@ -141,6 +141,13 @@ public:
 		float halfWidth = 384.f, length = 0.f;
 	};
 	void SetMexCorridor(int team, const std::vector<springai::AIFloat3>& points, float halfWidth);
+	// Owner 2026-12-16 (sea-lane islands): the map's SEA start spots, both sides.
+	// A dry spot on an island no walking unit reaches, within laneDistance of
+	// the sea lane between an allied SEA seat's harbour and an enemy SEA spot,
+	// is that seat's all game (rule SEA_LANE); capture gives it there. Empty
+	// spots or laneDistance <= 0 switch it off.
+	void SetMexSeaLane(const std::vector<springai::AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius);
+	int MexSeaLaneSpotCount() const { return mexSeaLaneSpots; }
 	// D-072: a metal spot belongs to the team whose start position is nearest
 	// to it; the script feeds the allies' starts (the roster) and the ally-aware
 	// mex enqueue leaves the others' spots alone.
@@ -651,6 +658,14 @@ private:
 	// D-357: published FRONT corridors by team; resolved per spot in RebuildMexTerritory
 	// (O(spots x corridors x points), a few times per game, never per frame).
 	std::map<int, SMexCorridor> mexCorridors;
+	// Owner 2026-12-16: sea-lane islands (SetMexSeaLane). Enemy sailing fields by
+	// naval class, rebuilt with the territory; per-spot SEA_LANE owner.
+	std::vector<springai::AIFloat3> mexSeaSpots;
+	float mexSeaLaneDistance = 0.f, mexSeaLaneSlack = 0.15f, mexSeaLaneHome = 900.f;
+	std::map<int, SMexField> mexSeaEnemyFields;
+	int mexSeaLaneSpots = 0;
+	std::string mexSeaLaneLogged;
+	void ComputeMexSeaLanes(std::vector<int>& owner);
 	std::vector<SMexEnemy> mexEnemies;
 	std::vector<std::pair<int, float>> mexEnemySeeds;
 	std::uint64_t mexEnemySeedRevision = 0;

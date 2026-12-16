@@ -38,7 +38,8 @@ enum class Rule : int {
     RACE_CONTESTED,  // rule 4: a claimant's combat class holds it first
     RACE_AIR,        // rule 4: only aircraft reach it, so the AIR claimant owns it
     OPEN_LAND,       // after the window: nearest start by horizontal distance (D-072)
-    OPEN_CLASS       // after the window: nearest claimant whose class has a stance
+    OPEN_CLASS,      // after the window: nearest claimant whose class has a stance
+    SEA_LANE         // rule 1b (owner 2026-12-16): a sea-lane island, the SEA seat's all game
 };
 inline const char* RuleName(Rule r) {
     switch (r) {
@@ -46,7 +47,8 @@ inline const char* RuleName(Rule r) {
         case Rule::LAND_WALK: return "walk"; case Rule::FORWARD: return "forward";
         case Rule::RACE_SECURED: return "secured"; case Rule::RACE_CONTESTED: return "contested";
         case Rule::RACE_AIR: return "air"; case Rule::OPEN_LAND: return "open-land";
-        case Rule::OPEN_CLASS: return "open-class"; default: return "none";
+        case Rule::OPEN_CLASS: return "open-class"; case Rule::SEA_LANE: return "sea-lane";
+        default: return "none";
     }
 }
 
@@ -82,6 +84,7 @@ struct Inputs {
     bool window = true;                    // the land window (MexOwnershipSeconds) still runs
     bool theatreWindow = true;             // the sea/race window (MexTheatreSeconds) still runs
     bool dryLand = false;                  // the spot is above the water line
+    int seaLane = -1;                      // owner 2026-12-16: the SEA team whose sea lane passes this island spot, -1 none
     float framesPerSecond = 30.f;
 };
 struct Result {
@@ -142,6 +145,11 @@ inline Result Resolve(const Inputs& in) {
         const int home = nearest(homeDistance, homeSeat);
         if (home >= 0) { out.mask |= LAND; out.rule = Rule::HOME; out.owner = home; return out; }
     }
+    // 1b. Sea lane (owner 2026-12-16, The Rock Jungle): a dry spot on an island no
+    // walking unit reaches, beside the sea lane between our SEA harbour and the
+    // enemy's, is that SEA seat's for the whole game, both windows included.
+    // Home wins (a SEA start's own islet stays its home); water spots never get here.
+    if (in.seaLane >= 0 && in.dryLand) { out.rule = Rule::SEA_LANE; out.owner = in.seaLane; return out; }
     // 3. Sea: water a SEA claimant's ships reach is that claimant's by sailing distance.
     if (in.theatreWindow && (out.mask & NAVAL)) {
         const int sea = nearest(cls, [](const Entrant& e) { return e.kind == NAVAL; });
