@@ -546,7 +546,7 @@ namespace LrpcBlock {
         // owner 2026-12-15: candidates blocked only by what stands on them, nearest home first, for clearing
         const bool mayClear = MayClear();
         array<AIFloat3> clr; array<int> clrF; array<float> clrD;
-        bool found = false, clearing = false;
+        bool found = false, clearing = false, clearTried = false;   // one clearing pick per search (as the lolcannon)
         for (uint i = 0; i < best.length() && !found && !clearing && tried < probes; ++i) {
             if (NearFailed(best[i])) { ++avoided; continue; }
             if (aiTerrainMgr.IsZoneAlly(best[i])) continue;
@@ -566,7 +566,8 @@ namespace LrpcBlock {
                 continue;
             }
             // a clearable candidate ClearPreferElmos nearer home than this free-looking one is cleared instead
-            if (clr.length() > 0 && sqrt(bestD[i]) > sqrt(clrD[0]) + Global::LrpcBlock::ClearPreferElmos) {
+            if (!clearTried && clr.length() > 0 && sqrt(bestD[i]) > sqrt(clrD[0]) + Global::LrpcBlock::ClearPreferElmos) {
+                clearTried = true;
                 const float within = sqrt(bestD[i]) - Global::LrpcBlock::ClearPreferElmos;
                 clearing = PickClear(gun, nano, clr, clrF, clrD, within * within);
                 if (clearing) break;
