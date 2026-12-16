@@ -105,6 +105,7 @@ const Lever LEVERS[] = {
     {"fire_hold_seconds", &BattleSquadTemplate::fireHoldSeconds, 2.f, 120.f},
     {"fire_line_check", &BattleSquadTemplate::fireLineCheck, 0.f, 1.f},
     {"fire_stand_move", &BattleSquadTemplate::fireStandMove, 0.f, 1500.f},
+    {"fire_stand_mobile", &BattleSquadTemplate::fireStandMobile, 0.f, 1.f},
     {"correction_seconds", &BattleSquadTemplate::correctionSeconds, 0.f, 120.f},
     {"move_lead", &BattleSquadTemplate::moveLead, 0.f, 3000.f},
     {"group_step", &BattleSquadTemplate::groupStep, 0.f, 2000.f},
@@ -1999,7 +2000,7 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
         if (best < 0) {
             for (int k = 0; k < inReachCount && k < 2 && standPick < 0; ++k) {
                 const auto& c = contacts[inReach[k].i];
-                if (c.mobile && t.fireLock > 0.f) continue;   // never walk after a mobile (fire_lock)
+                if (c.mobile && (t.fireLock > 0.f || t.fireStandMobile <= 0.f)) continue;   // stands for structures only by default
                 AIFloat3 st;
                 if (battle->FindShotStand(def, unit->GetArea(), here, c.pos, aimOf(c), t.rangeFraction, t.fireStandMove, st)
                         && !coveredByPorc(st)) {

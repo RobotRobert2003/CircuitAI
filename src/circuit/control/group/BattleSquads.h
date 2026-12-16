@@ -177,7 +177,9 @@ struct BattleSquadTemplate {
     //                    shot clears from where it stands; a blocked target in reach gets a walk to the nearest stand
     //                    within fire_stand_move with a clear shot inside range_fraction of its true reach, else the next
     //                    target. 0 = old rule (reach only).
-    float fireLineCheck = 1.f, fireStandMove = 400.f;
+    //                    fire_stand_mobile (0/1, default 0): also walk to a stand for a blocked mobile target; off, a
+    //                    blocked mobile is skipped (its block is usually brief and the walk runs the gun forward).
+    float fireLineCheck = 1.f, fireStandMove = 400.f, fireStandMobile = 0.f;
     // Owner 2026-12-06 (AI 13 Thanatos/Arquebus and AI 8 Daedalus/Myrmidon groups spent their walk to the front
     // re-taking formation slots): every battlegroup moves forward or back as a group with long orders, and
     // minor corrections are rare.
