@@ -439,7 +439,6 @@ namespace SeaBuild {
             if (BerthHoldsRoute(SeaLayout::berths[i])) n+=aiTerrainMgr.ReleaseNavalEscapeRoute(SeaLayout::berths[i].key);
         return n;
     }
-    }
     void Preplan(const string &in side,bool planAir) {
         if (!SeaLayout::hadFactory) return;
         SeaLayout::Berth@ t2=Planned(UnitHelpers::GetT2ShipyardForSide(side));
