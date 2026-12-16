@@ -45,6 +45,11 @@ namespace BattleSquads {
     // Owner 2026-12-06 (live 12-05: the lane switch walked T1 artillery squads off their front lane onto
     // lanes with no enemy at all): squads that keep their lane, never switched. Not parallel; O(kept).
     array<int> keepLane;
+    // Owner 2026-12-16 (headless All That Simmers: an Artillery Screen with 12 guns reached its lane end at a dead
+    // enemy start in minute 10 and held there, "no land lane within 3000", for 30 minutes): squads that press on
+    // instead of holding: with no lane left near them they march (one long group move) on the nearest enemy start
+    // they have not taken yet. Not parallel; O(pressed).
+    array<int> pressOn;
     const int SAMPLES = 20;
 
     bool Has(const string &in tmpl) { return aiMilitaryMgr.BattleSquadTemplate(tmpl); }
@@ -69,6 +74,20 @@ namespace BattleSquads {
         chainEnd.insertLast(first); chainRetry.insertLast(-1); chainHeldSince.insertLast(-1);
         reached.insertLast(array<AIFloat3>());
         aiMilitaryMgr.BattleSquadGoal(squad, first);
+    }
+    void PressOn(int squad) {
+        if (squad >= 0 && pressOn.find(squad) < 0) pressOn.insertLast(squad);
+    }
+    // The nearest enemy start squad i has not taken, false when none is left. O(enemy starts x reached).
+    bool NextStart(uint i, const AIFloat3 &in pos, AIFloat3 &out at) {
+        const array<AIFloat3> starts = Lanes::EnemyStarts();
+        float best = 1e30f;
+        for (uint k = 0; k < starts.length(); ++k) {
+            if (Taken(i, starts[k])) continue;
+            const float d = pos.SqDistance2D(starts[k]);
+            if (d < best) { best = d; at = starts[k]; }
+        }
+        return best < 1e29f;
     }
     // The squad keeps its lane: no lane switch (chaining at the lane's end still applies).
     void KeepLane(int squad) {
@@ -147,6 +166,18 @@ namespace BattleSquads {
                 goal = ChainPoint(chainKind[i], chainId[i], chainReverse[i], float(AiMin(SAMPLES, k + 2)) / float(SAMPLES));
             } else if (chainRetry[i] >= 0) {
                 goal = chainEnd[i];   // no lane left near it: hold at the last end reached
+                AIFloat3 start;
+                if (pressOn.find(squad) >= 0 && NextStart(uint(i), m.GetPos(ai.frame), start)) {
+                    // owner 2026-12-16: press on to the next enemy start; reached, it counts as a taken end
+                    const float arrive = Global::BattleSquads::ChainArriveRadius;
+                    if (m.GetPos(ai.frame).SqDistance2D(start) <= arrive * arrive) Reach(uint(i), start, "an enemy start");
+                    else {
+                        if (goals[i].SqDistance2D(start) > 1.0f)
+                            GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " chain: no lane left, presses on to the enemy start at ("
+                                + int(start.x) + ", " + int(start.z) + ")", 1);
+                        goal = start;
+                    }
+                }
             } else if (path !is null) {
                 // owner 2026-11-30: down its lane, LaneAhead elmos past the squad's place on it
                 float off;

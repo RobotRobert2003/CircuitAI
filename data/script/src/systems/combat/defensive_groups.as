@@ -1402,6 +1402,7 @@ namespace DefensiveGroups {
             if (added==0) { aiMilitaryMgr.BattleSquadRelease(screenSquad); screenSquad=-1; Log(why+": the units refused the artillery screen"); return -1; }
             aiMilitaryMgr.BattleSquadLaunch(screenSquad);
             BattleSquads::TrackNearestLane(screenSquad,at);
+            BattleSquads::PressOn(screenSquad);   // owner 2026-12-16: never park at a dead lane end
         }
         Log(why+": "+added+" of "+units.length()+" unit(s) join "+(made ? "the new " : "")+"artillery screen squad="+screenSquad);
         return added;
