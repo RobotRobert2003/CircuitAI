@@ -1113,14 +1113,16 @@ namespace AirEcoLayout {
                 if (bay < 0) continue;
                 IUnitTask@ padTask = AirLayout::Pinned(type, priority, d, bay);
                 if (padTask is null) { if (packed) aiTerrainMgr.ReleaseReservation(bay); continue; }
-                if (AirBuild::IsReactor(d)) {
-                    // Owner 2026-12-16 (Rock Jungle): a pad reactor sits in the home base;
-                    // the threat-aware site check refused fusion 3's bay twice (21:16, 27:19).
-                    // Reach is still checked (PadSlot, and the native predicate).
-                    IBuilderTask@ bt = cast<IBuilderTask>(padTask);
-                    if (bt !is null) bt.siteIgnoreThreat = true;
-                    RecordPadOrder(padTask, bay);
-                }
+                // Owner 2026-12-16 (Rock Jungle, AI 8): the pad sits in the home base. The
+                // threat-aware site check refused fusion 3's bay twice (21:16, 27:19), and from
+                // 43:06 to the end every advanced converter order on bays 78/65/87 died within
+                // a few frames with no log while energy sat full (44k of 45k, converters stuck at
+                // 21): native's unlogged safe-reach auto-abort, as on FRONT's pad and TECH's
+                // gantries. Reach is still checked (PadSlot and the native predicate); an order
+                // nobody serves is cancelled by AirBuild::CancelOrphanReactors / its timeout.
+                IBuilderTask@ padBt = cast<IBuilderTask>(padTask);
+                if (padBt !is null) { padBt.siteIgnoreThreat = true; padBt.canAutoAbort = false; }
+                if (AirBuild::IsReactor(d)) RecordPadOrder(padTask, bay);
                 b.work.insertLast(bay);
                 if (IsFusion(d)) fusionFailSince = -1;
                 GenericHelpers::LogUtil("[AIR][Pad] place " + d.GetName() + (packed ? " (spare ground)" : "") + " slot=" + bay + " at "

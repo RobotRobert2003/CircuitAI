@@ -474,7 +474,8 @@ namespace AirLayout {
         if (AirEconomy::HasReactor() && (d.GetName() == UnitHelpers::GetWindNameForSide(side)
             || d.GetName() == UnitHelpers::GetSolarNameForSide(side)
             || d.GetName() == UnitHelpers::GetAdvSolarNameForSide(side))) return null;
-        if (AirBuild::IsReactor(d) && AirBuild::ReactorPending()) return null;
+        // Owner 2026-12-16: AirGrowth::ParallelAfus opens this gate for its one funded extra AFUS.
+        if (AirBuild::IsReactor(d) && AirBuild::ReactorPending() && !AirBuild::parallelReactor) return null;
         // Owner 2026-12-02: no advanced solar while the first fusion rises (every caller).
         if (Global::RoleSettings::Air::FirstFusionHoldsAdvSolar && d.GetName() == UnitHelpers::GetAdvSolarNameForSide(side)
             && AirBuild::FirstFusionUnderway()) return null;

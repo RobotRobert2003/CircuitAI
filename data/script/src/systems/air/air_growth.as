@@ -57,6 +57,34 @@ namespace AirGrowth {
                 + " bank " + int(AirEconomy::bankM) + " mexesReady=" + AirEconomy::MexesReady(), 1);
         return t;
     }
+    // Owner 2026-12-16: "build another AFUS after its normal fusions step is complete if its
+    // half funded in metal and metal income minima 10 seconds is sufficient to reach half the
+    // particular faction's afus cost in 2 minutes". Past the pad's fusion step, with an
+    // advanced fusion already framed, one more is ordered when the metal bank holds
+    // EcoPadParallelAfusBankShare of its cost and the 10 s minimum metal income
+    // (AirEconomy::metal) earns that share within EcoPadParallelAfusSeconds (Armada/Cortex
+    // 9,700 M: bank 4,850 and 40.4 M/s; Legion 10,500 M: 5,250 and 43.75 M/s). One unframed
+    // order at a time, so a full bank does not order several at once. O(P) over AIR's projects.
+    IUnitTask@ ParallelAfus(CCircuitUnit@ u, CCircuitDef@ af)
+    {
+        const float share = Global::RoleSettings::Air::EcoPadParallelAfusBankShare;
+        if (share <= 0.0f || af is null || !AirBuild::Can(u, af) || !af.IsBuildAllowed() || AirEconomy::PlantUnbanked()
+            || AirBuild::UnframedReactorOrder()) return null;
+        const float half = af.costM * share;
+        const float seconds = AiMax(1.0f, Global::RoleSettings::Air::EcoPadParallelAfusSeconds);
+        if (AirEconomy::bankM < half || AirEconomy::metal * seconds < half) return null;
+        const int building = aiBuilderMgr.GetUnfinishedCount(af);
+        if (af.maxThisUnit <= af.count + building) af.maxThisUnit = af.count + building + 1;
+        AirBuild::parallelReactor = true;
+        IUnitTask@ t = AirLayout::Place(u, af, Task::BuildType::ENERGY, Task::Priority::HIGH, true);
+        AirBuild::parallelReactor = false;
+        @AirBuild::parallelReactorTask = t;
+        if (t !is null)
+            GenericHelpers::LogUtil("[AIR][Pad] another " + af.GetName() + " beside the one under way: bank " + int(AirEconomy::bankM)
+                + " M >= " + int(half) + ", 10 s min income " + int(AirEconomy::metal) + " M/s x " + int(seconds) + " s, building "
+                + building + ", AFUS " + AirEconomy::CompletedAfus(), 1);
+        return t;
+    }
     IUnitTask@ PadReactor(CCircuitUnit@ u)
     {
         if (u is null || u.circuitDef is null || !AirEcoLayout::PadActive() || AirEconomy::recovery
@@ -82,7 +110,10 @@ namespace AirGrowth {
             CCircuitDef@ kind = i == 0 ? af : fusion;
             if (kind !is null) @frame = aiBuilderMgr.FindUnfinishedNear(Global::Map::StartPos, Global::RoleSettings::Air::HomeEconomyRadius, kind);
         }
-        if (frame !is null) return AssistReactor(u);
+        if (frame !is null) {
+            IUnitTask@ more = fusionNext ? null : ParallelAfus(u, af);
+            return more !is null ? more : AssistReactor(u);
+        }
         // Played (Rock Jungle 12-16 AI 8): an unstarted pad reactor order lost its builder and
         // sat unassigned until its 180 s timeout while the crew held and the other T2
         // constructors took production support; then it was ordered again, for about 11 minutes.

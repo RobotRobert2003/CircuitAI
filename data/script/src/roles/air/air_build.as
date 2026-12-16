@@ -27,6 +27,20 @@ namespace AirBuild {
         }
         return false;
     }
+    // Owner 2026-12-16: AirGrowth::ParallelAfus's extra advanced fusion (one reactor at a
+    // time otherwise, INV-108). parallelReactor is true only around its Place call.
+    bool parallelReactor = false;
+    IUnitTask@ parallelReactorTask;
+    // An unframed reactor order of ours (assigned or not). O(P).
+    bool UnframedReactorOrder()
+    {
+        for (uint i = 0; i < projects.length(); ++i) {
+            IBuilderTask@ t = cast<IBuilderTask>(projects[i]);
+            if (t !is null && !t.IsDead() && t.target is null && t.buildDef !is null && IsReactor(t.buildDef)
+                && t.GetBuildType() == int(Task::BuildType::ENERGY)) return true;
+        }
+        return false;
+    }
     // Owner 2026-12-16 (Rock Jungle AI 8): an unstarted reactor order of ours with no builder.
     // Native drops a builder that cannot start the frame (OnUnitIdle retries, then
     // RemoveAssignee) and keeps the order queued until its 180 s timeout; ReactorPending stays
@@ -466,7 +480,7 @@ namespace AirBuild {
         }
         IBuilderTask@ build = cast<IBuilderTask>(t);
         if (build !is null && build.target is null && build.GetBuildType() == int(Task::BuildType::ENERGY)
-            && IsReactor(build.buildDef) && projects.findByRef(t) < 0 && ReactorPending())
+            && IsReactor(build.buildDef) && projects.findByRef(t) < 0 && ReactorPending() && t !is parallelReactorTask)
             Invariants::Violation("INV-108", "AIR", "new reactor order while another owned reactor project is unfinished");
         if (build !is null && build.buildDef !is null && build.target is null
             && build.GetBuildType() == int(Task::BuildType::DEFENCE)

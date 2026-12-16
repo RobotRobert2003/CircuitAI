@@ -89,6 +89,11 @@ int EcoPadBaySkipSeconds = 300;
 // left out of the pull the remaining income must cover (Rock Jungle 12-16: income 3,780,
 // pull 3,710 with converters on a full bank; no T1 energy reclaimed after minute 21).
 bool ReclaimIgnoresConverterDraw = true;
+// Owner 2026-12-16: another advanced fusion beside the one under way once the pad's fusion
+// step is done, when the metal bank holds this share of its cost and the 10 s minimum metal
+// income earns that share within EcoPadParallelAfusSeconds (0 share = off).
+float EcoPadParallelAfusBankShare = 0.5f;
+float EcoPadParallelAfusSeconds = 120.0f;
 // Owner 2026-12-02 (Glitters P10): the pad took the first origin the native plan accepted,
 // a strip under high cliffs (3436,9563) while open ground lay at 2908,9108. The site search
 // now scores a grid of origins over the home disc (flat x buildable x relief x distance)
