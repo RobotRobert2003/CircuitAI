@@ -428,8 +428,7 @@ namespace SeaBuild {
             if (!BerthHoldsRoute(b)) continue;
             const int held=aiTerrainMgr.HoldNavalEscapeRoute(b.key,Global::RoleSettings::Sea::FlagshipLaneClearance,
                 Global::RoleSettings::Sea::FlagshipEscapeRadius);
-            if (!force || held<0)
-                GenericHelpers::LogUtil("[SEA][EscapeRoute] "+b.key+" zones="+held+" active="+b.active+(force ? " after eco search" : ""),1);
+            if (!force) GenericHelpers::LogUtil("[SEA][EscapeRoute] "+b.key+" zones="+held+" active="+b.active,1);
         }
     }
     int OpenEscapeRoutes() {

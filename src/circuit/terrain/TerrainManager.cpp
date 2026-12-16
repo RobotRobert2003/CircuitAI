@@ -5642,6 +5642,14 @@ int CTerrainManager::ReserveEscapeRoute(int exit, const std::vector<AIFloat3>& r
 		++count;
 	}
 	SetLayoutInt(key + ".n", count);
+	// SEA re-holds the route each second while its eco block search sweeps:
+	// log a route at most once a minute, or when what it holds changes.
+	const int frame = circuit->GetLastFrame();
+	const std::string logKey = "native.routelog." + std::to_string(exit);
+	const int lastHeld = GetLayoutInt(logKey + ".held", -1), lastFrame = GetLayoutInt(logKey + ".frame", -100000);
+	if ((lastHeld == count) && (frame - lastFrame < 60 * FRAMES_PER_SEC)) return count;
+	SetLayoutInt(logKey + ".held", count);
+	SetLayoutInt(logKey + ".frame", frame);
 	std::string who;
 	for (const auto& kv : owners) {
 		if (who.size() > 160) break;
