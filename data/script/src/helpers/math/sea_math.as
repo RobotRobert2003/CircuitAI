@@ -426,6 +426,12 @@ namespace SeaMath {
             && battleships>=battleshipsRequired && flagships<maximum
             && holdingWater && subsSafe;
     }
+    bool FlagshipCycleReady(int existing,int phaseQueued,int phaseAtLastFlagship,
+        int cycleUnits,int cycles) {
+        if (existing<=Zero) return true;
+        if (phaseAtLastFlagship<Zero || cycleUnits<=Zero || cycles<=Zero) return false;
+        return phaseQueued-phaseAtLastFlagship>=cycleUnits*cycles;
+    }
     bool CapitalSubSafe(float enemySubMetal,float antiSubMetal,
         float legacyMaximum,float coverRatio) {
         if (enemySubMetal<legacyMaximum) return true;

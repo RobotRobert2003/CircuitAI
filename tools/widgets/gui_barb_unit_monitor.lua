@@ -30,6 +30,9 @@
 -- renews "barb|monitor|<team>|on". Wire format:
 -- src/circuit/control/group/GroupMonitor.h; script side:
 -- data/script/src/systems/presentation/widget_link.as (MonitorTick).
+-- For a monitored SEA AI, "seastats" also supplies its rally and current
+-- attack/pressure destination, so the map overlay does not need the standalone
+-- SEA monitor widget.
 -- Host only: the AI must run on this machine. A playing host sees only allied
 -- AIs; a spectator sees every AI it hosts.
 --
@@ -161,6 +164,7 @@ local selectedKey, hoverKey = nil, nil
 local lastClick = nil       -- { key, timer }
 local snapshot = nil        -- the parsed "groups" payload of the monitored team
 local unitInfo = nil        -- the parsed "unitinfo" payload
+local seaStats = nil        -- SEA rally and movement points, when the monitored AI is SEA
 local focusUnit = nil       -- the game's selected unit, when it belongs to a BARb team
 local focusSent = nil
 local lastPoll = nil
@@ -346,6 +350,23 @@ local function parseUnitInfo(payload)
 	return info
 end
 
+local function parseSeaStats(payload)
+	local p = split(payload, "|")
+	if p[1] ~= "1" then return nil end
+	local stats = { frame = tonumber(p[2]) or 0, squads = {} }
+	for row in string.gmatch(p[8] or "", "[^;]+") do
+		local n = {}
+		for value in string.gmatch(row, "[^,]+") do n[#n + 1] = tonumber(value) or 0 end
+		if #n >= 23 then
+			stats.squads[#stats.squads + 1] = {
+				body = n[1], state = n[2], rallyX = n[11], rallyZ = n[12],
+				pressureX = n[19], pressureZ = n[20], movementX = n[22], movementZ = n[23],
+			}
+		end
+	end
+	return stats
+end
+
 -- D-508: activities and factors arrive as codes (an index, hex bit sets);
 -- "monitorcodes" holds their names, one list per kind (A activities, P plan,
 -- U unit, G group factors), entry i for bit i. PHRASE only makes a name
@@ -445,6 +466,9 @@ local function applyState(key, value)
 	elseif key == "unitinfo" then
 		local payload = value and value:match("^barb|unitinfo|%d+|%d+|(.*)$")
 		unitInfo = payload and parseUnitInfo(payload) or nil
+	elseif key == "seastats" then
+		local payload = value and value:match("^barb|seastats|%d+|%d+|(.*)$")
+		seaStats = payload and parseSeaStats(payload) or nil
 	end
 end
 
@@ -456,6 +480,7 @@ local function reload()
 	applyState("groups", h and team and h.Value(team, "groups") or nil)
 	applyState("unitinfo", h and team and h.Value(team, "unitinfo") or nil)
 	applyState("monitorcodes", h and team and h.Value(team, "monitorcodes") or nil)
+	applyState("seastats", h and team and h.Value(team, "seastats") or nil)
 end
 
 local function setTeam(id)
@@ -463,7 +488,7 @@ local function setTeam(id)
 	local h = hub()
 	if h and team and open then h.Release(OWNER, team, "monitor") end
 	team = id
-	snapshot, unitInfo, selectedKey, hoverKey, listScroll = nil, nil, nil, nil, 0
+	snapshot, unitInfo, seaStats, selectedKey, hoverKey, listScroll = nil, nil, nil, nil, nil, 0
 	focusSent = nil
 	lastLeaseAttempt = nil
 	lastLeaseOk = false
@@ -488,7 +513,7 @@ local function onOpen(v)
 		reload()
 	else
 		if h and team then h.Release(OWNER, team, "monitor") end
-		snapshot, unitInfo, focusSent = nil, nil, nil
+		snapshot, unitInfo, seaStats, focusSent = nil, nil, nil, nil
 	end
 end
 
@@ -692,6 +717,39 @@ local function drawUnitCard(left, right, top)
 	return top - px(UNIT_CARD_H)
 end
 
+local function validWorldPoint(x, z)
+	return x ~= nil and z ~= nil and x > 0 and z > 0
+end
+
+local function seaDestination(squad)
+	if squad.state == 3 and validWorldPoint(squad.pressureX, squad.pressureZ) then
+		return squad.pressureX, squad.pressureZ, "fallback"
+	end
+	if squad.state == 1 and validWorldPoint(squad.movementX, squad.movementZ) then
+		return squad.movementX, squad.movementZ, "move"
+	end
+	return nil, nil, nil
+end
+
+local function drawSeaSummary(left, right, y)
+	if roleOf(team) ~= "SEA" or not seaStats or #seaStats.squads == 0 then return y end
+	local parts = {}
+	for _, squad in ipairs(seaStats.squads) do
+		if validWorldPoint(squad.rallyX, squad.rallyZ) then
+			local part = string.format("body %d rally %d,%d", squad.body, squad.rallyX, squad.rallyZ)
+			local x, z, kind = seaDestination(squad)
+			if x then part = part .. string.format(" → %s %d,%d", kind, x, z) end
+			parts[#parts + 1] = part
+		end
+	end
+	local line = table.concat(parts, " · ")
+	if line ~= "" then
+		text(font2, fitText(font2, "SEA " .. line, px(8.5), right - left), left, y - px(9), px(8.5), "o", C.primary)
+		return y - px(18)
+	end
+	return y
+end
+
 local function drawList(left, right, top, bottom)
 	visible = filtered()
 	local rowH = px(ROW_H)
@@ -873,6 +931,7 @@ local function drawBody(P, left, right, top, bottom)
 	y = y - th - px(8)
 
 	y = drawUnitCard(left, right, y)
+	y = drawSeaSummary(left, right, y)
 	divider(left, right, y)
 	y = y - px(6)
 
@@ -981,8 +1040,77 @@ local function drawCentre(g, pulse)
 	gl.LineWidth(1)
 end
 
+local function drawSeaArrow(fromX, fromZ, toX, toZ, color)
+	local dx, dz = toX - fromX, toZ - fromZ
+	local length = math.sqrt(dx * dx + dz * dz)
+	if length < 1 then return end
+	local period, dash = 160, 96
+	gl.LineWidth(2.5)
+	glColor(color[1], color[2], color[3], 0.9)
+	gl.BeginEnd(GL.LINES, function()
+		local i = 0
+		while i * period < length do
+			local a = i * period
+			local b = mathMin(length, a + dash)
+			local ax, az = fromX + dx * a / length, fromZ + dz * a / length
+			local bx, bz = fromX + dx * b / length, fromZ + dz * b / length
+			gl.Vertex(ax, spGetGroundHeight(ax, az) + 16, az)
+			gl.Vertex(bx, spGetGroundHeight(bx, bz) + 16, bz)
+			i = i + 1
+		end
+		local ux, uz = dx / length, dz / length
+		local px, pz = -uz, ux
+		local head = mathMin(150, mathMax(65, length * 0.2))
+		local half = mathMin(75, head * 0.5)
+		local bx, bz = toX - ux * head, toZ - uz * head
+		local y = spGetGroundHeight(toX, toZ) + 18
+		gl.Vertex(toX, y, toZ); gl.Vertex(bx + px * half, y, bz + pz * half)
+		gl.Vertex(toX, y, toZ); gl.Vertex(bx - px * half, y, bz - pz * half)
+	end)
+	gl.LineWidth(1)
+end
+
+local function drawSeaRallies()
+	if roleOf(team) ~= "SEA" or not seaStats then return end
+	gl.DepthTest(false)
+	for index, squad in ipairs(seaStats.squads) do
+		local color = PALETTE[(index - 1) % #PALETTE + 1]
+		local rallyX, rallyZ = squad.rallyX, squad.rallyZ
+		local toX, toZ = seaDestination(squad)
+		local rally = validWorldPoint(rallyX, rallyZ)
+		local destination = validWorldPoint(toX, toZ)
+		if rally and destination and (mathAbs(rallyX - toX) >= 1 or mathAbs(rallyZ - toZ) >= 1) then
+			drawSeaArrow(rallyX, rallyZ, toX, toZ, color)
+		end
+		if rally then
+			local y = spGetGroundHeight(rallyX, rallyZ)
+			gl.LineWidth(2)
+			glColor(1, 1, 1, 0.92)
+			gl.DrawGroundCircle(rallyX, y, rallyZ, 112, 24)
+			gl.BeginEnd(GL.LINES, function()
+				gl.Vertex(rallyX - 90, y + 10, rallyZ - 90); gl.Vertex(rallyX + 90, y + 10, rallyZ + 90)
+				gl.Vertex(rallyX - 90, y + 10, rallyZ + 90); gl.Vertex(rallyX + 90, y + 10, rallyZ - 90)
+			end)
+		end
+		if destination then
+			local y = spGetGroundHeight(toX, toZ)
+			glColor(color[1], color[2], color[3], 0.95)
+			gl.DrawGroundCircle(toX, y, toZ, 135, 24)
+			gl.DrawGroundCircle(toX, y, toZ, 46, 16)
+			gl.BeginEnd(GL.LINES, function()
+				gl.Vertex(toX - 125, y + 10, toZ); gl.Vertex(toX + 125, y + 10, toZ)
+				gl.Vertex(toX, y + 10, toZ - 125); gl.Vertex(toX, y + 10, toZ + 125)
+			end)
+		end
+	end
+	gl.LineWidth(1)
+	gl.DepthTest(false)
+end
+
 function widget:DrawWorld()
-	if not open or not snapshot then return end
+	if not open or (not snapshot and not seaStats) then return end
+	drawSeaRallies()
+	if not snapshot then glColor(1, 1, 1, 1); return end
 	-- wall-clock pulse, so it keeps breathing while the game is paused
 	local pulse = 0.5 + 0.5 * mathSin(Spring.DiffTimers(Spring.GetTimer(), startTimer) * PULSE_SPEED)
 	local budget = MAX_RINGS
@@ -1034,11 +1162,12 @@ function widget:SelectionChanged()
 	if open then focusFromSelection() end
 end
 
--- Every state value the hub delivers; only the monitored team's two keys matter.
+-- Every state value the hub delivers; the monitored team's group, unit and SEA
+-- rally keys are relevant.
 local function onMessage(fromTeam, line, key)
 	if fromTeam ~= team then return nil end
 	if not key and line then key = line:match("^barb|(%a+)|") end
-	if key == "groups" or key == "unitinfo" or key == "monitorcodes" then applyState(key, line) end
+	if key == "groups" or key == "unitinfo" or key == "monitorcodes" or key == "seastats" then applyState(key, line) end
 	return nil
 end
 

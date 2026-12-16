@@ -792,9 +792,11 @@ large-fleet loss share are script levers, not C++ policy constants.
 
 Capital surface production now maintains a three-cruiser/one-battleship core.
 Balanced T2 fleets may build five battleships, with a flagship gated behind
-15 cruisers and all five battleships. This gate is enforced in the common
-recruit path as well as the capital selector, so weighted/late production
-cannot bypass it. Before a packet containing any T2 combat hull joins the main
+10 completed cruisers, 2 completed battleships and 8,000 fleet metal. The
+active RR04 fleet-plan path evaluates this gate before the ordinary
+cruiser/missile/battleship cycle, so weighted late production cannot starve it.
+Water control and the 1.25x anti-submarine cover gate still apply. Before a
+packet containing any T2 combat hull joins the main
 surface squad, that packet must contain at least three T2 cruisers and one
 battleship. T1-only packets retain the normal squad admission rules.
 
@@ -1393,11 +1395,14 @@ check selection and buildability, not completed natural production.
 Heavy naval recruits normally use a 20-conventional-unit gate and one
 in-production slot, including pending recruit tasks and started owned heavy
 frames. The first RR04 battleship/flagship is the explicit exception: once the
-three-cruiser core has 12 conventional hulls, the capital candidate is evaluated
-before low-tier replenishment loops can starve it. The normal 20-hull gate and
-one-heavy-slot limit still apply to later heavy production and the advanced-yard
-fallback. Legion controls select the battleship with the completed core, then the
-flagship once one battleship is present.
+fleet gate admits a capital candidate it is evaluated before low-tier
+replenishment and the weighted fleet cycle can starve it. The normal 20-hull
+gate and one-heavy-slot limit still apply to later heavy production. The
+flagship requires 10 completed cruisers, 2 completed battleships, 8,000 fleet
+metal, home-water control and 1.25x known enemy-submarine cover.
+Legion treats the close-range flagship and artillery ship as separate one-each
+capital slots and chooses the lower completed/queued count, so production
+alternates between them.
 
 The original Cortex moving-enemy regression was repeated with the current
 scripts and candidate DLL: twelve ships entered ATTACK, but no enemy health
@@ -1516,6 +1521,23 @@ unverified; the prior joint slowdown remains open. Canonical decision/known-
 issue registration is blocked by the absent shared documentation checkout.
 
 ## SEA commander opening (stable and joint)
+
+Naval mex territory remains SEA-owned after the temporary theatre window.
+When several SEA roles reach one water body, the native territory pass deals
+the spots among them in sailing-distance rounds so every lane receives the
+nearest remaining share. AIR and hover roles can inherit water spots only after
+the corresponding SEA roster claim is removed because that team is dead. The
+roster performs this transition at its existing one-second cadence, so no new
+per-unit scan or recurring message is added.
+
+SEA fleet rallies stay on the furthest completed owned sea-mex checkpoint the
+fleet has passed. A structurally valid mex is probed by rallying there; it is
+not declared tactically unsafe from a remote prediction. Once live fleet
+pressure or health proves that hold unsafe within 600 elmos, the fallback scans
+rearward through earlier safe checkpoints. The fixed 20% rally is used only
+when none remains. Existing packet gathers receive a native position update
+whenever the selected mex checkpoint advances, so they do not remain at an old
+rally.
 
 Balanced enables `Sea::OpeningTidals=3` (default zero leaves other profiles
 unchanged). Before normal commander economy/yard assistance, finish the free,

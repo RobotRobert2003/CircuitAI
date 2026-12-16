@@ -647,6 +647,13 @@ void test_capital_ships_follow_the_cruiser_core() {
     Check(SeaMath::CapitalTarget(7,4,3,3)==2);
     Check(SeaMath::CapitalTarget(40,4,3,3)==3);
     Check(SeaMath::CapitalTarget(9,4,0,3)==0);
+    Check(SeaMath::FlagshipReady(8000,10,2,0,1,10,2,8000,true,true));
+    Check(SeaMath::FlagshipReady(8000,10,2,1,2,10,2,8000,true,true));
+    Check(!SeaMath::FlagshipReady(8000,10,2,2,2,10,2,8000,true,true));
+    Check(SeaMath::FlagshipCycleReady(0,0,-1,5,1));
+    Check(!SeaMath::FlagshipCycleReady(1,4,0,5,1));
+    Check(SeaMath::FlagshipCycleReady(1,5,0,5,1));
+    Check(SeaMath::FlagshipCycleReady(1,10,0,5,2));
     Check(SeaMath::FlagshipReady(12000,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(11999,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(20000,14,5,0,1,15,5,12000,true,true));

@@ -12,7 +12,7 @@ namespace SeaNativeWaves {
         array<int> readyIds, stagedIds;
         array<AIFloat3> reinforceRoute;
         uint reinforceStep=0;
-        int reinforceRouteFrame=-1, reinforceAnchor=-1;
+        int reinforceRouteFrame=-1, reinforceAnchor=-1, rallyFrame=-100000;
         IUnitTask@ gather;
     }
     class Battle {
@@ -22,7 +22,7 @@ namespace SeaNativeWaves {
         int liveShips=0, healthyShips=0, repairingShips=0;
         int attackingShips=0, destroyedShips=0, departedShips=0;
         int pendingRemovedFrame=-1;
-        AIFloat3 home;
+        AIFloat3 home, rally, focus;
         bool defending=false;
         string reason="";
         array<int> ids, pendingRemoved;
@@ -93,13 +93,13 @@ namespace SeaNativeWaves {
         if (route.length()<2) return best;
         const float desired=AiMax(0.05f,AiMin(.5f,
             Global::RoleSettings::Sea::NativeSurfaceRallyFraction));
-        for (float fraction=desired;fraction>=.05f;fraction-=.05f) {
-            const AIFloat3 candidate=RoutePoint(route,fraction);
-            if (aiBattle.WaterBody(candidate,false)==body
-                && aiBattle.SurfThreat(candidate)<=Global::RoleSettings::Sea::SquadSafeThreat)
-                return candidate;
-        }
-        return best;
+        const AIFloat3 candidate=RoutePoint(route,desired);
+        AIFloat3 rally=candidate;
+        if (SeaSquads::RallyForBody(body,route,
+            unit is null ? best : unit.GetPos(ai.frame),candidate,rally,true))
+            return rally;
+        return aiBattle.WaterBody(candidate,false)==body
+            && SeaSquads::CheckpointSafe(candidate) ? candidate : best;
     }
     float RouteLength(const array<AIFloat3>& in route) {
         float length=0;
@@ -556,7 +556,8 @@ namespace SeaNativeWaves {
         battle.activeFrame=wave.releasedFrame;
         battle.minimumShips=AiMax(battle.minimumShips,wave.minimumShips);
         battle.reason=wave.reason;
-        battle.home=wave.harbor; battle.defending=wave.reason=="home defense";
+        battle.home=wave.harbor; battle.rally=wave.rally; battle.focus=wave.focus;
+        battle.defending=wave.reason=="home defense";
         battle.committedShips+=wave.readyShips;
         battle.committedMetal+=wave.ownMetal;
         battle.committedPower+=wave.ownPower;
@@ -871,6 +872,28 @@ namespace SeaNativeWaves {
         for (uint i=0;i<keys.length();++i) {
             Wave@ wave; if (!waves.get(keys[i],@wave) || wave is null) { waves.delete(keys[i]); continue; }
             if (wave.gather is null || wave.gather.IsDead()) { waves.delete(keys[i]); continue; }
+            if (ai.frame-wave.rallyFrame>=5*SECOND) {
+                wave.rallyFrame=ai.frame;
+                CCircuitUnit@ anchor=null;
+                for (uint j=0;j<wave.readyIds.length();++j) {
+                    @anchor=ai.GetTeamUnit(wave.readyIds[j]);
+                    if (anchor !is null) break;
+                }
+                if (anchor is null) {
+                    for (uint j=0;j<wave.stagedIds.length();++j) {
+                        @anchor=ai.GetTeamUnit(wave.stagedIds[j]);
+                        if (anchor !is null) break;
+                    }
+                }
+                AIFloat3 harbor=wave.harbor;
+                const AIFloat3 rally=Rally(anchor,wave.body,harbor);
+                if (rally.x>=0 && MapHelpers::SqDist(rally,wave.rally)>128.0f*128.0f
+                    && aiMilitaryMgr.SetGatherPosition(wave.gather,rally)) {
+                    wave.rally=rally; wave.harbor=harbor;
+                    GenericHelpers::LogUtil("[SEA][NativeWave] rally update body="+wave.body
+                        +" rally="+int(rally.x)+","+int(rally.z),1);
+                }
+            }
             wave.enemyMetal=Enemy(wave.body);
             wave.urgentMetal=Urgent(wave.body);
             Release(wave);
@@ -921,7 +944,7 @@ namespace SeaNativeWaves {
                     -(ai.frame-wave.started)/SECOND)
                 +",0,0,0,"+wave.readyShips+",0,"
                 +int(wave.rally.x)+","+int(wave.rally.z)+",0,"
-                +int(wave.rally.x)+","+int(wave.rally.z);
+                +int(wave.focus.x)+","+int(wave.focus.z);
         }
         keys=battles.getKeys();
         for (uint i=0;i<keys.length();++i) {
@@ -936,9 +959,11 @@ namespace SeaNativeWaves {
             text+=";"+battle.body+",1,5,"+battle.generation+","+battle.liveShips+","+minimum
                 +","+int(battle.committedPower)+","
                 +int(Global::RoleSettings::Sea::NativeSurfaceWaveMinPower)
-                +","+int(battle.committedMetal)+","+int(required)+",0,0,0,"
+                +","+int(battle.committedMetal)+","+int(required)+","
+                +int(battle.rally.x)+","+int(battle.rally.z)+",0,"
                 +int(battle.repairingShips)+","+int(battle.committedMetal)
-                +","+int(battle.healthyShips)+","+int(battle.liveShips)+",0,0,0,0,0";
+                +","+int(battle.healthyShips)+","+int(battle.liveShips)
+                +",0,0,0,"+int(battle.focus.x)+","+int(battle.focus.z);
         }
         return text;
     }

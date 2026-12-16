@@ -59,6 +59,7 @@ namespace Roster {
     }
 
     dictionary entries;            // team id string -> Entry@
+    dictionary deadClaims;         // live claim removed after the team lost its income
     int firstBroadcastFrame = -1;
     int lastBroadcastFrame = -1;
     int lastAdvancedConstructors = -1;
@@ -230,6 +231,30 @@ namespace Roster {
     {
         if (!IsReady()) return;
         ObserveMex();
+        // A roster claim survives role changes, but not the claimant's death.
+        // Reconcile one economic snapshot per ally at the existing 1-second
+        // roster cadence. Never let a still-live SEA reservation become AIR's
+        // merely because the theatre window expired.
+        array<Entry@>@ allies = All();
+        for (uint i = 0; i < allies.length(); ++i) {
+            Entry@ entry = allies[i];
+            const string key = "" + entry.teamId;
+            if (!aiEconomyMgr.UpdateTeamEconomy(entry.teamId)
+                || aiEconomyMgr.GetTeamEcoFrame(entry.teamId) < 0) continue;
+            const bool alive = aiEconomyMgr.IsTeamAlive(entry.teamId);
+            const bool removed = deadClaims.exists(key);
+            if (!alive && !removed) {
+                aiEconomyMgr.RemoveMexAllyClaim(entry.teamId);
+                deadClaims.set(key, true);
+                GenericHelpers::LogUtil("[Team][MexClaim] team=" + entry.teamId
+                    + " role=" + RoleName(entry.role) + " dead; released claim", 1);
+            } else if (alive && removed && entry.claim.valid && MexClaim::Enabled()) {
+                MexClaim::Apply(entry.teamId, entry.startPos, entry.claim);
+                deadClaims.delete(key);
+                GenericHelpers::LogUtil("[Team][MexClaim] team=" + entry.teamId
+                    + " role=" + RoleName(entry.role) + " restored claim", 1);
+            }
+        }
         // A bounded definition count query, only broadcast on a state change.
         // Recipients can decline duplicate SUPPORT gifts after TECH supplied them.
         const int advanced = AdvancedConstructors();
