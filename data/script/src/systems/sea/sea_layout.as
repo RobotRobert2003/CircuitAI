@@ -262,7 +262,9 @@ namespace SeaLayout {
     void Blocked(Berth@ b,const string &in reason) {
         if (ai.frame<b.reasonNext) return;
         b.reasonNext=ai.frame+30*SECOND;
-        GenericHelpers::LogUtil("[SEA][HarborBlocked] berth="+b.key+" reason="+reason+" site="+int(b.centre.x)+","+int(b.centre.z),1);
+        GenericHelpers::LogUtil("[SEA][HarborBlocked] berth="+b.key+" reason="+reason+" site="+int(b.centre.x)+","+int(b.centre.z)
+            +" tried: homeRadius="+siteWhy[0]+" forward="+siteWhy[1]+" land="+siteWhy[2]+" threat="+siteWhy[3]+" unsafe="+siteWhy[4]+" planFail="+siteWhy[5],1);
+        for (uint w=0;w<siteWhy.length();++w) siteWhy[w]=0;
         CCircuitDef@ d=ai.GetCircuitDef(b.name);
         if (d !is null && UnitHelpers::IsT2Shipyard(b.name)) {
             const AIFloat3 home=Factory::GetT1ShipyardPos();
@@ -405,6 +407,7 @@ namespace SeaLayout {
         Berth b; b.key="sea.berth."+berths.length(); b.name=name; b.anchor=anchor; b.oldUnit=oldUnit;
         berths.insertLast(b); Save(b); return b;
     }
+    array<int> siteWhy(6,0);  // diagnostic: why berth site candidates were skipped
     bool Search(Berth@ b) {
         if (b.retired) return false;
         if (b.slot>=0 || ai.frame<b.nextSearch) return b.slot>=0;
@@ -424,14 +427,14 @@ namespace SeaLayout {
             const AIFloat3 p=Candidate(b.anchor,c/4,96.0f);
             if (MapHelpers::SqDist(p,b.anchor)>searchRadius*searchRadius) { b.cursor=0; b.nextSearch=ai.frame+10*SECOND; break; }
             if (homeTech && MapHelpers::SqDist(p,homeTechAnchor)
-                >Global::RoleSettings::Sea::TechHomeHarborRadius*Global::RoleSettings::Sea::TechHomeHarborRadius) continue;
+                >Global::RoleSettings::Sea::TechHomeHarborRadius*Global::RoleSettings::Sea::TechHomeHarborRadius) { ++siteWhy[0]; continue; }
             const int f=(opening || homeTech) ? (facing+c%4)%4 : facing;
-            if (!opening && !homeTech && (c%4!=0 || !ForwardSite(d,p,f))) continue;
+            if (!opening && !homeTech && (c%4!=0 || !ForwardSite(d,p,f))) { ++siteWhy[1]; continue; }
             // Coastal starts are often on land. Skip its other facings without
             // spending a full hull/route query or delaying the first factory.
-            if (aiBattle.Height(p)>=0) { b.cursor=(c/4+1)*4; continue; }
-            if (aiBattle.SurfThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat || aiBattle.AirThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat) continue;
-            if (b.oldUnit>=0 && !SeaFactories::Safe(p)) continue;
+            if (aiBattle.Height(p)>=0) { b.cursor=(c/4+1)*4; ++siteWhy[2]; continue; }
+            if (aiBattle.SurfThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat || aiBattle.AirThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat) { ++siteWhy[3]; continue; }
+            if (b.oldUnit>=0 && !SeaFactories::Safe(p)) { ++siteWhy[4]; continue; }
             ++geometryQueries;
             if (UnitHelpers::IsWaterGantry(b.name)) {
                 CCircuitDef@ product=ai.GetCircuitDef(SeaInvasion::Product(UnitHelpers::GetSideForUnitName(b.name),true));
@@ -458,7 +461,7 @@ namespace SeaLayout {
                         Global::RoleSettings::Sea::FlagshipLaneClearance,
                         UnitHelpers::IsT2Shipyard(b.name) ? Global::RoleSettings::Sea::FlagshipEscapeRadius : 0.0f)
                     : aiTerrainMgr.PlanNavalBerth(b.key,d,p,f,Global::RoleSettings::Sea::ExitLength,Global::RoleSettings::Sea::ExitMargin);
-                if (!planned) continue;
+                if (!planned) { ++siteWhy[5]; continue; }
                 b.slot=aiTerrainMgr.GetLayoutInt(b.key+".slot",-1); b.exitZone=aiTerrainMgr.GetLayoutInt(b.key+".exit",0);
             }
             b.facing=f; b.centre=aiTerrainMgr.GetReservationPos(b.slot);
