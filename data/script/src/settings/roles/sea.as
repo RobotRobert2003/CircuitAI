@@ -737,6 +737,8 @@ namespace Sea {
             // Converters in flight while starved+floating: 0 = one per live T1 construction ship (every idle
             // T1 ship converts); never below ConverterParallelProjects.
             int StarvedConverterParallelProjects = 0;
+            // A starved converter needs this share of its own draw in unspent energy income (ConversionGap).
+            float StarvedConverterSurplusShare = 0.5f;
             // Role switch cadence (seconds)
             int MinAiSwitchTime = 20;
             int MaxAiSwitchTime = 60;

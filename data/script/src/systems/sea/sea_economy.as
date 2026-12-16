@@ -112,6 +112,13 @@ namespace SeaEconomy {
             if (starvedPending>=StarvedConverterCap()) {
                 ConversionRefused("pending-capacity"); return false;
             }
+            // Size to the energy surplus (income minus non-conversion use, built+framed+ordered
+            // converters and the reserve). Headless fix2 12-16 without it: 36 converters on 516 E/s,
+            // because converters hold the bank near mmLevel, so "floating" never ended.
+            int gapPending=0; const float gap=ConversionGap(gapPending);
+            if (gap<aiEconomyMgr.GetEnergyUse(d)*Global::RoleSettings::Sea::StarvedConverterSurplusShare) {
+                ConversionRefused("no-surplus"); return false;
+            }
             return true;
         }
         if (Global::RoleSettings::Sea::ContinuousEconomy && (aiEconomyMgr.energy.storage<=0
