@@ -108,7 +108,7 @@ namespace LolCannon {
     // further apart than twice the range (PairCandidates), so 2-start sites exist to be found.
     // With nothing passing, no cannon is ordered and the search is retried in 30 s.
     bool CoverageGate = true;
-    int CoverageStarts = 2;
+    int CoverageStarts = 2;             // capped at the number of enemy starts (an enemy team of one)
     int CoverageStartsWithCluster = 1;
     int CoverageClusters = 1;
     array<string> CoverageClusterDefs = { "armafus", "corafus", "legafus", "armafust3", "corafust3", "legafust3" };

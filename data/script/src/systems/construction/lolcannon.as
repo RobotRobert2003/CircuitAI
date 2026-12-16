@@ -1456,6 +1456,9 @@ namespace LolCannon {
         return true;
     }
 
+    // CoverageStarts, or every enemy start when fewer exist (a team of one: its start alone qualifies)
+    int NeedStarts() { return AiMax(1, AiMin(Global::LolCannon::CoverageStarts, int(covStarts.length()))); }
+
     // Reach alone (the candidate pre-filter while the rings are laid): how many enemy starts, and whether one
     // AFUS cluster member, lie within height-aware reach of p. O(starts + cluster members), flat bound first.
     bool CoverReachOnly(CCircuitDef@ gun, const AIFloat3 &in p, float bound)
@@ -1467,7 +1470,7 @@ namespace LolCannon {
             const float reach = ReachTo(gun, p, covStarts[i]);
             if (d2 <= reach * reach) ++n;
         }
-        if (n >= Global::LolCannon::CoverageStarts) return true;
+        if (n >= NeedStarts()) return true;
         if (n < Global::LolCannon::CoverageStartsWithCluster || Global::LolCannon::CoverageClusters <= 0) return false;
         for (uint c = 0; c < covMembers.length(); ++c)
             for (uint m = 0; m < covMembers[c].length(); ++m) {
@@ -1491,7 +1494,7 @@ namespace LolCannon {
             string how;
             if (HitsAt(gun, p, covStarts[i], how)) { hit.insertLast(covStarts[i]); what += (what.length() > 0 ? " " : "") + "start (" + int(covStarts[i].x) + ", " + int(covStarts[i].z) + ")"; }
             else if (miss.length() == 0 && how.substr(0, 3) == "arc") miss = "start (" + int(covStarts[i].x) + ", " + int(covStarts[i].z) + ") " + how;
-            if (int(hit.length()) >= Global::LolCannon::CoverageStarts) return true;
+            if (int(hit.length()) >= NeedStarts()) return true;
         }
         int clusters = 0;
         if (int(hit.length()) >= Global::LolCannon::CoverageStartsWithCluster && Global::LolCannon::CoverageClusters > 0) {
@@ -1781,7 +1784,7 @@ namespace LolCannon {
                 + (skipUnsafe > 0 ? " (first " + firstUnsafe + ")" : "")
                 + (stepCap >= 0.0f ? ", " + skipForward + " further from home than the step-back cap " + int(stepCap) : "")
                 + (gate ? ", " + skipHazard + " hazardous" + (skipHazard > 0 ? " (first " + firstHazard + ")" : "")
-                    + ", " + skipCover + " hitting too little (need " + Global::LolCannon::CoverageStarts + " enemy starts, or "
+                    + ", " + skipCover + " hitting too little (need " + NeedStarts() + " enemy starts, or "
                     + Global::LolCannon::CoverageStartsWithCluster + " + " + Global::LolCannon::CoverageClusters + " scouted AFUS cluster; "
                     + covStarts.length() + " starts, " + covCluster.length() + " clusters known)" + (skipCover > 0 ? " (first " + firstCover + ")" : "")
                     + " [" + arcCalls + " arcs, " + arcHits + " cached; " + coverSkips + " ring spots with too little in reach, " + pairRings + " start pairs]"
