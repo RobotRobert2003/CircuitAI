@@ -160,6 +160,12 @@
         "withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
         "momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0.4,
         "sea_depth": 10,
+        // owner 2026-12-16 (Salt Reef AI 14: guns got a MOVE every 2-3 s from three movers, drove ~10 km for <1.1 km
+        // gained): the squad alone moves its guns, keeps its aim 15 s, turns only past 25 degrees, keeps each gun's
+        // target in reach (priority fire without STOP, no walk-ins after mobiles), fire-at-will once, and sends
+        // only slots the member's own move type can reach; corrections at most every 15 s (BattleSquads.h)
+        "squad_guns": 1, "aim_lock_seconds": 15, "facing_deadband": 25, "fire_lock": 1, "fire_state_seconds": 0,
+        "reachable_slots": 1, "correction_seconds": 15,
         "break_size": 0, "size_max": 96, "merge_radius": 0, "home_radius": 1200,
         "ghost_margin": 50, "ghost_max_range": 1500, "period": 1, "log": 1
     },

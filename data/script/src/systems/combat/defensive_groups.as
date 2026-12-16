@@ -1455,37 +1455,54 @@ namespace DefensiveGroups {
         ToScreen(keep,at,op.key+" ended ("+why+"), "+donated+" unit(s) to the lane reserve of lane "+lane);
         return true;
     }
-    // While the artillery screen stands, our existing factories add Screen artillery/ranged units, least
-    // represented first, up to ScreenArtilleryMax living + ordered (ScreenPendingMax orders at a time).
+    // While the artillery screen stands, our existing factories add Screen units up to ScreenArtilleryMax living +
+    // ordered (ScreenPendingMax orders at a time). Owner 2026-12-16 screen first: while the squad's screen (any armed
+    // ground member that is not a ScreenArtillery gun, plus ordered ScreenHulls) is under ScreenPerGun x its guns,
+    // the order is a ScreenHulls hull; else a ScreenArtillery gun. Least represented first, ties in list order.
     // Commander Intercept production comes first. O(army + tickets x list).
     IUnitTask@ ScreenFactoryTask(CCircuitUnit@ f) {
         if (!ScreenOn() || !ScreenAlive()) return null;
         for (uint i=0; i<operations.length(); ++i) if (operations[i].kind==1) return null;
-        const array<string>@ names=@Global::DefensiveGroups::ScreenArtillery;
-        array<int> have(names.length(),0);
-        int pending=0, total=0;
+        const array<string>@ guns=@Global::DefensiveGroups::ScreenArtillery;
+        const array<string>@ hulls=@Global::DefensiveGroups::ScreenHulls;
+        array<int> haveGun(guns.length(),0), haveHull(hulls.length(),0);
+        int pending=0, total=0, gunCount=0, hullCount=0;
         for (uint k=0; k<tickets.length(); ++k) if (tickets[k].key==SCREEN) {
             ++pending; ++total;
-            const int n=names.find(tickets[k].name); if (n>=0) ++have[uint(n)];
+            int n=guns.find(tickets[k].name); if (n>=0) { ++haveGun[uint(n)]; ++gunCount; continue; }
+            n=hulls.find(tickets[k].name); if (n>=0) { ++haveHull[uint(n)]; ++hullCount; }
         }
         if (pending>=Global::DefensiveGroups::ScreenPendingMax) return null;
         for (uint i=0; i<army.length(); ++i) {
             CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
-            if (u is null || aiMilitaryMgr.BattleSquadOf(u.id)!=screenSquad) continue;
-            const int n=names.find(u.circuitDef.GetName()); if (n<0) continue;
-            ++have[uint(n)]; ++total;
+            if (u is null || u.circuitDef is null || aiMilitaryMgr.BattleSquadOf(u.id)!=screenSquad) continue;
+            int n=guns.find(u.circuitDef.GetName());
+            if (n>=0) { ++haveGun[uint(n)]; ++gunCount; ++total; continue; }
+            if (!u.circuitDef.IsMobile() || u.circuitDef.IsAbleToFly()) continue;
+            n=hulls.find(u.circuitDef.GetName());
+            if (n>=0) { ++haveHull[uint(n)]; ++total; }
+            ++hullCount;   // a donated armed hull screens too
         }
         if (total>=Global::DefensiveGroups::ScreenArtilleryMax) return null;
+        const bool wantHull=float(hullCount)<Global::DefensiveGroups::ScreenPerGun*float(gunCount);
         const AIFloat3 at=aiMilitaryMgr.BattleSquadPosition(screenSquad);
-        int best=-1;
-        for (uint k=0; k<names.length(); ++k) {
-            CCircuitDef@ d=ai.GetCircuitDef(names[k]);
-            if (d is null || !f.circuitDef.CanBuild(d) || (best>=0 && have[k]>=have[uint(best)])) continue;
-            if (at.x>=0.0f && !Reachable(d,f.GetPos(ai.frame),at)) continue;
-            best=int(k);
+        string n="";
+        int had=0;
+        for (int pass=0; pass<2 && n==""; ++pass) {
+            // the wanted kind first; the other kind when this factory cannot build any of the wanted one
+            const bool hull=(pass==0)==wantHull;
+            const array<string>@ names=hull ? hulls : guns;
+            int best=-1, bestHave=0;
+            for (uint k=0; k<names.length(); ++k) {
+                const int h=hull ? haveHull[k] : haveGun[k];
+                CCircuitDef@ d=ai.GetCircuitDef(names[k]);
+                if (d is null || !f.circuitDef.CanBuild(d) || (best>=0 && h>=bestHave)) continue;
+                if (at.x>=0.0f && !Reachable(d,f.GetPos(ai.frame),at)) continue;
+                best=int(k); bestHave=h;
+            }
+            if (best>=0) { n=names[uint(best)]; had=bestHave; }
         }
-        if (best<0) return null;
-        const string n=names[uint(best)];
+        if (n=="") return null;
         CCircuitDef@ d=ai.GetCircuitDef(n);
         SquadUtility::Hold(d,1);
         if (!d.IsAvailable(ai.frame)) { SquadUtility::Unhold(n); return null; }
@@ -1493,7 +1510,8 @@ namespace DefensiveGroups {
         if (task is null) { SquadUtility::Unhold(n); return null; }
         Ticket@ ticket=Ticket(); ticket.key=SCREEN; ticket.name=n; ticket.factory=f.id; ticket.frame=ai.frame; @ticket.task=task;
         tickets.insertLast(ticket);
-        Log("artillery screen squad="+screenSquad+" factory="+f.id+" builds "+n+" ("+have[uint(best)]+" of it, "+total+" of "+Global::DefensiveGroups::ScreenArtilleryMax+")");
+        Log("artillery screen squad="+screenSquad+" factory="+f.id+" builds "+n+" ("+had+" of it; guns "+gunCount+", screen "+hullCount
+            +(wantHull ? ", screen first" : "")+"; "+total+" of "+Global::DefensiveGroups::ScreenArtilleryMax+")");
         return task;
     }
     void Close(uint index) {

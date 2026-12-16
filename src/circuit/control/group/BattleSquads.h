@@ -182,6 +182,23 @@ struct BattleSquadTemplate {
     //                       (never past the goal, never into armed ghost reach), so it walks on between steps.
     //   group_step          the smallest step back that is sent at once.
     float correctionSeconds = 15.f, moveLead = 600.f, groupStep = 150.f;
+    // Owner 2026-12-16 (Salt Reef 12-15, AI 14 Artillery Screen: each gun got a MOVE every 2-3 s from three
+    // movers, drove ~10 km and gained under 1.1 km in 10 minutes, a quarter of its goals on ridges tanks
+    // cannot climb). Artillery battlegroup levers, all 0 = the old behaviour:
+    //   squad_guns        1: the squad alone moves its members: the route task's solo artillery micro (spam
+    //                     retreat, snipe, lock, keep-weapon-range kiting) is off for them; it still fires on
+    //                     unidentified radar dots and ghost porc in reach (no moves), and its "resume" never
+    //                     re-sends a slot (the squad does).
+    //   aim_lock_seconds  > 0: the squad's aim is kept this long while that contact is still near the guns
+    //                     (not re-picked every decision); an outrange assault or a shelled charge still wins.
+    //   facing_deadband   degrees: the formation turns toward its aim only when the bearing moved more than this.
+    //   fire_lock         1: fire_first keeps a member's target while it stays in reach (the squad's own aim
+    //                     still takes over), priority fire on a mobile without a STOP, and walk-in ATTACKs only
+    //                     toward structures, never after mobiles.
+    //   fire_state_seconds the fire-at-will order is repeated this often per member (0: once).
+    //   reachable_slots   1: a slot the member's own move type cannot reach (steep cell, closed pocket, other
+    //                     area) is moved to the nearest reachable ground within 320 elmos, else not sent.
+    float squadGuns = 0.f, aimLockSeconds = 0.f, facingDeadband = 0.f, fireLock = 0.f, fireStateSeconds = 15.f, reachableSlots = 0.f;
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
@@ -452,6 +469,7 @@ private:
         // Owner 2026-12-06: stall check (stall_seconds): where the guns stood and since when.
         springai::AIFloat3 stallPos = springai::AIFloat3(-1.f, 0.f, -1.f);
         int stallFrame = -1;
+        int lockId = -1, lockFrame = -1;   // owner 2026-12-16 aim_lock_seconds: the locked aim and since when
         int assaultPorc = -1;    // owner 2026-12-04: the outranging structure this squad is assaulting
         int assaultSince = -1;   // frame the assault began (held at least 10 s unless the structure dies or is heavily guarded)
         // Owner 2026-12-03: the front's (screen + utility) HP at the last decision, HP of front members

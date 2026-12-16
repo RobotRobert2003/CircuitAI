@@ -291,7 +291,19 @@ void CRouteTask::Update()
 		if (held.count(unit) != 0) continue;  // owner 2026-12-06: its squad holds it to fire (SetHeld)
         // A defensive formation deliberately replaces individual commander avoidance,
         // artillery snipe and range micro. Its own controller supplies all movement.
-        if (formationControl) {
+        if (squadGuns && !formationControl) {
+            // Owner 2026-12-16: fire on what is in reach without moving; the squad places the gun.
+            const int f = circuit->GetLastFrame();
+            if (ArtyRadarDotStep(circuit, unit, f, unit->GetPos(f))
+                || GhostFireStep(circuit, unit, unit->GetPos(f), f, ghostFire[unit->GetId()], ghostSupport,
+                    ghostVolleys ? def->GetRangedPolicy().ghostVolleys : 0, true,
+                    ghostVolleys ? def->GetRangedPolicy().ghostVolleysHeavy : 0)) {
+                engaging.insert(unit);
+                continue;
+            }
+            engaging.erase(unit);
+        }
+        if (formationControl || squadGuns) {
             if (!changed && IsAtEnd(unit)) { retryUnits.erase(unit); continue; }
             if (!changed && TopUp(unit)) continue;
             // Arrival leaves an empty queue deliberately. Only a displaced/
@@ -400,7 +412,8 @@ void CRouteTask::OnUnitIdle(CCircuitUnit* unit)
 {
 	if (issuing.count(unit) != 0) return;
 	if (held.count(unit) != 0) return;  // owner 2026-12-06: its squad holds it to fire (SetHeld)
-    if (formationControl) {
+    if (formationControl || squadGuns) {
+        if (engaging.count(unit) != 0) return;   // owner 2026-12-16: a radar-dot / ghost volley owns it
         if (!IsAtEnd(unit)) retryUnits.insert(unit);
         return;
     }
@@ -433,7 +446,7 @@ void CRouteTask::OnUnitIdle(CCircuitUnit* unit)
 
 void CRouteTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
-    if (formationControl) return;
+    if (formationControl || squadGuns) return;
     ArtySpamRetreatDamaged(manager->GetCircuit(), unit, attacker);  // 2026-11-06
     if (seaControl && !combatRetreat) return;
     if (seaControl && repairThreshold > 0.f && unit->GetHealthPercent() < repairThreshold) {

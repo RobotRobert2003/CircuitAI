@@ -185,9 +185,17 @@ namespace Global { namespace DefensiveGroups {
     // Arquebus legsrail, Cleaver legamcluster, Boreas legavroc, Prometheus legaheattank.
     bool Screen = true;
     string ScreenTemplate = "artillery_screen";
-    array<string> ScreenArtillery = {"armmart", "armmanni", "armmerl", "armsnipe", "armfboy", "corvroc", "cormart",
-        "corban", "cortrem", "corgol", "corsumo", "cormort", "corhrk", "leginc", "legbart", "leginf", "leghrk",
-        "legsrail", "legamcluster", "legavroc", "legaheattank"};
+    // Owner 2026-12-16 (Salt Reef AI 14: 12-13 guns behind 2-4 Tzars; the screen died and the guns went with it):
+    // screen first. ScreenArtillery is the guns; ScreenHulls the screen, built (least represented first, ties in
+    // list order) whenever the squad's screen hulls, living + ordered, are fewer than ScreenPerGun x its guns.
+    // Checked against language/en/units.json: Tzar corgol, Mammoth corsumo, Sumo corcan, Tiger correap,
+    // Fatboy armfboy, Bull armbull, Welder armzeus, Gunslinger armmav, Incinerator leginc, Prometheus legaheattank,
+    // Belcher legbart, Hoplite legstr, Phalanx legshot.
+    array<string> ScreenArtillery = {"armmart", "armmanni", "armmerl", "armsnipe", "corvroc", "cormart",
+        "corban", "cortrem", "cormort", "corhrk", "leginf", "leghrk", "legsrail", "legamcluster", "legavroc"};
+    array<string> ScreenHulls = {"corgol", "corsumo", "corcan", "correap", "armfboy", "armbull", "armmav", "armzeus",
+        "leginc", "legaheattank", "legbart", "legstr", "legshot"};
+    float ScreenPerGun = 0.5f;
     int ScreenArtilleryMax = 16;
     int ScreenPendingMax = 2;
     // Owner 2026-12-06: a gantry builds T3 for an intercept only before launch and while the operation's living +

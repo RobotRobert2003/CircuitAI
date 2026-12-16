@@ -17,6 +17,7 @@
 #include <limits>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 namespace circuit {
 
@@ -102,6 +103,13 @@ const Lever LEVERS[] = {
     {"correction_seconds", &BattleSquadTemplate::correctionSeconds, 0.f, 120.f},
     {"move_lead", &BattleSquadTemplate::moveLead, 0.f, 3000.f},
     {"group_step", &BattleSquadTemplate::groupStep, 0.f, 2000.f},
+    // owner 2026-12-16 artillery battlegroups (Salt Reef AI 14 churn)
+    {"squad_guns", &BattleSquadTemplate::squadGuns, 0.f, 1.f},
+    {"aim_lock_seconds", &BattleSquadTemplate::aimLockSeconds, 0.f, 120.f},
+    {"facing_deadband", &BattleSquadTemplate::facingDeadband, 0.f, 90.f},
+    {"fire_lock", &BattleSquadTemplate::fireLock, 0.f, 1.f},
+    {"fire_state_seconds", &BattleSquadTemplate::fireStateSeconds, 0.f, 600.f},
+    {"reachable_slots", &BattleSquadTemplate::reachableSlots, 0.f, 1.f},
     {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
     {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
     {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
@@ -605,6 +613,7 @@ CRouteTask* CBattleSquads::EnsureRoute(Squad& s)
     else if (s.defense == 1 && templates[s.tmpl].interceptMoveCapSeconds > 0.f)   // owner 2026-12-11
         s.route->SetFormationRetryFrames(int(templates[s.tmpl].interceptMoveCapSeconds * FRAMES_PER_SEC));
     s.route->SetGhostVolleys(templates[s.tmpl].ghostFire > 0.f);   // owner 2026-12-06: squad guns fire on ghost porc
+    s.route->SetSquadGuns(s.defense == 0 && templates[s.tmpl].squadGuns > 0.f);   // owner 2026-12-16: one mover
     s.route->SetRoute({Valid(s.anchor) ? s.anchor : s.rally});
     for (Member& m : s.members) m.sent = NONE_POS;
     return s.route;
@@ -881,7 +890,10 @@ void CBattleSquads::Decide(Squad& s, int frame)
                 unit->GetTask() ? int(unit->GetTask()->GetType()) : -1,frame);
             ++it; continue;
         }
-        if (frame - it->fireFrame >= 15 * FRAMES_PER_SEC) { unit->TrySetFireState(CCircuitDef::FireType::OPEN); it->fireFrame = frame; }
+        // owner 2026-12-16 fire_state_seconds (0: once per member; Salt Reef: ~58 fire-state orders per gun in 10 min)
+        if (t.fireStateSeconds > 0.f ? frame - it->fireFrame >= int(t.fireStateSeconds * FRAMES_PER_SEC) : it->fireFrame < 0) {
+            unit->TrySetFireState(CCircuitDef::FireType::OPEN); it->fireFrame = frame;
+        }
         centre += unit->GetPos(frame); ++counted;
         if (it->rank != Rank::ARTILLERY) {
             const float maxHp = unit->GetCircuitDef()->GetHealth();
@@ -1121,6 +1133,35 @@ void CBattleSquads::Decide(Squad& s, int frame)
             aim = true; aimPos = c.pos; aimId = c.id; aimReach = (!c.mobile && c.armed) ? c.groundRange : 0.f; aimFrom = "seek";
         }
     }
+    // Owner 2026-12-16 (aim_lock_seconds; Salt Reef AI 14: the aim was re-picked every second, so the formation
+    // turned in place for 10 minutes): a seen or radar contact we aimed at stays the aim for aim_lock_seconds
+    // while it is still within the search area of the guns. An outrange assault wins; a shelled charge (below)
+    // overrides it anyway. O(nearby) per decision.
+    if (t.aimLockSeconds > 0.f && assaultIndex < 0 && !s.dive && !s.homeward) {
+        const int lockFrames = int(t.aimLockSeconds * FRAMES_PER_SEC);
+        const float area = std::max(t.seekRadius, t.engageRadius);
+        const CRangedWorld::Contact* locked = nullptr;
+        if (s.lockId >= 0 && frame - s.lockFrame < lockFrames) {
+            for (int i : nearby) {
+                const auto& c = contacts[i];
+                if (c.id != s.lockId || c.ghost || c.def == nullptr) continue;
+                if (c.pos.SqDistance2D(gunCentre) <= area * area) locked = &c;
+                break;
+            }
+        }
+        if (locked != nullptr) {
+            if (aimId != locked->id) {
+                aim = true; aimPos = locked->pos; aimId = locked->id;
+                aimReach = (!locked->mobile && locked->armed) ? locked->groundRange : 0.f; aimFrom = "lock";
+            } else {
+                aimPos = locked->pos;
+            }
+        } else if (aim && aimId >= 0 && std::strcmp(aimFrom, "ghost") != 0) {
+            s.lockId = aimId; s.lockFrame = frame;
+        } else {
+            s.lockId = -1;
+        }
+    }
     if (aim) {
         s.memPos = aimPos; s.memReach = aimReach; s.memId = aimId; s.memFrame = frame;
     } else if (t.targetMemorySeconds > 0.f && Valid(s.memPos) && !s.homeward && !s.dive && !pressed
@@ -1273,8 +1314,14 @@ void CBattleSquads::Decide(Squad& s, int frame)
 
     // The anchor: the artillery row (or the row of the rank behind the screen).
     const ranged::Point c2 = P(centre);
+    // Owner 2026-12-16 facing_deadband: the formation turns only when the bearing moved more than this many
+    // degrees (Salt Reef AI 14: every aim change re-rotated every slot, guns swung side to side).
+    const float turnCos = t.facingDeadband > 0.f ? std::cos(t.facingDeadband * 3.14159265f / 180.f) : 2.f;
+    auto face = [&](ranged::Point dir) {
+        if (s.forward.x * dir.x + s.forward.z * dir.z < turnCos) s.forward = dir;
+    };
     if (target != nullptr) {
-        s.forward = squad_formation::Toward(c2, P(*target), s.forward);
+        face(squad_formation::Toward(c2, P(*target), s.forward));
     } else if (s.order == Order::WITHDRAW && s.shellMode == 2 && Valid(s.shellAnchor)) {
         // Owner 2026-12-14 shelled_*: out of the shooters' reach, wherever home is.
         s.anchor = s.shellAnchor;
@@ -1295,7 +1342,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
     } else if (s.order == Order::ADVANCE) {
         const AIFloat3 goal = Valid(s.goal) ? s.goal : s.anchor;
         if (!Valid(s.anchor)) s.anchor = centre;
-        s.forward = squad_formation::Toward(P(s.anchor), P(goal), s.forward);
+        face(squad_formation::Toward(P(s.anchor), P(goal), s.forward));
         // The slowest member's lag behind its place along the advance.
         float lag = 0.f;
         for (const Member& m : s.members) {
@@ -1600,7 +1647,26 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             if (!DryPoint(items[i].unit, point, t.seaDepth)) continue;   // owner 2026-12-09 sea rule
             point.y = area->GetElevationAt(point.x, point.z);
             if (!MaySend(s, t, m, items[i].unit, point, forwardStep, frame)) continue;
-            if (route->SetUnitRoute(items[i].unit, {point}, rank == Rank::SCREEN ? 32.f : 48.f)) {
+            // Owner 2026-12-16 reachable_slots (Salt Reef AI 14: 24% of the guns' goals were on ridges the tanks
+            // could not climb): a slot the member's own move type cannot reach moves to the nearest reachable
+            // ground within 320 elmos, toward the member; none: not sent. m.sent keeps the planned slot, so the
+            // snapped order is not re-sent every decision. Cached/budgeted terrain checks, only for orders sent.
+            AIFloat3 order = point;
+            if (t.reachableSlots > 0.f) {
+                const AIFloat3& from = items[i].unit->GetPos(frame);
+                const auto why = terrain->CheckGroundReach(items[i].unit, from, order);
+                if (why != CTerrainManager::GroundReach::OK) {
+                    if (!terrain->SnapGroundGoal(items[i].unit, from, order, 320.f)) {
+                        if (t.log > 0.f) ai->LOG("SQUAD: slot unreachable squad=%i unit=%s %i why=%s at=%.0f,%.0f frame=%i",
+                            s.id, items[i].unit->GetCircuitDef()->GetDef()->GetName(), m.id, CTerrainManager::GroundReachName(why),
+                            point.x, point.z, frame);
+                        m.sent = point; m.sentFrame = frame; m.sentOrder = s.order;   // wait correction_seconds before retrying
+                        continue;
+                    }
+                    order.y = area->GetElevationAt(order.x, order.z);
+                }
+            }
+            if (route->SetUnitRoute(items[i].unit, {order}, rank == Rank::SCREEN ? 32.f : 48.f)) {
                 m.sent = point; m.sentFrame = frame; m.sentOrder = s.order; m.sentLead = memberLead;
             }
         }
@@ -1633,7 +1699,10 @@ bool CBattleSquads::MaySend(const Squad& s, const BattleSquadTemplate& t, const 
         return due && unit->GetPos(frame).SqDistance2D(m.sent) > 4.f * t.repath * t.repath;
     if (t.correctionSeconds <= 0.f || m.sentOrder != s.order) return true;
     const float along = dx * s.forward.x + dz * s.forward.z;
-    if (along >= forwardStep || -along >= std::max(t.repath, t.groupStep)) return true;
+    // Owner 2026-12-16 (aim_lock_seconds on): in a fight the firing slots creep forward with a moving aim;
+    // only a step of pace_step is sent at once, smaller ones wait correction_seconds.
+    const float stepNeed = (t.aimLockSeconds > 0.f && s.order == Order::ATTACK) ? std::max(forwardStep, t.paceStep) : forwardStep;
+    if (along >= stepNeed || -along >= std::max(t.repath, t.groupStep)) return true;
     return due;
 }
 
@@ -1683,10 +1752,13 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
             ? world->Range(*engage, here, c.pos) * def->GetEngageFraction() + c.radius * .5f
             : (t.trueReach > 0.f ? TrueReach(def, here, c.pos) : range) * t.rangeFraction + c.radius * .5f;
         if (d <= reach) {
-            const int tier = c.id == s.target ? 0 : CRangedWorld::CommanderContact(c) ? 5
+            int tier = c.id == s.target ? 0 : CRangedWorld::CommanderContact(c) ? 5
                 : (c.armed ? (c.mobile ? 2 : 1) : (c.mobile ? 4 : 3));
+            // Owner 2026-12-16 fire_lock: after the squad's aim, the member keeps what it already fires on.
+            if (t.fireLock > 0.f && tier > 0) tier = (c.id == m.fireTarget && !m.fireApproach) ? 1 : tier * 2;
             if (tier < bestTier || (tier == bestTier && d < bestD)) { best = i; bestTier = tier; bestD = d; }
-        } else if (gun && approach > 0.f && d <= reach + approach && (c.armed ? c.groundRange + 64.f : 0.f) < reach) {
+        } else if (gun && approach > 0.f && d <= reach + approach && (c.armed ? c.groundRange + 64.f : 0.f) < reach
+                && !(t.fireLock > 0.f && c.mobile)) {   // owner 2026-12-16 fire_lock: never walk after a mobile
             const int tier = c.id == s.target ? 0 : (c.armed ? 1 : 2);
             if (tier > walkTier || (tier == walkTier && d >= walkD)) continue;
             const float k = std::max(0.f, reach - 24.f) / std::max(1.f, d);
@@ -1706,7 +1778,9 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
     if (renew) {
         const int timeout = frame + int(t.fireHoldSeconds * FRAMES_PER_SEC) + FRAMES_PER_SEC;
         if (c.mobile && !walking) {
-            TRY_UNIT(ai, unit, unit->CmdStop(); unit->CmdSetTarget(enemy);)
+            // Owner 2026-12-16 fire_lock: priority fire without a STOP (the gun keeps its last move order).
+            if (t.fireLock > 0.f) { TRY_UNIT(ai, unit, unit->CmdSetTarget(enemy);) }
+            else { TRY_UNIT(ai, unit, unit->CmdStop(); unit->CmdSetTarget(enemy);) }
         } else {   // a structure, or any target walked to: the engine's ATTACK closes the last elmos
             unit->Attack(enemy, false, timeout, false);
         }
