@@ -1649,21 +1649,26 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             if (!MaySend(s, t, m, items[i].unit, point, forwardStep, frame)) continue;
             // Owner 2026-12-16 reachable_slots (Salt Reef AI 14: 24% of the guns' goals were on ridges the tanks
             // could not climb): a slot the member's own move type cannot reach moves to the nearest reachable
-            // ground within 320 elmos, toward the member; none: not sent. m.sent keeps the planned slot, so the
-            // snapped order is not re-sent every decision. Cached/budgeted terrain checks, only for orders sent.
+            // ground within 320 elmos, toward the member; none found: the planned slot is sent as before (headless
+            // 12-16: a member whose own coarse area was cut off got no order at all and stood). m.sent keeps the
+            // planned slot, so a snapped order is not re-sent every decision. Cached/budgeted terrain checks, only
+            // for orders sent.
             AIFloat3 order = point;
             if (t.reachableSlots > 0.f) {
                 const AIFloat3& from = items[i].unit->GetPos(frame);
                 const auto why = terrain->CheckGroundReach(items[i].unit, from, order);
                 if (why != CTerrainManager::GroundReach::OK) {
-                    if (!terrain->SnapGroundGoal(items[i].unit, from, order, 320.f)) {
-                        if (t.log > 0.f) ai->LOG("SQUAD: slot unreachable squad=%i unit=%s %i why=%s at=%.0f,%.0f frame=%i",
+                    if (terrain->SnapGroundGoal(items[i].unit, from, order, 320.f)) {
+                        order.y = area->GetElevationAt(order.x, order.z);
+                        if (t.log > 0.f) ai->LOG("SQUAD: slot snapped squad=%i unit=%s %i why=%s at=%.0f,%.0f to=%.0f,%.0f frame=%i",
+                            s.id, items[i].unit->GetCircuitDef()->GetDef()->GetName(), m.id, CTerrainManager::GroundReachName(why),
+                            point.x, point.z, order.x, order.z, frame);
+                    } else {
+                        order = point;
+                        if (t.log > 0.f) ai->LOG("SQUAD: slot unreachable squad=%i unit=%s %i why=%s at=%.0f,%.0f frame=%i (sent as planned)",
                             s.id, items[i].unit->GetCircuitDef()->GetDef()->GetName(), m.id, CTerrainManager::GroundReachName(why),
                             point.x, point.z, frame);
-                        m.sent = point; m.sentFrame = frame; m.sentOrder = s.order;   // wait correction_seconds before retrying
-                        continue;
                     }
-                    order.y = area->GetElevationAt(order.x, order.z);
                 }
             }
             if (route->SetUnitRoute(items[i].unit, {order}, rank == Rank::SCREEN ? 32.f : 48.f)) {
