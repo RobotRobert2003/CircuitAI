@@ -10,6 +10,7 @@
 #include "task/fighter/RouteTask.h"
 #include "task/fighter/MissileTargetPolicy.h"
 #include "module/MilitaryManager.h"
+#include "terrain/BattleAnalysis.h"
 #include "terrain/TerrainManager.h"
 #include "terrain/RangedGeometry.h"
 #include "unit/CircuitUnit.h"
@@ -339,6 +340,23 @@ void CRouteTask::Update()
 				continue;
 			}
 		}
+		// Owner 2026-12-16 (Rock Jungle AI 11 Arquebus 2810): a flat-trajectory gun keeps range only on a
+		// target some stand on its own ground can shoot with a clear straight ray (CBattleAnalysis::CanEverHit,
+		// 98% of the true reach; cached, 3 fresh tests a frame, unknown counts as hittable). A locked target
+		// it can never hit is let go.
+		CBattleAnalysis* battle = circuit->GetBattle();
+		const bool flatGun = (battle != nullptr) && battle->IsFlatShot(def);
+		auto neverHits = [&](CEnemyInfo* e) {
+			if (!flatGun || e == nullptr) return false;
+			CCircuitDef* edef = e->GetCircuitDef();
+			const float aim = (edef != nullptr) ? edef->GetHeight() * .5f : 16.f;
+			return battle->CannotEverHit(def, unit->GetArea(), unit->GetPos(circuit->GetLastFrame()), e->GetPos(), aim);
+		};
+		if ((locked != nullptr) && neverHits(locked)) {
+			circuit->LOG("RANGE: %s(%i) drops lock %i: no clear shot from any stand", def->GetDef()->GetName(), unit->GetId(), locked->GetId());
+			circuit->GetMilitaryManager()->GetArtySnipeState(unit->GetId(), circuit->GetLastFrame()).lockId = -1;
+			locked = nullptr;
+		}
 		if (locked != nullptr) {
 			nearest = locked;
 			nearestSq = SQUARE(lockDist);
@@ -352,7 +370,7 @@ void CRouteTask::Update()
 						|| !(edef->GetCategory() & def->GetTargetCategory())
 						|| (!def->HasSurfToWater() && enemy->GetPos().y < -SQUARE_SIZE * 5)) continue;
 				const float sq = here.SqDistance(enemy->GetPos());
-				if (sq < nearestSq) { nearestSq = sq; nearest = enemy; }
+				if (sq < nearestSq && !neverHits(enemy)) { nearestSq = sq; nearest = enemy; }
 			}
 			// 2026-11-07 (@Barscrewl): LOS and identified radar contacts share one tier
 			// (nearest first); the LOS-first override for the 3 slow launchers is gone.

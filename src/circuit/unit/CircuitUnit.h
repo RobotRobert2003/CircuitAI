@@ -344,6 +344,7 @@ private:
 	int execFrame;  // TODO: Replace by CExecuteAction?
 	int disarmFrame;
 	int ammoFrame;
+	int lineBlockLog = -100000;  // owner 2026-12-16: KeepWeaponRange flat-gun "no clear shot" log, 10 s apart
 
 	float priority;
 	float requestedPriority = -1.f;

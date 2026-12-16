@@ -144,6 +144,20 @@ public:
 	// The same test from one stand on the ground (its height-aware reach x fraction, then the shot).
 	bool CanHitFrom(CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& target,
 		float targetAim, float fraction = 1.f);
+	// Owner 2026-12-16 (Rock Jungle, AI 11 Arquebus 2810 at 21-22 min: held on a Nano Turret and an LLT
+	// 814-835 elmos out, range 850, with no terrain test): flat-trajectory main weapons (railguns,
+	// lasers, beams, lightning, rifles; ShotMode LINE) get the engine's straight-ray test before a
+	// battlegroup or a range-keeping route holds them on a target.
+	bool IsFlatShot(CCircuitDef* cdef) { return MainShotModel(cdef).mode == ShotMode::LINE; }
+	// Only the shot (no range test): the ray from the shooter's aim point at `from` to the target's aim point.
+	bool ShotClearFrom(CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& target, float targetAim);
+	// A ground stand from which `cdef` hits `target`: rings at fraction x its height-aware reach and
+	// in to 40% of it, the stand nearest `from` within maxMove that the hull can stand on and get to
+	// (CanStandAt + CanMoveToPos of `area`) with a clear shot. False: none, or this frame's budget
+	// (4 fresh searches) is spent. Cached per def, 32-elmo target cell and 128-elmo shooter cell for 10 s.
+	// O(rings x bearings) candidates, at most 40 shot tests of distance/8 heightmap reads each.
+	bool FindShotStand(CCircuitDef* cdef, terrain::SArea* area, const springai::AIFloat3& from,
+		const springai::AIFloat3& target, float targetAim, float fraction, float maxMove, springai::AIFloat3& out);
 
 	// --- routes and chokes
 	void ClearSources() { sources.clear(); }
@@ -541,6 +555,9 @@ private:
 	std::unordered_map<int, ShotModel> shotModels;
 	std::unordered_map<std::uint64_t, std::pair<int, ShotReach>> shotReachCache;   // key -> (until frame, result)
 	int shotReachFrame = -1, shotReachFresh = 0, shotReachPurge = 0;
+	struct ShotStand { int until = 0; bool found = false; springai::AIFloat3 pos; };
+	std::unordered_map<std::uint64_t, ShotStand> shotStandCache;   // owner 2026-12-16 FindShotStand
+	int shotStandFrame = -1, shotStandFresh = 0, shotStandPurge = 0;
 	mutable std::unordered_map<int, weapon_reach::Ballistics> mainBallistics;   // def id -> its main weapon's range constants (immutable defs)
 
 	void EnsureGrid();

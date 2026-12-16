@@ -172,6 +172,12 @@ struct BattleSquadTemplate {
     //                      from ("stalled almost in range"; Delta Siege Dry 12-06: Barrages idle by radar Thugs).
     //   fire_hold_seconds  the ATTACK order's timeout; a held member's order is renewed after this long.
     float fireFirst = 0.f, fireApproach = 0.f, fireHoldSeconds = 20.f;
+    // Owner 2026-12-16 (Rock Jungle AI 11 Arquebus 2810: held 21-22 min on targets terrain blocked):
+    //   fire_line_check  a flat-trajectory gun (CBattleAnalysis::IsFlatShot) is held only on a target its straight
+    //                    shot clears from where it stands; a blocked target in reach gets a walk to the nearest stand
+    //                    within fire_stand_move with a clear shot inside range_fraction of its true reach, else the next
+    //                    target. 0 = old rule (reach only).
+    float fireLineCheck = 1.f, fireStandMove = 400.f;
     // Owner 2026-12-06 (AI 13 Thanatos/Arquebus and AI 8 Daedalus/Myrmidon groups spent their walk to the front
     // re-taking formation slots): every battlegroup moves forward or back as a group with long orders, and
     // minor corrections are rare.
@@ -438,6 +444,8 @@ private:
         // owner 2026-12-06 fire_first: what the squad holds this member to fire on, and since when
         int fireTarget = -1, fireOrder = -100000;
         bool fireHeld = false, fireApproach = false;
+        int fireStandTarget = -1, fireBlockLog = -100000;   // owner 2026-12-16 fire_line_check
+        springai::AIFloat3 fireStand = springai::AIFloat3(-1.f, 0.f, -1.f);
         // owner 2026-12-06 group moves: the squad order and the lead its slot was last sent with
         battle_group::Order sentOrder = battle_group::Order::NONE;
         float sentLead = 0.f;

@@ -6,6 +6,7 @@
  */
 
 #include "unit/CircuitUnit.h"
+#include "terrain/BattleAnalysis.h"
 #include "task/fighter/SeaDecision.h"
 #include "task/fighter/MissileTargetPolicy.h"
 #include "unit/action/DGunAction.h"
@@ -952,6 +953,33 @@ bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout, bool setTarge
 		if (step < 1.f) goal = here + remaining * step;
 	}
 	CTerrainManager::CorrectPosition(goal);
+	// Owner 2026-12-16 (Rock Jungle AI 11 Arquebus 2810 perched at max range on targets terrain blocked):
+	// a flat-trajectory gun's range ring spot must have a clear straight shot within 98% of its true,
+	// height-aware reach; else the nearest such stand within 600 elmos (CBattleAnalysis::FindShotStand),
+	// else no range keeping on this target (the caller resumes its route or picks another).
+	if ((formationAnchor == nullptr) && !IsNavalStandoffUnit(circuitDef)) {
+		CBattleAnalysis* battle = circuit->GetBattle();
+		if ((battle != nullptr) && battle->IsFlatShot(circuitDef)) {
+			CCircuitDef* edef = enemy->GetCircuitDef();
+			const float aim = (edef != nullptr) ? edef->GetHeight() * .5f : 16.f;
+			const bool hereClear = battle->CanHitFrom(circuitDef, here, there, aim, 0.98f);
+			if (!hereClear && !battle->CanHitFrom(circuitDef, goal, there, aim, 0.98f)) {
+				AIFloat3 stand;
+				if (!battle->FindShotStand(circuitDef, GetArea(), here, there, aim, 0.98f, 600.f, stand)) {
+					if (lineBlockLog + FRAMES_PER_SEC * 10 <= circuit->GetLastFrame()) {
+						lineBlockLog = circuit->GetLastFrame();
+						circuit->LOG("RANGE: %s(%i) no clear shot at %i from %.0f,%.0f or a stand within 600: not held",
+							circuitDef->GetDef()->GetName(), GetId(), enemy->GetId(), here.x, here.z);
+					}
+					return false;
+				}
+				goal = stand;
+			} else if (hereClear && here.SqDistance2D(goal) > SQUARE(tolerance)
+					&& !battle->CanHitFrom(circuitDef, goal, there, aim, 0.98f)) {
+				goal = here;   // it can shoot from where it stands, the ring spot cannot: stay
+			}
+		}
+	}
 	goal.y = circuit->GetMap()->GetElevationAt(goal.x, goal.z);
 	TRY_UNIT(circuit, this,
 		CmdSetMoveState(CCircuitDef::MoveType::HOLD_POS);

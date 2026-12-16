@@ -514,6 +514,78 @@ bool CBattleAnalysis::CanHitFrom(CCircuitDef* cdef, const AIFloat3& from, const 
 	return ShotClear(cdef, from, fromY, target, aimY);
 }
 
+bool CBattleAnalysis::ShotClearFrom(CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& target, float targetAim)
+{
+	const ShotModel& m = MainShotModel(cdef);
+	if (m.mode == ShotMode::RANGE_ONLY) return true;
+	const float fromY = std::max(0.f, Height(from)) + m.aimFrom;
+	const float aimY = std::max(0.f, Height(target)) + std::max(0.f, targetAim);
+	return ShotClear(cdef, from, fromY, target, aimY);
+}
+
+bool CBattleAnalysis::FindShotStand(CCircuitDef* cdef, terrain::SArea* area, const AIFloat3& from,
+	const AIFloat3& target, float targetAim, float fraction, float maxMove, AIFloat3& out)
+{
+	if ((cdef == nullptr) || !std::isfinite(target.x) || !std::isfinite(target.z)) return false;
+	const ShotModel& m = MainShotModel(cdef);
+	if (m.mode == ShotMode::RANGE_ONLY || m.b.range <= 0.f) return false;
+	const int frame = circuit->GetLastFrame();
+	const int cx = std::max(0, int(target.x) / 32), cz = std::max(0, int(target.z) / 32);
+	const std::uint64_t key = (std::uint64_t(std::uint32_t(cdef->GetId())) << 44)
+		^ (std::uint64_t(cz & 0xFFF) << 12) ^ std::uint64_t(cx & 0xFFF)
+		^ (std::uint64_t((int(std::max(0.f, from.x)) / 128) & 0xFF) << 24) ^ (std::uint64_t((int(std::max(0.f, from.z)) / 128) & 0xFF) << 32);
+	auto it = shotStandCache.find(key);
+	if ((it != shotStandCache.end()) && (it->second.until > frame)) {
+		if (it->second.found) out = it->second.pos;
+		return it->second.found;
+	}
+	if (frame != shotStandFrame) { shotStandFrame = frame; shotStandFresh = 0; }
+	if (++shotStandFresh > 4) return false;
+	if (frame - shotStandPurge > FRAMES_PER_SEC * 30) {
+		shotStandPurge = frame;
+		for (auto i = shotStandCache.begin(); i != shotStandCache.end(); ) i = (i->second.until <= frame) ? shotStandCache.erase(i) : std::next(i);
+	}
+
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	const terrain::SMobileType* mt = terrainMgr->GetMobileTypeById(cdef->GetMobileId());
+	const bool surface = (mt != nullptr) && (mt->canHover || mt->canFloat);
+	const float aimY = std::max(0.f, Height(target)) + std::max(0.f, targetAim);
+	const float W = float(CTerrainManager::GetTerrainWidth() - 1), H = float(CTerrainManager::GetTerrainHeight() - 1);
+	static constexpr float rings[] = {1.f, .92f, .84f, .75f, .65f, .55f, .4f};
+	struct Cand { float move2; AIFloat3 pos; float fromY; };
+	std::vector<Cand> cands;
+	cands.reserve(160);
+	const float maxMove2 = maxMove * maxMove;
+	for (int ri = 0; ri < int(sizeof(rings) / sizeof(rings[0])); ++ri) {
+		const float r = m.b.range * fraction * rings[ri];
+		if (r < 48.f) continue;
+		const int bearings = std::clamp(int(2.f * float(M_PI) * r / 96.f), 16, 48);
+		for (int i = 0; i < bearings; ++i) {
+			const float a = (float(i) + ((ri & 1) ? .5f : 0.f)) * 2.f * float(M_PI) / bearings;
+			const AIFloat3 stand(std::clamp(target.x + std::cos(a) * r, 0.f, W), 0.f, std::clamp(target.z + std::sin(a) * r, 0.f, H));
+			const float move2 = stand.SqDistance2D(from);
+			if (move2 > maxMove2) continue;
+			float ground = Height(stand);
+			if (surface) ground = std::max(0.f, ground);
+			const float fromY = ground + m.aimFrom;
+			// owner rule: stand within 98% (fraction) of the TRUE, height-aware reach from that stand
+			if (stand.SqDistance2D(target) > SQUARE(weapon_reach::Reach2D(m.b, fromY, aimY) * fraction)) continue;
+			cands.push_back({move2, stand, fromY});
+		}
+	}
+	std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.move2 < b.move2; });
+	bool found = false;
+	int tests = 0;
+	for (const Cand& c : cands) {
+		if (!terrainMgr->CanStandAt(cdef, c.pos) || ((area != nullptr) && !terrainMgr->CanMoveToPos(area, c.pos))) continue;
+		if (++tests > 40) break;
+		if (ShotClear(cdef, c.pos, c.fromY, target, aimY)) { out = c.pos; found = true; break; }
+	}
+	ShotStand& s = shotStandCache[key];
+	s.until = frame + FRAMES_PER_SEC * 10; s.found = found; s.pos = out;
+	return found;
+}
+
 CBattleAnalysis::ShotReach CBattleAnalysis::CanEverHit(CCircuitDef* cdef, terrain::SArea* area, const AIFloat3& from,
 	const AIFloat3& target, float targetAim, float fraction)
 {

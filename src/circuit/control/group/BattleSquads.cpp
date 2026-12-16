@@ -4,6 +4,7 @@
 #include "spring/SpringUnit.h"
 #include "task/fighter/RangedWorld.h"
 #include "task/fighter/RouteTask.h"
+#include "terrain/BattleAnalysis.h"
 #include "terrain/TerrainManager.h"
 #include "terrain/BattleAnalysis.h"
 #include "unit/CircuitDef.h"
@@ -102,6 +103,8 @@ const Lever LEVERS[] = {
     {"fire_first", &BattleSquadTemplate::fireFirst, 0.f, 1.f},
     {"fire_approach", &BattleSquadTemplate::fireApproach, 0.f, 1000.f},
     {"fire_hold_seconds", &BattleSquadTemplate::fireHoldSeconds, 2.f, 120.f},
+    {"fire_line_check", &BattleSquadTemplate::fireLineCheck, 0.f, 1.f},
+    {"fire_stand_move", &BattleSquadTemplate::fireStandMove, 0.f, 1500.f},
     {"correction_seconds", &BattleSquadTemplate::correctionSeconds, 0.f, 120.f},
     {"move_lead", &BattleSquadTemplate::moveLead, 0.f, 3000.f},
     {"group_step", &BattleSquadTemplate::groupStep, 0.f, 2000.f},
@@ -1935,6 +1938,13 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
         }
         return false;
     };
+    // Owner 2026-12-16 fire_line_check (Rock Jungle AI 11 Arquebus 2810): a flat gun's in-reach targets are
+    // ranked first and then tested for a clear straight shot from where it stands (below), not held on reach alone.
+    CBattleAnalysis* battle = ai->GetBattle();
+    const bool lineCheck = t.fireLineCheck > 0.f && engage == nullptr && battle != nullptr && battle->IsFlatShot(def);
+    struct InReach { int tier; float d; int i; };
+    InReach inReach[16]; int inReachCount = 0;
+    auto aimOf = [](const CRangedWorld::Contact& c) { return c.def != nullptr ? c.def->GetHeight() * .5f : 16.f; };
     for (int i : fireNearby) {
         const auto& c = contacts[i];
         // Owner 2026-12-13 (D1): fire at anything in true range, walkable or not (across water, onto
@@ -1952,6 +1962,17 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
                 : (c.armed ? (c.mobile ? 2 : 1) : (c.mobile ? 4 : 3));
             // Owner 2026-12-16 fire_lock: after the squad's aim, the member keeps what it already fires on.
             if (t.fireLock > 0.f && tier > 0) tier = (c.id == m.fireTarget && !m.fireApproach) ? 1 : tier * 2;
+            if (lineCheck) {   // kept: the 16 best by tier then distance
+                InReach r{tier, d, i};
+                const bool full = inReachCount == 16;
+                if (full && (tier > inReach[15].tier || (tier == inReach[15].tier && d >= inReach[15].d))) continue;
+                int at = full ? 15 : inReachCount++;
+                while (at > 0 && (tier < inReach[at - 1].tier || (tier == inReach[at - 1].tier && d < inReach[at - 1].d))) {
+                    inReach[at] = inReach[at - 1]; --at;
+                }
+                inReach[at] = r;
+                continue;
+            }
             if (tier < bestTier || (tier == bestTier && d < bestD)) { best = i; bestTier = tier; bestD = d; }
         } else if (gun && approach > 0.f && d <= reach + approach && (c.armed ? c.groundRange + 64.f : 0.f) < reach
                 && !(t.fireLock > 0.f && c.mobile)) {   // owner 2026-12-16 fire_lock: never walk after a mobile
@@ -1960,31 +1981,77 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
             const float k = std::max(0.f, reach - 24.f) / std::max(1.f, d);
             const AIFloat3 stand(c.pos.x + (here.x - c.pos.x) * k, 0.f, c.pos.z + (here.z - c.pos.z) * k);
             if (coveredByPorc(stand)) continue;
+            // owner 2026-12-16 fire_line_check: no walk to a stand whose straight shot the ground stops
+            if (lineCheck && !battle->ShotClearFrom(def, stand, c.pos, aimOf(c))) continue;
             walk = i; walkD = d; walkTier = tier;
         }
     }
-    const int pick = best >= 0 ? best : walk;
+    // Owner 2026-12-16 fire_line_check: the first in-reach target (tier, then distance) with a clear shot from
+    // here is held; if every one is blocked, the gun walks to the nearest stand within fire_stand_move that
+    // has a clear shot inside range_fraction of its true reach (CBattleAnalysis::FindShotStand), for the best
+    // two blocked targets; else it takes the walk candidate or its formation slot. O(16) ray tests of d/8 reads.
+    int standPick = -1; AIFloat3 standPos;
+    if (lineCheck && inReachCount > 0) {
+        for (int k = 0; k < inReachCount && k < 8; ++k) {
+            const auto& c = contacts[inReach[k].i];
+            if (battle->ShotClearFrom(def, here, c.pos, aimOf(c))) { best = inReach[k].i; bestD = inReach[k].d; break; }
+        }
+        if (best < 0) {
+            for (int k = 0; k < inReachCount && k < 2 && standPick < 0; ++k) {
+                const auto& c = contacts[inReach[k].i];
+                if (c.mobile && t.fireLock > 0.f) continue;   // never walk after a mobile (fire_lock)
+                AIFloat3 st;
+                if (battle->FindShotStand(def, unit->GetArea(), here, c.pos, aimOf(c), t.rangeFraction, t.fireStandMove, st)
+                        && !coveredByPorc(st)) {
+                    standPick = inReach[k].i; standPos = st; walkD = inReach[k].d;
+                }
+            }
+            if (t.log > 0.f && frame - m.fireBlockLog >= FRAMES_PER_SEC * 10) {
+                m.fireBlockLog = frame;
+                const auto& c = contacts[inReach[0].i];
+                ai->LOG("SQUAD: fire blocked squad=%i unit=%s %i target=%i (%s) d=%.0f in_reach=%i stand=%s%.0f,%.0f frame=%i",
+                    s.id, def->GetDef()->GetName(), m.id, c.id, c.def->GetDef()->GetName(), inReach[0].d, inReachCount,
+                    standPick >= 0 ? "" : "none ", standPick >= 0 ? standPos.x : here.x, standPick >= 0 ? standPos.z : here.z, frame);
+            }
+        }
+    }
+    const int pick = best >= 0 ? best : (standPick >= 0 ? standPick : walk);
     if (pick < 0) { if (m.fireHeld) FireRelease(s, m, unit); return false; }
     const auto& c = contacts[pick];
     CEnemyInfo* enemy = ai->GetEnemyInfo(c.id);
     if (enemy == nullptr || enemy->IsHidden() || !enemy->IsInRadarOrLOS()) { if (m.fireHeld) FireRelease(s, m, unit); return false; }
-    const bool walking = best < 0;
-    const bool renew = m.fireTarget != c.id || m.fireApproach != walking
+    const bool standing = best < 0 && standPick >= 0;
+    const bool walking = best < 0 && !standing;
+    const int standTarget = standing ? c.id : -1;
+    const bool standMoved = standing && m.fireStand.SqDistance2D(standPos) > 64.f * 64.f;
+    const bool renew = m.fireTarget != c.id || m.fireApproach != walking || m.fireStandTarget != standTarget || standMoved
         || frame - m.fireOrder >= int(t.fireHoldSeconds * FRAMES_PER_SEC);
     if (renew) {
         const int timeout = frame + int(t.fireHoldSeconds * FRAMES_PER_SEC) + FRAMES_PER_SEC;
-        if (c.mobile && !walking) {
+        if (standing) {
+            // a MOVE to the clear stand, the target as priority fire so it shoots the moment the ray clears
+            AIFloat3 goal = standPos;
+            goal.y = ai->GetTerrainManager()->GetAreaData()->GetElevationAt(goal.x, goal.z);
+            TRY_UNIT(ai, unit, unit->CmdMoveTo(goal, 0, timeout); unit->CmdSetTarget(enemy);)
+        } else if (c.mobile && !walking) {
             // Owner 2026-12-16 fire_lock: priority fire without a STOP (the gun keeps its last move order).
             if (t.fireLock > 0.f) { TRY_UNIT(ai, unit, unit->CmdSetTarget(enemy);) }
             else { TRY_UNIT(ai, unit, unit->CmdStop(); unit->CmdSetTarget(enemy);) }
         } else {   // a structure, or any target walked to: the engine's ATTACK closes the last elmos
             unit->Attack(enemy, false, timeout, false);
         }
-        if (t.log > 0.f && (m.fireTarget != c.id || m.fireApproach != walking))
-            ai->LOG("SQUAD: fire squad=%i unit=%s %i rank=%s target=%i (%s) d=%.0f range=%.0f mode=%s frame=%i",
-                s.id, def->GetDef()->GetName(), m.id, squad_formation::Name(m.rank), c.id, c.def->GetDef()->GetName(),
-                walking ? walkD : bestD, range, walking ? "approach" : (c.mobile ? "settarget" : "attack"), frame);
+        if (t.log > 0.f && (m.fireTarget != c.id || m.fireApproach != walking || m.fireStandTarget != standTarget || standMoved)) {
+            if (standing)
+                ai->LOG("SQUAD: fire squad=%i unit=%s %i rank=%s target=%i (%s) d=%.0f range=%.0f mode=stand at=%.0f,%.0f to=%.0f,%.0f frame=%i",
+                    s.id, def->GetDef()->GetName(), m.id, squad_formation::Name(m.rank), c.id, c.def->GetDef()->GetName(),
+                    walkD, range, here.x, here.z, standPos.x, standPos.z, frame);
+            else
+                ai->LOG("SQUAD: fire squad=%i unit=%s %i rank=%s target=%i (%s) d=%.0f range=%.0f mode=%s frame=%i",
+                    s.id, def->GetDef()->GetName(), m.id, squad_formation::Name(m.rank), c.id, c.def->GetDef()->GetName(),
+                    walking ? walkD : bestD, range, walking ? "approach" : (c.mobile ? "settarget" : "attack"), frame);
+        }
         m.fireTarget = c.id; m.fireOrder = frame; m.fireApproach = walking;
+        m.fireStandTarget = standTarget; if (standing) m.fireStand = standPos;
     }
     if (!m.fireHeld) { s.route->SetHeld(unit, true); m.fireHeld = true; }
     m.sent = NONE_POS;   // on release its slot is sent afresh
@@ -1993,7 +2060,7 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
 
 void CBattleSquads::FireRelease(Squad& s, Member& m, CCircuitUnit* unit)
 {
-    m.fireHeld = false; m.fireTarget = -1; m.fireApproach = false; m.sent = NONE_POS;
+    m.fireHeld = false; m.fireTarget = -1; m.fireApproach = false; m.sent = NONE_POS; m.fireStandTarget = -1;
     if (s.route != nullptr && unit != nullptr) {
         s.route->SetHeld(unit, false);
         TRY_UNIT(ai, unit, unit->CmdSetTarget(nullptr);)
