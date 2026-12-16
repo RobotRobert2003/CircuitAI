@@ -1634,6 +1634,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         if (screenCount > 0 && rank != Rank::SCREEN && !collapsed && !leashGuns)   // a collapse: the guns hold, the front comes to them
             ahead = squad_formation::Trail(ahead, screenAlong, rank == Rank::UTILITY ? t.utilityTrail : t.artilleryTrail);
         ranged::Point rowCentre{s.anchor.x + fwd.x * ahead, s.anchor.z + fwd.z * ahead};
+        const ranged::Point plannedCentre = rowCentre;   // all-terrain members keep the planned row (owner 12-16)
         // Owner 2026-12-16 ("the whole movement array should be changed so all units avoid" unreachable ground;
         // headless Rock Jungle / Salt Reef: 5-14% of battlegroup slots hung a unit's footprint over a cliff edge):
         // the row whose slots put the fewest members off their own ground island (shared island map) wins among
@@ -1648,10 +1649,17 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             }
             return slot;
         };
+        // Owner 2026-12-16: all-terrain members (movedef maxSlope > 0.8: spiders and the like) climb cliffs; they get
+        // neither the row shift nor the single-unit snaps below, and do not count toward the row shift.
+        auto allTerrain = [&](CCircuitUnit* u) {
+            const auto* mt = terrain->GetMobileTypeById(u->GetCircuitDef()->GetMobileId());
+            return mt != nullptr && !mt->canHover && mt->maxSlope > 0.8f;
+        };
         if (t.reachableSlots > 0.f) {
             auto offCount = [&](const ranged::Point& centre) {
                 int off = 0;
                 for (int i = 0; i < int(items.size()); ++i) {
+                    if (allTerrain(items[i].unit)) continue;
                     const ranged::Point slot = slotOf(centre, i);
                     if (!terrain->FootprintClear(items[i].unit, AIFloat3(slot.x, 0.f, slot.z))) ++off;
                 }
@@ -1685,7 +1693,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             if (fireMode && rank != Rank::UTILITY && FireStep(s, t, m, items[i].unit, frame)) continue;
             if (!moves && Valid(m.sent)) continue;
             // Each gun at its own reach along the axis, its lateral place kept (slotOf).
-            const ranged::Point slot = slotOf(rowCentre, i);
+            const ranged::Point slot = slotOf(allTerrain(items[i].unit) ? plannedCentre : rowCentre, i);
             AIFloat3 point(slot.x, 0.f, slot.z);
             float memberLead = 0.f;
             if (lead > 0.f) {
@@ -1704,7 +1712,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             // planned slot, so a snapped order is not re-sent every decision. Cached/budgeted terrain checks, only
             // for orders sent.
             AIFloat3 order = point;
-            if (t.reachableSlots > 0.f) {
+            if (t.reachableSlots > 0.f && !allTerrain(items[i].unit)) {
                 const AIFloat3& from = items[i].unit->GetPos(frame);
                 // Owner 2026-12-16: a member whose footprint still hangs off its ground island steps to the
                 // nearest clear spot within 128 elmos (shared island map), before the path reach check below.
