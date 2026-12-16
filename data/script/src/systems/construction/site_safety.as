@@ -32,7 +32,7 @@ Refuse(p, home) for every site candidate and every running site:
           FightRadius worth less than FightEnemyCost metal, and fewer than
           FightLosses of our units lost within FightRadius in the last
           FightLossWindowSeconds (Loss, fed from AiUnitDestroyed through
-          LolCannon::Destroyed);
+          LolCannon::Destroyed; armed aircraft not counted);
   route   the crews' flight from home: enemy air threat along it no more than
           AirRouteThreat (aiBattle.AirThreatAlong, AirRoutePadding wide).
 
@@ -67,6 +67,9 @@ namespace SiteSafety {
     void Loss(CCircuitUnit@ u)
     {
         if (!On() || u is null) return;
+        // armed aircraft die wherever they patrol or raid (headless Glitters 12-15: base-wide "fights" from them);
+        // unarmed air - the crews' constructors - still count
+        if (u.circuitDef !is null && u.circuitDef.IsAbleToFly() && u.circuitDef.GetMaxRange() > 0.0f) return;
         Prune();
         lossPos.insertLast(u.GetPos(ai.frame));
         lossFrame.insertLast(ai.frame);

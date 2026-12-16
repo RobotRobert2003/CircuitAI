@@ -7,10 +7,10 @@ namespace SiteSafety {
     bool On = true;
     // A live ground fight at a site: enemy armed mobile ground units (seen or on radar) within
     // FightRadius whose metal cost adds up to FightEnemyCost, or FightLosses of our own units
-    // lost within FightRadius in the last FightLossWindowSeconds.
+    // lost within FightRadius in the last FightLossWindowSeconds (armed aircraft not counted).
     float FightRadius = 1400.0f;
     float FightEnemyCost = 1200.0f;
-    int FightLosses = 4;
+    int FightLosses = 5;
     int FightLossWindowSeconds = 90;
     // Our side of the map: a site more than PorcAheadMax ahead of our porc front line
     // (PorcFrontLine) is refused; with no porc line near it, a site nearer the nearest enemy
