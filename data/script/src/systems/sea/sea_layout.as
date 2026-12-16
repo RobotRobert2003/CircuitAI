@@ -469,6 +469,11 @@ namespace SeaLayout {
             Save(b); b.escapeTerrain=-1;
             GenericHelpers::LogUtil("[SEA][Layout] berth "+b.key+" "+b.name+" at="+int(b.centre.x)+","+int(b.centre.z)+" facing="+f
                 +" lane="+int(LaneLength()),1);
+            // Owner 2026-12-15: hold the flagship's escape route in the same step,
+            // before any other plan (a seaplane berth, a fort) can take the channel.
+            if (Global::RoleSettings::Sea::FlagshipLane && UnitHelpers::IsT2Shipyard(b.name))
+                GenericHelpers::LogUtil("[SEA][EscapeRoute] "+b.key+" zones="+aiTerrainMgr.HoldNavalEscapeRoute(b.key,
+                    Global::RoleSettings::Sea::FlagshipLaneClearance,Global::RoleSettings::Sea::FlagshipEscapeRadius)+" at plan",1);
             return true;
         }
         return false;
