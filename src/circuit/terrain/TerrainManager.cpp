@@ -5605,6 +5605,8 @@ int CTerrainManager::ReserveEscapeRoute(int exit, const std::vector<AIFloat3>& r
 	}
 	const std::string key = "native.route." + std::to_string(exit);
 	int count = 0, squares = 0, ally = 0, corridor = 0, other = 0;
+	int refusedCells = 0, blockedCells = 0, zonedCells = 0, structCells = 0;
+	std::map<int, int> owners;  // zone id -> refused cells it holds
 	float walked = 64.f;
 	AIFloat3 last = route.front();
 	for (const AIFloat3& p : route) {
@@ -5622,14 +5624,35 @@ int CTerrainManager::ReserveEscapeRoute(int exit, const std::vector<AIFloat3>& r
 		if (id <= 0) {
 			if (RectCells(p, UNIT_FACING_SOUTH, half, half, c1, c2) && IsAllyLayoutRectBlocked(c1, c2)) ++ally;
 			else ++other;
+			if (RectCells(p, UNIT_FACING_SOUTH, half, half, c1, c2)) {
+				const SBlockingMap::SM all = static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
+				for (int z = c1.y; z < c2.y; ++z) {
+					for (int x = c1.x; x < c2.x; ++x) {
+						++refusedCells;
+						if (blockingMap.IsBlocked(x, z, all)) ++blockedCells;
+						if (blockingMap.IsStruct(x, z) && !blockingMap.IsReserved(x, z)) ++structCells;
+						const int owner = zoneMap[z * blockingMap.columns + x];
+						if (owner != 0) { ++zonedCells; ++owners[owner]; }
+					}
+				}
+			}
 			continue;
 		}
 		SetLayoutInt(key + "." + std::to_string(count), id);
 		++count;
 	}
 	SetLayoutInt(key + ".n", count);
-	circuit->LOG("[SEA][EscapeRoute] exit %i: %i cells, %i squares, %i held, %i in a factory corridor, %i allied, %i other refusals",
-		exit, int(route.size()), squares, count, corridor, ally, other);
+	std::string who;
+	for (const auto& kv : owners) {
+		if (who.size() > 160) break;
+		const auto z = zones.find(kv.first);
+		who += " " + std::to_string(kv.first) + ":" + std::to_string(kv.second)
+		    + ((z == zones.end()) ? "gone" : z->second.corridor ? "c" : "z")
+		    + ((z == zones.end()) ? std::string() : std::to_string(z->second.c2.x - z->second.c1.x) + "x" + std::to_string(z->second.c2.y - z->second.c1.y));
+	}
+	circuit->LOG("[SEA][EscapeRoute] exit %i: %i cells, %i squares, %i held, %i in a factory corridor, %i allied, %i other refusals"
+		" (refused cells %i: blocked %i, zoned %i, structures %i; zones%s)",
+		exit, int(route.size()), squares, count, corridor, ally, other, refusedCells, blockedCells, zonedCells, structCells, who.c_str());
 	return count;
 }
 
