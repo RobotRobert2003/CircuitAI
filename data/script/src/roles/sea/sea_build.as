@@ -1310,7 +1310,12 @@ namespace SeaBuild {
         // Useful conversion gets a dedicated ask before optional support/T2.
         // Preserve productive frames in the caller; no repeated guard orders.
         IUnitTask@ task=null;
-        if (job==2) { @task=ConversionWork(u); if (task !is null) return task; }
+        // Owner 2026-12-16 (Rock Jungle AI 10): with metal starved and energy floating every idle
+        // T1 ship converts, including the energy ship and an expansion ship with no safe mex.
+        if (job==2 || (SeaEconomy::MetalStarvedEnergyFloat() && SeaConstructor::IsT1(u.circuitDef)
+            && (job==1 || (job==0 && SeaExpansion::blocked.exists(""+u.id))))) {
+            @task=ConversionWork(u); if (task !is null) return task;
+        }
         if (job==1 || job==2) {
             if (SeaEconomy::TechSaving()) {
                 @task=TechYard(u); if (task !is null) return task;
@@ -1335,8 +1340,13 @@ namespace SeaBuild {
             IUnitTask@ reclaim=FundT2EconomyWithTidals(u);
             if (reclaim !is null) return reclaim;
         }
-        // Owner 2026-12-16: before T2, starved metal with floating energy builds neither.
-        if (!advanced && SeaEconomy::MetalStarvedEnergyFloat()) return null;
+        // Owner 2026-12-16: before T2, starved metal with floating energy builds no tidal; a
+        // converter only (NeedsConverter admits it, parallel cap kept).
+        if (!advanced && SeaEconomy::MetalStarvedEnergyFloat()) {
+            if (!converter.IsAvailable(ai.frame) || !u.circuitDef.CanBuild(converter)
+                || !SeaEconomy::NeedsConverter(converter)) return null;
+            return Place(u,converter.GetName(),Task::BuildType::CONVERT);
+        }
         const bool energyReady=aiEconomyMgr.energy.storage>0
             && aiEconomyMgr.energy.current>=aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyStorageLowPercent;
         const int project=SeaMath::EconomyProject(advanced,SeaEconomy::EnergyDeficit(),SeaEconomy::MetalDeficit(),
@@ -1392,11 +1402,11 @@ namespace SeaBuild {
         CCircuitDef@ converter=ai.GetCircuitDef(SeaConstructor::IsT2(u.circuitDef)
             ? UnitHelpers::GetAdvNavalEnergyConverterNameForSide(side) : UnitHelpers::GetNavalEnergyConverterNameForSide(side));
         const float draw=aiEconomyMgr.GetEnergyUse(converter);
-        if (converter !is null && u.circuitDef.CanBuild(converter) && !SeaEconomy::MetalStarvedEnergyFloat()
-            && SeaMath::ConversionReady(aiEconomyMgr.IsMetalMap(),aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,
+        if (converter !is null && u.circuitDef.CanBuild(converter) && (SeaEconomy::MetalStarvedEnergyFloat()
+            ? SeaEconomy::NeedsConverter(converter) : SeaMath::ConversionReady(aiEconomyMgr.IsMetalMap(),aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,
                 ai.GetTeamRulesParam("mmLevel",.75f),aiEconomyMgr.energy.income,
                 Global::RoleSettings::Sea::BuildT1ConvertersMinimumEnergyIncome,gap,draw,pending,
-                Global::RoleSettings::Sea::ConverterParallelProjects)) {
+                Global::RoleSettings::Sea::ConverterParallelProjects))) {
             @task=Place(u,converter.GetName(),Task::BuildType::CONVERT);
             if (task !is null) {
                 int after=0; SeaEconomy::ConversionCapacity(after);

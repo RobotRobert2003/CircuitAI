@@ -95,7 +95,18 @@ namespace SeaEconomy {
     }
     bool NeedsConverter(CCircuitDef@ d) {
         if (d is null) return false;
-        if (MetalStarvedEnergyFloat()) { ConversionRefused("metal-starved-before-t2"); return false; }
+        // Owner 2026-12-16 (Rock Jungle AI 10): starved metal with floating energy is exactly when a
+        // converter pays, so the T1 gate holds tidals only. Skip the income gap test (the bank is
+        // overflowing); keep the parallel cap. Self-limiting: the state ends once the bank drops
+        // under EnergyFloatBankShare, and the normal gap rule takes over.
+        if (MetalStarvedEnergyFloat()) {
+            if (aiEconomyMgr.IsMetalMap()) { ConversionRefused("metal-map"); return false; }
+            int starvedPending=0; ConversionCapacity(starvedPending);
+            if (starvedPending>=Global::RoleSettings::Sea::ConverterParallelProjects) {
+                ConversionRefused("pending-capacity"); return false;
+            }
+            return true;
+        }
         if (Global::RoleSettings::Sea::ContinuousEconomy && (aiEconomyMgr.energy.storage<=0
             || aiEconomyMgr.energy.current<aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyStorageLowPercent)) return false;
         int pending=0;
@@ -520,7 +531,8 @@ namespace SeaEconomy {
     // Owner 2026-12-16: T1 hulls need about 7 energy per metal and the opening metal comes from
     // mexes, so until the T2 shipyard stands SEA aims lower (EnergyPerMetalT1,
     // TidalEnergyIncomeMinimumT1) and builds no tidal or converter while metal starves and
-    // energy floats (T1MetalStarvedEnergyGate). Both fall back to the old values when 0/off.
+    // energy floats (T1MetalStarvedEnergyGate; converters allowed again 12-16, see NeedsConverter).
+    // Both fall back to the old values when 0/off.
     bool BeforeT2() {
         return !SeaFactories::T2Finished(Global::AISettings::Side);
     }
@@ -540,7 +552,7 @@ namespace SeaEconomy {
             && aiEconomyMgr.energy.current>aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyFloatBankShare;
         if (starved && ai.frame-starvedLogFrame>=30*SECOND) {
             starvedLogFrame=ai.frame;
-            GenericHelpers::LogUtil("[SEA][Energy] metal starved, energy floating: no new tidal or converter metal="
+            GenericHelpers::LogUtil("[SEA][Energy] metal starved, energy floating: no new tidal, converters first metal="
                 +int(aiEconomyMgr.metal.current)+"/"+int(aiEconomyMgr.metal.storage)
                 +" energy="+int(aiEconomyMgr.energy.current)+"/"+int(aiEconomyMgr.energy.storage),1);
         }
