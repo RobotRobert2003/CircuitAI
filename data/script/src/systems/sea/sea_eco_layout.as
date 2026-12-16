@@ -499,7 +499,17 @@ namespace SeaEcoLayout {
     // site (square/strip x two facings). At most 48 cheap probes (height,
     // water body, threat, free envelope, every piece wet), 12 footprint
     // tests and 4 full reservations per second; a sweep that fails waits 30 s.
+    // Owner 2026-12-15: the flagship escape route zones (SeaBuild::HoldEscapeRoutes)
+    // stop native placers; this search keeps the escape itself (NewlyBlocked), so
+    // it sees through them and the route is re-routed round what it reserved.
     bool PlanCompact(CCircuitUnit@ builder, const AIFloat3 &in harbor, int body,
+        CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
+        const bool opened=SeaBuild::OpenEscapeRoutes()>0;
+        const bool planned=PlanCompactSearch(builder,harbor,body,nano,converter,fusion);
+        if (opened) SeaBuild::HoldEscapeRoutes(true);
+        return planned;
+    }
+    bool PlanCompactSearch(CCircuitUnit@ builder, const AIFloat3 &in harbor, int body,
         CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
         const float inner=Global::RoleSettings::Sea::CompactTemplateInner;
         const float step=AiMax(32.0f,Global::RoleSettings::Sea::CompactTemplateRingStep);

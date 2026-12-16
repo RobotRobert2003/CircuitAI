@@ -331,6 +331,9 @@ public:
 	int ReserveEscapeRoute(int exit, const std::vector<springai::AIFloat3>& route, float half);
 	void ReleaseEscapeRoute(int exit);
 	int HoldNavalEscapeRoute(const std::string& key, float clearance, float escape);
+	// Lets SEA's own escape-checked eco planning see through the route for one
+	// search. Returns the zones released.
+	int ReleaseNavalEscapeRoute(const std::string& key);
 	// D-343: the nearest finished naval factory (own or allied) within radius,
 	// or (-1, 0, -1).
 	springai::AIFloat3 NearestFriendlyNavalYard(const springai::AIFloat3& pos, float radius);

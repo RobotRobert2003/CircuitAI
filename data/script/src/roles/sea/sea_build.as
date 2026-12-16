@@ -408,26 +408,37 @@ namespace SeaBuild {
         return null;
     }
     int berthStateLog=-100000;
-    // Owner 2026-12-15 (8 Horses arena: a native Harpoon walled the flagship in
-    // at 16:53): once the T2 eco block stands or the T2 yard is ordered (not
-    // before: the held water would crowd the eco block out), hold each planned
-    // T2 berth's escape route as zones and
-    // re-route it each minute round what SEA placed. Native placers avoid the
-    // zones. O(T2 berths) per minute, one bounded flood each.
+    // Owner 2026-12-15 (8 Horses arenas: a native Harpoon, then our own tidals
+    // and converters, walled the flagship in at 16:35-16:53; by the time the T2
+    // yard was ordered planned slots had already closed the way out): from the
+    // moment a T2 berth is planned, hold its escape route as zones and re-route
+    // it each minute round what was built, keeping the old route when no new
+    // one is found. Native placers avoid the zones; SEA's eco block search,
+    // itself escape-checked, sees through them (OpenEscapeRoutes). O(T2
+    // berths) per minute, one bounded flood each.
     int routeNext=0;
-    void HoldEscapeRoutes() {
-        if (!Global::RoleSettings::Sea::FlagshipLane || ai.frame<routeNext) return;
-        bool eco=false;
-        for (uint i=0;i<SeaEcoLayout::blocks.length() && !eco;++i) eco=SeaEcoLayout::blocks[i].zone>0;
-        routeNext=ai.frame+60*SECOND;
+    bool BerthHoldsRoute(SeaLayout::Berth@ b) {
+        return !b.retired && b.slot>=0 && UnitHelpers::IsT2Shipyard(b.name);
+    }
+    void HoldEscapeRoutes(bool force=false) {
+        if (!Global::RoleSettings::Sea::FlagshipLane || (!force && ai.frame<routeNext)) return;
+        if (!force) routeNext=ai.frame+60*SECOND;
         for (uint i=0; i<SeaLayout::berths.length(); ++i) {
             SeaLayout::Berth@ b=SeaLayout::berths[i];
-            if (b.retired || b.slot<0 || !UnitHelpers::IsT2Shipyard(b.name)) continue;
-            if (!eco && !b.active) continue;
+            if (!BerthHoldsRoute(b)) continue;
             const int held=aiTerrainMgr.HoldNavalEscapeRoute(b.key,Global::RoleSettings::Sea::FlagshipLaneClearance,
                 Global::RoleSettings::Sea::FlagshipEscapeRadius);
-            GenericHelpers::LogUtil("[SEA][EscapeRoute] "+b.key+" zones="+held+" eco="+eco+" active="+b.active,1);
+            if (!force || held<0)
+                GenericHelpers::LogUtil("[SEA][EscapeRoute] "+b.key+" zones="+held+" active="+b.active+(force ? " after eco search" : ""),1);
         }
+    }
+    int OpenEscapeRoutes() {
+        if (!Global::RoleSettings::Sea::FlagshipLane) return 0;
+        int n=0;
+        for (uint i=0; i<SeaLayout::berths.length(); ++i)
+            if (BerthHoldsRoute(SeaLayout::berths[i])) n+=aiTerrainMgr.ReleaseNavalEscapeRoute(SeaLayout::berths[i].key);
+        return n;
+    }
     }
     void Preplan(const string &in side,bool planAir) {
         if (!SeaLayout::hadFactory) return;
