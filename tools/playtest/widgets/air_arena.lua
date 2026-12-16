@@ -15,7 +15,8 @@ local function event(kind,fields)
 end
 local function valid(id) return id and Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) end
 local function photograph(key,x,z,height)
-    if camera or shots[key] then return end
+    -- Headless has no DrawScreen: a photograph would leave the game at 0.25 speed.
+    if cfg.headless or camera or shots[key] then return end
     shots[key]=true
     Spring.SendCommands({"setmaxspeed 0.25","setminspeed 0.25","setmaxspeed 0.25"})
     local state={mode=1,px=x,py=math.max(0,Spring.GetGroundHeight(x,z)),pz=z,height=height or 2400,angle=0.8}
@@ -236,10 +237,11 @@ function widget:Initialize()
     for _,g in ipairs(cfg.aircraft) do addGroup(g,"aircraft") end
     -- Real scouts at the target region establish identification once; their
     -- subsequent commands, losses and rediscovery remain normal AI behavior.
-    for _,g in ipairs(cfg.targets) do
+    -- A target group with recon=false gets no scout: only the case's own sensors identify it.
+    for _,g in ipairs(cfg.targets) do if g.recon~=false then
         local p=g.position or cfg.sites[2][1]
         addGroup({unit=cfg.scout or "armpeep",team=0,count=1,position={p[1]-320,p[2]+320}},"recon")
-    end
+    end end
     -- BAR's barwidgets sandbox hands user widgets a proxy widgetHandler
     -- (assigning widgetHandler.UnitDamaged only logs "not available to user
     -- widgets"), refuses getfenv/setfenv, and keeps RecvSkirmishAIMessage out
