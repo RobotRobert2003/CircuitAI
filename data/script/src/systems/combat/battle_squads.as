@@ -50,6 +50,7 @@ namespace BattleSquads {
     // instead of holding: with no lane left near them they march (one long group move) on the nearest enemy start
     // they have not taken yet. Not parallel; O(pressed).
     array<int> pressOn;
+    array<AIFloat3> pressAt;   // parallel to pressOn: the start it marches on (x < 0: none), kept until taken
     const int SAMPLES = 20;
 
     bool Has(const string &in tmpl) { return aiMilitaryMgr.BattleSquadTemplate(tmpl); }
@@ -76,7 +77,7 @@ namespace BattleSquads {
         aiMilitaryMgr.BattleSquadGoal(squad, first);
     }
     void PressOn(int squad) {
-        if (squad >= 0 && pressOn.find(squad) < 0) pressOn.insertLast(squad);
+        if (squad >= 0 && pressOn.find(squad) < 0) { pressOn.insertLast(squad); pressAt.insertLast(AIFloat3(-1.0f, 0.0f, -1.0f)); }
     }
     // The nearest enemy start squad i has not taken, false when none is left. O(enemy starts x reached).
     bool NextStart(uint i, const AIFloat3 &in pos, AIFloat3 &out at) {
@@ -166,16 +167,24 @@ namespace BattleSquads {
                 goal = ChainPoint(chainKind[i], chainId[i], chainReverse[i], float(AiMin(SAMPLES, k + 2)) / float(SAMPLES));
             } else if (chainRetry[i] >= 0) {
                 goal = chainEnd[i];   // no lane left near it: hold at the last end reached
-                AIFloat3 start;
-                if (pressOn.find(squad) >= 0 && NextStart(uint(i), m.GetPos(ai.frame), start)) {
-                    // owner 2026-12-16: press on to the next enemy start; reached, it counts as a taken end
-                    const float arrive = Global::BattleSquads::ChainArriveRadius;
-                    if (m.GetPos(ai.frame).SqDistance2D(start) <= arrive * arrive) Reach(uint(i), start, "an enemy start");
-                    else {
-                        if (goals[i].SqDistance2D(start) > 1.0f)
+                const int p = pressOn.find(squad);
+                if (p >= 0) {
+                    // owner 2026-12-16: press on to the next enemy start, kept until reached (then a taken end), so the
+                    // goal does not flip between two starts as the lead member moves (check game 12-16)
+                    AIFloat3 start = pressAt[uint(p)];
+                    if (start.x < 0.0f || Taken(uint(i), start)) {
+                        if (!NextStart(uint(i), m.GetPos(ai.frame), start)) start = AIFloat3(-1.0f, 0.0f, -1.0f);
+                        pressAt[uint(p)] = start;
+                        if (start.x >= 0.0f)
                             GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " chain: no lane left, presses on to the enemy start at ("
                                 + int(start.x) + ", " + int(start.z) + ")", 1);
-                        goal = start;
+                    }
+                    if (start.x >= 0.0f) {
+                        const float arrive = Global::BattleSquads::ChainArriveRadius;
+                        if (m.GetPos(ai.frame).SqDistance2D(start) <= arrive * arrive) {
+                            Reach(uint(i), start, "an enemy start");
+                            pressAt[uint(p)] = AIFloat3(-1.0f, 0.0f, -1.0f);
+                        } else goal = start;
                     }
                 }
             } else if (path !is null) {
