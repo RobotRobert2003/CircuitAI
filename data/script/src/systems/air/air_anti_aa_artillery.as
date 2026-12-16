@@ -64,14 +64,22 @@ namespace AirAntiAAArtillery {
     AIFloat3 openSite;
     string openWhat = "";
     dictionary holds;          // target id -> frame its hold ends
-    string lastWhy = "";
+    dictionary fails;          // target id -> failed jobs in a row (the hold grows with them, up to 5x)
+    string lastWhy = "";       // the state key last logged
+    int lastWhyFrame = -100000;
     array<CCircuitDef@> guns;  // T1 then T2 gun definitions
     bool defsDone = false;
 
     bool On() { return Global::AISettings::Role == AiRole::AIR && Global::RoleSettings::Air::AntiAAArty; }
     void Log(const string &in s) { GenericHelpers::LogUtil("[AIR][AntiAAArty] " + s, 1); }
-    // A state line once per change, not every scan
-    void Why(const string &in w) { if (w != lastWhy) { lastWhy = w; Log(w); } }
+    // A state line when the state changes (at most every 30 s while it flickers) and every 5 min while it holds;
+    // the key names the state, the text carries the numbers
+    void Why(const string &in key, const string &in w) {
+        const int since = ai.frame - lastWhyFrame;
+        if (key == lastWhy ? since < 300 * SECOND : since < 30 * SECOND) return;
+        lastWhy = key; lastWhyFrame = ai.frame;
+        Log(w);
+    }
 
     void Defs() {
         if (defsDone) return;
@@ -104,10 +112,15 @@ namespace AirAntiAAArtillery {
     void Ended(int serial, bool built, const string &in why) {
         if (serial != openSerial) return;
         if (built) Log("gun " + openWhat + " stands at (" + int(openSite.x) + "," + int(openSite.z) + ") against target " + openTarget);
+        int n = 0;
+        fails.get("" + openTarget, n);
+        if (built) fails.delete("" + openTarget);
         else {
-            Log("job for target " + openTarget + " (" + openWhat + ") failed: " + why + "; target held "
-                + Global::RoleSettings::Air::AntiAAArtyHoldSeconds + " s");
-            holds.set("" + openTarget, ai.frame + Global::RoleSettings::Air::AntiAAArtyHoldSeconds * SECOND);
+            n = AiMin(5, n + 1);
+            fails.set("" + openTarget, n);
+            const int hold = Global::RoleSettings::Air::AntiAAArtyHoldSeconds * n;
+            Log("job for target " + openTarget + " (" + openWhat + ") failed: " + why + "; target held " + hold + " s (" + n + " in a row)");
+            holds.set("" + openTarget, ai.frame + hold * SECOND);
         }
         openSerial = -1; openTarget = -1; openWhat = "";
         lastScan = ai.frame - Global::RoleSettings::Air::AntiAAArtyScanSeconds * SECOND + SECOND;   // rescan in 1 s
@@ -156,7 +169,7 @@ namespace AirAntiAAArtillery {
             while (at < targets.length() && targets[at].dist <= t.dist) ++at;
             targets.insertAt(at, t);
         }
-        if (targets.length() == 0) { Why("no enemy anti-air within " + int(radius) + " of our start"); return; }
+        if (targets.length() == 0) { Why("none", "no enemy anti-air within " + int(radius) + " of our start"); return; }
         // ghost targets have no unit id here: key their holds by position (64-elmo cells)
         for (uint i = 0; i < targets.length(); ++i)
             if (targets[i].id < 0) targets[i].id = -(1 + int(targets[i].pos.x / 64.0f) * 4096 + int(targets[i].pos.z / 64.0f));
@@ -164,7 +177,7 @@ namespace AirAntiAAArtillery {
         const float mi = Economy::GetMinMetalIncomeLast10s();
         const float ei = aiEconomyMgr.energy.income;
         if (mi < Global::RoleSettings::Air::AntiAAArtyMinMetalIncome || ei < Global::RoleSettings::Air::AntiAAArtyMinEnergyIncome) {
-            Why(targets.length() + " enemy anti-air near home (nearest " + targets[0].def.GetName() + " at " + int(targets[0].dist)
+            Why("economy", targets.length() + " enemy anti-air near home (nearest " + targets[0].def.GetName() + " at " + int(targets[0].dist)
                 + "); waiting for economy: 10 s minimum metal +" + int(mi) + " (need " + int(Global::RoleSettings::Air::AntiAAArtyMinMetalIncome)
                 + "), energy +" + int(ei) + " (need " + int(Global::RoleSettings::Air::AntiAAArtyMinEnergyIncome) + ")");
             return;
@@ -191,10 +204,10 @@ namespace AirAntiAAArtillery {
             if (gun is null || isFree) { @gun = d; free = isFree; }
         }
         if (int(ours.length()) >= Global::RoleSettings::Air::AntiAAArtyMax) {
-            Why("enemy anti-air near home, but " + ours.length() + " of our guns stand (cap " + Global::RoleSettings::Air::AntiAAArtyMax + ")");
+            Why("cap", "enemy anti-air near home, but " + ours.length() + " of our guns stand (cap " + Global::RoleSettings::Air::AntiAAArtyMax + ")");
             return;
         }
-        if (gun is null) { Why("enemy anti-air near home, but no T" + tier + " air constructor of ours builds a T" + tier + " gun"); return; }
+        if (gun is null) { Why("crew" + tier, "enemy anti-air near home, but no T" + tier + " air constructor of ours builds a T" + tier + " gun"); return; }
 
         const float frac = Global::RoleSettings::Air::AntiAAArtyRangeFraction;
         int tried = 0;
@@ -240,12 +253,12 @@ namespace AirAntiAAArtillery {
             }
             openSerial = serial; openTarget = t.id; openSite = site; openWhat = gun.GetName();
             lastWhy = "";
-            Log("T" + tier + " request " + serial + ": " + want + " T" + tier + " air constructors build " + what
+            Log("T" + tier + " request " + serial + ": up to " + want + " T" + tier + " air constructors build " + what
                 + (took == 2 ? "; waiting for a free air constructor" : "") + "; clock " + seconds + " s; metal +" + int(mi)
                 + " energy +" + int(ei));
             return;
         }
-        if (last != "") Why("no gun ordered this scan; last: " + last);
+        if (last != "") Why("nosite", "no gun ordered this scan; last: " + last);
     }
 
     // The site nearest our start that reaches the target, clear of enemy anti-air, porc and ground hazards
