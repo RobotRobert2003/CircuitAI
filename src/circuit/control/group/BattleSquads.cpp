@@ -614,6 +614,10 @@ CRouteTask* CBattleSquads::EnsureRoute(Squad& s)
         s.route->SetFormationRetryFrames(int(templates[s.tmpl].interceptMoveCapSeconds * FRAMES_PER_SEC));
     s.route->SetGhostVolleys(templates[s.tmpl].ghostFire > 0.f);   // owner 2026-12-06: squad guns fire on ghost porc
     s.route->SetSquadGuns(s.defense == 0 && templates[s.tmpl].squadGuns > 0.f);   // owner 2026-12-16: one mover
+    // Headless 12-16 (All That Simmers): an idle member short of its slot got the same MOVE again every second from
+    // the route's idle retry; with squad_guns it waits correction_seconds like any other correction.
+    if (s.defense == 0 && templates[s.tmpl].squadGuns > 0.f && templates[s.tmpl].correctionSeconds > 0.f)
+        s.route->SetFormationRetryFrames(int(templates[s.tmpl].correctionSeconds * FRAMES_PER_SEC));
     s.route->SetRoute({Valid(s.anchor) ? s.anchor : s.rally});
     for (Member& m : s.members) m.sent = NONE_POS;
     return s.route;
@@ -1706,7 +1710,10 @@ bool CBattleSquads::MaySend(const Squad& s, const BattleSquadTemplate& t, const 
     const float along = dx * s.forward.x + dz * s.forward.z;
     // Owner 2026-12-16 (aim_lock_seconds on): in a fight the firing slots creep forward with a moving aim;
     // only a step of pace_step is sent at once, smaller ones wait correction_seconds.
-    const float stepNeed = (t.aimLockSeconds > 0.f && s.order == Order::ATTACK) ? std::max(forwardStep, t.paceStep) : forwardStep;
+    // Headless 12-16: advancing with no lead (ghost-held, goal reached) the slots crept 64 elmos and were re-sent
+    // every ~3 s; with squad_guns any order's forward creep waits for pace_step.
+    const bool bigSteps = (t.aimLockSeconds > 0.f && s.order == Order::ATTACK) || t.squadGuns > 0.f;
+    const float stepNeed = bigSteps ? std::max(forwardStep, t.paceStep) : forwardStep;
     if (along >= stepNeed || -along >= std::max(t.repath, t.groupStep)) return true;
     return due;
 }
