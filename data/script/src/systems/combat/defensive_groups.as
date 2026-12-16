@@ -912,6 +912,7 @@ namespace DefensiveGroups {
     IUnitTask@ FactoryTask(CCircuitUnit@ f) {
         if (!Enabled() || f is null || f.circuitDef is null || Lifecycle::IsRetiring(f)) return null;
         IUnitTask@ donation=BotFactoryTask(f); if (donation !is null) return donation;
+        IUnitTask@ salvage=DefendSalvage::FactoryTask(f); if (salvage !is null) return salvage;   // owner 2026-12-16
         IUnitTask@ screen=ScreenFactoryTask(f); if (screen !is null) return screen;
         if (operations.length()==0) return null;
         const string n=f.circuitDef.GetName();
@@ -1142,6 +1143,7 @@ namespace DefensiveGroups {
     }
     IUnitTask@ BuilderTask(CCircuitUnit@ u) {
         if (u is null) return null;
+        IUnitTask@ salvage=DefendSalvage::BuilderTask(u); if (salvage !is null) return salvage;
         Operation@ op=CrewOwner(u.id); if (op is null) return null;
         for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].id==u.id) return op.crew[k].task;
         return null;
@@ -1160,7 +1162,8 @@ namespace DefensiveGroups {
                 array<Id> ids; ai.GetOwnedUnitIdsForDef(d,ids);
                 for (uint k=0; k<ids.length() && int(op.crew.length())<wanted; ++k) {
                     CCircuitUnit@ u=ai.GetTeamUnit(ids[k]);
-                    if (u is null || u.GetBuildProgress()<1.0f || CrewOwner(u.id) !is null || CommanderGroup::Owns(u.id)) continue;
+                    if (u is null || u.GetBuildProgress()<1.0f || CrewOwner(u.id) !is null || CommanderGroup::Owns(u.id)
+                        || DefendSalvage::Owns(u.id)) continue;   // owner 2026-12-16: the salvage crew keeps its bots
                     IUnitTask@ task=u.task;
                     if (task !is null && (task.GetType()==int(Task::Type::PLAYER) || task.GetType()==int(Task::Type::RETREAT) || task.IsExternalControlled())) continue;
                     if (!aiTerrainMgr.CanReachAt(u,rear,200.0f)) continue;
@@ -1684,6 +1687,7 @@ namespace DefensiveGroups {
         nextTick=ai.frame+SECOND;
         BotTick();
         IdleSweep();
+        DefendSalvage::Tick();   // owner 2026-12-16: rez bot salvage crews behind the defend squads
         if (!Enabled()) { while (operations.length()>0) Close(operations.length()-1); return; }
         if (ScreenAlive() && aiMilitaryMgr.BattleSquadSize(screenSquad)==0) {
             bool waiting=false;
@@ -1833,6 +1837,7 @@ namespace DefensiveGroups {
     }
     void Load() {
         BotClear();
+        DefendSalvage::Load();
         while (operations.length()>0) Close(operations.length()-1);
         army.resize(0); nextTick=0; nextDetect=0; laneSquads.resize(0); screenSquad=-1;
         const array<Id>@ ids=ai.GetOwnedUnitIds();
@@ -1840,3 +1845,4 @@ namespace DefensiveGroups {
     }
 }
 #include "commander_bot_support.as"
+#include "defend_salvage.as"

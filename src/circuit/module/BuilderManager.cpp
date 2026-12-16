@@ -44,6 +44,8 @@
 #include "task/builder/ReclaimTask.h"
 #include "task/builder/ResurrectTask.h"
 #include "control/unit/rezzer/RezzerController.h"
+#include "task/fighter/RangedWorld.h"
+#include "unit/enemy/EnemyManager.h"
 #include "task/builder/PatrolTask.h"
 #include "task/builder/GuardTask.h"
 #include "Resource.h"
@@ -2624,6 +2626,42 @@ IBuilderTask* CBuilderManager::FindEnemyWallReclaim(CCircuitUnit* unit)
     return nullptr;
 }
 
+// Wrecks other friendly resurrection workers hold now (FindRecoveryTask, FindSalvageTask).
+void CBuilderManager::CollectAlliedResurrections(CCircuitUnit* unit, std::unordered_set<int>& features,
+                                                 std::vector<ResurrectionClaim>& areas)
+{
+    auto* clb = circuit->GetCallback();
+    const int frame = circuit->GetLastFrame();
+    for (Unit* friendly : clb->GetFriendlyUnits()) {
+        const int id = friendly->GetUnitId();
+        if (id == unit->GetId()) continue;
+        const CCircuitDef* definition = circuit->GetCircuitDef(clb->Unit_GetDefId(id));
+        if (definition == nullptr || !definition->IsAbleToResurrect()) continue;
+        ResurrectionClaim claim;
+        COOAICallback* ownerCallback = nullptr;
+        const int team = clb->Unit_Team(id);
+        // Recoil restricts command queues to the requesting AI's own team.
+        // Same-DLL allies can read through their owning callback on this
+        // simulation thread. Human/remote/different-DLL allies use the
+        // optional host LuaUI relay, with short-lived observations.
+        for (auto* ally : circuit->GetGameAttribute()->GetCircuits()) {
+            if (ally->GetTeamId() == team && ally->GetAllyTeamId() == circuit->GetAllyTeamId()) {
+                ownerCallback = ally->GetCallback(); break;
+            }
+        }
+        if (ownerCallback != nullptr) {
+            if (!ownerCallback->Unit_ResurrectionClaim(id, frame, claim)) continue;
+        } else {
+            const auto observation = relayedResurrections.find(id);
+            if (observation == relayedResurrections.end() || observation->second.team != team
+                || observation->second.expires < frame) continue;
+            claim = observation->second.claim;
+        }
+        if (claim.featureId >= 0) features.insert(claim.featureId);
+        else areas.push_back(claim);
+    }
+}
+
 IBuilderTask* CBuilderManager::FindRecoveryTask(CCircuitUnit* unit, int mode, float radius, const CCircuitDef* preferred,
         int groupLimit, bool highestValue, float combatClearance)
 {
@@ -2690,36 +2728,7 @@ IBuilderTask* CBuilderManager::FindRecoveryTask(CCircuitUnit* unit, int mode, fl
     // tasks also pass this admission check on each SEA recovery update.
     std::unordered_set<int> alliedResurrectionFeatures;
     std::vector<ResurrectionClaim> alliedResurrectionAreas;
-    if (mode == 0) {
-        for (Unit* friendly : clb->GetFriendlyUnits()) {
-            const int id = friendly->GetUnitId();
-            if (id == unit->GetId()) continue;
-            const CCircuitDef* definition = circuit->GetCircuitDef(clb->Unit_GetDefId(id));
-            if (definition == nullptr || !definition->IsAbleToResurrect()) continue;
-            ResurrectionClaim claim;
-            COOAICallback* ownerCallback = nullptr;
-            const int team = clb->Unit_Team(id);
-            // Recoil restricts command queues to the requesting AI's own team.
-            // Same-DLL allies can read through their owning callback on this
-            // simulation thread. Human/remote/different-DLL allies use the
-            // optional host LuaUI relay, with short-lived observations.
-            for (auto* ally : circuit->GetGameAttribute()->GetCircuits()) {
-                if (ally->GetTeamId() == team && ally->GetAllyTeamId() == circuit->GetAllyTeamId()) {
-                    ownerCallback = ally->GetCallback(); break;
-                }
-            }
-            if (ownerCallback != nullptr) {
-                if (!ownerCallback->Unit_ResurrectionClaim(id, frame, claim)) continue;
-            } else {
-                const auto observation = relayedResurrections.find(id);
-                if (observation == relayedResurrections.end() || observation->second.team != team
-                    || observation->second.expires < frame) continue;
-                claim = observation->second.claim;
-            }
-            if (claim.featureId >= 0) alliedResurrectionFeatures.insert(claim.featureId);
-            else alliedResurrectionAreas.push_back(claim);
-        }
-    }
+    if (mode == 0) CollectAlliedResurrections(unit, alliedResurrectionFeatures, alliedResurrectionAreas);
     const SRecoveryFeature* selected = nullptr;
     IBuilderTask* selectedTask = nullptr;
     float bestVesselMetal = -1.f;
@@ -2777,6 +2786,153 @@ IBuilderTask* CBuilderManager::FindRecoveryTask(CCircuitUnit* unit, int mode, fl
     IBuilderTask* task = mode == 0
         ? Enqueue(TaskB::Reclaim(IBuilderTask::Priority::HIGH, selected->pos, selected->metal, FRAMES_PER_SEC * 300, 8.f))
         : Enqueue(TaskB::Resurrect(IBuilderTask::Priority::HIGH, selected->pos, selected->metal, FRAMES_PER_SEC * 300, 8.f));
+    task->recoveryControlled = true;
+    return task;
+}
+
+// Owner 2026-12-16: "These commander intercept and brush guard defends battlegroups leave a lot
+// of metal. Let's have a special battlegroup of rezbots follow after them reclaiming or rezzing all
+// the metal" (script systems/combat/defend_salvage.as). The crew keeps out of every known enemy
+// weapon's true reach: the complement of the 98% firing rule (a hull fires from 98% of its true
+// range, so anything inside 100% of it can be hit).
+void CBuilderManager::RefreshSalvageThreats()
+{
+    const int frame = circuit->GetLastFrame();
+    if ((frame - salvageThreatFrame < FRAMES_PER_SEC) && (frame >= salvageThreatFrame)) return;
+    salvageThreatFrame = frame;
+    salvageThreats.clear();
+    const auto* area = circuit->GetTerrainManager()->GetAreaData();
+    for (const auto& kv : circuit->GetEnemyManager()->GetEnemyUnits()) {
+        const CEnemyUnit* e = kv.second;
+        if (e == nullptr) continue;
+        CCircuitDef* edef = e->GetCircuitDef();
+        if (edef == nullptr || edef->IsAbleToFly() || !edef->HasSurfToLand()) continue;
+        const auto& g = e->GetData();
+        if (g.losStatus & (SEnemyData::DEAD | SEnemyData::DYING | SEnemyData::NEUTRAL | SEnemyData::HIDDEN)) continue;
+        if (edef->IsMobile()) {
+            if (!g.IsInLOS() && !g.IsInRadar()) continue;
+        } else if (e->IsIgnore() && !edef->IsIgnore()) continue;
+        if (e->IsBeingBuilt()) continue;
+        AIFloat3 p = e->GetPos();
+        if (!std::isfinite(p.x) || !std::isfinite(p.z)) continue;
+        const float range = edef->GetMaxRange(CCircuitDef::RangeType::LAND);
+        if (!(range > 0.f) || range > 1800.f) continue;  // LRPCs and super weapons: as the rez keep-out
+        if (p.y == 0.f) p.y = area->GetElevationAt(p.x, p.z);  // a ghost with no height read
+        salvageThreats.push_back({p, edef, range});
+    }
+}
+
+float CBuilderManager::SalvageReach(const SSalvageThreat& threat, const AIFloat3& to) const
+{
+    CRangedWorld* world = circuit->GetMilitaryManager()->GetRangedWorld().get();
+    const auto& caps = world->CapabilitiesFor(threat.def);
+    // The longest ground-capable weapon, else the longest (BattleSquads GroundWeapon).
+    const CRangedWorld::Weapon* best = nullptr;
+    const CRangedWorld::Weapon* any = nullptr;
+    const int land = circuit->GetLandCategory();
+    for (const auto& w : caps.weapons) {
+        if (w.range <= 0.f || w.fake) continue;
+        if (any == nullptr || w.range > any->range) any = &w;
+        if ((w.category & land) != 0 && (best == nullptr || w.range > best->range)) best = &w;
+    }
+    if (best == nullptr) best = any;
+    if (best == nullptr) return threat.range;
+    AIFloat3 at = to;
+    at.y = circuit->GetTerrainManager()->GetAreaData()->GetElevationAt(at.x, at.z);
+    return std::max(threat.range * .5f, world->Range(*best, threat.pos, at));
+}
+
+float CBuilderManager::SalvageClearance(CCircuitUnit* unit, const AIFloat3& pos, float reachMargin)
+{
+    float best = std::numeric_limits<float>::infinity();
+    if (unit == nullptr || !std::isfinite(pos.x) || !std::isfinite(pos.z)) return best;
+    if (!std::isfinite(reachMargin)) reachMargin = 0.f;
+    best = circuit->GetEconomyManager()->EnemyPorcClearance(unit, pos);
+    RefreshSalvageThreats();
+    for (const SSalvageThreat& t : salvageThreats) {
+        const float d = std::sqrt(t.pos.SqDistance2D(pos));
+        // Cheap reject: no cannon reaches 1.6 x its flat range downhill.
+        if (d - (t.range * 1.6f + reachMargin) >= best) continue;
+        best = std::min(best, d - (SalvageReach(t, pos) + reachMargin));
+    }
+    return best;
+}
+
+IBuilderTask* CBuilderManager::FindSalvageTask(CCircuitUnit* unit, const AIFloat3& centre, float radius,
+        float rezMinMetal, float reachMargin, int mode, int timeoutSeconds)
+{
+    if (unit == nullptr || unit->IsDead() || !unit->GetCircuitDef()->IsAbleToResurrect()
+        || !std::isfinite(radius) || radius <= 0.f || !std::isfinite(centre.x) || !std::isfinite(centre.z)
+        || mode < 0 || mode > 2) return nullptr;
+    if (!std::isfinite(reachMargin)) reachMargin = 0.f;
+    if (!std::isfinite(rezMinMetal)) rezMinMetal = 0.f;
+    IUnitTask* current = unit->GetTask();
+    if (current != nullptr && (current->GetType() == IUnitTask::Type::PLAYER
+        || current->GetType() == IUnitTask::Type::RETREAT)) return nullptr;
+    const int frame = circuit->GetLastFrame();
+    const AIFloat3 pos = unit->GetPos(frame);
+    auto* clb = circuit->GetCallback();
+    CEconomyManager* economyMgr = circuit->GetEconomyManager();
+    RefreshRecoveryFeatures();
+    RefreshSalvageThreats();
+    // The threats that can reach into the circle at all (T' << T): O(T).
+    std::vector<const SSalvageThreat*> nearby;
+    for (const SSalvageThreat& t : salvageThreats) {
+        const float r = radius + t.range * 1.6f + reachMargin;
+        if (t.pos.SqDistance2D(centre) < r * r) nearby.push_back(&t);
+    }
+    std::unordered_set<int> alliedFeatures;
+    std::vector<ResurrectionClaim> alliedAreas;
+    CollectAlliedResurrections(unit, alliedFeatures, alliedAreas);
+    struct SPick { const SRecoveryFeature* f; float score; float value; bool rez; };
+    std::vector<SPick> picks;
+    for (const auto& f : recoveryFeatures) {
+        if (f.pos.SqDistance2D(centre) > radius * radius) continue;
+        if (alliedFeatures.count(f.id) != 0 || std::any_of(alliedAreas.begin(), alliedAreas.end(),
+            [&](const ResurrectionClaim& claim) { return claim.Contains(f.id, f.pos.x, f.pos.z); })) continue;
+        if (GetReclaimFeatureTask(f.pos, 8.f) != nullptr || GetResurrectTask(f.pos, 8.f) != nullptr) continue;
+        float rezCost = 0.f;
+        if (mode >= 1) {
+            const int rezId = clb->Feature_ResurrectDef(f.id);
+            CCircuitDef* rez = rezId > 0 ? circuit->GetCircuitDef(rezId) : nullptr;
+            if (rez != nullptr) rezCost = rez->GetCostM();
+        }
+        // Inside short enemy porc reach a wreck is reclaimed (ResurrectTask's own rule), never left half-raised.
+        const bool rez = mode >= 1 && rezCost >= rezMinMetal && rezCost > 0.f && !IsUnderEnemyShortPorc(f.pos);
+        if (mode == 2 && !rez) continue;
+        const float value = rez ? rezCost : f.metal;
+        if (!(value > 0.f)) continue;
+        bool reached = false;
+        for (const SSalvageThreat* t : nearby) {
+            const float d = std::sqrt(t->pos.SqDistance2D(f.pos));
+            if (d >= t->range * 1.6f + reachMargin) continue;
+            if (d < SalvageReach(*t, f.pos) + reachMargin) { reached = true; break; }
+        }
+        if (reached) continue;
+        picks.push_back({&f, value / (std::sqrt(pos.SqDistance2D(f.pos)) + 300.f), value, rez});
+    }
+    if (picks.empty()) return nullptr;
+    std::sort(picks.begin(), picks.end(), [](const SPick& a, const SPick& b) {
+        return a.score > b.score || (a.score == b.score && a.f->id < b.f->id);
+    });
+    // Path and keep-out tests on the best few only (each walks the keep list or the path cache).
+    auto* terrain = circuit->GetTerrainManager();
+    const float reach = unit->GetCircuitDef()->GetBuildDistance();
+    const SPick* chosen = nullptr;
+    int tested = 0;
+    for (const SPick& p : picks) {
+        if (++tested > 8) break;
+        if (economyMgr->IsPorcPickBlocked(unit, pos, p.f->pos)) continue;
+        if (!RecoveryReach(terrain, unit, p.f->pos, reach)) continue;
+        chosen = &p;
+        break;
+    }
+    if (chosen == nullptr) return nullptr;
+    const int timeout = FRAMES_PER_SEC * std::max(10, timeoutSeconds);
+    IBuilderTask* task = chosen->rez
+        ? Enqueue(TaskB::Resurrect(IBuilderTask::Priority::HIGH, chosen->f->pos, chosen->value, timeout, 8.f))
+        : Enqueue(TaskB::Reclaim(IBuilderTask::Priority::HIGH, chosen->f->pos, chosen->f->metal, timeout, 8.f));
+    if (task == nullptr) return nullptr;
     task->recoveryControlled = true;
     return task;
 }

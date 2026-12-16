@@ -446,7 +446,35 @@ public:
     float GetSweepValue(const springai::AIFloat3& pos, float radius, bool energy);
     // 1 metal, 2 energy: the phase of the last task FindSweepTask returned.
     int GetSweepPhase() const { return sweepPhase; }
+    // Owner 2026-12-16: the salvage crew that follows the defend battlegroups (Commander Intercept,
+    // Brush Guard; script DefendSalvage). The best wreck within `radius` of `centre` (not of the bot)
+    // for this rez bot: value / (distance from the bot + 300), value = the unit's metal cost for a
+    // resurrection, else the metal left to reclaim. mode 0 reclaims only; 1 resurrects a wreck whose
+    // unit costs at least rezMinMetal (else reclaims it); 2 resurrects only (such wrecks). Skipped: a
+    // wreck an ally or another task of ours already works, one inside the rez keep-out
+    // (IsPorcPickBlocked: porc, enemy sight discs, path) and one within reachMargin of the true
+    // (height-aware) ground reach of any known armed enemy, unit or structure (SalvageClearance).
+    // One recovery-controlled area task of 8 elmos round the wreck. Null: nothing to salvage.
+    // Cost: O(F) over the 1 s feature snapshot + O(T) threats once, O(C x T') for the C wrecks in
+    // the circle against the T' threats near it, a reach test for the best few.
+    IBuilderTask* FindSalvageTask(CCircuitUnit* unit, const springai::AIFloat3& centre, float radius,
+                                  float rezMinMetal, float reachMargin, int mode, int timeoutSeconds);
+    // Distance from pos to the nearest enemy reach for this rez bot: the rez keep-out
+    // (EnemyPorcClearance) and every known armed enemy's true ground reach + reachMargin.
+    // Negative: inside. +inf: nothing known. O(T).
+    float SalvageClearance(CCircuitUnit* unit, const springai::AIFloat3& pos, float reachMargin);
 private:
+    // Armed enemies for the salvage crew: structures seen or ghost, mobile units in LOS or radar
+    // (type known), no aircraft, ground range <= 1800. Rebuilt at most once a second.
+    struct SSalvageThreat { springai::AIFloat3 pos; CCircuitDef* def; float range; };
+    std::vector<SSalvageThreat> salvageThreats;
+    int salvageThreatFrame = -100000;
+    void RefreshSalvageThreats();
+    // The true ground reach of `threat` at `to` + margin, or -1 when unarmed for ground.
+    float SalvageReach(const SSalvageThreat& threat, const springai::AIFloat3& to) const;
+    // Wrecks other friendly resurrection workers (allies, other binaries) hold now.
+    void CollectAlliedResurrections(CCircuitUnit* unit, std::unordered_set<int>& features,
+                                    std::vector<ResurrectionClaim>& areas);
     struct SSweepFeature { int id; springai::AIFloat3 pos; float metal; float energy; };
     struct SSweepDef { bool reclaimable; float metal; float energy; };
     struct SSweepSite { springai::AIFloat3 pos; float area; int frame; };

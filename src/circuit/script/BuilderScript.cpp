@@ -127,6 +127,9 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterObjectMethod("CBuilderManager", "bool SetRepairArea(IUnitTask@, const AIFloat3& in, float)", asMETHOD(CBuilderManager, SetRepairArea), asCALL_THISCALL); ASSERT(r >= 0);
 	// owner 2026-12-06: TECH rez bot sweep (map metal, then trees)
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindSweepTask(CCircuitUnit@, const AIFloat3& in, float, float, float, float, float)", asMETHOD(CBuilderManager, FindSweepTask), asCALL_THISCALL); ASSERT(r >= 0);
+	// owner 2026-12-16: the salvage crew behind the defend battlegroups (defend_salvage.as)
+	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindSalvageTask(CCircuitUnit@, const AIFloat3& in, float, float, float, int, int)", asMETHOD(CBuilderManager, FindSalvageTask), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "float SalvageClearance(CCircuitUnit@, const AIFloat3& in, float)", asMETHOD(CBuilderManager, SalvageClearance), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "float GetSweepValue(const AIFloat3& in, float, bool)", asMETHOD(CBuilderManager, GetSweepValue), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "int GetSweepPhase() const", asMETHOD(CBuilderManager, GetSweepPhase), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ DefaultMakeTask(CCircuitUnit@)", asMETHOD(CBuilderManager, DefaultMakeTask), asCALL_THISCALL); ASSERT(r >= 0);

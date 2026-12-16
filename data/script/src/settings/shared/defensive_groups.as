@@ -266,4 +266,44 @@ namespace Global { namespace DefensiveGroups {
     array<string> Radar = {"armseer", "corvrad", "legavrad"};
     array<string> Jammer = {"armjam", "coreter", "legavjam"};
     array<string> Flak = {"armyork", "corsent", "legvflak"};
+    // Owner 2026-12-16: "These commander intercept and brush guard defends battlegroups leave a lot of metal. Let's
+    // have a special battlegroup of rezbots follow after them reclaiming or rezzing all the metal"
+    // (systems/combat/defend_salvage.as). Each Commander Intercept / Brush Guard squad this AI drives gets a
+    // salvage crew of its own rez bots (separate from the repair crew above, which repairs members): one bot per
+    // SalvagePerUnits members, SalvageMin..SalvageMax. Idle own rez bots are taken first (never the repair crew's
+    // or the commander group's); while short, one of our T1 bot labs builds one (at most SalvagePendingMax orders
+    // at a time). The crew walks SalvageBehind behind the squad (toward our start, stepped back while any enemy
+    // reaches the spot) and works the wrecks within SalvageRadius of the squad and SalvageTrailRadius of the
+    // points it passed (one every SalvageTrailSeconds, the last SalvageTrailMax), best value per distance first.
+    // Resurrect or reclaim: a wreck whose unit costs at least SalvageRezMinMetal is resurrected while energy is
+    // at least SalvageRezEnergy of storage; with metal storage at SalvageFullMetal or more (reclaim would be
+    // wasted) every resurrectable wreck is resurrected while energy is at least SalvageFullEnergy, and nothing
+    // is reclaimed; else the wreck is reclaimed. Inside short enemy porc reach a wreck is always reclaimed.
+    // Safety: no wreck within SalvageReachMargin of the true (height-aware) ground reach of any known armed enemy,
+    // unit or structure (the complement of the 98% firing rule), nor inside the rez keep-out (porc, enemy sight).
+    // When the squad ends, its crew finishes the wrecks left on its trail for up to SalvageLingerSeconds (until
+    // none is left for SalvageDoneSeconds) and then goes back to ordinary rez bot work. Unit names checked against
+    // language/en/units.json 2026-12-16: Lazarus armrectr, Graverobber cornecro, Zagreus legrezbot.
+    bool Salvage = true;
+    int SalvageMin = 2, SalvageMax = 6;
+    int SalvagePerUnits = 8;
+    float SalvageBehind = 450.0f;
+    float SalvageRadius = 1000.0f;
+    float SalvageTrailRadius = 700.0f;
+    int SalvageTrailSeconds = 6;
+    int SalvageTrailMax = 20;
+    float SalvageTrailStep = 250.0f;   // a trail point is kept only after the squad moved this far
+    float SalvageReachMargin = 100.0f;
+    float SalvageRezMinMetal = 200.0f;
+    float SalvageRezEnergy = 0.5f;
+    float SalvageFullMetal = 0.9f;
+    float SalvageFullEnergy = 0.3f;
+    int SalvageScanSeconds = 2;        // a bot with no job looks again this often
+    int SalvageJobSeconds = 60;        // one reclaim or resurrect order
+    float SalvageLeash = 3000.0f;      // a job this far from the squad (or the last trail point) is dropped
+    bool SalvageProduce = true;
+    int SalvagePendingMax = 1;
+    int SalvageLingerSeconds = 180;
+    int SalvageDoneSeconds = 20;
+    int SalvageLog = 1;                // [DefendSalvage] lines
 } }
