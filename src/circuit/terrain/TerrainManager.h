@@ -835,10 +835,12 @@ public:
 	// another area (CanMoveToPos). Air / no move type: always OK. Cached, budgeted.
 	enum class GroundReach : int { OK = 0, STEEP, POCKET, CUT, COARSE };
 	static const char* GroundReachName(GroundReach r);
-	GroundReach CheckGroundReach(CCircuitUnit* unit, const springai::AIFloat3& from, const springai::AIFloat3& to);
+	// coarse false (owner 2026-12-16, battle squad reachable_slots): skip the 128-elmo area test, which headless runs
+	// showed failing for whole squads at once (stale unit area), and judge the fine slope map alone.
+	GroundReach CheckGroundReach(CCircuitUnit* unit, const springai::AIFloat3& from, const springai::AIFloat3& to, bool coarse = true);
 	// The goal moved to the nearest cell within radius that passes CheckGroundReach,
 	// preferring the side toward `from`; false (to unchanged) when none is found.
-	bool SnapGroundGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to, float radius);
+	bool SnapGroundGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to, float radius, bool coarse = true);
 	// A goal a unit stalled at (order live, no progress): treated as unreachable for
 	// that move type for 60 s (96-elmo cells).
 	// Cheap guard for any ground MOVE / FIGHT / PATROL goal: only when the goal cell

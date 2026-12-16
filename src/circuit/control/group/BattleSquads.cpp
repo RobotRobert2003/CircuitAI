@@ -1660,9 +1660,9 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             AIFloat3 order = point;
             if (t.reachableSlots > 0.f) {
                 const AIFloat3& from = items[i].unit->GetPos(frame);
-                const auto why = terrain->CheckGroundReach(items[i].unit, from, order);
+                const auto why = terrain->CheckGroundReach(items[i].unit, from, order, false);
                 if (why != CTerrainManager::GroundReach::OK) {
-                    if (terrain->SnapGroundGoal(items[i].unit, from, order, 320.f)) {
+                    if (terrain->SnapGroundGoal(items[i].unit, from, order, 320.f, false)) {
                         order.y = area->GetElevationAt(order.x, order.z);
                         if (t.log > 0.f) ai->LOG("SQUAD: slot snapped squad=%i unit=%s %i why=%s at=%.0f,%.0f to=%.0f,%.0f frame=%i",
                             s.id, items[i].unit->GetCircuitDef()->GetDef()->GetName(), m.id, CTerrainManager::GroundReachName(why),

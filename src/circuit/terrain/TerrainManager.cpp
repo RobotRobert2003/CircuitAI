@@ -8710,14 +8710,14 @@ int CTerrainManager::GroundBfs(const SMobileType* mt, int sx, int sz, int x0, in
 	return 0;
 }
 
-CTerrainManager::GroundReach CTerrainManager::CheckGroundReach(CCircuitUnit* unit, const AIFloat3& from, const AIFloat3& to)
+CTerrainManager::GroundReach CTerrainManager::CheckGroundReach(CCircuitUnit* unit, const AIFloat3& from, const AIFloat3& to, bool coarse)
 {
 	if (unit == nullptr) return GroundReach::OK;
 	const CCircuitDef* cdef = unit->GetCircuitDef();
 	if (cdef->IsAbleToFly()) return GroundReach::OK;
 	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
 	if ((mt == nullptr) || terrainData->GetSlopeMap().empty()) return GroundReach::OK;
-	if (!CanMoveToPos(unit->GetArea(), to)) return GroundReach::COARSE;
+	if (coarse && !CanMoveToPos(unit->GetArea(), to)) return GroundReach::COARSE;
 	const int frame = circuit->GetLastFrame();
 	const int mid = cdef->GetMobileId();
 	if (IsGroundGoalBad(unit, to)) return GroundReach::STEEP;
@@ -8792,9 +8792,9 @@ CTerrainManager::GroundReach CTerrainManager::CheckGroundReach(CCircuitUnit* uni
 			? GroundReach::OK : GroundReach::POCKET;
 }
 
-bool CTerrainManager::SnapGroundGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius)
+bool CTerrainManager::SnapGroundGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius, bool coarse)
 {
-	if (CheckGroundReach(unit, from, to) == GroundReach::OK) return false;
+	if (CheckGroundReach(unit, from, to, coarse) == GroundReach::OK) return false;
 	const SMobileType* mt = GetMobileTypeById(unit->GetCircuitDef()->GetMobileId());
 	if (mt == nullptr) return false;
 	const int gx = int(to.x) / GR_CELL, gz = int(to.z) / GR_CELL;
@@ -8818,7 +8818,7 @@ bool CTerrainManager::SnapGroundGoal(CCircuitUnit* unit, const AIFloat3& from, A
 		std::sort(ring.begin(), ring.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 		for (const auto& c : ring) {
 			if (++checks > 16) break;
-			if (CheckGroundReach(unit, from, c.second) == GroundReach::OK) { best = c.second; found = true; break; }
+			if (CheckGroundReach(unit, from, c.second, coarse) == GroundReach::OK) { best = c.second; found = true; break; }
 		}
 	}
 	if (!found) return false;
