@@ -41,6 +41,16 @@ namespace BattleSquads {
     float ChainCorridorMinWidth = 64.0f;
     int ChainRetrySeconds = 15;
     int ChainRevisitSeconds = 180;
+    // Owner 2026-12-16 circuitous routes (Rock Jungle AI 13: an Artillery Screen of 9 Blitz and 13 more took
+    // the allied lane nearest it in a straight line, across a lake, and stood on its own shore for 9 minutes):
+    // a lane, lane entry or chained lane the squad reaches only by a land route (its least capable ground move
+    // type on the lane grid) over LaneMaxDetour x the straight line, the line floored at LaneDetourMinDistance,
+    // is not assisted. TrackNearestLane takes the lane nearest by land among the others, else our own lane, else
+    // none (the objective fallback); the lane switch and the chain skip such lanes; a squad whose place on its
+    // lane is across water joins the lane where it reaches it by land; press-on picks the enemy start nearest by
+    // land. 0 = off. The native squads skip circuitous aims too (behaviour.json max_detour).
+    float LaneMaxDetour = 1.5f;
+    float LaneDetourMinDistance = 800.0f;
     // Owner 2026-11-29: squad utility (systems/production/squad_utility.as). Every T3 squad gets
     // UtilityEach radar, UtilityEach jammer and UtilityEach flak from a T2 ground lab (bot lab: bot
     // ones, vehicle plant: vehicle ones; ours first, else an allied BARb's, asked by message and

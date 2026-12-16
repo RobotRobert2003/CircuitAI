@@ -199,6 +199,15 @@ struct BattleSquadTemplate {
     //   reachable_slots   1: a slot the member's own move type cannot reach (steep cell, closed pocket, other
     //                     area) is moved to the nearest reachable ground within 320 elmos, else not sent.
     float squadGuns = 0.f, aimLockSeconds = 0.f, facingDeadband = 0.f, fireLock = 0.f, fireStateSeconds = 15.f, reachableSlots = 1.f;  // reachable_slots: on for every battlegroup (owner 12-16)
+    // Owner 2026-12-16 (Rock Jungle AI 13: an Artillery Screen of 9 Blitz and 13 more aimed for 9 minutes at
+    // targets across a lake reachable only by a bypass twice as long, and stood on its own shore):
+    //   max_detour        a target, seek pick, ghost or remembered aim whose land route from the squad (its least
+    //                     capable ground move type, lane grid) is over max_detour x the straight line is not aimed
+    //                     at (it still counts as a threat while it reaches the guns). 0: off.
+    //   detour_min_distance  ...only when the straight line is over this (a target this near is fought anyway).
+    //   detour_refresh    the squad's land distance field is rebuilt once its members moved this far (elmos), or
+    //                     after 20 s. One Dijkstra on the 64-elmo lane grid per rebuild.
+    float maxDetour = 1.75f, detourMinDistance = 600.f, detourRefresh = 256.f;  // on for every battlegroup (owner 12-16)
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
@@ -401,6 +410,12 @@ public:
     // 0 hold at the post, 1 push, 2 snipe, 3 outnumbered (holds at the post and fires), 4 advance down a clear lane,
     // 5 withdraw to the post, -1 gone or not a reserve.
     int ReserveMode(int squad) const;
+    // Owner 2026-12-16 circuitous routes (max_detour): the squad's land route length to `point` from its nearest
+    // member (its least capable ground move type on the lane grid), -1 no land route, -2 cannot tell (gone, flying
+    // or water squad, no grid). Detour: that route over the straight line from the same nearest member, -1 no
+    // route, 0 cannot tell. O(N log N) when the squad's field is stale, else O(M).
+    float RouteLength(int squad, const springai::AIFloat3& point);
+    float Detour(int squad, const springai::AIFloat3& point);
 
     static constexpr int UPDATE_FRAMES = 15;
 
@@ -511,6 +526,11 @@ private:
         std::vector<Shell> shells;
         int shelledSince = -1, shellMode = 0, shellFrame = -100000, shellTarget = -1;
         springai::AIFloat3 shellAnchor = springai::AIFloat3(-1.f, 0.f, -1.f);
+        // Owner 2026-12-16 max_detour: land distance field from the members (lane grid), where it was built from,
+        // when and for which lane class (-1: none), and the next frame a rejected aim may be logged.
+        std::vector<float> landDist;
+        springai::AIFloat3 landFrom = springai::AIFloat3(-1.f, 0.f, -1.f);
+        int landFrame = -100000, landCls = -1, detourLog = -1;
     };
 
     // Owner 2026-12-14 shelled_*: prunes old shells, updates shelledSince; true once shelled for `seconds`.
@@ -531,6 +551,17 @@ private:
     // K contacts near the post and porc, P porc, K_s static contacts and G guns (a handful each).
     void DecideReserve(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, float own, bool hasUtility, bool hasArtillery, int frame);
     bool GroundReachable(const Squad& squad, const springai::AIFloat3& target) const;
+    // Owner 2026-12-16 max_detour: the least capable ground lane class among the members (vehicle < bot <
+    // all-terrain; hovers, amphibians, ships and aircraft cross water and are left out), -1 none. O(M).
+    int LandClass(const Squad& s) const;
+    // Rebuilds the squad's land distance field when stale (detour_refresh, 20 s, class change). False: no field.
+    bool EnsureLandField(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
+    // Straight distance from the member nearest `p`. O(M).
+    float NearestMember(const Squad& s, const springai::AIFloat3& p) const;
+    // True when `p` is reached only by a land route over max_detour x the straight line (straight over
+    // detour_min_distance). A point the lane grid does not reach at all is left to GroundReachable (false). O(M).
+    bool Circuitous(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& p, float* routeOut = nullptr,
+        float* straightOut = nullptr);
     // retarget: a new push target, sent at once past the correction_seconds gate (MaySend).
     void PlaceReservePush(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& target, bool retarget, int frame);
     // Collapse advance helpers: the lane is clear of armed enemies (O(K x L) over every contact and ghost, every

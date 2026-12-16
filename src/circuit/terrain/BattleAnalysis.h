@@ -402,6 +402,14 @@ public:
 	float GetLaneFront(int i) const;    // share where enemy threat begins, -1 when none
 	int GetLaneHeat(int i) const;       // paths merged into it
 	bool IsPassable(const springai::AIFloat3& pos, int cls) const;
+	// Owner 2026-12-16 (Rock Jungle AI 13: a battlegroup aimed across a lake reachable only by a long bypass):
+	// land travel distance in elmos on the lane grid from the nearest of `from`, for lane class cls (8 neighbours,
+	// no diagonal corner slip, flat cost per elmo; a start on a closed cell is moved to the nearest open cell
+	// within 2 cells). Unreached cells hold FLT_MAX; empty when the grid or class is missing. O(N log N), N cells.
+	void LandDistance(const std::vector<springai::AIFloat3>& from, int cls, std::vector<float>& dist) const;
+	// The distance field's value at `pos`: its own cell, else the nearest open reached cell within 2 cells plus the
+	// step to it. -1 when nothing near it was reached. O(25).
+	float LandDistanceAt(const std::vector<float>& dist, const springai::AIFloat3& pos) const;
 	std::vector<springai::AIFloat3> GetLaneRoute(int lane, const springai::AIFloat3& from, int cls) const;
 
 private:

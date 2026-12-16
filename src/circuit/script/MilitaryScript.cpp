@@ -125,6 +125,13 @@ static int CMilitaryManager_BattleSquadRepairTarget(CMilitaryManager* mgr,int id
 static int CMilitaryManager_BattleSquadArtilleryNear(CMilitaryManager* mgr,const AIFloat3& site) {
     auto s=mgr->GetBattleSquads(); return s?s->ArtilleryNear(site):-1;
 }
+// Owner 2026-12-16 circuitous routes: the squad's land route / detour ratio to a point (BattleSquads.h).
+static float CMilitaryManager_BattleSquadRoute(CMilitaryManager* mgr,int id,const AIFloat3& p) {
+    auto s=mgr->GetBattleSquads(); return s?s->RouteLength(id,p):-2.f;
+}
+static float CMilitaryManager_BattleSquadDetour(CMilitaryManager* mgr,int id,const AIFloat3& p) {
+    auto s=mgr->GetBattleSquads(); return s?s->Detour(id,p):0.f;
+}
 static AIFloat3 CMilitaryManager_BattleSquadPosition(CMilitaryManager* mgr,int id) {
     auto s=mgr->GetBattleSquads(); return s?s->Position(id):AIFloat3(-1.f,0.f,-1.f);
 }
@@ -392,6 +399,8 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
     r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadRepairTarget(int)", asFUNCTION(CMilitaryManager_BattleSquadRepairTarget), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CMilitaryManager", "int BattleSquadArtilleryNear(const AIFloat3& in)", asFUNCTION(CMilitaryManager_BattleSquadArtilleryNear), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CMilitaryManager", "AIFloat3 BattleSquadPosition(int)", asFUNCTION(CMilitaryManager_BattleSquadPosition), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CMilitaryManager", "float BattleSquadRoute(int, const AIFloat3& in)", asFUNCTION(CMilitaryManager_BattleSquadRoute), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CMilitaryManager", "float BattleSquadDetour(int, const AIFloat3& in)", asFUNCTION(CMilitaryManager_BattleSquadDetour), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadHeavyPorc(const AIFloat3& in, float)", asFUNCTION(CMilitaryManager_BattleSquadHeavyPorc), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CMilitaryManager", "array<float>@ EnemyLandPorc(float)", asFUNCTION(CMilitaryManager_EnemyLandPorc), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool BattleSquadTemplate(const string& in)", asFUNCTION(CMilitaryManager_BattleSquadTemplate), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

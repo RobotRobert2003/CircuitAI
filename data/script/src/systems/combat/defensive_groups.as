@@ -54,6 +54,7 @@ namespace DefensiveGroups {
     array<int> army;
     dictionary factoryTurn;
     dictionary unreachableInterceptLog;  // commander id -> frame of the last "ignored unreachable" log
+    dictionary longPathLog;  // owner 2026-12-16: op key -> frame of the last "skips unit ... long land path" log (int64)
     int nextTick = 0, nextDetect = 0;
     int lastPruneLog = -100000;
     // Owner 2026-12-11 coalition: lane battlegroups this AI made (Intercept Lane Attack, Idle Sweep); a gathering
@@ -257,6 +258,21 @@ namespace DefensiveGroups {
         if (op.kind==1 && !factoryRecruit && Global::DefensiveGroups::InterceptSkip.find(u.circuitDef.GetName())>=0) return false;
         const AIFloat3 at=u.GetPos(ai.frame);
         if (!aiTerrainMgr.CanReachAt(u,op.site,250.0f)) return false;
+        // Owner 2026-12-16 circuitous routes: a standing unit whose own land route to the site is a long bypass
+        // (LongPath) stays where it is. Routed from the site to the unit's 256-elmo bucket (cached 120 s), in
+        // our start lab's movement class.
+        if (!factoryRecruit) {
+            const float route=LandRoute::Length(op.site,at,LandRoute::ClassOfFactory(Global::AISettings::StartFactory));
+            string why;
+            if (route>=0.0f && LongPath(at,op.site,route,why)) {
+                int64 lastLog=-1000000;
+                if (!longPathLog.get(op.key,lastLog) || ai.frame-int(lastLog)>=30*SECOND) {
+                    longPathLog.set(op.key,int64(ai.frame));
+                    Log(op.key+" skips unit="+u.id+" ("+u.circuitDef.GetName()+") at "+int(at.x)+","+int(at.z)+": "+why);
+                }
+                return false;
+            }
+        }
         // Owner 2026-12-08: no unit type over MixMaxShare of the group. A factory recruit was
         // counted as pending when it was queued, so only standing/gifted units are checked here.
         if (!factoryRecruit && !whole && !MixAllows(op,u.circuitDef.GetName())) return false;
@@ -491,15 +507,21 @@ namespace DefensiveGroups {
             if (lanes>op.lanes) op.lanes=lanes;
             return op;
         }
-        const array<int> fronts=Responders(site,kind==2,lanes);
+        string prunedSeats;
+        const array<int> fronts=Responders(site,kind==2,prunedSeats,lanes);
         const bool mine=fronts.find(ai.teamId)>=0;
+        // owner 2026-12-16: say why our own seat does not answer (a long land path, no route, too slow)
+        if (!mine && prunedSeats.findFirst(""+ai.teamId+" (")>=0 && ai.frame-lastPruneLog>=30*SECOND) {
+            lastPruneLog=ai.frame;
+            Log((kind==1 ? "intercept" : "brush")+" "+key+" at ("+int(site.x)+","+int(site.z)+"): our seat does not answer; seats skipped: "+prunedSeats);
+        }
         if (!mine && (kind!=1 || !HasGantry() || !GantryReaches(site))) return null;
         if (kind==1) {
             bool reachable=false;
             for (uint i=0;i<army.length() && !reachable;++i) {
                 CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
                 if (u !is null && Eligible(u,true) && u.circuitDef !is null
-                    && aiTerrainMgr.CanReachAt(u,site,250.0f)) reachable=true;
+                    && aiTerrainMgr.CanReachAt(u,site,Global::DefensiveGroups::InterceptReachRadius)) reachable=true;
             }
             if (!reachable) {
                 // 2026-12-13: Salt Reef headless logged the same commander ~100 times; once per target per 30 s.

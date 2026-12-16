@@ -139,8 +139,16 @@ namespace Global { namespace DefensiveGroups {
     // Owner 2026-12-11: "ignore ... threats from unreachable or long-pathing land bases by land": a FRONT seat
     // whose land route to the site is over ResponseMaxDetour x the straight line (and the line over
     // ResponseDetourMinDistance) never answers it; no seat left = the threat is ignored. 0 = off.
-    float ResponseMaxDetour = 2.0f;
+    // Owner 2026-12-16 (Rock Jungle AI 13: the land route from its seat round a lake to an enemy commander was
+    // ~1.6 x the straight line, under the old 2.0, so its 9 Blitz and 13 more answered across the water and were
+    // stranded on their own shore): 1.5. The same limit drops a standing unit (CoalitionPull, recruits) whose own
+    // land route to the site is that long.
+    float ResponseMaxDetour = 1.5f;
     float ResponseDetourMinDistance = 1500.0f;
+    // Owner 2026-12-16: a Commander Intercept opens only when one of our units reaches the commander's spot
+    // within this radius: the native intercept ends an operation whose target no member reaches exactly (radius
+    // 0), so opening one at 250 pulled 22 units off their lane only to end it the next second.
+    float InterceptReachRadius = 0.0f;
     // Owner 2026-12-11: "Retreats should be at most 300 Elmos behind the front line, so that large mobile units
     // are not too far away to re-engage": a gathering rally more than RallyMaxBehindFront behind our porc front
     // line (PorcFrontLine) moves forward toward the site until it is not, but never into known enemy porc reach

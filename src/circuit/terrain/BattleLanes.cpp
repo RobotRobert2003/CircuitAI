@@ -48,6 +48,10 @@
 #include "Log.h"
 #include "scheduler/Scheduler.h"
 #include <chrono>
+#include <algorithm>
+#include <functional>
+#include <limits>
+#include <cmath>
 #include <exception>
 
 #include <algorithm>
@@ -389,6 +393,66 @@ bool CBattleAnalysis::IsPassable(const AIFloat3& pos, int cls) const
 		return false;
 	}
 	return pass[cls][Cell(pos)];
+}
+
+void CBattleAnalysis::LandDistance(const std::vector<AIFloat3>& from, int cls, std::vector<float>& dist) const
+{
+	dist.clear();
+	if (cls < 0 || cls >= _LANE_CLASSES_ || pass[cls].empty() || gw <= 0 || gh <= 0) return;
+	const std::vector<char>& p = pass[cls];
+	const int N = gw * gh;
+	if (int(p.size()) != N) return;
+	dist.assign(N, std::numeric_limits<float>::max());
+	using QE = std::pair<float, int>;
+	std::vector<QE> q;
+	const auto push = [&](float d, int c) {
+		if (d >= dist[c]) return;
+		dist[c] = d; q.emplace_back(d, c); std::push_heap(q.begin(), q.end(), std::greater<QE>());
+	};
+	for (const AIFloat3& f : from) {
+		const int c = Cell(f);
+		if (p[c]) { push(0.f, c); continue; }
+		// A member on a closed cell (a ramp edge, a shore): the open cells within 2 cells, at their distance.
+		const int cx = c % gw, cz = c / gw;
+		for (int dz = -2; dz <= 2; ++dz) for (int dx = -2; dx <= 2; ++dx) {
+			const int nx = cx + dx, nz = cz + dz;
+			if (nx < 0 || nz < 0 || nx >= gw || nz >= gh || !p[nz * gw + nx]) continue;
+			push(cellSize * std::sqrt(float(dx * dx + dz * dz)), nz * gw + nx);
+		}
+	}
+	while (!q.empty()) {
+		std::pop_heap(q.begin(), q.end(), std::greater<QE>());
+		const QE e = q.back(); q.pop_back();
+		const int c = e.second;
+		if (e.first > dist[c]) continue;
+		const int cx = c % gw, cz = c / gw;
+		for (const auto& d : NB) {
+			const int nx = cx + d[0], nz = cz + d[1];
+			if (nx < 0 || nz < 0 || nx >= gw || nz >= gh) continue;
+			const int n = nz * gw + nx;
+			if (!p[n]) continue;
+			if (d[0] != 0 && d[1] != 0 && (!p[cz * gw + nx] || !p[nz * gw + cx])) continue;
+			push(e.first + cellSize * ((d[0] != 0 && d[1] != 0) ? 1.4142f : 1.f), n);
+		}
+	}
+}
+
+float CBattleAnalysis::LandDistanceAt(const std::vector<float>& dist, const AIFloat3& pos) const
+{
+	if (gw <= 0 || int(dist.size()) != gw * gh) return -1.f;
+	const int c = Cell(pos);
+	if (dist[c] < std::numeric_limits<float>::max()) return dist[c];
+	const int cx = c % gw, cz = c / gw;
+	float best = -1.f;
+	for (int dz = -2; dz <= 2; ++dz) for (int dx = -2; dx <= 2; ++dx) {
+		const int nx = cx + dx, nz = cz + dz;
+		if (nx < 0 || nz < 0 || nx >= gw || nz >= gh) continue;
+		const float v = dist[nz * gw + nx];
+		if (v >= std::numeric_limits<float>::max()) continue;
+		const float d = v + cellSize * std::sqrt(float(dx * dx + dz * dz));
+		if (best < 0.f || d < best) best = d;
+	}
+	return best;
 }
 
 void CBattleAnalysis::Clearance(std::vector<int>& clr, int cls) const
