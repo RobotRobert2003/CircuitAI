@@ -173,7 +173,13 @@ namespace BattleSquads {
                     // goal does not flip between two starts as the lead member moves (check game 12-16)
                     AIFloat3 start = pressAt[uint(p)];
                     if (start.x < 0.0f || Taken(uint(i), start)) {
-                        if (!NextStart(uint(i), m.GetPos(ai.frame), start)) start = AIFloat3(-1.0f, 0.0f, -1.0f);
+                        if (!NextStart(uint(i), m.GetPos(ai.frame), start) && reached[i].length() > 1) {
+                            // every enemy start taken: the enemy may have come back; forget all but the last
+                            const AIFloat3 last = reached[i][reached[i].length() - 1];
+                            reached[i].resize(0); reached[i].insertLast(last);
+                            GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " chain: every enemy start taken, revisits them", 1);
+                            if (!NextStart(uint(i), m.GetPos(ai.frame), start)) start = AIFloat3(-1.0f, 0.0f, -1.0f);
+                        } else if (start.x >= 0.0f && Taken(uint(i), start)) start = AIFloat3(-1.0f, 0.0f, -1.0f);
                         pressAt[uint(p)] = start;
                         if (start.x >= 0.0f)
                             GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " chain: no lane left, presses on to the enemy start at ("
@@ -494,7 +500,9 @@ namespace BattleSquads {
             return;
         }
         if (ai.frame < chainRetry[i]) return;
-        if (ai.frame - chainHeldSince[i] >= Global::BattleSquads::ChainRevisitSeconds * SECOND && reached[i].length() > 1) {
+        // (owner 2026-12-16: a pressing-on squad is marching, not holding; Update forgets its ends once none is left)
+        if (ai.frame - chainHeldSince[i] >= Global::BattleSquads::ChainRevisitSeconds * SECOND && reached[i].length() > 1
+            && pressOn.find(ids[i]) < 0) {
             // after a long hold the enemy may have come back: the ends it took become targets again
             const AIFloat3 last = reached[i][reached[i].length() - 1];
             reached[i].resize(0); reached[i].insertLast(last);
