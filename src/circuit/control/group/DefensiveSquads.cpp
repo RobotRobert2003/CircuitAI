@@ -1274,10 +1274,36 @@ void CBattleSquads::PlaceDefense(Squad& s,const BattleSquadTemplate& t,int frame
             if(reach==CBattleAnalysis::ShotReach::OK || reach==CBattleAnalysis::ShotReach::UNKNOWN) { firing[i]=1; ++fanSize; }
         }
     }
+    // Owner 2026-12-15 (All That Simmers): while the intercept's commander is out of our LOS, up to
+    // intercept_spotters scout/raider members nearest his last known position walk into their own sight of it.
+    // Only while launched and not holding behind heavy cover. O(M) plus a partial sort of at most M pairs,
+    // only on decisions where he is unseen; no allocation otherwise.
+    std::vector<char> spotter;
+    AIFloat3 spotAt=target ? *target : s.goal;
+    if(s.defense==1 && s.launched && s.order!=battle_group::Order::HOLD && t.interceptSpotters>=1.f && !s.focusUnderwater) {
+        const auto seen=ai->GetEnemyManager()->GetEnemyUnit(s.focus);
+        if(!seen || !seen->IsInLOS()) {
+            std::vector<std::pair<float,size_t>> closest;
+            for(size_t i=0;i<s.members.size();++i) {
+                const auto& m=s.members[i]; auto u=ai->GetTeamUnit(m.id);
+                if(!u || u->GetTask()!=route || m.rank==Rank::UTILITY) continue;
+                const auto* d=u->GetCircuitDef();
+                if(!(d->IsRoleScout() || d->IsRoleRaider()) || d->GetLosRadius()<=0.f) continue;
+                closest.emplace_back(u->GetPos(frame).SqDistance2D(spotAt),i);
+            }
+            const size_t take=std::min(closest.size(),size_t(t.interceptSpotters));
+            if(take>0) {
+                std::partial_sort(closest.begin(),closest.begin()+take,closest.end());
+                spotter.assign(s.members.size(),0);
+                for(size_t k=0;k<take;++k) spotter[closest[k].second]=1;
+            }
+        }
+    }
     int index=0,fanIndex=0,incoming=0;
     size_t memberIndex=0;
     for(auto& m:s.members) {
         const bool canFire=firing.empty() || firing[memberIndex]!=0;
+        const bool spot=!spotter.empty() && spotter[memberIndex]!=0;
         ++memberIndex;
         auto u=ai->GetTeamUnit(m.id); if(!u || u->GetTask()!=route) continue;
         // Fixed slots survive casualty holes and new factory completions.
@@ -1337,6 +1363,16 @@ void CBattleSquads::PlaceDefense(Squad& s,const BattleSquadTemplate& t,int frame
             } else if(!terrain->CanMoveToPos(u->GetArea(),point)) {
                 point=terrain->GetMovePosition(u->GetArea(),point);
             }
+        }
+        if(spot) {
+            // Spotter: stand intercept_spotter_sight x own sight radius from his last known position, on our side.
+            const auto here=u->GetPos(frame);
+            const auto toward=squad_formation::Toward(P(spotAt),P(here),{-s.forward.x,-s.forward.z});
+            const float sight=u->GetCircuitDef()->GetLosRadius()*t.interceptSpotterSight;
+            point=AIFloat3(spotAt.x+toward.x*sight,0.f,spotAt.z+toward.z*sight);
+            CTerrainManager::CorrectPosition(point);
+            auto terrain=ai->GetTerrainManager();
+            if(!terrain->CanMoveToPos(u->GetArea(),point)) point=terrain->GetMovePosition(u->GetArea(),point);
         }
         auto terrain=ai->GetTerrainManager();
         bool movable=terrain->CanMoveToPos(u->GetArea(),point);
@@ -1414,7 +1450,11 @@ void CBattleSquads::PlaceDefense(Squad& s,const BattleSquadTemplate& t,int frame
                 send=(m.sent.x<0.f || m.sentEngage || moved || displaced)
                     && frame-m.lastIdleMove>=int(moveCap*FRAMES_PER_SEC);
             }
+            // A spotter goes at once: the move cap must not leave the commander unseen for 10 s.
+            if(spot) send=m.sent.x<0.f || moved || displaced;
             if(!attacking && send && route->SetUnitRoute(u,{point},engage ? 32.f : 48.f)) {
+                if(spot) ai->LOG("DEFENSE: intercept spotter squad=%i id=%i target=%i at=%.0f,%.0f to=%.0f,%.0f frame=%i",
+                    s.id,m.id,s.focus,spotAt.x,spotAt.z,point.x,point.z,frame);
                 m.sent=point; m.sentNext=AIFloat3(-1.f,0.f,-1.f); m.sentFrame=frame;
                 m.sentEngage=engage; m.sentTarget=engage ? s.target : -1;
                 if(engage) { m.lastEngageMove=frame; ++s.ordersEngage; }

@@ -127,6 +127,8 @@ const Lever LEVERS[] = {
     {"intercept_dodge_seconds", &BattleSquadTemplate::interceptDodgeSeconds, .5f, 30.f},
     {"intercept_attack_cycle", &BattleSquadTemplate::interceptAttackCycle, 0.f, 60.f},
     {"intercept_attack_seconds", &BattleSquadTemplate::interceptAttackSeconds, .5f, 30.f},
+    {"intercept_spotters", &BattleSquadTemplate::interceptSpotters, 0.f, 32.f},          // owner 2026-12-15
+    {"intercept_spotter_sight", &BattleSquadTemplate::interceptSpotterSight, .2f, 1.f},
     {"sea_depth", &BattleSquadTemplate::seaDepth, 0.f, 500.f},  // owner 2026-12-09 sea rule
     // owner 2026-12-14 shelled_* (Rock Jungle: squads sat under outranging artillery)
     {"shelled_seconds", &BattleSquadTemplate::shelledSeconds, 0.f, 120.f},

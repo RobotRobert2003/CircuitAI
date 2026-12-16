@@ -236,6 +236,11 @@ struct BattleSquadTemplate {
     // then its MOVE slot is re-sent. 0: off.
     float interceptDodge = 0.f, interceptDodgeSeconds = 3.f;
     float interceptAttackCycle = 0.f, interceptAttackSeconds = 2.5f;
+    // Owner 2026-12-15 (All That Simmers: the intercept lost sight of the commander and nobody went to look):
+    // while the intercept's commander is out of our LOS, the intercept_spotters scout/raider members nearest his
+    // last sighting each move to intercept_spotter_sight x their own sight radius of it, at once (no move cap).
+    // 0: off.
+    float interceptSpotters = 0.f, interceptSpotterSight = .8f;
     // Owner 2026-12-09 (Glacial Gap: FRONT battlegroups stood in the sea band for 10 minutes, ~230 hulls died in
     // the water): sea_depth > 0 makes ground deeper than this (elmos below sea level) "the sea" for land-only hulls.
     // Land-bound groups (most armed hulls neither amphibious, hover nor ship) ignore contacts standing in the sea
