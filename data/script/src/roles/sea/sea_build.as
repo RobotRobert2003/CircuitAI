@@ -409,8 +409,9 @@ namespace SeaBuild {
     }
     int berthStateLog=-100000;
     // Owner 2026-12-15 (8 Horses arena: a native Harpoon walled the flagship in
-    // at 16:53): once the T2 eco block stands, the T2 yard is ordered, or 10
-    // minutes pass, hold each planned T2 berth's escape route as zones and
+    // at 16:53): once the T2 eco block stands or the T2 yard is ordered (not
+    // before: the held water would crowd the eco block out), hold each planned
+    // T2 berth's escape route as zones and
     // re-route it each minute round what SEA placed. Native placers avoid the
     // zones. O(T2 berths) per minute, one bounded flood each.
     int routeNext=0;
@@ -422,7 +423,7 @@ namespace SeaBuild {
         for (uint i=0; i<SeaLayout::berths.length(); ++i) {
             SeaLayout::Berth@ b=SeaLayout::berths[i];
             if (b.retired || b.slot<0 || !UnitHelpers::IsT2Shipyard(b.name)) continue;
-            if (!eco && !b.active && ai.frame<10*60*SECOND) continue;
+            if (!eco && !b.active) continue;
             const int held=aiTerrainMgr.HoldNavalEscapeRoute(b.key,Global::RoleSettings::Sea::FlagshipLaneClearance,
                 Global::RoleSettings::Sea::FlagshipEscapeRadius);
             GenericHelpers::LogUtil("[SEA][EscapeRoute] "+b.key+" zones="+held+" eco="+eco+" active="+b.active,1);
