@@ -322,6 +322,13 @@ public:
 		float radius, bool withReservations) const;
 	bool IsNavalEscapeBlocked(CCircuitDef* hull, const springai::AIFloat3& mouth, const springai::AIFloat3& centre,
 		float radius) const;
+	// Owner 2026-12-15 (8 Horses arena): NavalEscape(withReservations) and the
+	// route it found, as cell centres from the mouth out to `radius`.
+	bool NavalEscapeRoute(CCircuitDef* hull, const springai::AIFloat3& mouth, const springai::AIFloat3& centre,
+		float radius, std::vector<springai::AIFloat3>& route) const;
+	// Zones along `route` (squares of half-size `half` every 64 elmos), owned
+	// by zone `exit`: ReleaseZone(exit) releases them too. Returns the count.
+	int ReserveEscapeRoute(int exit, const std::vector<springai::AIFloat3>& route, float half);
 	// D-343: the nearest finished naval factory (own or allied) within radius,
 	// or (-1, 0, -1).
 	springai::AIFloat3 NearestFriendlyNavalYard(const springai::AIFloat3& pos, float radius);

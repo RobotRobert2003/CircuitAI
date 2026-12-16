@@ -530,6 +530,48 @@ inline bool HullEscapeClear(const std::vector<char>& open, int w, int h,
 	});
 }
 
+// Owner 2026-12-15 (8 Horses arena: a native defence cut the route past the
+// lane): HullEscapeClear, also returning the route as window cell indices from
+// the start snap to the first cell `radius` out (breadth-first, so shortest in
+// 4-way steps). Empty when there is none. Time and memory O(w*h).
+inline bool HullEscapeRoute(const std::vector<char>& open, int w, int h,
+	int fromX, int fromZ, int cx, int cz, int radius, int clearance, int snap, std::vector<int>& route)
+{
+	route.clear();
+	if ((radius <= 0) || (w <= 0) || (h <= 0) || (int(open.size()) < w * h) || (clearance < 0) || (snap < 0)
+	    || (fromX < 0) || (fromZ < 0) || (fromX >= w) || (fromZ >= h)) {
+		return false;
+	}
+	const long long r2 = (long long)radius * radius;
+	const std::vector<int> dist = HullClearance(open, w, h);
+	const auto usable = [&](int x, int z) { return dist[z * w + x] > clearance; };
+	std::vector<int> parent(std::size_t(w) * h, -2);  // -2 unseen, -1 seed
+	std::vector<int> queue;
+	for (int z = std::max(0, fromZ - snap); z <= std::min(h - 1, fromZ + snap); ++z) {
+		for (int x = std::max(0, fromX - snap); x <= std::min(w - 1, fromX + snap); ++x) {
+			if (usable(x, z)) { parent[z * w + x] = -1; queue.push_back(z * w + x); }
+		}
+	}
+	for (std::size_t head = 0; head < queue.size(); ++head) {
+		const int i = queue[head], x = i % w, z = i / w;
+		const long long dx = x - cx, dz = z - cz;
+		if (dx * dx + dz * dz >= r2) {
+			for (int k = i; k >= 0; k = parent[k]) route.push_back(k);
+			std::reverse(route.begin(), route.end());
+			return true;
+		}
+		const int nx[4] = {x - 1, x + 1, x, x}, nz[4] = {z, z, z - 1, z + 1};
+		for (int k = 0; k < 4; ++k) {
+			if ((nx[k] < 0) || (nz[k] < 0) || (nx[k] >= w) || (nz[k] >= h)) continue;
+			const int j = nz[k] * w + nx[k];
+			if ((parent[j] != -2) || !usable(nx[k], nz[k])) continue;
+			parent[j] = i;
+			queue.push_back(j);
+		}
+	}
+	return false;
+}
+
 // D-091: the points a spot search tries, nearest first: the centre, then rings
 // every `step` elmos out to maxRadius, `bearings` points a ring.
 inline std::vector<Pt> RingOrder(const Pt& around, float maxRadius, float step, int bearings)

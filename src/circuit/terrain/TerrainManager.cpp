@@ -2563,10 +2563,13 @@ bool CTerrainManager::PlanNavalBerthEx(const std::string& key, CCircuitDef* cdef
 	// not wall the escape. A pocket the hull cannot leave at all is refused.
 	if (lane && (escape > 0.f) && (biggest != nullptr)) {
 		const AIFloat3 mouth = p + forward * (halfDepth + length);
-		if (!NavalEscape(biggest, mouth, p, escape, true)) {
+		std::vector<AIFloat3> route;
+		if (!NavalEscapeRoute(biggest, mouth, p, escape, route)) {
 			ReleaseZone(exit); ReleasePersistentBuilding(slot);
 			return false;
 		}
+		const int held = ReserveEscapeRoute(exit, route, halfWidth);
+		circuit->LOG("RESERVE: berth %s escape route %i cells, %i zones", key.c_str(), int(route.size()), held);
 	}
 	SetLayoutInt(key+".slot",slot);
 	SetLayoutInt(key+".exit",exit);
@@ -4664,6 +4667,21 @@ void CTerrainManager::ReleaseZone(int id)
 	if (it == zones.end()) {
 		return;
 	}
+	{
+		// A berth's exit owns its escape route zones (ReserveEscapeRoute).
+		const std::string key = "native.route." + std::to_string(id);
+		const int n = GetLayoutInt(key + ".n", 0);
+		if (n > 0) {
+			layoutInts.erase(key + ".n");
+			for (int k = 0; k < n; ++k) {
+				const int route = GetLayoutInt(key + "." + std::to_string(k), 0);
+				layoutInts.erase(key + "." + std::to_string(k));
+				if ((route > 0) && (route != id)) ReleaseZone(route);
+			}
+			it = zones.find(id);
+			if (it == zones.end()) return;
+		}
+	}
 	std::vector<int> ids;
 	for (const auto& kv : reservations) {
 		if (kv.second.zone == id) {
@@ -5547,6 +5565,71 @@ bool CTerrainManager::NavalEscape(CCircuitDef* hull, const AIFloat3& mouth, cons
 	// beyond the radius on that side.
 	return layout_rank::HullEscapeClear(open, x2 - x1, z2 - z1, int(mouth.x / CELL) - x1, int(mouth.z / CELL) - z1,
 		cx - x1, cz - z1, r, clearance, snap);
+}
+
+bool CTerrainManager::NavalEscapeRoute(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius,
+	std::vector<AIFloat3>& route) const
+{
+	// NavalEscape's window and rules; the cells of the shortest escape as
+	// elmo points. O(window cells). Planning-time only.
+	route.clear();
+	if ((hull == nullptr) || (hull->GetDef() == nullptr) || (radius <= 0.f)) {
+		return false;
+	}
+	constexpr float CELL = float(base_layout::CELL_ELMOS);
+	const int hullCells = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
+	const int snap = hullCells + 4;
+	const int r = int(radius / CELL);
+	const int pad = 2 * hullCells + 4;
+	const int cx = int(centre.x / CELL), cz = int(centre.z / CELL);
+	const int x1 = std::max(0, cx - r - pad), z1 = std::max(0, cz - r - pad);
+	const int x2 = std::min(blockingMap.columns, cx + r + pad + 1);
+	const int z2 = std::min(blockingMap.rows, cz + r + pad + 1);
+	std::vector<char> open;
+	int clearance = 0;
+	if (!NavalWindow(hull, x1, z1, x2, z2, true, open, clearance)) {
+		return false;
+	}
+	std::vector<int> cells;
+	const int w = x2 - x1;
+	if (!layout_rank::HullEscapeRoute(open, w, z2 - z1, int(mouth.x / CELL) - x1, int(mouth.z / CELL) - z1,
+		cx - x1, cz - z1, r, clearance, snap, cells)) {
+		return false;
+	}
+	route.reserve(cells.size());
+	for (const int i : cells) {
+		route.push_back(AIFloat3((x1 + i % w + .5f) * CELL, 0.f, (z1 + i / w + .5f) * CELL));
+	}
+	return true;
+}
+
+int CTerrainManager::ReserveEscapeRoute(int exit, const std::vector<AIFloat3>& route, float half)
+{
+	// Owner 2026-12-15 (8 Horses arena: our native defence placement built a
+	// Harpoon just past the lane and walled the flagship in at 16:53): hold the
+	// flagship's way out as plain zones, which every placer already avoids
+	// (FindBuildSite's zone test, CanReserveBuilding, the SEA layout). Zones
+	// hold only free cells and skip ground touching allied plans; mex sites
+	// stay buildable (resource sites skip the zone test). At most 64 squares.
+	if ((exit <= 0) || route.empty() || (half <= 0.f)) {
+		return 0;
+	}
+	const std::string key = "native.route." + std::to_string(exit);
+	int count = 0;
+	float walked = 64.f;
+	AIFloat3 last = route.front();
+	for (const AIFloat3& p : route) {
+		walked += std::sqrt(p.SqDistance2D(last));
+		last = p;
+		if ((walked < 64.f) || (count >= 64)) continue;
+		walked = 0.f;
+		const int id = ReserveZone(p, UNIT_FACING_SOUTH, half, half, false);
+		if (id <= 0) continue;
+		SetLayoutInt(key + "." + std::to_string(count), id);
+		++count;
+	}
+	SetLayoutInt(key + ".n", count);
+	return count;
 }
 
 bool CTerrainManager::IsNavalEscapeBlocked(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius) const
