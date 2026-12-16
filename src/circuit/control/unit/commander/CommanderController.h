@@ -373,6 +373,12 @@ struct CommanderGroupConfig {
     float mexPriority=3,radarPriority=2,linePriority=1;
     float sensorDefenseBand=3; // weapons at/above this band precede sensor work
     float lightFloor=2; // owner 2026-11-02: light towers kept within radius, ahead of sensors and nanos (0 off)
+    // Owner 2026-12-16 (All That Glitters, AI 10: 13 Radar Towers in one patch): at most radarCap
+    // radars (own or allied, finished, frames or queued) within radarCapRadius of the anchor; one
+    // order per radarSeconds and none while another is unfinished; the 2nd and 3rd stand radarSpread
+    // to either side, across the lane to the enemy, where the terrain line to the probe is clearest
+    // (radar emitted radarEmitHeight above the ground). radarCap 0: no cap (old behaviour).
+    float radarCap=3,radarCapRadius=1000,radarSeconds=60,radarSpread=420,radarEmitHeight=50;
     // Owner 2026-12-02: droneMin+ distinct enemy drones hitting our units within droneRadius of the
     // group anchor in the last droneSeconds: the nearest free seat or the commander (within
     // droneReach) builds one light T1 AA (drone_aa units: Nettle/Thistle/Bramble) by the drone AA
@@ -893,6 +899,10 @@ private:
     // the planner radius is committed; later threat/contact/anchor drift must
     // not release its workers or retire it as an orphan (GroupProjectAllowed).
     int groupLightNext=0,groupLightCount=0; // light-floor census, once per group/second
+    int groupRadarNext=0,groupRadarLogNext=0; // owner 2026-12-16: radar order cooldown, skip-log throttle
+    IUnitTask* GroupRadar(CCircuitUnit* unit,CCircuitDef* radar,const springai::AIFloat3& center,
+        const springai::AIFloat3& probe,int frame);
+    float RadarSightMargin(const springai::AIFloat3& from,const springai::AIFloat3& to) const;
     int groupDroneNext=0; // owner 2026-12-02: next group drone AA check (cooldown after an order)
     void GroupDroneAA(CCircuitUnit* anchor,int frame);
     IUnitTask* GroupLightFloor(CCircuitUnit* unit,CCircuitUnit* anchor,int frame);
