@@ -455,6 +455,10 @@ const CBattleAnalysis::ShotModel& CBattleAnalysis::MainShotModel(CCircuitDef* cd
 			m.mode = ShotMode::LINE;
 		} else if ((bestType == "MissileLauncher") && (m.p.height > 0.f)) {
 			m.mode = ShotMode::PURSUIT;   // owner 2026-12-05: Catapult, Janus, Banisher, Recluse, ...
+		} else if (bestType == "MissileLauncher") {
+			// owner 2026-12-16 (every flat-trajectory gun): a missile with no trajectory height gets the engine's
+			// straight-ray line-of-fire test, so the AI tests it as a line too
+			m.mode = ShotMode::LINE;
 		}
 	}
 	// the aim point (aimfrom piece) of a ground hull: about half its model height

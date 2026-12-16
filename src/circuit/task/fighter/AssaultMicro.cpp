@@ -218,6 +218,8 @@ void CAssaultMicro::Update()
         // main weapon's engine reach between the stand and the target (WeaponReach),
         // cached per def by the battle analysis.
         const weapon_reach::Ballistics& ballistics = circuit->GetBattle()->MainBallistics(def);
+        CBattleAnalysis* battle = circuit->GetBattle();
+        const bool flatGun = !def->IsAbleToFly() && battle->IsFlatShot(def);
         // r with r <= reach(stand at target + dir * r, target) * frac: 2-3 steps, at most 4 elevation reads
         auto standoff = [&](const Enemy& e, const AIFloat3& dir, float frac) {
             if (ballistics.range <= 0.f) return frac * range;
@@ -344,6 +346,17 @@ void CAssaultMicro::Update()
                 }
             }
             if (InPorc(g, p.porcMargin)) continue;
+            // Owner 2026-12-16 (every flat-trajectory gun, as the Arquebus): a straight-shot gun's stand needs a clear
+            // ray to the target; else the nearest clear stand within 400 (CBattleAnalysis::FindShotStand, same
+            // fraction of true reach), else the next enemy. O(d/8) reads, a stand search at most 40 ray tests.
+            if (flatGun) {
+                const float aim = (e.def != nullptr) ? const_cast<CCircuitDef*>(e.def)->GetHeight() * 0.5f : 16.f;
+                if (!battle->ShotClearFrom(def, g, e.pos, aim)) {
+                    AIFloat3 st;
+                    if (!battle->FindShotStand(def, unit->GetArea(), pos, e.pos, aim, frac, 400.f, st) || InPorc(st, p.porcMargin)) continue;
+                    g = st;
+                }
+            }
             anchor = &e; goal = g;
             break;
         }

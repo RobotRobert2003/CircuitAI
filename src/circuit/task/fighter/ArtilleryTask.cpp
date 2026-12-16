@@ -921,6 +921,35 @@ bool ArtyLockDrive(CCircuitAI* circuit, CCircuitUnit* unit, int frame, CEnemyInf
 	st.lockOrderUntil = frame + FRAMES_PER_SEC * 4;
 	const int timeout = frame + FRAMES_PER_SEC * 5;
 	if (unit->GetTravelAct() != nullptr) unit->GetTravelAct()->StateWait();
+	// Owner 2026-12-16 (every flat-trajectory gun, as the Arquebus): a straight-shot gun holds its lock only
+	// with a clear ray from here; else it walks to the nearest stand within 400 that has one (98% of true
+	// reach, CBattleAnalysis::FindShotStand) and fires from there; with none the lock drops.
+	CBattleAnalysis* battle = circuit->GetBattle();
+	CCircuitDef* ndef = unit->GetCircuitDef();
+	if (hold && (battle != nullptr) && !ndef->IsAbleToFly() && battle->IsFlatShot(ndef)) {
+		const AIFloat3 here = unit->GetPos(frame);
+		CCircuitDef* edef = e->GetCircuitDef();
+		const float aim = (edef != nullptr) ? edef->GetHeight() * 0.5f : 16.f;
+		if (!battle->ShotClearFrom(ndef, here, e->GetPos(), aim)) {
+			AIFloat3 stand;
+			if (battle->FindShotStand(ndef, unit->GetArea(), here, e->GetPos(), aim, 0.98f, 400.f, stand)) {
+				circuit->LOG("ARTY: %s %i lock on %s %i blocked at %.0f: to clear stand %.0f,%.0f", cdef->GetDef()->GetName(),
+						unit->GetId(), (edef != nullptr) ? edef->GetDef()->GetName() : "?", e->GetId(), dist, stand.x, stand.z);
+				st.lockStepping = true;
+				TRY_UNIT(circuit, unit,
+					unit->CmdMoveTo(stand, 0, frame + FRAMES_PER_SEC * 8);
+					unit->GetUnit()->Attack(e->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, frame + FRAMES_PER_SEC * 8);
+				)
+				return true;
+			}
+			circuit->LOG("ARTY: %s %i target %s %i no clear shot from here or a stand within 400, lock drops", cdef->GetDef()->GetName(),
+					unit->GetId(), (edef != nullptr) ? edef->GetDef()->GetName() : "?", e->GetId());
+			st.lockId = -1;
+			st.lockOrderUntil = -1;
+			st.lockStepping = false;
+			return false;
+		}
+	}
 	if (hold) {
 		if (st.lockStepping) {
 			circuit->LOG("ARTY: %s %i lock holds on %s %i at %.0f (range %.0f + %.0f)", cdef->GetDef()->GetName(), unit->GetId(),
@@ -3397,8 +3426,15 @@ CEnemyInfo* CArtilleryTask::FindTarget(CCircuitUnit* unit, const AIFloat3& pos)
 	// Owner 2026-12-06 ("97-100% weapon range calculations in all ranged and artillery units use the true range"):
 	// an enemy is in range by the true (height-aware) reach from here to its ground (ArtyReachTo: uphill shorter,
 	// downhill longer), so the nearest-pick bounds open to 1.5 x the flat range and each pick asks inReach. O(1).
+	// Owner 2026-12-16: a flat-trajectory gun also needs a clear straight ray from here (CBattleAnalysis::ShotClearFrom,
+	// O(d/8) height reads, only for enemies already inside the true reach); a blocked one is left to the approach.
+	CBattleAnalysis* lineBattle = circuit->GetBattle();
+	const bool flatGun = (lineBattle != nullptr) && !cdef->IsAbleToFly() && lineBattle->IsFlatShot(cdef);
 	auto inReach = [&](const CEnemyInfo* e, float sq) {
-		return (sq <= SQUARE(range * 1.5f)) && (sq <= SQUARE(ArtyReachTo(circuit, cdef, pos, e->GetPos(), range)));
+		if (!((sq <= SQUARE(range * 1.5f)) && (sq <= SQUARE(ArtyReachTo(circuit, cdef, pos, e->GetPos(), range))))) return false;
+		if (!flatGun) return true;
+		CCircuitDef* edef = e->GetCircuitDef();
+		return lineBattle->ShotClearFrom(cdef, pos, e->GetPos(), (edef != nullptr) ? edef->GetHeight() * 0.5f : 16.f);
 	};
 	float minSqDist = SQUARE(range * 1.5f);
 
