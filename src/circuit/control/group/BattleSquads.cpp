@@ -120,6 +120,11 @@ const Lever LEVERS[] = {
     {"detour_min_distance", &BattleSquadTemplate::detourMinDistance, 0.f, 6000.f},
     {"detour_refresh", &BattleSquadTemplate::detourRefresh, 64.f, 2000.f},
     {"retreat_route", &BattleSquadTemplate::retreatRoute, 0.f, 1.f},          // owner 2026-12-16 retreat by land
+    // owner 2026-12-16 TECH t3 rush (Tartar Steppe AI 8)
+    {"hunt", &BattleSquadTemplate::hunt, 0.f, 1.f},
+    {"hunt_spam_cost", &BattleSquadTemplate::huntSpamCost, 0.f, 5000.f},
+    {"hunt_hold_seconds", &BattleSquadTemplate::huntHoldSeconds, 5.f, 600.f},
+    {"engage_reach", &BattleSquadTemplate::engageReach, -1.f, 3000.f},
     {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
     {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
     {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
@@ -762,6 +767,67 @@ float CBattleSquads::Detour(int squad, const AIFloat3& point)
     return straight <= 1.f ? 1.f : std::max(1.f, route / straight);
 }
 
+// Owner 2026-12-16 (Tartar Steppe, AI 8 TECH t3 rush: "doesn't have a lane, so it should proceed forward to the
+// nearest valid enemy (non-spam, non-naval) without rapidly changing targets until its artillery is in range of
+// valid targets"). The hunted enemy: the nearest to the guns among the enemies this AI knows (seen, on radar, or a
+// remembered structure), not air, not under water or in the sea, not a mobile costing hunt_spam_cost metal or
+// less, not an unarmed mobile, reachable on the ground by a member. Held until it is gone, a mobile leaves radar
+// and sight, the guns stand on it, or hunt_hold_seconds pass. limit: the guns' engage reach, for the log only.
+void CBattleSquads::Hunt(Squad& s, const BattleSquadTemplate& t, const AIFloat3& guns, float limit, int frame)
+{
+    if (t.hunt <= 0.f || s.homeward || s.dive) {
+        s.huntId = -1; s.huntPos = NONE_POS;
+        return;
+    }
+    const int hold = int(t.huntHoldSeconds * FRAMES_PER_SEC);
+    if (s.huntId >= 0) {
+        const CEnemyInfo* e = ai->GetEnemyInfo(s.huntId);
+        const CCircuitDef* def = e != nullptr ? e->GetCircuitDef() : nullptr;
+        bool keep = e != nullptr && !e->IsHidden() && def != nullptr && frame - s.huntFrame < hold;
+        if (keep && def->IsMobile() && !e->IsInRadarOrLOS()) keep = false;
+        if (keep) {
+            s.huntPos = e->GetPos();
+            // the guns stand on it and nothing there to shoot: given up, so the next pick is another enemy
+            if (guns.SqDistance2D(s.huntPos) < 200.f * 200.f) { s.huntSkip = s.huntId; keep = false; }
+        } else if (e != nullptr && !e->IsInRadarOrLOS() && frame - s.huntFrame >= hold) {
+            s.huntSkip = s.huntId;   // a remembered structure not found in hunt_hold_seconds: not re-picked at once
+        }
+        if (keep) return;
+    } else if (s.huntFrame >= 0 && frame - s.huntFrame < 5 * FRAMES_PER_SEC) {
+        return;   // nothing found at the last pick: the full scan at most every 5 s
+    }
+    const float depth = std::max(t.seaDepth, 10.f);
+    int bestId = -1; AIFloat3 bestPos = NONE_POS; float bestD = 0.f; const CCircuitDef* bestDef = nullptr;
+    for (const auto& [id, e] : ai->GetEnemyInfos()) {
+        if (e == nullptr || id == s.huntSkip || e->IsHidden()) continue;
+        const CCircuitDef* def = e->GetCircuitDef();
+        if (def == nullptr || def->IsAbleToFly()) continue;
+        const AIFloat3& p = e->GetPos();
+        if (!std::isfinite(p.x) || !std::isfinite(p.z) || p.y < -20.f) continue;
+        const bool mobile = def->IsMobile();
+        if (mobile && (!e->IsInRadarOrLOS() || e->GetCost() <= t.huntSpamCost || def->GetMaxRange(CCircuitDef::RangeType::LAND) <= 0.f)) continue;
+        const float d = p.SqDistance2D(guns);
+        if (bestId >= 0 && d >= bestD) continue;
+        if (InSea(p, depth) || !GroundReachable(s, p)) continue;   // nearer candidates only: few reach checks
+        bestId = id; bestPos = p; bestD = d; bestDef = def;
+    }
+    if (bestId != s.huntId && t.log > 0.f) {
+        if (bestId >= 0)
+            ai->LOG("SQUAD: hunt squad=%i team=%i label=%s target=%i (%s) at=%.0f,%.0f dist=%.0f reach=%.0f frame=%i",
+                s.id, ai->GetTeamId(), s.label.c_str(), bestId, bestDef->GetDef()->GetName(), bestPos.x, bestPos.z,
+                std::sqrt(bestD), limit, frame);
+        else
+            ai->LOG("SQUAD: hunt squad=%i team=%i label=%s none (script goal) frame=%i", s.id, ai->GetTeamId(), s.label.c_str(), frame);
+    }
+    s.huntId = bestId; s.huntPos = bestPos; s.huntFrame = frame;
+}
+
+AIFloat3 CBattleSquads::GoalOf(const Squad& s) const
+{
+    if (s.huntId >= 0 && Valid(s.huntPos)) return s.huntPos;
+    return Valid(s.goal) ? s.goal : s.anchor;
+}
+
 float CBattleSquads::PathEnemy(const std::vector<AIFloat3>& path, float width, float staticWeight)
 {
     if (path.empty() || width <= 0.f) return 0.f;
@@ -1219,6 +1285,24 @@ void CBattleSquads::Decide(Squad& s, int frame)
         if (detourSkipped++ == 0) { detourExample = id; detourRoute = route; detourStraight = straight; detourAt = p; }
         return true;
     };
+    // Owner 2026-12-16 engage_reach (Tartar Steppe AI 8: with engage_radius 2,800 the t3 rush "attacked" contacts
+    // twice the Myrmidons' reach away and stood for minutes): with artillery, only contacts within the guns' longest
+    // ground reach x range_fraction + engage_reach of the guns are targets; beyond it the squad advances. O(M).
+    float engageLimit = t.engageRadius;
+    bool engageFromGuns = false;
+    if (t.engageReach >= 0.f && hasArtillery) {
+        float gunReach = 0.f;
+        for (const Member& m : s.members) {
+            if (m.rank != Rank::ARTILLERY) continue;
+            CCircuitUnit* unit = ai->GetTeamUnit(m.id);
+            if (unit != nullptr) gunReach = std::max(gunReach, unit->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND));
+        }
+        if (gunReach > 0.f) {
+            engageLimit = std::min(t.engageRadius, gunReach * t.rangeFraction + t.engageReach);
+            engageFromGuns = true;
+        }
+    }
+    const float engage2 = engageLimit * engageLimit;
     for (int i : nearby) {
         const auto& c = contacts[i];
         if (c.def == nullptr || c.def->IsAbleToFly() || c.pos.y < -20.f
@@ -1230,6 +1314,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
             if (detourState < 0) detourState = roundabout(c.id, c.pos) ? 1 : 0;
             return detourState == 1;
         };
+        const float eng = engageFromGuns ? c.pos.SqDistance2D(gunCentre) : d;   // engage_reach: measured from the guns
         // Owner 2026-12-05: with static_reach_margin, a structure counts only while it reaches the guns.
         // Owner 2026-12-06 (true_reach, "do not count an enemy unit as a threat unless their guns are within that
         // unit's range exactly"): its height-aware reach to each gun where it stands, + margin (0 in the template).
@@ -1270,7 +1355,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
             const float health = c.def->GetHealth() > 0.f ? std::clamp(c.health / c.def->GetHealth(), 0.f, 1.f) : 1.f;
             hostile += c.cost * health * (c.mobile ? 1.f : t.staticWeight);
         }
-        if (d > t.engageRadius * t.engageRadius) continue;
+        if (eng > engage2) continue;
         if (c.armed) { if ((armedTarget < 0 || d < nearestArmed) && !detoured()) { armedTarget = i; nearestArmed = d; } }
         else if (!c.mobile) { if ((otherTarget < 0 || d < nearestOther) && !detoured()) { otherTarget = i; nearestOther = d; } }
     }
@@ -1388,7 +1473,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
     // overrides it anyway. O(nearby) per decision.
     if (t.aimLockSeconds > 0.f && assaultIndex < 0 && !s.dive && !s.homeward) {
         const int lockFrames = int(t.aimLockSeconds * FRAMES_PER_SEC);
-        const float area = std::max(t.seekRadius, t.engageRadius);
+        // owner 2026-12-16 engage_reach: a locked aim holds only within the guns' engage reach
+        const float area = engageFromGuns ? engageLimit : std::max(t.seekRadius, t.engageRadius);
         const CRangedWorld::Contact* locked = nullptr;
         if (s.lockId >= 0 && frame - s.lockFrame < lockFrames) {
             for (int i : nearby) {
@@ -1453,6 +1539,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
             s.landCls, aimFrom, frame);
     }
     s.own = own; s.hostile = hostile;
+    // Owner 2026-12-16 hunt: a squad with no lane marches on the nearest valid enemy (GoalOf), held.
+    Hunt(s, t, gunCentre, engageLimit, frame);
 
     // Momentum and the order.
     const int half = int(t.momentumHalfLife * FRAMES_PER_SEC);
@@ -1639,7 +1727,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
         s.anchor = RetreatPoint(s, t, centre, home, len, frame, &why);
         logRetreat(s.homeward ? "home" : "step", why, centre, s.anchor, len);
     } else if (s.order == Order::ADVANCE) {
-        const AIFloat3 goal = Valid(s.goal) ? s.goal : s.anchor;
+        const AIFloat3 goal = GoalOf(s);   // owner 2026-12-16: the hunted enemy first
         if (!Valid(s.anchor)) s.anchor = centre;
         face(squad_formation::Toward(P(s.anchor), P(goal), s.forward));
         // The slowest member's lag behind its place along the advance.
@@ -1911,13 +1999,14 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
     // short of the goal and of armed ghost reach, so members walk on between pace steps. O(1) per decision.
     float lead = 0.f;
     if (t.moveLead > 0.f && s.launched && !s.homeward && s.order == Order::ADVANCE && target == nullptr && !collapsed && !s.ghostHeld) {
-        const AIFloat3 goal = Valid(s.goal) ? s.goal : s.anchor;
+        const AIFloat3 goal = GoalOf(s);
         lead = std::min(t.moveLead, std::sqrt(s.anchor.SqDistance2D(goal)));
         const AIFloat3 front(s.anchor.x + fwd.x * (lead + std::max(0.f, s.rows.screen)), 0.f, s.anchor.z + fwd.z * (lead + std::max(0.f, s.rows.screen)));
         if (lead > 0.f && GhostDepth(front, t.ghostMargin, t.ghostMaxRange) > 0.f) lead = 0.f;
     }
     const float forwardStep = std::max(t.repath, lead * .5f);
     auto* terrain = ai->GetTerrainManager();
+    bool screenLeashed = false;   // owner 2026-12-16: the screen was held back to the guns this decision
     for (int r = 0; r < int(Rank::COUNT); ++r) {
         const Rank rank = Rank(r);
         const Stance stance = rank == Rank::SCREEN ? screenStance : rearStance;
@@ -1928,6 +2017,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         if (rank == Rank::SCREEN && gunCount > 0 && ahead > gunAlong + t.screenLeash) {
             ahead = squad_formation::Leash(ahead, gunAlong, t.screenLeash);
             leashed = true;
+            screenLeashed = true;
         }
         const bool moves = collapsed || leashed || !(stance == Stance::HOLD || stance == Stance::COVER) || s.order == Order::HOLD || !s.launched;
         // Members of this rank, across the axis (left to right), ties by id.
@@ -1949,7 +2039,11 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         // under repath, and no new slot was sent): with the leash on, the guns keep their planned row
         // and the leash alone keeps the screen near them.
         // Owner 2026-12-12: leash_trail_guns keeps the trail as well (Myrmidons walked level with the Daedalus without it).
-        const bool leashGuns = rank == Rank::ARTILLERY && t.screenLeash >= 0.f && gunCount > 0 && t.leashTrailGuns <= 0.f;
+        // Owner 2026-12-16 (Tartar Steppe AI 8: with both, the Daedalus were leashed to where the Myrmidons stood and
+        // the Myrmidons trailed where the Daedalus stood, so each decision moved the pair ~90 elmos and the group crept
+        // ~100 elmos per 30 s): while the leash holds the screen back this decision, the guns keep their planned row.
+        const bool leashGuns = rank == Rank::ARTILLERY && t.screenLeash >= 0.f && gunCount > 0
+            && (t.leashTrailGuns <= 0.f || screenLeashed);
         if (screenCount > 0 && rank != Rank::SCREEN && !collapsed && !leashGuns)   // a collapse: the guns hold, the front comes to them
             ahead = squad_formation::Trail(ahead, screenAlong, rank == Rank::UTILITY ? t.utilityTrail : t.artilleryTrail);
         ranged::Point rowCentre{s.anchor.x + fwd.x * ahead, s.anchor.z + fwd.z * ahead};
@@ -2015,7 +2109,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             const ranged::Point slot = slotOf(allTerrain(items[i].unit) ? plannedCentre : rowCentre, i);
             AIFloat3 point(slot.x, 0.f, slot.z);
             float memberLead = 0.f;
-            if (lead > 0.f) {
+            if (lead > 0.f && !(rank == Rank::SCREEN && leashed)) {   // owner 2026-12-16: a leashed screen gets no lead
                 AIFloat3 led(slot.x + fwd.x * lead, 0.f, slot.z + fwd.z * lead);
                 CTerrainManager::CorrectPosition(led);
                 if (terrain->CanMoveToPos(items[i].unit->GetArea(), led)) { point = led; memberLead = lead; }
@@ -2091,7 +2185,8 @@ bool CBattleSquads::MaySend(const Squad& s, const BattleSquadTemplate& t, const 
     // only a step of pace_step is sent at once, smaller ones wait correction_seconds.
     // Headless 12-16: advancing with no lead (ghost-held, goal reached) the slots crept 64 elmos and were re-sent
     // every ~3 s; with squad_guns any order's forward creep waits for pace_step.
-    const bool bigSteps = (t.aimLockSeconds > 0.f && s.order == Order::ATTACK) || t.squadGuns > 0.f;
+    // Owner 2026-12-16 hunt: a hunting squad's forward creep also waits for pace_step (broad orders, Tartar Steppe AI 8).
+    const bool bigSteps = (t.aimLockSeconds > 0.f && s.order == Order::ATTACK) || t.squadGuns > 0.f || t.hunt > 0.f;
     const float stepNeed = bigSteps ? std::max(forwardStep, t.paceStep) : forwardStep;
     if (along >= stepNeed || -along >= std::max(t.repath, t.groupStep)) return true;
     return due;

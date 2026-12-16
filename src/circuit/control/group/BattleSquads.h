@@ -223,6 +223,18 @@ struct BattleSquadTemplate {
     //                     straight point is closed, gains under half its length home by land, or is reached from
     //                     the squad only by a route over max_detour x its length. 0: straight, as before.
     float retreatRoute = 1.f;
+    // Owner 2026-12-16 (Tartar Steppe, AI 8 TECH t3 rush: 5 Daedalus + 5 Myrmidons sat 4+ minutes in mid lane
+    // in "attack" on contacts up to engage_radius 2,800 away, beyond the Myrmidons' reach, the formation turning
+    // on each re-pick, and inched ~90 elmos per order as the screen leash and the gun trail pinned each other).
+    // All off by default:
+    //   hunt              1: the squad has no lane: its goal is the nearest valid enemy to its guns (seen, radar
+    //                     identified or ghost structure; not air, not in the sea, not a mobile costing
+    //                     hunt_spam_cost metal or less), held until it is gone or hunt_hold_seconds passed; with
+    //                     none known, the script goal. O(contacts + ghosts) only when a new one is picked.
+    //   engage_reach      >= 0: with artillery, a contact makes the squad attack only within the guns' longest
+    //                     ground reach x range_fraction + engage_reach (else it advances to its goal); the aim
+    //                     lock holds an aim only inside that reach too. -1: engage_radius as before.
+    float hunt = 0.f, huntSpamCost = 150.f, huntHoldSeconds = 60.f, engageReach = -1.f;
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
@@ -519,6 +531,9 @@ private:
         springai::AIFloat3 stallPos = springai::AIFloat3(-1.f, 0.f, -1.f);
         int stallFrame = -1;
         int lockId = -1, lockFrame = -1;   // owner 2026-12-16 aim_lock_seconds: the locked aim and since when
+        int huntId = -1, huntFrame = -1;   // owner 2026-12-16 hunt: the enemy the squad marches on and since when
+        int huntSkip = -1;                 // the last hunted enemy given up (reached, or a ghost never found), not re-picked next
+        springai::AIFloat3 huntPos = springai::AIFloat3(-1.f, 0.f, -1.f);
         int rowShiftLog = -1;              // owner 2026-12-16: next frame a row shift may be logged
         int assaultPorc = -1;    // owner 2026-12-04: the outranging structure this squad is assaulting
         int assaultSince = -1;   // frame the assault began (held at least 10 s unless the structure dies or is heavily guarded)
@@ -615,6 +630,11 @@ private:
         ranged::Point dir, float length, int frame, const char** why = nullptr);
     bool Circuitous(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& p, float* routeOut = nullptr,
         float* straightOut = nullptr);
+    // Owner 2026-12-16 hunt: keeps or re-picks the squad's hunted enemy (s.huntId/huntPos). O(1) while held;
+    // O(E) over the known enemies plus one reach check per nearer candidate when it picks.
+    void Hunt(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& guns, float limit, int frame);
+    // The place an advance walks to: the hunted enemy, else the script's goal, else the anchor.
+    springai::AIFloat3 GoalOf(const Squad& s) const;
     // retarget: a new push target, sent at once past the correction_seconds gate (MaySend).
     void PlaceReservePush(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& target, bool retarget, int frame);
     // Collapse advance helpers: the lane is clear of armed enemies (O(K x L) over every contact and ghost, every
