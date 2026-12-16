@@ -816,7 +816,7 @@ namespace RoleSea {
         }
 
         // After seaplane (or if not required), if energy below threshold and tidal desired, enqueue tidal
-        if (wantsTidal && ei < SeaEconomy::TidalIncomeMinimum() && !SeaEconomy::MetalStarvedEnergyFloat()) {
+        if (wantsTidal && ei < SeaEconomy::TidalIncomeMinimum() && !SeaEconomy::HoldTidals()) {
             CCircuitDef@ tidal=ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(unitSide));
             if (SeaEconomy::InFlight(tidal)>=AiMax(1,Global::RoleSettings::Sea::TidalParallelProjects)) return null;
             AIFloat3 pos2 = Sea_GetObjectiveBuildPos(currentObjective, conLocation);

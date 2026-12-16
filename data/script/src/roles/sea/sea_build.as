@@ -1348,9 +1348,12 @@ namespace SeaBuild {
         // Owner 2026-12-16: before T2, starved metal with floating energy builds no tidal; a
         // converter only (NeedsConverter admits it, parallel cap kept).
         if (!advanced && SeaEconomy::MetalStarvedEnergyFloat()) {
-            if (!converter.IsAvailable(ai.frame) || !u.circuitDef.CanBuild(converter)
-                || !SeaEconomy::NeedsConverter(converter)) return null;
-            return Place(u,converter.GetName(),Task::BuildType::CONVERT);
+            if (converter.IsAvailable(ai.frame) && u.circuitDef.CanBuild(converter) && SeaEconomy::NeedsConverter(converter)) {
+                IUnitTask@ convert=Place(u,converter.GetName(),Task::BuildType::CONVERT);
+                if (convert !is null) return convert;
+            }
+            // Below the T2 yard's energy minimum tidals still grow (HoldTidals), else nothing.
+            if (SeaEconomy::HoldTidals()) return null;
         }
         const bool energyReady=aiEconomyMgr.energy.storage>0
             && aiEconomyMgr.energy.current>=aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyStorageLowPercent;

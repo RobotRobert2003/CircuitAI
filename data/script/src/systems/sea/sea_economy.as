@@ -565,12 +565,19 @@ namespace SeaEconomy {
         }
         return starved;
     }
+    // Owner 2026-12-16: the starved gate holds tidals only once energy income reaches the T2 yard's
+    // energy minimum (TechMinimumEnergyIncome). Below it a hold is a deadlock: SEA's TechReady needs
+    // that income (Rock Jungle AI 10 sat at 241 E/s, headless fix1 at 307 E/s, against 400).
+    bool HoldTidals() {
+        return MetalStarvedEnergyFloat()
+            && Economy::GetMinEnergyIncomeLast10s()>=Global::RoleSettings::Sea::TechMinimumEnergyIncome;
+    }
     float HomeEnergyTarget() {
         // Product-aware floor plus growth and a recoverable energy buffer.
         // Preserve the growth floor even when cheap hulls use little energy;
         // observed energy-hungry products may raise it, never remove expansion.
         // A starved metal bank with floating energy wants no more energy: the target is met.
-        if (MetalStarvedEnergyFloat()) return AiMin(aiEconomyMgr.energy.income,TidalIncomeMinimum());
+        if (HoldTidals()) return AiMin(aiEconomyMgr.energy.income,TidalIncomeMinimum());
         const float ratio=AiMax(EnergyPerMetalNow(),productionEnergyPerMetal+4.0f);
         const float mi=aiEconomyMgr.metal.income;
         const float needed=mi*ratio+80.0f+AiMax(0.0f,aiEconomyMgr.energy.storage*.1f-aiEconomyMgr.energy.current)/AiMax(1.0f,Global::RoleSettings::Sea::EnergyBufferSeconds);
@@ -581,8 +588,10 @@ namespace SeaEconomy {
         const float capacity=ConversionCapacity(pending);
         const float nonConversion=AiMax(0.0f,TeamEconomy::OwnEnergy(TeamEconomy::USAGE)-ai.GetTeamRulesParam("mmUse",0.0f));
         const bool metalRoom=aiEconomyMgr.metal.current<aiEconomyMgr.metal.storage*.90f;
-        return metalRoom ? AiMax(opening,nonConversion+capacity+Global::RoleSettings::Sea::ConverterEnergyReserve
-            +Global::RoleSettings::Sea::ConversionGrowthStep) : opening;
+        // Starved but under the T2 yard's energy minimum (HoldTidals false): grow tidals to that minimum.
+        const float t2Floor=MetalStarvedEnergyFloat() ? Global::RoleSettings::Sea::TechMinimumEnergyIncome : 0.0f;
+        return AiMax(t2Floor,metalRoom ? AiMax(opening,nonConversion+capacity+Global::RoleSettings::Sea::ConverterEnergyReserve
+            +Global::RoleSettings::Sea::ConversionGrowthStep) : opening);
     }
     // Head-to-head play: pausing T1 production while the enemy navy contests
     // our water lost the sea. O(E) over the SEA snapshot, factory asks only.

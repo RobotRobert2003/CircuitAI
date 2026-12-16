@@ -82,7 +82,7 @@ namespace SeaConstructor {
         s.TidalEnergyIncomeMinimum = Global::RoleSettings::Sea::TidalEnergyIncomeMinimum;
         // Owner 2026-12-16: a SEA seat uses its pre-T2 tidal target and the starved-metal gate.
         if (Global::AISettings::Role == AiRole::SEA)
-            s.TidalEnergyIncomeMinimum = SeaEconomy::MetalStarvedEnergyFloat() ? 0.0f : SeaEconomy::TidalIncomeMinimum();
+            s.TidalEnergyIncomeMinimum = SeaEconomy::HoldTidals() ? 0.0f : SeaEconomy::TidalIncomeMinimum();
         s.EnergyStorageLowPercent = Global::RoleSettings::Sea::EnergyStorageLowPercent;
         s.MinimumMetalIncomeForAdvConverter = Global::RoleSettings::Sea::MinimumMetalIncomeForAdvConverter;
         s.MinimumEnergyIncomeForAdvConverter = Global::RoleSettings::Sea::MinimumEnergyIncomeForAdvConverter;
