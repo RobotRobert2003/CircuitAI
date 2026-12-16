@@ -1485,16 +1485,24 @@ namespace LolCannon {
     // The gate: true when p hits CoverageStarts enemy starts, or CoverageStartsWithCluster starts plus
     // CoverageClusters scouted AFUS clusters (a cluster within AreaRadius of a start hit does not count
     // again). what: the hits and misses, for the site / no-site lines. At most starts + members cached arcs.
-    bool Covers(CCircuitDef@ gun, const AIFloat3 &in p, string &out what)
+    bool Covers(CCircuitDef@ gun, const AIFloat3 &in p, string &out what, AIFloat3 &out aim)
     {
         what = "";
+        aim = AIFloat3(-1.0f, 0.0f, -1.0f);
         array<AIFloat3> hit;
         string miss = "";
         for (uint i = 0; i < covStarts.length(); ++i) {
             string how;
-            if (HitsAt(gun, p, covStarts[i], how)) { hit.insertLast(covStarts[i]); what += (what.length() > 0 ? " " : "") + "start (" + int(covStarts[i].x) + ", " + int(covStarts[i].z) + ")"; }
+            if (HitsAt(gun, p, covStarts[i], how)) {
+                // the site's target (layout facing, one cannon per start): the nearest start it hits
+                if (aim.x < 0.0f || MapHelpers::SqDist(p, covStarts[i]) < MapHelpers::SqDist(p, aim)) aim = covStarts[i];
+                hit.insertLast(covStarts[i]); what += (what.length() > 0 ? " " : "") + "start (" + int(covStarts[i].x) + ", " + int(covStarts[i].z) + ")"; }
             else if (miss.length() == 0 && how.substr(0, 3) == "arc") miss = "start (" + int(covStarts[i].x) + ", " + int(covStarts[i].z) + ") " + how;
-            if (int(hit.length()) >= NeedStarts()) return true;
+            if (int(hit.length()) >= NeedStarts()) {
+                for (uint j = i + 1; j < covStarts.length(); ++j)   // a nearer start further down the list
+                    if (MapHelpers::SqDist(p, covStarts[j]) < MapHelpers::SqDist(p, aim) && HitsAt(gun, p, covStarts[j], how)) aim = covStarts[j];
+                return true;
+            }
         }
         int clusters = 0;
         if (int(hit.length()) >= Global::LolCannon::CoverageStartsWithCluster && Global::LolCannon::CoverageClusters > 0) {
@@ -1648,6 +1656,7 @@ namespace LolCannon {
         arcCalls = 0; arcHits = 0;
         int skipArc = 0, skipCover = 0, skipHazard = 0;
         string firstArc = "", siteArc = "", firstCover = "", firstHazard = "";
+        AIFloat3 coverAim(-1.0f, 0.0f, -1.0f);   // under the gate: the nearest start the candidate hits
         refusedGun = 0; shortTurrets = 0; bestTurrets = 0;
         bool found = false;
         skipResource = 0; skipLayout = 0; skipFailed = 0;
@@ -1687,7 +1696,7 @@ namespace LolCannon {
                 }
                 // the coverage gate, before the footprint tests: a site that hits too little is never cleared either
                 string coverWhy;
-                if (!Covers(gun, best[i], coverWhy)) {
+                if (!Covers(gun, best[i], coverWhy, coverAim)) {
                     if (skipCover++ == 0) firstCover = "(" + int(best[i].x) + ", " + int(best[i].z) + "): " + coverWhy;
                     continue;
                 }
@@ -1745,7 +1754,7 @@ namespace LolCannon {
                     found = false;
                 }
             }
-            if (found) { siteTarget = starts[bestS[i]]; siteLevel = level; }
+            if (found) { siteTarget = (gate && coverAim.x >= 0.0f) ? coverAim : starts[bestS[i]]; siteLevel = level; }
             if (found)
                 GenericHelpers::LogUtil("[LolCannon] site for " + gun.GetName() + " (range " + int(range) + ") at (" + int(site.x) + ", " + int(site.z)
                     + "), facing " + facing + ", " + int(sqrt(bestD[i])) + " from home, ground " + int(score * 100.0f) + "%; "
