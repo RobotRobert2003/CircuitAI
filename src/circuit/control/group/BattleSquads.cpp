@@ -615,7 +615,8 @@ bool CBattleSquads::Circuitous(Squad& s, const BattleSquadTemplate& t, const AIF
 {
     if (t.maxDetour <= 0.f || s.landDist.empty()) return false;
     const float straight = NearestMember(s, p);
-    if (straight < 0.f || straight <= t.detourMinDistance) return false;
+    // within the longest ground reach of the squad, the guns fire from where they stand: no route needed
+    if (straight < 0.f || straight <= std::max(t.detourMinDistance, s.reachMax)) return false;
     const float route = ai->GetBattle()->LandDistanceAt(s.landDist, p);
     if (routeOut != nullptr) *routeOut = route;
     if (straightOut != nullptr) *straightOut = straight;
@@ -972,7 +973,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
     const BattleSquadTemplate& t = templates[s.tmpl];
     // Prune members that are gone or no longer ours; claim strays back.
     AIFloat3 centre, gunCentre; int counted = 0, armed = 0, guns = 0;
-    float own = 0.f, frontHp = 0.f, frontMax = 0.f;
+    float own = 0.f, frontHp = 0.f, frontMax = 0.f, reachMax = 0.f;
     bool hasUtility = false, hasArtillery = false;
     gunSpots.clear();
     for (auto it = s.members.begin(); it != s.members.end();) {
@@ -1000,6 +1001,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
         if (it->rank == Rank::UTILITY) hasUtility = true;
         else {
             ++armed;
+            reachMax = std::max(reachMax, unit->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND));
             own += unit->GetCircuitDef()->GetCostM() * std::clamp(unit->GetHealthPercent(), 0.f, 1.f);
             if (it->rank == Rank::ARTILLERY) {
                 hasArtillery = true; gunCentre += unit->GetPos(frame); ++guns;
@@ -1015,6 +1017,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
     }
     centre *= 1.f / float(counted);
     gunCentre = guns > 0 ? gunCentre * (1.f / float(guns)) : centre;
+    s.reachMax = reachMax;   // owner 2026-12-16 max_detour: a target in reach is fought wherever the road goes
     if (s.defense != 0) { DecideDefense(s, t, centre, frame); return; }
     // Owner 2026-12-06: a lane reserve holds behind the front porc (ReserveSquads.cpp), never merges or walks home.
     if (s.reserve) { DecideReserve(s, t, centre, own, hasUtility, hasArtillery, frame); return; }

@@ -204,7 +204,8 @@ struct BattleSquadTemplate {
     //   max_detour        a target, seek pick, ghost or remembered aim whose land route from the squad (its least
     //                     capable ground move type, lane grid) is over max_detour x the straight line is not aimed
     //                     at (it still counts as a threat while it reaches the guns). 0: off.
-    //   detour_min_distance  ...only when the straight line is over this (a target this near is fought anyway).
+    //   detour_min_distance  ...only when the straight line is over this and over the squad's longest ground reach
+    //                     (a target that near is fought anyway).
     //   detour_refresh    the squad's land distance field is rebuilt once its members moved this far (elmos), or
     //                     after 20 s. One Dijkstra on the 64-elmo lane grid per rebuild.
     float maxDetour = 1.75f, detourMinDistance = 600.f, detourRefresh = 256.f;  // on for every battlegroup (owner 12-16)
@@ -531,6 +532,7 @@ private:
         std::vector<float> landDist;
         springai::AIFloat3 landFrom = springai::AIFloat3(-1.f, 0.f, -1.f);
         int landFrame = -100000, landCls = -1, detourLog = -1;
+        float reachMax = 0.f;   // the longest ground reach among armed members at the last decision
     };
 
     // Owner 2026-12-14 shelled_*: prunes old shells, updates shelledSince; true once shelled for `seconds`.
@@ -559,7 +561,8 @@ private:
     // Straight distance from the member nearest `p`. O(M).
     float NearestMember(const Squad& s, const springai::AIFloat3& p) const;
     // True when `p` is reached only by a land route over max_detour x the straight line (straight over
-    // detour_min_distance). A point the lane grid does not reach at all is left to GroundReachable (false). O(M).
+    // detour_min_distance and over the squad's longest ground reach). A point the lane grid does not reach at all
+    // is left to GroundReachable (false). O(M).
     bool Circuitous(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& p, float* routeOut = nullptr,
         float* straightOut = nullptr);
     // retarget: a new push target, sent at once past the correction_seconds gate (MaySend).
