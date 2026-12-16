@@ -391,6 +391,10 @@ namespace Sea {
             float FleetFormationLeash = 0.0f;
             float FleetRallyLaneFraction = .20f;
             int FleetRallyWaitSeconds = 60;
+            int CheckpointRefreshSeconds = 5;
+            float CheckpointMinimumProgress = .20f;
+            float CheckpointLaneRadius = 640.0f;
+            float CheckpointSpacing = 600.0f;
             float FleetEnemyBaseHelpRadius = 1000.0f;
             float FleetCohortRadius = 720.0f;
             int FleetCohortMaximum = 24;
