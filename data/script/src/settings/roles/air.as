@@ -428,6 +428,10 @@ int FusionsBeforeAfus = 2;
             bool StrikeEarlyAttack = true; // ATTACK before the final approach MOVE
             float StrikeImmediatePriority = 4.0f; // visible local AFUS interrupts a committed raid; 0 disables
             float StrikeImmediateRadius = 1800.0f;
+            // Owner 2026-12-16: a ghost AFUS (out of LOS, last seen finished, not under construction) within
+            // this many elmos of the wave's nearest T2 bomber overrides the chain exactly like an AFUS in
+            // sight (same priority, kill and excluded-region gates); each ghost once per wave. 0 disables.
+            float StrikeGhostAfusRadius = 1800.0f;
             // T1 bomber raids only (owner 2026-11-02; T2 waves rank winds below every tier
             // target). Tight wind grids chain-react under bombs (owner 2026-11-01). A grid is
             // WindGridMinimum winds linked within WindGridLink elmos (winds touch at

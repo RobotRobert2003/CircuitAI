@@ -426,6 +426,16 @@ namespace AirWaves {
                 AirOperations::Configure(wt, true, 5, Global::RoleSettings::Air::BomberCommanderTier);
                 // Tiered economy targets, picked the way the Liches pick theirs (AirBomberTargets).
                 AirBomberTargets::Apply(wt);
+                // Owner 2026-12-16: a ghost AFUS last seen finished, within StrikeGhostAfusRadius of the
+                // nearest bomber, is the same override as an AFUS in sight.
+                if (Global::RoleSettings::Air::StrikeGhostAfusRadius > 0.0f) {
+                    const array<string> afus = UnitHelpers::GetAllAdvancedFusionReactors();
+                    for (uint i = 0; i < afus.length(); ++i) {
+                        CCircuitDef@ d = ai.GetCircuitDef(afus[i]);
+                        if (d !is null) wt.AllowGhostImmediateDef(d);
+                    }
+                    wt.SetGhostImmediateRadius(Global::RoleSettings::Air::StrikeGhostAfusRadius);
+                }
                 // Owner 2026-12-02: after the first attack, attack the next strike-weight target in range
                 // instead of the regroup box; the AFUS handoff (StrikeImmediatePriority) stays the override.
                 if (Global::RoleSettings::Air::T2StrikeChain) {

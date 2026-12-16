@@ -2289,6 +2289,8 @@ void CInitScript::RegisterCAirWaveTask(asIScriptEngine* engine)
     r = engine->RegisterObjectMethod("CAirWaveTask", "int GetReleasedCount() const", asMETHOD(CAirWaveTask, GetReleasedCount), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetImmediateKillGate(bool)", asMETHOD(CAirWaveTask, SetImmediateKillGate), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetImmediateKillPasses(float)", asMETHOD(CAirWaveTask, SetImmediateKillPasses), asCALL_THISCALL); ASSERT(r >= 0);
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void SetGhostImmediateRadius(float)", asMETHOD(CAirWaveTask, SetGhostImmediateRadius), asCALL_THISCALL); ASSERT(r >= 0);  // owner 2026-12-16
+    r = engine->RegisterObjectMethod("CAirWaveTask", "void AllowGhostImmediateDef(CCircuitDef@)", asMETHOD(CAirWaveTask, AllowGhostImmediateDef), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetRepickPolicy(float, float, float)", asMETHOD(CAirWaveTask, SetRepickPolicy), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CAirWaveTask", "void SetRegroupPolicy(float, int, bool)", asMETHOD(CAirWaveTask, SetRegroupPolicy), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CAirWaveTask", "int GetState() const", asMETHOD(CAirWaveTask, GetState), asCALL_THISCALL); ASSERT(r >= 0);
