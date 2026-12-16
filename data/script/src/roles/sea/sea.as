@@ -60,6 +60,12 @@ namespace RoleSea {
 
         // Apply SEA role settings
         aiTerrainMgr.SetAllyZoneRange(Global::RoleSettings::Sea::AllyRange);
+        // Owner 2026-12-16: keep the (water) mexes SEA builds instead of handing them to the
+        // allied seat whose territory rule owns the spot (setup.as enabled D-387 capture first).
+        if (Global::RoleSettings::Sea::KeepOwnMexes) {
+            aiEconomyMgr.SetMexCapture(false);
+            GenericHelpers::LogUtil("[SEA] mex capture off: SEA keeps the mexes it builds",1);
+        }
         // Change scout cap (unit count)
         aiMilitaryMgr.quota.scout = Global::RoleSettings::Sea::MilitaryScoutCap;
 
@@ -810,7 +816,7 @@ namespace RoleSea {
         }
 
         // After seaplane (or if not required), if energy below threshold and tidal desired, enqueue tidal
-        if (wantsTidal && ei < Global::RoleSettings::Sea::TidalEnergyIncomeMinimum) {
+        if (wantsTidal && ei < SeaEconomy::TidalIncomeMinimum() && !SeaEconomy::MetalStarvedEnergyFloat()) {
             CCircuitDef@ tidal=ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(unitSide));
             if (SeaEconomy::InFlight(tidal)>=AiMax(1,Global::RoleSettings::Sea::TidalParallelProjects)) return null;
             AIFloat3 pos2 = Sea_GetObjectiveBuildPos(currentObjective, conLocation);

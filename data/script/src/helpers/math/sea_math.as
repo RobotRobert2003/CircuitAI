@@ -216,6 +216,25 @@ namespace SeaMath {
         if (expansion<=energy && expansion<=conversion) return 0;
         return energy<=conversion ? 1 : 2;
     }
+    // Owner 2026-12-16: the first `first` T1 construction ships expand, then one energy and one
+    // conversion ship, then expansion up to `wanted`, then the even split again. first=wanted=1
+    // is exactly WorkerGroup (tests/sea_math_tests.as).
+    int ExpansionWorkerGroup(int expansion,int energy,int conversion,int first,int wanted) {
+        if (first<1) first=1;
+        if (wanted<first) wanted=first;
+        if (expansion<first) return 0;
+        if (energy==0) return 1;
+        if (conversion==0) return 2;
+        if (expansion<wanted) return 0;
+        return WorkerGroup(expansion-wanted+1,energy,conversion);
+    }
+    // Owner 2026-12-16: a point is on our half of the water while its distance to the nearest
+    // allied start is at most `share` of (that distance + distance to the nearest enemy start).
+    bool OnOurHalf(float allyDistanceSquared,float enemyDistanceSquared,float share) {
+        if (!(allyDistanceSquared>=0.0f) || !(enemyDistanceSquared>=0.0f) || !(share>0.0f)) return false;
+        const float ally=sqrt(allyDistanceSquared), enemy=sqrt(enemyDistanceSquared);
+        return ally+enemy>0.0f && ally<=(ally+enemy)*share;
+    }
     int TechSupportCount(float buildTime,float seconds,float workerPower,float turretPower,int minimum) {
         if (seconds<=0 || turretPower<=0) return minimum;
         const float missing=buildTime/seconds-workerPower;

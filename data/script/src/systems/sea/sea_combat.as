@@ -346,6 +346,7 @@ namespace SeaCombat {
         packet.waveLoggedRequired=required;
         GenericHelpers::LogUtil("[SEA][PacketWave] holding body="+packet.body
             +" ships="+ships+" required="+required
+            +" alliedAtRally="+AlliedHullsAtRally(packet)
             +" nextGrowth="+Global::RoleSettings::Sea::SquadWaveGrowth,1);
     }
     void CommitPacketWave(FleetPacket@ packet,bool homeDefense=false) {
@@ -420,9 +421,154 @@ namespace SeaCombat {
         return fleetPackets.get(""+body,@packet) && packet !is null
             && (packet.phase==0 || packet.phase==1);
     }
+    // Owner 2026-12-16 (Glacial Gap 12-15): the fleet assembles at the furthest-forward water mex
+    // cluster on our half of its water body instead of a fifth of the way down the lane, so it
+    // escorts the mexes the construction ships are taking (SeaExpansion::Escorted counts it there).
+    // Map geometry and starts do not change: computed once per body, O(S x starts) for S spots.
+    dictionary forwardRallyX, forwardRallyZ;
+    bool ForwardMexRally(int body,AIFloat3 &out rally) {
+        rally=AIFloat3(-1,0,-1);
+        if (!Global::RoleSettings::Sea::FleetRallyForwardMex || body<0) return false;
+        const string key=""+body;
+        if (forwardRallyX.exists(key)) {
+            int64 x=-1,z=-1; forwardRallyX.get(key,x); forwardRallyZ.get(key,z);
+            if (x<0 || z<0) return false;
+            rally=AIFloat3(float(x),0,float(z));
+            return true;
+        }
+        array<AIFloat3> allies=Lanes::AllyStarts();
+        array<AIFloat3> enemies=Lanes::EnemyStarts();
+        if (allies.length()==0 || enemies.length()==0) return false; // starts not known yet: retry later
+        forwardRallyX.set(key,int64(-1)); forwardRallyZ.set(key,int64(-1));
+        const float share=Global::RoleSettings::Sea::FleetRallyForwardShare;
+        const float radius=Global::RoleSettings::Sea::ExpansionClusterRadius;
+        array<AIFloat3> spots; array<float> enemySq;
+        const int count=ai.GetMetalSpotCount();
+        for (int i=0;i<count;++i) {
+            const AIFloat3 p=ai.GetMetalSpot(i);
+            if (p.x<0 || aiBattle.WaterBody(p,false)!=body
+                || !SeaExpansion::OnOurHalf(p,allies,enemies,share)) continue;
+            float e=1e30f;
+            for (uint j=0;j<enemies.length();++j) e=AiMin(e,MapHelpers::SqDist(p,enemies[j]));
+            spots.insertLast(p); enemySq.insertLast(e);
+        }
+        // The most forward spot with a neighbour (a cluster); a lone spot only when no cluster exists.
+        int best=-1, lone=-1;
+        for (uint i=0;i<spots.length();++i) {
+            bool neighbour=false;
+            for (uint j=0;j<spots.length() && !neighbour;++j)
+                neighbour=j!=i && MapHelpers::SqDist(spots[i],spots[j])<=radius*radius;
+            if (neighbour && (best<0 || enemySq[i]<enemySq[best])) best=int(i);
+            if (lone<0 || enemySq[i]<enemySq[lone]) lone=int(i);
+        }
+        if (best<0) best=lone;
+        if (best<0) {
+            GenericHelpers::LogUtil("[SEA][Packet] no forward mex cluster body="+body+" (lane rally)",1);
+            return false;
+        }
+        float sx=0,sz=0; int members=0;
+        for (uint i=0;i<spots.length();++i) {
+            if (MapHelpers::SqDist(spots[best],spots[i])>radius*radius) continue;
+            sx+=spots[i].x; sz+=spots[i].z; ++members;
+        }
+        AIFloat3 centre(sx/members,0,sz/members);
+        // Ships need open deep water: step from the centre toward the nearest allied start.
+        AIFloat3 home=allies[0];
+        for (uint i=1;i<allies.length();++i)
+            if (MapHelpers::SqDist(centre,allies[i])<MapHelpers::SqDist(centre,home)) home=allies[i];
+        const float length=sqrt(MapHelpers::SqDist(centre,home));
+        bool found=false;
+        for (int step=0;step<=12 && !found;++step) {
+            const float t=length>1.0f ? AiMin(1.0f,64.0f*step/length) : 0.0f;
+            const AIFloat3 q(centre.x+(home.x-centre.x)*t,0,centre.z+(home.z-centre.z)*t);
+            if (q.x<0 || q.z<0 || q.x>=AiTerrainWidth() || q.z>=AiTerrainHeight()) continue;
+            if (aiBattle.WaterBody(q,false)==body && aiBattle.Height(q)<-8.0f) { centre=q; found=true; }
+        }
+        if (!found) {
+            GenericHelpers::LogUtil("[SEA][Packet] forward mex cluster has no deep water body="+body
+                +" at="+int(spots[best].x)+","+int(spots[best].z)+" (lane rally)",1);
+            return false;
+        }
+        forwardRallyX.set(key,int64(centre.x)); forwardRallyZ.set(key,int64(centre.z));
+        GenericHelpers::LogUtil("[SEA][Packet] forward-mex rally body="+body+" spots="+spots.length()
+            +" cluster="+members+" lead="+int(spots[best].x)+","+int(spots[best].z)
+            +" enemy="+int(sqrt(enemySq[best]))+" rally="+int(centre.x)+","+int(centre.z),1);
+        rally=centre;
+        return true;
+    }
+    // Owner 2026-12-16: E applies only while an allied SEA seat starts on our water body. The
+    // check reads the roster once every 30 s until a partner is found, then stays on.
+    int jointState=0;
+    int jointFrame=-100000;
+    int HomeBody(const AIFloat3 &in start) {
+        int body=aiBattle.WaterBody(start,false);
+        for (int ring=1;ring<=12 && body<0;++ring) {
+            const float r=128.0f*ring;
+            for (int a=0;a<16 && body<0;++a) {
+                const float angle=a*0.3926991f;
+                const AIFloat3 q(start.x+r*cos(angle),0,start.z+r*sin(angle));
+                if (q.x<0 || q.z<0 || q.x>=AiTerrainWidth() || q.z>=AiTerrainHeight()) continue;
+                body=aiBattle.WaterBody(q,false);
+            }
+        }
+        return body;
+    }
+    bool JointSeaActive() {
+        if (!Global::RoleSettings::Sea::JointSeaPacket || Global::AISettings::Role!=AiRole::SEA) return false;
+        if (jointState==1) return true;
+        if (ai.frame-jointFrame<30*SECOND) return false;
+        jointFrame=ai.frame;
+        const int own=HomeBody(Global::Map::StartPos);
+        if (own<0) return false;
+        array<Team::Roster::Entry@>@ all=Team::Roster::All();
+        string partners="";
+        for (uint i=0;all !is null && i<all.length();++i) {
+            Team::Roster::Entry@ e=all[i];
+            if (e is null || e.teamId==ai.teamId || e.role!=AiRole::SEA) continue;
+            if (HomeBody(e.startPos)==own) partners+=(partners.isEmpty() ? "" : ",")+e.teamId;
+        }
+        if (!partners.isEmpty()) {
+            jointState=1;
+            GenericHelpers::LogUtil("[SEA][Joint] allied SEA on body="+own+" teams="+partners
+                +": shared fleet strength and packet muster on",1);
+        }
+        return jointState==1;
+    }
+    // Every allied (ours included) armed ship on the body, from the shared sea snapshot.
+    float AllianceFleetMetal(int body) {
+        float metal=0;
+        const int count=aiBattle.GetSeaForceCount();
+        for (int i=0;i<count;++i) {
+            const int flags=aiBattle.GetSeaForceFlags(i);
+            if ((flags&1)==0 || (flags&8)!=0 || aiBattle.GetSeaForceBody(i)!=body) continue;
+            metal+=aiBattle.GetSeaForceCost(i);
+        }
+        return metal;
+    }
+    // Allied armed ships (not ours) at this packet's rally; they count toward its minimum.
+    int AlliedHullsAtRally(FleetPacket@ packet) {
+        if (packet is null || packet.lightAssault || packet.phase==3 || !JointSeaActive()) return 0;
+        const float radius=Global::RoleSettings::Sea::JointSeaPacketRadius;
+        int hulls=0;
+        const int count=aiBattle.GetSeaForceCount();
+        for (int i=0;i<count;++i) {
+            const int flags=aiBattle.GetSeaForceFlags(i);
+            if ((flags&1)==0 || (flags&8)!=0 || aiBattle.GetSeaForceBody(i)!=packet.body) continue;
+            if (ai.GetTeamUnit(aiBattle.GetSeaForceId(i)) !is null) continue;
+            if (MapHelpers::SqDist(aiBattle.GetSeaForcePos(i),packet.point)<=radius*radius) ++hulls;
+        }
+        return hulls;
+    }
     AIFloat3 PacketRallyPoint(FleetPacket@ packet,CCircuitUnit@ unit,int body) {
         const AIFloat3 fallback=unit is null ? Global::Map::StartPos : unit.GetPos(ai.frame);
         if (packet is null || packet.lightAssault || unit is null) return fallback;
+        AIFloat3 forward;
+        if (ForwardMexRally(body,forward)) {
+            GenericHelpers::LogUtil("[SEA][Packet] forward-rally body="+body+" mode=mex"
+                +" rally="+int(forward.x)+","+int(forward.z)
+                +" goal="+int(packet.focus.x)+","+int(packet.focus.z),1);
+            return forward;
+        }
         const AIFloat3 home=SeaRR04Combat::RecoveryHome(unit);
         const AIFloat3 goal=packet.focus;
         if (home.x<0 || !SeaSquads::ValidEndpoint(body,goal)) return fallback;
@@ -859,7 +1005,8 @@ namespace SeaCombat {
         if (packet is null || packet.lightAssault || packet.phase==3) return true;
         const float share=Global::RoleSettings::Sea::FleetStrengthAttackShare;
         const float enemy=LastEnemyFleet(packet.body);
-        const float own=OwnFleetMetal(packet.body);
+        const bool joint=JointSeaActive();
+        const float own=joint ? AllianceFleetMetal(packet.body) : OwnFleetMetal(packet.body);
         const bool ready=SeaMath::FleetStrengthAllowsAttack(enemy,own,share);
         const string key=""+packet.body;
         int64 logged64=-100000; if (strengthHoldLog.exists(key)) strengthHoldLog.get(key,logged64);
@@ -871,7 +1018,7 @@ namespace SeaCombat {
             GenericHelpers::LogUtil("[SEA][Strength] holding body="+packet.body
                 +" ships="+packet.ids.length()+" enemyFleet="+int(enemy)
                 +" seenAgo="+((ai.frame-seen)/SECOND)+"s ownFleet="+int(own)
-                +" share="+share,1);
+                +" share="+share+" joint="+(joint ? 1 : 0),1);
         } else if (ready && logged>=0 && enemy>0) {
             strengthHoldLog.set(key,int64(-100000));
             GenericHelpers::LogUtil("[SEA][Strength] attack body="+packet.body
@@ -1177,7 +1324,7 @@ namespace SeaCombat {
             for (uint i=0;i<units.length();++i)
                 if (units[i] !is null && PacketHull(units[i])) ids.insertLast(units[i].id);
         }
-        if (!homeDefense && ids.length()<uint(PacketMinimum(packet))) return false;
+        if (!homeDefense && int(ids.length())+AlliedHullsAtRally(packet)<PacketMinimum(packet)) return false;
         if (homeDefense && ids.length()==0) return false;
         if (!homeDefense && !PacketTierTwoReady(packet)) {
             LogPacketTierTwoHold(packet);
@@ -1323,10 +1470,14 @@ namespace SeaCombat {
             const bool harborReleaseReady=harborDefense
                 && ai.frame-packet.started
                     >=AiMax(0,Global::RoleSettings::Sea::FleetHarborReleaseSeconds)*SECOND;
-            if (!harborDefense && packet.ids.length()<uint(minimum)) {
+            const int allied=AlliedHullsAtRally(packet);
+            if (!harborDefense && int(packet.ids.length())+allied<minimum) {
                 LogPacketWaveHold(packet);
                 continue;
             }
+            if (!harborDefense && allied>0 && int(packet.ids.length())<minimum)
+                GenericHelpers::LogUtil("[SEA][Joint] packet body="+packet.body+" ships="+packet.ids.length()
+                    +" alliedAtRally="+allied+" required="+minimum,1);
             if (!harborDefense && packet.phase==0 && !PacketTierTwoReady(packet)) {
                 LogPacketTierTwoHold(packet);
                 continue;
@@ -1619,6 +1770,7 @@ namespace SeaCombat {
         waveRearmUnits.deleteAll();
         legionHoverHold.deleteAll();
         lastEnemyFleetMetal.deleteAll(); lastEnemyFleetFrame.deleteAll(); strengthHoldLog.deleteAll(); inboundLogged.deleteAll();
+        forwardRallyX.deleteAll(); forwardRallyZ.deleteAll(); jointState=0; jointFrame=-100000;
         for (uint i=0;i<owned.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
             if (unit !is null) unit.SetRetreatWaypoint(AIFloat3(0,0,0),-1,-1);

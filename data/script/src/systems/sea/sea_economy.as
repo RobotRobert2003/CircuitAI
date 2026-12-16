@@ -95,6 +95,7 @@ namespace SeaEconomy {
     }
     bool NeedsConverter(CCircuitDef@ d) {
         if (d is null) return false;
+        if (MetalStarvedEnergyFloat()) { ConversionRefused("metal-starved-before-t2"); return false; }
         if (Global::RoleSettings::Sea::ContinuousEconomy && (aiEconomyMgr.energy.storage<=0
             || aiEconomyMgr.energy.current<aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyStorageLowPercent)) return false;
         int pending=0;
@@ -516,14 +517,45 @@ namespace SeaEconomy {
         }
         return energy;
     }
+    // Owner 2026-12-16: T1 hulls need about 7 energy per metal and the opening metal comes from
+    // mexes, so until the T2 shipyard stands SEA aims lower (EnergyPerMetalT1,
+    // TidalEnergyIncomeMinimumT1) and builds no tidal or converter while metal starves and
+    // energy floats (T1MetalStarvedEnergyGate). Both fall back to the old values when 0/off.
+    bool BeforeT2() {
+        return !SeaFactories::T2Finished(Global::AISettings::Side);
+    }
+    float EnergyPerMetalNow() {
+        const float t1=Global::RoleSettings::Sea::EnergyPerMetalT1;
+        return t1>0 && BeforeT2() ? t1 : Global::RoleSettings::Sea::EnergyPerMetal;
+    }
+    float TidalIncomeMinimum() {
+        const float t1=Global::RoleSettings::Sea::TidalEnergyIncomeMinimumT1;
+        return t1>0 && BeforeT2() ? t1 : Global::RoleSettings::Sea::TidalEnergyIncomeMinimum;
+    }
+    int starvedLogFrame=-100000;
+    bool MetalStarvedEnergyFloat() {
+        if (!Global::RoleSettings::Sea::T1MetalStarvedEnergyGate || !BeforeT2()) return false;
+        const bool starved=aiEconomyMgr.metal.storage>0 && aiEconomyMgr.energy.storage>0
+            && aiEconomyMgr.metal.current<aiEconomyMgr.metal.storage*Global::RoleSettings::Sea::MetalStarvedBankShare
+            && aiEconomyMgr.energy.current>aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyFloatBankShare;
+        if (starved && ai.frame-starvedLogFrame>=30*SECOND) {
+            starvedLogFrame=ai.frame;
+            GenericHelpers::LogUtil("[SEA][Energy] metal starved, energy floating: no new tidal or converter metal="
+                +int(aiEconomyMgr.metal.current)+"/"+int(aiEconomyMgr.metal.storage)
+                +" energy="+int(aiEconomyMgr.energy.current)+"/"+int(aiEconomyMgr.energy.storage),1);
+        }
+        return starved;
+    }
     float HomeEnergyTarget() {
         // Product-aware floor plus growth and a recoverable energy buffer.
         // Preserve the growth floor even when cheap hulls use little energy;
         // observed energy-hungry products may raise it, never remove expansion.
-        const float ratio=AiMax(Global::RoleSettings::Sea::EnergyPerMetal,productionEnergyPerMetal+4.0f);
+        // A starved metal bank with floating energy wants no more energy: the target is met.
+        if (MetalStarvedEnergyFloat()) return AiMin(aiEconomyMgr.energy.income,TidalIncomeMinimum());
+        const float ratio=AiMax(EnergyPerMetalNow(),productionEnergyPerMetal+4.0f);
         const float mi=aiEconomyMgr.metal.income;
         const float needed=mi*ratio+80.0f+AiMax(0.0f,aiEconomyMgr.energy.storage*.1f-aiEconomyMgr.energy.current)/AiMax(1.0f,Global::RoleSettings::Sea::EnergyBufferSeconds);
-        const float opening=AiMin(Global::RoleSettings::Sea::TidalEnergyIncomeMinimum,AiMax(250.0f,needed));
+        const float opening=AiMin(TidalIncomeMinimum(),AiMax(250.0f,needed));
         // Conversion is a continuing consumer. Grow one funded energy increment
         // after existing capacity can absorb it, instead of stopping at 1200 E/s.
         int pending=0;

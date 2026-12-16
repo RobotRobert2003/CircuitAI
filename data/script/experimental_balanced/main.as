@@ -502,6 +502,18 @@ namespace Main {
         Global::RoleSettings::Sea::RecoveryMetalLowFraction = 0.25f;
         Global::RoleSettings::Sea::RecoveryMetalResumeFraction = 0.25f;
         Global::RoleSettings::Sea::TidalEnergyIncomeMinimum = 2400.0f;
+        // Owner 2026-12-16 (Glacial Gap 12-15 replay): SEA grabs and holds water mexes early with T1
+        // construction ships and pushes with its fleet (src/settings/roles/sea.as explains each).
+        Global::RoleSettings::Sea::KeepOwnMexes = true;            // A
+        Global::RoleSettings::Sea::ExpansionFirstWorkers = 2;        // B
+        Global::RoleSettings::Sea::ExpansionSpotsPerWorker = 3;
+        Global::RoleSettings::Sea::ExpansionWorkforceSeconds = 540;
+        Global::RoleSettings::Sea::ExpansionWorkerCap = 5;
+        Global::RoleSettings::Sea::EnergyPerMetalT1 = 10.0f;         // C
+        Global::RoleSettings::Sea::TidalEnergyIncomeMinimumT1 = 600.0f;
+        Global::RoleSettings::Sea::T1MetalStarvedEnergyGate = true;
+        Global::RoleSettings::Sea::FleetRallyForwardMex = true;      // D
+        Global::RoleSettings::Sea::JointSeaPacket = true;            // E
         // Ally clear message protocol (owner, 2026-10-17; src/systems/team/ally_clear.as), used here by T3 unstick
         Global::Team::AllyClearEnabled = true;
         // T3 unstick (owner, 2026-10-20): a T3 that stops moving while ordered out is freed by reclaiming the T1 porc,

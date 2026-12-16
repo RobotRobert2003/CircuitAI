@@ -393,6 +393,17 @@ namespace Sea {
             float FleetFormationLeash = 0.0f;
             float FleetRallyLaneFraction = .20f;
             int FleetRallyWaitSeconds = 60;
+            // Owner 2026-12-16: a main-fleet packet assembles at the furthest-forward water mex cluster
+            // on our half of its water body (replaces the lane-fraction rally; that stays the fallback).
+            // A spot is on our half while its share of (ally start + enemy start) distance from the
+            // nearest allied start is at most FleetRallyForwardShare.
+            bool FleetRallyForwardMex = false;
+            float FleetRallyForwardShare = 0.50f;
+            // Owner 2026-12-16: only when an allied SEA seat shares this water body, the strength gate
+            // counts every allied armed ship on the body, and a packet counts allied armed ships at its
+            // rally toward its minimum, so the two SEA seats assemble and launch as one group.
+            bool JointSeaPacket = false;
+            float JointSeaPacketRadius = 900.0f;
             float FleetEnemyBaseHelpRadius = 1000.0f;
             float FleetCohortRadius = 720.0f;
             int FleetCohortMaximum = 24;
@@ -663,6 +674,28 @@ namespace Sea {
             float ExpansionEscortMetal = 600.0f; // nearby combat ships required toward the contested frontier
             int ExpansionRetrySeconds = 10;
             float ExpansionSurfaceIncome = 30.0f; // torpedoes first; funded surface towers later
+            // Owner 2026-12-16 (Glacial Gap 12-15): SEA keeps the mexes it builds (almost all water mexes).
+            // With D-387 capture on, a forward water mex past the ownership window went to the AIR seat
+            // nearest to it, which has no navy to hold it. true turns capture off for this SEA seat only.
+            bool KeepOwnMexes = false;
+            // Owner 2026-12-16: the first N T1 construction ships all take the expansion job
+            // (1 = the even three-way split), then the split resumes.
+            int ExpansionFirstWorkers = 1;
+            // Owner 2026-12-16: until ExpansionWorkforceSeconds, recruit one more expansion ship per
+            // this many water mex spots on our half of the home water we have no mex on (0 = off),
+            // up to ExpansionWorkerCap expansion ships in all.
+            int ExpansionSpotsPerWorker = 0;
+            int ExpansionWorkforceSeconds = 0;
+            int ExpansionWorkerCap = 5;
+            // Owner 2026-12-16: before the T2 shipyard stands, the home energy target uses these
+            // (0 = EnergyPerMetal / TidalEnergyIncomeMinimum as before).
+            float EnergyPerMetalT1 = 0.0f;
+            float TidalEnergyIncomeMinimumT1 = 0.0f;
+            // Owner 2026-12-16: before the T2 shipyard stands, no new tidal or converter while the metal
+            // bank is under MetalStarvedBankShare and the energy bank over EnergyFloatBankShare.
+            bool T1MetalStarvedEnergyGate = false;
+            float MetalStarvedBankShare = 0.10f;
+            float EnergyFloatBankShare = 0.50f;
             // Role switch cadence (seconds)
             int MinAiSwitchTime = 20;
             int MaxAiSwitchTime = 60;

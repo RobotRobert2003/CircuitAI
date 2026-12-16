@@ -1293,6 +1293,8 @@ namespace SeaBuild {
             IUnitTask@ reclaim=FundT2EconomyWithTidals(u);
             if (reclaim !is null) return reclaim;
         }
+        // Owner 2026-12-16: before T2, starved metal with floating energy builds neither.
+        if (!advanced && SeaEconomy::MetalStarvedEnergyFloat()) return null;
         const bool energyReady=aiEconomyMgr.energy.storage>0
             && aiEconomyMgr.energy.current>=aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyStorageLowPercent;
         const int project=SeaMath::EconomyProject(advanced,SeaEconomy::EnergyDeficit(),SeaEconomy::MetalDeficit(),
@@ -1348,7 +1350,7 @@ namespace SeaBuild {
         CCircuitDef@ converter=ai.GetCircuitDef(SeaConstructor::IsT2(u.circuitDef)
             ? UnitHelpers::GetAdvNavalEnergyConverterNameForSide(side) : UnitHelpers::GetNavalEnergyConverterNameForSide(side));
         const float draw=aiEconomyMgr.GetEnergyUse(converter);
-        if (converter !is null && u.circuitDef.CanBuild(converter)
+        if (converter !is null && u.circuitDef.CanBuild(converter) && !SeaEconomy::MetalStarvedEnergyFloat()
             && SeaMath::ConversionReady(aiEconomyMgr.IsMetalMap(),aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,
                 ai.GetTeamRulesParam("mmLevel",.75f),aiEconomyMgr.energy.income,
                 Global::RoleSettings::Sea::BuildT1ConvertersMinimumEnergyIncome,gap,draw,pending,
