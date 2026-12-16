@@ -125,7 +125,10 @@ namespace LolCannon {
     float HazardHeavyMargin = 400.0f;
     array<string> HazardBombard = { "armbrtha", "corint", "leglrpc" };
     float HazardBombardMargin = 200.0f;
-    int HazardStructureLosses = 2;
+    // 0 = off. Headless Glitters 12-16: with 2 losses in 1200 / 120 s, raids on our base flagged 223 and
+    // 282 of the candidates (no site at all); the loss carries no attacker, so it cannot tell shelling
+    // from a bomber pass. Long-range shelling is HazardBombard's reach, live fights SiteSafety's.
+    int HazardStructureLosses = 0;
     float HazardLossRadius = 1200.0f;
     int HazardLossSeconds = 120;
     // owner 2026-11-23 (Baryon Tar Lake: a Calamity opened on an AFUS behind a ridge): the
