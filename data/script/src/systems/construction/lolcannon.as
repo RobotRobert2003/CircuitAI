@@ -1657,6 +1657,8 @@ namespace LolCannon {
         int skipArc = 0, skipCover = 0, skipHazard = 0;
         string firstArc = "", siteArc = "", firstCover = "", firstHazard = "";
         AIFloat3 coverAim(-1.0f, 0.0f, -1.0f);   // under the gate: the nearest start the candidate hits
+        // the clearing candidates' targets: starts, plus (under the gate) each kept candidate's nearest start hit
+        array<AIFloat3> clrTargets = starts;
         refusedGun = 0; shortTurrets = 0; bestTurrets = 0;
         bool found = false;
         skipResource = 0; skipLayout = 0; skipFailed = 0;
@@ -1711,10 +1713,12 @@ namespace LolCannon {
                 siteArc = arcWhy;
             }
             const bool keepForClear = int(clr.length()) < clearKeep && !LolCannonClear::Failed(best[i]);
+            int clrT = bestS[i];
+            if (keepForClear && gate && coverAim.x >= 0.0f) { clrTargets.insertLast(coverAim); clrT = int(clrTargets.length()) - 1; }
             const int layoutSkips = skipLayout;
             if (!GunGroundFree(gun, best[i], bestF[i])) {
                 if (keepForClear && skipLayout > layoutSkips) {
-                    clr.insertLast(best[i]); clrF.insertLast(bestF[i]); clrS.insertLast(bestS[i]); clrD.insertLast(bestD[i]);
+                    clr.insertLast(best[i]); clrF.insertLast(bestF[i]); clrS.insertLast(clrT); clrD.insertLast(bestD[i]);
                 }
                 continue;
             }
@@ -1723,7 +1727,7 @@ namespace LolCannon {
             if (IsFront() && !Global::LolCannon::ClearPreferOpen && !clearTried && clr.length() > 0 && sqrt(bestD[i]) > sqrt(clrD[0]) + Global::LolCannon::ClearPreferElmos) {
                 clearTried = true;
                 const float within = sqrt(bestD[i]) - Global::LolCannon::ClearPreferElmos;
-                if (PickClear(gun, nano, st, clr, clrF, clrS, clrD, starts, targetWhy + backWhy, within * within)) {
+                if (PickClear(gun, nano, st, clr, clrF, clrS, clrD, clrTargets, targetWhy + backWhy, within * within)) {
                     LolCannonClear::Log("clearing instead of the free candidate at (" + int(best[i].x) + ", " + int(best[i].z) + "), "
                         + int(sqrt(bestD[i])) + " from home");
                     break;
@@ -1732,12 +1736,12 @@ namespace LolCannon {
             ++scored;
             const float score = GroundScore(gun, nano, st, best[i], bestF[i]);
             if (score < Global::LolCannon::SiteMinScore) {
-                if (keepForClear) { clr.insertLast(best[i]); clrF.insertLast(bestF[i]); clrS.insertLast(bestS[i]); clrD.insertLast(bestD[i]); }
+                if (keepForClear) { clr.insertLast(best[i]); clrF.insertLast(bestF[i]); clrS.insertLast(clrT); clrD.insertLast(bestD[i]); }
                 continue;
             }
             ++tried;
             found = TrySite(gun, nano, st, best[i], bestF[i], layoutOn);
-            if (!found && keepForClear) { clr.insertLast(best[i]); clrF.insertLast(bestF[i]); clrS.insertLast(bestS[i]); clrD.insertLast(bestD[i]); }
+            if (!found && keepForClear) { clr.insertLast(best[i]); clrF.insertLast(bestF[i]); clrS.insertLast(clrT); clrD.insertLast(bestD[i]); }
             if (found) {
                 // the turret block and the storage strip stand beside the cannon: under porc they die first.
                 // owner 2026-11-15: every footprint of the layout is checked, and a site in a barred
@@ -1782,7 +1786,7 @@ namespace LolCannon {
         }
         if (!layoutOn) aiTerrainMgr.SetLayoutEnabled(false);
         // owner 2026-11-18: no free site; the nearest blocked one our crews may clear starts a round
-        if (!found && clr.length() > 0 && !LolCannonClear::Active()) PickClear(gun, nano, st, clr, clrF, clrS, clrD, starts, targetWhy + backWhy, 1.0e30f);
+        if (!found && clr.length() > 0 && !LolCannonClear::Active()) PickClear(gun, nano, st, clr, clrF, clrS, clrD, clrTargets, targetWhy + backWhy, 1.0e30f);
         if (!found)
             GenericHelpers::LogUtil("[LolCannon] no site for " + gun.GetName() + " (range " + int(range) + ") just inside reach of "
                 + starts.length() + " enemy start(s): " + best.length() + " candidates (" + heightSkips + " ring spots out of height-aware reach), " + scored + " scored, " + tried
