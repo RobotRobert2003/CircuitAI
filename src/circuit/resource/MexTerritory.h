@@ -66,6 +66,7 @@ struct Entrant {
     float combatSpeed = 0.f;
     int combatReadyFrame = 0;
     bool laneSpots = false;                // may claim lane clusters (FRONT, SUPPORT)
+    bool groundWalker = false;             // the ground class walks (a land constructor), whether or not its field reaches the spot
     int lane = -1;                         // lane this claimant's route belongs to
 };
 struct Inputs {
@@ -80,6 +81,7 @@ struct Inputs {
     bool forward = false;                  // the cluster lies past its lane's midpoint
     bool window = true;                    // the land window (MexOwnershipSeconds) still runs
     bool theatreWindow = true;             // the sea/race window (MexTheatreSeconds) still runs
+    bool dryLand = false;                  // the spot is above the water line
     float framesPerSecond = 30.f;
 };
 struct Result {
@@ -127,10 +129,18 @@ inline Result Resolve(const Inputs& in) {
     const auto ground = [](const Entrant& e) { return e.groundDistance; };
     const auto cls = [](const Entrant& e) { return e.classDistance; };
     // 1. Home: the land spots around a commander belong to that seat, SEA included.
-    if (in.window && (out.mask & LAND)) {
-        const int home = nearest(ground, [&](const Entrant& e) {
-            return std::isfinite(e.groundDistance) && e.startDistance2D <= in.homeRadius; });
-        if (home >= 0) { out.rule = Rule::HOME; out.owner = home; return out; }
+    // A dry spot beside a walking start is home even when the terrain areas
+    // leave its patch out (Serene Caldera 2026-12-15: the TECH starts stand on
+    // land too small for an area, so no ground field reached their own three
+    // spots; they resolved air-only and every opening mex went to the AIR ally).
+    const auto homeDistance = [](const Entrant& e) {
+        return std::isfinite(e.groundDistance) ? e.groundDistance : e.startDistance2D; };
+    const auto homeSeat = [&](const Entrant& e) {
+        return e.startDistance2D <= in.homeRadius
+            && (std::isfinite(e.groundDistance) || (e.groundWalker && in.dryLand)); };
+    if (in.window && ((out.mask & LAND) || in.dryLand)) {
+        const int home = nearest(homeDistance, homeSeat);
+        if (home >= 0) { out.mask |= LAND; out.rule = Rule::HOME; out.owner = home; return out; }
     }
     // 3. Sea: water a SEA claimant's ships reach is that claimant's by sailing distance.
     if (in.theatreWindow && (out.mask & NAVAL)) {
@@ -174,6 +184,12 @@ inline Result Resolve(const Inputs& in) {
         out.rule = Rule::LAND_WALK;
         out.owner = nearest(ground, [](const Entrant&) { return true; });
         return out;
+    }
+    // After the land window a dry spot beside an unmapped walking start stays
+    // that seat's, as the horizontal start split does for every mapped spot.
+    if (!in.window && in.dryLand) {
+        const int home = nearest(homeDistance, homeSeat);
+        if (home >= 0) { out.mask |= LAND; out.rule = Rule::OPEN_LAND; out.owner = home; return out; }
     }
     // After the theatre window: the nearest claimant whose class stands there.
     if (!in.theatreWindow) {

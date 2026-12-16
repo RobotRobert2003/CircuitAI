@@ -932,6 +932,7 @@ void CEconomyManager::RebuildMexTerritory() {
                 e.combatDistance = MexStance(f, claim.combatDef, pos, std::max(pitch, fdef->GetBuildDistance()));
             }
             e.laneSpots = claim.laneSpots;
+            e.groundWalker = gdef != nullptr && MexTheatreKind(claim.groundDef) == mex_territory::LAND;
             e.lane = claim.lane;
             in.entrants.push_back(e);
         }
@@ -947,6 +948,7 @@ void CEconomyManager::RebuildMexTerritory() {
             // A class without build power is a combat class: it can hold the ground.
             if (!(edef->GetWorkerTime() > 0.f)) in.enemyCombatSeconds = std::min(in.enemyCombatSeconds, at);
         }
+        in.dryLand = data->GetElevationAt(pos.x, pos.z) > 0.f;
         const int cluster = mexSpotCluster[i];
         in.lane = cluster >= 0 && std::size_t(cluster) < mexLanes.clusterLane.size() ? mexLanes.clusterLane[cluster] : -1;
         in.forward = in.lane >= 0 && mexLanes.clusterForward[cluster] != 0;
