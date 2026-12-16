@@ -286,6 +286,7 @@ namespace LolCannon {
     // owner 2026-12-15: a site given up is replaced only by one nearer home (SiteSafety::StepBackElmos), and
     // the crews wait at home until a moved (or fought-over) site is safe
     float stepCap = -1.0f;           // no site further from home than this (-1 none); reset per cannon
+    int stepCapFrame = -1;           // frame stepCap was last set (lifted StepCapResetSeconds later)
     SiteSafety::Hold hold;
 
     // the fire roster: def id -> tier 1..8, 0 none
@@ -1257,6 +1258,12 @@ namespace LolCannon {
 
     bool Plan()
     {
+        // owner 2026-12-15: the step-back limit lasts StepCapResetSeconds; then the search starts at the front again
+        if (SiteSafety::CapExpired(stepCap, stepCapFrame)) {
+            GenericHelpers::LogUtil("[LolCannon] the step-back cap " + int(stepCap) + " from home is lifted after "
+                + Global::SiteSafety::StepCapResetSeconds + " s (back level " + Level() + " -> 0): our forces may have moved forward", 1);
+            stepCap = -1.0f; stepCapFrame = -1; fails = 0;
+        }
         CCircuitDef@ gun = Gun();
         CCircuitDef@ nano = Nano();
         CCircuitDef@ st = Store();
@@ -2466,6 +2473,7 @@ namespace LolCannon {
         if (!rebuild && old.x >= 0.0f) {
             const float cap = AiMax(0.0f, oldHome - Global::SiteSafety::StepBackElmos);
             stepCap = (stepCap < 0.0f) ? cap : AiMin(stepCap, cap);
+            stepCapFrame = ai.frame;
         }
         // owner 2026-11-11: a lost cannon's own site is not avoided (its ground is restored
         // and close by is still good ground); only sites a first build moved back from are

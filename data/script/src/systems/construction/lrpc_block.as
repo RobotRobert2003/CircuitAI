@@ -136,6 +136,7 @@ namespace LrpcBlock {
     array<AIFloat3> failedSites;
     // owner 2026-12-15: step back, never forward; crews held home until a moved or fought-over site is safe
     float stepCap = -1.0f;           // no site further from home than this (-1 none); reset per block
+    int stepCapFrame = -1;           // frame stepCap was last set (lifted StepCapResetSeconds later)
     int backLevel = 0;               // rings SiteBackStep further from the anchor per level
     int siteMoves = 0;               // moves of this block's site (MaxSiteMoves)
     int clearRounds = 0;             // clearing rounds for this block (ClearMaxRounds)
@@ -498,6 +499,12 @@ namespace LrpcBlock {
 
     bool Plan()
     {
+        // owner 2026-12-15: the step-back limit lasts StepCapResetSeconds; then the search starts at the front again
+        if (SiteSafety::CapExpired(stepCap, stepCapFrame)) {
+            GenericHelpers::LogUtil("[LrpcBlock] the step-back cap " + int(stepCap) + " from home is lifted after "
+                + Global::SiteSafety::StepCapResetSeconds + " s (back level " + backLevel + " -> 0): our forces may have moved forward", 1);
+            stepCap = -1.0f; stepCapFrame = -1; backLevel = 0;
+        }
         CCircuitDef@ gun = Def(GUN);
         CCircuitDef@ nano = Def(NANO);
         if (gun is null || nano is null || anchor.x < 0.0f) return false;
@@ -593,7 +600,7 @@ namespace LrpcBlock {
 
     void ResetStepBack()
     {
-        stepCap = -1.0f; backLevel = 0; siteMoves = 0; clearRounds = 0;
+        stepCap = -1.0f; stepCapFrame = -1; backLevel = 0; siteMoves = 0; clearRounds = 0;
         hold.End(); holdMoved.deleteAll();
     }
 
@@ -806,6 +813,7 @@ namespace LrpcBlock {
         failedSites.insertLast(old);
         const float cap = AiMax(0.0f, oldHome - Global::SiteSafety::StepBackElmos);
         stepCap = (stepCap < 0.0f) ? cap : AiMin(stepCap, cap);
+        stepCapFrame = ai.frame;
         ++siteMoves;
         site = AIFloat3(-1.0f, 0.0f, -1.0f);
         if (!PlanBack()) {

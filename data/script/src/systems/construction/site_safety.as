@@ -175,6 +175,13 @@ namespace SiteSafety {
         return Route(home, p);
     }
 
+    // The step-back limit set at frame `since` has run StepCapResetSeconds (owner 2026-12-15: reset every
+    // 3 minutes, in case repeated cancellations pushed it back and our forces moved forward again)
+    bool CapExpired(float cap, int since)
+    {
+        return cap >= 0.0f && since >= 0 && ai.frame - since >= Global::SiteSafety::StepCapResetSeconds * SECOND;
+    }
+
     // ------------------------------------------------------------ the hold (one per program)
 
     class Hold {

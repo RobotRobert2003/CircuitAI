@@ -24,6 +24,9 @@ namespace SiteSafety {
     // A site moved after a give-up (losses, threat, porc) is never further from home than the one it
     // replaces minus StepBackElmos; with none so near, the search steps back further at once.
     float StepBackElmos = 150.0f;
+    // Owner 2026-12-15: the step-back limit (and the deeper back level it pushed the search to) is
+    // lifted StepCapResetSeconds after it was last set, in case our forces have moved forward again.
+    int StepCapResetSeconds = 180;
     // After a move (or a fight at the site before anything stands), the crews wait at home until
     // the site has been safe HoldQuietSeconds in a row; HoldMaxSeconds unsafe moves it one step back.
     int HoldQuietSeconds = 20;
