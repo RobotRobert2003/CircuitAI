@@ -371,7 +371,8 @@ namespace MexClaim {
             if (spot !is null && spot.aiRole == AiRole::SEA) sea.insertLast(spot.pos);
         }
         aiEconomyMgr.SetMexSeaLane(sea, Global::RoleSettings::MexClaim::SeaLaneDistance,
-            Global::RoleSettings::MexClaim::SeaLaneSlack, Global::RoleSettings::MexClaim::HomeRadius);
+            Global::RoleSettings::MexClaim::SeaLaneSlack, Global::RoleSettings::MexClaim::HomeRadius,
+            Global::RoleSettings::MexClaim::SeaLaneMaxIsland);
     }
 
     // Roster::Update, every 30 frames: recompute, re-announce on a change,

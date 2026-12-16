@@ -597,13 +597,14 @@ void CEconomyManager::SetMexCorridor(int team, const std::vector<AIFloat3>& poin
     mexTerritoryDirty = true;
 }
 
-void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius) {
+void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland) {
     std::vector<AIFloat3> spots;
     for (const auto& q : seaSpots) if (ValidMexPosition(q)) spots.push_back(q);
     const float distance = std::isfinite(laneDistance) ? std::clamp(laneDistance, 0.f, 4096.f) : 0.f;
     const float margin = std::isfinite(slack) ? std::clamp(slack, 0.f, 2.f) : 0.15f;
     const float home = std::isfinite(homeRadius) ? std::clamp(homeRadius, 0.f, 8192.f) : 900.f;
-    const bool same = distance == mexSeaLaneDistance && margin == mexSeaLaneSlack && home == mexSeaLaneHome
+    const float island = std::isfinite(maxIsland) ? std::max(0.f, maxIsland) : 0.f;
+    const bool same = distance == mexSeaLaneDistance && margin == mexSeaLaneSlack && home == mexSeaLaneHome && island == mexSeaLaneMaxIsland
         && spots.size() == mexSeaSpots.size()
         && std::equal(spots.begin(), spots.end(), mexSeaSpots.begin(), [](const AIFloat3& a, const AIFloat3& b) { return a.SqDistance2D(b) < 1.f; });
     if (same) return;
@@ -611,6 +612,7 @@ void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float
     mexSeaLaneDistance = distance;
     mexSeaLaneSlack = margin;
     mexSeaLaneHome = home;
+    mexSeaLaneMaxIsland = island;
     mexSeaEnemyFields.clear();
     mexTerritoryDirty = true;
 }
@@ -722,16 +724,20 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         if (home) continue;
         const int c = terrain->GetSectorIndex(pos), cx = c % width, cz = c / width;
         bool reached = false;
+        float islandShare = 0.f;   // percent of the map: the largest walking area on the spot's island
         const int wr = int(walkRange / pitch) + 1;
         for (int z = std::max(0, cz - wr); z <= std::min(height - 1, cz + wr) && !reached; ++z)
             for (int x = std::max(0, cx - wr); x <= std::min(width - 1, cx + wr) && !reached; ++x) {
                 const int i = z * width + x;
                 const auto* area = walkSectors[i].area;
-                if (area == nullptr || startAreas.find(area) == startAreas.end()) continue;
+                if (area == nullptr) continue;
                 const auto& q = data->sector[i].position;
-                if (std::hypot(q.x - pos.x, q.z - pos.z) <= walkRange) reached = true;
+                if (std::hypot(q.x - pos.x, q.z - pos.z) > walkRange) continue;
+                if (startAreas.find(area) != startAreas.end()) reached = true;
+                else islandShare = std::max(islandShare, area->percentOfMap);
             }
         if (reached) continue;
+        if (mexSeaLaneMaxIsland > 0.f && islandShare * 0.01f * float(cells) * pitch * pitch > mexSeaLaneMaxIsland) continue;
         int chosen = -1; float bestHarbour = mex_navigation::Unreachable;
         const int lr = int(mexSeaLaneDistance / pitch) + 1;
         for (const auto& lane : lanes) {

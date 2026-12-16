@@ -43,6 +43,9 @@ namespace RoleSettings {
             bool SeaLaneIslands = false;        // experimental_balanced switches it on
             float SeaLaneDistance = 500.0f;     // calibrated on The Rock Jungle (371-419 elmos)
             float SeaLaneSlack = 0.15f;
+            // Islands larger than this (elmos squared, 0 = no cap) keep the other rules. 2.0M keeps
+            // the small lane islets (Rock Jungle 0.2-0.53M) and leaves Erebos Lakes' 4.9M centre island out.
+            float SeaLaneMaxIsland = 2000000.0f;
         }
         /******************** MEX UPGRADE PRIORITY ********************/
         // A mex upgrade is the best metal-per-metal available and spots are

@@ -145,8 +145,9 @@ public:
 	// A dry spot on an island no walking unit reaches, within laneDistance of
 	// the sea lane between an allied SEA seat's harbour and an enemy SEA spot,
 	// is that seat's all game (rule SEA_LANE); capture gives it there. Empty
-	// spots or laneDistance <= 0 switch it off.
-	void SetMexSeaLane(const std::vector<springai::AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius);
+	// spots or laneDistance <= 0 switch it off. maxIsland (elmos squared, 0 = no
+	// cap) leaves bigger islands to the other rules (Erebos Lakes' centre, 4.9M).
+	void SetMexSeaLane(const std::vector<springai::AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland);
 	int MexSeaLaneSpotCount() const { return mexSeaLaneSpots; }
 	// D-072: a metal spot belongs to the team whose start position is nearest
 	// to it; the script feeds the allies' starts (the roster) and the ally-aware
@@ -661,7 +662,7 @@ private:
 	// Owner 2026-12-16: sea-lane islands (SetMexSeaLane). Enemy sailing fields by
 	// naval class, rebuilt with the territory; per-spot SEA_LANE owner.
 	std::vector<springai::AIFloat3> mexSeaSpots;
-	float mexSeaLaneDistance = 0.f, mexSeaLaneSlack = 0.15f, mexSeaLaneHome = 900.f;
+	float mexSeaLaneDistance = 0.f, mexSeaLaneSlack = 0.15f, mexSeaLaneHome = 900.f, mexSeaLaneMaxIsland = 0.f;
 	std::map<int, SMexField> mexSeaEnemyFields;
 	int mexSeaLaneSpots = 0;
 	std::string mexSeaLaneLogged;
