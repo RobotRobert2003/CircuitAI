@@ -292,8 +292,36 @@ namespace DefendSalvage {
         }
         for (int k=int(orders.length())-1; k>=0; --k) if (orders[uint(k)] is null || orders[uint(k)].IsDead()) orders.removeAt(uint(k));
         shortfall=need;
+        Trade(need);
     }
     int shortfall = 0;
+
+    // Owner (via the project thread): "Built if bot or traded with similar constraints as other rez-bot trading
+    // gates." An AI with no T1 bot lab (a vehicle seat) asks an announced bot-lab ally through the rez bot sharing
+    // transport (rez_replenish.as), under the same gates: only while our own army is above RequestMinArmy, asking
+    // up to the tier level that army allows (RequestUpTo, from RequestHighArmy RequestHighUpTo), with our real army
+    // in the request so the donor applies its army tiers (GiftTierDonorArmy), its outstanding cap
+    // (ShareMaxOutstanding) and its own keep (ShareKeepMin), and at most once per RequestCooldownSeconds (the
+    // cooldown and the open ask level are shared with RezReplenish's own requests). Gifts arrive as idle rez bots
+    // and Claim takes them. O(rez bots) through RezReplenish::Scan (once per frame).
+    void Trade(int need) {
+        if (need<=0 || !Global::DefensiveGroups::SalvageProduce || !Global::RezReplenish::ShareEnabled) return;
+        RezReplenish::Scan();
+        if (RezReplenish::botLabs>0 || RezReplenish::cut) return;   // a bot lab here builds them (FactoryTask)
+        int cap=0;
+        if (RezReplenish::army>=Global::RezReplenish::RequestHighArmy) cap=Global::RezReplenish::RequestHighUpTo;
+        else if (RezReplenish::army>Global::RezReplenish::RequestMinArmy) cap=Global::RezReplenish::RequestUpTo;
+        const int have=RezReplenish::rezAll;
+        const int level=AiMin(cap,have+need);
+        if (level<=have) return;
+        if (ai.frame-RezReplenish::lastRequestFrame<Global::RezReplenish::RequestCooldownSeconds*SECOND) return;
+        const int donor=RezReplenish::_PickDonor();
+        if (donor<0) return;
+        RezReplenish::lastRequestFrame=ai.frame;
+        RezReplenish::askLevel=AiMax(RezReplenish::askLevel,level);
+        AiSendMessage(RezReplenish::MSG+"|req|"+have+"|"+(level-have)+"|"+int(RezReplenish::army)+"|"+level,donor);
+        Log("asked team "+donor+" for "+(level-have)+" rez bots (have "+have+", level "+level+", army "+int(RezReplenish::army)+", crews short "+need+")");
+    }
 
     // Factory::AiMakeTask through DefensiveGroups::FactoryTask: a T1 bot lab builds a rez bot while an active
     // crew is short after claiming every free one. O(orders).
