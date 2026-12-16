@@ -859,6 +859,15 @@ public:
 	// island ("" when it is fine). O(1) when the goal is fine.
 	bool SnapIslandGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to,
 			float radius, const char*& why);
+	// Owner 2026-12-16 (headless Rock Jungle / Salt Reef: 5-14% of battlegroup slots had a standable
+	// centre cell but the unit's footprint hung over a cliff edge, so the engine refused the spot and the
+	// unit pressed against the cliff): the whole footprint (unitdef xsize/zsize, every 16-elmo cell it
+	// touches) is on the unit's own ground island (shared island map; steep cells are island 0). Air,
+	// ships, no move type, unknown islands: true. O(footprint cells).
+	bool FootprintClear(CCircuitUnit* unit, const springai::AIFloat3& pos);
+	// The goal moved to the nearest point within radius whose footprint is clear (toward `from` on
+	// ties); false (to unchanged) when it already is clear or none is found. O(radius^2 / 256 x footprint).
+	bool SnapFootprintGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to, float radius);
 	// 0 = not standable, 65535 = unknown (air, too many islands), else the island id.
 	std::uint16_t GroundIslandAt(const CCircuitDef* cdef, const springai::AIFloat3& pos);
 	// Owner 2026-11-24: one 16-elmo slope-map cell test with the def's own move type (steep,
@@ -881,6 +890,11 @@ private:
 	bool GroundReachBudget();
 	struct SGroundIslands { std::vector<std::uint16_t> label; std::vector<int> size; int builtFrame = -1; };
 	const SGroundIslands* GetGroundIslands(int mobileId);
+	// FootprintClear's parts: the unit's island (own cell or a standable neighbour; 0 = none, 65535 = unknown)
+	// and whether every cell within `half` elmos of pos carries it.
+	std::uint16_t HomeIsland(CCircuitUnit* unit, const SGroundIslands*& gi);
+	bool FootprintOnIsland(const SGroundIslands* gi, std::uint16_t home, float x, float z, float half) const;
+	static float FootprintHalf(const CCircuitDef* cdef);
 	std::unordered_map<int, SGroundIslands> groundIslands;
 	std::vector<int> groundIslandQueue;
 	std::unordered_map<std::uint64_t, std::pair<int, std::int8_t>> groundPocketCache;  // key -> (expire, enclosed)

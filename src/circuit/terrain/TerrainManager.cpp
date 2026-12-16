@@ -8899,6 +8899,89 @@ const CTerrainManager::SGroundIslands* CTerrainManager::GetGroundIslands(int mob
 	return &gi;
 }
 
+float CTerrainManager::FootprintHalf(const CCircuitDef* cdef)
+{
+	// unitdef footprint in heightmap squares (8 elmo); half of the larger side
+	return 0.5f * float(std::max(cdef->GetDef()->GetXSize(), cdef->GetDef()->GetZSize())) * SQUARE_SIZE;
+}
+
+std::uint16_t CTerrainManager::HomeIsland(CCircuitUnit* unit, const SGroundIslands*& gi)
+{
+	gi = nullptr;
+	if ((unit == nullptr) || unit->GetCircuitDef()->IsAbleToFly()) return 65535;
+	const SMobileType* mt = GetMobileTypeById(unit->GetCircuitDef()->GetMobileId());
+	if ((mt == nullptr) || (!mt->canHover && (mt->maxElevation < 0.f))) return 65535;  // ships: not for them
+	gi = GetGroundIslands(unit->GetCircuitDef()->GetMobileId());
+	if (gi == nullptr) return 65535;
+	const std::vector<std::uint16_t>& lab = gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab.size()) / std::max(1, w);
+	auto at = [&](int x, int z) -> std::uint16_t {
+		return ((x < 0) || (z < 0) || (x >= w) || (z >= h)) ? std::uint16_t(0) : lab[z * w + x];
+	};
+	const AIFloat3& from = unit->GetPos(circuit->GetLastFrame());
+	const int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	std::uint16_t home = at(fx, fz);
+	for (int r = 1; (r <= 2) && (home == 0); ++r) {
+		for (int dz = -r; (dz <= r) && (home == 0); ++dz) {
+			for (int dx = -r; (dx <= r) && (home == 0); ++dx) home = at(fx + dx, fz + dz);
+		}
+	}
+	return home;
+}
+
+bool CTerrainManager::FootprintOnIsland(const SGroundIslands* gi, std::uint16_t home, float x, float z, float half) const
+{
+	const std::vector<std::uint16_t>& lab = gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab.size()) / std::max(1, w);
+	const int x0 = int(x - half) / GR_CELL, x1 = int(x + half - 1.f) / GR_CELL;
+	const int z0 = int(z - half) / GR_CELL, z1 = int(z + half - 1.f) / GR_CELL;
+	if ((x0 < 0) || (z0 < 0) || (x1 >= w) || (z1 >= h)) return false;
+	for (int cz = z0; cz <= z1; ++cz) {
+		for (int cx = x0; cx <= x1; ++cx) {
+			if (lab[cz * w + cx] != home) return false;
+		}
+	}
+	return true;
+}
+
+bool CTerrainManager::FootprintClear(CCircuitUnit* unit, const AIFloat3& pos)
+{
+	const SGroundIslands* gi;
+	const std::uint16_t home = HomeIsland(unit, gi);
+	if ((gi == nullptr) || (home == 0) || (home == 65535)) return true;
+	return FootprintOnIsland(gi, home, pos.x, pos.z, FootprintHalf(unit->GetCircuitDef()));
+}
+
+bool CTerrainManager::SnapFootprintGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius)
+{
+	const SGroundIslands* gi;
+	const std::uint16_t home = HomeIsland(unit, gi);
+	if ((gi == nullptr) || (home == 0) || (home == 65535)) return false;
+	const float half = FootprintHalf(unit->GetCircuitDef());
+	if (FootprintOnIsland(gi, home, to.x, to.z, half)) return false;
+	// candidates on a 16-elmo lattice through the goal, ring by ring; the first ring with a
+	// clear footprint wins (nearest the goal, toward the unit on ties)
+	const int rmax = std::max(1, int(radius) / GR_CELL);
+	for (int r = 1; r <= rmax; ++r) {
+		float bestScore = std::numeric_limits<float>::max();
+		AIFloat3 best;
+		for (int dz = -r; dz <= r; ++dz) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if ((std::abs(dx) != r) && (std::abs(dz) != r)) continue;
+				const AIFloat3 p(to.x + dx * GR_CELL, to.y, to.z + dz * GR_CELL);
+				if (!geom::is_in_map(p) || !FootprintOnIsland(gi, home, p.x, p.z, half)) continue;
+				const float score = p.SqDistance2D(to) + 0.0625f * p.SqDistance2D(from);
+				if (score < bestScore) { bestScore = score; best = p; }
+			}
+		}
+		if (bestScore < std::numeric_limits<float>::max()) {
+			to = best;
+			return true;
+		}
+	}
+	return false;
+}
+
 std::uint16_t CTerrainManager::GroundIslandAt(const CCircuitDef* cdef, const AIFloat3& pos)
 {
 	if ((cdef == nullptr) || cdef->IsAbleToFly()) return 65535;

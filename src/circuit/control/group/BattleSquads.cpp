@@ -10,6 +10,7 @@
 #include "unit/enemy/EnemyUnit.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
+#include "util/math/Geometry.h"
 #include "json/json.h"
 #include "Log.h"
 
@@ -1451,6 +1452,10 @@ void CBattleSquads::Decide(Squad& s, int frame)
 // the rear first, the screen covers). O(M log M + M x W).
 void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3* target, float targetReach, int frame)
 {
+    if (frame - footprintLogFrame >= FRAMES_PER_SEC * 60) {
+        if (footprintSnaps > 0) ai->LOG("SQUAD: footprint snaps %i in the last minute frame=%i", footprintSnaps, frame);
+        footprintSnaps = 0; footprintLogFrame = frame;
+    }
     CRouteTask* route = EnsureRoute(s);
     const ranged::Point fwd = s.forward;
     const ranged::Point dir{-fwd.x, -fwd.z};  // target -> squad
@@ -1628,18 +1633,59 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         const bool leashGuns = rank == Rank::ARTILLERY && t.screenLeash >= 0.f && gunCount > 0 && t.leashTrailGuns <= 0.f;
         if (screenCount > 0 && rank != Rank::SCREEN && !collapsed && !leashGuns)   // a collapse: the guns hold, the front comes to them
             ahead = squad_formation::Trail(ahead, screenAlong, rank == Rank::UTILITY ? t.utilityTrail : t.artilleryTrail);
-        const ranged::Point rowCentre{s.anchor.x + fwd.x * ahead, s.anchor.z + fwd.z * ahead};
+        ranged::Point rowCentre{s.anchor.x + fwd.x * ahead, s.anchor.z + fwd.z * ahead};
+        // Owner 2026-12-16 ("the whole movement array should be changed so all units avoid" unreachable ground;
+        // headless Rock Jungle / Salt Reef: 5-14% of battlegroup slots hung a unit's footprint over a cliff edge):
+        // the row whose slots put the fewest members off their own ground island (shared island map) wins among
+        // the planned row and the row moved back up to 128 elmos and/or sideways up to 128 elmos; ties keep the
+        // smaller move. O(15 x members x footprint cells), only while some planned slot is off.
+        auto slotOf = [&](const ranged::Point& centre, int i) {
+            ranged::Point slot = squad_formation::RowSlot(centre, fwd, i, int(items.size()), t.spacing, perRow, t.rowDepth);
+            if (target != nullptr && rank == Rank::ARTILLERY) {
+                const auto it = reach.find(items[i].m->id);
+                const float extra = it != reach.end() ? it->second - artilleryNearest : 0.f;
+                slot.x -= fwd.x * extra; slot.z -= fwd.z * extra;
+            }
+            return slot;
+        };
+        if (t.reachableSlots > 0.f) {
+            auto offCount = [&](const ranged::Point& centre) {
+                int off = 0;
+                for (int i = 0; i < int(items.size()); ++i) {
+                    const ranged::Point slot = slotOf(centre, i);
+                    if (!terrain->FootprintClear(items[i].unit, AIFloat3(slot.x, 0.f, slot.z))) ++off;
+                }
+                return off;
+            };
+            int bestOff = offCount(rowCentre);
+            if (bestOff > 0) {
+                const ranged::Point planned = rowCentre;
+                // the 14 moved rows, nearest first; a row wins only with strictly fewer members off
+                static const float moves[][2] = {{0.f, -64.f}, {0.f, 64.f}, {64.f, 0.f}, {64.f, -64.f}, {64.f, 64.f},
+                    {0.f, -128.f}, {0.f, 128.f}, {128.f, 0.f}, {64.f, -128.f}, {64.f, 128.f}, {128.f, -64.f}, {128.f, 64.f},
+                    {128.f, -128.f}, {128.f, 128.f}};
+                float bestMove = 0.f;
+                for (const auto& mv : moves) {
+                    const float b = mv[0], l = mv[1];
+                    const ranged::Point c{planned.x - fwd.x * b - fwd.z * l, planned.z - fwd.z * b + fwd.x * l};
+                    if (!geom::is_in_map(AIFloat3(c.x, 0.f, c.z))) continue;
+                    const int off = offCount(c);
+                    if (off < bestOff) { bestOff = off; bestMove = b * b + l * l; rowCentre = c; }
+                    if (bestOff == 0) break;
+                }
+                if (t.log > 0.f && bestMove > 0.f && frame >= s.rowShiftLog) {
+                    s.rowShiftLog = frame + FRAMES_PER_SEC * 15;
+                    ai->LOG("SQUAD: row shift squad=%i rank=%i by=%.0f,%.0f off=%i of %i frame=%i",
+                        s.id, int(rank), rowCentre.x - planned.x, rowCentre.z - planned.z, bestOff, int(items.size()), frame);
+                }
+            }
+        }
         for (int i = 0; i < int(items.size()); ++i) {
             Member& m = *items[i].m;
             if (fireMode && rank != Rank::UTILITY && FireStep(s, t, m, items[i].unit, frame)) continue;
             if (!moves && Valid(m.sent)) continue;
-            ranged::Point slot = squad_formation::RowSlot(rowCentre, fwd, i, int(items.size()), t.spacing, perRow, t.rowDepth);
-            if (target != nullptr && rank == Rank::ARTILLERY) {
-                // Each gun at its own reach along the axis, its lateral place kept.
-                const auto it = reach.find(m.id);
-                const float extra = it != reach.end() ? it->second - artilleryNearest : 0.f;
-                slot.x -= fwd.x * extra; slot.z -= fwd.z * extra;
-            }
+            // Each gun at its own reach along the axis, its lateral place kept (slotOf).
+            const ranged::Point slot = slotOf(rowCentre, i);
             AIFloat3 point(slot.x, 0.f, slot.z);
             float memberLead = 0.f;
             if (lead > 0.f) {
@@ -1660,6 +1706,12 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
             AIFloat3 order = point;
             if (t.reachableSlots > 0.f) {
                 const AIFloat3& from = items[i].unit->GetPos(frame);
+                // Owner 2026-12-16: a member whose footprint still hangs off its ground island steps to the
+                // nearest clear spot within 128 elmos (shared island map), before the path reach check below.
+                if (terrain->SnapFootprintGoal(items[i].unit, from, order, 128.f)) {
+                    order.y = area->GetElevationAt(order.x, order.z);
+                    ++footprintSnaps;
+                }
                 const auto why = terrain->CheckGroundReach(items[i].unit, from, order, false);
                 if (why != CTerrainManager::GroundReach::OK) {
                     if (terrain->SnapGroundGoal(items[i].unit, from, order, 320.f, false)) {
