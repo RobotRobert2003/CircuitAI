@@ -979,6 +979,25 @@ int FusionsBeforeAfus = 2;
             float T1BlockFallbackSeconds = 60.0f; // no block fits this long: the old field search
             float T1BlockSlotHoldSeconds = 4.0f;  // one order per slot per this many seconds
 
+            /******************** ANTI-AA ARTILLERY ********************/
+            // Owner 2026-12-16: enemy anti-air (bots, vehicles, static) within AntiAAArtyBaseRadius of our start gets a
+            // static gun in its reach, built by our own air constructors (systems/air/air_anti_aa_artillery.as): T1 gun
+            // (Gauntlet / Agitator / Amputator) by T1 air constructors, or with a finished T2 aircraft plant the T2 gun
+            // (Rattlesnake / Persecutor / Eviscerator) by T2 air constructors. Gates: 10 s minimum metal income and the
+            // current energy income. Site: 98% of the gun's height-aware reach, the one nearest our start, outside
+            // every known enemy anti-air reach + AntiAAArtyCrewMargin. Log [AIR][AntiAAArty].
+            bool AntiAAArty = true;
+            float AntiAAArtyBaseRadius = 1800.0f;
+            float AntiAAArtyMinMetalIncome = 25.0f;     // Economy::GetMinMetalIncomeLast10s
+            float AntiAAArtyMinEnergyIncome = 500.0f;   // current energy income, both tiers
+            float AntiAAArtyRangeFraction = 0.98f;      // owner 12-06 rule: 98% of true (height-aware) reach
+            float AntiAAArtyCrewMargin = 150.0f;        // air constructors hover within build distance (136) of the site
+            int AntiAAArtyCons = 2;                     // air constructors per gun (one T1 takes ~6 min for a Gauntlet)
+            int AntiAAArtyMax = 4;                      // our standing T1 + T2 guns of these six definitions
+            int AntiAAArtyScanSeconds = 5;
+            int AntiAAArtyHoldSeconds = 60;             // a target whose gun failed or found no site waits this long
+            int AntiAAArtyTargetsPerScan = 3;           // site searches per scan
+
         }
 }
 }
