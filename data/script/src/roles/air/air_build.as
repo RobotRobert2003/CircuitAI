@@ -62,7 +62,8 @@ namespace AirBuild {
         }
         return null;
     }
-    // The same orders, cancelled once nobody has held them for EcoPadOrphanReactorSeconds:
+    // The same orders, cancelled once unframed for EcoPadOrphanReactorSeconds with no builder
+    // (three times that with one):
     // the slot goes back to the pad (AirEcoLayout counts the failure and skips a bay that
     // keeps failing). Handles are compared, never kept past IsDead. O(P + O) per tick,
     // O = orders tracked (<= P).
@@ -81,16 +82,20 @@ namespace AirBuild {
             IBuilderTask@ t = cast<IBuilderTask>(projects[i]);
             if (t is null || t.IsDead() || t.target !is null || t.buildDef is null || !IsReactor(t.buildDef)
                 || t.GetBuildType() != int(Task::BuildType::ENERGY)) continue;
+            // Played (Rock Jungle headless 12-16, Armada AIR): a T2 constructor took an
+            // unframed fusion order up every 4 s and was dropped again each time (the engine
+            // never framed it there), so "no builder" alone missed it whenever a tick fell
+            // inside the 4 s. The clock runs from the first unframed sighting: cancel at
+            // `limit` s with no builder, or at 3 x `limit` s with one.
             array<CCircuitUnit@>@ workers = t.GetUnits();
+            const bool held = workers !is null && workers.length() > 0;
             const int k = orphanTasks.findByRef(projects[i]);
-            if (workers !is null && workers.length() > 0) {
-                if (k >= 0) { orphanTasks.removeAt(k); orphanSince.removeAt(k); }
-                continue;
-            }
             if (k < 0) { orphanTasks.insertLast(projects[i]); orphanSince.insertLast(ai.frame); continue; }
-            if (ai.frame - orphanSince[k] < limit * SECOND) continue;
+            const int age = ai.frame - orphanSince[k];
+            if (age < (held ? 3 * limit : limit) * SECOND) continue;
             GenericHelpers::LogUtil("[AIR][Pad] cancel the unstarted " + t.buildDef.GetName() + " order at "
-                + int(t.GetBuildPos().x) + "," + int(t.GetBuildPos().z) + ": no builder for " + ((ai.frame - orphanSince[k]) / SECOND) + " s", 1);
+                + int(t.GetBuildPos().x) + "," + int(t.GetBuildPos().z) + ": unframed for " + (age / SECOND) + " s"
+                + (held ? " with a builder" : ", no builder"), 1);
             orphanTasks.removeAt(k); orphanSince.removeAt(k);
             CancelUnstarted(t);
             return;   // projects changes through Removed; one per tick

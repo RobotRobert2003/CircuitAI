@@ -79,11 +79,12 @@ float EcoPadReactorIncomeShare = 0.85f;
 // (native "out of the builder's reach"), and its unstarted order sat with no builder for its
 // 180 s timeout, then went back to the same bay, for about 11 minutes. While it stood,
 // ReactorPending held every reactor, the pad crew and the shared chooser.
-// An unstarted reactor order with no builder this long is cancelled (0 = never).
+// An unframed reactor order with no builder this long is cancelled, with a builder three
+// times this long (0 = never).
 int EcoPadOrphanReactorSeconds = 30;
 // A pad bay whose reactor order dies unstarted this many times in a row is skipped for
 // EcoPadBaySkipSeconds; the pad takes its next bay or its spare ground meanwhile.
-int EcoPadBayFailLimit = 2;
+int EcoPadBayFailLimit = 1;   // headless 12-16: a failing bay failed again on the next order
 int EcoPadBaySkipSeconds = 300;
 // T1 energy reclaim while the energy bank floats: converters' draw is surplus use and is
 // left out of the pull the remaining income must cover (Rock Jungle 12-16: income 3,780,
