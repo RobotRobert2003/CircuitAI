@@ -1,5 +1,20 @@
 // Deterministic SEA admission and handover decisions, independent of engine state.
 namespace SeaMath {
+    bool CheckpointSpaced(float progress,float previous,float minimum,float spacing) {
+        if (progress<minimum || progress<ZeroValue || progress>One || spacing<=ZeroValue) return false;
+        return previous<minimum || progress-previous+1.0e-6f>=spacing;
+    }
+    int CheckpointBehind(const array<float>& in checkpoints,float fleetProgress) {
+        if (fleetProgress<ZeroValue || fleetProgress>One) return -1;
+        int selected=-1;
+        float best=-1.0f;
+        for (uint i=0;i<checkpoints.length();++i) {
+            const float progress=checkpoints[i];
+            if (progress<ZeroValue || progress>fleetProgress || progress<=best) continue;
+            best=progress; selected=int(i);
+        }
+        return selected;
+    }
     bool NavalEndpointValid(float x,float z,float width,float height,float waterDepth,
         int body,int expectedBody,float margin) {
         return body>=0 && body==expectedBody && width>margin*2.0f && height>margin*2.0f
@@ -410,6 +425,12 @@ namespace SeaMath {
         return maximum>0 && fleetMetal>=minimumFleet && cruisers>=cruisersRequired
             && battleships>=battleshipsRequired && flagships<maximum
             && holdingWater && subsSafe;
+    }
+    bool FlagshipCycleReady(int existing,int phaseQueued,int phaseAtLastFlagship,
+        int cycleUnits,int cycles) {
+        if (existing<=Zero) return true;
+        if (phaseAtLastFlagship<Zero || cycleUnits<=Zero || cycles<=Zero) return false;
+        return phaseQueued-phaseAtLastFlagship>=cycleUnits*cycles;
     }
     bool CapitalSubSafe(float enemySubMetal,float antiSubMetal,
         float legacyMaximum,float coverRatio) {

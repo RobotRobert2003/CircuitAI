@@ -132,8 +132,11 @@ inline Result Resolve(const Inputs& in) {
             return std::isfinite(e.groundDistance) && e.startDistance2D <= in.homeRadius; });
         if (home >= 0) { out.rule = Rule::HOME; out.owner = home; return out; }
     }
-    // 3. Sea: water a SEA claimant's ships reach is that claimant's by sailing distance.
-    if (in.theatreWindow && (out.mask & NAVAL)) {
+    // 3. Sea: while a live SEA claimant reaches water, its sailing-distance
+    // share remains exclusive after the race window too. AIR and HOVER may
+    // inherit those spots only after the SEA claim is removed by roster death
+    // reconciliation.
+    if (out.mask & NAVAL) {
         const int sea = nearest(cls, [](const Entrant& e) { return e.kind == NAVAL; });
         if (sea >= 0) { out.rule = Rule::SEA; out.owner = sea; return out; }
     }

@@ -454,6 +454,16 @@ namespace SeaRetreatProbe {
         if case.get('rr04_t2_factory_fixture'):
             probe=probe.replace('ratioProbe=false,', 'ratioProbe=true,', 1)
             probe=probe.replace('advancedProbe=false,', 'advancedProbe=true,', 1)
+        if case.get('rr04_probe_second'):
+            second=int(case['rr04_probe_second'])
+            if second <= 0: raise ValueError('rr04_probe_second must be positive')
+            probe=probe.replace('ai.frame<30*SECOND',f'ai.frame<{second}*SECOND',1)
+        if case.get('rr04_flagship_cycle_ready'):
+            probe=probe.replace('ratioProbed=true;',
+                'aiTerrainMgr.SetLayoutInt("sea.fleet.phase2.0",2);'
+                ' aiTerrainMgr.SetLayoutInt("sea.fleet.phase2.1",2);'
+                ' aiTerrainMgr.SetLayoutInt("sea.fleet.phase2.2",1);'
+                ' aiTerrainMgr.SetLayoutInt("sea.fleet.lastFlagshipCycle",0); ratioProbed=true;',1)
         if case.get('rr04_t2_gate_fixture'):
             probe=probe.replace('gateProbe=false;', 'gateProbe=true;', 1)
         if case.get('rr04_t2_extra_fixture'):

@@ -96,7 +96,13 @@ namespace SeaExpansion {
             // One adoption pass covers save/load and a mid-game role switch.
             // Later additions/removals maintain IDs; never retain unit handles.
             array<Id>@ ids=ai.GetOwnedUnitIds();
-            for (uint i=0;i<ids.length();++i) Added(ai.GetTeamUnit(ids[i]));
+            for (uint i=0;i<ids.length();++i) {
+                CCircuitUnit@ owned=ai.GetTeamUnit(ids[i]);
+                Added(owned);
+                if (owned !is null && owned.GetBuildProgress()>=1.0f
+                    && owned.circuitDef.GetExtractsMetal()>0.0f)
+                    Economy::MexTracker::RegisterMex(owned.GetPos(ai.frame));
+            }
             seeded=true;
         }
         // One shared sea-force snapshot, O(B*C) for B construction ships and C
@@ -221,23 +227,27 @@ namespace SeaExpansion {
         IBuilderTask@ mex=null;
         array<AIFloat3> excluded;
         const float nearby=Global::RoleSettings::Sea::NearbyMexRadius;
-        // D-352: the owned-spot list in value-per-second order is the candidate
-        // set first (section 3.6 of the proposal): the yard's own shelf before
-        // the far middle of the sea, whatever radius the ship happens to be in.
-        // A spot whose enemy clock is earlier than our arrival is still taken,
-        // under the same escort and safe-approach admission, after the rest.
+        // The nearest owned sea mex is the next frontier job. This keeps a
+        // construction ship at the fleet's current lane checkpoint instead of
+        // leaping to a more valuable spot whose nearby escort has not arrived.
+        // A hot spot whose safe approach is unavailable is simply skipped.
         if (Team::MexClaim::Enabled()) {
-            array<AIFloat3> owned; array<float> value;
+            array<AIFloat3> owned; array<float> distance;
             const int spotCount=ai.GetMetalSpotCount();
             for (int i=0;i<spotCount;++i) {
                 const AIFloat3 p=ai.GetMetalSpot(i);
                 if (p.x<0 || aiEconomyMgr.MexSpotOwner(p)!=ai.teamId || (aiEconomyMgr.MexTheatre(p)&2)==0) continue;
-                float v=aiEconomyMgr.MexSpotValue(p,ai.teamId);
-                if (aiEconomyMgr.MexSpotEnemySeconds(p)*SECOND<float(ai.frame)) v*=0.5f;  // contested water after the home shelf
-                owned.insertLast(p); value.insertLast(v);
+                owned.insertLast(p); distance.insertLast(MapHelpers::SqDist(from,p));
             }
-            // insertion sort, descending value; a few dozen spots at most
-            for (uint a=1;a<owned.length();++a) { uint b=a; while (b>0 && value[b-1]<value[b]) { const float tv=value[b]; value[b]=value[b-1]; value[b-1]=tv; const AIFloat3 tp=owned[b]; owned[b]=owned[b-1]; owned[b-1]=tp; --b; } }
+            // Insertion sort, nearest first; a few dozen owned spots at most.
+            for (uint a=1;a<owned.length();++a) {
+                uint b=a;
+                while (b>0 && distance[b-1]>distance[b]) {
+                    const float swapDistance=distance[b]; distance[b]=distance[b-1]; distance[b-1]=swapDistance;
+                    const AIFloat3 swapPoint=owned[b]; owned[b]=owned[b-1]; owned[b-1]=swapPoint;
+                    --b;
+                }
+            }
             int tried=0;
             for (uint i=0;i<owned.length() && tried<Global::RoleSettings::Sea::ExpansionCandidates;++i) {
                 @task=aiEconomyMgr.EnqueueMexAvoiding(u,owned[i],SQUARE_SIZE*8,true,excluded);
