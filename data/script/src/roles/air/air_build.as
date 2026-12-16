@@ -27,6 +27,61 @@ namespace AirBuild {
         }
         return false;
     }
+    // Owner 2026-12-16 (Rock Jungle AI 8): an unstarted reactor order of ours with no builder.
+    // Native drops a builder that cannot start the frame (OnUnitIdle retries, then
+    // RemoveAssignee) and keeps the order queued until its 180 s timeout; ReactorPending stays
+    // true all that time and holds every other reactor. A builder asking for reactor work
+    // takes such an order up here. O(P) over AIR's owned projects.
+    IUnitTask@ ResumeReactor(CCircuitUnit@ u)
+    {
+        if (u is null || u.circuitDef is null) return null;
+        for (uint i = 0; i < projects.length(); ++i) {
+            IBuilderTask@ t = cast<IBuilderTask>(projects[i]);
+            if (t is null || t.IsDead() || t.target !is null || t.buildDef is null || !IsReactor(t.buildDef)
+                || t.GetBuildType() != int(Task::BuildType::ENERGY) || !u.circuitDef.CanBuild(t.buildDef)) continue;
+            array<CCircuitUnit@>@ workers = t.GetUnits();
+            if (workers !is null && workers.length() > 0) continue;
+            if (!aiTerrainMgr.CanReachAt(u, t.GetBuildPos(), u.circuitDef.GetBuildDistance())) continue;
+            GenericHelpers::LogUtil("[AIR][Pad] " + u.circuitDef.GetName() + " " + u.id + " takes up the unstarted "
+                + t.buildDef.GetName() + " order at " + int(t.GetBuildPos().x) + "," + int(t.GetBuildPos().z), 1);
+            return projects[i];
+        }
+        return null;
+    }
+    // The same orders, cancelled once nobody has held them for EcoPadOrphanReactorSeconds:
+    // the slot goes back to the pad (AirEcoLayout counts the failure and skips a bay that
+    // keeps failing). Handles are compared, never kept past IsDead. O(P + O) per tick,
+    // O = orders tracked (<= P).
+    array<IUnitTask@> orphanTasks;
+    array<int> orphanSince;
+    void CancelOrphanReactors()
+    {
+        const int limit = Global::RoleSettings::Air::EcoPadOrphanReactorSeconds;
+        for (int i = int(orphanTasks.length()) - 1; i >= 0; --i) {
+            if (orphanTasks[i] is null || orphanTasks[i].IsDead() || projects.findByRef(orphanTasks[i]) < 0) {
+                orphanTasks.removeAt(i); orphanSince.removeAt(i);
+            }
+        }
+        if (limit <= 0) return;
+        for (uint i = 0; i < projects.length(); ++i) {
+            IBuilderTask@ t = cast<IBuilderTask>(projects[i]);
+            if (t is null || t.IsDead() || t.target !is null || t.buildDef is null || !IsReactor(t.buildDef)
+                || t.GetBuildType() != int(Task::BuildType::ENERGY)) continue;
+            array<CCircuitUnit@>@ workers = t.GetUnits();
+            const int k = orphanTasks.findByRef(projects[i]);
+            if (workers !is null && workers.length() > 0) {
+                if (k >= 0) { orphanTasks.removeAt(k); orphanSince.removeAt(k); }
+                continue;
+            }
+            if (k < 0) { orphanTasks.insertLast(projects[i]); orphanSince.insertLast(ai.frame); continue; }
+            if (ai.frame - orphanSince[k] < limit * SECOND) continue;
+            GenericHelpers::LogUtil("[AIR][Pad] cancel the unstarted " + t.buildDef.GetName() + " order at "
+                + int(t.GetBuildPos().x) + "," + int(t.GetBuildPos().z) + ": no builder for " + ((ai.frame - orphanSince[k]) / SECOND) + " s", 1);
+            orphanTasks.removeAt(k); orphanSince.removeAt(k);
+            CancelUnstarted(t);
+            return;   // projects changes through Removed; one per tick
+        }
+    }
     bool EconomyAircraft(CCircuitUnit@ u)
     {
         return u !is null && UnitHelpers::IsAirConstructor(u.circuitDef);
@@ -124,6 +179,8 @@ namespace AirBuild {
             }
         }
         ReturnEconomyWorkers();
+        CancelOrphanReactors();
+        AirEcoLayout::WatchPadOrders();
         array<string>@ guards = guardLeases.getKeys();
         for (uint g = 0; g < guards.length(); ++g) {
             IUnitTask@ lease;

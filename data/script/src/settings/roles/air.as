@@ -75,6 +75,20 @@ float EcoPadReclaimEnergyShare = 0.25f;   // T1 energy output retired up to this
 float EcoPadConverterEnergyShare = 0.8f; // advanced converters' draw up to this share of the reactors' energy
 float EcoPadReactorFundSeconds = 240.0f; // next pad reactor once bank + this many seconds of income covers it (Glitters v1: 120 s left 2.4 min gaps between AFUS)
 float EcoPadReactorIncomeShare = 0.85f;
+// Owner 2026-12-16 (Rock Jungle live, AI 8): the third pad fusion's bay could not be served
+// (native "out of the builder's reach"), and its unstarted order sat with no builder for its
+// 180 s timeout, then went back to the same bay, for about 11 minutes. While it stood,
+// ReactorPending held every reactor, the pad crew and the shared chooser.
+// An unstarted reactor order with no builder this long is cancelled (0 = never).
+int EcoPadOrphanReactorSeconds = 30;
+// A pad bay whose reactor order dies unstarted this many times in a row is skipped for
+// EcoPadBaySkipSeconds; the pad takes its next bay or its spare ground meanwhile.
+int EcoPadBayFailLimit = 2;
+int EcoPadBaySkipSeconds = 300;
+// T1 energy reclaim while the energy bank floats: converters' draw is surplus use and is
+// left out of the pull the remaining income must cover (Rock Jungle 12-16: income 3,780,
+// pull 3,710 with converters on a full bank; no T1 energy reclaimed after minute 21).
+bool ReclaimIgnoresConverterDraw = true;
 // Owner 2026-12-02 (Glitters P10): the pad took the first origin the native plan accepted,
 // a strip under high cliffs (3436,9563) while open ground lay at 2908,9108. The site search
 // now scores a grid of origins over the home disc (flat x buildable x relief x distance)

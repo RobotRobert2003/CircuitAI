@@ -69,7 +69,11 @@ namespace AirGrowth {
         CCircuitDef@ fusion = ai.GetCircuitDef(UnitHelpers::GetFusionNameForSide(side));
         CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(side));
         const int fusions = AirEconomy::CompletedFusions(), afus = AirEconomy::CompletedAfus();
-        const bool fusionNext = afus == 0 && fusions < Global::RoleSettings::Air::EcoPadFusions;
+        // Owner 2026-12-16 (Rock Jungle AI 8): with FusionsBeforeAfus fusions standing and every
+        // free fusion bay of the pad failing (AirEcoLayout::PadFusionBaysBlocked), the advanced
+        // fusions come next instead of one more ordinary fusion on a bay nobody can serve.
+        const bool fusionNext = afus == 0 && fusions < Global::RoleSettings::Air::EcoPadFusions
+            && !(fusions >= AiMax(1, Global::RoleSettings::Air::FusionsBeforeAfus) && AirEcoLayout::PadFusionBaysBlocked());
         CCircuitDef@ d = fusionNext ? fusion : af;
         if (d is null || !AirBuild::Can(u, d)) return null;
         // One reactor at a time: help the one under way.
@@ -78,7 +82,13 @@ namespace AirGrowth {
             CCircuitDef@ kind = i == 0 ? af : fusion;
             if (kind !is null) @frame = aiBuilderMgr.FindUnfinishedNear(Global::Map::StartPos, Global::RoleSettings::Air::HomeEconomyRadius, kind);
         }
-        if (frame !is null || AirBuild::ReactorPending()) return frame is null ? null : AssistReactor(u);
+        if (frame !is null) return AssistReactor(u);
+        // Played (Rock Jungle 12-16 AI 8): an unstarted pad reactor order lost its builder and
+        // sat unassigned until its 180 s timeout while the crew held and the other T2
+        // constructors took production support; then it was ordered again, for about 11 minutes.
+        // A builder asking here takes the order up (AirBuild::ResumeReactor); an order nobody
+        // takes is cancelled by AirBuild::CancelOrphanReactors.
+        if (AirBuild::ReactorPending()) return AirBuild::ResumeReactor(u);
         // Played (Glitters 11-30 v1): MexesReady stayed false (new T1 mexes kept coming), so
         // the second pad fusion never came; TECH's chain has no such gate. Mex upgrades run
         // earlier in the rule order. A wanted advanced plant still goes first.
