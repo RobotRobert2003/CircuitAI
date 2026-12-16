@@ -93,6 +93,13 @@ namespace SeaEconomy {
         conversionLog=ai.frame;
         GenericHelpers::LogUtil("[SEA][ConversionWait] reason="+reason,1);
     }
+    // Converters in flight while starved+floating: one per live T1 construction ship unless
+    // StarvedConverterParallelProjects sets it; never below ConverterParallelProjects. O(1).
+    int StarvedConverterCap() {
+        return AiMax(Global::RoleSettings::Sea::ConverterParallelProjects,
+            Global::RoleSettings::Sea::StarvedConverterParallelProjects>0
+            ? Global::RoleSettings::Sea::StarvedConverterParallelProjects : int(SeaExpansion::ships.length()));
+    }
     bool NeedsConverter(CCircuitDef@ d) {
         if (d is null) return false;
         // Owner 2026-12-16 (Rock Jungle AI 10): starved metal with floating energy is exactly when a
@@ -102,10 +109,7 @@ namespace SeaEconomy {
         if (MetalStarvedEnergyFloat()) {
             if (aiEconomyMgr.IsMetalMap()) { ConversionRefused("metal-map"); return false; }
             int starvedPending=0; ConversionCapacity(starvedPending);
-            const int starvedCap=AiMax(Global::RoleSettings::Sea::ConverterParallelProjects,
-                Global::RoleSettings::Sea::StarvedConverterParallelProjects>0
-                ? Global::RoleSettings::Sea::StarvedConverterParallelProjects : int(SeaExpansion::ships.length()));
-            if (starvedPending>=starvedCap) {
+            if (starvedPending>=StarvedConverterCap()) {
                 ConversionRefused("pending-capacity"); return false;
             }
             return true;

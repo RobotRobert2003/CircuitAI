@@ -549,10 +549,13 @@ namespace SeaBuild {
         const bool retiredTidal=Global::RoleSettings::Sea::ReclaimTidalsForT2
             && d.GetName()==UnitHelpers::GetTidalNameForSide(side);
         const bool tidal=d.GetName()==UnitHelpers::GetTidalNameForSide(side);
+        // Owner 2026-12-16 (Rock Jungle): metal starved with energy floating, every idle T1 ship may
+        // convert, so the starved cap replaces the normal one (headless fix1: cap 1 held the rest idle).
+        const bool starvedConvert=kind==Task::BuildType::CONVERT && SeaEconomy::MetalStarvedEnergyFloat();
         const int parallelLimit=tidal
             ? AiMax(1,Global::RoleSettings::Sea::TidalParallelProjects)
             : kind==Task::BuildType::CONVERT
-                ? AiMax(1,Global::RoleSettings::Sea::ConverterParallelProjects)
+                ? (starvedConvert ? SeaEconomy::StarvedConverterCap() : AiMax(1,Global::RoleSettings::Sea::ConverterParallelProjects))
                 : 2;
         if (SeaEconomy::InFlight(d)>=parallelLimit) return null;
         if (retiredTidal) {
@@ -565,7 +568,9 @@ namespace SeaBuild {
         // Place and are never cancelled merely because spending changed.
         if (kind==Task::BuildType::CONVERT) {
             if (!SeaEconomy::NeedsConverter(d)) return null;
-            if (!SeaEconomy::Fund(d,u.circuitDef.GetBuildSpeed())) { SeaEconomy::ConversionRefused("unfunded"); return null; }
+            // Starved+floating: the converter is paid in energy, which is floating; the metal budget is the
+            // shortage it fixes (headless fix1 refused "unfunded" at metal 0 with energy 1560/1600).
+            if (!starvedConvert && !SeaEconomy::Fund(d,u.circuitDef.GetBuildSpeed())) { SeaEconomy::ConversionRefused("unfunded"); return null; }
         }
         if (SeaEcoLayout::Managed(d)) {
             IUnitTask@ packed=SeaEcoLayout::Place(u,d,kind);
