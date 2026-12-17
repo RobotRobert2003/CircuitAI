@@ -74,9 +74,10 @@ bool CBGeoTask::Execute(CCircuitUnit* unit)
     // Reuse the normal recovery ownership mechanism rather than issuing a
     // second build over it. Adoption checks the exact requested definition.
     if (target == nullptr) AdoptStandingFrame(unit);
+	const short buildOptions = ParkOnDryStand(unit, frame);
 	if (target != nullptr) {
 		TRY_UNIT(circuit, unit,
-			unit->CmdRepair(target, UNIT_CMD_OPTION, CmdTimeout(frame));
+			unit->CmdRepair(target, buildOptions, CmdTimeout(frame));
 		)
 		return true;
 	}
@@ -98,7 +99,7 @@ bool CBGeoTask::Execute(CCircuitUnit* unit)
 	if (!circuit->GetTerrainManager()->IsAllyLayoutBlocked(buildDef, buildPos, facing)
         && circuit->GetMap()->IsPossibleToBuildAt(buildDef->GetDef(), buildPos, facing)) {
 		TRY_UNIT(circuit, unit,
-			if (!BuildAtSite(unit, 0, CmdTimeout(frame))) return false;
+			if (!BuildAtSite(unit, buildOptions, CmdTimeout(frame))) return false;
 		)
 	} else {
 		circuit->LOG("[GeoDrop] site refused builder=%i site=%.0f,%.0f allyLayout=%i", unit->GetId(), buildPos.x, buildPos.z,
@@ -108,6 +109,38 @@ bool CBGeoTask::Execute(CCircuitUnit* unit)
 		return false;
 	}
 	return true;
+}
+
+// Played (All That Simmers 12-17, team 1): the vent sits on an island in a lava lake. The
+// engine walks a builder straight at it, into the lava (slowed, burning), and the order
+// failed three times. A ground builder not already standing dry inside the engine's build
+// range (buildDistance + the geo's model radius, less a 16-elmo margin for height) first
+// moves to the nearest dry stand in that range it reaches without wading; the build order
+// is then queued behind the move. No dry stand: the old direct order. One BFS per Execute
+// (start and idle only, see CTerrainManager::FindDryBuildStand).
+short CBGeoTask::ParkOnDryStand(CCircuitUnit* unit, int frame)
+{
+	CCircuitAI* circuit = manager->GetCircuit();
+	if (unit->GetCircuitDef()->IsAbleToFly()) return UNIT_CMD_OPTION;
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	const AIFloat3 upos = unit->GetPos(frame);
+	const float reach = EngineBuildRange(unit) - SQUARE_SIZE * 2;
+	if ((upos.SqDistance2D(buildPos) <= SQUARE(reach))
+		&& (terrainMgr->GetAreaData()->GetElevationAt(upos.x, upos.z) >= 0.f))
+	{
+		return UNIT_CMD_OPTION;  // dry and in range: build from here
+	}
+	const AIFloat3 stand = terrainMgr->FindDryBuildStand(unit, buildPos, reach);
+	if (!geom::is_valid(stand) || (stand.SqDistance2D(upos) < SQUARE(SQUARE_SIZE * 4))) {
+		return UNIT_CMD_OPTION;
+	}
+	TRY_UNIT(circuit, unit,
+		unit->CmdMoveTo(stand, UNIT_CMD_OPTION, frame + FRAMES_PER_SEC * 60);
+	)
+	circuit->LOG("[GeoStand] builder=%i %s at %.0f,%.0f parks at %.0f,%.0f (%.0f from site %.0f,%.0f, reach %.0f)",
+			unit->GetId(), unit->GetCircuitDef()->GetDef()->GetName(), upos.x, upos.z, stand.x, stand.z,
+			std::sqrt(stand.SqDistance2D(buildPos)), buildPos.x, buildPos.z, reach);
+	return UNIT_COMMAND_OPTION_SHIFT_KEY;
 }
 
 void CBGeoTask::SetBuildPos(const AIFloat3& pos)

@@ -8770,6 +8770,79 @@ bool CTerrainManager::CanReachBuildSpotFineSafe(CCircuitUnit* unit, const AIFloa
 	return false;
 }
 
+// Played (All That Simmers 12-17, team 1): a vent on an island in a lava lake, dry shore
+// 136-150 elmos away, the engine's build range for a geo 130 + 38. The engine walked an
+// Armada construction vehicle into the lava toward the vent; slowed and burning, its order
+// failed three times and the vent stayed a frame. This finds a dry stand inside the real
+// range that the unit reaches without wading, so the builder parks there and builds.
+// Same window and walk as CanReachBuildSpotFineSafe, but any cell below 0 is refused
+// (lava or water: a geo never needs a wet stand). O(w*h) cells, w = h ~ 2 * (range + 160) / 16;
+// called only from a geo task's Execute (start and idle), never per frame.
+AIFloat3 CTerrainManager::FindDryBuildStand(CCircuitUnit* unit, const AIFloat3& position, const float range)
+{
+	constexpr float GEO_REACH_MARGIN = 160.f;
+	if ((unit == nullptr) || !ValidReachDestination(position, range)) return -RgtVector;
+	const CCircuitDef* cdef = unit->GetCircuitDef();
+	if (cdef->IsAbleToFly()) return -RgtVector;
+	SArea* area = unit->GetArea();
+	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
+	const int mapX = terrainData->GetSlopeMapXSize();
+	if ((area == nullptr) || (mt == nullptr) || (mapX <= 0) || terrainData->GetSlopeMap().empty()) return -RgtVector;
+	const int mapZ = int(terrainData->GetSlopeMap().size()) / mapX;
+	const int r = int(range + GEO_REACH_MARGIN) / GR_CELL + 1;
+	const int cx = int(position.x) / GR_CELL, cz = int(position.z) / GR_CELL;
+	const int x0 = std::max(0, cx - r), z0 = std::max(0, cz - r);
+	const int x1 = std::min(mapX - 1, cx + r), z1 = std::min(mapZ - 1, cz + r);
+	if ((x1 < x0) || (z1 < z0)) return -RgtVector;
+	const int w = x1 - x0 + 1, h = z1 - z0 + 1;
+	auto centre = [](int x, int z) { return AIFloat3(float(x * GR_CELL + GR_CELL / 2), 0.f, float(z * GR_CELL + GR_CELL / 2)); };
+	auto standable = [&](int x, int z) {
+		if (!GroundCellOk(mt, x, z)) return false;
+		const AIFloat3 c = centre(x, z);
+		return areaData->GetElevationAt(c.x, c.z) >= 0.f;
+	};
+	const float rangeSq = SQUARE(range);
+	std::vector<std::uint8_t> mark(size_t(w) * size_t(h), 0);  // 1 = queued, 2 = refused
+	std::vector<int> queue;
+	queue.reserve(size_t(w) * size_t(h));
+	auto push = [&](int x, int z) {
+		std::uint8_t& m = mark[size_t(z - z0) * size_t(w) + size_t(x - x0)];
+		if (m != 0) return;
+		if (!standable(x, z)) { m = 2; return; }
+		m = 1;
+		queue.push_back((z - z0) * w + (x - x0));
+	};
+	const AIFloat3 from = unit->GetPos(circuit->GetLastFrame());
+	const int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	if ((fx >= x0) && (fx <= x1) && (fz >= z0) && (fz <= z1)) push(fx, fz);
+	for (int x = x0; x <= x1; ++x) {
+		for (int z : {z0, z1}) {
+			if (CanMoveToPos(area, centre(x, z))) push(x, z);
+		}
+	}
+	for (int z = z0 + 1; z < z1; ++z) {
+		for (int x : {x0, x1}) {
+			if (CanMoveToPos(area, centre(x, z))) push(x, z);
+		}
+	}
+	AIFloat3 best = -RgtVector;
+	float bestSq = std::numeric_limits<float>::max();
+	for (size_t q = 0; q < queue.size(); ++q) {
+		const int x = x0 + queue[q] % w, z = z0 + queue[q] / w;
+		const AIFloat3 c = centre(x, z);
+		if (c.SqDistance2D(position) <= rangeSq) {
+			const float d = c.SqDistance2D(from);
+			if (d < bestSq) { bestSq = d; best = c; }
+		}
+		if (x > x0) push(x - 1, z);
+		if (x < x1) push(x + 1, z);
+		if (z > z0) push(x, z - 1);
+		if (z < z1) push(x, z + 1);
+	}
+	if (geom::is_valid(best)) best.y = areaData->GetElevationAt(best.x, best.z);
+	return best;
+}
+
 bool CTerrainManager::GroundReachBudget()
 {
 	const int frame = circuit->GetLastFrame();

@@ -24,6 +24,8 @@ protected:
 	virtual void Cancel() override;
 
 	virtual bool Execute(CCircuitUnit* unit) override;
+	// Vent beside lava: move to a dry stand in range first; returns the build order's options.
+	short ParkOnDryStand(CCircuitUnit* unit, int frame);
 
 public:
 	virtual void SetBuildPos(const springai::AIFloat3& pos) override;
