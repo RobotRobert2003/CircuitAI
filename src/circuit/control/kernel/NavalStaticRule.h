@@ -32,7 +32,7 @@ struct SPolicy {
 	float keepOutMargin = 32.f;  // elmos added to a static's true reach for the keep-out circle
 	int packShips = 5;           // outranged hulls that may attack a static together at once
 	int ghostVolleys = 2;        // volleys at a ghost image, per dark period
-	float ghostApproach = 600.f; // unused since 2026-12-17 (a ghost is picked only from a firing position); kept for the script API
+	float engageBand = 400.f;    // owner 2026-12-17: a pack forms, and a ghost is sailed to, within true reach + this
 	// Owner 2026-12-17: the pack attacks like rocket artillery on a heavy (ArtySnipeStep synced volley):
 	// outranged hulls gather at a ring packHoldBand outside the keep-out circle, then all get one attack
 	// command in the same frame.

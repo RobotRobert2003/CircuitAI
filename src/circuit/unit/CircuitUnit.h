@@ -361,7 +361,7 @@ private:
 	// with (enemy id -> that enemy's last-seen frame then: done until it is seen again). Bounded: pruned at 64.
 	// Owner 2026-12-17 (GhostFireStep): each fire event after an ATTACK_GROUND order is one volley; the
 	// order ends there (a fast reload adds none unasked) and is given again until `volleys` reach the limit.
-	struct SNavalGhost { int target = -1; int orderFrame = -1; int volleys = 0; int since = -1; };
+	struct SNavalGhost { int target = -1; int orderFrame = -1; int volleys = 0; int since = -1; int arrived = -1; };
 	springai::AIFloat3 navalGatherGoal;   // owner 2026-12-17: the pack wave's last gathering MOVE
 	int navalGatherUntil = -1;            // and when it may be given again unchanged
 	SNavalGhost navalGhost;

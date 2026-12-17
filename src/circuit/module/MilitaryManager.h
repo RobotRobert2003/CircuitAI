@@ -158,7 +158,7 @@ public:
 	// Owner 2026-12-16 (Deeploria AI 11 Argonauts vs Urchins): every naval stand-off hull of this AI
 	// against enemy armed statics (control/kernel/NavalStaticRule.h). Off until a profile sets it.
 	bool SetNavalStaticPolicy(bool enabled, bool seaOnly, float standoff, float keepOutMargin,
-		int packShips, int ghostVolleys, float ghostApproach);
+		int packShips, int ghostVolleys, float engageBand);
 	const naval_static::SPolicy& GetNavalStaticPolicy() const { return navalStaticPolicy; }
 	// Owner 2026-12-17: the outranged pack gathers at a ring, then attacks with one command each.
 	bool SetNavalPackWave(float holdBand, float waveBand, int waitSeconds, int joinEngaged, int attackSeconds);

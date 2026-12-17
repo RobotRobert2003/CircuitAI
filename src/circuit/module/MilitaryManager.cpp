@@ -1694,13 +1694,13 @@ bool CMilitaryManager::SetSquadStaticDefencePolicy(IUnitTask* task,
 }
 
 bool CMilitaryManager::SetNavalStaticPolicy(bool enabled, bool seaOnly, float standoff,
-	float keepOutMargin, int packShips, int ghostVolleys, float ghostApproach)
+	float keepOutMargin, int packShips, int ghostVolleys, float engageBand)
 {
 	// Owner 2026-12-16: one policy for every naval stand-off hull of this AI. Rejects values
 	// that would make the rule meaningless rather than clamping them silently.
 	if (!std::isfinite(standoff) || standoff <= 0.f || standoff > 1.f
 		|| !std::isfinite(keepOutMargin) || keepOutMargin < 0.f
-		|| !std::isfinite(ghostApproach) || ghostApproach < 0.f
+		|| !std::isfinite(engageBand) || engageBand < 0.f
 		|| packShips < 0 || ghostVolleys < 0) return false;
 	navalStaticPolicy.enabled = enabled;
 	navalStaticPolicy.seaOnly = seaOnly;
@@ -1708,9 +1708,9 @@ bool CMilitaryManager::SetNavalStaticPolicy(bool enabled, bool seaOnly, float st
 	navalStaticPolicy.keepOutMargin = keepOutMargin;
 	navalStaticPolicy.packShips = packShips;
 	navalStaticPolicy.ghostVolleys = ghostVolleys;
-	navalStaticPolicy.ghostApproach = ghostApproach;
-	circuit->LOG("[SEA][StaticRule] policy enabled=%i seaOnly=%i standoff=%.2f keepOut=%.0f pack=%i ghostVolleys=%i ghostApproach=%.0f",
-		int(enabled), int(seaOnly), standoff, keepOutMargin, packShips, ghostVolleys, ghostApproach);
+	navalStaticPolicy.engageBand = engageBand;
+	circuit->LOG("[SEA][StaticRule] policy enabled=%i seaOnly=%i standoff=%.2f keepOut=%.0f pack=%i ghostVolleys=%i engageBand=%.0f",
+		int(enabled), int(seaOnly), standoff, keepOutMargin, packShips, ghostVolleys, engageBand);
 	return true;
 }
 

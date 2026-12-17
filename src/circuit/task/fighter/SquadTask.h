@@ -136,7 +136,7 @@ protected:
 	SNavalWave navalWave;
 	struct SPackHull { CCircuitUnit* unit; float own; float reach; };
 	// The outranged hulls this call (filled by Attack, reused). True: the wave owns them this call.
-	bool NavalPackWave(int frame, const std::vector<SPackHull>& hulls);
+	bool NavalPackWave(int frame, const std::vector<SPackHull>& hulls, CEnemyInfo* threat);
 	int minimumAttackShips = 0;
 	int navalFormationColumns = 0;
 	float navalFormationLaneSpacing = 0.f;

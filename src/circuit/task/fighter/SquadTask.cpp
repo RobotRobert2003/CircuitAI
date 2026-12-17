@@ -804,7 +804,7 @@ NSMicroPather::HitFunc ISquadTask::GetHitTest() const
 	};
 }
 
-bool ISquadTask::NavalPackWave(const int frame, const std::vector<SPackHull>& hulls)
+bool ISquadTask::NavalPackWave(const int frame, const std::vector<SPackHull>& hulls, CEnemyInfo* threat)
 {
 	// Owner 2026-12-17: "use the artillery routine where multiple rocket artillery get a single attack
 	// command at a static". ArtySnipeStep stage 2 for ships: the outranged hulls gather at a ring
@@ -815,7 +815,6 @@ bool ISquadTask::NavalPackWave(const int frame, const std::vector<SPackHull>& hu
 	// hulls live, else the pack falls back to the ring. O(hulls) per call plus one O(enemy infos)
 	// keep-out pass per gathering hull whose MOVE is renewed (at most every 8 s, NavalPackGather).
 	CCircuitAI* circuit = manager->GetCircuit();
-	CEnemyInfo* threat = GetTarget();
 	if ((threat == nullptr) || hulls.empty()) return false;
 	const naval_static::SPolicy& p = circuit->GetMilitaryManager()->GetNavalStaticPolicy();
 	if (navalWave.threat != threat->GetId()) {
@@ -962,32 +961,69 @@ void ISquadTask::Attack(const int frame, const bool isGround)
 		}
 		const int timeout = frame + FRAMES_PER_SEC * 10;
 		// Owner 2026-12-16 (Deeploria AI 11 Argonauts vs Urchins): hulls a static outranges may attack it
-		// only together, at least packShips of them that can hit it, in this one order. O(members).
+		// only together, at least packShips of them that can hit it. Owner 2026-12-17: a hull counts when
+		// it is within its true reach + engageBand of the static, and such a static is taken ahead of
+		// a task target farther from the leader (the current wave's static first, then the task
+		// target, then the nearest). Cost: one O(enemy infos) pass, and O(members) per static within
+		// 2500 elmos of the leader; GhostReach2D is cached per def; buffers reused.
 		int packStatic = -1;
+		CEnemyInfo* packThreat = nullptr;
 		CCircuitAI* circuit = manager->GetCircuit();
 		const naval_static::SPolicy& staticPolicy = circuit->GetMilitaryManager()->GetNavalStaticPolicy();
 		static std::vector<SPackHull> packHulls;   // main thread only; reused, no allocation once grown
+		static std::vector<SPackHull> packTry;
 		packHulls.clear();
 		if (staticPolicy.enabled) {
-			for (CCircuitUnit* unit : units) {
-				if (!IsNavalStandoffDef(unit->GetCircuitDef())) continue;
-				float own = 0.f, reach = 0.f;
-				// false: the target is no such static, or it cannot hit this hull (the hull is free)
-				if (!NavalStaticReaches(circuit, unit->GetCircuitDef(), unit->GetPos(frame), GetTarget(),
-					staticPolicy.seaOnly, own, reach)) continue;
-				if ((own > 0.f) && !naval_static::Outranges(own, reach, staticPolicy)) packHulls.push_back({unit, own, reach});
+			const AIFloat3 lead = leader->GetPos(frame);
+			auto collect = [&](CEnemyInfo* e, std::vector<SPackHull>& out) {
+				out.clear();
+				for (CCircuitUnit* unit : units) {
+					if (!IsNavalStandoffDef(unit->GetCircuitDef())) continue;
+					const AIFloat3 pos = unit->GetPos(frame);
+					float own = 0.f, reach = 0.f;
+					// false: no such static, or it cannot hit this hull (the hull is free)
+					if (!NavalStaticReaches(circuit, unit->GetCircuitDef(), pos, e, staticPolicy.seaOnly, own, reach)) continue;
+					if (!(own > 0.f) || naval_static::Outranges(own, reach, staticPolicy)) continue;
+					if (pos.SqDistance2D(e->GetPos()) > SQUARE(own + staticPolicy.engageBand)) continue;
+					out.push_back({unit, own, reach});
+				}
+				return naval_static::PackAllowed(int(out.size()), staticPolicy);
+			};
+			CEnemyInfo* task = GetTarget();
+			const float taskSq = (task != nullptr) ? lead.SqDistance2D(task->GetPos()) : std::numeric_limits<float>::max();
+			CEnemyInfo* sticky = (navalWave.threat >= 0) ? circuit->GetEnemyInfo(navalWave.threat) : nullptr;
+			if ((sticky != nullptr) && collect(sticky, packTry)) {
+				packThreat = sticky;
+				packHulls.swap(packTry);
+			} else if ((task != nullptr) && collect(task, packTry)) {
+				packThreat = task;
+				packHulls.swap(packTry);
+			} else {
+				float bestSq = std::min(taskSq, SQUARE(2500.f));
+				for (const auto& kv : circuit->GetEnemyInfos()) {
+					CEnemyInfo* e = kv.second;
+					if ((e == task) || (e == sticky)) continue;
+					const CCircuitDef* edef = e->GetCircuitDef();
+					if ((edef == nullptr) || edef->IsMobile()) continue;
+					const float sq = lead.SqDistance2D(e->GetPos());
+					if (sq > bestSq) continue;
+					if (!collect(e, packTry)) continue;
+					packThreat = e;
+					bestSq = sq;
+					packHulls.swap(packTry);
+				}
 			}
-			const int outranged = int(packHulls.size());
-			if (naval_static::PackAllowed(outranged, staticPolicy)) packStatic = GetTarget()->GetId();
+			if (packThreat != nullptr) packStatic = packThreat->GetId();
 			if (packStatic != navalPackStatic) {
-				if (packStatic >= 0) circuit->LOG("[SEA][StaticRule] pack attack static=%i ships=%i outranged=%i task=%i",
-					packStatic, int(units.size()), outranged, GetSeaDebugId());
+				if (packStatic >= 0) circuit->LOG("[SEA][StaticRule] pack attack static=%i ships=%i outranged=%i%s task=%i",
+					packStatic, int(units.size()), int(packHulls.size()),
+					(packThreat == task) ? "" : " (ahead of the task target)", GetSeaDebugId());
 				navalPackStatic = packStatic;
 			}
 		}
 		// Owner 2026-12-17: the pack attacks like rocket artillery on a heavy (NavalPackWave); its hulls
 		// are left out of the per-hull stand-off below, which keeps every other hull out of the reach.
-		const bool waveOwns = (packStatic >= 0) && NavalPackWave(frame, packHulls);
+		const bool waveOwns = (packStatic >= 0) && NavalPackWave(frame, packHulls, packThreat);
 		if ((packStatic < 0) && (navalWave.threat >= 0)) navalWave = SNavalWave();
 		auto inWave = [&](const CCircuitUnit* unit) {
 			if (!waveOwns) return false;

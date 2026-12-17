@@ -241,7 +241,7 @@ namespace Main {
             Global::RoleSettings::Sea::NavalStaticKeepOut,
             Global::RoleSettings::Sea::NavalStaticPackShips,
             Global::RoleSettings::Sea::NavalStaticGhostVolleys,
-            Global::RoleSettings::Sea::NavalStaticGhostApproach))
+            Global::RoleSettings::Sea::NavalStaticEngageBand))
             GenericHelpers::LogUtil("[SEA][StaticRule] policy rejected",1);
         // owner 2026-12-17: the pack's synced attack (settings/roles/sea.as NavalPack*).
         if (!aiMilitaryMgr.SetNavalPackWave(Global::RoleSettings::Sea::NavalPackHoldBand,
