@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <functional>
+#include <cstdio>
 
 namespace circuit {
 using springai::AIFloat3;
@@ -630,7 +632,19 @@ void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float
 //   owner: the claimant whose lane passes within laneDistance, nearest harbour first.
 void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     mexSeaLaneSpots = 0;
+    // Stage counts, logged once per change: sea spots, enemy harbours, lanes,
+    // band sectors, dry spots, beyond home, cut off, beside a lane.
+    int nHarbour = 0, nLane = 0, nBand = 0, nDry = 0, nAway = 0, nCut = 0;
+    std::string stage = "off";
+    const auto report = [&]() {
+        char text[256];
+        std::snprintf(text, sizeof(text), "stage=%s sea=%i harbours=%i lanes=%i band=%i dry=%i away=%i cut=%i lane=%i",
+            stage.c_str(), int(mexSeaSpots.size()), nHarbour, nLane, nBand, nDry, nAway, nCut, mexSeaLaneSpots);
+        if (mexSeaLaneDiag != text) { mexSeaLaneDiag = text; circuit->LOG("[SEA] lane islands check team=%i %s", circuit->GetTeamId(), text); }
+    };
+    struct SReport { std::function<void()> f; ~SReport() { f(); } } atExit{report};
     if (!(mexSeaLaneDistance > 0.f) || mexSeaSpots.empty()) return;
+    stage = "harbours";
     auto* terrain = circuit->GetTerrainManager();
     const auto* data = terrain->GetAreaData();
     const int width = terrain->GetSectorXSize(), height = terrain->GetSectorZSize();
@@ -649,7 +663,9 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         if (side < 0 && setup->HasStartBoxes()) side = setup->EnemyStartBoxAt(p) == 1 ? 1 : 0;
         if (side == 1) harbours.push_back(p);
     }
+    nHarbour = int(harbours.size());
     if (harbours.empty()) return;
+    stage = "walker";
     // Every start: home exclusion and the walking areas that are not islands.
     std::vector<AIFloat3> starts;
     for (int i = 0; i < setup->GetScriptStartCount(); ++i) starts.push_back(setup->GetScriptStart(i));
@@ -659,6 +675,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     for (const char* name : {"armck", "corck", "legck"}) if ((walker = circuit->GetCircuitDef(name)) != nullptr) break;
     const int walkMobile = walker ? walker->GetMobileId() : -1;
     if (walkMobile < 0 || std::size_t(walkMobile) >= data->mobileType.size()) return;
+    stage = "lanes";
     const auto& walkSectors = data->mobileType[walkMobile].sector;
     std::set<const void*> startAreas;
     for (const auto& p : starts) {
@@ -710,18 +727,22 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         const float limit = shortest * (1.f + mexSeaLaneSlack);
         for (std::size_t i = 0; i < cells; ++i) {
             const float sum = own.distance[i] + enemy.distance[i];
-            if (std::isfinite(sum) && sum <= limit) lane.band[i] = 1;
+            if (std::isfinite(sum) && sum <= limit) { lane.band[i] = 1; ++nBand; }
         }
         lanes.push_back(std::move(lane));
     }
+    nLane = int(lanes.size());
     if (lanes.empty()) return;
+    stage = "spots";
     std::string logged;
     for (std::size_t s = 0; s < spots.size() && s < owner.size(); ++s) {
         const AIFloat3& pos = spots[s].position;
         if (!(data->GetElevationAt(pos.x, pos.z) > 0.f)) continue;
+        ++nDry;
         bool home = false;
         for (const auto& p : starts) if (p.SqDistance2D(pos) <= SQUARE(mexSeaLaneHome)) { home = true; break; }
         if (home) continue;
+        ++nAway;
         const int c = terrain->GetSectorIndex(pos), cx = c % width, cz = c / width;
         bool reached = false;
         float islandShare = 0.f;   // percent of the map: the largest walking area on the spot's island
@@ -738,6 +759,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
             }
         if (reached) continue;
         if (mexSeaLaneMaxIsland > 0.f && islandShare * 0.01f * float(cells) * pitch * pitch > mexSeaLaneMaxIsland) continue;
+        ++nCut;
         int chosen = -1; float bestHarbour = mex_navigation::Unreachable;
         const int lr = int(mexSeaLaneDistance / pitch) + 1;
         for (const auto& lane : lanes) {
@@ -756,6 +778,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         ++mexSeaLaneSpots;
         logged += utils::int_to_string(int(pos.x)) + "," + utils::int_to_string(int(pos.z)) + ">" + utils::int_to_string(chosen) + " ";
     }
+    stage = "done";
     if (logged != mexSeaLaneLogged) {
         mexSeaLaneLogged = logged;
         circuit->LOG("[SEA] lane islands team=%i harbours=%i lanes=%i spots=%i: %s", circuit->GetTeamId(),

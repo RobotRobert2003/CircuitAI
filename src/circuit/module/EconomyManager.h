@@ -666,6 +666,7 @@ private:
 	std::map<int, SMexField> mexSeaEnemyFields;
 	int mexSeaLaneSpots = 0;
 	std::string mexSeaLaneLogged;
+	std::string mexSeaLaneDiag;
 	void ComputeMexSeaLanes(std::vector<int>& owner);
 	std::vector<SMexEnemy> mexEnemies;
 	std::vector<std::pair<int, float>> mexEnemySeeds;
