@@ -19,6 +19,7 @@
 #include "spring/SpringMap.h"
 
 #include "AISCommands.h"
+#include "Log.h"
 
 namespace circuit {
 
@@ -85,6 +86,7 @@ bool CBGeoTask::Execute(CCircuitUnit* unit)
         auto* friendly = circuit->GetFriendlyUnit(id);
         if (friendly && friendly->GetCircuitDef() && friendly->GetCircuitDef()->GetDef()->IsNeedGeo()
             && friendly->GetUnit()->GetTeam() != circuit->GetTeamId()) {
+            circuit->LOG("[GeoDrop] ally geo on vent builder=%i site=%.0f,%.0f", unit->GetId(), buildPos.x, buildPos.z);
             manager->AbortTask(this);
             return false;
         }
@@ -99,6 +101,8 @@ bool CBGeoTask::Execute(CCircuitUnit* unit)
 			if (!BuildAtSite(unit, 0, CmdTimeout(frame))) return false;
 		)
 	} else {
+		circuit->LOG("[GeoDrop] site refused builder=%i site=%.0f,%.0f allyLayout=%i", unit->GetId(), buildPos.x, buildPos.z,
+				int(circuit->GetTerrainManager()->IsAllyLayoutBlocked(buildDef, buildPos, facing)));
 		// Fallback to Guard/Assist/Patrol
 		manager->FallbackTask(unit);
 		return false;

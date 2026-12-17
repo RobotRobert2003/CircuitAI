@@ -589,6 +589,12 @@ void IBuilderTask::OnUnitIdle(CCircuitUnit* unit)
 			return;
 		}
 	}
+	if ((buildDef != nullptr) && buildDef->GetDef()->IsNeedGeo()) {  // geo vents beside lava (12-16): why orders drop
+		CCircuitAI* circuit = manager->GetCircuit();
+		const AIFloat3& upos = unit->GetPos(circuit->GetLastFrame());
+		circuit->LOG("[GeoDrop] idle builder=%i at %.0f,%.0f site=%.0f,%.0f d=%.0f fails=%i target=%i", unit->GetId(), upos.x, upos.z,
+				buildPos.x, buildPos.z, std::sqrt(upos.SqDistance2D(buildPos)), buildFails + 1, (target != nullptr) ? 1 : 0);
+	}
 	if (++buildFails <= 2) {  // Workaround due to engine's ability randomly disregard orders
 		if (Execute(unit) && IsExperimental()) {
 			engaged.insert(unit);
@@ -631,6 +637,7 @@ void IBuilderTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 	manager->AssignTask(unit, task);
 
 	if (canAutoAbort && (target == nullptr) && !committed && !droneAA) {
+		if ((buildDef != nullptr) && buildDef->GetDef()->IsNeedGeo()) circuit->LOG("[GeoDrop] damaged builder=%i hp=%.2f", unit->GetId(), healthPerc);
 		manager->AbortTask(this);  // Doesn't call RemoveAssignee
 	}
 }
@@ -1224,6 +1231,8 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
 		&& ((task->GetType() != IUnitTask::Type::BUILDER)
 			|| (static_cast<IBuilderTask*>(task)->GetBuildType() != buildType)))
 	{
+		if (buildType == BuildType::GEO) circuit->LOG("[GeoDrop] reevaluate swap builder=%i site=%.0f,%.0f to type=%i build=%i", unit->GetId(),
+				buildPos.x, buildPos.z, int(task->GetType()), (task->GetType() == IUnitTask::Type::BUILDER) ? int(static_cast<IBuilderTask*>(task)->GetBuildType()) : -1);
 		if (reevaluateSwapDepth >= MAX_REEVALUATE_SWAP_DEPTH) {
 			// Keep this task; the made one is dropped if nobody else holds it.
 			// The next ordinary update re-evaluates from depth zero.
@@ -1275,6 +1284,7 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
 		&& !((buildDef != nullptr) && buildDef->GetDef()->IsNeedGeo()
 			&& circuit->GetTerrainManager()->CanReachBuildSpotFineSafe(unit, endPos, range, cdef->GetPower())))
 	{
+		if ((buildDef != nullptr) && buildDef->GetDef()->IsNeedGeo()) circuit->LOG("[GeoDrop] path abort builder=%i site=%.0f,%.0f", unit->GetId(), endPos.x, endPos.z);
 		manager->AbortTask(this);
 		return;
 	}
