@@ -16,6 +16,7 @@
 
 #include "Feature.h"
 #include "FeatureDef.h"
+#include "Log.h"
 
 namespace circuit {
 
