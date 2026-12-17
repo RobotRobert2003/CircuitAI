@@ -23,7 +23,7 @@
 //    gun (Mercury / Screamer 2400) gets no site and is held.
 // The job is an AIR-owned AirArtillery job (team -1): its crew is kept on it, lost members replaced, its clock fits
 // the gun's build time, and a request with no free air constructor waits for one (air.as builds it). One job at a
-// time; at most AntiAAArtyMax guns of the six definitions of ours stand; a target one of our guns already reaches
+// time; at most AntiAAArtyMaxT1 guns of the T1 list and AntiAAArtyMaxT2 of the T2 list of ours stand (owner 12-16: 1 each); a target one of our guns already reaches
 // is skipped; a target whose job failed or that has no site is held AntiAAArtyHoldSeconds.
 //
 // Cost: every AntiAAArtyScanSeconds (5) while AIR and no own job is open: one ground-contact + ghost pass (C + G).
@@ -68,6 +68,7 @@ namespace AirAntiAAArtillery {
     string lastWhy = "";       // the state key last logged
     int lastWhyFrame = -100000;
     array<CCircuitDef@> guns;  // T1 then T2 gun definitions
+    uint t1Guns = 0;           // the first t1Guns entries of guns are the T1 list
     bool defsDone = false;
 
     bool On() { return Global::AISettings::Role == AiRole::AIR && Global::RoleSettings::Air::AntiAAArty; }
@@ -90,11 +91,13 @@ namespace AirAntiAAArtillery {
                 CCircuitDef@ d = ai.GetCircuitDef(names[i]);
                 if (d !is null) guns.insertLast(d);
             }
+            if (t == 1) t1Guns = guns.length();
         }
     }
-    bool IsGun(const CCircuitDef@ d) {
-        for (uint i = 0; i < guns.length(); ++i) if (guns[i] is d) return true;
-        return false;
+    // 1 for a gun of the T1 list, 2 for the T2 list, 0 for anything else
+    int GunTier(const CCircuitDef@ d) {
+        for (uint i = 0; i < guns.length(); ++i) if (guns[i] is d) return i < t1Guns ? 1 : 2;
+        return 0;
     }
 
     // Anti-air on the ground: AA role, or weapons that hit aircraft and none that hit the ground
@@ -186,15 +189,18 @@ namespace AirAntiAAArtillery {
 
         // one owned-unit pass: our standing guns, and the gun a free air constructor of the tier builds
         array<OurGun@> ours;
+        int ourT1 = 0, ourT2 = 0;
         CCircuitDef@ gun = null;
         bool free = false;
         array<Id>@ ids = ai.GetOwnedUnitIds();
         for (uint i = 0; ids !is null && i < ids.length(); ++i) {
             CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
             if (u is null || u.circuitDef is null) continue;
-            if (IsGun(u.circuitDef)) {
+            const int gt = GunTier(u.circuitDef);
+            if (gt > 0) {
                 OurGun@ g = OurGun(); g.pos = u.GetPos(ai.frame); @g.def = u.circuitDef;
                 ours.insertLast(g);
+                if (gt == 1) ++ourT1; else ++ourT2;
                 continue;
             }
             if (free || !UnitHelpers::IsAirConstructor(u.circuitDef) || u.GetBuildProgress() < 1.0f) continue;
@@ -203,8 +209,11 @@ namespace AirAntiAAArtillery {
             const bool isFree = AirArtillery::FreeAirCon(u);
             if (gun is null || isFree) { @gun = d; free = isFree; }
         }
-        if (int(ours.length()) >= Global::RoleSettings::Air::AntiAAArtyMax) {
-            Why("cap", "enemy anti-air near home, but " + ours.length() + " of our guns stand (cap " + Global::RoleSettings::Air::AntiAAArtyMax + ")");
+        // our own guns of the tier, frames included (a frame under way counts: no second order on top of it)
+        const int have = tier >= 2 ? ourT2 : ourT1;
+        const int cap = tier >= 2 ? Global::RoleSettings::Air::AntiAAArtyMaxT2 : Global::RoleSettings::Air::AntiAAArtyMaxT1;
+        if (have >= cap) {
+            Why("cap" + tier, "enemy anti-air near home, but " + have + " T" + tier + " gun(s) of ours stand (cap " + cap + ")");
             return;
         }
         if (gun is null) { Why("crew" + tier, "enemy anti-air near home, but no T" + tier + " air constructor of ours builds a T" + tier + " gun"); return; }
