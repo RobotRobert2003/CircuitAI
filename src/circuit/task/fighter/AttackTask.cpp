@@ -433,6 +433,30 @@ void CAttackTask::FindTarget()
 		}
 		return qualifies && !naval_static::TaskMayTarget(outranging, outranged, staticPolicy);
 	};
+	// Owner 2026-12-16 (Deeploria replay: 7 Argonauts sent one after another at Sthenos guarding a
+	// legion base, 9:23-10:08): any target inside the reach of a static this task may not attack is
+	// out of bounds too, because reaching it means sailing into that reach. One O(enemy infos x defs)
+	// pass per FindTarget builds the blocking circles; each candidate is O(blockers).
+	struct SBlocker {
+		AIFloat3 pos;
+		float reach;
+		float radius;
+	};
+	std::vector<SBlocker> blockers;
+	if (staticPolicy.enabled && !memberDefs.empty()) {
+		for (const auto& kv : circuit->GetEnemyInfos()) {
+			const CEnemyInfo* enemy = kv.second;
+			if ((enemy == nullptr) || (enemy->GetCircuitDef() == nullptr) || enemy->GetCircuitDef()->IsMobile()) continue;
+			float reach = 0.f;
+			if (navalStaticBlocked(enemy, reach)) {
+				blockers.push_back({enemy->GetPos(), reach, reach + staticPolicy.keepOutMargin});
+			}
+		}
+	}
+	auto protectedBy = [&blockers](const AIFloat3& at) -> const SBlocker* {
+		for (const SBlocker& b : blockers) if (at.SqDistance2D(b.pos) < SQUARE(b.radius)) return &b;
+		return nullptr;
+	};
 	for (unsigned i = 0; i < groups.size(); ++i) {
 		const CEnemyManager::SEnemyGroup& group = groups[i];
 		SSeaCandidate* groupTrace = nullptr;
@@ -581,6 +605,18 @@ void CAttackTask::FindTarget()
 					if (trace != nullptr) trace->reason = "unknown deep target; no water weapon";
 					continue;
 				}
+			}
+			if (const SBlocker* guard = protectedBy(ePos)) {
+				const float distance=pos.SqDistance2D(guard->pos);
+				if (distance<blockedStaticDistance) {
+					blockedStatic=true;
+					blockedStaticDistance=distance;
+					blockedStaticRange=guard->reach;
+					blockedStaticTarget=guard->pos;
+				}
+				if (trace != nullptr) trace->reason =
+					"inside the reach of a static that outranges this squad";
+				continue;
 			}
 
 			const float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale;  // Own to Enemy distance
