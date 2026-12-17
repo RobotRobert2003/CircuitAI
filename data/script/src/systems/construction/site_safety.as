@@ -34,7 +34,7 @@ Refuse(p, home) for every site candidate and every running site:
           FightLossWindowSeconds (Loss, fed from AiUnitDestroyed through
           LolCannon::Destroyed; armed aircraft not counted);
   route   the crews' flight from home: enemy air threat along it no more than
-          AirRouteThreat (aiBattle.AirThreatAlong, AirRoutePadding wide).
+          AirRouteThreat (lolcannon: CannonAirRouteThreat; aiBattle.AirThreatAlong, AirRoutePadding wide).
 
 Both programs also step back: a site given up for losses, threat or porc is
 replaced only by one no further from home than it minus StepBackElmos, and
@@ -145,34 +145,35 @@ namespace SiteSafety {
     }
 
     // "" when the crews can fly from `from` to p, else what
-    string Route(const AIFloat3 &in from, const AIFloat3 &in p)
+    // airMax < 0: AirRouteThreat (the lolcannon passes CannonAirRouteThreat)
+    string Route(const AIFloat3 &in from, const AIFloat3 &in p, float airMax = -1.0f)
     {
         if (from.x < 0.0f) return "";
         const float t = aiBattle.AirThreatAlong(from, p, Global::SiteSafety::AirRoutePadding);
         // an infinite answer is a route the corridor test cannot measure (near the map's edge): not refused
-        if (t > 1.0e30f || t != t || t <= Global::SiteSafety::AirRouteThreat) return "";
+        if (t > 1.0e30f || t != t || t <= (airMax >= 0.0f ? airMax : Global::SiteSafety::AirRouteThreat)) return "";
         return "enemy air threat " + int(t * 10.0f) / 10.0f + " on the flight from home";
     }
 
     // "" when p may be a site (front, fight, route), else why not
-    string Refuse(const AIFloat3 &in p, const AIFloat3 &in home)
+    string Refuse(const AIFloat3 &in p, const AIFloat3 &in home, float airMax = -1.0f)
     {
         if (!On()) return "";
         string why = Front(p);
         if (why.length() > 0) return why;
         why = Fight(p);
         if (why.length() > 0) return why;
-        return Route(home, p);
+        return Route(home, p, airMax);
     }
 
     // A running site is not refused for its own front: it was on our side when chosen, and the
     // porc line moves as porc is lost; a fight or the route holds its crews (Hold)
-    string Unsafe(const AIFloat3 &in p, const AIFloat3 &in home)
+    string Unsafe(const AIFloat3 &in p, const AIFloat3 &in home, float airMax = -1.0f)
     {
         if (!On()) return "";
         const string why = Fight(p);
         if (why.length() > 0) return why;
-        return Route(home, p);
+        return Route(home, p, airMax);
     }
 
     // The step-back limit set at frame `since` has run StepCapResetSeconds (owner 2026-12-15: reset every

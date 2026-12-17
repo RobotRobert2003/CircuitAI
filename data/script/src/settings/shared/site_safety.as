@@ -21,6 +21,10 @@ namespace SiteSafety {
     // AirRouteThreat, AirRoutePadding either side, refuses the site.
     float AirRoutePadding = 192.0f;
     float AirRouteThreat = 0.5f;
+    // owner 2026-12-16: the lolcannon sites' limit (headless Swirly Rock: a Legion Starfall refused all 129
+    // candidates for threat 2-5, a fighter or two, for 49 minutes; real air forces measured 35-52). The
+    // LRPC block keeps AirRouteThreat.
+    float CannonAirRouteThreat = 10.0f;
     // A site moved after a give-up (losses, threat, porc) is never further from home than the one it
     // replaces minus StepBackElmos; with none so near, the search steps back further at once.
     float StepBackElmos = 150.0f;

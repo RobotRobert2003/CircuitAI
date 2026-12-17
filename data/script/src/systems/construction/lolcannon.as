@@ -1683,7 +1683,7 @@ namespace LolCannon {
             if (aiTerrainMgr.IsZoneAlly(best[i])) continue;
             if (stepCap >= 0.0f && bestD[i] > stepCap * stepCap) { ++skipForward; continue; }
             {
-                const string unsafe = SiteSafety::Refuse(best[i], home);
+                const string unsafe = SiteSafety::Refuse(best[i], home, Global::SiteSafety::CannonAirRouteThreat);
                 if (unsafe.length() > 0) {
                     if (skipUnsafe++ == 0) firstUnsafe = "(" + int(best[i].x) + ", " + int(best[i].z) + ") " + unsafe;
                     continue;
@@ -2812,7 +2812,7 @@ namespace LolCannon {
     void HoldTick()
     {
         if (site.x < 0.0f) return;
-        const string unsafe = SiteSafety::Unsafe(site, Home());
+        const string unsafe = SiteSafety::Unsafe(site, Home(), Global::SiteSafety::CannonAirRouteThreat);
         if (!hold.Active()) {
             if (unsafe.length() == 0 || ProjectGun() !is null) return;
             hold.Begin(unsafe);
