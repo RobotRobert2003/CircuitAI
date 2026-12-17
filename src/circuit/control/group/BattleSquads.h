@@ -217,6 +217,12 @@ struct BattleSquadTemplate {
     //   detour_refresh    the squad's land distance field is rebuilt once its members moved this far (elmos), or
     //                     after 20 s. One Dijkstra on the 64-elmo lane grid per rebuild.
     float maxDetour = 1.75f, detourMinDistance = 600.f, detourRefresh = 256.f;  // on for every battlegroup (owner 12-16)
+    // Owner 2026-12-16 retreat by land (Rock Jungle: a broken pair walked home at a cliff for 4.7 min):
+    //   retreat_route     1: a withdrawal step, leg, walk home or pull out of shelling goes where the land route
+    //                     home goes (the lane grid, least capable ground class; all-terrain squads skip it) when the
+    //                     straight point is closed, gains under half its length home by land, or is reached from
+    //                     the squad only by a route over max_detour x its length. 0: straight, as before.
+    float retreatRoute = 1.f;
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
@@ -485,6 +491,8 @@ private:
         springai::AIFloat3 legFrom = springai::AIFloat3(-1.f, 0.f, -1.f);
         ranged::Point legDir{0.f, 0.f};
         float legDist = 0.f;
+        springai::AIFloat3 legEnd = springai::AIFloat3(-1.f, 0.f, -1.f);  // owner 2026-12-16: the leg's end by land
+        int retreatLog = -1;   // owner 2026-12-16: the next frame a land retreat may be logged
         // Owner 2026-12-06: the remembered target (target_memory_seconds): place, armed structure reach, id, frame seen.
         springai::AIFloat3 memPos = springai::AIFloat3(-1.f, 0.f, -1.f);
         float memReach = 0.f; int memId = -1, memFrame = -1;
@@ -551,7 +559,7 @@ private:
         int& shooter, springai::AIFloat3& shooterPos, float& reach);
     // A point shelled_margin outside every live shooter's shown reach, from `from` away from the nearest shooter
     // (toward base when that is blocked). Invalid (x -1) when none is found. O(H x 8).
-    springai::AIFloat3 OutOfShelling(const Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& from);
+    springai::AIFloat3 OutOfShelling(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& from);
 
     int TemplateIndex(const std::string& name) const;
     Rank RankOf(const BattleSquadTemplate& t, const CCircuitDef* def) const;
@@ -563,8 +571,9 @@ private:
     // K contacts near the post and porc, P porc, K_s static contacts and G guns (a handful each).
     void DecideReserve(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, float own, bool hasUtility, bool hasArtillery, int frame);
     bool GroundReachable(const Squad& squad, const springai::AIFloat3& target) const;
-    // Owner 2026-12-16 max_detour: the least capable ground lane class among the members (vehicle < bot <
-    // all-terrain; hovers, amphibians, ships and aircraft cross water and are left out), -1 none. O(M).
+    // Owner 2026-12-16 max_detour: the least capable ground lane class among the members (vehicle < bot;
+    // hovers, amphibians, ships and aircraft cross water and are left out), -1 none. A squad of all-terrain
+    // walkers only is -1 too (owner 12-16: they need no route check). O(M).
     int LandClass(const Squad& s) const;
     // Rebuilds the squad's land distance field when stale (detour_refresh, 20 s, class change). False: no field.
     bool EnsureLandField(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, int frame);
@@ -573,6 +582,15 @@ private:
     // True when `p` is reached only by a land route over max_detour x the straight line (straight over
     // detour_min_distance and over the squad's longest ground reach). A point the lane grid does not reach at all
     // is left to GroundReachable (false). O(M).
+    // Owner 2026-12-16 retreat_route: the land distance field to base for a lane class, rebuilt when base moves
+    // 128+ elmos or after 60 s. Null: no grid. O(N log N) per rebuild, shared by every squad of the class.
+    const std::vector<float>* HomeField(int cls, int frame);
+    // A retreat point `length` elmos from `from`: the straight point along `dir` when it is open, gains half its
+    // length home by land and is reached from the squad within max_detour x length; else `length` elmos down the
+    // land route home; with no land route home, the first of 8 turned directions the squad reaches, else `from`.
+    // `why` names the choice for the log. O(M + length / cell) plus the field rebuilds.
+    springai::AIFloat3 RetreatPoint(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& from,
+        ranged::Point dir, float length, int frame, const char** why = nullptr);
     bool Circuitous(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& p, float* routeOut = nullptr,
         float* straightOut = nullptr);
     // retarget: a new push target, sent at once past the correction_seconds gate (MaySend).
@@ -607,6 +625,8 @@ private:
     CMilitaryManager* military;
     std::vector<BattleSquadTemplate> templates;
     std::map<int, Squad> squads;              // id order: deterministic
+    struct HomeDistances { std::vector<float> dist; springai::AIFloat3 base = springai::AIFloat3(-1.f, 0.f, -1.f); int frame = -100000; };
+    std::map<int, HomeDistances> homeFields;  // owner 2026-12-16 retreat_route: per lane class
     std::unordered_map<int, int> squadOf;     // member id -> squad id
     std::vector<int> nearby;                  // reused contact buffer
     std::vector<int> seekBuffer;              // move cap: reused seek query buffer

@@ -455,6 +455,47 @@ float CBattleAnalysis::LandDistanceAt(const std::vector<float>& dist, const AIFl
 	return best;
 }
 
+AIFloat3 CBattleAnalysis::LandDescend(const std::vector<float>& dist, const AIFloat3& from, float length) const
+{
+	const AIFloat3 none(-1.f, 0.f, -1.f);
+	constexpr float kUnreached = std::numeric_limits<float>::max();
+	if (gw <= 0 || int(dist.size()) != gw * gh) return none;
+	int c = Cell(from);
+	float walked = 0.f;
+	if (dist[c] >= kUnreached) {
+		// a start on a closed cell: the open reached cell within 2 cells that is nearest the source
+		const int cx = c % gw, cz = c / gw;
+		int best = -1; float bestD = kUnreached;
+		for (int dz = -2; dz <= 2; ++dz) for (int dx = -2; dx <= 2; ++dx) {
+			const int nx = cx + dx, nz = cz + dz;
+			if (nx < 0 || nz < 0 || nx >= gw || nz >= gh) continue;
+			const float d = dist[nz * gw + nx];
+			if (d >= kUnreached) continue;
+			const float total = d + cellSize * std::sqrt(float(dx * dx + dz * dz));
+			if (total < bestD) { bestD = total; best = nz * gw + nx; }
+		}
+		if (best < 0) return none;
+		walked = cellSize * std::sqrt(float((best % gw - cx) * (best % gw - cx) + (best / gw - cz) * (best / gw - cz)));
+		c = best;
+	}
+	while (walked < length && dist[c] > 0.f) {
+		const int cx = c % gw, cz = c / gw;
+		int next = -1; float nextD = dist[c];
+		for (const auto& d : NB) {
+			const int nx = cx + d[0], nz = cz + d[1];
+			if (nx < 0 || nz < 0 || nx >= gw || nz >= gh) continue;
+			const int n = nz * gw + nx;
+			if (dist[n] >= nextD) continue;
+			if (d[0] != 0 && d[1] != 0 && (dist[cz * gw + nx] >= kUnreached || dist[nz * gw + cx] >= kUnreached)) continue;
+			nextD = dist[n]; next = n;
+		}
+		if (next < 0) break;
+		walked += cellSize * ((next % gw != cx && next / gw != cz) ? 1.4142f : 1.f);
+		c = next;
+	}
+	return CellPos(c);
+}
+
 void CBattleAnalysis::Clearance(std::vector<int>& clr, int cls) const
 {
     lane::Solver::Clearance(gw, gh, pass[cls], clr);

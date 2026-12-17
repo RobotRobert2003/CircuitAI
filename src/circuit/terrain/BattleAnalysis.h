@@ -424,6 +424,10 @@ public:
 	// The distance field's value at `pos`: its own cell, else the nearest open reached cell within 2 cells plus the
 	// step to it. -1 when nothing near it was reached. O(25).
 	float LandDistanceAt(const std::vector<float>& dist, const springai::AIFloat3& pos) const;
+	// Owner 2026-12-16 (retreat by land): from `from`, `length` elmos down the field (each step to the neighbour
+	// nearest its source, no diagonal corner slip), the centre of the cell reached; at the source when it is
+	// nearer than `length`. Invalid (x -1) when nothing near `from` was reached. O(length / cell).
+	springai::AIFloat3 LandDescend(const std::vector<float>& dist, const springai::AIFloat3& from, float length) const;
 	std::vector<springai::AIFloat3> GetLaneRoute(int lane, const springai::AIFloat3& from, int cls) const;
 
 private:

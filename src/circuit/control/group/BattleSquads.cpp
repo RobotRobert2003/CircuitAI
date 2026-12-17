@@ -119,6 +119,7 @@ const Lever LEVERS[] = {
     {"max_detour", &BattleSquadTemplate::maxDetour, 0.f, 10.f},              // owner 2026-12-16 circuitous routes
     {"detour_min_distance", &BattleSquadTemplate::detourMinDistance, 0.f, 6000.f},
     {"detour_refresh", &BattleSquadTemplate::detourRefresh, 64.f, 2000.f},
+    {"retreat_route", &BattleSquadTemplate::retreatRoute, 0.f, 1.f},          // owner 2026-12-16 retreat by land
     {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
     {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
     {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
@@ -478,9 +479,19 @@ bool CBattleSquads::ShelledFor(Squad& s, const BattleSquadTemplate& t, float sec
     return s.shelledSince >= 0 && frame - s.shelledSince >= int(seconds * FRAMES_PER_SEC);
 }
 
-AIFloat3 CBattleSquads::OutOfShelling(const Squad& s, const BattleSquadTemplate& t, const AIFloat3& from)
+AIFloat3 CBattleSquads::OutOfShelling(Squad& s, const BattleSquadTemplate& t, const AIFloat3& from)
 {
     if (s.shells.empty()) return NONE_POS;
+    // Owner 2026-12-16 retreat_route: a pull-out point the squad reaches by land without a long bypass.
+    const int frame = ai->GetLastFrame();
+    CBattleAnalysis* battle = ai->GetBattle();
+    const bool own = t.retreatRoute > 0.f && battle != nullptr && EnsureLandField(s, t, from, frame);
+    const float detour = t.maxDetour > 0.f ? t.maxDetour : 1.75f;
+    const auto byLand = [&](const AIFloat3& p) {
+        if (!own) return true;
+        const float route = battle->LandDistanceAt(s.landDist, p);
+        return route >= 0.f && route <= detour * std::max(NearestMember(s, p), 1.f) + 128.f;
+    };
     const auto clear = [&](const AIFloat3& p) {
         for (const auto& h : s.shells) {
             const float r = h.reach + t.shelledMargin;
@@ -496,10 +507,18 @@ AIFloat3 CBattleSquads::OutOfShelling(const Squad& s, const BattleSquadTemplate&
         squad_formation::Toward(P(closest->from), P(from), {0.f, 1.f}),
         squad_formation::Toward(P(from), P(base), {0.f, 1.f})};
     const float need = std::max(200.f, closest->reach + t.shelledMargin - std::sqrt(closest->from.SqDistance2D(from)));
-    for (const auto& dir : dirs) {
+    for (int i = 0; i < 2; ++i) {
+        const auto& dir = dirs[i];
         for (int k = 1; k <= 8; ++k) {
-            AIFloat3 p(from.x + dir.x * need * .25f * float(k + 3), 0.f, from.z + dir.z * need * .25f * float(k + 3));
-            CTerrainManager::CorrectPosition(p);
+            const float len = need * .25f * float(k + 3);
+            AIFloat3 p;
+            if (i == 1) {
+                p = RetreatPoint(s, t, from, dir, len, frame);   // toward base: by land when the straight way is closed
+            } else {
+                p = AIFloat3(from.x + dir.x * len, 0.f, from.z + dir.z * len);
+                CTerrainManager::CorrectPosition(p);
+                if (!byLand(p)) continue;
+            }
             if (clear(p) && GroundReachable(s, p)) return p;
         }
     }
@@ -578,8 +597,72 @@ int CBattleSquads::LandClass(const Squad& s) const
         rank = std::min(rank, mt->maxSlope > 0.8f ? 2 : (mt->maxSlope > 0.2f ? 1 : 0));
         if (rank == 0) break;
     }
-    return rank == 0 ? CBattleAnalysis::L_LAND : rank == 1 ? CBattleAnalysis::L_BOT
-        : rank == 2 ? CBattleAnalysis::L_ALLTERRAIN : -1;
+    // owner 2026-12-16: all-terrain walkers need no route check; bots reach ground vehicles cannot (own classes)
+    return rank == 0 ? CBattleAnalysis::L_LAND : rank == 1 ? CBattleAnalysis::L_BOT : -1;
+}
+
+const std::vector<float>* CBattleSquads::HomeField(int cls, int frame)
+{
+    CBattleAnalysis* battle = ai->GetBattle();
+    if (battle == nullptr || cls < 0) return nullptr;
+    const AIFloat3& base = ai->GetSetupManager()->GetBasePos();
+    HomeDistances& h = homeFields[cls];
+    if (h.dist.empty() || !Valid(h.base) || h.base.SqDistance2D(base) > 128.f * 128.f
+            || frame - h.frame >= 60 * FRAMES_PER_SEC) {
+        battle->LandDistance({base}, cls, h.dist);
+        h.base = base; h.frame = frame;
+    }
+    return h.dist.empty() ? nullptr : &h.dist;
+}
+
+AIFloat3 CBattleSquads::RetreatPoint(Squad& s, const BattleSquadTemplate& t, const AIFloat3& from, ranged::Point dir,
+    float length, int frame, const char** why)
+{
+    const auto straightAt = [&](ranged::Point d) {
+        AIFloat3 p(from.x + d.x * length, 0.f, from.z + d.z * length);
+        CTerrainManager::CorrectPosition(p);
+        return p;
+    };
+    const AIFloat3 straight = straightAt(dir);
+    if (why != nullptr) *why = "straight";
+    if (t.retreatRoute <= 0.f || length <= 0.f) return straight;
+    const int cls = LandClass(s);
+    CBattleAnalysis* battle = ai->GetBattle();
+    if (cls < 0 || battle == nullptr) return straight;   // all-terrain, hover, amphibious or air: as before
+    const bool own = EnsureLandField(s, t, from, frame);
+    const float detour = t.maxDetour > 0.f ? t.maxDetour : 1.75f;
+    // reached from the squad without a long bypass (no field: trusted)
+    const auto reached = [&](const AIFloat3& p) {
+        if (!own) return true;
+        const float route = battle->LandDistanceAt(s.landDist, p);
+        const float line = NearestMember(s, p);
+        return route >= 0.f && route <= detour * std::max(line, 1.f) + 128.f;
+    };
+    const std::vector<float>* home = HomeField(cls, frame);
+    const float fromHome = home != nullptr ? battle->LandDistanceAt(*home, from) : -1.f;
+    if (fromHome >= 0.f) {
+        const float straightHome = battle->LandDistanceAt(*home, straight);
+        if (battle->IsPassable(straight, cls) && straightHome >= 0.f && fromHome - straightHome >= .5f * length
+                && reached(straight)) return straight;
+        const AIFloat3 p = battle->LandDescend(*home, from, length);
+        if (Valid(p)) {
+            if (why != nullptr) *why = "land route home";
+            return p;
+        }
+    }
+    // no land route home (an island, a sea between): the straight point when the squad reaches it, else turned
+    if (battle->IsPassable(straight, cls) && reached(straight)) return straight;
+    static const float turns[] = {.5236f, -.5236f, 1.0472f, -1.0472f, 1.5708f, -1.5708f, 2.0944f, -2.0944f};
+    for (float a : turns) {
+        const float c = std::cos(a), sn = std::sin(a);
+        const AIFloat3 p = straightAt({dir.x * c - dir.z * sn, dir.x * sn + dir.z * c});
+        if (battle->IsPassable(p, cls) && reached(p)) {
+            if (why != nullptr) *why = "turned (no land route home)";
+            return p;
+        }
+    }
+    if (why != nullptr) *why = "holds (no open ground reached)";
+    return from;
 }
 
 bool CBattleSquads::EnsureLandField(Squad& s, const BattleSquadTemplate& t, const AIFloat3& centre, int frame)
@@ -1345,7 +1428,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
     bool legDone = false;
     if (bounded && s.order == Order::WITHDRAW) {
         // no leg on record (a withdrawal begun before this lever applied): treated as finished, so it re-decides
-        const AIFloat3 end(s.legFrom.x + s.legDir.x * s.legDist, 0.f, s.legFrom.z + s.legDir.z * s.legDist);
+        const AIFloat3 end = Valid(s.legEnd) ? s.legEnd
+            : AIFloat3(s.legFrom.x + s.legDir.x * s.legDist, 0.f, s.legFrom.z + s.legDir.z * s.legDist);
         legDone = !Valid(s.legFrom) || gunCentre.SqDistance2D(end) < 96.f * 96.f || frame - s.orderFrame >= holdFrames;
     }
     if (!s.homeward && s.order != Order::NONE) {
@@ -1426,7 +1510,14 @@ void CBattleSquads::Decide(Squad& s, int frame)
             s.order = wanted; s.orderFrame = frame;
         }
     }
-    if (s.order != Order::WITHDRAW) s.legFrom = NONE_POS;
+    if (s.order != Order::WITHDRAW) { s.legFrom = NONE_POS; s.legEnd = NONE_POS; }
+    // Owner 2026-12-16 retreat_route: a retreat point not on the straight line is logged once per 30 s per squad.
+    const auto logRetreat = [&](const char* kind, const char* why, const AIFloat3& from, const AIFloat3& to, float len) {
+        if (t.log <= 0.f || why == nullptr || std::string(why) == "straight" || frame < s.retreatLog) return;
+        s.retreatLog = frame + 30 * FRAMES_PER_SEC;
+        ai->LOG("SQUAD: retreat by land squad=%i team=%i label=%s %s: %s from=%.0f,%.0f to=%.0f,%.0f len=%.0f cls=%i frame=%i",
+            s.id, ai->GetTeamId(), s.label.c_str(), kind, why, from.x, from.z, to.x, to.z, len, LandClass(s), frame);
+    };
     if (newLeg && s.order == Order::WITHDRAW) {
         // From where the guns stand, toward base; min..max elmos, longer the heavier the threat
         // (at the withdraw line: min; at twice it: max).
@@ -1436,6 +1527,9 @@ void CBattleSquads::Decide(Squad& s, int frame)
         s.legFrom = gunCentre;
         s.legDir = squad_formation::Toward(P(gunCentre), P(base), {-s.forward.x, -s.forward.z});
         s.legDist = lo + (t.withdrawMax - lo) * pressure;
+        const char* why = nullptr;
+        s.legEnd = RetreatPoint(s, t, gunCentre, s.legDir, s.legDist, frame, &why);
+        logRetreat("leg", why, gunCentre, s.legEnd, s.legDist);
         s.orderFrame = frame;
         if (t.log > 0.f) ai->LOG("SQUAD: withdraw leg squad=%i label=%s dist=%.0f own=%.0f hostile=%.0f from=%.0f,%.0f frame=%i",
             s.id, s.label.c_str(), s.legDist, own, hostile, gunCentre.x, gunCentre.z, frame);
@@ -1460,7 +1554,9 @@ void CBattleSquads::Decide(Squad& s, int frame)
         s.anchor = s.shellAnchor;
     } else if (s.order == Order::WITHDRAW && bounded && Valid(s.legFrom)) {
         // Owner 2026-12-05: a bounded leg: the guns' row stands legDist back from where they stood.
-        s.anchor = AIFloat3(s.legFrom.x + s.legDir.x * s.legDist, 0.f, s.legFrom.z + s.legDir.z * s.legDist);
+        // Owner 2026-12-16 retreat_route: the leg's end by land when the straight end was closed or a bypass.
+        s.anchor = Valid(s.legEnd) ? s.legEnd
+            : AIFloat3(s.legFrom.x + s.legDir.x * s.legDist, 0.f, s.legFrom.z + s.legDir.z * s.legDist);
         CTerrainManager::CorrectPosition(s.anchor);
     } else if (s.order == Order::WITHDRAW && !s.homeward && Valid(s.anchor)
             && centre.SqDistance2D(base) < t.homeRadius * t.homeRadius
@@ -1471,7 +1567,12 @@ void CBattleSquads::Decide(Squad& s, int frame)
         // Facing stays toward the threat; the anchor walks back toward base.
         const ranged::Point home = squad_formation::Toward(c2, P(base), {-s.forward.x, -s.forward.z});
         const float step = s.homeward ? std::sqrt(centre.SqDistance2D(base)) : t.withdrawStep;
-        s.anchor = AIFloat3(centre.x + home.x * std::min(step, t.withdrawStep * 2.f), 0.f, centre.z + home.z * std::min(step, t.withdrawStep * 2.f));
+        // Owner 2026-12-16 retreat_route: the step goes down the land route home when the straight one is closed
+        // (Rock Jungle 12-16: a broken pair walked home into a cliff for 4.7 min).
+        const char* why = nullptr;
+        const float len = std::min(step, t.withdrawStep * 2.f);
+        s.anchor = RetreatPoint(s, t, centre, home, len, frame, &why);
+        logRetreat(s.homeward ? "home" : "step", why, centre, s.anchor, len);
     } else if (s.order == Order::ADVANCE) {
         const AIFloat3 goal = Valid(s.goal) ? s.goal : s.anchor;
         if (!Valid(s.anchor)) s.anchor = centre;
