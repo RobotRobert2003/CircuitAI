@@ -1244,7 +1244,9 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 			} else {
 				const float ring = ghost->own * policy.standoff;
 				const float distance = std::sqrt(ghostSq);
-				if (distance > ring + 16.f) {
+				// Within 16 elmos of the ring is close enough, but never past 99.5% of true reach
+				// (test 1, 12-16: Corsairs at 696-697 of a 700 reach timed out without a volley).
+				if (distance > std::min(ring + 16.f, ghost->own * 0.995f)) {
 					AIFloat3 goal = here;
 					if (distance > 1.f) goal = at + (here - at) * (ring / distance);
 					goal.y = here.y;
