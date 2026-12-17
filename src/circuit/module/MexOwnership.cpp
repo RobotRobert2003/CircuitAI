@@ -761,10 +761,43 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     // none for an islet too small for one) and the lane beside it, if any.
     // Pass 2 (owner 2026-12-17, Erebos Lakes): an island with a lane spot is the
     // lane seat's whole: its other spots go with it (the centre island's 9 mexes,
-    // only M66 within the lane distance).
-    std::vector<const void*> spotIsland(spots.size(), nullptr);
+    // only M66 within the lane distance). An island is the dry land joined to
+    // the spot round the deep water (walk areas split Erebos' centre island in
+    // four at its ridge).
+    std::vector<int> landOf(std::size_t(width) * height, -1);
+    int lands = 0;
+    const auto landAt = [&](int c) {
+        const int cx = c % width, cz = c / width;
+        int start = -1;
+        for (int dz = -1; dz <= 1 && start < 0; ++dz)
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int x = cx + dx, z = cz + dz;
+                if (x < 0 || z < 0 || x >= width || z >= height) continue;
+                const int i = z * width + x;
+                if (!wet(i)) { start = i; if (dx == 0 && dz == 0) break; }
+            }
+        if (start < 0) return -1;
+        if (landOf[start] >= 0) return landOf[start];
+        const int id = lands++;
+        std::vector<int> open{start};
+        landOf[start] = id;
+        while (!open.empty()) {
+            const int i = open.back(); open.pop_back();
+            const int x = i % width, z = i / width;
+            const int next[4][2] = {{x - 1, z}, {x + 1, z}, {x, z - 1}, {x, z + 1}};
+            for (const auto& n : next) {
+                if (n[0] < 0 || n[1] < 0 || n[0] >= width || n[1] >= height) continue;
+                const int j = n[1] * width + n[0];
+                if (landOf[j] >= 0 || wet(j)) continue;
+                landOf[j] = id;
+                open.push_back(j);
+            }
+        }
+        return id;
+    };
+    std::vector<int> spotIsland(spots.size(), -1);
     std::vector<char> spotCut(spots.size(), 0);
-    std::map<const void*, int> islandOwner;
+    std::map<int, int> islandOwner;
     for (std::size_t s = 0; s < spots.size() && s < owner.size(); ++s) {
         const AIFloat3& pos = spots[s].position;
         if (!(data->GetElevationAt(pos.x, pos.z) > 0.f)) continue;
@@ -776,7 +809,6 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         const int c = terrain->GetSectorIndex(pos), cx = c % width, cz = c / width;
         bool reached = false;
         float islandShare = 0.f;   // percent of the map: the largest walking area on the spot's island
-        const void* island = nullptr;
         const int wr = int(walkRange / pitch) + 1;
         for (int z = std::max(0, cz - wr); z <= std::min(height - 1, cz + wr) && !reached; ++z)
             for (int x = std::max(0, cx - wr); x <= std::min(width - 1, cx + wr) && !reached; ++x) {
@@ -786,12 +818,13 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                 const auto& q = data->sector[i].position;
                 if (std::hypot(q.x - pos.x, q.z - pos.z) > walkRange) continue;
                 if (startAreas.find(area) != startAreas.end()) reached = true;
-                else if (area->percentOfMap > islandShare || island == nullptr) { islandShare = area->percentOfMap; island = area; }
+                else islandShare = std::max(islandShare, area->percentOfMap);
             }
         if (reached) continue;
         if (mexSeaLaneMaxIsland > 0.f && islandShare * 0.01f * float(cells) * pitch * pitch > mexSeaLaneMaxIsland) continue;
         ++nCut;
         spotCut[s] = 1;
+        const int island = landAt(c);
         spotIsland[s] = island;
         int chosen = -1; float bestHarbour = mex_navigation::Unreachable;
         const int lr = int(mexSeaLaneDistance / pitch) + 1;
@@ -808,17 +841,17 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         }
         if (chosen < 0) continue;
         owner[s] = chosen;
-        if (island != nullptr) islandOwner.emplace(island, chosen);  // the first (lowest spot index) lane spot names it
+        if (island >= 0) islandOwner.emplace(island, chosen);  // the first (lowest spot index) lane spot names it
     }
     int islands = 0;
     for (std::size_t s = 0; s < spots.size() && s < owner.size(); ++s) {
         if (!spotCut[s]) continue;
-        if (owner[s] < 0 && spotIsland[s] != nullptr) {
+        if (owner[s] < 0 && spotIsland[s] >= 0) {
             const auto it = islandOwner.find(spotIsland[s]);
             if (it != islandOwner.end()) owner[s] = it->second;
         }
         if (owner[s] < 0) continue;
-        if (spotIsland[s] == nullptr) ++islands;   // an islet without an area counts alone
+        if (spotIsland[s] < 0) ++islands;   // an islet without an area counts alone
         ++mexSeaLaneSpots;
         const AIFloat3& pos = spots[s].position;
         logged += utils::int_to_string(int(pos.x)) + "," + utils::int_to_string(int(pos.z)) + ">" + utils::int_to_string(owner[s]) + " ";
