@@ -967,7 +967,7 @@ public:
 	bool CanReachAtSafe(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range, const float threat = THREAT_MIN);
 	bool CanReachAtSafe2(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range);
 	// Fine build-spot reach on the 16-elmo slope map (geo vents beside lava): see the .cpp.
-	bool CanReachBuildSpotFineSafe(CCircuitUnit* unit, const springai::AIFloat3& position, const float range);
+	bool CanReachBuildSpotFineSafe(CCircuitUnit* unit, const springai::AIFloat3& position, const float range, const float threat = THREAT_MIN);
 	bool CanMobileReachAt(terrain::SArea* area, const springai::AIFloat3& destination, const float range);
 	bool CanMobileReachAtSafe(terrain::SArea* area, const springai::AIFloat3& destination, const float range, const float threat = THREAT_MIN);
 

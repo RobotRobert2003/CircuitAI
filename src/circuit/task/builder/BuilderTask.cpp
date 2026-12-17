@@ -1267,8 +1267,13 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
 	// ground enemies are checked by CMilitaryManager::UpdateDroneAA instead.
 	CMilitaryManager* militaryMgr = circuit->GetMilitaryManager();
 	const bool droneAA = (militaryMgr != nullptr) && militaryMgr->IsDroneAATask(this);
+	// Played (All That Simmers 12-16): a geo vent beside lava fails the coarse
+	// 128-elmo test that EnqueueLocalGeo passed on the fine one, and every order
+	// was aborted within a second; a vent gets the same fine test here.
 	if (canAutoAbort && (target == nullptr) && !droneAA
-		&& !circuit->GetTerrainManager()->CanReachAtSafe(unit, endPos, range, cdef->GetPower()))
+		&& !circuit->GetTerrainManager()->CanReachAtSafe(unit, endPos, range, cdef->GetPower())
+		&& !((buildDef != nullptr) && buildDef->GetDef()->IsNeedGeo()
+			&& circuit->GetTerrainManager()->CanReachBuildSpotFineSafe(unit, endPos, range, cdef->GetPower())))
 	{
 		manager->AbortTask(this);
 		return;

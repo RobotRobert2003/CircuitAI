@@ -8710,11 +8710,11 @@ bool CTerrainManager::FloodReached(const AIFloat3& pos) const
 // within range of position. Cost O(window cells), (2 (range + margin) / 16)^2,
 // about 1,400 for a T1 constructor, with two local buffers; callers run it only
 // for a vent the coarse tests refused, a handful per map.
-bool CTerrainManager::CanReachBuildSpotFineSafe(CCircuitUnit* unit, const AIFloat3& position, const float range)
+bool CTerrainManager::CanReachBuildSpotFineSafe(CCircuitUnit* unit, const AIFloat3& position, const float range, const float threat)
 {
 	constexpr float GEO_REACH_MARGIN = 160.f;
 	if ((unit == nullptr) || !ValidReachDestination(position, range)) return false;
-	if (circuit->GetThreatMap()->GetThreatAt(unit, position) > THREAT_MIN) return false;  // the unit's own layer, as CanReachAtSafe
+	if (circuit->GetThreatMap()->GetThreatAt(unit, position) > threat) return false;  // the unit's own layer, as CanReachAtSafe
 	const CCircuitDef* cdef = unit->GetCircuitDef();
 	if (cdef->IsAbleToFly()) return true;
 	SArea* area = unit->GetArea();
