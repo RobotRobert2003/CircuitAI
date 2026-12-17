@@ -3875,7 +3875,7 @@ void CBuilderManager::UpdateAreaUsers()
 				if (cdef->GetDef()->IsNeedGeo() && KeepsGeoBuilder(task)) {
 					continue;
 				}
-				if (cdef->GetDef()->IsNeedGeo()) {
+				if (cdef->GetDef()->IsNeedGeo() && !task->GetAssignees().empty()) {  // an order a builder held
 					circuit->LOG("[GeoDrop] area abort site=%.0f,%.0f builders=%i", task->GetPosition().x, task->GetPosition().z,
 							int(task->GetAssignees().size()));
 				}
