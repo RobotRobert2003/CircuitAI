@@ -338,8 +338,6 @@ public:
 	void SetOpenGeoSpot(int spotId, bool value) { if ((spotId >= 0) && (static_cast<size_t>(spotId) < geoSpots.size())) geoSpots[spotId].isOpen = value; }
 	bool IsUpgradingGeoSpot(int spotId) const { return geoSpots[spotId].isUp; }
 	void SetUpgradingGeoSpot(int spotId, bool value) { geoSpots[spotId].isUp = value; }
-	// Geo-rescan: the per-vent state follows CEnergyManager when a late rescan adds vents.
-	bool SyncGeoSpots(std::size_t count) { if (geoSpots.size() == count) return false; geoSpots.resize(count, {true, false}); return true; }
 	bool IsIgnorePull(const IBuilderTask* task) const;
 	bool IsIgnoreStallingPull(const IBuilderTask* task) const;
 	void CorrectResourcePull(float metal, float energy);

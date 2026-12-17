@@ -24,17 +24,11 @@ public:
 
 	bool IsInitialized() const { return isInitialized; }
 	bool IsEmpty() const { return spots.empty(); }
-	// Geo-rescan: a map script (LuaGaia featureplacer, e.g. All That Simmers) may
-	// place its vents after the first scan; the frame of the last rescan keeps it
-	// to one scan per frame for every AI sharing this data.
-	int GetScanFrame() const { return scanFrame; }
-	void SetScanFrame(int frame) { scanFrame = frame; }
 
 	const Geos& GetSpots() const { return spots; }
 
 private:
 	bool isInitialized;
-	int scanFrame = -1;
 	Geos spots;
 };
 

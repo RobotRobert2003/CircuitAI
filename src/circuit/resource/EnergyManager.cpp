@@ -18,6 +18,8 @@
 #include "FeatureDef.h"
 #include "Log.h"
 
+#include <algorithm>
+
 namespace circuit {
 
 using namespace springai;
@@ -27,7 +29,7 @@ CEnergyManager::CEnergyManager(CCircuitAI* circuit, CEnergyData* energyData)
 		, energyData(energyData)
 {
 	if (!energyData->IsInitialized()) {
-		ParseGeoSpots("init");
+		ParseGeoSpots();
 	}
 }
 
@@ -35,20 +37,10 @@ CEnergyManager::~CEnergyManager()
 {
 }
 
-bool CEnergyManager::RescanIfEmpty(int frame)
-{
-	if (!energyData->IsEmpty() || (energyData->GetScanFrame() == frame)) {
-		return false;
-	}
-	energyData->SetScanFrame(frame);
-	ParseGeoSpots("rescan");
-	return !energyData->IsEmpty();
-}
-
-void CEnergyManager::ParseGeoSpots(const char* when)
+void CEnergyManager::ParseGeoSpots()
 {
 	std::vector<AIFloat3> spots;
-	int geoCount = 0, outside = 0, terrain = 0;
+	int geoCount = 0, outside = 0, terrain = 0, twins = 0;
 
 	CCircuitDef* geoDef = circuit->GetEconomyManager()->GetSideInfo().geoDef;
 	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
@@ -72,10 +64,14 @@ void CEnergyManager::ParseGeoSpots(const char* when)
 		const unsigned z1 = int(pos.z) / SQUARE_SIZE - (zsize / 2), z2 = z1 + zsize;
 		if (!((x1 < x2) && (x2 < width) && (z1 < z2) && (z2 < height))) {
 			++outside;
-			circuit->LOG("[GeoScan] %s: vent %i,%i outside the map", when, int(pos.x), int(pos.z));
+			circuit->LOG("[GeoScan] vent %i,%i outside the map", int(pos.x), int(pos.z));
 		} else if (!terrainMgr->CanBeBuiltAt(geoDef, pos)) {
 			++terrain;
-			circuit->LOG("[GeoScan] %s: vent %i,%i refused by terrain", when, int(pos.x), int(pos.z));
+			circuit->LOG("[GeoScan] vent %i,%i refused by terrain", int(pos.x), int(pos.z));
+		} else if (std::any_of(spots.begin(), spots.end(), [&pos](const AIFloat3& s) { return s.SqDistance2D(pos) < SQUARE(SQUARE_SIZE * 2); })) {
+			// Some maps place each vent twice (map file and LuaGaia featureplacer:
+			// All That Simmers, Delta Siege Dry); keep one spot per vent.
+			++twins;
 		} else {
 			spots.push_back(pos);
 		}
@@ -83,11 +79,9 @@ void CEnergyManager::ParseGeoSpots(const char* when)
 	const int featureCount = static_cast<int>(features.size());
 	utils::free_clear(features);
 
-	// One line per scan (init once per process, rescan at most a few times):
-	// tells a map whose vents the engine has not yet created from one whose
-	// vents the terrain check refuses.
-	circuit->LOG("[GeoScan] %s frame %i: %i features, %i geo vents, %i outside, %i refused by terrain, %i spots",
-			when, circuit->GetLastFrame(), featureCount, geoCount, outside, terrain, static_cast<int>(spots.size()));
+	// One line per process (the vents are read once, at the first AI's init).
+	circuit->LOG("[GeoScan] %i features, %i geo vents, %i outside, %i refused by terrain, %i twins, %i spots",
+			featureCount, geoCount, outside, terrain, twins, static_cast<int>(spots.size()));
 	energyData->Init(std::move(spots));
 }
 

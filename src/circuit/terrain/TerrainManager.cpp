@@ -420,7 +420,32 @@ void CTerrainManager::Init()
 		}
 	}
 
-	MarkGeoSpots();  // Geo-rescan: also called again when a late rescan finds vents
+	const CEnergyData::Geos& espots = circuit->GetEnergyManager()->GetSpots();
+	cdef = circuit->GetEconomyManager()->GetSideInfo().geoDef;
+	it = blockInfos.find(cdef->GetId());
+	if (it != blockInfos.end()) {
+		xsize = it->second->GetXSize();
+		zsize = it->second->GetZSize();
+	} else {
+		xsize = cdef->GetDef()->GetXSize() / 2;
+		zsize = cdef->GetDef()->GetZSize() / 2;
+	}
+	notIgnoreMask = ~STRUCT_BIT(GEO);  // all except geo
+	for (auto& spot : espots) {
+		MarkResourceKeepOut(spot, cdef->GetDef()->GetXSize(), cdef->GetDef()->GetZSize());
+		const AIFloat3 pos = Pos2BuildPos(cdef, spot, UNIT_FACING_SOUTH);
+		const int x1 = int(pos.x / (SQUARE_SIZE << 1)) - (xsize >> 1), x2 = x1 + xsize;
+		const int z1 = int(pos.z / (SQUARE_SIZE << 1)) - (zsize >> 1), z2 = z1 + zsize;
+		int2 m1(x1, z1);
+		int2 m2(x2, z2);
+		blockingMap.Bound(m1, m2);
+        describeResource("geo", m1, m2);
+		for (int z = m1.y; z < m2.y; ++z) {
+			for (int x = m1.x; x < m2.x; ++x) {
+				blockingMap.MarkBlocker(x, z, SBlockingMap::StructType::GEO, notIgnoreMask);
+			}
+		}
+	}
 
 	// Mark edges of the map
 	notIgnoreMask = STRUCT_BIT(NONE);
@@ -436,49 +461,6 @@ void CTerrainManager::Init()
 			blockingMap.MarkBlocker(blockingMap.columns - i - 1, j, SBlockingMap::StructType::TERRA, notIgnoreMask);
 		}
 	}
-}
-
-// Geo-rescan: blocks the footprint of each geo vent not yet marked (all of them
-// from Init; only the new ones after CEnergyManager::RescanIfEmpty found vents a
-// map script placed late). O(new vents * footprint).
-void CTerrainManager::MarkGeoSpots()
-{
-	const CEnergyData::Geos& espots = circuit->GetEnergyManager()->GetSpots();
-	if (markedGeoSpots >= espots.size()) {
-		return;
-	}
-	CCircuitDef* cdef = circuit->GetEconomyManager()->GetSideInfo().geoDef;
-	int xsize, zsize;
-	auto it = blockInfos.find(cdef->GetId());
-	if (it != blockInfos.end()) {
-		xsize = it->second->GetXSize();
-		zsize = it->second->GetZSize();
-	} else {
-		xsize = cdef->GetDef()->GetXSize() / 2;
-		zsize = cdef->GetDef()->GetZSize() / 2;
-	}
-	const int notIgnoreMask = ~STRUCT_BIT(GEO);  // all except geo
-	for (std::size_t i = markedGeoSpots; i < espots.size(); ++i) {
-		const AIFloat3& spot = espots[i];
-		MarkResourceKeepOut(spot, cdef->GetDef()->GetXSize(), cdef->GetDef()->GetZSize());
-		const AIFloat3 pos = Pos2BuildPos(cdef, spot, UNIT_FACING_SOUTH);
-		const int x1 = int(pos.x / (SQUARE_SIZE << 1)) - (xsize >> 1), x2 = x1 + xsize;
-		const int z1 = int(pos.z / (SQUARE_SIZE << 1)) - (zsize >> 1), z2 = z1 + zsize;
-		int2 m1(x1, z1);
-		int2 m2(x2, z2);
-		blockingMap.Bound(m1, m2);
-		char entry[128];
-		snprintf(entry, sizeof(entry), "resource:%s:%i:%i:0:%i:%i:r;", "geo",
-			(m1.x + m2.x) * SQUARE_SIZE, (m1.y + m2.y) * SQUARE_SIZE,
-			(m2.x - m1.x) * SQUARE_SIZE * 2, (m2.y - m1.y) * SQUARE_SIZE * 2);
-		resourceLayout += entry;
-		for (int z = m1.y; z < m2.y; ++z) {
-			for (int x = m1.x; x < m2.x; ++x) {
-				blockingMap.MarkBlocker(x, z, SBlockingMap::StructType::GEO, notIgnoreMask);
-			}
-		}
-	}
-	markedGeoSpots = espots.size();
 }
 
 void CTerrainManager::AddBlocker(CCircuitDef* cdef, const AIFloat3& pos, int facing, bool isOffset)
@@ -8053,10 +8035,44 @@ bool CTerrainManager::CanBeBuiltAt(CCircuitDef* cdef, const AIFloat3& position)
 		}
 	} else if (immobileType != nullptr) {  // buildings
 		if (immobileType->sector.find(iS) == immobileType->sector.end()) {
-			return false;
+			// Geo-footprint: a vent's 128-elmo sector can dip below the plant's
+			// minimum elevation while the plant's own footprint stands above it
+			// (All That Simmers: lava pools 40-60 elmos from each vent; the AI
+			// listed "0 geos" while players built there). Geothermal defs only;
+			// costs one callback on this refusal path.
+			return cdef->GetDef()->IsNeedGeo() && IsFootprintInElevation(cdef, immobileType, position);
 		}
 	}
 	return true;
+}
+
+// Geo-footprint: the exact footprint (heightmap squares under the def at
+// position) lies within the immobile type's elevation band, the same rule
+// CTerrainData applies to a whole sector. O(footprint squares).
+bool CTerrainManager::IsFootprintInElevation(CCircuitDef* cdef, const terrain::SImmobileType* immobileType,
+		const AIFloat3& position) const
+{
+	const int width = areaData->heightMapXSize;
+	if (width <= 0) {
+		return false;
+	}
+	const int height = static_cast<int>(areaData->heightMap.size()) / width;
+	const int xsize = cdef->GetDef()->GetXSize(), zsize = cdef->GetDef()->GetZSize();
+	const int x1 = int(position.x) / SQUARE_SIZE - xsize / 2, z1 = int(position.z) / SQUARE_SIZE - zsize / 2;
+	const int x2 = x1 + xsize, z2 = z1 + zsize;
+	if ((x1 < 0) || (z1 < 0) || (x2 > width) || (z2 > height)) {
+		return false;
+	}
+	float minElevation = std::numeric_limits<float>::max(), maxElevation = std::numeric_limits<float>::lowest();
+	for (int z = z1; z < z2; ++z) {
+		for (int x = x1; x < x2; ++x) {
+			const float elevation = areaData->heightMap[z * width + x];
+			minElevation = std::min(minElevation, elevation);
+			maxElevation = std::max(maxElevation, elevation);
+		}
+	}
+	return (immobileType->minElevation <= minElevation) && (immobileType->maxElevation >= maxElevation)
+		&& (!terrainData->waterIsHarmful || (minElevation >= 0.f));
 }
 
 bool CTerrainManager::CanBeBuiltAtSafe(CCircuitDef* cdef, const AIFloat3& position)
