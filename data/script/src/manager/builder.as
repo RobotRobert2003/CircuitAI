@@ -21,6 +21,7 @@
 #include "../systems/construction/silo_antinukes.as"
 #include "../systems/team/sea_assist.as"
 #include "../systems/construction/idle_reclaim.as"
+#include "../systems/construction/rez_bulk.as"   // owner 2026-12-17: bulk area orders for idle rez bots
 #include "../systems/construction/lolcannon.as"
 #include "../systems/construction/early_mex_upgraders.as"
 #include "../systems/sea/sub_land_guard.as"

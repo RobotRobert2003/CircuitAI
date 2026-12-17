@@ -2937,6 +2937,138 @@ IBuilderTask* CBuilderManager::FindSalvageTask(CCircuitUnit* unit, const AIFloat
     return task;
 }
 
+// Owner 2026-12-17: "when rezbots of an AI number 3 or more, give them more bulk rez & reclaim orders
+// IE the same order given to 3-10 at once and with an emphasis that we never have an idle rezbot for
+// more than 2 seconds" (script systems/construction/rez_bulk.as gathers the idle bots). One area order
+// on the richest safe wreck cluster; the engine walks each bot wreck to wreck inside the circle, so a
+// bot does not stop to ask between wrecks. Same safety as FindSalvageTask: the rez keep-out, every
+// known armed enemy's true reach + reachMargin (the circle shrinks to the centre's clearance), the
+// short-porc reclaim rule and allied resurrection claims.
+IBuilderTask* CBuilderManager::FindBulkRecoveryTask(CCircuitUnit* unit, float searchRadius, float area,
+        float rezMinMetal, float reachMargin, int mode, int timeoutSeconds, int groupLimit)
+{
+    if (unit == nullptr || unit->IsDead() || !unit->GetCircuitDef()->IsAbleToResurrect()
+        || !std::isfinite(searchRadius) || searchRadius <= 0.f || !std::isfinite(area) || area < 8.f
+        || mode < 0 || mode > 2 || groupLimit < 1) return nullptr;
+    if (!std::isfinite(reachMargin)) reachMargin = 0.f;
+    if (!std::isfinite(rezMinMetal)) rezMinMetal = 0.f;
+    IUnitTask* current = unit->GetTask();
+    if (current != nullptr && (current->GetType() == IUnitTask::Type::PLAYER
+        || current->GetType() == IUnitTask::Type::RETREAT)) return nullptr;
+    const int frame = circuit->GetLastFrame();
+    const AIFloat3 pos = unit->GetPos(frame);
+    auto* clb = circuit->GetCallback();
+    auto* terrain = circuit->GetTerrainManager();
+    CEconomyManager* economyMgr = circuit->GetEconomyManager();
+    const float reach = unit->GetCircuitDef()->GetBuildDistance();
+
+    // 1. Join: a live bulk order near the bot that still has a worker and room. The set holds task
+    // pointers only for membership tests against live tasks (never dereferenced from the set);
+    // entries no longer live are dropped here. O(tasks).
+    {
+        std::unordered_set<IBuilderTask*> live;
+        IBuilderTask* join = nullptr;
+        float best = searchRadius * searchRadius;
+        for (auto type : {IBuilderTask::BuildType::RESURRECT, IBuilderTask::BuildType::RECLAIM}) {
+            for (IBuilderTask* t : GetTasks(type)) {
+                if (bulkTasks.count(t) == 0) continue;
+                live.insert(t);
+                if (mode == 2 && type == IBuilderTask::BuildType::RECLAIM) continue;
+                if (t->IsDead() || !t->recoveryControlled) continue;
+                const size_t n = t->GetAssignees().size();
+                if (n == 0 || n >= static_cast<size_t>(groupLimit)) continue;
+                const float d2 = pos.SqDistance2D(t->GetPosition());
+                if (d2 >= best) continue;
+                if (SalvageClearance(unit, t->GetPosition(), reachMargin) < 0.f) continue;
+                if (economyMgr->IsPorcPickBlocked(unit, pos, t->GetPosition())) continue;
+                if (!RecoveryReach(terrain, unit, t->GetPosition(), reach)) continue;
+                best = d2;
+                join = t;
+            }
+        }
+        bulkTasks.swap(live);
+        if (join != nullptr) return join;
+    }
+
+    // 2. A new order on the richest cluster.
+    RefreshRecoveryFeatures();
+    RefreshSalvageThreats();
+    std::vector<const SSalvageThreat*> nearby;
+    for (const SSalvageThreat& t : salvageThreats) {
+        const float r = searchRadius + t.range * 1.6f + reachMargin;
+        if (t.pos.SqDistance2D(pos) < r * r) nearby.push_back(&t);
+    }
+    std::unordered_set<int> alliedFeatures;
+    std::vector<ResurrectionClaim> alliedAreas;
+    CollectAlliedResurrections(unit, alliedFeatures, alliedAreas);
+    struct SPick { const SRecoveryFeature* f; float dist; float value; bool rez; float score; };
+    std::vector<SPick> picks;
+    for (const auto& f : recoveryFeatures) {
+        const float d2 = f.pos.SqDistance2D(pos);
+        if (d2 > searchRadius * searchRadius) continue;
+        if (alliedFeatures.count(f.id) != 0 || std::any_of(alliedAreas.begin(), alliedAreas.end(),
+            [&](const ResurrectionClaim& claim) { return claim.Contains(f.id, f.pos.x, f.pos.z); })) continue;
+        // Area orders count: a wreck inside any live order's circle is taken.
+        if (GetReclaimFeatureTask(f.pos, 8.f) != nullptr || GetResurrectTask(f.pos, 8.f) != nullptr) continue;
+        float rezCost = 0.f;
+        if (mode >= 1) {
+            const int rezId = clb->Feature_ResurrectDef(f.id);
+            CCircuitDef* rez = rezId > 0 ? circuit->GetCircuitDef(rezId) : nullptr;
+            if (rez != nullptr) rezCost = rez->GetCostM();
+        }
+        const bool rez = mode >= 1 && rezCost >= rezMinMetal && rezCost > 0.f && !IsUnderEnemyShortPorc(f.pos);
+        if (mode == 2 && !rez) continue;
+        const float value = rez ? rezCost : f.metal;
+        if (!(value > 0.f)) continue;
+        bool reached = false;
+        for (const SSalvageThreat* t : nearby) {
+            const float d = std::sqrt(t->pos.SqDistance2D(f.pos));
+            if (d >= t->range * 1.6f + reachMargin) continue;
+            if (d < SalvageReach(*t, f.pos) + reachMargin) { reached = true; break; }
+        }
+        if (reached) continue;
+        const float dist = std::sqrt(d2);
+        picks.push_back({&f, dist, value, rez, value / (dist + 300.f)});
+    }
+    if (picks.empty()) return nullptr;
+    auto byScore = [](const SPick& a, const SPick& b) {
+        return a.score > b.score || (a.score == b.score && a.f->id < b.f->id);
+    };
+    std::sort(picks.begin(), picks.end(), byScore);
+    if (picks.size() > 256) picks.resize(256);
+    // Cluster value round the 32 best single wrecks: a resurrect circle counts the wrecks it will
+    // raise, a reclaim circle every wreck in it.
+    const size_t heads = std::min<size_t>(picks.size(), 32);
+    std::vector<SPick> centres(picks.begin(), picks.begin() + heads);
+    for (SPick& c : centres) {
+        float sum = 0.f;
+        for (const SPick& p : picks) {
+            if ((c.rez && !p.rez) || p.f->pos.SqDistance2D(c.f->pos) > area * area) continue;
+            sum += p.value;
+        }
+        c.value = sum;
+        c.score = sum / (c.dist + 300.f);
+    }
+    std::sort(centres.begin(), centres.end(), byScore);
+    int tested = 0;
+    for (const SPick& c : centres) {
+        if (++tested > 8) break;
+        if (economyMgr->IsPorcPickBlocked(unit, pos, c.f->pos)) continue;
+        if (!RecoveryReach(terrain, unit, c.f->pos, reach)) continue;
+        const float clearance = SalvageClearance(unit, c.f->pos, reachMargin);
+        const float r = std::max(8.f, std::min(area, std::isfinite(clearance) ? clearance : area));
+        const int timeout = FRAMES_PER_SEC * std::max(10, timeoutSeconds);
+        IBuilderTask* task = c.rez
+            ? Enqueue(TaskB::Resurrect(IBuilderTask::Priority::HIGH, c.f->pos, c.value, timeout, r))
+            : Enqueue(TaskB::Reclaim(IBuilderTask::Priority::HIGH, c.f->pos, c.value, timeout, r));
+        if (task == nullptr) return nullptr;
+        task->recoveryControlled = true;
+        bulkTasks.insert(task);
+        return task;
+    }
+    return nullptr;
+}
+
 // Owner 2026-12-06: TECH rez bot sweep (map metal, then trees). One snapshot of
 // every visible feature at most every 3 s per AI, read through the raw C
 // callback (ids, def id, position, reclaim left; def resources cached per def),

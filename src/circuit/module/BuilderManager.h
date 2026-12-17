@@ -463,6 +463,13 @@ public:
     // (EnemyPorcClearance) and every known armed enemy's true ground reach + reachMargin.
     // Negative: inside. +inf: nothing known. O(T).
     float SalvageClearance(CCircuitUnit* unit, const springai::AIFloat3& pos, float reachMargin);
+    std::unordered_set<IBuilderTask*> bulkTasks;  // FindBulkRecoveryTask orders (membership tests only)
+    // Owner 2026-12-17: bulk rez bot orders (script systems/construction/rez_bulk.as). One area order
+    // (resurrect or reclaim, radius area) on the richest safe wreck cluster within searchRadius of the
+    // bot, which 3-10 bots share. A bulk task near the bot with room (assignees < groupLimit) is joined
+    // first. Same safety as FindSalvageTask. O(F + P log P + 32 x P) for F wrecks, P picks (<= 256).
+    IBuilderTask* FindBulkRecoveryTask(CCircuitUnit* unit, float searchRadius, float area, float rezMinMetal,
+                                       float reachMargin, int mode, int timeoutSeconds, int groupLimit);
 private:
     // Armed enemies for the salvage crew: structures seen or ghost, mobile units in LOS or radar
     // (type known), no aircraft, ground range <= 1800. Rebuilt at most once a second.
