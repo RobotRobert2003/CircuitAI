@@ -463,13 +463,20 @@ public:
     // (EnemyPorcClearance) and every known armed enemy's true ground reach + reachMargin.
     // Negative: inside. +inf: nothing known. O(T).
     float SalvageClearance(CCircuitUnit* unit, const springai::AIFloat3& pos, float reachMargin);
-    std::unordered_set<IBuilderTask*> bulkTasks;  // FindBulkRecoveryTask orders (membership tests only)
+    // FindBulkRecoveryTask orders (keys for membership tests only): the pool and every bot given the order.
+    // A bot that was given an order and is no longer on it (its part is done) is not sent back to it.
+    struct SBulkOrder { int pool = 0; std::unordered_set<int> given; };
+    std::unordered_map<IBuilderTask*, SBulkOrder> bulkTasks;
     // Owner 2026-12-17: bulk rez bot orders (script systems/construction/rez_bulk.as). One area order
     // (resurrect or reclaim, radius area) on the richest safe wreck cluster within searchRadius of the
     // bot, which 3-10 bots share. A bulk task near the bot with room (assignees < groupLimit) is joined
     // first. Same safety as FindSalvageTask. O(F + P log P + 32 x P) for F wrecks, P picks (<= 256).
-    IBuilderTask* FindBulkRecoveryTask(CCircuitUnit* unit, float searchRadius, float area, float rezMinMetal,
-                                       float reachMargin, int mode, int timeoutSeconds, int groupLimit);
+    // pool 0: the general bulk orders (search and join round the bot, join within 4 x area); a crew
+    // passes its own pool and centre (owner 2026-12-17: "respect the special rezbots ... They should get
+    // their own special bulk orders"), so a crew only joins its own orders and nobody joins a crew's.
+    IBuilderTask* FindBulkRecoveryTask(CCircuitUnit* unit, const springai::AIFloat3& centre, float searchRadius,
+                                       float area, float rezMinMetal, float reachMargin, int mode, int timeoutSeconds,
+                                       int groupLimit, int pool);
 private:
     // Armed enemies for the salvage crew: structures seen or ghost, mobile units in LOS or radar
     // (type known), no aircraft, ground range <= 1800. Rebuilt at most once a second.

@@ -289,6 +289,11 @@ namespace Global { namespace DefensiveGroups {
     int SalvagePerUnits = 8;
     float SalvageBehind = 450.0f;
     float SalvageRadius = 1000.0f;
+    // Owner 2026-12-17: "They should get their own special bulk orders": the crew shares one area order
+    // (resurrect or reclaim) of this radius at a time, in its own pool (SalvagePoolBase + squad), so the
+    // general bulk orders (rez_bulk.as) never join it and the crew never joins theirs.
+    float SalvageArea = 350.0f;
+    int SalvagePoolBase = 100000;
     float SalvageTrailRadius = 700.0f;
     int SalvageTrailSeconds = 6;
     int SalvageTrailMax = 20;

@@ -1214,9 +1214,19 @@ namespace DefensiveGroups {
             const bool changed=c.task is null || c.task.IsDead() || c.target!=repair || (repair<0 && c.sent.SqDistance2D(rear)>128.0f*128.0f);
             if (changed) {
                 IUnitTask@ old=c.task; @c.task=null;
-                if (old !is null && !old.IsDead()) old.Abort();
+                // Owner 2026-12-17: "They should get their own special bulk orders": crew bots on one member share
+                // one repair order (one task, several workers) instead of one order each, and an order another crew
+                // bot still holds is never aborted under it. O(crew).
+                bool held=false;
+                for (uint j=0; j<op.crew.length() && !held; ++j) held=j!=k && op.crew[j].task is old;
+                if (old !is null && !old.IsDead() && !held) old.Abort();
                 CCircuitUnit@ target=ai.GetTeamUnit(repair);
-                if (target !is null) @c.task=aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH,target,10*SECOND));
+                if (target !is null) {
+                    for (uint j=0; j<op.crew.length() && c.task is null; ++j)
+                        if (j!=k && op.crew[j].target==repair && op.crew[j].task !is null && !op.crew[j].task.IsDead()
+                            && op.crew[j].task.GetType()==int(Task::Type::BUILDER)) @c.task=op.crew[j].task;
+                    if (c.task is null) @c.task=aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH,target,10*SECOND));
+                }
                 else @c.task=aiBuilderMgr.EnqueueGroupFollow(u.id,96.0f,false,rear);
                 c.target=repair; c.sent=rear;
             }

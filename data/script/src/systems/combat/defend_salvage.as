@@ -146,9 +146,14 @@ namespace DefendSalvage {
         const float margin=Global::DefensiveGroups::SalvageReachMargin;
         const int seconds=Global::DefensiveGroups::SalvageJobSeconds;
         IUnitTask@ t=null;
-        if (c.active) @t=aiBuilderMgr.FindSalvageTask(u,c.centre,Global::DefensiveGroups::SalvageRadius,minMetal,margin,mode,seconds);
+        // Owner 2026-12-17: "They should get their own special bulk orders": the crew shares one area order
+        // (its own pool, so no other rez bot joins it): the first bot opens it, the rest join while it has work.
+        const float area=Global::DefensiveGroups::SalvageArea;
+        const int pool=Global::DefensiveGroups::SalvagePoolBase+c.squad;
+        const int crewSize=AiMax(1,int(c.bots.length()));
+        if (c.active) @t=aiBuilderMgr.FindBulkRecoveryTask(u,c.centre,Global::DefensiveGroups::SalvageRadius,area,minMetal,margin,mode,seconds,crewSize,pool);
         for (int i=int(c.trail.length())-1; i>=0 && t is null; --i)
-            @t=aiBuilderMgr.FindSalvageTask(u,c.trail[uint(i)],Global::DefensiveGroups::SalvageTrailRadius,minMetal,margin,mode,seconds);
+            @t=aiBuilderMgr.FindBulkRecoveryTask(u,c.trail[uint(i)],Global::DefensiveGroups::SalvageTrailRadius,area,minMetal,margin,mode,seconds,crewSize,pool);
         if (t is null) return false;
         IBuilderTask@ job=cast<IBuilderTask>(t);
         IUnitTask@ old=b.task; @b.task=t;
@@ -159,7 +164,8 @@ namespace DefendSalvage {
         if (b.rez) ++c.rezzes; else ++c.reclaims;
         c.lastFound=ai.frame;
         aiBuilderMgr.AssignTask(u,t);
-        Log("crew "+c.key+" bot "+b.id+" "+(b.rez ? "resurrects" : "reclaims")+" at "+P(b.at)+" (mode "+mode+")");
+        Log("crew "+c.key+" bot "+b.id+" "+(b.rez ? "resurrects" : "reclaims")+" at "+P(b.at)+" (mode "+mode
+            +", "+(job !is null ? ""+job.GetUnits().length() : "?")+" on the order)");
         return true;
     }
 
@@ -171,14 +177,19 @@ namespace DefendSalvage {
             if (b.at.SqDistance2D(c.centre)>leash*leash) drop="squad moved away";
             else if (aiBuilderMgr.SalvageClearance(u,b.at,0.0f)<0.0f) drop="enemy reach";
             else if (ai.frame-b.jobFrame>(Global::DefensiveGroups::SalvageJobSeconds+5)*SECOND) drop="timed out";
-            if (drop=="") {
-                if (u.task !is b.task) aiBuilderMgr.AssignTask(u,b.task);
-                return;
+            // Off a shared order that is still alive: its part is done (the engine found nothing more for it in
+            // the circle). Not put back: the next order is looked for at once below.
+            if (drop=="" && u.task !is b.task) { @b.task=null; drop="done"; }
+            if (drop=="") return;
+            if (drop!="done") {
+                Log("crew "+c.key+" bot "+b.id+" left its job at "+P(b.at)+": "+drop);
+                IUnitTask@ old=b.task; @b.task=null; b.job=false;
+                // A shared order: aborted only when no other crew bot is on it (the others drop it on their own check).
+                bool shared=false;
+                for (uint k=0; k<c.bots.length() && !shared; ++k) shared=c.bots[k] !is b && c.bots[k].task is old;
+                if (!shared) old.Abort();
+                if (BotOf(b.id) is null) return;   // the abort handed the bot elsewhere (should not happen)
             }
-            Log("crew "+c.key+" bot "+b.id+" left its job at "+P(b.at)+": "+drop);
-            IUnitTask@ old=b.task; @b.task=null; b.job=false;
-            old.Abort();
-            if (BotOf(b.id) is null) return;   // the abort handed the bot elsewhere (should not happen)
         }
         // A job that just ended: look for the next one at once.
         if (b.job) { b.job=false; b.nextScan=ai.frame; }

@@ -2944,11 +2944,11 @@ IBuilderTask* CBuilderManager::FindSalvageTask(CCircuitUnit* unit, const AIFloat
 // bot does not stop to ask between wrecks. Same safety as FindSalvageTask: the rez keep-out, every
 // known armed enemy's true reach + reachMargin (the circle shrinks to the centre's clearance), the
 // short-porc reclaim rule and allied resurrection claims.
-IBuilderTask* CBuilderManager::FindBulkRecoveryTask(CCircuitUnit* unit, float searchRadius, float area,
-        float rezMinMetal, float reachMargin, int mode, int timeoutSeconds, int groupLimit)
+IBuilderTask* CBuilderManager::FindBulkRecoveryTask(CCircuitUnit* unit, const AIFloat3& centreIn, float searchRadius,
+        float area, float rezMinMetal, float reachMargin, int mode, int timeoutSeconds, int groupLimit, int pool)
 {
     if (unit == nullptr || unit->IsDead() || !unit->GetCircuitDef()->IsAbleToResurrect()
-        || !std::isfinite(searchRadius) || searchRadius <= 0.f || !std::isfinite(area) || area < 8.f
+        || !std::isfinite(centreIn.x) || !std::isfinite(centreIn.z) || !std::isfinite(searchRadius) || searchRadius <= 0.f || !std::isfinite(area) || area < 8.f
         || mode < 0 || mode > 2 || groupLimit < 1) return nullptr;
     if (!std::isfinite(reachMargin)) reachMargin = 0.f;
     if (!std::isfinite(rezMinMetal)) rezMinMetal = 0.f;
@@ -2961,23 +2961,31 @@ IBuilderTask* CBuilderManager::FindBulkRecoveryTask(CCircuitUnit* unit, float se
     auto* terrain = circuit->GetTerrainManager();
     CEconomyManager* economyMgr = circuit->GetEconomyManager();
     const float reach = unit->GetCircuitDef()->GetBuildDistance();
+    // The general pool searches round the bot; a crew round its own centre.
+    const AIFloat3 centre = pool == 0 ? pos : centreIn;
 
-    // 1. Join: a live bulk order near the bot that still has a worker and room. The set holds task
-    // pointers only for membership tests against live tasks (never dereferenced from the set);
-    // entries no longer live are dropped here. O(tasks).
+    // 1. Join: a live order of the same pool that still has a worker and room: the general pool within
+    // 4 x area of the bot, a crew within searchRadius of its centre. The map holds task pointers only
+    // for membership tests against live tasks (never dereferenced from the map); entries no longer
+    // live are dropped here. O(tasks).
     {
-        std::unordered_set<IBuilderTask*> live;
+        std::unordered_map<IBuilderTask*, SBulkOrder> live;
         IBuilderTask* join = nullptr;
-        float best = searchRadius * searchRadius;
+        const float joinRadius = pool == 0 ? std::min(searchRadius, 4.f * area) : searchRadius;
+        float best = joinRadius * joinRadius;
         for (auto type : {IBuilderTask::BuildType::RESURRECT, IBuilderTask::BuildType::RECLAIM}) {
             for (IBuilderTask* t : GetTasks(type)) {
-                if (bulkTasks.count(t) == 0) continue;
-                live.insert(t);
+                auto it = bulkTasks.find(t);
+                if (it == bulkTasks.end()) continue;
+                const SBulkOrder& order = live.emplace(t, std::move(it->second)).first->second;
+                if (order.pool != pool) continue;
+                // Its part done (the engine found nothing more for it in the circle): not sent back.
+                if (order.given.count(unit->GetId()) != 0 && current != t) continue;
                 if (mode == 2 && type == IBuilderTask::BuildType::RECLAIM) continue;
                 if (t->IsDead() || !t->recoveryControlled) continue;
                 const size_t n = t->GetAssignees().size();
                 if (n == 0 || n >= static_cast<size_t>(groupLimit)) continue;
-                const float d2 = pos.SqDistance2D(t->GetPosition());
+                const float d2 = (pool == 0 ? pos : centre).SqDistance2D(t->GetPosition());
                 if (d2 >= best) continue;
                 if (SalvageClearance(unit, t->GetPosition(), reachMargin) < 0.f) continue;
                 if (economyMgr->IsPorcPickBlocked(unit, pos, t->GetPosition())) continue;
@@ -2987,7 +2995,10 @@ IBuilderTask* CBuilderManager::FindBulkRecoveryTask(CCircuitUnit* unit, float se
             }
         }
         bulkTasks.swap(live);
-        if (join != nullptr) return join;
+        if (join != nullptr) {
+            bulkTasks[join].given.insert(unit->GetId());
+            return join;
+        }
     }
 
     // 2. A new order on the richest cluster.
@@ -2996,7 +3007,7 @@ IBuilderTask* CBuilderManager::FindBulkRecoveryTask(CCircuitUnit* unit, float se
     std::vector<const SSalvageThreat*> nearby;
     for (const SSalvageThreat& t : salvageThreats) {
         const float r = searchRadius + t.range * 1.6f + reachMargin;
-        if (t.pos.SqDistance2D(pos) < r * r) nearby.push_back(&t);
+        if (t.pos.SqDistance2D(centre) < r * r) nearby.push_back(&t);
     }
     std::unordered_set<int> alliedFeatures;
     std::vector<ResurrectionClaim> alliedAreas;
@@ -3004,8 +3015,8 @@ IBuilderTask* CBuilderManager::FindBulkRecoveryTask(CCircuitUnit* unit, float se
     struct SPick { const SRecoveryFeature* f; float dist; float value; bool rez; float score; };
     std::vector<SPick> picks;
     for (const auto& f : recoveryFeatures) {
+        if (f.pos.SqDistance2D(centre) > searchRadius * searchRadius) continue;
         const float d2 = f.pos.SqDistance2D(pos);
-        if (d2 > searchRadius * searchRadius) continue;
         if (alliedFeatures.count(f.id) != 0 || std::any_of(alliedAreas.begin(), alliedAreas.end(),
             [&](const ResurrectionClaim& claim) { return claim.Contains(f.id, f.pos.x, f.pos.z); })) continue;
         // Area orders count: a wreck inside any live order's circle is taken.
@@ -3063,7 +3074,9 @@ IBuilderTask* CBuilderManager::FindBulkRecoveryTask(CCircuitUnit* unit, float se
             : Enqueue(TaskB::Reclaim(IBuilderTask::Priority::HIGH, c.f->pos, c.value, timeout, r));
         if (task == nullptr) return nullptr;
         task->recoveryControlled = true;
-        bulkTasks.insert(task);
+        SBulkOrder& order = bulkTasks[task];
+        order.pool = pool;
+        order.given.insert(unit->GetId());
         return task;
     }
     return nullptr;

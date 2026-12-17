@@ -6,6 +6,10 @@
 // checked in units.json) that stands idle gets an area order through the native FindBulkRecoveryTask: it
 // joins a live bulk order within 4 x AreaRadius that has a worker and fewer than GroupMax, or opens a new one
 // on the richest safe wreck cluster. Idle bots standing together therefore share one order (3-10 at once),
+// Crew bots never join these orders and never get one: owner 2026-12-17 "respect the special rezbots that heal
+// battlegroups or pick up wreckage (rez or reclaim) from battlegroups. They should get their own special bulk
+// orders" (defend repair crew: shared repair orders; salvage crew: one area order per crew, its own pool;
+// the native battle group rezzer leases are FIGHTER tasks and never idle here).
 // and the engine walks each bot wreck to wreck inside the circle without a stop to ask between wrecks.
 // A bot is idle when it has no task or sits in the native idle task (the native picker found nothing: the
 // fast re-task after a job already ran). Bots other programs hold (defend repair crew, salvage crew,
@@ -78,9 +82,9 @@ namespace RezBulk {
             if (!Global::RezBulk::Enabled || few) continue;
             int64 retry = 0;
             if (retryAt.get(key, retry) && ai.frame < int(retry)) continue;
-            IUnitTask@ t = aiBuilderMgr.FindBulkRecoveryTask(u, Global::RezBulk::SearchRadius, Global::RezBulk::AreaRadius,
+            IUnitTask@ t = aiBuilderMgr.FindBulkRecoveryTask(u, u.GetPos(ai.frame), Global::RezBulk::SearchRadius, Global::RezBulk::AreaRadius,
                 Global::RezBulk::RezMinMetal, Global::RezBulk::ReachMargin, mode, Global::RezBulk::JobSeconds,
-                Global::RezBulk::GroupMax);
+                Global::RezBulk::GroupMax, 0);   // pool 0: the general orders (crews have their own pools)
             if (t is null) {
                 ++none;
                 retryAt.set(key, int64(ai.frame + Global::RezBulk::NoJobRetrySeconds * SECOND));
