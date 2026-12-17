@@ -43,6 +43,7 @@ class MapConfig {
     // starts' own islets goes to the SEA whose lane (start to its mirror enemy SEA) is nearest; no
     // distance cap, no archipelago guard. AIR builds them and capture hands them over.
     bool SeaLaneArchipelago = false;
+    float SeaLaneAirKeep = 0.0f;         // island spots this close to an AIR start stay AIR's (0 = none)
 
     MapConfig(string mapNameMatch, dictionary unitLimits) {
         _mapNameMatch = mapNameMatch;

@@ -622,6 +622,17 @@ void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float
     mexTerritoryDirty = true;
 }
 
+void CEconomyManager::SetMexSeaLaneKeep(const std::vector<AIFloat3>& points, float radius) {
+    std::vector<AIFloat3> keep;
+    for (const auto& q : points) if (ValidMexPosition(q)) keep.push_back(q);
+    const float r = std::isfinite(radius) ? std::clamp(radius, 0.f, 8192.f) : 0.f;
+    if (r == mexSeaLaneKeepRadius && keep.size() == mexSeaLaneKeep.size()
+        && std::equal(keep.begin(), keep.end(), mexSeaLaneKeep.begin(), [](const AIFloat3& a, const AIFloat3& b) { return a.SqDistance2D(b) < 1.f; })) return;
+    mexSeaLaneKeep = std::move(keep);
+    mexSeaLaneKeepRadius = r;
+    mexTerritoryDirty = true;
+}
+
 // Owner 2026-12-16 (The Rock Jungle M42/M50/M51/M59): the sea-lane island spots.
 // O(naval claimants x sectors + spots x lane-radius sectors), with the territory.
 //   enemy harbours: the configured SEA spots on the enemy side (nearest script
@@ -862,6 +873,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         ++nDry;
         bool home = false;
         for (const auto& p : starts) if (p.SqDistance2D(pos) <= SQUARE(mexSeaLaneHome)) { home = true; break; }
+        for (const auto& p : mexSeaLaneKeep) if (p.SqDistance2D(pos) <= SQUARE(mexSeaLaneKeepRadius)) { home = true; break; }
         if (home) continue;
         ++nAway;
         const int c = terrain->GetSectorIndex(pos), cx = c % width, cz = c / width;

@@ -55,6 +55,7 @@ namespace SereneCaldera {
 		// Owner 2026-12-17: the atoll mexes go to SEA, each to the SEA whose lane to its mirror is nearest;
 		// AIR (P3, P12) builds them, spots on a start's own islet stay with that start.
 		result.SeaLaneArchipelago = true;
+		result.SeaLaneAirKeep = 2000.0f;  // the two atolls beside each AIR stay AIR's
 		return result;
 	}
 

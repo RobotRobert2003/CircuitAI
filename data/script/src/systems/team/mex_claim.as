@@ -365,11 +365,14 @@ namespace MexClaim {
     {
         if (!Global::RoleSettings::MexClaim::SeaLaneIslands || !Global::Map::MapResolved) return;
         if (Global::Map::Config.StartSpots is null) return;
-        array<AIFloat3> sea;
+        array<AIFloat3> sea, air;
         for (uint i = 0; i < Global::Map::Config.StartSpots.length(); ++i) {
             const StartSpot@ spot = Global::Map::Config.StartSpots[i];
-            if (spot !is null && spot.aiRole == AiRole::SEA) sea.insertLast(spot.pos);
+            if (spot is null) continue;
+            if (spot.aiRole == AiRole::SEA) sea.insertLast(spot.pos);
+            else if (spot.aiRole == AiRole::AIR) air.insertLast(spot.pos);
         }
+        aiEconomyMgr.SetMexSeaLaneKeep(air, Global::Map::Config.SeaLaneAirKeep);
         aiEconomyMgr.SetMexSeaLane(sea, Global::RoleSettings::MexClaim::SeaLaneDistance,
             Global::RoleSettings::MexClaim::SeaLaneSlack, Global::RoleSettings::MexClaim::HomeRadius,
             Global::RoleSettings::MexClaim::SeaLaneMaxIsland, Global::RoleSettings::MexClaim::SeaLaneMaxSpots,
