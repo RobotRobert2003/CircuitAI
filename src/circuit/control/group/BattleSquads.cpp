@@ -126,6 +126,7 @@ const Lever LEVERS[] = {
     {"hunt_hold_seconds", &BattleSquadTemplate::huntHoldSeconds, 5.f, 600.f},
     {"engage_reach", &BattleSquadTemplate::engageReach, -1.f, 3000.f},
     {"no_retreat", &BattleSquadTemplate::noRetreat, 0.f, 1.f},
+    {"guns_hurt_seconds", &BattleSquadTemplate::gunsHurtSeconds, 0.f, 60.f},
     {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
     {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
     {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
@@ -1154,6 +1155,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
     AIFloat3 centre, gunCentre; int counted = 0, armed = 0, guns = 0;
     float own = 0.f, frontHp = 0.f, frontMax = 0.f, reachMax = 0.f;
     bool hasUtility = false, hasArtillery = false;
+    int gunHitFrame = -1;   // owner 2026-12-16 guns_hurt_seconds: the last frame a gun took damage
     gunSpots.clear();
     // Owner 2026-12-18 join_radius: members still walking in from their factory are not the squad's body yet.
     const bool joinOn = t.joinRadius > 0.f && s.launched && s.defense == 0 && !s.reserve && Valid(s.lastCentre);
@@ -1191,6 +1193,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
                 hasArtillery = true; gunCentre += unit->GetPos(frame); ++guns;
                 const float r = unit->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND);
                 if (gunDef == nullptr || r > gunDefRange) { gunDef = unit->GetCircuitDef(); gunDefRange = r; }
+                gunHitFrame = std::max(gunHitFrame, unit->GetDamagedFrame());
                 if (t.mobileReachMargin >= 0.f) gunSpots.push_back(unit->GetPos(frame));   // owner 2026-12-06: who can fire on the guns
             }
         }
@@ -1597,6 +1600,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
             : squad_formation::Settle(s.order, wanted, held, ratio, t.advantageEnter, entryScale, h, s.withdrawStreak);
     }
     if (s.homeward) wanted = Order::WITHDRAW;
+    const bool gunsHurt = t.gunsHurtSeconds > 0.f && gunHitFrame >= 0
+        && frame - gunHitFrame <= int(t.gunsHurtSeconds * FRAMES_PER_SEC);
     if (assaultIndex >= 0) wanted = Order::ATTACK;   // owner 2026-12-04: outrange assault, whatever the balance
     // Owner 2026-12-14 (Rock Jungle AI 14 Artillery Screen: withdrew to a home anchor still inside Sheldon reach and
     // stood there for minutes): shelled by shooters beyond our reach, never sit in it. Charge the nearest shooter
@@ -1628,7 +1633,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
                 if (own > 0.f && guard < own * t.shelledChargeRatio) { mode = 1; chargeId = shooter; }
                 else { mode = 2; }
             }
-            if (mode == 2 && t.noRetreat > 0.f) mode = 0;   // owner 2026-12-16: no pull out of shelling
+            if (mode == 2 && t.noRetreat > 0.f && !gunsHurt) mode = 0;   // owner 2026-12-16: pull out of shelling only while a gun is hit
             if (mode == 2) {
                 const AIFloat3 out = OutOfShelling(s, t, centre);
                 if (Valid(out)) s.shellAnchor = out; else mode = 0;
@@ -1655,7 +1660,14 @@ void CBattleSquads::Decide(Squad& s, int frame)
         }
     }
     // Owner 2026-12-16 later: "Do not retreat artillery battlegroups no matter what forces are found opposing it."
-    if (t.noRetreat > 0.f && !s.homeward && wanted == Order::WITHDRAW) wanted = aim ? Order::ATTACK : Order::ADVANCE;
+    // Owner 2026-12-16 later still: "if artillery is currently taking damage, that is a valid reason to retreat. Just
+    // the outnumbered and most of squad destroyed is not": with guns_hurt_seconds, a gun hit within that window
+    // starts a bounded withdrawal leg (withdraw_min..withdraw_max), walked to its end; else no withdraw at all.
+    if (t.noRetreat > 0.f && !s.homeward && s.shellMode != 2) {
+        const bool walking = bounded && s.order == Order::WITHDRAW && !legDone;
+        if (gunsHurt || walking) wanted = Order::WITHDRAW;
+        else if (wanted == Order::WITHDRAW) wanted = aim ? Order::ATTACK : Order::ADVANCE;
+    }
     bool newLeg = bounded && legDone && s.order == Order::WITHDRAW && wanted == Order::WITHDRAW;  // still outmatched: another leg
     if (s.shellMode == 2) newLeg = false;
     if (s.order == Order::NONE || battle_group::Replace(s.order, wanted, frame - s.orderFrame, int(t.orderMinSeconds * FRAMES_PER_SEC))) {

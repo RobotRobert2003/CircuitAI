@@ -238,7 +238,9 @@ struct BattleSquadTemplate {
     // Owner 2026-12-16 later: no_retreat 1 = the squad never withdraws, whatever it meets (balance, momentum,
     // overwhelm or shelling by guns beyond its reach): a withdraw becomes attack (a target in reach) or advance.
     // A broken squad (break_size) still walks home.
-    float noRetreat = 0.f;
+    // guns_hurt_seconds > 0 (with no_retreat): an artillery member damaged within this many seconds is the one
+    // reason to withdraw: a bounded leg (withdraw_min..max) walked to its end, then the squad presses on again.
+    float noRetreat = 0.f, gunsHurtSeconds = 0.f;
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
