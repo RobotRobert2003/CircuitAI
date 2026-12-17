@@ -41,6 +41,19 @@ static IUnitTask* EnqueueWorkerEnergy(CEconomyManager* economy, CCircuitUnit* bu
 // that ally cannot build. Ground builders additionally need a 3D build stance
 // (CanReachMex): CanReachAtSafe alone accepted a vent on a cliff-ringed
 // plateau next to a connected sector (KI-640), and the builder stalled below.
+// The coarse 128-elmo tests first (cheap, KI-640's 3D stance included). Played
+// (All That Simmers 12-16): lava pools beside every vent left the vent's sector
+// and the sector centres within build range out of the builder's area, so the
+// coarse tests refused every vent there; a vent they refuse gets the fine
+// slope-map test (CTerrainManager::CanReachBuildSpotFineSafe).
+static bool CanReachGeo(CEconomyManager* economy, CTerrainManager* terrain, CCircuitUnit* builder,
+        const AIFloat3& position, bool flying)
+{
+    const float range = builder->GetCircuitDef()->GetBuildDistance();
+    if (terrain->CanReachAtSafe(builder, position, range) && (flying || economy->CanReachMex(builder, position))) return true;
+    return !flying && terrain->CanReachBuildSpotFineSafe(builder, position, range);
+}
+
 static IUnitTask* EnqueueGeo(CEconomyManager* economy, CCircuitUnit* builder,
         CCircuitDef* definition, const AIFloat3& center, float radius, bool airOnly)
 {
@@ -61,8 +74,7 @@ static IUnitTask* EnqueueGeo(CEconomyManager* economy, CCircuitUnit* builder,
         const float distance = position.SqDistance2D(center);
         if (distance > best || (!airOnly && terrain->IsZoneAlly(position))
             || !economy->IsMexSpotSafe(builder, position)  // owner 2026-11-04: geo safety
-            || !terrain->CanReachAtSafe(builder, position, builder->GetCircuitDef()->GetBuildDistance())
-            || (!flying && !economy->CanReachMex(builder, position))
+            || !CanReachGeo(economy, terrain, builder, position, flying)
             || (airOnly && !economy->IsGeoAirOnly(position))
             || !terrain->CanBeBuiltAtSafe(definition, position)
             || terrain->IsAllyLayoutBlocked(definition, position, UNIT_NO_FACING)) continue;
@@ -102,6 +114,13 @@ static IUnitTask* EnqueueAirGeo(CEconomyManager* economy, CCircuitUnit* builder,
 }
 
 static bool IsGeoAirOnly(CEconomyManager* economy, const AIFloat3& pos) { return economy->IsGeoAirOnly(pos); }
+
+// The reach test EnqueueLocalGeo applies (coarse, then fine), for script crews joining a
+// vent order and for the refusal log.
+static bool CanReachGeoSpot(CEconomyManager* economy, CCircuitUnit* builder, const AIFloat3& pos)
+{
+    return builder && CanReachGeo(economy, economy->GetCircuit()->GetTerrainManager(), builder, pos, builder->GetCircuitDef()->IsAbleToFly());
+}
 
 // D-488: an order already queued within this distance of a vent owns it
 // (matches GeoFortify.cpp).
@@ -297,6 +316,7 @@ CEconomyScript::CEconomyScript(CScriptManager* scr, CEconomyManager* mgr)
 	r = engine->RegisterObjectMethod("CEconomyManager", "bool IsMexSpotSafe(CCircuitUnit@, const AIFloat3& in)", asFUNCTION(IsMexSpotSafe), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "IUnitTask@+ EnqueueAirGeo(CCircuitUnit@, CCircuitDef@, const AIFloat3& in, float)", asFUNCTION(EnqueueAirGeo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "bool IsGeoAirOnly(const AIFloat3& in)", asFUNCTION(IsGeoAirOnly), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEconomyManager", "bool CanReachGeoSpot(CCircuitUnit@, const AIFloat3& in)", asFUNCTION(CanReachGeoSpot), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "void SetGeoForward(int, bool)", asMETHOD(CEconomyManager, SetGeoForward), asCALL_THISCALL); ASSERT(r >= 0);  // D-488
 	r = engine->RegisterObjectMethod("CEconomyManager", "bool IsGeoForward(int) const", asMETHOD(CEconomyManager, IsGeoForward), asCALL_THISCALL); ASSERT(r >= 0);  // D-488
 	r = engine->RegisterObjectMethod("CEconomyManager", "int GeoFortifyState(CCircuitUnit@, CCircuitDef@, int, float)", asFUNCTION(GeoFortifyState), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);  // D-488

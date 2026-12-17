@@ -24,8 +24,7 @@ namespace FrontGeothermal {
             if (distance>radius) continue;
             const string why = aiTerrainMgr.IsZoneAlly(vent) ? "ally-zone"
                 : !aiEconomyMgr.IsMexSpotSafe(worker,vent) ? "unsafe"
-                : !aiTerrainMgr.CanReachAtSafe(worker,vent,worker.circuitDef.GetBuildDistance()) ? "no-safe-reach"
-                : (!worker.circuitDef.IsAbleToFly() && !aiEconomyMgr.CanReachMex(worker,vent)) ? "no-stance"
+                : !aiEconomyMgr.CanReachGeoSpot(worker,vent) ? "no-reach"
                 : aiTerrainMgr.IsAllyLayoutBlocked(definition,vent,-1) ? "ally-layout"
                 : "taken-or-blocked";
             line+=" "+int(vent.x)+","+int(vent.z)+" d="+int(distance)+" "+why;
@@ -47,7 +46,7 @@ namespace FrontGeothermal {
             // worker census. Native path safety and abort remain authoritative.
             if (project.GetUnits().length()<Global::RoleSettings::Front::GeothermalBuilders
                 && project.buildDef !is null && worker.circuitDef.CanBuild(project.buildDef)
-                && aiTerrainMgr.CanReachAtSafe(worker,project.GetBuildPos(),worker.circuitDef.GetBuildDistance()))
+                && aiEconomyMgr.CanReachGeoSpot(worker,project.GetBuildPos()))
                 return project;
             return null;
         }

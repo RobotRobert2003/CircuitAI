@@ -8699,6 +8699,77 @@ bool CTerrainManager::FloodReached(const AIFloat3& pos) const
 	return floodMark[z * floodW + x] == floodStamp;
 }
 
+// Played (All That Simmers 12-16): lava pools beside every geo vent leave the
+// vent's 128-elmo sector, and often every sector centre within build range,
+// out of the builder's area, so CanReachAt / CanReachMex refused vents players
+// walk up to. Fine test with the builder's move type on the 16-elmo slope map:
+// flood the standable cells (never below 0 where water is harmful) in a window
+// of range + GEO_REACH_MARGIN round position, seeded from the builder's cell
+// when inside and from every window-edge cell on the builder's area (the area
+// map carries it the rest of the way); true when a flooded cell centre lies
+// within range of position. Cost O(window cells), (2 (range + margin) / 16)^2,
+// about 1,400 for a T1 constructor, with two local buffers; callers run it only
+// for a vent the coarse tests refused, a handful per map.
+bool CTerrainManager::CanReachBuildSpotFineSafe(CCircuitUnit* unit, const AIFloat3& position, const float range)
+{
+	constexpr float GEO_REACH_MARGIN = 160.f;
+	if ((unit == nullptr) || !ValidReachDestination(position, range)) return false;
+	if (circuit->GetThreatMap()->GetThreatAt(unit, position) > THREAT_MIN) return false;  // the unit's own layer, as CanReachAtSafe
+	const CCircuitDef* cdef = unit->GetCircuitDef();
+	if (cdef->IsAbleToFly()) return true;
+	SArea* area = unit->GetArea();
+	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
+	const int mapX = terrainData->GetSlopeMapXSize();
+	if ((area == nullptr) || (mt == nullptr) || (mapX <= 0) || terrainData->GetSlopeMap().empty()) return false;
+	const int mapZ = int(terrainData->GetSlopeMap().size()) / mapX;
+	const int r = int(range + GEO_REACH_MARGIN) / GR_CELL + 1;
+	const int cx = int(position.x) / GR_CELL, cz = int(position.z) / GR_CELL;
+	const int x0 = std::max(0, cx - r), z0 = std::max(0, cz - r);
+	const int x1 = std::min(mapX - 1, cx + r), z1 = std::min(mapZ - 1, cz + r);
+	if ((x1 < x0) || (z1 < z0)) return false;
+	const int w = x1 - x0 + 1, h = z1 - z0 + 1;
+	const bool harmful = terrainData->waterIsHarmful;
+	auto centre = [](int x, int z) { return AIFloat3(float(x * GR_CELL + GR_CELL / 2), 0.f, float(z * GR_CELL + GR_CELL / 2)); };
+	auto standable = [&](int x, int z) {
+		if (!GroundCellOk(mt, x, z)) return false;
+		const AIFloat3 c = centre(x, z);
+		return !harmful || (areaData->GetElevationAt(c.x, c.z) >= 0.f);
+	};
+	const float rangeSq = SQUARE(range);
+	std::vector<std::uint8_t> mark(size_t(w) * size_t(h), 0);  // 1 = queued, 2 = refused
+	std::vector<int> queue;
+	queue.reserve(size_t(w) * size_t(h));
+	auto push = [&](int x, int z) {
+		std::uint8_t& m = mark[size_t(z - z0) * size_t(w) + size_t(x - x0)];
+		if (m != 0) return;
+		if (!standable(x, z)) { m = 2; return; }
+		m = 1;
+		queue.push_back((z - z0) * w + (x - x0));
+	};
+	const AIFloat3 from = unit->GetPos(circuit->GetLastFrame());
+	const int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	if ((fx >= x0) && (fx <= x1) && (fz >= z0) && (fz <= z1)) push(fx, fz);
+	for (int x = x0; x <= x1; ++x) {
+		for (int z : {z0, z1}) {
+			if (CanMoveToPos(area, centre(x, z))) push(x, z);
+		}
+	}
+	for (int z = z0 + 1; z < z1; ++z) {
+		for (int x : {x0, x1}) {
+			if (CanMoveToPos(area, centre(x, z))) push(x, z);
+		}
+	}
+	for (size_t q = 0; q < queue.size(); ++q) {
+		const int x = x0 + queue[q] % w, z = z0 + queue[q] / w;
+		if (centre(x, z).SqDistance2D(position) <= rangeSq) return true;
+		if (x > x0) push(x - 1, z);
+		if (x < x1) push(x + 1, z);
+		if (z > z0) push(x, z - 1);
+		if (z < z1) push(x, z + 1);
+	}
+	return false;
+}
+
 bool CTerrainManager::GroundReachBudget()
 {
 	const int frame = circuit->GetLastFrame();
