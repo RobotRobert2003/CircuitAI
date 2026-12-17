@@ -33,6 +33,8 @@ protected:
 	float SiteDist3(const springai::AIFloat3& pos) const;
 	// Build (or repair the frame) now, from where the unit stands; false: the site is refused
 	bool OrderBuildHere(CCircuitUnit* unit, short options, int frame);
+	// In the engine's range: no obstruct nudge and no re-task (see the .cpp)
+	virtual bool Reevaluate(CCircuitUnit* unit) override;
 
 public:
 	virtual void RemoveAssignee(CCircuitUnit* unit) override;

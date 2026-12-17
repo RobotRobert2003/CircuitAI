@@ -178,6 +178,22 @@ bool CBGeoTask::OrderBuildHere(CCircuitUnit* unit, short options, int frame)
 	return true;
 }
 
+// Pass 3 (g12, 12-17): the south lava vent's builder stood in range with the frame started,
+// but every ~5 s IBuilderTask::Reevaluate saw it standing still inside a blocker cell
+// (IsObstruct, the geo's own planned footprint and spacing) and sent it 64 elmos in a random
+// direction ([ReachSnap] showed the MOVE), which replaced the repair; it drifted through the
+// lava for minutes. A ground builder already inside the engine's 3D build range of its vent
+// keeps its order: only the safety drop still applies. Out of range: the usual rules.
+bool CBGeoTask::Reevaluate(CCircuitUnit* unit)
+{
+	if (!unit->GetCircuitDef()->IsAbleToFly() && geom::is_valid(buildPos)
+		&& (SiteDist3(unit->GetPos(manager->GetCircuit()->GetLastFrame())) <= EngineBuildRange(unit)))
+	{
+		return !DropIfUnsafe(unit, "reevaluate");
+	}
+	return IBuilderTask::Reevaluate(unit);
+}
+
 void CBGeoTask::RemoveAssignee(CCircuitUnit* unit)
 {
 	stands.erase(unit);
