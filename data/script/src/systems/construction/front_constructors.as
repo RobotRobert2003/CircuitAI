@@ -375,6 +375,17 @@ namespace FrontConstructors {
         }
         IBuilderTask@ current=cast<IBuilderTask>(unit.task);
         if (Started(current)) return current;
+        // Played (All That Simmers 12-17, team 2): a vent ordered while the base
+        // mexes were skipped was swapped to the next base mex by the very next
+        // re-ask, and the abandoned vent order then counted as a failure when the
+        // seat came back to it (three swaps: geothermal given up, none built).
+        // Our own live vent order is kept; AbortStaleGeo still ends one that has
+        // not started in EnergySeatGeoOrderSeconds. O(1).
+        Load();
+        if (current !is null && !current.IsDead() && current.GetBuildType() == int(Task::BuildType::GEO)) {
+            const AIFloat3 at = current.GetBuildPos();
+            if (int(at.x) == geoSiteX && int(at.z) == geoSiteZ && !AbortStaleGeo(current)) return current;
+        }
         IUnitTask@ mex = EnergyMex(unit, current);
         if (mex !is null) return mex;
         if (!FrontConstructorMath::EnergyHeld(Economy::GetMinEnergyIncomeLast10s(),

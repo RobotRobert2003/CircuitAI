@@ -2116,6 +2116,20 @@ bool CBuilderManager::IsBuilderInArea(CCircuitDef* buildDef, const AIFloat3& pos
 	return false;
 }
 
+// A geo order outside every 128-elmo area stays while one of its own builders
+// passes the fine walk test to the vent (TerrainManager::CanReachBuildSpotFineSafe).
+bool CBuilderManager::KeepsGeoBuilder(IBuilderTask* task) const
+{
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	for (CCircuitUnit* unit : task->GetAssignees()) {
+		if ((unit != nullptr) && !unit->IsDead() && terrainMgr->CanReachBuildSpotFineSafe(unit, task->GetPosition(),
+				unit->GetCircuitDef()->GetBuildDistance(), unit->GetCircuitDef()->GetPower())) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool CBuilderManager::HasFreeAssists(CCircuitUnit* builder) const
 {
 	CCircuitDef* conDef = builder->GetCircuitDef();
@@ -3852,6 +3866,19 @@ void CBuilderManager::UpdateAreaUsers()
 		for (IBuilderTask* task : tasks) {
 			CCircuitDef* cdef = task->GetBuildDef();
 			if ((cdef != nullptr) && (task->GetTarget() == nullptr) && !IsBuilderInArea(cdef, task->GetPosition())) {
+				// Played (All That Simmers 12-17): a geo vent beside lava lies in no
+				// 128-elmo area, so every vent order was aborted here at the next
+				// area update, ~10 s after it was given, its builder left idle.
+				// A vent one of its own builders reaches on the fine 16-elmo walk
+				// test (as EnqueueGeo checked) is kept. Geo tasks with builders
+				// only: a few per AI per area update.
+				if (cdef->GetDef()->IsNeedGeo() && KeepsGeoBuilder(task)) {
+					continue;
+				}
+				if (cdef->GetDef()->IsNeedGeo()) {
+					circuit->LOG("[GeoDrop] area abort site=%.0f,%.0f builders=%i", task->GetPosition().x, task->GetPosition().z,
+							int(task->GetAssignees().size()));
+				}
 				removeTasks.insert(task);
 			}
 		}

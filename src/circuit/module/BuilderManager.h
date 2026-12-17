@@ -585,6 +585,7 @@ public:
 	void MarkReclaimUnit(CAllyUnit* target, CBReclaimTask* task);
 
 	bool IsBuilderInArea(CCircuitDef* buildDef, const springai::AIFloat3& position) const;  // Check if build-area has proper builder
+	bool KeepsGeoBuilder(IBuilderTask* task) const;  // geo vent beside lava: an own builder fine-reaches it
 	bool HasFreeAssists(CCircuitUnit* builder) const;
 	SBuildChain* GetBuildChain(IBuilderTask::BuildType buildType, CCircuitDef* cdef) const;
 
