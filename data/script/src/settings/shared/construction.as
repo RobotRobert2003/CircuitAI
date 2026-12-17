@@ -46,6 +46,9 @@ namespace RoleSettings {
             // Islands larger than this (elmos squared, 0 = no cap) keep the other rules. 2.0M keeps
             // the small lane islets (Rock Jungle 0.2-0.53M) and leaves Erebos Lakes' 4.9M centre island out.
             float SeaLaneMaxIsland = 2000000.0f;
+            // More qualifying spots than this = an archipelago (Serene Caldera: 65), the rule stays off.
+            // The Rock Jungle has 4; the other surveyed river maps 1-2.
+            int SeaLaneMaxSpots = 8;
         }
         /******************** MEX UPGRADE PRIORITY ********************/
         // A mex upgrade is the best metal-per-metal available and spots are

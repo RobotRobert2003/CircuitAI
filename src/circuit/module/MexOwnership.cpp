@@ -599,14 +599,14 @@ void CEconomyManager::SetMexCorridor(int team, const std::vector<AIFloat3>& poin
     mexTerritoryDirty = true;
 }
 
-void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland) {
+void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots) {
     std::vector<AIFloat3> spots;
     for (const auto& q : seaSpots) if (ValidMexPosition(q)) spots.push_back(q);
     const float distance = std::isfinite(laneDistance) ? std::clamp(laneDistance, 0.f, 4096.f) : 0.f;
     const float margin = std::isfinite(slack) ? std::clamp(slack, 0.f, 2.f) : 0.15f;
     const float home = std::isfinite(homeRadius) ? std::clamp(homeRadius, 0.f, 8192.f) : 900.f;
     const float island = std::isfinite(maxIsland) ? std::max(0.f, maxIsland) : 0.f;
-    const bool same = distance == mexSeaLaneDistance && margin == mexSeaLaneSlack && home == mexSeaLaneHome && island == mexSeaLaneMaxIsland
+    const bool same = distance == mexSeaLaneDistance && margin == mexSeaLaneSlack && home == mexSeaLaneHome && island == mexSeaLaneMaxIsland && maxSpots == mexSeaLaneMaxSpots
         && spots.size() == mexSeaSpots.size()
         && std::equal(spots.begin(), spots.end(), mexSeaSpots.begin(), [](const AIFloat3& a, const AIFloat3& b) { return a.SqDistance2D(b) < 1.f; });
     if (same) return;
@@ -615,6 +615,7 @@ void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float
     mexSeaLaneSlack = margin;
     mexSeaLaneHome = home;
     mexSeaLaneMaxIsland = island;
+    mexSeaLaneMaxSpots = std::max(0, maxSpots);
     mexSeaEnemyFields.clear();
     mexTerritoryDirty = true;
 }
@@ -692,7 +693,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     // field follows its berth plan and is empty until a berth exists.
     struct SLane { int team; std::vector<float> own; std::vector<char> band; };
     std::vector<SLane> lanes;
-    const auto seedsNear = [&](const std::vector<AIFloat3>& points, const std::vector<SAreaSector>& sectors) {
+    const auto seedsNear = [&](const std::vector<AIFloat3>& points, const std::vector<terrain::SAreaSector>& sectors) {
         std::vector<std::pair<int, float>> seeds;
         const int r = int(2048.f / pitch) + 1;
         for (const auto& h : points) {
@@ -800,6 +801,15 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         logged += utils::int_to_string(int(pos.x)) + "," + utils::int_to_string(int(pos.z)) + ">" + utils::int_to_string(chosen) + " ";
     }
     stage = "done";
+    // Archipelago guard (Serene Caldera 2026-12-16: 65 of 78 land spots qualified,
+    // every start stands on its own islet): more lane islands than the cap means
+    // the map is islands throughout, not a river with islets; the rule stays off.
+    if (mexSeaLaneMaxSpots > 0 && mexSeaLaneSpots > mexSeaLaneMaxSpots) {
+        stage = "archipelago";
+        for (auto& o : owner) o = -1;
+        logged = "archipelago " + utils::int_to_string(mexSeaLaneSpots) + " spots";
+        mexSeaLaneSpots = 0;
+    }
     if (logged != mexSeaLaneLogged) {
         mexSeaLaneLogged = logged;
         circuit->LOG("[SEA] lane islands team=%i harbours=%i lanes=%i spots=%i: %s", circuit->GetTeamId(),
