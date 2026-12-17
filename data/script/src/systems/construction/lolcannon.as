@@ -3122,6 +3122,9 @@ namespace LolCannon {
         TierNames(1, array<string> = { "armageo", "corageo", "legageo", "armuwageo", "coruwageo", "leganavaladvgeo" });
         // 2 fusions (owner 2026-11-19: all 3 factions' fusions above the T2 heavy porc)
         TierNames(2, UnitHelpers::GetAllFusionReactors());
+        // owner 2026-12-16: the enemy lolcannons - Ragnarok, Calamity, Starfall (names from units.json); their
+        // "super" role kept them off every tier (tier 8 takes only non-super armed structures)
+        TierNames(2, array<string> = { "armvulc", "corbuzz", "legstarfall" });
         TierNames(2, array<string> = { "armckfus", "armuwfus", "coruwfus", "leganavalfusion" });
         // owner 2026-11-30: the plain geothermals, land and offshore (tier 1 keeps only the advanced ones)
         TierNames(2, array<string> = { "armgeo", "corgeo", "leggeo", "armuwgeo", "coruwgeo", "leguwgeo" });
