@@ -52,11 +52,10 @@ namespace SereneCaldera {
 	MapConfig config = MakeConfig();
 	MapConfig MakeConfig() {
 		MapConfig result("Serene Caldera", getMapUnitLimits(), spots, getFactoryWeights());
-		// Owner 2026-12-17: the atoll mexes go to SEA, each to the SEA whose lane to its mirror is nearest;
-		// AIR (P3, P12) builds them, spots on a start's own islet stay with that start.
+		// Owner 2026-12-17: the atoll mexes on the way, beside each SEA's lane to its mirror, go to that
+		// SEA; AIR (P3, P12) builds them.
 		result.SeaLaneArchipelago = true;
 		result.SeaLaneMirror = 0;  // straight across: P1-P9, P2-P10, P5-P13, P6-P14, P7-P16, P8-P15 (the starts also fit a rotation)
-		result.SeaLaneAirKeep = 2000.0f;  // the two atolls beside each AIR stay AIR's
 		return result;
 	}
 

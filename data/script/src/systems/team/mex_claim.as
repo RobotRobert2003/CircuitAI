@@ -373,13 +373,15 @@ namespace MexClaim {
             else if (spot.aiRole == AiRole::AIR) air.insertLast(spot.pos);
         }
         aiEconomyMgr.SetMexSeaLaneKeep(air, Global::Map::Config.SeaLaneAirKeep);
-        // An archipelago's lanes are the routes themselves (slack 0.02): with the river maps' 0.15 the
-        // open-water SEAs' bands spread wide and took most atolls (Serene Caldera 2026-12-17).
-        const float slack = Global::Map::Config.SeaLaneArchipelago ? 0.02f : Global::RoleSettings::MexClaim::SeaLaneSlack;
+        // An archipelago (Serene Caldera 2026-12-17, owner: "just follow sea mexes on the way"): the
+        // lanes are the routes themselves (slack 0.02; 0.15 spread the open-water bands wide), only the
+        // island mexes beside them go to SEA, and the archipelago guard is off.
+        const bool archipelago = Global::Map::Config.SeaLaneArchipelago;
+        const float slack = archipelago ? 0.02f : Global::RoleSettings::MexClaim::SeaLaneSlack;
         aiEconomyMgr.SetMexSeaLane(sea, Global::RoleSettings::MexClaim::SeaLaneDistance,
             slack, Global::RoleSettings::MexClaim::HomeRadius,
-            Global::RoleSettings::MexClaim::SeaLaneMaxIsland, Global::RoleSettings::MexClaim::SeaLaneMaxSpots,
-            Global::Map::Config.SeaLaneArchipelago, Global::Map::Config.SeaLaneMirror);
+            Global::RoleSettings::MexClaim::SeaLaneMaxIsland, archipelago ? 0 : Global::RoleSettings::MexClaim::SeaLaneMaxSpots,
+            false, Global::Map::Config.SeaLaneMirror);
     }
 
     // Roster::Update, every 30 frames: recompute, re-announce on a change,
