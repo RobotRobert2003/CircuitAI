@@ -757,6 +757,14 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     if (lanes.empty()) return;
     stage = "spots";
     std::string logged;
+    // Pass 1: each cut-off spot, its island (the largest walking area round it;
+    // none for an islet too small for one) and the lane beside it, if any.
+    // Pass 2 (owner 2026-12-17, Erebos Lakes): an island with a lane spot is the
+    // lane seat's whole: its other spots go with it (the centre island's 9 mexes,
+    // only M66 within the lane distance).
+    std::vector<const void*> spotIsland(spots.size(), nullptr);
+    std::vector<char> spotCut(spots.size(), 0);
+    std::map<const void*, int> islandOwner;
     for (std::size_t s = 0; s < spots.size() && s < owner.size(); ++s) {
         const AIFloat3& pos = spots[s].position;
         if (!(data->GetElevationAt(pos.x, pos.z) > 0.f)) continue;
@@ -768,6 +776,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         const int c = terrain->GetSectorIndex(pos), cx = c % width, cz = c / width;
         bool reached = false;
         float islandShare = 0.f;   // percent of the map: the largest walking area on the spot's island
+        const void* island = nullptr;
         const int wr = int(walkRange / pitch) + 1;
         for (int z = std::max(0, cz - wr); z <= std::min(height - 1, cz + wr) && !reached; ++z)
             for (int x = std::max(0, cx - wr); x <= std::min(width - 1, cx + wr) && !reached; ++x) {
@@ -777,11 +786,13 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                 const auto& q = data->sector[i].position;
                 if (std::hypot(q.x - pos.x, q.z - pos.z) > walkRange) continue;
                 if (startAreas.find(area) != startAreas.end()) reached = true;
-                else islandShare = std::max(islandShare, area->percentOfMap);
+                else if (area->percentOfMap > islandShare || island == nullptr) { islandShare = area->percentOfMap; island = area; }
             }
         if (reached) continue;
         if (mexSeaLaneMaxIsland > 0.f && islandShare * 0.01f * float(cells) * pitch * pitch > mexSeaLaneMaxIsland) continue;
         ++nCut;
+        spotCut[s] = 1;
+        spotIsland[s] = island;
         int chosen = -1; float bestHarbour = mex_navigation::Unreachable;
         const int lr = int(mexSeaLaneDistance / pitch) + 1;
         for (const auto& lane : lanes) {
@@ -797,17 +808,30 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         }
         if (chosen < 0) continue;
         owner[s] = chosen;
-        ++mexSeaLaneSpots;
-        logged += utils::int_to_string(int(pos.x)) + "," + utils::int_to_string(int(pos.z)) + ">" + utils::int_to_string(chosen) + " ";
+        if (island != nullptr) islandOwner.emplace(island, chosen);  // the first (lowest spot index) lane spot names it
     }
+    int islands = 0;
+    for (std::size_t s = 0; s < spots.size() && s < owner.size(); ++s) {
+        if (!spotCut[s]) continue;
+        if (owner[s] < 0 && spotIsland[s] != nullptr) {
+            const auto it = islandOwner.find(spotIsland[s]);
+            if (it != islandOwner.end()) owner[s] = it->second;
+        }
+        if (owner[s] < 0) continue;
+        if (spotIsland[s] == nullptr) ++islands;   // an islet without an area counts alone
+        ++mexSeaLaneSpots;
+        const AIFloat3& pos = spots[s].position;
+        logged += utils::int_to_string(int(pos.x)) + "," + utils::int_to_string(int(pos.z)) + ">" + utils::int_to_string(owner[s]) + " ";
+    }
+    islands += int(islandOwner.size());
     stage = "done";
     // Archipelago guard (Serene Caldera 2026-12-16: 65 of 78 land spots qualified,
     // every start stands on its own islet): more lane islands than the cap means
     // the map is islands throughout, not a river with islets; the rule stays off.
-    if (mexSeaLaneMaxSpots > 0 && mexSeaLaneSpots > mexSeaLaneMaxSpots) {
+    if (mexSeaLaneMaxSpots > 0 && islands > mexSeaLaneMaxSpots) {
         stage = "archipelago";
         for (auto& o : owner) o = -1;
-        logged = "archipelago " + utils::int_to_string(mexSeaLaneSpots) + " spots";
+        logged = "archipelago " + utils::int_to_string(islands) + " islands, " + utils::int_to_string(mexSeaLaneSpots) + " spots";
         mexSeaLaneSpots = 0;
     }
     if (logged != mexSeaLaneLogged) {

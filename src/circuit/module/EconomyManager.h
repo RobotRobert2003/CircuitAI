@@ -147,7 +147,7 @@ public:
 	// is that seat's all game (rule SEA_LANE); capture gives it there. Empty
 	// spots or laneDistance <= 0 switch it off. maxIsland (elmos squared, 0 = no
 	// cap) leaves bigger islands to the other rules (Erebos Lakes' centre, 4.9M).
-	// More than maxSpots qualifying spots (0 = no cap) marks an archipelago: off.
+	// More than maxSpots lane islands (0 = no cap) marks an archipelago: off.
 	void SetMexSeaLane(const std::vector<springai::AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots);
 	int MexSeaLaneSpotCount() const { return mexSeaLaneSpots; }
 	// D-072: a metal spot belongs to the team whose start position is nearest

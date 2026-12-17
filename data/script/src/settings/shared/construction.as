@@ -43,12 +43,13 @@ namespace RoleSettings {
             bool SeaLaneIslands = false;        // experimental_balanced switches it on
             float SeaLaneDistance = 500.0f;     // calibrated on The Rock Jungle (371-419 elmos)
             float SeaLaneSlack = 0.15f;
-            // Islands larger than this (elmos squared, 0 = no cap) keep the other rules. 2.0M keeps
-            // the small lane islets (Rock Jungle 0.2-0.53M) and leaves Erebos Lakes' 4.9M centre island out.
-            float SeaLaneMaxIsland = 2000000.0f;
-            // More qualifying spots than this = an archipelago (Serene Caldera: 65), the rule stays off.
+            // Islands larger than this (elmos squared, 0 = no cap) keep the other rules. 6.0M takes
+            // Erebos Lakes' 4.9M centre island (owner 2026-12-17: it goes to SEA, all of it) and
+            // leaves Tundra Continents' 11.7M one out. A lane spot gives its whole island to SEA.
+            float SeaLaneMaxIsland = 6000000.0f;
+            // More lane islands than this = an archipelago (Serene Caldera: ~20), the rule stays off.
             // The Rock Jungle has 4; the other surveyed river maps 1-2.
-            int SeaLaneMaxSpots = 8;
+            int SeaLaneMaxSpots = 6;
         }
         /******************** MEX UPGRADE PRIORITY ********************/
         // A mex upgrade is the best metal-per-metal available and spots are
