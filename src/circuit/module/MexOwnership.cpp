@@ -635,11 +635,11 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     // Stage counts, logged once per change: sea spots, enemy harbours, lanes,
     // band sectors, dry spots, beyond home, cut off, beside a lane.
     int nHarbour = 0, nLane = 0, nBand = 0, nDry = 0, nAway = 0, nCut = 0;
-    std::string stage = "off";
+    std::string stage = "off", claimsText;
     const auto report = [&]() {
-        char text[256];
-        std::snprintf(text, sizeof(text), "stage=%s sea=%i harbours=%i lanes=%i band=%i dry=%i away=%i cut=%i lane=%i",
-            stage.c_str(), int(mexSeaSpots.size()), nHarbour, nLane, nBand, nDry, nAway, nCut, mexSeaLaneSpots);
+        char text[512];
+        std::snprintf(text, sizeof(text), "stage=%s sea=%i harbours=%i lanes=%i band=%i dry=%i away=%i cut=%i lane=%i claims=%s",
+            stage.c_str(), int(mexSeaSpots.size()), nHarbour, nLane, nBand, nDry, nAway, nCut, mexSeaLaneSpots, claimsText.c_str());
         if (mexSeaLaneDiag != text) { mexSeaLaneDiag = text; circuit->LOG("[SEA] lane islands check team=%i %s", circuit->GetTeamId(), text); }
     };
     struct SReport { std::function<void()> f; ~SReport() { f(); } } atExit{report};
@@ -690,12 +690,15 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     struct SLane { int team; const std::vector<float>* own; std::vector<char> band; };
     std::vector<SLane> lanes;
     for (const auto& [team, claim] : mexClaims) {
-        if (MexTheatreKind(claim.classDef) != mex_territory::NAVAL) continue;
+        auto* cdefLog = circuit->GetCircuitDefSafe(claim.classDef);
+        claimsText += utils::int_to_string(team) + ":" + (cdefLog ? cdefLog->GetDef()->GetName() : std::string("?"));
+        const auto note = [&](const char* why) { claimsText += std::string(":") + why + " "; };
+        if (MexTheatreKind(claim.classDef) != mex_territory::NAVAL) { note("kind"); continue; }
         const SMexField& own = claim.classDef == claim.groundDef ? claim.ground : claim.cls;
-        if (own.distance.size() != cells) continue;
+        if (own.distance.size() != cells) { note(own.distance.empty() ? "noField" : "size"); continue; }
         auto* def = circuit->GetCircuitDefSafe(claim.classDef);
         const int mobile = def ? def->GetMobileId() : -1;
-        if (mobile < 0 || std::size_t(mobile) >= data->mobileType.size()) continue;
+        if (mobile < 0 || std::size_t(mobile) >= data->mobileType.size()) { note("mobile"); continue; }
         SMexField& enemy = mexSeaEnemyFields[claim.classDef];
         if (enemy.revision != data->heightRevision || enemy.distance.size() != cells) {
             // A harbour's water: the class's nearest sector within 2048 elmos (a SEA spot may stand ashore).
@@ -714,7 +717,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                     }
                 if (chosen >= 0) seeds.emplace_back(chosen, 0.f);
             }
-            if (seeds.empty()) { enemy.distance.assign(cells, mex_navigation::Unreachable); enemy.revision = data->heightRevision; enemy.definition = claim.classDef; continue; }
+            if (seeds.empty()) { enemy.distance.assign(cells, mex_navigation::Unreachable); enemy.revision = data->heightRevision; enemy.definition = claim.classDef; note("noSeed"); continue; }
             BuildMexField(enemy, claim.classDef, seeds);
         }
         float shortest = mex_navigation::Unreachable;
@@ -722,7 +725,13 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
             const float sum = own.distance[i] + enemy.distance[i];
             if (std::isfinite(sum)) shortest = std::min(shortest, sum);
         }
-        if (!std::isfinite(shortest)) continue;
+        if (!std::isfinite(shortest)) {
+            int ownFinite = 0, enemyFinite = 0;
+            for (std::size_t i = 0; i < cells; ++i) { ownFinite += std::isfinite(own.distance[i]); enemyFinite += std::isfinite(enemy.distance[i]); }
+            note(("apart:" + utils::int_to_string(ownFinite) + "/" + utils::int_to_string(enemyFinite)).c_str());
+            continue;
+        }
+        note(("ok:" + utils::int_to_string(int(shortest))).c_str());
         SLane lane{team, &own.distance, std::vector<char>(cells, 0)};
         const float limit = shortest * (1.f + mexSeaLaneSlack);
         for (std::size_t i = 0; i < cells; ++i) {
