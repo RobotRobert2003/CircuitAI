@@ -907,7 +907,7 @@ namespace LrpcBlock {
             if (phase == CLEAR && LolCannonClear::Active()) return;
         } else {
             GenericHelpers::LogUtil("[LrpcBlock] site for " + pos[GUN].length() + " " + gun.GetName() + " at (" + int(site.x) + ", " + int(site.z)
-                + ") after clearing, " + int(sqrt(MapHelpers::SqDist(site, Home()))) + " from home, " + pos[NANO].length() + " turret slots", 1);
+                + ") after clearing, " + int(sqrt(MapHelpers::SqDist(site, Home()))) + " from home, " + pos[NANO].length() + " turret slots" + SepWhy(), 1);
         }
         phase = BUILD;
         started = ai.frame;
