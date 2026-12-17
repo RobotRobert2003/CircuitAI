@@ -1257,9 +1257,10 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 		}
 	}
 	// Owner 2026-12-16: nothing seen in reach, a ghost image of a static this hull outranges gets
-	// ghostVolleys volleys from standoff x true reach, like artillery: walk to the ring (at most
-	// ghostApproach farther), ATTACK_GROUND its last seen spot, done after the volleys (counted from
-	// fire events) or 30 s, until it is seen again. Never inside another static's keep-out circle.
+	// ghostVolleys volleys, like artillery: ATTACK_GROUND its last seen spot, done after the volleys
+	// (counted from fire events) or 30 s, until it is seen again. Owner 2026-12-17: a ghost is picked
+	// only by a hull already in a firing position on it (inside 99.5% of its true reach, outside the
+	// static's keep-out circle); no hull sails to a ghost, so the 30 s are all firing time.
 	if ((selected == nullptr) && policy.enabled && (policy.ghostVolleys > 0) && !IsMicroBlocked()) {
 		if (navalGhostDone.size() > 64) {
 			for (auto it = navalGhostDone.begin(); it != navalGhostDone.end();) {
@@ -1276,7 +1277,7 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 			// GhostFireStep: no volley at a ghost known dead, seen empty or seen as a wreck.
 			if (GhostTargetGone(circuit, s.enemy->GetId()) != nullptr) continue;
 			const float sq = here.SqDistance2D(s.enemy->GetPos());
-			if ((sq > SQUARE(s.own * policy.standoff + policy.ghostApproach)) || (sq >= ghostSq)) continue;
+			if ((sq > SQUARE(s.own * 0.995f)) || (sq < SQUARE(s.reach + policy.keepOutMargin)) || (sq >= ghostSq)) continue;
 			ghost = &s;
 			ghostSq = sq;
 		}
@@ -1316,25 +1317,8 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 				navalGhost = SNavalGhost();
 				TRY_UNIT(circuit, this, CmdMoveTo(here, 0, timeout);)
 			} else {
-				const float ring = ghost->own * policy.standoff;
 				const float distance = std::sqrt(ghostSq);
-				// Within 16 elmos of the ring is close enough, but never past 99.5% of true reach
-				// (test 1, 12-16: Corsairs at 696-697 of a 700 reach timed out without a volley).
-				if (distance > std::min(ring + 16.f, ghost->own * 0.995f)) {
-					AIFloat3 goal = here;
-					if (distance > 1.f) goal = at + (here - at) * (ring / distance);
-					goal.y = here.y;
-					naval_static::KeepOut(here.x, here.z, goal.x, goal.z, keepOut, keepOutCount);
-					CTerrainManager::CorrectPosition(goal);
-					navalGhost.orderFrame = -1;
-					TRY_UNIT(circuit, this,
-						CmdSetMoveState(CCircuitDef::MoveType::HOLD_POS);
-						CmdSetFireState(CCircuitDef::FireType::OPEN);
-						if (circuit->GetTerrainManager()->CanMoveToPos(GetArea(), goal)) CmdMoveTo(goal, 0, timeout);
-						else CmdMoveTo(here, 0, timeout);
-					)
-					logRule(enemy, ghost, "ghost: to its firing ring");
-				} else if (navalGhost.orderFrame < 0) {
+				if (navalGhost.orderFrame < 0) {
 					navalGhost.orderFrame = frame;
 					TRY_UNIT(circuit, this,
 						CmdSetMoveState(CCircuitDef::MoveType::HOLD_POS);

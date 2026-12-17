@@ -365,7 +365,7 @@ namespace Sea {
             float NavalStaticKeepOut = 32.0f;
             int NavalStaticPackShips = 5;
             int NavalStaticGhostVolleys = 2;
-            float NavalStaticGhostApproach = 600.0f;
+            float NavalStaticGhostApproach = 600.0f;   // unused since 12-17: a ghost is picked only from a firing position
             // Owner 2026-12-17: the pack attacks like rocket artillery on a heavy: gather at a ring
             // NavalPackHoldBand outside the static's reach, wait for ships within NavalPackWaveBand of
             // it (at most NavalPackWaitSeconds once NavalStaticPackShips are there, or until one is
