@@ -751,13 +751,13 @@ namespace LrpcBlock {
         int tried = 0, outOfReach = 0;
         bool ok = false;
         quiet = true;
-        for (int pass = 0; pass < 2 && !ok && phase != CLEAR; ++pass) {
+        for (int pass = 0; pass < 2 && !ok && !ClearStarted(); ++pass) {
             if (pass == 1 && near >= far) break;
             minSep = (pass == 0) ? far : near;
             sepNote = (pass == 0 ? "the larger of " : "the smaller of (no site at " + int(far) + ") ") + int(a) + " and " + halfNote;
             array<AIFloat3> done;
             int n = 0;
-            for (uint i = 0; i < at.length() && n < Global::LrpcBlock::SecondAnchors && !ok && phase != CLEAR; ++i) {
+            for (uint i = 0; i < at.length() && n < Global::LrpcBlock::SecondAnchors && !ok && !ClearStarted(); ++i) {
                 if (at[i].distance2D(sepFrom) + reach < minSep) { ++outOfReach; continue; }
                 bool dup = false;
                 for (uint j = 0; j < done.length() && !dup; ++j) dup = MapHelpers::SqDist(done[j], at[i]) < 600.0f * 600.0f;
@@ -770,7 +770,7 @@ namespace LrpcBlock {
             }
         }
         quiet = false;
-        if (!ok && phase != CLEAR) {
+        if (!ok && !ClearStarted()) {
             if (ai.frame >= nextLog) {
                 nextLog = ai.frame + 60 * SECOND;
                 GenericHelpers::LogUtil("[LrpcBlock] block " + (blocksDone + 1) + ": no site " + int(far) + (near < far ? " (or " + int(near) + ")" : "")
@@ -789,6 +789,12 @@ namespace LrpcBlock {
     }
 
     // owner 2026-12-15: under a step-back cap (or after a failed search) the rings step back level by level at once
+    // A clearing round is running for this block (a search that started one stops there)
+    bool ClearStarted() { return phase == CLEAR && LolCannonClear::Active(); }
+
+    // owner 2026-12-17: every re-plan of a later block keeps the distance rule (all usual anchors)
+    bool Replan() { return Distant() ? PlanDistant() : PlanBack(); }
+
     bool PlanBack()
     {
         if (Plan()) return true;
@@ -893,7 +899,7 @@ namespace LrpcBlock {
         LolCannonClear::Result(ok);
         if (!ok) {
             site = AIFloat3(-1.0f, 0.0f, -1.0f);
-            if (!PlanBack()) {
+            if (!Replan()) {
                 if (phase == CLEAR && LolCannonClear::Active()) return;   // another round started: the crew stays
                 GiveUp("no LRPC block site after clearing");
                 return;
@@ -1000,7 +1006,7 @@ namespace LrpcBlock {
         stepCapFrame = ai.frame;
         ++siteMoves;
         site = AIFloat3(-1.0f, 0.0f, -1.0f);
-        if (!PlanBack()) {
+        if (!Replan()) {
             if (phase == CLEAR) return;   // a clearing round on a site further back: the crew stays
             GiveUp(why + "; no site further back (cap " + int(stepCap) + " from home)");
             return;
@@ -1657,7 +1663,7 @@ namespace LrpcBlock {
             }
             nextPlan = ai.frame + 30 * SECOND;
             // owner 2026-12-17: a block after the first goes distant from it (any usual anchor)
-            if (!(Distant() ? PlanDistant() : PlanBack())) {
+            if (!Replan()) {
                 if (phase == CLEAR) ClaimCrew();
                 return;
             }
