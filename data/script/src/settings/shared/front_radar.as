@@ -50,6 +50,10 @@ namespace Global { namespace FrontRadar {
     // (finished or not, T1 or long range) within ForwardSiteCapRadius is skipped and the site turns round the image. 0: off
     int ForwardSiteCap = 3;
     float ForwardSiteCapRadius = 1000.0f;
+    // Owner 2026-12-16: no forward site within this of one of our radars (finished or not) or of a forward site
+    // ordered in the last ForwardRecentSeconds (its frame may not be in the last scan). 0: off
+    float ForwardMinSpacing = 300.0f;
+    int ForwardRecentSeconds = 180;
     float ForwardFromFront = 2500.0f;   // the site must lie this close to one of our front structures (FrontRadar anchors); at 1500 it was behind all 3,981 no-site scans (fwd4)
     float ForwardMaxThreat = 4.0f;      // enemy surface threat above this at a forward site or on the walk to it: skipped (1.0 in fwd4 lost more builders)
     bool ForwardT2 = true;              // T2 builders put a long-range radar GhostT2RadarRange back from the forward image (fwd4: ~half of T1 orders died with no radar)

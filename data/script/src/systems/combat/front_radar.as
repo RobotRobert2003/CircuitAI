@@ -205,6 +205,13 @@ namespace FrontRadar {
         return AIFloat3(anchor.x + dx / len * b, 0.0f, anchor.z + dz / len * b);
     }
 
+    bool NearRecent(const AIFloat3 &in p, float r)
+    {
+        for (int i = int(fwdRecent.length()) - 1; i >= 0; --i)
+            if (ai.frame >= fwdRecentUntil[i]) { fwdRecent.removeAt(i); fwdRecentUntil.removeAt(i); }
+        return Near(fwdRecent, p, r);
+    }
+
     int CountNear(const array<AIFloat3> &in list, const AIFloat3 &in p, float r)
     {
         const float r2 = r * r;
@@ -428,7 +435,7 @@ namespace FrontRadar {
             if (GhostEnabled())
                 GenericHelpers::LogUtil("[FrontRadar] forward why: early " + dFwdEarly + ", no anchors " + dFwdNoAnchor
                     + ", no site " + dFwdNoSite + " (site failed " + dFwdSiteFailed + ", site threat " + dFwdSiteThreat
-                    + ", off front " + dFwdSiteOff + ", radar cap " + dFwdSiteCap + "); with a site: no builder asked " + dFwdNoAsk + ", flying " + dFwdFly
+                    + ", off front " + dFwdSiteOff + ", radar cap/spacing " + dFwdSiteCap + "); with a site: no builder asked " + dFwdNoAsk + ", flying " + dFwdFly
                     + ", metal " + dFwdMetal + ", too far " + dFwdFar + ", walk threat " + dFwdPath + ", unreachable " + dFwdReach
                     + ", commander waiting " + dFwdCommWait + ", backoff after a failure " + dFwdBackoff + ", long-range site only and no T2 builder " + dFwdNoT2, 1);
             dLostT1 = 0;
@@ -689,6 +696,9 @@ namespace FrontRadar {
             // Owner 2026-12-16: at most ForwardSiteCap of our radars in one patch; the turn tries the next side
             if (Global::FrontRadar::ForwardSiteCap > 0 && CountNear(oursT1, site, Global::FrontRadar::ForwardSiteCapRadius)
                 + CountNear(ours, site, Global::FrontRadar::ForwardSiteCapRadius) >= Global::FrontRadar::ForwardSiteCap) { why |= 8; continue; }
+            // Owner 2026-12-16: at least ForwardMinSpacing from our radars and from recent forward orders
+            if (Global::FrontRadar::ForwardMinSpacing > 0.0f && (Near(oursT1, site, Global::FrontRadar::ForwardMinSpacing)
+                || Near(ours, site, Global::FrontRadar::ForwardMinSpacing) || NearRecent(site, Global::FrontRadar::ForwardMinSpacing))) { why |= 8; continue; }
             if (aiBattle.SurfThreat(site) > Global::FrontRadar::ForwardMaxThreat) { why |= 2; continue; }
             // 2026-10-28 (4 games): sites at the enemy start drew T1 cons 3,000+ across the map,
             // and a quarter of orders lost a builder. Only a site our front already reaches.
@@ -721,6 +731,8 @@ namespace FrontRadar {
         return false;
     }
 
+    array<AIFloat3> fwdRecent;       // forward sites ordered lately (owner 2026-12-16 spacing), with their expiry frames
+    array<int> fwdRecentUntil;
     int fwdPlanSince = -1;           // since when a forward site has stood planned with no order
     int fwdFails = 0;                // consecutive forward orders that ended with no radar: the next waits longer
 
@@ -820,6 +832,8 @@ namespace FrontRadar {
             return null;
         }
         fwdSite = target;
+        fwdRecent.insertLast(target);
+        fwdRecentUntil.insertLast(ai.frame + Global::FrontRadar::ForwardRecentSeconds * SECOND);
         fwdOrderT2 = t2;
         if (t2) ++dFwdOrdersT2;
         fwdImage = fwdPlanImage;
