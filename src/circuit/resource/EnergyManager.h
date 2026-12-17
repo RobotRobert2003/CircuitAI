@@ -21,7 +21,7 @@ public:
 	~CEnergyManager();
 
 private:
-	void ParseGeoSpots();
+	void ParseGeoSpots(const char* when);
 
 public:
 	void SetAuthority(CCircuitAI* authority) { circuit = authority; }
@@ -29,6 +29,10 @@ public:
 	const CEnergyData::Geos& GetSpots() const { return energyData->GetSpots(); }
 
 	bool IsSpotValid(int index, const springai::AIFloat3& pos) const;
+
+	// Geo-rescan: reads the vents again while none were found, at most once per
+	// frame for all AIs sharing the data. True when vents appeared.
+	bool RescanIfEmpty(int frame);
 
 private:
 	CCircuitAI* circuit;

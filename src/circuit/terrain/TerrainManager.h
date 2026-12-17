@@ -72,6 +72,7 @@ public:
 	}
 
 	void Init();
+	void MarkGeoSpots();  // Geo-rescan: blocks vents not yet blocked
 	void AddBlocker(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, bool isOffset = false);
 	void DelBlocker(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, bool isOffset = false);
 	bool IsObstruct(const springai::AIFloat3& pos) const;
@@ -596,6 +597,7 @@ private:
 	int allyZoneCells;  // side of a square
 	SBlockingMap blockingMap;
 	std::string resourceLayout; // immutable resource footprints, local blueprint export only
+	std::size_t markedGeoSpots = 0;  // Geo-rescan: vents already blocked by MarkGeoSpots
 	std::map<int, SReservation> reservations;
 	local_layout::Reservations localReservations;
 	mutable uint64_t localOracleQueries = 0;

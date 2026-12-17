@@ -29,6 +29,7 @@
 #include "control/group/BattleSquads.h"
 #include "module/MilitaryManager.h"
 #include "resource/MetalManager.h"
+#include "resource/EnergyManager.h"
 #include "terrain/TerrainManager.h"
 #include "terrain/BattleAnalysis.h"
 #include "terrain/path/PathFinder.h"
@@ -932,6 +933,21 @@ int CCircuitAI::Update(int frame)
 	}
 
 	allyTeam->Update(this);
+
+	// Geo-rescan: a map's LuaGaia featureplacer can create its geothermal vents
+	// after the AI's first scan (All That Simmers: "0 geos" for every AI). While
+	// the shared list is empty, read it again once a second for the first
+	// GEO_RESCAN_SECONDS (one scan per frame for the whole process), then bring
+	// this AI's per-vent state and blocking map up to the new list. Cost after
+	// the window: one size comparison per frame.
+	static constexpr int GEO_RESCAN_SECONDS = 20;
+	if ((frame <= GEO_RESCAN_SECONDS * FRAMES_PER_SEC) && (frame % FRAMES_PER_SEC == 0)) {
+		energyManager->RescanIfEmpty(frame);
+	}
+	if (economyManager->SyncGeoSpots(energyManager->GetSpots().size())) {
+		terrainManager->MarkGeoSpots();
+		LOG("[GeoScan] frame %i: %i geo vents now known", frame, static_cast<int>(energyManager->GetSpots().size()));
+	}
 
 	if ((battle != nullptr) && (frame % FRAMES_PER_SEC == teamId % FRAMES_PER_SEC)) {
 		battle->Update(frame);  // D-126: heat decay, enemy composition, hostile water
