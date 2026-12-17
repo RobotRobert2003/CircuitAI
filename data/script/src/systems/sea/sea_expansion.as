@@ -277,7 +277,7 @@ namespace SeaExpansion {
             const int spotCount=ai.GetMetalSpotCount();
             for (int i=0;i<spotCount;++i) {
                 const AIFloat3 p=ai.GetMetalSpot(i);
-                if (p.x<0 || aiEconomyMgr.MexSpotOwner(p)!=ai.teamId || (aiEconomyMgr.MexTheatre(p)&2)==0) continue;
+                if (p.x<0 || aiEconomyMgr.MexSpotOwner(p)!=ai.teamId || ((aiEconomyMgr.MexTheatre(p)&2)==0 && aiEconomyMgr.MexSpotRule(p)!=11)) continue;  // 11: sea-lane island (owner 2026-12-16)
                 float v=aiEconomyMgr.MexSpotValue(p,ai.teamId);
                 if (aiEconomyMgr.MexSpotEnemySeconds(p)*SECOND<float(ai.frame)) v*=0.5f;  // contested water after the home shelf
                 owned.insertLast(p); value.insertLast(v);

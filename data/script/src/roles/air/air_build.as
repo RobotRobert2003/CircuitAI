@@ -348,6 +348,15 @@ namespace AirBuild {
             && AirWorkforce::incomeE >= Global::RoleSettings::Air::FusionAccessMinEnergy
             && LabBudget(def, worker.circuitDef.GetBuildSpeed());
     }
+    // A race-won spot of ours (no walking claimant reaches it), or (owner 2026-12-16) a
+    // sea-lane island (rule 11) we may build for its SEA seat: capture hands it over.
+    // The Rock Jungle M51/M59 sat empty once SEA owned them: AIR had built them before.
+    bool TheatreSpot(const AIFloat3& in p)
+    {
+        if ((aiEconomyMgr.MexTheatre(p) & 1) != 0) return false;
+        if (aiEconomyMgr.MexSpotOwner(p) == ai.teamId) return true;
+        return aiEconomyMgr.MexSpotRule(p) == 11 && aiEconomyMgr.MexCaptureOwner(p) >= 0;
+    }
     // D-352: the best race-won spot this team owns, by value per second.
     int theatreTraceFrame = -30 * SECOND;  // the rule's decline trace, once per 30 s
     IUnitTask@ TheatreMex(CCircuitUnit@ worker)
@@ -361,7 +370,7 @@ namespace AirBuild {
         for (int i = 0; i < count; ++i) {
             const AIFloat3 p = ai.GetMetalSpot(i);
             if (p.x < 0.0f || MapHelpers::SqDist(p, Global::Map::StartPos) > radius * radius) continue;
-            if (aiEconomyMgr.MexSpotOwner(p) != ai.teamId || (aiEconomyMgr.MexTheatre(p) & 1) != 0) continue;
+            if (!TheatreSpot(p)) continue;
             ++owned;
             const int adm = aiEconomyMgr.MexSpotAdmission(worker, p);
             // One theatre job at a time: a mex task of ours parked on an owned race-won spot.
@@ -386,7 +395,7 @@ namespace AirBuild {
             for (int i = 0; (closed > 0 || parked > 0) && i < count; ++i) {
                 const AIFloat3 p = ai.GetMetalSpot(i);
                 if (p.x < 0.0f || MapHelpers::SqDist(p, Global::Map::StartPos) > radius * radius) continue;
-                if (aiEconomyMgr.MexSpotOwner(p) != ai.teamId || (aiEconomyMgr.MexTheatre(p) & 1) != 0) continue;
+                if (!TheatreSpot(p)) continue;
                 const int adm = aiEconomyMgr.MexSpotAdmission(worker, p);
                 if ((adm & 62) != 62 || (adm & 64) != 0) GenericHelpers::LogUtil("[AIR][TheatreMex]   closed " + int(p.x) + ":" + int(p.z) + " adm=" + adm, 1);
             }
