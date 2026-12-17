@@ -373,8 +373,11 @@ namespace MexClaim {
             else if (spot.aiRole == AiRole::AIR) air.insertLast(spot.pos);
         }
         aiEconomyMgr.SetMexSeaLaneKeep(air, Global::Map::Config.SeaLaneAirKeep);
+        // An archipelago's lanes are the routes themselves (slack 0.02): with the river maps' 0.15 the
+        // open-water SEAs' bands spread wide and took most atolls (Serene Caldera 2026-12-17).
+        const float slack = Global::Map::Config.SeaLaneArchipelago ? 0.02f : Global::RoleSettings::MexClaim::SeaLaneSlack;
         aiEconomyMgr.SetMexSeaLane(sea, Global::RoleSettings::MexClaim::SeaLaneDistance,
-            Global::RoleSettings::MexClaim::SeaLaneSlack, Global::RoleSettings::MexClaim::HomeRadius,
+            slack, Global::RoleSettings::MexClaim::HomeRadius,
             Global::RoleSettings::MexClaim::SeaLaneMaxIsland, Global::RoleSettings::MexClaim::SeaLaneMaxSpots,
             Global::Map::Config.SeaLaneArchipelago, Global::Map::Config.SeaLaneMirror);
     }
