@@ -436,6 +436,9 @@ namespace T3Unstick {
     dictionary allyUntil;
     array<int> allyIds;
     dictionary allyPull;         // id -> last frame turrets were pulled on
+    array<CCircuitUnit@> allyOrig;   // parallel to allyIds: the blocker as asked, its site and half size,
+    array<AIFloat3> allyAt;          // so a reclaimed one leaves our plans (AddCleared) and is not rebuilt
+    array<float> allyHalf;           // in the stuck ally's way
 
     // O(blockers) per request, one native reclaim each. Returns the names started.
     string AllyReclaim(array<CCircuitUnit@>@ blockers, const string &in key)
@@ -457,7 +460,10 @@ namespace T3Unstick {
             }
             blockerUnit.set(k, @b);
             if (activeBlockers.find(b.id) < 0) activeBlockers.insertLast(b.id);
-            if (allyIds.find(b.id) < 0) allyIds.insertLast(b.id);
+            if (allyIds.find(b.id) < 0) {
+                allyIds.insertLast(b.id); allyOrig.insertLast(b);
+                allyAt.insertLast(b.GetPos(ai.frame)); allyHalf.insertLast(HalfSize(b.circuitDef));
+            }
             allyUntil.set(k, int64(ai.frame + int(Global::T3Unstick::ReclaimSeconds) * SECOND));
             allyPull.set(k, int64(-100000));
         }
@@ -474,6 +480,8 @@ namespace T3Unstick {
             CCircuitUnit@ b = null;
             const bool alive = blockerUnit.get(k, @b) && ai.IsOwnedUnit(b) && b.id == allyIds[i];
             if (!alive || ai.frame >= until) {
+                // gone (reclaimed or lost) -> its site leaves our plans, as NoteCleared does for our own rounds
+                if (!ai.IsOwnedUnit(allyOrig[i])) AddCleared(allyAt[i], allyHalf[i], "ally blocker " + allyIds[i]);
                 if (!blockerUsers.exists(k)) {   // not also a blocker of one of our own rounds
                     const int index = activeBlockers.find(allyIds[i]);
                     if (index >= 0) activeBlockers.removeAt(uint(index));
@@ -483,7 +491,7 @@ namespace T3Unstick {
                     blockerUnit.delete(k);
                 }
                 allyUntil.delete(k); allyPull.delete(k);
-                allyIds.removeAt(uint(i));
+                allyIds.removeAt(uint(i)); allyOrig.removeAt(uint(i)); allyAt.removeAt(uint(i)); allyHalf.removeAt(uint(i));
                 continue;
             }
             if (!allyPull.get(k, pulled)) pulled = -100000;
