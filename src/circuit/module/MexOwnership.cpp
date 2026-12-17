@@ -835,6 +835,29 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         }
         return id;
     };
+    // Serene Caldera 2026-12-17: the start islets hold no walking area of the
+    // builder's class (all 78 land spots came out cut off), so a spot on the
+    // dry land of a start (its own islet, or the nearest within 1024 elmos for
+    // a start afloat) counts as reached too.
+    std::set<int> startLands;
+    for (const auto& p : starts) {
+        if (!ValidMexPosition(p)) continue;
+        int land = landAt(terrain->GetSectorIndex(p));
+        if (land < 0) {
+            const int c = terrain->GetSectorIndex(p), cx = c % width, cz = c / width, r = int(1024.f / pitch) + 1;
+            float nearest = 1024.f; int at = -1;
+            for (int z = std::max(0, cz - r); z <= std::min(height - 1, cz + r); ++z)
+                for (int x = std::max(0, cx - r); x <= std::min(width - 1, cx + r); ++x) {
+                    const int i = z * width + x;
+                    if (wet(i)) continue;
+                    const auto& q = data->sector[i].position;
+                    const float d = std::hypot(q.x - p.x, q.z - p.z);
+                    if (d < nearest) { nearest = d; at = i; }
+                }
+            if (at >= 0) land = landAt(at);
+        }
+        if (land >= 0) startLands.insert(land);
+    }
     std::vector<int> spotIsland(spots.size(), -1);
     std::vector<char> spotCut(spots.size(), 0);
     std::map<int, int> islandOwner;
@@ -860,11 +883,11 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                 if (startAreas.find(area) != startAreas.end()) reached = true;
                 else islandShare = std::max(islandShare, area->percentOfMap);
             }
-        if (reached) continue;
+        const int island = landAt(c);
+        if (reached || (island >= 0 && startLands.count(island) > 0)) continue;
         if (mexSeaLaneMaxIsland > 0.f && islandShare * 0.01f * float(cells) * pitch * pitch > mexSeaLaneMaxIsland) continue;
         ++nCut;
         spotCut[s] = 1;
-        const int island = landAt(c);
         spotIsland[s] = island;
         int chosen = -1; float bestHarbour = mex_navigation::Unreachable;
         if (mexSeaLaneArchipelago) {
