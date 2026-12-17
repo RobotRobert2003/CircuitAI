@@ -288,7 +288,7 @@ namespace AirProduction {
         // plant's cost banked, then the growth reserve), whatever the income does; the old
         // saving hold switched off whenever the income dipped under its minimum and the
         // plant spent the bank it was meant to fill (played: the first plant at 25 min).
-        if (!AirEconomy::ProductionFunded()) return Hold(advanced, "growthReserve");
+        if (!AirEconomy::ProductionFunded() && !(advanced && ReserveStalled())) return Hold(advanced, "growthReserve");
         // A lost scout gets another route. Utility never consumes a strike slot.
         if (basic && side != "legion" && ai.frame >= aiTerrainMgr.GetLayoutInt("air.scout.next", 0)) {
             @t = Recruit(u, UnitHelpers::GetT1AirScoutForSide(side), 1, "recon.replace", Task::Priority::NORMAL, true);
@@ -449,6 +449,27 @@ namespace AirProduction {
         IUnitTask@ t = Recruit(plant, d.GetName(), Projected(d) + 1, "batch." + d.GetName(), Task::Priority::NORMAL);
         if (t is null) EndBatch(plant, "refused");
         return t;
+    }
+    // owner 2026-12-16 (Salt Reef replay: the first T2 air plant held ~3 minutes, 13:20-16:26, the bank flat at
+    // ~1,200 of the 1,500 growth reserve because the builders took the whole income): a growth-reserve hold
+    // that has not raised the bank by ReserveStallRise in ReserveStallSeconds is not filling the reserve,
+    // only idling the plant, so the plant gets one order (and with it a batch); the next hold starts a new
+    // window. A bank that does rise under the hold keeps the hold. Team-level state, O(1) per hold.
+    int reserveSpellFrame = -1, reserveLastHold = -100000;
+    float reserveSpellBank = 0.0f;
+    bool ReserveStalled()
+    {
+        const float bank = aiEconomyMgr.metal.current;
+        if (ai.frame - reserveLastHold > 5 * SECOND) { reserveSpellFrame = ai.frame; reserveSpellBank = bank; }
+        reserveLastHold = ai.frame;
+        if (ai.frame - reserveSpellFrame < Global::RoleSettings::Air::ReserveStallSeconds * SECOND) return false;
+        const float rose = bank - reserveSpellBank;
+        reserveSpellFrame = ai.frame; reserveSpellBank = bank;
+        if (rose >= Global::RoleSettings::Air::ReserveStallRise) return false;
+        GenericHelpers::LogUtil("[AIR][PlantWait] reserve stalled: bank " + int(bank) + " rose " + int(rose) + " in "
+            + Global::RoleSettings::Air::ReserveStallSeconds + " s under the hold (reserve " + int(AirEconomy::ProductionReserve())
+            + "): plant released", 1);
+        return true;
     }
     // Diagnostics (owner 2026-11-30, replay: T2 air plants idle ~50% after 40 min): why the
     // advanced plants wait, counted per reason and logged once a minute.

@@ -348,6 +348,10 @@ int FusionsBeforeAfus = 2;
             float GrowthReserveMetal = 1500.0f;
             float LateGrowthReserveMetal = 500.0f; // owner 2026-12-02: base reserve at LateBomberMetal income and above
             int PlantHoldSeconds = 1;              // owner 2026-12-02: discretionary plant holds (was 3 s)
+            // owner 2026-12-16: a growth-reserve hold that has not raised the bank this much in this
+            // many seconds releases the T2 plant for one order (AirProduction::ReserveStalled)
+            int ReserveStallSeconds = 20;
+            float ReserveStallRise = 100.0f;
             float TransitionProductionShare = 0.2f;
             int ProductionReserveSeconds = 4 * 60;
             // D-368: advanced plants follow the income, as SUPPORT's T2 bot labs do (D-361):
