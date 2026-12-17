@@ -550,6 +550,13 @@ namespace T3Unstick {
                 // Owner 2026-12-16 (Starwatcher Daedalus 12242): every T3 counts, whatever its attributes. The
                 // 11-21 rule (a ranged hull stuck only within 400 of its own factory) let a Daedalus penned 400
                 // from its gantry drop out after one round.
+                // Owner 2026-12-16 (Proving Grounds retest): a T3 that has fired in the last EngagedSeconds is fighting,
+                // not penned. Scripts cannot read a unit's last shot, so: an enemy seen (LOS, radar or within
+                // EngagedSeconds) inside its weapon reach. A T3 group holding at the front made allies reclaim ~60
+                // of their front porc without this.
+                if (Global::T3Unstick::EngagedSeconds > 0.0f
+                    && aiBattle.KnownEnemyNear(pos, u.circuitDef.GetMaxRange() + Global::T3Unstick::EngagedMargin,
+                                               Global::T3Unstick::EngagedSeconds)) { h.anchorFrame = ai.frame; continue; }
                 if (ai.frame - h.anchorFrame < int(Global::T3Unstick::StuckSeconds) * SECOND) continue;
             }
             StartRound(h, u, pos);
