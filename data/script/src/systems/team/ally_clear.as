@@ -25,6 +25,9 @@ matching buildings, the planner reclaims them as its own and keeps the metal.
   2. Each allied SMRTBARb (any role) answers: its own finished or unfinished
      units of the allowed definitions whose footprint overlaps the rectangle
      are given to the requester (GiveUnits), then allyclear|grant|key|ids.
+     A stuck T3's request ("t3." keys, owner 2026-12-16) is answered instead by
+     reclaiming them in place with the owner's own construction turrets and
+     builders (T3Unstick::AllyReclaim); nothing is given.
      Energy buildings stay while the owner is stalling energy.
   3. The requester's builders reclaim the given units (BuilderTask, at most two
      builders each); the site is held until they are gone or ReclaimSeconds
@@ -331,6 +334,14 @@ namespace AllyClear {
                 give.insertLast(u); ids.insertLast(u.id);
             }
             if (give.length() == 0) return true;
+            if (t3) {
+                // Owner 2026-12-16: a stuck allied T3's blockers are reclaimed here, by our own construction
+                // turrets in reach and builders (T3Unstick::AllyReclaim), not given away; same lists as before.
+                const string started = T3Unstick::AllyReclaim(give, f[2]);
+                GenericHelpers::LogUtil("[AllyClear] reclaiming " + ids.length() + " building(s) in " + f[2] + " for "
+                    + Team::Roster::RoleName(who.role) + " team " + sender + " in place:" + started, 1);
+                return true;
+            }
             ai.GiveUnits(give, sender);
             string list = "";
             for (uint i = 0; i < ids.length(); ++i) list += (i > 0 ? "," : "") + ids[i];
