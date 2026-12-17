@@ -744,9 +744,11 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     // Owner 2026-12-17: a lane is sailable by every ship, so it runs through
     // sectors that are deep all over (15 = BAR's submarine and huge-ship
     // minimum), banking round islands instead of over their shallows. Where
-    // no such route joins the two ends (a narrow river), it falls back to any
-    // sector with water 10 deep.
+    // no such route joins the two ends, it takes sectors 8 deep all over (every
+    // surface ship's minimum; The Rock Jungle's river bottoms out at 14.8), and
+    // only then any sector with water 10 deep somewhere.
     const auto deep = [&](int i) { return data->sector[i].maxElevation <= -15.f; };
+    const auto ships = [&](int i) { return data->sector[i].maxElevation <= -8.f; };
     const auto cost = [&](int a, int b) { return std::sqrt(data->sector[a].position.SqDistance2D(data->sector[b].position)); };
     const auto seedsNear = [&](const std::vector<AIFloat3>& points, const std::function<bool(int)>& open) {
         std::vector<std::pair<int, float>> seeds;
@@ -778,8 +780,9 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         const std::vector<float>* enemyDistance = nullptr;
         float shortest = mex_navigation::Unreachable;
         std::string why;
-        for (int pass = 0; pass < 2 && !std::isfinite(shortest); ++pass) {
-            const std::function<bool(int)> open = pass == 0 ? std::function<bool(int)>(deep) : std::function<bool(int)>(wet);
+        for (int pass = 0; pass < 3 && !std::isfinite(shortest); ++pass) {
+            const std::function<bool(int)> open = pass == 0 ? std::function<bool(int)>(deep)
+                : pass == 1 ? std::function<bool(int)>(ships) : std::function<bool(int)>(wet);
             SMexField& enemy = mexSeaEnemyFields[mirror + pass * 1000];
             if (enemy.revision != data->heightRevision || enemy.distance.size() != cells) {
                 const auto seeds = seedsNear({harbours[mirror]}, open);
@@ -795,7 +798,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                 const float sum = ownDistance[i] + enemy.distance[i];
                 if (std::isfinite(sum)) shortest = std::min(shortest, sum);
             }
-            if (std::isfinite(shortest)) { enemyDistance = &enemy.distance; why = pass == 0 ? "deep" : "shallow"; break; }
+            if (std::isfinite(shortest)) { enemyDistance = &enemy.distance; why = pass == 0 ? "deep" : pass == 1 ? "ships" : "shallow"; break; }
             int ownFinite = 0, enemyFinite = 0;
             for (std::size_t i = 0; i < cells; ++i) { ownFinite += std::isfinite(ownDistance[i]); enemyFinite += std::isfinite(enemy.distance[i]); }
             why = "apart:" + utils::int_to_string(ownFinite) + "/" + utils::int_to_string(enemyFinite);
