@@ -836,28 +836,23 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         return id;
     };
     // Serene Caldera 2026-12-17: the start islets hold no walking area of the
-    // builder's class (all 78 land spots came out cut off), so a spot on the
-    // dry land of a start (its own islet, or the nearest within 1024 elmos for
-    // a start afloat) counts as reached too.
-    std::set<int> startLands;
-    for (const auto& p : starts) {
-        if (!ValidMexPosition(p)) continue;
-        int land = landAt(terrain->GetSectorIndex(p));
-        if (land < 0) {
-            const int c = terrain->GetSectorIndex(p), cx = c % width, cz = c / width, r = int(1024.f / pitch) + 1;
-            float nearest = 1024.f; int at = -1;
-            for (int z = std::max(0, cz - r); z <= std::min(height - 1, cz + r); ++z)
-                for (int x = std::max(0, cx - r); x <= std::min(width - 1, cx + r); ++x) {
-                    const int i = z * width + x;
-                    if (wet(i)) continue;
-                    const auto& q = data->sector[i].position;
-                    const float d = std::hypot(q.x - p.x, q.z - p.z);
-                    if (d < nearest) { nearest = d; at = i; }
-                }
-            if (at >= 0) land = landAt(at);
+    // builder's class and no sector clear of deep water (128-elmo sectors on
+    // 1000-elmo islets), so all 78 land spots came out cut off. A spot a land
+    // unit can wade to straight from a start (no point deeper than 20 on the
+    // line, past the first 256 elmos for a start afloat; within 2500) is reached.
+    const auto wadeFromStart = [&](const AIFloat3& pos) {
+        for (const auto& p : starts) {
+            const float d = std::hypot(pos.x - p.x, pos.z - p.z);
+            if (d > 2500.f) continue;
+            bool dry = true;
+            for (float t = std::min(256.f, d); t < d && dry; t += 32.f) {
+                const float x = p.x + (pos.x - p.x) * t / d, z = p.z + (pos.z - p.z) * t / d;
+                if (data->GetElevationAt(x, z) < -20.f) dry = false;
+            }
+            if (dry) return true;
         }
-        if (land >= 0) startLands.insert(land);
-    }
+        return false;
+    };
     std::vector<int> spotIsland(spots.size(), -1);
     std::vector<char> spotCut(spots.size(), 0);
     std::map<int, int> islandOwner;
@@ -884,7 +879,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                 else islandShare = std::max(islandShare, area->percentOfMap);
             }
         const int island = landAt(c);
-        if (reached || (island >= 0 && startLands.count(island) > 0)) continue;
+        if (reached || wadeFromStart(pos)) continue;
         if (mexSeaLaneMaxIsland > 0.f && islandShare * 0.01f * float(cells) * pitch * pitch > mexSeaLaneMaxIsland) continue;
         ++nCut;
         spotCut[s] = 1;
