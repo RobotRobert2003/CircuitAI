@@ -687,13 +687,17 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                 if (walkSectors[z * width + x].area != nullptr) startAreas.insert(walkSectors[z * width + x].area);
     }
     const float walkRange = std::max(pitch, walker->GetBuildDistance()) + pitch;
-    // One lane band per allied naval claimant. Both ends seed from the class's
-    // water nearest the map's SEA spot (within 2048 elmos: a SEA spot may stand
-    // ashore), the own end from the claimant's start: the claim's own class
-    // field follows its berth plan and is empty until a berth exists.
+    // One lane band per allied naval claimant, over the map's water: a sector
+    // with any water 10 deep is open (The Rock Jungle 2026-12-16: the ship
+    // class's areas split the river at sector size, 146 and 429 sectors apart,
+    // though the ships sail it). Both ends seed from the water nearest the map's
+    // SEA spot (within 2048 elmos: a SEA spot may stand ashore), the own end from
+    // the claimant's start.
     struct SLane { int team; std::vector<float> own; std::vector<char> band; };
     std::vector<SLane> lanes;
-    const auto seedsNear = [&](const std::vector<AIFloat3>& points, const std::vector<terrain::SAreaSector>& sectors) {
+    const auto wet = [&](int i) { const auto& q = data->sector[i]; return q.isWater || q.minElevation < -10.f; };
+    const auto cost = [&](int a, int b) { return std::sqrt(data->sector[a].position.SqDistance2D(data->sector[b].position)); };
+    const auto seedsNear = [&](const std::vector<AIFloat3>& points) {
         std::vector<std::pair<int, float>> seeds;
         const int r = int(2048.f / pitch) + 1;
         for (const auto& h : points) {
@@ -703,7 +707,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
             for (int z = std::max(0, cz - r); z <= std::min(height - 1, cz + r); ++z)
                 for (int x = std::max(0, cx - r); x <= std::min(width - 1, cx + r); ++x) {
                     const int i = z * width + x;
-                    if (sectors[i].area == nullptr) continue;
+                    if (!wet(i)) continue;
                     const auto& q = data->sector[i].position;
                     const float d = std::hypot(q.x - h.x, q.z - h.z);
                     if (d < nearest) { nearest = d; chosen = i; }
@@ -717,21 +721,17 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         claimsText += utils::int_to_string(team) + ":" + (cdefLog ? cdefLog->GetDef()->GetName() : std::string("?"));
         const auto note = [&](const std::string& why) { claimsText += ":" + why + " "; };
         if (MexTheatreKind(claim.classDef) != mex_territory::NAVAL) { note("kind"); continue; }
-        auto* def = cdefLog;
-        const int mobile = def ? def->GetMobileId() : -1;
-        if (mobile < 0 || std::size_t(mobile) >= data->mobileType.size()) { note("mobile"); continue; }
-        const auto& sectors = data->mobileType[mobile].sector;
-        SMexField& enemy = mexSeaEnemyFields[claim.classDef];
+        SMexField& enemy = mexSeaEnemyFields[-1];
         if (enemy.revision != data->heightRevision || enemy.distance.size() != cells) {
-            const auto seeds = seedsNear(harbours, sectors);
-            enemy.distance.assign(cells, mex_navigation::Unreachable);
-            enemy.revision = data->heightRevision; enemy.definition = claim.classDef;
-            if (!seeds.empty()) BuildMexField(enemy, claim.classDef, seeds);
+            const auto seeds = seedsNear(harbours);
+            enemy.revision = data->heightRevision; enemy.definition = -1;
+            if (seeds.empty()) enemy.distance.assign(cells, mex_navigation::Unreachable);
+            else enemy.distance = mex_navigation::DistancesMulti(width, height, seeds, wet, cost);
         }
-        const auto ownSeeds = seedsNear({claim.start}, sectors);
+        const auto ownSeeds = seedsNear({claim.start});
         if (ownSeeds.empty()) { note("noOwnWater"); continue; }
         SMexField own;
-        BuildMexField(own, claim.classDef, ownSeeds);
+        own.distance = mex_navigation::DistancesMulti(width, height, ownSeeds, wet, cost);
         if (own.distance.size() != cells || enemy.distance.size() != cells) { note("size"); continue; }
         float shortest = mex_navigation::Unreachable;
         for (std::size_t i = 0; i < cells; ++i) {
