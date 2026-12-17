@@ -14,6 +14,7 @@
 #include "task/fighter/SquadRecovery.h"
 #include "task/static/DebugStrike.h"
 #include "task/static/StrategicTargeting.h"
+#include "control/kernel/NavalStaticRule.h"
 #include "unit/CircuitDef.h"
 #include "unit/CoreUnit.h"
 #include "util/AvailList.h"
@@ -154,6 +155,11 @@ public:
 	bool GroupSquadStaticDefence(ISquadTask* caller);
 	int CountSquadStaticDefenceShips(const ISquadTask* caller) const;
 	bool SetSquadStaticDefencePolicy(IUnitTask* task, int minimumShips, float rangeMargin);
+	// Owner 2026-12-16 (Deeploria AI 11 Argonauts vs Urchins): every naval stand-off hull of this AI
+	// against enemy armed statics (control/kernel/NavalStaticRule.h). Off until a profile sets it.
+	bool SetNavalStaticPolicy(bool enabled, bool seaOnly, float standoff, float keepOutMargin,
+		int packShips, int ghostVolleys, float ghostApproach);
+	const naval_static::SPolicy& GetNavalStaticPolicy() const { return navalStaticPolicy; }
 	bool SetSquadMinimumAttackShips(IUnitTask* task, int minimumShips);
 	bool SetSquadAttackPermission(IUnitTask* task, bool enabled);
 	bool SetSquadNavalFormation(IUnitTask* task, int columns,
@@ -1127,6 +1133,7 @@ private:
 	SCommSnipeInfo commSnipeInfo;
 	std::unordered_map<int, std::pair<int, bool>> wreckCache;
 	SArtyCommInfo artyCommInfo;
+	naval_static::SPolicy navalStaticPolicy;  // SetNavalStaticPolicy
 	SLauncherPrioInfo launcherPrioInfo;
 	std::vector<SSyncOrder> syncOrders;
 	int syncVolleySerial = 0;

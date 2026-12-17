@@ -13,6 +13,9 @@
 #include "util/ActionList.h"
 #include "util/Defines.h"
 
+#include <cstddef>
+#include <unordered_map>
+
 namespace springai {
 	class Command;
 	class Weapon;
@@ -62,6 +65,7 @@ struct SSeaDecision;
 
 class CEnemyInfo;
 class CWeaponDef;
+namespace naval_static { struct SCircle; struct SPolicy; }
 class ITaskModule;
 class CDGunAction;
 class ITravelAction;
@@ -251,14 +255,17 @@ public:
 	void TrySetMoveState(CCircuitDef::MoveT state);  // safe CmdSetMoveState
 
 	void Attack(CEnemyInfo* enemy, bool isGround, int timeout, bool queueFight = true);
+	// rangeOverride/standoffOverride (owner 2026-12-16): an outranged static is engaged from
+	// standoffOverride x rangeOverride (its true reach); keepOut: reach circles the MOVE leg must not enter.
 	bool KeepWeaponRange(CEnemyInfo* enemy, int timeout, bool setTarget = true,
 		const springai::AIFloat3* formationAnchor = nullptr,
 		float formationAcross = 0.f, float formationBehind = 0.f,
-		float formationLegLength = 0.f);
+		float formationLegLength = 0.f, float rangeOverride = 0.f, float standoffOverride = 0.f,
+		const naval_static::SCircle* keepOut = nullptr, std::size_t keepOutCount = 0);
 	bool DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDecision* diagnostic = nullptr,
 		const springai::AIFloat3* formationAnchor = nullptr,
 		float formationAcross = 0.f, float formationBehind = 0.f,
-		float formationLegLength = 0.f);
+		float formationLegLength = 0.f, int packStatic = -1);
 	void Attack(const springai::AIFloat3& position, CEnemyInfo* enemy, bool isGround, bool isStatic, int timeout);
 	void Attack(const springai::AIFloat3& position, CEnemyInfo* enemy, int tile, bool isGround, bool isStatic, int timeout);
 	void Guard(CCircuitUnit* target, int timeout);
@@ -345,6 +352,12 @@ private:
 	int disarmFrame;
 	int ammoFrame;
 	int lineBlockLog = -100000;  // owner 2026-12-16: KeepWeaponRange flat-gun "no clear shot" log, 10 s apart
+	// Owner 2026-12-16 naval static rule: the ghost this hull fires volleys at, and the ghosts it is done
+	// with (enemy id -> that enemy's last-seen frame then: done until it is seen again). Bounded: pruned at 64.
+	struct SNavalGhost { int target = -1; int orderFrame = -1; int firstShot = -1; int lastShot = -1; int since = -1; };
+	SNavalGhost navalGhost;
+	std::unordered_map<int, int> navalGhostDone;
+	int navalStaticLog = -100000;  // [SEA][StaticRule] hull log, 10 s apart
 
 	float priority;
 	float requestedPriority = -1.f;
@@ -389,6 +402,14 @@ public:
 	void Log();
 #endif
 };
+
+// Owner 2026-12-16 naval static rule: true (height-aware, damaging weapons only) reaches between a naval
+// hull of def `own` standing at `from` and an enemy armed static. False when enemy is not such a static
+// (mobile, unknown, hidden, unarmed, a frame, or on land while seaOnly). ownReach 0: the hull cannot hit it.
+bool NavalStaticReaches(CCircuitAI* circuit, const CCircuitDef* own, const springai::AIFloat3& from,
+	const CEnemyInfo* enemy, bool seaOnly, float& ownReach, float& staticReach);
+// A stand-off hull (ships: GetStandoff() > 0, floater or surfer), the hulls the rule applies to.
+bool IsNavalStandoffDef(const CCircuitDef* def);
 
 } // namespace circuit
 

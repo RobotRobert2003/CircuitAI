@@ -368,6 +368,7 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadCasualtyRecovery(IUnitTask@, const AIFloat3& in, float, float, float, int, int)", asMETHOD(CMilitaryManager, SetSquadCasualtyRecovery), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadLargeFleetRecovery(IUnitTask@, int, float)", asMETHOD(CMilitaryManager, SetSquadLargeFleetRecovery), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadStaticDefencePolicy(IUnitTask@, int, float)", asMETHOD(CMilitaryManager, SetSquadStaticDefencePolicy), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetNavalStaticPolicy(bool, bool, float, float, int, int, float)", asMETHOD(CMilitaryManager, SetNavalStaticPolicy), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadMinimumAttackShips(IUnitTask@, int)", asMETHOD(CMilitaryManager, SetSquadMinimumAttackShips), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadAttackPermission(IUnitTask@, bool)", asMETHOD(CMilitaryManager, SetSquadAttackPermission), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadNavalFormation(IUnitTask@, int, float, float, float)", asMETHOD(CMilitaryManager, SetSquadNavalFormation), asCALL_THISCALL); ASSERT(r >= 0);

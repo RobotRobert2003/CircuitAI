@@ -118,6 +118,7 @@ protected:
 	std::shared_ptr<squad_recovery::SState> casualtyRecovery;
 	int staticDefenceMinimumShips = 0;
 	float staticDefenceRangeMargin = 0.f;
+	int navalPackStatic = -1;  // owner 2026-12-16: the static this task attacks as an outranged pack (log on change)
 	int minimumAttackShips = 0;
 	int navalFormationColumns = 0;
 	float navalFormationLaneSpacing = 0.f;

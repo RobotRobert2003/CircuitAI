@@ -351,7 +351,21 @@ namespace Sea {
             int RR04ScoutMusterSeconds = 120;
             bool RR04ScoutAvoidStaticDefences = true;
             float ScoutStaticDefenceMargin = 256.0f;
-            int StaticDefenceMinimumShips = 7;
+            // owner 2026-12-16: 5 ships attacking one static together may take on a
+            // static that outranges them (was 7).
+            int StaticDefenceMinimumShips = 5;
+            // owner 2026-12-16 (Deeploria AI 11 Argonauts vs Urchins): a ship never targets
+            // or enters the reach of a sea static that outranges it unless a pack of
+            // NavalStaticPackShips attacks it with one command; ships that outrange a static
+            // engage from NavalStaticStandoff of their true (height-aware) range and give
+            // NavalStaticGhostVolleys volleys at ghost images. Native: SetNavalStaticPolicy.
+            bool NavalStaticRule = true;
+            bool NavalStaticSeaOnly = true;
+            float NavalStaticStandoff = 0.98f;
+            float NavalStaticKeepOut = 32.0f;
+            int NavalStaticPackShips = 5;
+            int NavalStaticGhostVolleys = 2;
+            float NavalStaticGhostApproach = 600.0f;
             int MinimumAttackShips = 3;
             float DefendAttackRatio = 1.15f;
             int DefendVictorySeconds = 5;

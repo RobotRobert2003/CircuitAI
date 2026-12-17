@@ -7,6 +7,7 @@
 
 #include "task/fighter/AttackTask.h"
 #include "control/kernel/NavalLane.h"
+#include "control/kernel/NavalStaticRule.h"
 #include "task/fighter/TargetPreference.h"
 #include "map/InfluenceMap.h"
 #include "map/ThreatMap.h"
@@ -28,6 +29,10 @@
 #include "spring/SpringMap.h"
 
 #include "AISCommands.h"
+
+#include <algorithm>
+#include <utility>
+#include <vector>
 
 namespace circuit {
 
@@ -398,6 +403,36 @@ void CAttackTask::FindTarget()
 	const bool corridor=!cdef->IsAbleToFly() && battle->ArmyFrontLanesEnabled() && battle->GetFrontLaneLength()>0.f;
 	const float rangeSlackSq=SQUARE(highestRange+battle->GetFrontLaneRangeSlack());
 	const float baseRadiusSq=SQUARE(battle->GetFrontLaneBaseRadius());
+	// Owner 2026-12-16 (Deeploria AI 11 Argonauts vs Urchins): an armed static is this task's target only
+	// when a member outranges it (it engages from 98% of its true reach) or the members it outranges
+	// that can hit it number packShips or more (they attack it together). Reaches are measured from the
+	// leader for each distinct member def: O(defs) per static candidate, defs gathered O(members).
+	const naval_static::SPolicy& staticPolicy = circuit->GetMilitaryManager()->GetNavalStaticPolicy();
+	std::vector<std::pair<CCircuitDef*, int>> memberDefs;
+	if (staticPolicy.enabled) {
+		for (CCircuitUnit* unit : units) {
+			CCircuitDef* def = unit->GetCircuitDef();
+			if (!IsNavalStandoffDef(def)) continue;
+			auto it = std::find_if(memberDefs.begin(), memberDefs.end(),
+				[def](const std::pair<CCircuitDef*, int>& entry) { return entry.first == def; });
+			if (it == memberDefs.end()) memberDefs.emplace_back(def, 1);
+			else ++it->second;
+		}
+	}
+	auto navalStaticBlocked = [&](const CEnemyInfo* enemy, float& reachOut) {
+		int outranging = 0, outranged = 0;
+		bool qualifies = false;
+		for (const auto& entry : memberDefs) {
+			float own = 0.f, reach = 0.f;
+			if (!NavalStaticReaches(circuit, entry.first, pos, enemy, staticPolicy.seaOnly, own, reach)) return false;
+			qualifies = true;
+			reachOut = std::max(reachOut, reach);
+			if (!(own > 0.f)) continue;
+			if (naval_static::Outranges(own, reach, staticPolicy)) outranging += entry.second;
+			else outranged += entry.second;
+		}
+		return qualifies && !naval_static::TaskMayTarget(outranging, outranged, staticPolicy);
+	};
 	for (unsigned i = 0; i < groups.size(); ++i) {
 		const CEnemyManager::SEnemyGroup& group = groups[i];
 		SSeaCandidate* groupTrace = nullptr;
@@ -513,19 +548,28 @@ void CAttackTask::FindTarget()
 					if (trace != nullptr) trace->reason = "target elevation exceeds weapon reach";
 					continue;
 				}
-				if (!edef->IsMobile()
-					&& RequiresStaticDefencePack(std::max(
+				float staticReach = 0.f;
+				bool staticBlocked = false;
+				if (!edef->IsMobile()) {
+					if (staticPolicy.enabled) {
+						staticBlocked = navalStaticBlocked(enemy, staticReach);
+					} else if (RequiresStaticDefencePack(std::max(
 						edef->GetMaxRange(CCircuitDef::RangeType::LAND),
 						edef->GetMaxRange(CCircuitDef::RangeType::WATER)),
 						static_cast<CMilitaryManager*>(manager)
 							->CountSquadStaticDefenceShips(this))) {
+						staticBlocked = true;
+						staticReach = std::max(
+							edef->GetMaxRange(CCircuitDef::RangeType::LAND),
+							edef->GetMaxRange(CCircuitDef::RangeType::WATER));
+					}
+				}
+				if (staticBlocked) {
 					const float distance=pos.SqDistance2D(ePos);
 					if (distance<blockedStaticDistance) {
 						blockedStatic=true;
 						blockedStaticDistance=distance;
-						blockedStaticRange=std::max(
-							edef->GetMaxRange(CCircuitDef::RangeType::LAND),
-							edef->GetMaxRange(CCircuitDef::RangeType::WATER));
+						blockedStaticRange=staticReach;
 						blockedStaticTarget=ePos;
 					}
 					if (trace != nullptr) trace->reason =

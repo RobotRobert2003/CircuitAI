@@ -8,6 +8,7 @@
 #include "task/fighter/SquadTask.h"
 #include "task/fighter/NavalFormation.h"
 #include "task/fighter/StaticDefencePolicy.h"
+#include "control/kernel/NavalStaticRule.h"
 #include "task/IdleTask.h"
 #include "map/InfluenceMap.h"
 #include "map/ThreatMap.h"
@@ -829,6 +830,27 @@ void ISquadTask::Attack(const int frame, const bool isGround)
 			seaDecision.microFrame = frame;
 		}
 		const int timeout = frame + FRAMES_PER_SEC * 10;
+		// Owner 2026-12-16 (Deeploria AI 11 Argonauts vs Urchins): hulls a static outranges may attack it
+		// only together, at least packShips of them that can hit it, in this one order. O(members).
+		int packStatic = -1;
+		CCircuitAI* circuit = manager->GetCircuit();
+		const naval_static::SPolicy& staticPolicy = circuit->GetMilitaryManager()->GetNavalStaticPolicy();
+		if (staticPolicy.enabled) {
+			int outranged = 0;
+			for (CCircuitUnit* unit : units) {
+				if (!IsNavalStandoffDef(unit->GetCircuitDef())) continue;
+				float own = 0.f, reach = 0.f;
+				if (!NavalStaticReaches(circuit, unit->GetCircuitDef(), unit->GetPos(frame), GetTarget(),
+					staticPolicy.seaOnly, own, reach)) break;   // the target is not such a static
+				if ((own > 0.f) && !naval_static::Outranges(own, reach, staticPolicy)) ++outranged;
+			}
+			if (naval_static::PackAllowed(outranged, staticPolicy)) packStatic = GetTarget()->GetId();
+			if (packStatic != navalPackStatic) {
+				if (packStatic >= 0) circuit->LOG("[SEA][StaticRule] pack attack static=%i ships=%i outranged=%i task=%i",
+					packStatic, int(units.size()), outranged, GetSeaDebugId());
+				navalPackStatic = packStatic;
+			}
+		}
 		std::vector<CCircuitUnit*> ordered(units.begin(),units.end());
 		std::sort(ordered.begin(),ordered.end(),[this](CCircuitUnit* a,CCircuitUnit* b) {
 			if (a==leader) return b!=leader;
@@ -860,7 +882,7 @@ void ISquadTask::Attack(const int frame, const bool isGround)
 				navalFormationLaneSpacing,navalFormationRowSpacing);
 			unit->DriveNavalStandoff(GetTarget(), timeout, capture ? &seaDecision : nullptr,
 				navalFormationColumns>0 ? &formationAnchor : nullptr,
-				formation.across,formation.behind-rowCentre,navalFormationLegLength);
+				formation.across,formation.behind-rowCentre,navalFormationLegLength,packStatic);
 			unit->CmdWantedSpeed(FormationMoveSpeed());
 		}
 		return;

@@ -234,6 +234,15 @@ namespace Main {
 		}
 
 		ApplyProfileSettings();
+        // owner 2026-12-16: naval static rule (settings/roles/sea.as NavalStatic*).
+        if (!aiMilitaryMgr.SetNavalStaticPolicy(Global::RoleSettings::Sea::NavalStaticRule,
+            Global::RoleSettings::Sea::NavalStaticSeaOnly,
+            Global::RoleSettings::Sea::NavalStaticStandoff,
+            Global::RoleSettings::Sea::NavalStaticKeepOut,
+            Global::RoleSettings::Sea::NavalStaticPackShips,
+            Global::RoleSettings::Sea::NavalStaticGhostVolleys,
+            Global::RoleSettings::Sea::NavalStaticGhostApproach))
+            GenericHelpers::LogUtil("[SEA][StaticRule] policy rejected",1);
         SeaDebug::supported=true;
 	}
 
@@ -329,7 +338,7 @@ namespace Main {
         Global::RoleSettings::Sea::RR04Combat = true;
         Global::RoleSettings::Sea::RR04ScoutAvoidStaticDefences = true;
         Global::RoleSettings::Sea::ScoutStaticDefenceMargin = 256.0f;
-        Global::RoleSettings::Sea::StaticDefenceMinimumShips = 7;
+        Global::RoleSettings::Sea::StaticDefenceMinimumShips = 5;
         Global::RoleSettings::Sea::MinimumAttackShips = 3;
         Global::RoleSettings::Sea::DefendAttackRatio = 1.15f;
         Global::RoleSettings::Sea::DefendVictorySeconds = 5;
