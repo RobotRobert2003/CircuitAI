@@ -746,7 +746,9 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     // minimum), banking round islands instead of over their shallows. Where
     // no such route joins the two ends, it takes sectors 8 deep all over (every
     // surface ship's minimum; The Rock Jungle's river bottoms out at 14.8), and
-    // only then any sector with water 10 deep somewhere.
+    // only then any sector with water 10 deep somewhere. A deep route may step
+    // diagonally past two wet shore sectors (The Rock Jungle's river narrows to
+    // one diagonal sector at a pinch).
     const auto deep = [&](int i) { return data->sector[i].maxElevation <= -15.f; };
     const auto ships = [&](int i) { return data->sector[i].maxElevation <= -8.f; };
     const auto cost = [&](int a, int b) { return std::sqrt(data->sector[a].position.SqDistance2D(data->sector[b].position)); };
@@ -788,11 +790,11 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                 const auto seeds = seedsNear({harbours[mirror]}, open);
                 enemy.revision = data->heightRevision; enemy.definition = -1;
                 if (seeds.empty()) enemy.distance.assign(cells, mex_navigation::Unreachable);
-                else enemy.distance = mex_navigation::DistancesMulti(width, height, seeds, open, cost);
+                else enemy.distance = mex_navigation::DistancesMulti(width, height, seeds, open, cost, wet);
             }
             const auto ownSeeds = seedsNear({claim.start}, open);
             if (ownSeeds.empty()) { why = "noOwnWater"; continue; }
-            ownDistance = mex_navigation::DistancesMulti(width, height, ownSeeds, open, cost);
+            ownDistance = mex_navigation::DistancesMulti(width, height, ownSeeds, open, cost, wet);
             if (ownDistance.size() != cells || enemy.distance.size() != cells) { why = "size"; continue; }
             for (std::size_t i = 0; i < cells; ++i) {
                 const float sum = ownDistance[i] + enemy.distance[i];

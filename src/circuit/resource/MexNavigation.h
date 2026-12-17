@@ -28,9 +28,21 @@ inline bool InBuildRange(float dx, float dy, float dz, float range) {
 // nearest enemy source" for a whole side. Seeds outside the grid or on an
 // impassable cell are skipped; the heap order makes the result independent of
 // the seed order, which the territory rules need (every ally computes it).
+template<class Passable, class Cost, class Corner>
+std::vector<float> DistancesMulti(int width, int height,
+        const std::vector<std::pair<int, float>>& seeds, Passable passable, Cost cost, Corner corner);
+
 template<class Passable, class Cost>
 std::vector<float> DistancesMulti(int width, int height,
         const std::vector<std::pair<int, float>>& seeds, Passable passable, Cost cost) {
+    return DistancesMulti(width, height, seeds, passable, cost, passable);
+}
+
+// A diagonal step needs both cells beside it to pass `corner` (sea lanes let a
+// deep route squeeze diagonally past two wet shore sectors).
+template<class Passable, class Cost, class Corner>
+std::vector<float> DistancesMulti(int width, int height,
+        const std::vector<std::pair<int, float>>& seeds, Passable passable, Cost cost, Corner corner) {
     const int size = width * height;
     std::vector<float> distance(size, Unreachable);
     using Item = std::pair<float, int>;
@@ -47,7 +59,7 @@ std::vector<float> DistancesMulti(int width, int height,
             const int nx = x + dx, nz = z + dz;
             if ((!dx && !dz) || nx < 0 || nz < 0 || nx >= width || nz >= height) continue;
             const int next = nz * width + nx;
-            if (!passable(next) || (dx && dz && (!passable(z*width+nx) || !passable(nz*width+x)))) continue;
+            if (!passable(next) || (dx && dz && (!corner(z*width+nx) || !corner(nz*width+x)))) continue;
             const float candidate = value + cost(cell, next);
             if (candidate < distance[next]) { distance[next] = candidate; pending.emplace(candidate, next); }
         }
