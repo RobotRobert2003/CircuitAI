@@ -568,9 +568,11 @@ int FusionsBeforeAfus = 2;
             // capped by HomeFighterCeiling), a bigger enemy air force no longer zeroes the
             // bomber share (played: 272 home fighters vs target 60, 495 fallback fighters
             // and 19 bombers). Above LateBomberMetal income each T2 air plant then orders
-            // its bombers LateBomberBatch at a time, and its fallback order is a bomber.
+            // its fallback order is a bomber.
             float LateBomberMetal = 100.0f;   // metal/s
-            int LateBomberBatch = 5;          // consecutive bomber orders per plant
+            // owner 2026-12-16: a T2 air plant builds fighters, wave bombers and radar scouts
+            // this many of the same type in a row (AirProduction::ContinueBatch); 1 = off
+            int T2PlantBatch = 5;
             int LateBomberOrders = 8;         // bomber orders per ten once the screen is full
             float LateFighterOverfill = 1.25f; // fallback fighters stop above HomeTarget x this
             float StrikeReserveSeconds = 120.0f;

@@ -43,6 +43,7 @@ namespace AirProduction {
                 Global::RoleSettings::Air::CombatOrdersPerEconomyConstructor,
                 aiTerrainMgr.GetLayoutInt(combatKey, 0) + 1));
             if (!utility) aiTerrainMgr.SetLayoutInt("air.mix." + plant.id, (aiTerrainMgr.GetLayoutInt("air.mix." + plant.id, 0) + 1) % 10);
+            BatchOrdered(plant, name);
             GenericHelpers::LogUtil("[AIR][Produce] " + purpose + " " + name + " plant=" + plant.id + " projected=" + Projected(d) + "/" + target
                 + " baseContact=" + AirBaseResponse::Emergency(), 1);
         }
@@ -177,6 +178,12 @@ namespace AirProduction {
         const bool airEmergency = AirMath::Emergency(intrusion, homeValue, Global::RoleSettings::Air::InterceptCostRatio);
         const bool emergency = AirBaseResponse::Emergency() || airEmergency;
         if (emergency) emergencyFrame = ai.frame;
+        // owner 2026-12-16 (Salt Reef): a T2 plant finishes its batch of fighters, bombers or
+        // scouts before the workforce, picket and discretionary orders below.
+        if (advanced && affordable && !AirEconomy::recovery) {
+            @t = ContinueBatch(u, side, airEmergency, AirBaseResponse::Emergency());
+            if (t !is null) return t;
+        }
         // Owner 2026-10-27: the crew the first T2 air plant waits for (AirBuild::Factory), ahead of
         // discretionary fighters once the opening screen stands; an emergency keeps its fighters.
         if (basic && !emergency && AirEconomy::t2 == 0 && aiTerrainMgr.GetLayoutInt("air.screen.established", 0) != 0) {
@@ -301,12 +308,6 @@ namespace AirProduction {
         // Produce() above already funds the ground-defense deficit first.
         // A lingering contact must not veto replacement bomber production
         // once that reserve is funded. An air superiority emergency still can.
-        // owner 2026-11-30: late game (LateBomberMetal income) a T2 plant finishes its
-        // bomber batch (LateBomberBatch in a row) before any discretionary fighter.
-        if (advanced && !airEmergency) {
-            @t = LateBomberBatch(u, side);
-            if (t !is null) return t;
-        }
         const int strikeOrders = airEmergency ? 0 : AirEconomy::StrikeOrders(homeValue);
         const bool strike = strikeOrders > 0 && AirMath::BomberTurn(aiTerrainMgr.GetLayoutInt("air.mix." + u.id, 0), strikeOrders);
         if (basic && strike && !AirRaids::OpeningPending() && AirEconomy::metal >= 12.0f) {
@@ -357,7 +358,7 @@ namespace AirProduction {
                 }
                 if (t is null && bombersWanted) {
                     @t = Recruit(u, bomber, Projected(bd) + 1, "wave.bomber", Task::Priority::NORMAL);
-                    if (t !is null) { AirLiches::Ordered(false); StartBomberBatch(u); }
+                    if (t !is null) AirLiches::Ordered(false);
                 }
             }
             if (t !is null) return t;
@@ -379,7 +380,7 @@ namespace AirProduction {
             >= AirEconomy::HomeValueTarget() * Global::RoleSettings::Air::LateFighterOverfill) {
             const string lateBomber = UnitHelpers::GetT2WaveBomberForSide(side);
             @t = Recruit(u, lateBomber, Projected(ai.GetCircuitDef(lateBomber)) + 1, "wave.late", Task::Priority::NORMAL);
-            if (t !is null) { StartBomberBatch(u); return t; }
+            if (t !is null) return t;
         }
         CCircuitDef@ fd = ai.GetCircuitDef(fighter);
         @t = Recruit(u, fighter, Projected(fd) + 1, "air.control", Task::Priority::NORMAL);
@@ -387,26 +388,66 @@ namespace AirProduction {
             Invariants::Violation("INV-187", "" + u.id, "funded T2 AIR factory failed to queue its available fallback fighter");
         return t is null ? Hold(advanced, "fallbackFailed") : t;
     }
-    // A late-game bomber order opens a batch: the plant's next LateBomberBatch-1 orders
-    // are bombers too, unless an air emergency or the held-wave cap intervenes.
-    void StartBomberBatch(CCircuitUnit@ plant)
+    // owner 2026-12-16 (Salt Reef: "too much downtime on t2 air factories ... groups of 5 fighters
+    // when building fighters, and 5 bombers when building bombers, and 5 scouts when building
+    // scouts"): an order of a T2 plant's fighter, wave bomber or radar scout opens a batch, and the
+    // plant's next T2PlantBatch-1 orders are the same type (ContinueBatch, ahead of the workforce,
+    // picket and discretionary orders). Replaces the 11-30 late-income bomber batch. Another batch
+    // type ordered in between (an intercept fighter in a bomber batch) cuts in without ending it.
+    // Cost: two layout ints per plant, one string compare per order; no scans.
+    int BatchKind(const string &in name, const string &in side)
     {
-        if (plant is null || !AirEconomy::LateBombers()) return;
-        aiTerrainMgr.SetLayoutInt("air.bomber.batch." + plant.id, AiMax(0, Global::RoleSettings::Air::LateBomberBatch - 1));
+        if (name == AirEconomy::Fighter(true, side)) return 1;
+        if (name == UnitHelpers::GetT2WaveBomberForSide(side)) return 2;
+        if (name == AirRecon::Name(side)) return 3;
+        return 0;
     }
-    IUnitTask@ LateBomberBatch(CCircuitUnit@ plant, const string &in side)
+    string BatchName(int kind, const string &in side)
     {
-        const string key = "air.bomber.batch." + plant.id;
-        const int left = aiTerrainMgr.GetLayoutInt(key, 0);
-        if (left <= 0) return null;
-        if (!AirEconomy::LateBombers()) { aiTerrainMgr.SetLayoutInt(key, 0); return null; }
-        const string bomber = UnitHelpers::GetT2WaveBomberForSide(side);
-        CCircuitDef@ bd = ai.GetCircuitDef(bomber);
-        if (bd is null || Projected(bd) - AirOperations::BomberCount(bomber) >= Global::RoleSettings::Air::StrikeWaveCap) {
-            aiTerrainMgr.SetLayoutInt(key, 0); return null;
+        return kind == 1 ? AirEconomy::Fighter(true, side) : kind == 2 ? UnitHelpers::GetT2WaveBomberForSide(side)
+            : kind == 3 ? AirRecon::Name(side) : "";
+    }
+    void BatchOrdered(CCircuitUnit@ plant, const string &in name)
+    {
+        if (plant is null || Global::RoleSettings::Air::T2PlantBatch <= 1
+            || !UnitHelpers::IsT2AircraftPlant(plant.circuitDef.GetName())) return;
+        const int kind = BatchKind(name, UnitHelpers::GetSideForUnitName(plant.circuitDef.GetName()));
+        if (kind == 0) return;
+        const string kindKey = "air.batch.kind." + plant.id, leftKey = "air.batch.left." + plant.id;
+        const int left = aiTerrainMgr.GetLayoutInt(leftKey, 0);
+        if (left > 0) {
+            if (aiTerrainMgr.GetLayoutInt(kindKey, 0) == kind) aiTerrainMgr.SetLayoutInt(leftKey, left - 1);
+            return;
         }
-        IUnitTask@ t = Recruit(plant, bomber, Projected(bd) + 1, "wave.batch", Task::Priority::NORMAL);
-        aiTerrainMgr.SetLayoutInt(key, t is null ? 0 : left - 1);
+        aiTerrainMgr.SetLayoutInt(kindKey, kind);
+        aiTerrainMgr.SetLayoutInt(leftKey, Global::RoleSettings::Air::T2PlantBatch - 1);
+        GenericHelpers::LogUtil("[AIR][Batch] open " + name + " x" + Global::RoleSettings::Air::T2PlantBatch + " plant=" + plant.id, 1);
+    }
+    void EndBatch(CCircuitUnit@ plant, const string &in why)
+    {
+        const string leftKey = "air.batch.left." + plant.id;
+        const int left = aiTerrainMgr.GetLayoutInt(leftKey, 0);
+        if (left <= 0) return;
+        aiTerrainMgr.SetLayoutInt(leftKey, 0);
+        GenericHelpers::LogUtil("[AIR][Batch] end plant=" + plant.id + " kind=" + aiTerrainMgr.GetLayoutInt("air.batch.kind." + plant.id, 0)
+            + " left=" + left + " why=" + why, 1);
+    }
+    IUnitTask@ ContinueBatch(CCircuitUnit@ plant, const string &in side, bool airEmergency, bool baseEmergency)
+    {
+        if (aiTerrainMgr.GetLayoutInt("air.batch.left." + plant.id, 0) <= 0) return null;
+        const int kind = aiTerrainMgr.GetLayoutInt("air.batch.kind." + plant.id, 0);
+        // an emergency's own orders come first; the batch resumes after them
+        if ((kind == 2 && airEmergency) || (kind != 1 && baseEmergency)) return null;
+        CCircuitDef@ d = ai.GetCircuitDef(BatchName(kind, side));
+        if (d is null || !d.IsAvailable(ai.frame) || !plant.circuitDef.CanBuild(d)) { EndBatch(plant, "unavailable"); return null; }
+        if (kind == 2 && Projected(d) - AirOperations::BomberCount(d.GetName()) >= Global::RoleSettings::Air::StrikeWaveCap) {
+            EndBatch(plant, "wave cap"); return null;
+        }
+        // a batch is a commitment: it continues while the production share is funded or the
+        // bank already holds the unit's metal (the growth-reserve hold waits for neither)
+        if (!AirEconomy::ProductionFunded() && aiEconomyMgr.metal.current < d.costM) return null;
+        IUnitTask@ t = Recruit(plant, d.GetName(), Projected(d) + 1, "batch." + d.GetName(), Task::Priority::NORMAL);
+        if (t is null) EndBatch(plant, "refused");
         return t;
     }
     // Diagnostics (owner 2026-11-30, replay: T2 air plants idle ~50% after 40 min): why the
