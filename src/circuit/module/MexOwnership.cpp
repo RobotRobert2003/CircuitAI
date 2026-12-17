@@ -686,40 +686,52 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                 if (walkSectors[z * width + x].area != nullptr) startAreas.insert(walkSectors[z * width + x].area);
     }
     const float walkRange = std::max(pitch, walker->GetBuildDistance()) + pitch;
-    // One lane band per allied naval claimant.
-    struct SLane { int team; const std::vector<float>* own; std::vector<char> band; };
+    // One lane band per allied naval claimant. Both ends seed from the class's
+    // water nearest the map's SEA spot (within 2048 elmos: a SEA spot may stand
+    // ashore), the own end from the claimant's start: the claim's own class
+    // field follows its berth plan and is empty until a berth exists.
+    struct SLane { int team; std::vector<float> own; std::vector<char> band; };
     std::vector<SLane> lanes;
+    const auto seedsNear = [&](const std::vector<AIFloat3>& points, const std::vector<SAreaSector>& sectors) {
+        std::vector<std::pair<int, float>> seeds;
+        const int r = int(2048.f / pitch) + 1;
+        for (const auto& h : points) {
+            if (!ValidMexPosition(h)) continue;
+            int chosen = -1; float nearest = 2048.f;
+            const int c = terrain->GetSectorIndex(h), cx = c % width, cz = c / width;
+            for (int z = std::max(0, cz - r); z <= std::min(height - 1, cz + r); ++z)
+                for (int x = std::max(0, cx - r); x <= std::min(width - 1, cx + r); ++x) {
+                    const int i = z * width + x;
+                    if (sectors[i].area == nullptr) continue;
+                    const auto& q = data->sector[i].position;
+                    const float d = std::hypot(q.x - h.x, q.z - h.z);
+                    if (d < nearest) { nearest = d; chosen = i; }
+                }
+            if (chosen >= 0) seeds.emplace_back(chosen, 0.f);
+        }
+        return seeds;
+    };
     for (const auto& [team, claim] : mexClaims) {
         auto* cdefLog = circuit->GetCircuitDefSafe(claim.classDef);
         claimsText += utils::int_to_string(team) + ":" + (cdefLog ? cdefLog->GetDef()->GetName() : std::string("?"));
-        const auto note = [&](const char* why) { claimsText += std::string(":") + why + " "; };
+        const auto note = [&](const std::string& why) { claimsText += ":" + why + " "; };
         if (MexTheatreKind(claim.classDef) != mex_territory::NAVAL) { note("kind"); continue; }
-        const SMexField& own = claim.classDef == claim.groundDef ? claim.ground : claim.cls;
-        if (own.distance.size() != cells) { note(own.distance.empty() ? "noField" : "size"); continue; }
-        auto* def = circuit->GetCircuitDefSafe(claim.classDef);
+        auto* def = cdefLog;
         const int mobile = def ? def->GetMobileId() : -1;
         if (mobile < 0 || std::size_t(mobile) >= data->mobileType.size()) { note("mobile"); continue; }
+        const auto& sectors = data->mobileType[mobile].sector;
         SMexField& enemy = mexSeaEnemyFields[claim.classDef];
         if (enemy.revision != data->heightRevision || enemy.distance.size() != cells) {
-            // A harbour's water: the class's nearest sector within 2048 elmos (a SEA spot may stand ashore).
-            const auto& sectors = data->mobileType[mobile].sector;
-            std::vector<std::pair<int, float>> seeds;
-            for (const auto& h : harbours) {
-                int chosen = -1; float nearest = 2048.f;
-                const int c = terrain->GetSectorIndex(h), cx = c % width, cz = c / width, r = int(2048.f / pitch) + 1;
-                for (int z = std::max(0, cz - r); z <= std::min(height - 1, cz + r); ++z)
-                    for (int x = std::max(0, cx - r); x <= std::min(width - 1, cx + r); ++x) {
-                        const int i = z * width + x;
-                        if (sectors[i].area == nullptr) continue;
-                        const auto& q = data->sector[i].position;
-                        const float d = std::hypot(q.x - h.x, q.z - h.z);
-                        if (d < nearest) { nearest = d; chosen = i; }
-                    }
-                if (chosen >= 0) seeds.emplace_back(chosen, 0.f);
-            }
-            if (seeds.empty()) { enemy.distance.assign(cells, mex_navigation::Unreachable); enemy.revision = data->heightRevision; enemy.definition = claim.classDef; note("noSeed"); continue; }
-            BuildMexField(enemy, claim.classDef, seeds);
+            const auto seeds = seedsNear(harbours, sectors);
+            enemy.distance.assign(cells, mex_navigation::Unreachable);
+            enemy.revision = data->heightRevision; enemy.definition = claim.classDef;
+            if (!seeds.empty()) BuildMexField(enemy, claim.classDef, seeds);
         }
+        const auto ownSeeds = seedsNear({claim.start}, sectors);
+        if (ownSeeds.empty()) { note("noOwnWater"); continue; }
+        SMexField own;
+        BuildMexField(own, claim.classDef, ownSeeds);
+        if (own.distance.size() != cells || enemy.distance.size() != cells) { note("size"); continue; }
         float shortest = mex_navigation::Unreachable;
         for (std::size_t i = 0; i < cells; ++i) {
             const float sum = own.distance[i] + enemy.distance[i];
@@ -728,14 +740,14 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         if (!std::isfinite(shortest)) {
             int ownFinite = 0, enemyFinite = 0;
             for (std::size_t i = 0; i < cells; ++i) { ownFinite += std::isfinite(own.distance[i]); enemyFinite += std::isfinite(enemy.distance[i]); }
-            note(("apart:" + utils::int_to_string(ownFinite) + "/" + utils::int_to_string(enemyFinite)).c_str());
+            note("apart:" + utils::int_to_string(ownFinite) + "/" + utils::int_to_string(enemyFinite));
             continue;
         }
-        note(("ok:" + utils::int_to_string(int(shortest))).c_str());
-        SLane lane{team, &own.distance, std::vector<char>(cells, 0)};
+        note("ok:" + utils::int_to_string(int(shortest)));
+        SLane lane{team, std::move(own.distance), std::vector<char>(cells, 0)};
         const float limit = shortest * (1.f + mexSeaLaneSlack);
         for (std::size_t i = 0; i < cells; ++i) {
-            const float sum = own.distance[i] + enemy.distance[i];
+            const float sum = lane.own[i] + enemy.distance[i];
             if (std::isfinite(sum) && sum <= limit) { lane.band[i] = 1; ++nBand; }
         }
         lanes.push_back(std::move(lane));
@@ -778,7 +790,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
                     const int i = z * width + x;
                     if (!lane.band[i]) continue;
                     const auto& q = data->sector[i].position;
-                    if (std::hypot(q.x - pos.x, q.z - pos.z) <= mexSeaLaneDistance) laneBest = std::min(laneBest, (*lane.own)[i]);
+                    if (std::hypot(q.x - pos.x, q.z - pos.z) <= mexSeaLaneDistance) laneBest = std::min(laneBest, lane.own[i]);
                 }
             if (mex_navigation::Better(laneBest, lane.team, bestHarbour, chosen)) { bestHarbour = laneBest; chosen = lane.team; }
         }
