@@ -25,6 +25,7 @@ namespace DefensiveGroups {
         int launchAt = -1, lastReady = -100000, lastArty = -100000, lane = -1;
         int lastCall = -100000;
         int areaRepairs = 0;   // repair-with-area orders the crew opened (log only)
+        int lastCrewLog = -100000;
         int guard = -1, artyFactory = -1;
         array<int> triedLanes;
         bool relocating = false, relocationSent = false, needsArtillery = false;
@@ -1181,6 +1182,10 @@ namespace DefensiveGroups {
             }
         }
         const int worst=aiMilitaryMgr.BattleSquadRepairTarget(op.squad);
+        if (ai.frame-op.lastCrewLog>=30*SECOND) {
+            op.lastCrewLog=ai.frame;
+            Log(op.key+" repair crew "+op.crew.length()+"/"+wanted+" worst="+worst+" area repairs="+op.areaRepairs);
+        }
         // Owner 2026-12-06: while the group repairs (worst>=0), spread the crew over the most damaged members
         // near the group, worst first, instead of every rez bot on one unit. O(M log M + C) per second.
         array<int> damaged; array<float> hp;
