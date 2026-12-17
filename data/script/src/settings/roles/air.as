@@ -577,6 +577,9 @@ int FusionsBeforeAfus = 2;
             // owner 2026-12-16: a T2 air plant builds fighters, wave bombers and radar scouts
             // this many of the same type in a row (AirProduction::ContinueBatch); 1 = off
             int T2PlantBatch = 5;
+            // owner 2026-12-16: fighters this young stay on the home screen; offensive waves and raids take
+            // built fighters only, their escort share (AirOperations::Fresh)
+            int FreshFighterSeconds = 120;
             int LateBomberOrders = 8;         // bomber orders per ten once the screen is full
             float LateFighterOverfill = 1.25f; // fallback fighters stop above HomeTarget x this
             float StrikeReserveSeconds = 120.0f;

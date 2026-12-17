@@ -564,6 +564,7 @@ namespace AirProduction {
             }
         }
         if (!AirEconomy::Active() || u is null || !AirScreen::IsFighter(u.circuitDef)) return null;
+        AirOperations::NoteFighter(u);
         const string key = "" + u.id;
         // Fighters already on a wave keep their assignment until it ends.
         if (AirWaves::heldFighters.exists(key) || AirWaves::waveFighters.exists(key) || AirWaves::launchQueue.exists(key)) return null;
@@ -576,6 +577,7 @@ namespace AirProduction {
     {
         if (u is null) return;
         AirRaids::Removed(u.id);
+        AirOperations::ForgetFighter(u.id);
         home.delete("" + u.id); AirScreen::Removed(u.id);
         if (u.id == aiTerrainMgr.GetLayoutInt("air.scout.id", -1)) {
             aiTerrainMgr.SetLayoutInt("air.scout.id", -2); @openingScout = null;

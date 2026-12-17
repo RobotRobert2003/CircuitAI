@@ -37,12 +37,29 @@ namespace AirOperations {
         }
         return count;
     }
-    bool CanEscort(CCircuitUnit@ u) {
+    // owner 2026-12-16 (gunship waves hit the base while the bomber waves had taken every fighter, new ones
+    // included): a fighter that first asked for a task within FreshFighterSeconds stays on the home screen,
+    // which intercepts armed aircraft over our territory. Offensive waves and raids take built fighters
+    // only (built = true), and only their escort share (AirWaves::FightersFor), never the whole screen.
+    // One dictionary entry per fighter, removed with the unit; O(1) per check.
+    dictionary fighterBorn; // unit ID -> frame the fighter first asked for a task
+    void NoteFighter(CCircuitUnit@ u) {
+        if (u is null || !AirScreen::IsFighter(u.circuitDef) || u.GetBuildProgress() < 1.0f) return;
+        const string key = "" + u.id;
+        if (!fighterBorn.exists(key)) fighterBorn.set(key, int64(ai.frame));
+    }
+    bool Fresh(int id) {
+        int64 born = 0;
+        if (!fighterBorn.get("" + id, born)) return false;
+        return ai.frame - int(born) < Global::RoleSettings::Air::FreshFighterSeconds * SECOND;
+    }
+    void ForgetFighter(int id) { fighterBorn.delete("" + id); }
+    bool CanEscort(CCircuitUnit@ u, bool built = false) {
         return u !is null && u.GetBuildProgress() >= 1.0f && AirScreen::IsFighter(u.circuitDef)
-            && !Committed(u.id) && !AirScoutSweep::Flying(u.id) && (u.task is null || (u.task.GetType() != int(Task::Type::PLAYER)
+            && !(built && Fresh(u.id)) && !Committed(u.id) && !AirScoutSweep::Flying(u.id) && (u.task is null || (u.task.GetType() != int(Task::Type::PLAYER)
                 && u.task.GetType() != int(Task::Type::RETREAT) && !u.task.IsExternalControlled()));
     }
-    float AvailableFighters(bool value = false) {
+    float AvailableFighters(bool value = false, bool built = false) {
         // Admission and transfer share this predicate. A fighter covering a
         // ground incident is absent from the wall ledger, but still available
         // to escort. One linear census per planning attempt, no order emission.
@@ -50,7 +67,7 @@ namespace AirOperations {
         array<Id>@ ids = ai.GetOwnedUnitIds();
         for (uint i = 0; i < ids.length(); ++i) {
             CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
-            if (CanEscort(u)) result += value ? u.circuitDef.costM : 1.0f;
+            if (CanEscort(u, built)) result += value ? u.circuitDef.costM : 1.0f;
         }
         return result;
     }
@@ -64,23 +81,23 @@ namespace AirOperations {
         return false;
     }
     // limit < 0: every available fighter (bomber waves); a Liche run takes only a share.
-    int AttachFighters(CAirWaveTask@ wave, bool attack = true, int limit = -1)
+    int AttachFighters(CAirWaveTask@ wave, bool attack = true, int limit = -1, bool built = false)
     {
         operations.insertLast(wave); offensive.insertLast(attack);
         launched.insertLast(array<int>()); struck.insertLast(false);
         launchAim.insertLast(wave is null ? AIFloat3(-1.0f, 0.0f, -1.0f) : wave.GetAim());
-        return AttachAvailableFighters(wave, limit);
+        return AttachAvailableFighters(wave, limit, built);
     }
     // Shared ownership for bomber operations and defensive naval relief. The
     // caller owns route/lead geometry and ends its task when the mission ends.
-    int AttachAvailableFighters(IUnitTask@ owner, int limit = -1)
+    int AttachAvailableFighters(IUnitTask@ owner, int limit = -1, bool built = false)
     {
         if (owner is null || owner.IsDead() || limit == 0) return 0;
         int count = 0;
         array<Id>@ ids = ai.GetOwnedUnitIds();
         for (uint i = 0; i < ids.length() && (limit < 0 || count < limit); ++i) {
             CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
-            if (!CanEscort(u)) continue;
+            if (!CanEscort(u, built)) continue;
             // Transfer only this member; aborting a shared wall task steals its neighbours.
             if (!aiMilitaryMgr.TransferUnit(u, owner)) continue;
             const string key = "" + u.id;

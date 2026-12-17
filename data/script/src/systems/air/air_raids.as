@@ -150,7 +150,7 @@ namespace AirRaids {
         }
         const int minimum = OpeningPending() ? OpeningSize() : Global::RoleSettings::Air::T1RaidMinimum;
         if (int(held.getSize()) < minimum
-            || AirOperations::AvailableFighters(true) < AirEconomy::EnemyAir()) return;
+            || AirOperations::AvailableFighters(true, true) < AirEconomy::EnemyAir()) return;
         array<string>@ ids = held.getKeys();
         CCircuitUnit@ first = ai.GetTeamUnit(parseInt(ids[0]));
         if (first is null) { held.delete(ids[0]); return; }
@@ -207,7 +207,8 @@ namespace AirRaids {
             if (int(cohort.getSize()) != minimum) Invariants::Violation("INV-122", "T1 opening", "opening raid did not transfer its drawn cohort");
             aiTerrainMgr.SetLayoutInt("air.t1.openingDone", 1);
         }
-        const int escorts = AirOperations::AttachFighters(wave);
+        // owner 2026-12-16: built fighters only, the escort share; fresh ones stay home
+        const int escorts = AirOperations::AttachFighters(wave, true, AirWaves::FightersFor(int(cohort.getSize())), true);
         AirOperations::TrackBombers(wave, cohort); lastLaunch = ai.frame;
         GenericHelpers::LogUtil("[AIR][Raid] launched bombers=" + cohort.getSize() + " escorts=" + escorts + " target=" + wave.GetStrikeTargetId(), 1);
     }
