@@ -374,10 +374,10 @@ namespace MexClaim {
         }
         aiEconomyMgr.SetMexSeaLaneKeep(air, Global::Map::Config.SeaLaneAirKeep);
         // An archipelago (Serene Caldera 2026-12-17, owner: "just follow sea mexes on the way"): the
-        // lanes are the routes themselves (slack 0.02; 0.15 spread the open-water bands wide), only the
+        // lanes are the routes themselves (slack 0.001: 0.15 and even 0.02 spread the open-water bands ~900 wide), only the
         // island mexes beside them go to SEA, and the archipelago guard is off.
         const bool archipelago = Global::Map::Config.SeaLaneArchipelago;
-        const float slack = archipelago ? 0.02f : Global::RoleSettings::MexClaim::SeaLaneSlack;
+        const float slack = archipelago ? 0.001f : Global::RoleSettings::MexClaim::SeaLaneSlack;
         aiEconomyMgr.SetMexSeaLane(sea, Global::RoleSettings::MexClaim::SeaLaneDistance,
             slack, Global::RoleSettings::MexClaim::HomeRadius,
             Global::RoleSettings::MexClaim::SeaLaneMaxIsland, archipelago ? 0 : Global::RoleSettings::MexClaim::SeaLaneMaxSpots,
