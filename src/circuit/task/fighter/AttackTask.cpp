@@ -419,43 +419,57 @@ void CAttackTask::FindTarget()
 			else ++it->second;
 		}
 	}
-	auto navalStaticBlocked = [&](const CEnemyInfo* enemy, float& reachOut) {
+	// 0: free (not a qualifying static, or a member outranges it), 1: blocked, 2: only as a pack target.
+	auto navalStaticClass = [&](const CEnemyInfo* enemy, float& reachOut) {
 		int outranging = 0, outranged = 0;
 		bool qualifies = false;
 		for (const auto& entry : memberDefs) {
 			float own = 0.f, reach = 0.f;
-			if (!NavalStaticReaches(circuit, entry.first, pos, enemy, staticPolicy.seaOnly, own, reach)) return false;
+			if (!NavalStaticReaches(circuit, entry.first, pos, enemy, staticPolicy.seaOnly, own, reach)) return 0;
 			qualifies = true;
 			reachOut = std::max(reachOut, reach);
 			if (!(own > 0.f)) continue;
 			if (naval_static::Outranges(own, reach, staticPolicy)) outranging += entry.second;
 			else outranged += entry.second;
 		}
-		return qualifies && !naval_static::TaskMayTarget(outranging, outranged, staticPolicy);
+		if (!qualifies || (outranging > 0)) return 0;
+		return naval_static::PackAllowed(outranged, staticPolicy) ? 2 : 1;
+	};
+	auto navalStaticBlocked = [&](const CEnemyInfo* enemy, float& reachOut) {
+		return navalStaticClass(enemy, reachOut) == 1;
 	};
 	// Owner 2026-12-16 (Deeploria replay: 7 Argonauts sent one after another at Sthenos guarding a
 	// legion base, 9:23-10:08): any target inside the reach of a static this task may not attack is
 	// out of bounds too, because reaching it means sailing into that reach. One O(enemy infos x defs)
 	// pass per FindTarget builds the blocking circles; each candidate is O(blockers).
+	// A static only a pack may attack (no member outranges it, packShips or more it outranges) is taken
+	// first: nothing inside its reach is a target until it is gone, so the pack goes for it with one
+	// command (ISquadTask::Attack then lets them close in together) instead of sailing past it.
 	struct SBlocker {
+		ICoreUnit::Id id;
 		AIFloat3 pos;
 		float reach;
 		float radius;
 	};
 	std::vector<SBlocker> blockers;
+	std::vector<SBlocker> packGuards;
 	if (staticPolicy.enabled && !memberDefs.empty()) {
 		for (const auto& kv : circuit->GetEnemyInfos()) {
 			const CEnemyInfo* enemy = kv.second;
 			if ((enemy == nullptr) || (enemy->GetCircuitDef() == nullptr) || enemy->GetCircuitDef()->IsMobile()) continue;
 			float reach = 0.f;
-			if (navalStaticBlocked(enemy, reach)) {
-				blockers.push_back({enemy->GetPos(), reach, reach + staticPolicy.keepOutMargin});
-			}
+			const int cls = navalStaticClass(enemy, reach);
+			if (cls == 1) blockers.push_back({enemy->GetId(), enemy->GetPos(), reach, reach + staticPolicy.keepOutMargin});
+			else if (cls == 2) packGuards.push_back({enemy->GetId(), enemy->GetPos(), reach, reach + staticPolicy.keepOutMargin});
 		}
 	}
 	auto protectedBy = [&blockers](const AIFloat3& at) -> const SBlocker* {
 		for (const SBlocker& b : blockers) if (at.SqDistance2D(b.pos) < SQUARE(b.radius)) return &b;
 		return nullptr;
+	};
+	auto behindPackGuard = [&packGuards](ICoreUnit::Id id, const AIFloat3& at) {
+		for (const SBlocker& b : packGuards) if ((b.id != id) && (at.SqDistance2D(b.pos) < SQUARE(b.radius))) return true;
+		return false;
 	};
 	for (unsigned i = 0; i < groups.size(); ++i) {
 		const CEnemyManager::SEnemyGroup& group = groups[i];
@@ -616,6 +630,10 @@ void CAttackTask::FindTarget()
 				}
 				if (trace != nullptr) trace->reason =
 					"inside the reach of a static that outranges this squad";
+				continue;
+			}
+			if (!packGuards.empty() && behindPackGuard(eId, ePos)) {
+				if (trace != nullptr) trace->reason = "behind a static the pack must take first";
 				continue;
 			}
 
