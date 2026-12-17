@@ -327,7 +327,7 @@ namespace FrontConstructors {
         IBuilderTask@ queued = cast<IBuilderTask>(aiBuilderMgr.FindQueuedTask(unit, int(Task::BuildType::GEO)));
         if (queued !is null && MapHelpers::SqDist(queued.GetBuildPos(), home) <= radius * radius) return queued;
         IUnitTask@ task = aiEconomyMgr.EnqueueLocalGeo(unit, geo, home, radius);
-        if (task is null) return null;
+        if (task is null) { FrontGeothermal::LogRefusal("seat", unit, geo, home, radius); return null; }
         const AIFloat3 site = cast<IBuilderTask>(task).GetBuildPos();
         if (int(site.x) == geoSiteX && int(site.z) == geoSiteZ) {
             // Played (Supreme Isthmus team 6): one vent re-ordered ten times
