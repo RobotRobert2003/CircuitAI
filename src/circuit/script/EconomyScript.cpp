@@ -209,12 +209,12 @@ static void CEconomyManager_SetMexCorridor(CEconomyManager* mgr, int team, const
 	mgr->SetMexCorridor(team, points, halfWidth);
 }
 // Owner 2026-12-16: the map's SEA start spots (both sides) for the sea-lane island rule; empty clears it.
-static void CEconomyManager_SetMexSeaLane(CEconomyManager* mgr, const CScriptArray* input, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago) {
+static void CEconomyManager_SetMexSeaLane(CEconomyManager* mgr, const CScriptArray* input, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago, int mirror) {
 	std::vector<AIFloat3> points;
 	if (input != nullptr && input->GetSize() <= 64) {
 		for (asUINT i = 0; i < input->GetSize(); ++i) points.push_back(*static_cast<const AIFloat3*>(input->At(i)));
 	}
-	mgr->SetMexSeaLane(points, laneDistance, slack, homeRadius, maxIsland, maxSpots, archipelago);
+	mgr->SetMexSeaLane(points, laneDistance, slack, homeRadius, maxIsland, maxSpots, archipelago, mirror);
 }
 static void CEconomyManager_SetMexSeaLaneKeep(CEconomyManager* mgr, const CScriptArray* input, float radius) {
 	std::vector<AIFloat3> points;
@@ -399,7 +399,7 @@ CEconomyScript::CEconomyScript(CScriptManager* scr, CEconomyManager* mgr)
 	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexAllyClaim(int team, const AIFloat3& in start, const AIFloat3& in anchor, const string& in groundDef, const string& in classDef, int readyFrame, float secureSeconds, const string& in combatDef, int combatReadyFrame, bool laneSpots)", asFUNCTION(CEconomyManager_SetMexAllyClaim), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "void RemoveMexAllyClaim(int)", asFUNCTION(CEconomyManager_RemoveMexAllyClaim), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexCorridor(int team, const array<AIFloat3>@ points, float halfWidth)", asFUNCTION(CEconomyManager_SetMexCorridor), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexSeaLane(const array<AIFloat3>@ seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago = false)", asFUNCTION(CEconomyManager_SetMexSeaLane), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexSeaLane(const array<AIFloat3>@ seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago = false, int mirror = -1)", asFUNCTION(CEconomyManager_SetMexSeaLane), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexSeaLaneKeep(const array<AIFloat3>@ points, float radius)", asFUNCTION(CEconomyManager_SetMexSeaLaneKeep), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "int MexSeaLaneSpotCount()", asFUNCTION(CEconomyManager_MexSeaLaneSpotCount), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEconomyManager", "void SetMexEnemyClass(const string& in, float readySeconds)", asFUNCTION(CEconomyManager_SetMexEnemyClass), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

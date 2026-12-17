@@ -148,7 +148,7 @@ public:
 	// spots or laneDistance <= 0 switch it off. maxIsland (elmos squared, 0 = no
 	// cap) leaves bigger islands to the other rules (Erebos Lakes' centre, 4.9M).
 	// More than maxSpots lane islands (0 = no cap) marks an archipelago: off.
-	void SetMexSeaLane(const std::vector<springai::AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago = false);
+	void SetMexSeaLane(const std::vector<springai::AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago = false, int mirror = -1);
 	// Owner 2026-12-17 (Serene Caldera): island spots this close to these points (the AIR starts) stay out of the rule.
 	void SetMexSeaLaneKeep(const std::vector<springai::AIFloat3>& points, float radius);
 	int MexSeaLaneSpotCount() const { return mexSeaLaneSpots; }
@@ -669,6 +669,7 @@ private:
 	std::map<int, SMexField> mexSeaEnemyFields;
 	int mexSeaLaneSpots = 0, mexSeaLaneMaxSpots = 0;
 	bool mexSeaLaneArchipelago = false;
+	int mexSeaLaneMirror = -1;  // -1 = auto, 0 = z flip, 1 = x flip, 2 = through the centre
 	std::vector<springai::AIFloat3> mexSeaLaneKeep;
 	float mexSeaLaneKeepRadius = 0.f;  // owner 2026-12-17 Serene Caldera: nearest lane, no distance cap, no guard
 	std::string mexSeaLaneLogged;

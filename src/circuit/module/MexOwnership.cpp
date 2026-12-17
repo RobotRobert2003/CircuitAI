@@ -599,7 +599,7 @@ void CEconomyManager::SetMexCorridor(int team, const std::vector<AIFloat3>& poin
     mexTerritoryDirty = true;
 }
 
-void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago) {
+void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago, int mirror) {
     std::vector<AIFloat3> spots;
     for (const auto& q : seaSpots) if (ValidMexPosition(q)) spots.push_back(q);
     const float distance = std::isfinite(laneDistance) ? std::clamp(laneDistance, 0.f, 4096.f) : 0.f;
@@ -607,7 +607,7 @@ void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float
     const float home = std::isfinite(homeRadius) ? std::clamp(homeRadius, 0.f, 8192.f) : 900.f;
     const float island = std::isfinite(maxIsland) ? std::max(0.f, maxIsland) : 0.f;
     const bool same = distance == mexSeaLaneDistance && margin == mexSeaLaneSlack && home == mexSeaLaneHome && island == mexSeaLaneMaxIsland && maxSpots == mexSeaLaneMaxSpots
-        && archipelago == mexSeaLaneArchipelago
+        && archipelago == mexSeaLaneArchipelago && std::clamp(mirror, -1, 2) == mexSeaLaneMirror
         && spots.size() == mexSeaSpots.size()
         && std::equal(spots.begin(), spots.end(), mexSeaSpots.begin(), [](const AIFloat3& a, const AIFloat3& b) { return a.SqDistance2D(b) < 1.f; });
     if (same) return;
@@ -618,6 +618,7 @@ void CEconomyManager::SetMexSeaLane(const std::vector<AIFloat3>& seaSpots, float
     mexSeaLaneMaxIsland = island;
     mexSeaLaneMaxSpots = std::max(0, maxSpots);
     mexSeaLaneArchipelago = archipelago;
+    mexSeaLaneMirror = std::clamp(mirror, -1, 2);
     mexSeaEnemyFields.clear();
     mexTerritoryDirty = true;
 }
@@ -684,8 +685,8 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     // x flip or through the centre: the one that matches the starts best).
     const float mapW = float(terrain->GetSectorXSize()) * float(terrain->GetConvertStoP());
     const float mapH = float(terrain->GetSectorZSize()) * float(terrain->GetConvertStoP());
-    int symmetry = 0;
-    {
+    int symmetry = mexSeaLaneMirror;
+    if (symmetry < 0) {
         std::vector<AIFloat3> all;
         for (int i = 0; i < setup->GetScriptStartCount(); ++i) all.push_back(setup->GetScriptStart(i));
         float bestError = std::numeric_limits<float>::max();
