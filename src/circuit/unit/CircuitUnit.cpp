@@ -1256,12 +1256,73 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 			}
 		}
 	}
+	if (selected == nullptr) {
+		// Gather-only defense may close on a radar contact without emitting
+		// SET_TARGET before the ship can fire it. This keeps the finite wave
+		// staged while making the fleet react instead of parking inertly.
+		float bestCost = -1.f;
+		float bestSqDist = std::numeric_limits<float>::max();
+		for (const auto& kv : circuit->GetEnemyInfos()) {
+			CEnemyInfo* enemy = kv.second;
+			float range = 0.f;
+			SNavalTargetCheck check;
+			const bool legal = CanSetNavalTarget(circuit, circuitDef, enemy, range, diagnostic ? &check : nullptr);
+			if (legal && blocked(enemy)) {
+				record(enemy, range, check.rangeEvaluated, "approach scan", "static outranges this hull; no attack pack");
+				continue;
+			}
+			record(enemy, range, check.rangeEvaluated, "approach scan", legal ? "eligible approach target" : check.rejection);
+			if (!legal) continue;
+			const CCircuitDef* enemyDef = enemy->GetCircuitDef();
+			const float cost = enemyDef != nullptr ? enemyDef->GetCostM() : enemy->GetCost();
+			const float sqDist = here.SqDistance2D(enemy->GetPos());
+			if (cost > bestCost || (cost == bestCost && sqDist < bestSqDist)) {
+				selected = enemy;
+				selectedRange = range;
+				bestCost = cost;
+				bestSqDist = sqDist;
+			}
+		}
+	}
+	if (selected != nullptr) {
+		navalGhost = SNavalGhost();   // a higher priority than ghost shooting has this hull
+		const bool inRange = here.SqDistance2D(selected->GetPos()) <= SQUARE(selectedRange);
+		keepRange(selected, inRange);
+		const SNavalStaticSeen* s = staticOf(selected);
+		if (s != nullptr) logRule(selected, s, "engages an outranged static from true reach");
+		record(selected, selectedRange, true, "hull outcome", retained
+			? "selected: latched target retained; new-target scans not evaluated"
+			: inRange
+			? "selected: firing-ring movement and SET_TARGET requested"
+			: "selected: approach movement only; not yet in range");
+		return true;
+	}
+	// Outside firing range the fleet advances with MOVE only. SET_TARGET is not
+	// issued until the selected unit is physically inside this hull's weapon.
+	bool result = (fallback != nullptr) && keepRange(fallback, false);
+	if (result && blocked(fallback)) logRule(fallback, staticOf(fallback), "holds outside the reach of a static that outranges it");
+	// Inside a keep-out circle with no order of ours this call (a ghost or hidden fallback): step out.
+	if (!result && (keepOut != nullptr) && !IsMicroBlocked()) {
+		AIFloat3 goal = here;
+		if (naval_static::KeepOut(here.x, here.z, goal.x, goal.z, keepOut, keepOutCount)) {
+			CTerrainManager::CorrectPosition(goal);
+			TRY_UNIT(circuit, this,
+				CmdSetMoveState(CCircuitDef::MoveType::HOLD_POS);
+				if (circuit->GetTerrainManager()->CanMoveToPos(GetArea(), goal)) CmdMoveTo(goal, 0, timeout);
+			)
+			logRule(nullptr, nullptr, "steps out of a static's reach");
+			result = true;
+		}
+	}
+	if (result) navalGhost = SNavalGhost();   // a higher priority than ghost shooting has this hull
 	// Owner 2026-12-16: nothing seen in reach, a ghost image of a static this hull outranges gets
 	// ghostVolleys volleys, like artillery: ATTACK_GROUND its last seen spot, done after the volleys
 	// (counted from fire events) or 30 s, until it is seen again. Owner 2026-12-17: a ghost is picked
 	// only by a hull already in a firing position on it (inside 99.5% of its true reach, outside the
-	// static's keep-out circle); no hull sails to a ghost, so the 30 s are all firing time.
-	if ((selected == nullptr) && policy.enabled && (policy.ghostVolleys > 0) && !IsMicroBlocked()) {
+	// static's keep-out circle); no hull sails to a ghost, so the 30 s are all firing time. Owner
+	// 2026-12-17: ghost shooting is the lowest priority, so it runs last, only when no seen target,
+	// approach target, task fallback or keep-out step gave this hull an order this call.
+	if (!result && policy.enabled && (policy.ghostVolleys > 0) && !IsMicroBlocked()) {
 		if (navalGhostDone.size() > 64) {
 			for (auto it = navalGhostDone.begin(); it != navalGhostDone.end();) {
 				const CEnemyInfo* e = circuit->GetEnemyInfo(it->first);
@@ -1337,63 +1398,6 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 		}
 	}
 
-	if (selected == nullptr) {
-		// Gather-only defense may close on a radar contact without emitting
-		// SET_TARGET before the ship can fire it. This keeps the finite wave
-		// staged while making the fleet react instead of parking inertly.
-		float bestCost = -1.f;
-		float bestSqDist = std::numeric_limits<float>::max();
-		for (const auto& kv : circuit->GetEnemyInfos()) {
-			CEnemyInfo* enemy = kv.second;
-			float range = 0.f;
-			SNavalTargetCheck check;
-			const bool legal = CanSetNavalTarget(circuit, circuitDef, enemy, range, diagnostic ? &check : nullptr);
-			if (legal && blocked(enemy)) {
-				record(enemy, range, check.rangeEvaluated, "approach scan", "static outranges this hull; no attack pack");
-				continue;
-			}
-			record(enemy, range, check.rangeEvaluated, "approach scan", legal ? "eligible approach target" : check.rejection);
-			if (!legal) continue;
-			const CCircuitDef* enemyDef = enemy->GetCircuitDef();
-			const float cost = enemyDef != nullptr ? enemyDef->GetCostM() : enemy->GetCost();
-			const float sqDist = here.SqDistance2D(enemy->GetPos());
-			if (cost > bestCost || (cost == bestCost && sqDist < bestSqDist)) {
-				selected = enemy;
-				selectedRange = range;
-				bestCost = cost;
-				bestSqDist = sqDist;
-			}
-		}
-	}
-	if (selected != nullptr) {
-		const bool inRange = here.SqDistance2D(selected->GetPos()) <= SQUARE(selectedRange);
-		keepRange(selected, inRange);
-		const SNavalStaticSeen* s = staticOf(selected);
-		if (s != nullptr) logRule(selected, s, "engages an outranged static from true reach");
-		record(selected, selectedRange, true, "hull outcome", retained
-			? "selected: latched target retained; new-target scans not evaluated"
-			: inRange
-			? "selected: firing-ring movement and SET_TARGET requested"
-			: "selected: approach movement only; not yet in range");
-		return true;
-	}
-	// Outside firing range the fleet advances with MOVE only. SET_TARGET is not
-	// issued until the selected unit is physically inside this hull's weapon.
-	bool result = (fallback != nullptr) && keepRange(fallback, false);
-	if (result && blocked(fallback)) logRule(fallback, staticOf(fallback), "holds outside the reach of a static that outranges it");
-	// Inside a keep-out circle with no order of ours this call (a ghost or hidden fallback): step out.
-	if (!result && (keepOut != nullptr) && !IsMicroBlocked()) {
-		AIFloat3 goal = here;
-		if (naval_static::KeepOut(here.x, here.z, goal.x, goal.z, keepOut, keepOutCount)) {
-			CTerrainManager::CorrectPosition(goal);
-			TRY_UNIT(circuit, this,
-				CmdSetMoveState(CCircuitDef::MoveType::HOLD_POS);
-				if (circuit->GetTerrainManager()->CanMoveToPos(GetArea(), goal)) CmdMoveTo(goal, 0, timeout);
-			)
-			logRule(nullptr, nullptr, "steps out of a static's reach");
-			result = true;
-		}
-	}
 	record(fallback, 0.f, false, "hull outcome", result ? "task fallback approach requested"
 		: "no legal target or usable fallback");
 	return result;
