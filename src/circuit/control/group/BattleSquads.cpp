@@ -127,6 +127,7 @@ const Lever LEVERS[] = {
     {"engage_reach", &BattleSquadTemplate::engageReach, -1.f, 3000.f},
     {"no_retreat", &BattleSquadTemplate::noRetreat, 0.f, 1.f},
     {"guns_hurt_seconds", &BattleSquadTemplate::gunsHurtSeconds, 0.f, 60.f},
+    {"guns_hurt_tanky_health", &BattleSquadTemplate::gunsHurtTankyHealth, 0.f, 100000.f},
     {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
     {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
     {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
@@ -1193,7 +1194,9 @@ void CBattleSquads::Decide(Squad& s, int frame)
                 hasArtillery = true; gunCentre += unit->GetPos(frame); ++guns;
                 const float r = unit->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND);
                 if (gunDef == nullptr || r > gunDefRange) { gunDef = unit->GetCircuitDef(); gunDefRange = r; }
-                gunHitFrame = std::max(gunHitFrame, unit->GetDamagedFrame());
+                // owner 2026-12-16: tanky artillery (Daedalus, Myrmidon: max health >= guns_hurt_tanky_health) never pulls back
+                if (t.gunsHurtTankyHealth <= 0.f || unit->GetCircuitDef()->GetHealth() < t.gunsHurtTankyHealth)
+                    gunHitFrame = std::max(gunHitFrame, unit->GetDamagedFrame());
                 if (t.mobileReachMargin >= 0.f) gunSpots.push_back(unit->GetPos(frame));   // owner 2026-12-06: who can fire on the guns
             }
         }
