@@ -968,9 +968,11 @@ public:
 	bool CanReachAtSafe2(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range);
 	// Fine build-spot reach on the 16-elmo slope map (geo vents beside lava): see the .cpp.
 	bool CanReachBuildSpotFineSafe(CCircuitUnit* unit, const springai::AIFloat3& position, const float range, const float threat = THREAT_MIN);
-	// A dry (elevation >= 0) cell within range of position that the unit walks to over dry cells,
-	// nearest the unit; invalid (-RgtVector) when there is none. See the .cpp.
-	springai::AIFloat3 FindDryBuildStand(CCircuitUnit* unit, const springai::AIFloat3& position, const float range);
+	// A dry (elevation >= 0) cell within 3D range of position that the unit walks to over dry
+	// cells, nearest the position (then the unit), none within 32 of avoid; invalid (-RgtVector)
+	// when there is none. See the .cpp.
+	springai::AIFloat3 FindDryBuildStand(CCircuitUnit* unit, const springai::AIFloat3& position, const float range,
+			const std::vector<springai::AIFloat3>* avoid = nullptr);
 	bool CanMobileReachAt(terrain::SArea* area, const springai::AIFloat3& destination, const float range);
 	bool CanMobileReachAtSafe(terrain::SArea* area, const springai::AIFloat3& destination, const float range, const float threat = THREAT_MIN);
 

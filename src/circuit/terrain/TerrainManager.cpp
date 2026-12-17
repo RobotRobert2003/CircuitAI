@@ -8778,7 +8778,14 @@ bool CTerrainManager::CanReachBuildSpotFineSafe(CCircuitUnit* unit, const AIFloa
 // Same window and walk as CanReachBuildSpotFineSafe, but any cell below 0 is refused
 // (lava or water: a geo never needs a wet stand). O(w*h) cells, w = h ~ 2 * (range + 160) / 16;
 // called only from a geo task's Execute (start and idle), never per frame.
-AIFloat3 CTerrainManager::FindDryBuildStand(CCircuitUnit* unit, const AIFloat3& position, const float range)
+// Pass 2 (g10, 12-17): the stand nearest the unit sat at the very edge of the range (152 of
+// 152) and the builders stopped 20-70 elmos short of it, outside the engine's range, where the
+// engine's own walk failed. The range is now 3D (the engine measures 3D; the vent island
+// stands ~10 elmos above the shore), the stand nearest the vent wins in 16-elmo bands (the
+// first 96 elmos count as one band; ties: nearer the unit), and stands within 32 elmos of
+// `avoid` (spots the engine failed to reach) are skipped.
+AIFloat3 CTerrainManager::FindDryBuildStand(CCircuitUnit* unit, const AIFloat3& position, const float range,
+		const std::vector<AIFloat3>* avoid)
 {
 	constexpr float GEO_REACH_MARGIN = 160.f;
 	if ((unit == nullptr) || !ValidReachDestination(position, range)) return -RgtVector;
@@ -8825,14 +8832,27 @@ AIFloat3 CTerrainManager::FindDryBuildStand(CCircuitUnit* unit, const AIFloat3& 
 			if (CanMoveToPos(area, centre(x, z))) push(x, z);
 		}
 	}
+	const float siteY = std::max(0.f, areaData->GetElevationAt(position.x, position.z));
+	auto avoided = [&](const AIFloat3& c) {
+		if (avoid == nullptr) return false;
+		for (const AIFloat3& a : *avoid) {
+			if (c.SqDistance2D(a) < SQUARE(32.f)) return true;
+		}
+		return false;
+	};
 	AIFloat3 best = -RgtVector;
-	float bestSq = std::numeric_limits<float>::max();
+	float bestScore = std::numeric_limits<float>::max();
 	for (size_t q = 0; q < queue.size(); ++q) {
 		const int x = x0 + queue[q] % w, z = z0 + queue[q] / w;
 		const AIFloat3 c = centre(x, z);
-		if (c.SqDistance2D(position) <= rangeSq) {
-			const float d = c.SqDistance2D(from);
-			if (d < bestSq) { bestSq = d; best = c; }
+		const float dy = std::max(0.f, areaData->GetElevationAt(c.x, c.z)) - siteY;
+		const float site3Sq = c.SqDistance2D(position) + dy * dy;
+		if ((site3Sq <= rangeSq) && !avoided(c)) {
+			// nearest the vent first (16-elmo bands; all of the first 96 elmos is one band, so a
+			// plain vent keeps a stand on the unit's side and off the plant), then nearest the unit
+			const float band = std::max(6.f, std::floor(std::sqrt(site3Sq) / GR_CELL));
+			const float score = band * 1e7f + c.SqDistance2D(from);
+			if (score < bestScore) { bestScore = score; best = c; }
 		}
 		if (x > x0) push(x - 1, z);
 		if (x < x1) push(x + 1, z);
