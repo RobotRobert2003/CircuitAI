@@ -1469,7 +1469,8 @@ bool CAirWaveTask::TryImmediateStrike()
     // such a ghost is met (a handful of AFUS a game): O(ghosts * bombers) on top of the one contact scan.
     std::vector<AIFloat3> bomberPositions;
     const auto ghostInReach = [&](CEnemyInfo* enemy, CCircuitDef* def, bool stationary, const AIFloat3& pos) {
-        if (ghostImmediateRadius <= 0.f || enemy->IsInLOS() || !stationary || enemy->IsBeingBuilt()
+        // The ghost the wave already flies at (mission or chain pick) is not re-picked: no repeat order.
+        if (ghostImmediateRadius <= 0.f || enemy == current || enemy->IsInLOS() || !stationary || enemy->IsBeingBuilt()
             || !ghostImmediateDefs.count(def->GetId()) || ghostHandedOff.count(enemy->GetId())) return false;
         if (bomberPositions.empty()) {
             const int frame = circuit->GetLastFrame();

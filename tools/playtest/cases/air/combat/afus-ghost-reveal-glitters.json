@@ -1,14 +1,14 @@
 {
   "name":"afus-ghost-reveal-glitters",
-  "description":"Owner 2026-12-16: the wave is sent at a ring of advanced converters; once it is on its way (150 s) a Beholder sees an AFUS about 1600 away for a few seconds (a Guard kills it). The ghost AFUS should take the wave off the ring.",
+  "description":"Owner 2026-12-16: the wave is sent at a ring of advanced converters; while it chains the ring (120 s) an AFUS appears and a Beholder sees it about 1600 away for a few seconds (a Guard kills it). The ghost AFUS should take the wave off the ring.",
   "map":"All That Glitters v2.2.3", "checks":"air_afus_handoff", "visibility":"radar", "bomber_only":true, "priority_targets":{"armafus":true,"corafus":true,"legafus":true}, "priority_radius":1800, "aircraft":[{"unit":"$t2","count":24,"team":0,"once":true}], "refill_seconds":30,
   "targets":[
     {"unit":"armmmkr","count":4,"position":[2600,7700],"once":true},
     {"unit":"armmmkr","count":4,"position":[2600,8300],"once":true},
     {"unit":"armmmkr","count":4,"position":[3300,7700],"once":true},
     {"unit":"armestor","count":4,"position":[3300,8300],"once":true},
-    {"unit":"armafus","count":1,"position":[4450,8750],"once":true,"recon":false}
+    {"unit":"armafus","count":1,"position":[4450,8750],"after_seconds":120,"once":true,"recon":false}
   ],
-  "defenses":[{"unit":"corllt","count":1,"position":[4450,8350],"after_seconds":150,"once":true}],
-  "sensors":[{"unit":"armeyes","count":1,"team":0,"position":[4450,8500],"after_seconds":150,"once":true}]
+  "defenses":[{"unit":"corllt","count":1,"position":[4450,8350],"after_seconds":120,"once":true}],
+  "sensors":[{"unit":"armeyes","count":1,"team":0,"position":[4450,8500],"after_seconds":120,"once":true}]
 }
