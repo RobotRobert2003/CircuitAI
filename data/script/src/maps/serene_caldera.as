@@ -49,7 +49,14 @@ namespace SereneCaldera {
 		return limits;
 	}
 
-	MapConfig config = MapConfig("Serene Caldera", getMapUnitLimits(), spots, getFactoryWeights());
+	MapConfig config = MakeConfig();
+	MapConfig MakeConfig() {
+		MapConfig result("Serene Caldera", getMapUnitLimits(), spots, getFactoryWeights());
+		// Owner 2026-12-17: the atoll mexes go to SEA, each to the SEA whose lane to its mirror is nearest;
+		// AIR (P3, P12) builds them, spots on a start's own islet stay with that start.
+		result.SeaLaneArchipelago = true;
+		return result;
+	}
 
 	// (Replaced getMaxUnits() with mapUnitLimits dictionary above)
 

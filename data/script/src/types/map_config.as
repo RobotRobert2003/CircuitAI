@@ -39,6 +39,10 @@ class MapConfig {
     int TechLayoutNanoRows = 0;          // turret rows in the box
     bool TechCompactEconomy = false;     // independent small clusters on constrained terrain
     int SeaPicketRadars = 0;             // SEA picket radars out from the harbour; 0 = role default (owner 2026-12-14)
+    // Sea-lane islands on an archipelago (owner 2026-12-17, Serene Caldera): every island mex off the
+    // starts' own islets goes to the SEA whose lane (start to its mirror enemy SEA) is nearest; no
+    // distance cap, no archipelago guard. AIR builds them and capture hands them over.
+    bool SeaLaneArchipelago = false;
 
     MapConfig(string mapNameMatch, dictionary unitLimits) {
         _mapNameMatch = mapNameMatch;

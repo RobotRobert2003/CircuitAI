@@ -148,7 +148,7 @@ public:
 	// spots or laneDistance <= 0 switch it off. maxIsland (elmos squared, 0 = no
 	// cap) leaves bigger islands to the other rules (Erebos Lakes' centre, 4.9M).
 	// More than maxSpots lane islands (0 = no cap) marks an archipelago: off.
-	void SetMexSeaLane(const std::vector<springai::AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots);
+	void SetMexSeaLane(const std::vector<springai::AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago = false);
 	int MexSeaLaneSpotCount() const { return mexSeaLaneSpots; }
 	// D-072: a metal spot belongs to the team whose start position is nearest
 	// to it; the script feeds the allies' starts (the roster) and the ally-aware
@@ -666,6 +666,7 @@ private:
 	float mexSeaLaneDistance = 0.f, mexSeaLaneSlack = 0.15f, mexSeaLaneHome = 900.f, mexSeaLaneMaxIsland = 0.f;
 	std::map<int, SMexField> mexSeaEnemyFields;
 	int mexSeaLaneSpots = 0, mexSeaLaneMaxSpots = 0;
+	bool mexSeaLaneArchipelago = false;  // owner 2026-12-17 Serene Caldera: nearest lane, no distance cap, no guard
 	std::string mexSeaLaneLogged;
 	std::string mexSeaLaneDiag;
 	void ComputeMexSeaLanes(std::vector<int>& owner);

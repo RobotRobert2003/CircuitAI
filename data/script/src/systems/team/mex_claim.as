@@ -372,7 +372,8 @@ namespace MexClaim {
         }
         aiEconomyMgr.SetMexSeaLane(sea, Global::RoleSettings::MexClaim::SeaLaneDistance,
             Global::RoleSettings::MexClaim::SeaLaneSlack, Global::RoleSettings::MexClaim::HomeRadius,
-            Global::RoleSettings::MexClaim::SeaLaneMaxIsland, Global::RoleSettings::MexClaim::SeaLaneMaxSpots);
+            Global::RoleSettings::MexClaim::SeaLaneMaxIsland, Global::RoleSettings::MexClaim::SeaLaneMaxSpots,
+            Global::Map::Config.SeaLaneArchipelago);
     }
 
     // Roster::Update, every 30 frames: recompute, re-announce on a change,
