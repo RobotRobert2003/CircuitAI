@@ -366,6 +366,16 @@ namespace Sea {
             int NavalStaticPackShips = 5;
             int NavalStaticGhostVolleys = 2;
             float NavalStaticGhostApproach = 600.0f;
+            // Owner 2026-12-17: the pack attacks like rocket artillery on a heavy: gather at a ring
+            // NavalPackHoldBand outside the static's reach, wait for ships within NavalPackWaveBand of
+            // it (at most NavalPackWaitSeconds once NavalStaticPackShips are there, or until one is
+            // hit), then every ship at the ring gets one attack command in the same frame. A ship
+            // arriving later joins when NavalPackJoinEngaged are fighting. Native: SetNavalPackWave.
+            float NavalPackHoldBand = 150.0f;
+            float NavalPackWaveBand = 500.0f;
+            int NavalPackWaitSeconds = 20;
+            int NavalPackJoinEngaged = 2;
+            int NavalPackAttackSeconds = 30;
             int MinimumAttackShips = 3;
             float DefendAttackRatio = 1.15f;
             int DefendVictorySeconds = 5;

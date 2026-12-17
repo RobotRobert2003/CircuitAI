@@ -243,6 +243,13 @@ namespace Main {
             Global::RoleSettings::Sea::NavalStaticGhostVolleys,
             Global::RoleSettings::Sea::NavalStaticGhostApproach))
             GenericHelpers::LogUtil("[SEA][StaticRule] policy rejected",1);
+        // owner 2026-12-17: the pack's synced attack (settings/roles/sea.as NavalPack*).
+        if (!aiMilitaryMgr.SetNavalPackWave(Global::RoleSettings::Sea::NavalPackHoldBand,
+            Global::RoleSettings::Sea::NavalPackWaveBand,
+            Global::RoleSettings::Sea::NavalPackWaitSeconds,
+            Global::RoleSettings::Sea::NavalPackJoinEngaged,
+            Global::RoleSettings::Sea::NavalPackAttackSeconds))
+            GenericHelpers::LogUtil("[SEA][StaticRule] pack wave rejected",1);
         SeaDebug::supported=true;
 	}
 

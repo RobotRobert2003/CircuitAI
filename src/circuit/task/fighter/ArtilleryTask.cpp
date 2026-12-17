@@ -499,6 +499,11 @@ static bool GhostGone(CCircuitAI* circuit, int enemyId)
 	return GhostGoneWhy(circuit, enemyId) != nullptr;
 }
 
+const char* GhostTargetGone(CCircuitAI* circuit, int enemyId)
+{
+	return (circuit != nullptr) ? GhostGoneWhy(circuit, enemyId) : "dead";
+}
+
 /*
  * Owner 2026-11-30 (Mescaline, AI 11 Ambassadors 27838/29986, 25:21-26:12): an
  * Amputator on identified radar stood 1050-1300 away (in range) while the

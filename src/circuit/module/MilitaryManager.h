@@ -160,6 +160,8 @@ public:
 	bool SetNavalStaticPolicy(bool enabled, bool seaOnly, float standoff, float keepOutMargin,
 		int packShips, int ghostVolleys, float ghostApproach);
 	const naval_static::SPolicy& GetNavalStaticPolicy() const { return navalStaticPolicy; }
+	// Owner 2026-12-17: the outranged pack gathers at a ring, then attacks with one command each.
+	bool SetNavalPackWave(float holdBand, float waveBand, int waitSeconds, int joinEngaged, int attackSeconds);
 	bool SetSquadMinimumAttackShips(IUnitTask* task, int minimumShips);
 	bool SetSquadAttackPermission(IUnitTask* task, bool enabled);
 	bool SetSquadNavalFormation(IUnitTask* task, int columns,

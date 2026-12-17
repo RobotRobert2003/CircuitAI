@@ -1714,6 +1714,22 @@ bool CMilitaryManager::SetNavalStaticPolicy(bool enabled, bool seaOnly, float st
 	return true;
 }
 
+bool CMilitaryManager::SetNavalPackWave(float holdBand, float waveBand, int waitSeconds, int joinEngaged, int attackSeconds)
+{
+	// Owner 2026-12-17: the outranged pack's synced attack (control/kernel/NavalStaticRule.h,
+	// ISquadTask::NavalPackWave), like the rocket artillery's synced volley on a heavy.
+	if (!std::isfinite(holdBand) || holdBand < 0.f || !std::isfinite(waveBand) || waveBand < 0.f
+		|| waitSeconds < 0 || joinEngaged < 0 || attackSeconds <= 0) return false;
+	navalStaticPolicy.packHoldBand = holdBand;
+	navalStaticPolicy.packWaveBand = waveBand;
+	navalStaticPolicy.packWaitSeconds = waitSeconds;
+	navalStaticPolicy.packJoinEngaged = joinEngaged;
+	navalStaticPolicy.packAttackSeconds = attackSeconds;
+	circuit->LOG("[SEA][StaticRule] pack wave hold=%.0f band=%.0f wait=%i join=%i attack=%i",
+		holdBand, waveBand, waitSeconds, joinEngaged, attackSeconds);
+	return true;
+}
+
 bool CMilitaryManager::SetSquadMinimumAttackShips(IUnitTask* task, int minimumShips)
 {
 	auto* squad=dynamic_cast<ISquadTask*>(task);

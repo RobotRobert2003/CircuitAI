@@ -945,6 +945,85 @@ bool NavalStaticReaches(CCircuitAI* circuit, const CCircuitDef* own, const AIFlo
 	return true;
 }
 
+// Every armed enemy static that can hit a hull of `def` at `here`, and the keep-out circles
+// (reach + margin) of all but exceptId. One O(enemy infos) pass; GhostReach2D is cached per def.
+static void CollectNavalStatics(CCircuitAI* circuit, const CCircuitDef* def, const AIFloat3& here,
+	const naval_static::SPolicy& policy, int exceptId,
+	std::vector<SNavalStaticSeen>& statics, std::vector<naval_static::SCircle>& circles)
+{
+	statics.clear();
+	circles.clear();
+	if (!policy.enabled) return;
+	for (const auto& kv : circuit->GetEnemyInfos()) {
+		CEnemyInfo* enemy = kv.second;
+		SNavalStaticSeen seen;
+		if (!NavalStaticReaches(circuit, def, here, enemy, policy.seaOnly, seen.own, seen.reach)) continue;
+		seen.enemy = enemy;
+		seen.outranges = naval_static::Outranges(seen.own, seen.reach, policy);
+		statics.push_back(seen);
+		if (enemy->GetId() == exceptId) continue;
+		naval_static::SCircle circle;
+		circle.x = enemy->GetPos().x; circle.z = enemy->GetPos().z;
+		circle.r = seen.reach + policy.keepOutMargin;
+		circles.push_back(circle);
+	}
+}
+
+void CCircuitUnit::NavalPackGather(CEnemyInfo* threat, float ring, int timeout)
+{
+	// ArtySnipeStep's hold ring: on the line from the threat to the hull, `ring` out; the leg bends
+	// round every static's reach (the threat's too). The MOVE is given again only when the spot moves
+	// more than 64 elmos or after 8 s (the artillery's orderUntil), so a held wave sends no churn.
+	if ((threat == nullptr) || (manager == nullptr) || IsMicroBlocked()) return;
+	CCircuitAI* circuit = manager->GetCircuit();
+	const int frame = circuit->GetLastFrame();
+	const AIFloat3 here = GetPos(frame);
+	const AIFloat3& at = threat->GetPos();
+	AIFloat3 dir = here - at;
+	dir.y = 0.f;
+	if (dir.Length2D() > 1.f) dir.Normalize2D(); else dir = AIFloat3(1.f, 0.f, 0.f);
+	AIFloat3 goal(at.x + dir.x * ring, here.y, at.z + dir.z * ring);
+	CTerrainManager::CorrectPosition(goal);
+	static std::vector<SNavalStaticSeen> statics;   // main thread only
+	static std::vector<naval_static::SCircle> circles;
+	const naval_static::SPolicy& policy = circuit->GetMilitaryManager()->GetNavalStaticPolicy();
+	CollectNavalStatics(circuit, circuitDef, here, policy, -1, statics, circles);
+	if (!circles.empty() && naval_static::KeepOut(here.x, here.z, goal.x, goal.z, circles.data(), circles.size())) {
+		CTerrainManager::CorrectPosition(goal);
+	}
+	if (here.SqDistance2D(goal) <= SQUARE(32.f)) goal = here;
+	if ((frame < navalGatherUntil) && (navalGatherGoal.SqDistance2D(goal) <= SQUARE(64.f))) return;
+	navalGatherGoal = goal;
+	navalGatherUntil = frame + FRAMES_PER_SEC * 8;
+	TRY_UNIT(circuit, this,
+		CmdSetMoveState(CCircuitDef::MoveType::HOLD_POS);
+		CmdSetFireState(CCircuitDef::FireType::OPEN);
+		if ((goal.SqDistance2D(here) > 1.f) && circuit->GetTerrainManager()->CanMoveToPos(GetArea(), goal)) {
+			CmdMoveTo(goal, 0, timeout);
+		} else {
+			CmdMoveTo(here, 0, timeout);   // holds without STOP clearing SET_TARGET
+		}
+	)
+}
+
+void CCircuitUnit::NavalPackAttack(CEnemyInfo* threat, int timeout)
+{
+	// The synced release (ArtySnipeStep): one attack command, attack only (right mouse key), the engine
+	// sails to its own range; a ghost gets ground fire on its last seen spot.
+	if ((threat == nullptr) || (manager == nullptr) || IsMicroBlocked()) return;
+	CCircuitAI* circuit = manager->GetCircuit();
+	navalGatherUntil = -1;
+	TRY_UNIT(circuit, this,
+		CmdSetFireState(CCircuitDef::FireType::OPEN);
+		const short opts = UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY;
+		if (threat->IsInRadarOrLOS() && (threat->GetUnit() != nullptr)) {
+			unit->Attack(threat->GetUnit(), opts, timeout);
+		} else {
+			CmdAttackGround(threat->GetPos(), opts, timeout);
+		}
+	)
+}
+
 bool CCircuitUnit::KeepWeaponRange(CEnemyInfo* enemy, int timeout, bool setTarget,
 	const AIFloat3* formationAnchor, float formationAcross, float formationBehind,
 	float formationLegLength, float rangeOverride, float standoffOverride,
@@ -1110,24 +1189,7 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 	const naval_static::SPolicy& policy = circuit->GetMilitaryManager()->GetNavalStaticPolicy();
 	static std::vector<SNavalStaticSeen> statics;   // main thread only (every AI's callbacks run there)
 	static std::vector<naval_static::SCircle> circles;
-	statics.clear();
-	circles.clear();
-	if (policy.enabled) {
-		for (const auto& kv : circuit->GetEnemyInfos()) {
-			CEnemyInfo* enemy = kv.second;
-			SNavalStaticSeen seen;
-			if (!NavalStaticReaches(circuit, circuitDef, here, enemy, policy.seaOnly, seen.own, seen.reach)) continue;
-			seen.enemy = enemy;
-			seen.outranges = naval_static::Outranges(seen.own, seen.reach, policy);
-			statics.push_back(seen);
-			if (enemy->GetId() != packStatic) {
-				naval_static::SCircle circle;
-				circle.x = enemy->GetPos().x; circle.z = enemy->GetPos().z;
-				circle.r = seen.reach + policy.keepOutMargin;
-				circles.push_back(circle);
-			}
-		}
-	}
+	CollectNavalStatics(circuit, circuitDef, here, policy, packStatic, statics, circles);
 	const naval_static::SCircle* keepOut = circles.empty() ? nullptr : circles.data();
 	const std::size_t keepOutCount = circles.size();
 	auto staticOf = [](const CEnemyInfo* enemy) -> const SNavalStaticSeen* {
@@ -1211,6 +1273,8 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 			if (!s.outranges || s.enemy->IsInRadarOrLOS()) continue;
 			auto done = navalGhostDone.find(s.enemy->GetId());
 			if ((done != navalGhostDone.end()) && (done->second == s.enemy->GetData()->GetLastSeen())) continue;
+			// GhostFireStep: no volley at a ghost known dead, seen empty or seen as a wreck.
+			if (GhostTargetGone(circuit, s.enemy->GetId()) != nullptr) continue;
 			const float sq = here.SqDistance2D(s.enemy->GetPos());
 			if ((sq > SQUARE(s.own * policy.standoff + policy.ghostApproach)) || (sq >= ghostSq)) continue;
 			ghost = &s;
@@ -1226,14 +1290,24 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 				navalGhost.target = enemy->GetId();
 				navalGhost.since = frame;
 			}
-			if ((navalGhost.orderFrame >= 0) && (GetFireFrame() >= navalGhost.orderFrame)) {
-				if (navalGhost.firstShot < 0) navalGhost.firstShot = GetFireFrame();
-				navalGhost.lastShot = std::max(navalGhost.lastShot, GetFireFrame());
-			}
+			// GhostFireStep's count: a fire event within reload + 2 s (at least 6 s) of the order is one
+			// volley. The order ends there, so a fast reload adds no volley nobody asked for, and is given
+			// again for the next one. No shot in that window: the order is given again. O(1).
 			const CBattleAnalysis* battle = circuit->GetBattle();
 			const int reloadFrames = (battle != nullptr) ? int(battle->ShotReload(circuitDef) * FRAMES_PER_SEC) : FRAMES_PER_SEC;
-			const bool fired = naval_static::GhostVolleysDone(navalGhost.firstShot, navalGhost.lastShot,
-				policy.ghostVolleys, reloadFrames);
+			const int window = std::max(FRAMES_PER_SEC * 6, reloadFrames + FRAMES_PER_SEC * 2);
+			if (navalGhost.orderFrame >= 0) {
+				if ((GetFireFrame() >= navalGhost.orderFrame) && (GetFireFrame() - navalGhost.orderFrame <= window)) {
+					++navalGhost.volleys;
+					navalGhost.orderFrame = -1;
+					circuit->LOG("[SEA][StaticRule] hull=%i def=%s ghost=%i volley %i/%i",
+						GetId(), circuitDef->GetDef()->GetName(), enemy->GetId(), navalGhost.volleys, policy.ghostVolleys);
+					TRY_UNIT(circuit, this, CmdMoveTo(here, 0, timeout);)   // ends the ground fire
+				} else if (frame - navalGhost.orderFrame > window) {
+					navalGhost.orderFrame = -1;   // no shot: order again
+				}
+			}
+			const bool fired = navalGhost.volleys >= policy.ghostVolleys;
 			if (fired || (frame - navalGhost.since > FRAMES_PER_SEC * 30)) {
 				navalGhostDone[enemy->GetId()] = enemy->GetData()->GetLastSeen();
 				circuit->LOG("[SEA][StaticRule] hull=%i def=%s ghost=%i(%s) %s",
@@ -1267,26 +1341,18 @@ bool CCircuitUnit::DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDec
 						CmdSetFireState(CCircuitDef::FireType::OPEN);
 						CmdAttackGround(at, 0, timeout);
 					)
-					circuit->LOG("[SEA][StaticRule] hull=%i def=%s ghost=%i(%s) fires %i volleys from %.0f (own %.0f, its %.0f)",
-						GetId(), circuitDef->GetDef()->GetName(), enemy->GetId(), enemy->GetCircuitDef()->GetDef()->GetName(),
-						policy.ghostVolleys, distance, ghost->own, ghost->reach);
+					if (navalGhost.volleys == 0) {
+						circuit->LOG("[SEA][StaticRule] hull=%i def=%s ghost=%i(%s) fires %i volleys from %.0f (own %.0f, its %.0f)",
+							GetId(), circuitDef->GetDef()->GetName(), enemy->GetId(), enemy->GetCircuitDef()->GetDef()->GetName(),
+							policy.ghostVolleys, distance, ghost->own, ghost->reach);
+					}
 				}
 				record(enemy, ghost->own, true, "hull outcome", "ghost static: volleys from true reach");
 				return true;
 			}
 		}
 	}
-	if (selected == nullptr) {
-		// The task's pack target comes first: an attack pack goes in together, not on its own picks.
-		const SNavalStaticSeen* pack = ((fallback != nullptr) && (fallback->GetId() == packStatic)) ? staticOf(fallback) : nullptr;
-		if (pack != nullptr && fallback->IsInRadarOrLOS()) {
-			const bool inRange = here.SqDistance2D(fallback->GetPos()) <= SQUARE(std::max(pack->own, 1.f));
-			keepRange(fallback, inRange);
-			logRule(fallback, pack, "attack pack: closes in with the pack");
-			record(fallback, pack->own, true, "hull outcome", "attack pack on a static that outranges this hull");
-			return true;
-		}
-	}
+
 	if (selected == nullptr) {
 		// Gather-only defense may close on a radar contact without emitting
 		// SET_TARGET before the ship can fire it. This keeps the finite wave

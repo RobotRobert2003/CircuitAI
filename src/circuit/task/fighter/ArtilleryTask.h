@@ -33,6 +33,8 @@ bool GhostFireStep(CCircuitAI* circuit, CCircuitUnit* unit, const springai::AIFl
 		SGhostApproach* approach = nullptr);
 // The unit leaves this ghost until it is seen again (GhostDone for its dark period).
 void GhostFireGiveUp(CCircuitAI* circuit, CCircuitUnit* unit, int enemyId, const char* why);
+// Why a ghost image is no target any more ("dead", "seen empty", "wreck"), else nullptr (GhostGoneWhy).
+const char* GhostTargetGone(CCircuitAI* circuit, int enemyId);
 // Owner 2026-12-04: call allies (ally-team snipe registry) on the porc blocking a firing stand.
 void GhostRallyCall(CCircuitAI* circuit, const CCircuitUnit* unit, int threat, const springai::AIFloat3& pos, int frame);
 // True (and the ghost given up) once the unit has been closing on enemyId for 30 s.

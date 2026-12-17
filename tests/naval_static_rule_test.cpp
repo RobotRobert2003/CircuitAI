@@ -103,12 +103,28 @@ static void TestGhostVolleys()
 	CHECK(GhostVolleysDone(-1, -1, 0, 39));
 }
 
+static void TestPackWave()
+{
+	SPolicy p;   // packShips 5
+	// fewer than packShips at the ring: hold, whatever else
+	CHECK(PackWaveRelease(4, 0, true, 100000, 600, p) == WaveGo::HOLD);
+	// all of them at the ring, none sailing in: go
+	CHECK(PackWaveRelease(5, 0, false, 0, 600, p) == WaveGo::ALL);
+	// one more sailing in: wait for it, unless one was hit or the wait ran out
+	CHECK(PackWaveRelease(6, 1, false, 30, 600, p) == WaveGo::HOLD);
+	CHECK(PackWaveRelease(6, 1, true, 30, 600, p) == WaveGo::HIT);
+	CHECK(PackWaveRelease(6, 1, false, 600, 600, p) == WaveGo::WAITED);
+	p.packShips = 0;   // no pack ever
+	CHECK(PackWaveRelease(9, 0, false, 0, 600, p) == WaveGo::HOLD);
+}
+
 int main()
 {
 	TestOutranges();
 	TestPack();
 	TestKeepOut();
 	TestGhostVolleys();
+	TestPackWave();
 	if (failures == 0) std::printf("naval_static_rule_test: all passed\n");
 	return failures == 0 ? 0 : 1;
 }

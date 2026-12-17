@@ -10,6 +10,7 @@
  *   reach, unless its task attacks that static with at least `packShips` such hulls at once.
  * - A hull that outranges a static engages it from `standoff` x its true reach, and fires
  *   `ghostVolleys` volleys at its ghost image (out of radar and LOS) like artillery does.
+ * - A pack gathers outside the reach first and goes in with one attack command each, in one frame.
  *
  * KeepOut bends one MOVE leg so it never enters a forbidden reach circle. No engine calls,
  * no allocation: O(passes x circles). Test: tests/naval_static_rule_test.cpp.
@@ -32,7 +33,26 @@ struct SPolicy {
 	int packShips = 5;           // outranged hulls that may attack a static together at once
 	int ghostVolleys = 2;        // volleys at a ghost image, per dark period
 	float ghostApproach = 600.f; // a ghost farther than ring + this is not walked to
+	// Owner 2026-12-17: the pack attacks like rocket artillery on a heavy (ArtySnipeStep synced volley):
+	// outranged hulls gather at a ring packHoldBand outside the keep-out circle, then all get one attack
+	// command in the same frame.
+	float packHoldBand = 150.f;  // the gathering ring: static reach + keepOutMargin + this
+	float packWaveBand = 500.f;  // a hull within ring + this is sailing in: the wave waits for it
+	int packWaitSeconds = 20;    // packShips at the ring go after this long even with more sailing in
+	int packJoinEngaged = 2;     // a hull reaching the ring later joins once this many fired hulls fight
+	int packAttackSeconds = 30;  // the wave's attack order lasts this long, then is renewed or the pack falls back
 };
+
+// Why a gathered wave goes now (ArtySnipeStep stage 2: all at the ring, one was hit, or the wait ran out).
+enum class WaveGo { HOLD, ALL, HIT, WAITED };
+inline WaveGo PackWaveRelease(int atRing, int sailingIn, bool hit, int heldFrames, int waitFrames, const SPolicy& policy)
+{
+	if ((policy.packShips <= 0) || (atRing < policy.packShips)) return WaveGo::HOLD;   // PackAllowed
+	if (sailingIn <= 0) return WaveGo::ALL;
+	if (hit) return WaveGo::HIT;
+	if (heldFrames >= waitFrames) return WaveGo::WAITED;
+	return WaveGo::HOLD;
+}
 
 inline bool Outranges(float ownReach, float staticReach, const SPolicy& policy)
 {

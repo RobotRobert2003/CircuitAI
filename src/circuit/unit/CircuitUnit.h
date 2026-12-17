@@ -262,6 +262,11 @@ public:
 		float formationAcross = 0.f, float formationBehind = 0.f,
 		float formationLegLength = 0.f, float rangeOverride = 0.f, float standoffOverride = 0.f,
 		const naval_static::SCircle* keepOut = nullptr, std::size_t keepOutCount = 0);
+	// Owner 2026-12-17: the outranged pack's wave (ISquadTask::NavalPackWave), modelled on the rocket
+	// artillery's synced volley: sail to the gathering ring (radius `ring` round the threat) and hold
+	// there, never into any static's reach; then the one attack command each hull of the wave gets.
+	void NavalPackGather(CEnemyInfo* threat, float ring, int timeout);
+	void NavalPackAttack(CEnemyInfo* threat, int timeout);
 	bool DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDecision* diagnostic = nullptr,
 		const springai::AIFloat3* formationAnchor = nullptr,
 		float formationAcross = 0.f, float formationBehind = 0.f,
@@ -354,7 +359,11 @@ private:
 	int lineBlockLog = -100000;  // owner 2026-12-16: KeepWeaponRange flat-gun "no clear shot" log, 10 s apart
 	// Owner 2026-12-16 naval static rule: the ghost this hull fires volleys at, and the ghosts it is done
 	// with (enemy id -> that enemy's last-seen frame then: done until it is seen again). Bounded: pruned at 64.
-	struct SNavalGhost { int target = -1; int orderFrame = -1; int firstShot = -1; int lastShot = -1; int since = -1; };
+	// Owner 2026-12-17 (GhostFireStep): each fire event after an ATTACK_GROUND order is one volley; the
+	// order ends there (a fast reload adds none unasked) and is given again until `volleys` reach the limit.
+	struct SNavalGhost { int target = -1; int orderFrame = -1; int volleys = 0; int since = -1; };
+	springai::AIFloat3 navalGatherGoal;   // owner 2026-12-17: the pack wave's last gathering MOVE
+	int navalGatherUntil = -1;            // and when it may be given again unchanged
 	SNavalGhost navalGhost;
 	std::unordered_map<int, int> navalGhostDone;
 	int navalStaticLog = -100000;  // [SEA][StaticRule] hull log, 10 s apart
