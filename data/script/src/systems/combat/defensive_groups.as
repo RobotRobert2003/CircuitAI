@@ -24,6 +24,7 @@ namespace DefensiveGroups {
         int kind = 0, target = -1, squad = -1, started = -1, seen = -1, leader = -1;
         int launchAt = -1, lastReady = -100000, lastArty = -100000, lane = -1;
         int lastCall = -100000;
+        int areaRepairs = 0;   // repair-with-area orders the crew opened (log only)
         int guard = -1, artyFactory = -1;
         array<int> triedLanes;
         bool relocating = false, relocationSent = false, needsArtillery = false;
@@ -1194,6 +1195,27 @@ namespace DefensiveGroups {
             }
             if (damaged.find(worst)<0) { damaged.insertAt(0,worst); hp.insertAt(0,0.0f); }
         }
+        // Owner 2026-12-17: "area-repair for 3+ rezbots at the same time": a crew of RepairAreaMin+ bots works in
+        // teams of at least RepairAreaMin, each team on one shared repair-with-area order that starts on its own
+        // damaged member and then repairs whatever else is damaged in the area (engine area repair). Smaller
+        // crews keep one member per bot. A bot stays on its team target while that target still needs it.
+        int teams=0; AIFloat3 areaAt=centre; float areaRadius=0.0f;
+        if (damaged.length()>0 && int(op.crew.length())>=Global::DefensiveGroups::RepairAreaMin) {
+            teams=AiMax(1,AiMin(int(damaged.length()),int(op.crew.length())/AiMax(1,Global::DefensiveGroups::RepairAreaMin)));
+            for (uint i=0; i<damaged.length(); ++i) {
+                CCircuitUnit@ m=ai.GetTeamUnit(damaged[i]);
+                if (m !is null) areaRadius=AiMax(areaRadius,sqrt(m.GetPos(ai.frame).SqDistance2D(centre)));
+            }
+            areaRadius+=Global::DefensiveGroups::RepairAreaPad;
+        }
+        array<int> teamTarget, teamCount;
+        for (int t=0; t<teams; ++t) { teamTarget.insertLast(damaged[uint(t)]); teamCount.insertLast(0); }
+        const int perTeam=teams>0 ? (int(op.crew.length())+teams-1)/teams : 0;
+        if (teams>0) for (uint k=0; k<op.crew.length(); ++k) {
+            const int t=teamTarget.find(op.crew[k].target);
+            if (t>=0 && teamCount[uint(t)]<perTeam) ++teamCount[uint(t)];
+            else op.crew[k].target=-2;   // re-seated below (-2: not -1, so the change is seen)
+        }
         // A rez bot keeps a member it is still repairing (no task churn); free ones take the most damaged
         // member nobody repairs yet, else share the list from the top.
         array<int> taken;
@@ -1202,7 +1224,14 @@ namespace DefensiveGroups {
         for (uint k=0; k<op.crew.length(); ++k) {
             Crew@ c=op.crew[k]; CCircuitUnit@ u=ai.GetTeamUnit(c.id); if (u is null) continue;
             int repair=-1;
-            if (damaged.length()>0) {
+            if (teams>0) {
+                if (teamTarget.find(c.target)>=0) repair=c.target;
+                else {
+                    uint best=0; for (uint t=1; t<teamCount.length(); ++t) if (teamCount[t]<teamCount[best]) best=t;
+                    repair=teamTarget[best]; ++teamCount[best];
+                }
+            }
+            else if (damaged.length()>0) {
                 if (c.target>=0 && damaged.find(c.target)>=0) repair=c.target;
                 else {
                     for (uint i=0; i<damaged.length() && repair<0; ++i) if (taken.find(damaged[i])<0) repair=damaged[i];
@@ -1225,7 +1254,19 @@ namespace DefensiveGroups {
                     for (uint j=0; j<op.crew.length() && c.task is null; ++j)
                         if (j!=k && op.crew[j].target==repair && op.crew[j].task !is null && !op.crew[j].task.IsDead()
                             && op.crew[j].task.GetType()==int(Task::Type::BUILDER)) @c.task=op.crew[j].task;
-                    if (c.task is null) @c.task=aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH,target,10*SECOND));
+                    if (c.task is null) {
+                        @c.task=aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH,target,10*SECOND));
+                        if (c.task !is null && teams>0) {
+                            // The engine refuses a first target outside the disc: centre it on the target when the
+                            // squad's damaged spread does not reach it.
+                            const AIFloat3 at=target.GetPos(ai.frame);
+                            const bool inside=sqrt(at.SqDistance2D(areaAt))+48.0f<=AiMin(areaRadius,1000.0f);
+                            aiBuilderMgr.SetRepairArea(c.task,inside ? areaAt : at,inside ? areaRadius : AiMax(areaRadius,300.0f));
+                            ++op.areaRepairs;
+                            Log(op.key+" crew area repair #"+op.areaRepairs+" on "+repair+" r="+int(inside ? areaRadius : AiMax(areaRadius,300.0f))
+                                +" teams="+teams+" crew="+op.crew.length()+" damaged="+damaged.length());
+                        }
+                    }
                 }
                 else @c.task=aiBuilderMgr.EnqueueGroupFollow(u.id,96.0f,false,rear);
                 c.target=repair; c.sent=rear;

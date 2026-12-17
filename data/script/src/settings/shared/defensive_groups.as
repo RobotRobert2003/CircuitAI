@@ -244,6 +244,11 @@ namespace Global { namespace DefensiveGroups {
     // CrewPerUnits members, CrewMin..CrewMax; allied rez-bot donations are asked whenever the crew is short of
     // that (was: only below CrewMin, max 6, all on the single most damaged unit).
     int CrewMin = 3, CrewMax = 12;
+    // Owner 2026-12-17: "area-repair for 3+ rezbots at the same time": a crew of this many bots or more works in
+    // teams of at least this many, each on one shared repair-with-area order; the area covers the squad's damaged
+    // members plus RepairAreaPad elmos (engine clamps to 128-1000).
+    int RepairAreaMin = 3;
+    float RepairAreaPad = 150.0f;
     int CrewPerUnits = 3;
     float CrewBehind = 250.0f;
     int LaneSearchSteps = 2;
@@ -285,7 +290,9 @@ namespace Global { namespace DefensiveGroups {
     // none is left for SalvageDoneSeconds) and then goes back to ordinary rez bot work. Unit names checked against
     // language/en/units.json 2026-12-16: Lazarus armrectr, Graverobber cornecro, Zagreus legrezbot.
     bool Salvage = true;
-    int SalvageMin = 2, SalvageMax = 6;
+    // Owner 2026-12-17: "area rez for 3+ rezbots simultaneously, and area reclaim for 3+ rezbots simultaneously":
+    // a salvage crew has at least 3 bots, and when one opens or joins an area order every free crew bot joins it.
+    int SalvageMin = 3, SalvageMax = 6;
     int SalvagePerUnits = 8;
     float SalvageBehind = 450.0f;
     float SalvageRadius = 1000.0f;

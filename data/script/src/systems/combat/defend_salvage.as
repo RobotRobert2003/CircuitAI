@@ -41,6 +41,7 @@ namespace DefendSalvage {
     array<Crew@> crews;
     array<IUnitTask@> orders;   // rez bot factory orders in flight
     int nextTick = 0;
+    bool pulling = false;   // Search is pulling the crew onto one order (no nested pull)
 
     void Log(const string &in s) { if (Global::DefensiveGroups::SalvageLog>0) GenericHelpers::LogUtil("[DefendSalvage] "+s,1); }
     bool On() { return DefensiveGroups::Enabled() && Global::DefensiveGroups::Salvage; }
@@ -166,6 +167,22 @@ namespace DefendSalvage {
         aiBuilderMgr.AssignTask(u,t);
         Log("crew "+c.key+" bot "+b.id+" "+(b.rez ? "resurrects" : "reclaims")+" at "+P(b.at)+" (mode "+mode
             +", "+(job !is null ? ""+job.GetUnits().length() : "?")+" on the order)");
+        // Owner 2026-12-17: area rez / area reclaim "for 3+ rezbots simultaneously": the crew's free bots (on the
+        // follow walk or between jobs) join the same order now, not at their own next scan. O(crew).
+        if (!pulling && int(c.bots.length())>=Global::DefensiveGroups::SalvageMin) {
+            pulling=true;
+            for (uint k=0; k<c.bots.length(); ++k) {
+                Bot@ o=c.bots[k];
+                if (o is b || o.job) continue;
+                CCircuitUnit@ ou=ai.GetTeamUnit(o.id);
+                if (ou is null || ou.task is null) continue;
+                const int type=ou.task.GetType();
+                if (type==int(Task::Type::PLAYER) || type==int(Task::Type::RETREAT) || ou.task.IsExternalControlled()) continue;
+                o.nextScan=ai.frame+AiMax(1,Global::DefensiveGroups::SalvageScanSeconds)*SECOND;
+                Search(c,o,ou,mode);
+            }
+            pulling=false;
+        }
         return true;
     }
 
