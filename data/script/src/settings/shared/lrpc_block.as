@@ -25,6 +25,18 @@ namespace LrpcBlock {
     // block that stands. 0 off; 2 = between the first and the second lolcannon.
     int BeforeLolCannon = 2;
     int BeforeLolCannonHoldSeconds = 2400;
+    // Owner 2026-12-17: once the first block stands, TECH builds a second block while at least one of its
+    // gantries stands (checked before the second program begins; it finishes if the gantries die later).
+    // Same gate, anchor rules, layout, safety checks and crew as the first; its site is at least
+    // max(SecondMinElmos, half the map's wide side) from the first block, or, when no site that far
+    // exists, at least the smaller of the two. The wide side is the map dimension each team's start
+    // positions are spread across most (within the team, not the gap between the teams). Anchors are tried in the usual order (enemy
+    // heavy defences nearest home, then other armed structures, then enemy starts), at most
+    // SecondAnchors of them per search. Every later block (the one before lolcannon 2) keeps the same
+    // distance from the first block. false: no second block from the gantry rule.
+    bool SecondWhileGantry = true;
+    float SecondMinElmos = 2000.0f;
+    int SecondAnchors = 8;
     // the gate: our 10 s minimum metal income (Economy::GetMinMetalIncomeLast10s)
     float MetalIncomeGate = 500.0f;    // owner 2026-12-06: between the first gantry and the lolcannon gate (600)
     float MinEnergyIncome = 0.0f;      // none asked; each shot costs 5000-6000 energy
