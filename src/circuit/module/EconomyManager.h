@@ -672,7 +672,7 @@ private:
 	int mexSeaLaneMirror = -1;  // -1 = auto, 0 = z flip, 1 = x flip, 2 = through the centre
 	std::vector<springai::AIFloat3> mexSeaLaneKeep;
 	float mexSeaLaneKeepRadius = 0.f;  // owner 2026-12-17 Serene Caldera: nearest lane, no distance cap, no guard
-	std::string mexSeaLaneLogged;
+	std::string mexSeaLaneLogged, mexSeaLaneRoutesLogged;
 	std::string mexSeaLaneDiag;
 	void ComputeMexSeaLanes(std::vector<int>& owner);
 	std::vector<SMexEnemy> mexEnemies;

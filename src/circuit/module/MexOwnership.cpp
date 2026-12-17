@@ -1,5 +1,6 @@
 #include "module/EconomyManager.h"
 #include <algorithm>
+#include <functional>
 #include <iterator>
 #include "resource/MexNavigation.h"
 #include "resource/MetalManager.h"
@@ -740,8 +741,14 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
     struct SLane { int team; std::vector<float> own; std::vector<char> band; std::vector<float> reach; };
     std::vector<SLane> lanes;
     const auto wet = [&](int i) { const auto& q = data->sector[i]; return q.isWater || q.minElevation < -10.f; };
+    // Owner 2026-12-17: a lane is sailable by every ship, so it runs through
+    // sectors that are deep all over (15 = BAR's submarine and huge-ship
+    // minimum), banking round islands instead of over their shallows. Where
+    // no such route joins the two ends (a narrow river), it falls back to any
+    // sector with water 10 deep.
+    const auto deep = [&](int i) { return data->sector[i].maxElevation <= -15.f; };
     const auto cost = [&](int a, int b) { return std::sqrt(data->sector[a].position.SqDistance2D(data->sector[b].position)); };
-    const auto seedsNear = [&](const std::vector<AIFloat3>& points) {
+    const auto seedsNear = [&](const std::vector<AIFloat3>& points, const std::function<bool(int)>& open) {
         std::vector<std::pair<int, float>> seeds;
         const int r = int(2048.f / pitch) + 1;
         for (const auto& h : points) {
@@ -751,7 +758,7 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
             for (int z = std::max(0, cz - r); z <= std::min(height - 1, cz + r); ++z)
                 for (int x = std::max(0, cx - r); x <= std::min(width - 1, cx + r); ++x) {
                     const int i = z * width + x;
-                    if (!wet(i)) continue;
+                    if (!open(i)) continue;
                     const auto& q = data->sector[i].position;
                     const float d = std::hypot(q.x - h.x, q.z - h.z);
                     if (d < nearest) { nearest = d; chosen = i; }
@@ -760,41 +767,59 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
         }
         return seeds;
     };
+    std::string routes;
     for (const auto& [team, claim] : mexClaims) {
         auto* cdefLog = circuit->GetCircuitDefSafe(claim.classDef);
         claimsText += utils::int_to_string(team) + ":" + (cdefLog ? cdefLog->GetDef()->GetName() : std::string("?"));
         const auto note = [&](const std::string& why) { claimsText += ":" + why + " "; };
         if (MexTheatreKind(claim.classDef) != mex_territory::NAVAL) { note("kind"); continue; }
         const int mirror = mirrorHarbour(claim.start);
-        SMexField& enemy = mexSeaEnemyFields[mirror];
-        if (enemy.revision != data->heightRevision || enemy.distance.size() != cells) {
-            const auto seeds = seedsNear({harbours[mirror]});
-            enemy.revision = data->heightRevision; enemy.definition = -1;
-            if (seeds.empty()) enemy.distance.assign(cells, mex_navigation::Unreachable);
-            else enemy.distance = mex_navigation::DistancesMulti(width, height, seeds, wet, cost);
-        }
-        const auto ownSeeds = seedsNear({claim.start});
-        if (ownSeeds.empty()) { note("noOwnWater"); continue; }
-        SMexField own;
-        own.distance = mex_navigation::DistancesMulti(width, height, ownSeeds, wet, cost);
-        if (own.distance.size() != cells || enemy.distance.size() != cells) { note("size"); continue; }
+        std::vector<float> ownDistance;
+        const std::vector<float>* enemyDistance = nullptr;
         float shortest = mex_navigation::Unreachable;
-        for (std::size_t i = 0; i < cells; ++i) {
-            const float sum = own.distance[i] + enemy.distance[i];
-            if (std::isfinite(sum)) shortest = std::min(shortest, sum);
-        }
-        if (!std::isfinite(shortest)) {
+        std::string why;
+        for (int pass = 0; pass < 2 && !std::isfinite(shortest); ++pass) {
+            const std::function<bool(int)> open = pass == 0 ? std::function<bool(int)>(deep) : std::function<bool(int)>(wet);
+            SMexField& enemy = mexSeaEnemyFields[mirror + pass * 1000];
+            if (enemy.revision != data->heightRevision || enemy.distance.size() != cells) {
+                const auto seeds = seedsNear({harbours[mirror]}, open);
+                enemy.revision = data->heightRevision; enemy.definition = -1;
+                if (seeds.empty()) enemy.distance.assign(cells, mex_navigation::Unreachable);
+                else enemy.distance = mex_navigation::DistancesMulti(width, height, seeds, open, cost);
+            }
+            const auto ownSeeds = seedsNear({claim.start}, open);
+            if (ownSeeds.empty()) { why = "noOwnWater"; continue; }
+            ownDistance = mex_navigation::DistancesMulti(width, height, ownSeeds, open, cost);
+            if (ownDistance.size() != cells || enemy.distance.size() != cells) { why = "size"; continue; }
+            for (std::size_t i = 0; i < cells; ++i) {
+                const float sum = ownDistance[i] + enemy.distance[i];
+                if (std::isfinite(sum)) shortest = std::min(shortest, sum);
+            }
+            if (std::isfinite(shortest)) { enemyDistance = &enemy.distance; why = pass == 0 ? "deep" : "shallow"; break; }
             int ownFinite = 0, enemyFinite = 0;
-            for (std::size_t i = 0; i < cells; ++i) { ownFinite += std::isfinite(own.distance[i]); enemyFinite += std::isfinite(enemy.distance[i]); }
-            note("apart:" + utils::int_to_string(ownFinite) + "/" + utils::int_to_string(enemyFinite));
-            continue;
+            for (std::size_t i = 0; i < cells; ++i) { ownFinite += std::isfinite(ownDistance[i]); enemyFinite += std::isfinite(enemy.distance[i]); }
+            why = "apart:" + utils::int_to_string(ownFinite) + "/" + utils::int_to_string(enemyFinite);
         }
-        note("ok:" + utils::int_to_string(int(shortest)) + ">" + utils::int_to_string(int(harbours[mirror].x)) + "," + utils::int_to_string(int(harbours[mirror].z)));
-        SLane lane{team, std::move(own.distance), std::vector<char>(cells, 0), {}};
+        if (enemyDistance == nullptr) { note(why); continue; }
+        note("ok:" + why + ":" + utils::int_to_string(int(shortest)) + ">" + utils::int_to_string(int(harbours[mirror].x)) + "," + utils::int_to_string(int(harbours[mirror].z)));
+        SLane lane{team, std::move(ownDistance), std::vector<char>(cells, 0), {}};
         const float limit = shortest * (1.f + mexSeaLaneSlack);
+        std::vector<std::pair<float, int>> path;
         for (std::size_t i = 0; i < cells; ++i) {
-            const float sum = lane.own[i] + enemy.distance[i];
-            if (std::isfinite(sum) && sum <= limit) { lane.band[i] = 1; ++nBand; }
+            const float sum = lane.own[i] + (*enemyDistance)[i];
+            if (!std::isfinite(sum)) continue;
+            if (sum <= limit) { lane.band[i] = 1; ++nBand; }
+            if (sum <= shortest * 1.0005f) path.emplace_back(lane.own[i], int(i));
+        }
+        // The route itself, for the plot: every ~256 elmos along it.
+        std::sort(path.begin(), path.end());
+        routes += " " + utils::int_to_string(team) + ":";
+        float last = -1e9f;
+        for (const auto& [d, i] : path) {
+            if (d - last < 256.f) continue;
+            last = d;
+            const auto& q = data->sector[i].position;
+            routes += utils::int_to_string(int(q.x)) + "," + utils::int_to_string(int(q.z)) + ";";
         }
         if (mexSeaLaneArchipelago) {
             // Distance over the whole map (land and sea) to the band: the
@@ -804,6 +829,10 @@ void CEconomyManager::ComputeMexSeaLanes(std::vector<int>& owner) {
             lane.reach = mex_navigation::DistancesMulti(width, height, bandSeeds, [](int) { return true; }, cost);
         }
         lanes.push_back(std::move(lane));
+    }
+    if (routes != mexSeaLaneRoutesLogged) {
+        mexSeaLaneRoutesLogged = routes;
+        circuit->LOG("[SEA] lane routes team=%i%s", circuit->GetTeamId(), routes.c_str());
     }
     nLane = int(lanes.size());
     if (lanes.empty()) return;
