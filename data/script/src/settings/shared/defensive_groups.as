@@ -221,6 +221,37 @@ namespace Global { namespace DefensiveGroups {
     // in the template). 0 = off.
     int ShelledLaunchSeconds = 8;
     float ShelledMetalShare = 0.5f;
+    // Owner 2026-12-18 (Thermal Shock: comm-9680 and comm-21121 launched five times with 0-7 units at the rally
+    // against a dozen Centurions; the committed members walked in one by one and died piecemeal): the coalition
+    // fallback, the gather timeout and the shelled launch also need LaunchRallyShare of the unit need standing at
+    // the rally, and the shelled launch counts rally metal only. 0 = off (committed units anywhere count).
+    float LaunchRallyShare = 1.0f;
+    // A coalition responder still mustering after the leader's go gets the go repeated only once LateBatchMin of
+    // its units stand at its rally (all of its committed units when it has fewer). 0 = off (sent in at once).
+    int LateBatchMin = 5;
+    // Owner 2026-12-18 Deep Push (Moonshine Run: human 0 struck deep with the commander, T1.5 porc and Centurions;
+    // "AI is responding with a high bonus and multiple AI, so it should be able to overwhelm"). Per Commander
+    // Intercept, every DeepSampleSeconds: depth = how far past Boundary toward our start the push stands (0 at the
+    // boundary, 1 at our start), and the enemy armed structures within DeepPorcRadius of it.
+    //  - each such structure counts DeepPorcCount escort units and DeepPorcWeight x its metal;
+    //  - the unit and metal need grow x (1 + DeepBoost x deepest depth);
+    //  - InterceptFronts + DeepExtraLanes x deepest depth FRONT lanes answer;
+    //  - with porc there, ground labs keep DeepAntiPorcShare of the group in DeepAntiPorc (they outrange Beamer 490,
+    //    Twin Guard 490, Cacophony 575, Warden and Overwatch 620);
+    //  - with porc there or a push deeper than DeepHoldDepth, the intercept ends only past Boundary + DeepChase.
+    bool DeepPush = true;
+    int DeepSampleSeconds = 3;
+    float DeepPorcRadius = 1200.0f;
+    int DeepPorcCount = 2;
+    float DeepPorcWeight = 1.5f;
+    float DeepBoost = 1.0f;
+    int DeepExtraLanes = 2;
+    float DeepHoldDepth = 0.3f;
+    float DeepChase = 0.15f;
+    float DeepAntiPorcShare = 0.35f;
+    // Shellshocker, Wolverine, Lance (T1); Mauser, Quaker, Cleaver, Sheldon, Hound, Arquebus (T2): units.json 12-18
+    array<string> DeepAntiPorc = {"armart", "corwolv", "legrail", "armmart", "cormart", "legamcluster", "cormort",
+        "armfido", "legsrail"};
     // Owner 2026-12-06: a launched intercept whose commander has been out of sight this long becomes a lane
     // battlegroup (Frontline Assault down its lane) instead of waiting at the last sighting. 0 = off.
     int InterceptLostSeconds = 45;

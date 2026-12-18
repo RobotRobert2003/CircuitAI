@@ -48,6 +48,10 @@ namespace DefensiveGroups {
         int enemyCount = 0, lastStatus = -100000;
         bool antiSpam = false;      // owner 2026-12-11: the push is heavy in Centurion + Pounder (AntiSpamHeavy)
         int antiSpamAt = -100000, antiSpamLog = -100000;
+        // Owner 2026-12-18 Deep Push (DeepScan): how far past the boundary toward our start the push stands
+        // (0..1, and the deepest seen), and the enemy armed structures standing at it.
+        float depth = 0.0f, deepest = 0.0f, porcMetal = 0.0f;
+        int porcCount = 0, deepAt = -100000, deepLog = -100000;
         array<int> fronts, members;
         array<Crew@> crew;
         dictionary ready;
@@ -733,7 +737,10 @@ namespace DefensiveGroups {
                 // and held them 20 min waiting for a go that had already gone). A responder still mustering after
                 // we launched missed the go: repeat it so it joins the fight now.
                 if (Global::DefensiveGroups::Coalition && op.leader==ai.teamId && op.launched && from!=ai.teamId
-                    && ready.committed!=0 && ai.frame-op.lastLateGo>=3*SECOND) {   // an empty squad has nothing to send
+                    && ready.committed!=0 && ai.frame-op.lastLateGo>=3*SECOND   // an empty squad has nothing to send
+                    // Owner 2026-12-18 (Thermal Shock): a late responder goes in a batch, not one unit at a time.
+                    && (Global::DefensiveGroups::LateBatchMin<=0
+                        || ready.count>=AiMin(Global::DefensiveGroups::LateBatchMin,ready.committed>=0 ? ready.committed : ready.count))) {
                     op.lastLateGo=ai.frame;
                     AiSendMessage(MSG+"|go|"+op.key+"|"+AiMax(ai.frame,op.launchAt));
                     Log(op.key+" coalition: team "+from+" still musters after the go; sends it in now");
@@ -880,6 +887,59 @@ namespace DefensiveGroups {
         }
         op.antiSpam=heavy;
         return heavy;
+    }
+    // Owner 2026-12-18 (Moonshine Run: human 0 struck deep with the commander, Beamers and Centurions; "AI is
+    // responding with a high bonus and multiple AI, so it should be able to overwhelm"). Once per
+    // DeepSampleSeconds per operation: the push's depth past Boundary (0 at the boundary, 1 at our start) and the
+    // enemy armed structures within DeepPorcRadius of it. O(ground contacts), else O(1).
+    void DeepScan(Operation@ op) {
+        if (!Global::DefensiveGroups::DeepPush || op.kind!=1
+            || ai.frame-op.deepAt<Global::DefensiveGroups::DeepSampleSeconds*SECOND) return;
+        op.deepAt=ai.frame;
+        const float b=Global::DefensiveGroups::Boundary;
+        const float ex=op.enemy.x-op.home.x, ez=op.enemy.z-op.home.z, len2=ex*ex+ez*ez;
+        if (op.home.x>=0.0f && op.enemy.x>=0.0f && len2>1.0f && b>0.0f) {
+            const float progress=((op.site.x-op.home.x)*ex+(op.site.z-op.home.z)*ez)/len2;
+            op.depth=AiMax(0.0f,AiMin(1.0f,(b-progress)/b));
+            op.deepest=AiMax(op.deepest,op.depth);
+        }
+        const float r=Global::DefensiveGroups::DeepPorcRadius, r2=r*r;
+        float metal=0.0f; int count=0;
+        const int contacts=aiBattle.GetGroundContactCount();
+        for (int i=0; i<contacts; ++i) {
+            if (aiBattle.GetGroundContactKind(i)!=0 || MapHelpers::SqDist(op.site,aiBattle.GetGroundContactPos(i))>r2) continue;
+            CCircuitDef@ d=ai.GetCircuitDef(aiBattle.GetGroundContactDefId(i));
+            if (d is null || d.IsMobile() || d.IsAbleToFly() || d.GetMaxRange()<=0.0f) continue;
+            ++count; metal+=d.costM;
+        }
+        const bool changed=count!=op.porcCount;
+        op.porcCount=count; op.porcMetal=metal;
+        if (changed || ai.frame-op.deepLog>=30*SECOND) {
+            op.deepLog=ai.frame;
+            Log(op.key+" deep push: depth "+int(op.depth*100.0f+0.5f)+"% (deepest "+int(op.deepest*100.0f+0.5f)+"%), "
+                +count+" enemy structure(s) "+int(metal)+" metal within "+int(r)+" of the push");
+        }
+    }
+    // The commander boundary this operation ends at: farther once the push was deep or brought porc.
+    float DeepBoundary(Operation@ op) {
+        const bool hold=Global::DefensiveGroups::DeepPush && op.kind==1
+            && (op.porcCount>0 || op.deepest>=Global::DefensiveGroups::DeepHoldDepth);
+        return Global::DefensiveGroups::Boundary+(hold ? Global::DefensiveGroups::DeepChase : 0.0f);
+    }
+    // With enemy porc at the push, ground labs keep DeepAntiPorcShare of the group in units that outrange it.
+    // O(A x (members + tickets)) per ground lab ask.
+    IUnitTask@ DeepAntiPorcTask(Operation@ op,CCircuitUnit@ f) {
+        if (!Global::DefensiveGroups::DeepPush || op.porcCount<=0) return null;
+        const array<string>@ kinds=@Global::DefensiveGroups::DeepAntiPorc;
+        if (float(CountKinds(op,kinds)+1)>Global::DefensiveGroups::DeepAntiPorcShare*float(MixTotal(op)+1)+0.001f) return null;
+        string best=""; int fewest=0x7fffffff;
+        for (uint k=0; k<kinds.length(); ++k) {
+            CCircuitDef@ d=ai.GetCircuitDef(kinds[k]);
+            if (d is null || !f.circuitDef.CanBuild(d) || !MixAllows(op,kinds[k])) continue;
+            const int have=Count(op,kinds[k]);
+            if (have<fewest) { fewest=have; best=kinds[k]; }
+        }
+        return best=="" ? null : Recruit(op,f,best);
     }
     int AntiSpamPreyCount(Operation@ op) {
         int prey=0;
@@ -1066,6 +1126,9 @@ namespace DefensiveGroups {
                 const bool gantry=UnitHelpers::IsGantryLab(n);
                 const bool ground=UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n) || Vehicle(n);
                 if (!gantry && !(op.front && ground)) continue;
+                if (!gantry) {   // owner 2026-12-18 Deep Push: outrange the porc at the push first
+                    IUnitTask@ antiPorc=DeepAntiPorcTask(op,f); if (antiPorc !is null) return antiPorc;
+                }
                 if (UnitHelpers::IsT1VehicleLab(n)) {
                     IUnitTask@ mixed=InterceptVehicleMix(op,f);
                     if (mixed !is null) return mixed;
@@ -1444,10 +1507,30 @@ namespace DefensiveGroups {
                     enemyCount=AiMax(enemyCount,operations[i].enemyCount);
                     enemyMetal=AiMax(enemyMetal,operations[i].enemyMetal);
                 }
+                // Owner 2026-12-18 Deep Push: the porc standing at the push joins the escort (each structure
+                // DeepPorcCount units, its metal x DeepPorcWeight), and the whole need grows with the depth.
+                float boost=1.0f;
+                if (Global::DefensiveGroups::DeepPush && op.kind==1) {
+                    enemyCount+=op.porcCount*Global::DefensiveGroups::DeepPorcCount;
+                    enemyMetal+=op.porcMetal*Global::DefensiveGroups::DeepPorcWeight;
+                    boost=1.0f+Global::DefensiveGroups::DeepBoost*op.deepest;
+                    // the deeper the push, the more FRONT lanes answer it (CallMessage carries the lanes)
+                    const int lanesWanted=Global::DefensiveGroups::InterceptFronts
+                        +int(float(Global::DefensiveGroups::DeepExtraLanes)*op.deepest+0.5f);
+                    if (lanesWanted>LanesOf(op)) {
+                        op.lanes=lanesWanted; op.widenAt=ai.frame;
+                        Log(op.key+" deep push "+int(op.deepest*100.0f+0.5f)+"%: calls "+op.lanes+" FRONT lanes");
+                        AiSendMessage(CallMessage(op));
+                    }
+                }
                 need=AiMax(Global::DefensiveGroups::InterceptMinGroup,
-                    int(float(enemyCount)*Global::DefensiveGroups::InterceptCountRatio+0.999f));
-                needMetal=enemyMetal*Global::DefensiveGroups::InterceptCostRatio;
+                    int(float(enemyCount)*Global::DefensiveGroups::InterceptCountRatio*boost+0.999f));
+                needMetal=enemyMetal*Global::DefensiveGroups::InterceptCostRatio*boost;
                 enough=units>=need && total>=needMetal;
+                // Owner 2026-12-18 (Thermal Shock): the paths that do not wait for the full gate at the rally still
+                // need LaunchRallyShare of the unit need standing there, or the committed units walk in one by one.
+                const bool rallyUnits=Global::DefensiveGroups::LaunchRallyShare<=0.0f
+                    || float(units)>=Global::DefensiveGroups::LaunchRallyShare*float(need);
                 // Owner 2026-12-11: "The entirety of the forces should be counted against the minimum 60% units
                 // and 75% enemy metal gates to attack". The coalition gate counts every committed member; it
                 // then waits for CoalitionGatherShare of them at the rally, at most CoalitionGatherSeconds.
@@ -1456,23 +1539,24 @@ namespace DefensiveGroups {
                     if (!gate) op.enoughAt=-1;
                     else if (op.enoughAt<0) op.enoughAt=ai.frame;
                     const bool gathered=float(units)>=Global::DefensiveGroups::CoalitionGatherShare*float(committedUnits);
-                    enough=gate && (gathered || ai.frame-op.enoughAt>=Global::DefensiveGroups::CoalitionGatherSeconds*SECOND);
+                    enough=gate && (gathered || ai.frame-op.enoughAt>=Global::DefensiveGroups::CoalitionGatherSeconds*SECOND && rallyUnits);
                 }
                 // Owner 2026-12-14 (Rock Jungle): the timeout needs the unit gate too (committed units in a coalition).
                 const int gateUnits=coalition ? committedUnits : units;
                 timeout=Global::DefensiveGroups::InterceptGatherSeconds>0
                     && ai.frame-op.started>=Global::DefensiveGroups::InterceptGatherSeconds*SECOND
-                    && units>=Global::DefensiveGroups::InterceptTimeoutMinGroup && gateUnits>=need;
+                    && units>=Global::DefensiveGroups::InterceptTimeoutMinGroup && gateUnits>=need && rallyUnits;
                 if (op.kind==2) timeout=false; // Brush Guard has never had a gather timeout
                 // Owner 2026-12-14 ("artillery under fire should be engaged/charged, not sat in"): shelled at the
                 // rally, go with the unit gate and ShelledMetalShare of the metal gate. O(1) native query.
                 if (!enough && !timeout && Global::DefensiveGroups::ShelledLaunchSeconds>0) {
                     const int shelledFor=aiMilitaryMgr.BattleSquadShelled(op.squad);
-                    const float gateMetal=coalition ? committedTotal : total;
-                    if (shelledFor>=Global::DefensiveGroups::ShelledLaunchSeconds && gateUnits>=need
+                    // Owner 2026-12-18: with LaunchRallyShare on, only metal standing at the rally counts.
+                    const float gateMetal=coalition && Global::DefensiveGroups::LaunchRallyShare<=0.0f ? committedTotal : total;
+                    if (shelledFor>=Global::DefensiveGroups::ShelledLaunchSeconds && gateUnits>=need && rallyUnits
                         && gateMetal>=Global::DefensiveGroups::ShelledMetalShare*needMetal) {
                         shelled=true;
-                        Log(op.key+" shelled at the rally "+shelledFor+" s: goes with "+gateUnits+"/"+need+" units, "
+                        Log(op.key+" shelled at the rally "+shelledFor+" s: goes with "+units+" at the rally, "+gateUnits+"/"+need+" units, "
                             +int(gateMetal)+"/"+int(needMetal)+" metal");
                     }
                 }
@@ -1978,8 +2062,9 @@ namespace DefensiveGroups {
             }
             if (op.guard>=0 && aiMilitaryMgr.BattleSquadSize(op.guard)<0) op.guard=-1;
             if (op.guard<=-2 && ai.GetTeamUnit(-2-op.guard) is null) op.guard=-1;
+            DeepScan(op);   // owner 2026-12-18
             const int commander=op.kind==1 ? aiMilitaryMgr.CommanderInterceptState(op.target,op.home,op.enemy,
-                op.dive ? Global::DefensiveGroups::DiveBoundary : Global::DefensiveGroups::Boundary,Global::DefensiveGroups::ContactRadius) : 0;
+                op.dive ? Global::DefensiveGroups::DiveBoundary : DeepBoundary(op),Global::DefensiveGroups::ContactRadius) : 0;
             const bool ended=op.kind==1 && commander<0;
             if (ended) Log(op.key+" ends: commander "+op.target+" dead or past "+(op.dive ? "DiveBoundary" : "Boundary"));
             // 3 = under water (DLL 2026-12-08): no land weapon can target it, so the intercept, launched or still
