@@ -20,6 +20,7 @@
 #include "../systems/production/rocket_arty_escort.as"
 #include "../systems/production/fatboy_group.as"
 #include "../systems/combat/lane_reserve.as"
+#include "../systems/combat/heavy_lane_group.as"   // owner 2026-12-18: TECH heavy rush gifts walk down the nearest lane
 #include "../systems/production/t3_shift.as"   // owner 2026-12-06: T2 -> T3 once Brush Guard / lane reserve is stocked
 
 namespace Military {
@@ -126,6 +127,9 @@ namespace Military {
 
 	IUnitTask@ AiMakeTask(CCircuitUnit@ u)
 	{
+        // owner 2026-12-18: a TECH heavy rush gift in the lane group has no other owner
+        IUnitTask@ heavyLane = HeavyLaneGroup::MilitaryTask(u);
+        if (heavyLane !is null) return heavyLane;
         IUnitTask@ reservedDefense=DefensiveGroups::RecruitTask(u);
         if (reservedDefense !is null) return reservedDefense;
         if(u !is null && CommanderGroup::Owns(u.id)) return CommanderGroup::Work(u);
@@ -216,6 +220,7 @@ namespace Military {
 	void AiTaskRemoved(IUnitTask@ task, bool done)
 	{
 		Spam::OnTaskRemoved(task);
+		HeavyLaneGroup::TaskRemoved(task);
 		HeavyWave::TaskRemoved(task, done);
 		ScoutRaid::TaskRemoved(task);
 		StealthScout::TaskRemoved(task);
@@ -229,6 +234,7 @@ namespace Military {
 
 	void AiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
+        if (HeavyLaneGroup::UnitAdded(unit)) return;   // owner 2026-12-18: announced TECH heavy gift, before any other owner
         if (DefensiveGroups::RecruitTask(unit) !is null) return;
         // an artillery group's own radar/jammer recruit stays with that group (owner 2026-12-07)
         if(!FatboyGroup::Wants(unit) && !RocketArtyEscort::Wants(unit) && CommanderGroup::OnAdded(unit)) return;
@@ -261,6 +267,7 @@ namespace Military {
         TechBaseResponse::Removed(unit);
         CommanderGroup::OnRemoved(unit);
         TechHeavyDelivery::Removed(unit);
+        HeavyLaneGroup::UnitRemoved(unit);
         HeavyWave::UnitRemoved(unit);
         T1VehArtyGroup::UnitRemoved(unit);
         RocketArtyEscort::UnitRemoved(unit);
@@ -298,6 +305,7 @@ namespace Military {
         RocketArtyEscort::Load();
         FatboyGroup::Load();
         LaneReserve::Load();   // owner 2026-12-06: a new reserve opens with the next recruit
+        HeavyLaneGroup::Load();
         T3Shift::Load();
         TechRushSquad::Load();
         SquadUtility::Load();

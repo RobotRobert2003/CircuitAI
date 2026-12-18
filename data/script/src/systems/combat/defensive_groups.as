@@ -238,7 +238,7 @@ namespace DefensiveGroups {
             || u.circuitDef.GetBuildSpeed()>0.0f || u.GetBuildProgress()<1.0f) return false;
         // owner 2026-12-07: air emergency squads are battlegroups; Intercept may still take their members
         const bool air=AirEmergencyDefense::Owns(u);
-        if ((aiMilitaryMgr.BattleSquadOf(u.id)>=0 && !(allowAir && air)) || CommanderGroup::Owns(u.id)
+        if ((aiMilitaryMgr.BattleSquadOf(u.id)>=0 && !(allowAir && air)) || CommanderGroup::Owns(u.id) || HeavyLaneGroup::Owns(u.id)
             || FrontArtySquad::SquadOf(u.id) !is null || FrontWaveEscort::EscortWave(u.id) !is null) return false;
         if (!allowAir && air) return false;
         IUnitTask@ task=u.task;

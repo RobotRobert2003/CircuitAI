@@ -294,6 +294,7 @@ namespace Main {
         TechRushSquad::Update();    // owner 2026-11-24: the t3rush opening's squad moves out once full
         BattleSquads::Update();     // owner 2026-11-24: lane goals of the launched battle squads
         DefensiveGroups::Tick();
+        HeavyLaneGroup::Tick();     // owner 2026-12-18: delivered TECH heavies attack-move down the nearest lane
         LaneReserve::Tick();        // owner 2026-12-06: lane reserve behind the furthest front porc (systems/combat/lane_reserve.as)
         T3Shift::Tick();            // owner 2026-12-06: stocked Brush Guard / lane reserve -> cheap T2 + gantry at +100 (systems/production/t3_shift.as)
         SquadUtility::Update();     // owner 2026-11-29: T3 squad radar / jammer / flak orders and ally gifts

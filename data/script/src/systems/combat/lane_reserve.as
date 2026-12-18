@@ -246,6 +246,7 @@ namespace LaneReserve {
             || UnitHelpers::IsCommander(d) || d.IsRoleAny(Unit::Role::SCOUT.mask)) return false;
         if (Global::LaneReserve::Excluded.find(d.GetName()) >= 0) return false;
         if (aiMilitaryMgr.BattleSquadOf(u.id) >= 0 || CommanderGroup::Owns(u.id) || DefensiveGroups::Owns(u.id)
+            || HeavyLaneGroup::Owns(u.id)
             || FrontArtySquad::SquadOf(u.id) !is null || FrontWaveEscort::EscortWave(u.id) !is null
             || AirEmergencyDefense::memberOf.exists("" + u.id)) return false;
         return PlainTask(u, rez);

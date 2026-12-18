@@ -67,6 +67,7 @@ namespace Team {
             GenericHelpers::LogUtil("[Team] Ignored message from non-allied team " + fromTeamId + ": " + msg, 2);
             return;
         }
+        if (HeavyLaneGroup::HandleMessage(msg, fromTeamId)) return;   // owner 2026-12-18: TECH heavy gift -> our lane group
         if (DefensiveGroups::Handle(msg, fromTeamId)) return;
         if (SeaTech::Handle(msg, fromTeamId)) return;
         if (NukeRecon::Handle(msg, fromTeamId)) return;
