@@ -187,7 +187,8 @@
 	// Shellshocker/Wolverine/Barrage/Lance stand, the T1 vehicle plant adds 5 Blitz/Incisor/Helios as the screen and
 	// 1 Whistler/Lasher (AA, middle) or, for Legion, 1 Lance (AA and long range, with the artillery).
 	"t1_vehicle_artillery": {
-		"screen": ["armflash", "corgator", "leghades", "leghelios"],
+		// owner 2026-12-18: the second wave's medium tanks (Stout, Brute, Decurion) screen too
+		"screen": ["armflash", "corgator", "leghades", "leghelios", "armstump", "corraid", "leggat"],
 		"utility": ["armsam", "cormist"],
 		"artillery": ["armart", "corwolv", "legbar", "legrail"],
 		"utility_ahead": 80, "screen_ahead": 80, "spacing": 64, "row_width": 400, "row_depth": 64,
