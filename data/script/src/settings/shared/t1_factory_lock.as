@@ -17,5 +17,9 @@ namespace T1FactoryLock {
         // T2 factory has fallen the lock and the limit lift; a T2 factory that stands again starts a new one.
         bool CapT1Constructors = true;
         int T1Constructors = 5;
+        // Owner 2026-12-18 17:37: "When metal reaches 90% of total, this blockage is released and the normal
+        // routine can take over (for build power, etc)": while the metal bank is at or above this share of
+        // storage the cap does not apply and the T1 constructors made then are not charged to the budget.
+        float CapReleaseMetalShare = 0.9f;
 }
 }

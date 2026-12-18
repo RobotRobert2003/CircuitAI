@@ -45,7 +45,9 @@ DefensiveGroups::ConstructorTask and to Factory::AiMakeTask's final answer; an
 over-budget recruit nobody holds yet is aborted. A recruit is charged once
 (deduplicated by handle) and refunded by Factory::AiTaskRemoved when it ends
 unbuilt. A new lock (a T2 factory stands again after every one fell) starts a
-new budget.
+new budget. While the metal bank is at CapReleaseMetalShare (90%) of storage
+(owner 2026-12-18 17:37) the cap is released: the normal routine makes T1
+constructors for build power again, uncharged; below it the cap is back.
 
 Cost: one dictionary lookup per factory ask while unlocked; locked asks run a
 handful of providers that already ran for these labs. No scans, no commands.
@@ -122,7 +124,7 @@ namespace T1FactoryLock {
         if (now) {
             onFrame = ai.frame;
             charged.resize(0); chargedCommander.resize(0);   // a new lock: a new T1 constructor budget
-            conUsed = 0; conCommander = 0; conCapped = 0;
+            conUsed = 0; conCommander = 0; conCapped = 0; conReleased = 0;
             CCircuitUnit@ f = ai.GetTeamUnit(int(parseInt(key)));
             GenericHelpers::LogUtil("[T1Lock] on min=" + (float(ai.frame) / MINUTE) + " t2="
                 + (f is null || f.circuitDef is null ? key : f.circuitDef.GetName() + " " + key), 1);
@@ -145,10 +147,27 @@ namespace T1FactoryLock {
         return ok;
     }
 
+    // Owner 2026-12-18 17:37: the metal bank at CapReleaseMetalShare (90%) of storage releases the cap.
+    int conReleased = 0;       // T1 constructor recruits let through uncharged by a full metal bank
+    bool releaseLogged = false;
+    bool MetalReleases()
+    {
+        const float storage = aiEconomyMgr.metal.storage;
+        const bool full = storage > 0.f && aiEconomyMgr.metal.current >= storage * Global::T1FactoryLock::CapReleaseMetalShare;
+        if (full != releaseLogged) {
+            releaseLogged = full;
+            GenericHelpers::LogUtil("[T1Lock] con cap " + (full ? "released" : "back") + ": metal " + int(aiEconomyMgr.metal.current)
+                + "/" + int(storage) + " (release at " + int(Global::T1FactoryLock::CapReleaseMetalShare * 100.f) + "%) min="
+                + (float(ai.frame) / MINUTE), 1);
+        }
+        return full;
+    }
+
     // Room for one more non-commander T1 constructor under the cap (or no cap now).
     bool ConstructorRoom()
     {
-        return !Global::T1FactoryLock::CapT1Constructors || !Active() || conUsed < Global::T1FactoryLock::T1Constructors;
+        return !Global::T1FactoryLock::CapT1Constructors || !Active() || MetalReleases()
+            || conUsed < Global::T1FactoryLock::T1Constructors;
     }
 
     // Owner 2026-12-18: the T1 constructor cap. t unchanged unless it is a T1 constructor recruit for a T1 ground
@@ -163,6 +182,7 @@ namespace T1FactoryLock {
         for (uint i = 0; i < charged.length(); ++i) if (charged[i] is t) return t;   // charged already
         if (t.GetUnits().length() > 0) return t;   // a recruit already under way finishes
         const bool commander = Global::AISettings::Role == AiRole::FRONT && FrontConstructors::IsCommanderSeatRecruit(t);
+        if (!commander && MetalReleases()) { ++conReleased; return t; }   // a 90% full metal bank: normal routine, uncharged
         if (!commander && conUsed >= Global::T1FactoryLock::T1Constructors) {
             ++conCapped;
             const string seen = "cap|" + u.id + "|" + d.GetName();
@@ -330,6 +350,6 @@ namespace T1FactoryLock {
         GenericHelpers::LogUtil("[T1Lock] stat min=" + (float(ai.frame) / MINUTE) + " sinceMin="
             + (float(ai.frame - onFrame) / MINUTE) + " blocked=" + blockedTotal + " orders:" + (built.length() == 0 ? " none" : built)
             + " | T1 cons " + conUsed + "/" + Global::T1FactoryLock::T1Constructors + " cmdr=" + conCommander
-            + " capped=" + conCapped, 1);
+            + " capped=" + conCapped + " metal-released=" + conReleased, 1);
     }
 }
