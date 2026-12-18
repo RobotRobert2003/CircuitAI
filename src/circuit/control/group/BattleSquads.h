@@ -257,6 +257,14 @@ struct BattleSquadTemplate {
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
+    // Owner 2026-12-18 (All That Simmers: AI 0's 9 Demons peeled at 38.8k vs 10.2k metal after one death, then
+    // walked home at 34k vs 2.6k until nanos had them back at 90%): own = cost x health of the armed members,
+    // enemy = armed ground metal (mobile and static) near the site.
+    //   cut_hold_ratio > 0: own >= ratio x enemy, a pass does not peel for brush_loss, only for brush_hurt.
+    //   repair_skip_ratio > 0: own >= ratio x enemy and median health >= repair_skip_health, repair ends at
+    //       once (no wait for repair_done) and the repair rally is not pushed home by enemy guns.
+    // 0: off (the old pass and repair rules).
+    float cutHoldRatio = 0.f, repairSkipRatio = 0.f, repairSkipHealth = .75f;
     float breakthroughRatio = 1.8f, commanderPriority = .25f;
     // Owner 2026-12-06 (two defense battlegroups: with commander = intercept, without = brush guard):
     // brush_any_tier 1 on the brush_guard template admits a growing no-commander push of any tier

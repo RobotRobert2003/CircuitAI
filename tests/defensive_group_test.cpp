@@ -57,6 +57,12 @@ int main() {
     assert(CutPass(10,8,.99f,.2f,.65f));
     assert(CutPass(10,10,.64f,.2f,.65f));
     assert(!CutPass(0,0,1.f,.2f,.65f));
+    // 12-18: small passes are not cut with nothing lost; one loss still cuts them.
+    assert(!CutPass(2,2,1.f,.2f,.65f));
+    assert(!CutPass(4,4,1.f,.2f,.65f));
+    assert(CutPass(2,1,1.f,.2f,.65f));
+    assert(CutPass(5,4,1.f,.2f,.65f));
+    assert(CutPass(9,8,1.f,.2f,.65f));   // unchanged: 9 x 0.2 = 1.8 allows one loss
     assert(WaitForCohesion(500.f,300.f,180.f,56.f));
     assert(!WaitForCohesion(500.f,300.f,20.f,56.f)); // projected crater slot reached
     assert(!WaitForCohesion(200.f,300.f,180.f,56.f)); // ordinary compact formation

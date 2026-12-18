@@ -117,6 +117,10 @@
         "advantage_enter": 0.5,
         // owner 2026-12-06: several trading passes; the next pass starts once every hull is back to 90%
         "brush_loss": 0.2, "brush_hurt": 0.65, "repair_done": 0.9,
+        // owner 2026-12-18 (All That Simmers, 9 Demons ran from 10k then 2.6k metal): at 2.5 x the armed ground
+        // metal near the site a pass fights through losses (peels only under brush_hurt); at 3 x and median health
+        // 0.75 repair ends at once and the rally is not pushed home (BattleSquads.h cut_hold_ratio)
+        "cut_hold_ratio": 2.5, "repair_skip_ratio": 3, "repair_skip_health": 0.75,
         "repair_behind": 500, "heavy_margin": 100, "guard_radius": 500,
         "heavy_porc": ["armanni", "cordoom", "legbastion", "armamb", "cortoast", "legacluster"],
             "artillery": ["armsam", "cormist", "legrail", "legbar", "armjanus", "corlevlr", "leghelios", "armlatnk", "corsala", "legaskirmtank", "armmart", "corgol", "legmed", "legamcluster"],

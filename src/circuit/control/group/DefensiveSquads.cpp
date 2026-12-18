@@ -915,9 +915,16 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         }
     };
     if(s.phase==Phase::GATHER) phase(Phase::REPAIR,"launch");
+    // Owner 2026-12-18 (cut_hold_ratio / repair_skip_ratio, BattleSquads.h): a squad far heavier than the armed
+    // ground near its site fights through losses and returns from repair without walking home. O(1): own and
+    // defenders are this decision's sums.
+    // defenders 0 with losses = unseen shooters: keep the old loss rule there.
+    const bool overwhelming=t.cutHoldRatio>0.f && defenders>0.f && s.own>=defenders*t.cutHoldRatio;
+    const bool pressOn=t.repairSkipRatio>0.f && s.own>=defenders*t.repairSkipRatio && groupHealth>=t.repairSkipHealth;
     if(s.phase==Phase::SWEEP || s.phase==Phase::APPROACH) {
         // Reinforcements must not conceal casualties taken during this pass.
-        if(defensive::CutPass(s.passSize,s.passSize-s.passLost,groupHealth,t.brushLoss,t.brushHurt)) phase(Phase::PEEL,"losses");
+        if(overwhelming) { if(groupHealth<t.brushHurt) phase(Phase::PEEL,"hurt"); }
+        else if(defensive::CutPass(s.passSize,s.passSize-s.passLost,groupHealth,t.brushLoss,t.brushHurt)) phase(Phase::PEEL,"losses");
     }
     const bool guardThreat=s.defense==3 && target;
     bool blocked=false;
@@ -998,13 +1005,13 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         if(s.phase==Phase::REPAIR) {
             s.defenseState=2;
             const auto home=squad_formation::Toward(P(centre),P(base),{-s.forward.x,-s.forward.z});
-            for(int n=0;n<8 && repairThreat(s.rally);++n) {
+            for(int n=0;!pressOn && n<8 && repairThreat(s.rally);++n) {
                 s.rally.x+=home.x*t.repairBehind*.5f; s.rally.z+=home.z*t.repairBehind*.5f;
                 CTerrainManager::CorrectPosition(s.rally);
             }
             clampRally(s.rally);  // owner: never more than retreat_porc_behind behind our lane's porc front
             s.anchor=s.rally;
-            const bool healthy=groupHealth>=t.repairDone;
+            const bool healthy=groupHealth>=t.repairDone || pressOn;
             if(healthy && target && (s.defense==3 || s.own>=hostile*t.advantageEnter)) phase(Phase::APPROACH,"engage");
             else if(healthy && !target && s.defense==3) phase(Phase::GUARD,"repaired_guard");
             else if(healthy && !target && s.defense==2 && s.goal.x>=0.f) {
@@ -1064,7 +1071,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         const auto home=squad_formation::Toward(P(centre),P(base),{-s.forward.x,-s.forward.z});
         // Bounded O(8*K) local checks. This also handles a fresh damaged
         // muster or an enemy that follows the completed outward arc.
-        for(int n=0;n<8 && repairThreat(s.rally);++n) {
+        for(int n=0;!pressOn && n<8 && repairThreat(s.rally);++n) {
             s.rally.x+=home.x*t.repairBehind*.5f;
             s.rally.z+=home.z*t.repairBehind*.5f;
             CTerrainManager::CorrectPosition(s.rally);
@@ -1074,7 +1081,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         // from ever receiving the actual rally. Arrival/full-health gates
         // still precede the next paced combat pass.
         s.anchor=s.rally;
-        if(groupHealth>=t.repairDone && Dist(centre,s.rally)<t.paceTolerance && (target || s.defense==2)
+        if((groupHealth>=t.repairDone || pressOn) && Dist(centre,s.rally)<t.paceTolerance && (target || s.defense==2)
             && (s.defense==3 || s.own>=hostile*t.advantageEnter)) {
             const auto back=squad_formation::Toward(P(target ? target->pos : s.goal),P(centre),{1.f,0.f});
             s.arcBack=back;

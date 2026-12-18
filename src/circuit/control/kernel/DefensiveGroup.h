@@ -145,8 +145,13 @@ inline Point ExitArc(Point target,Point back,float radius,float distance,float o
     return Arc(target,back,r+growth,angle);
 }
 inline bool CutPass(int entered,int alive,float minimumHealth,float lossLimit,float hurt) {
-    // Retreat at the limit, before the next casualty can exceed the budget.
-    return entered>0 && (alive<=std::ceil(float(entered)*(1.f-lossLimit)) || minimumHealth<hurt);
+    // Retreat at the limit, before the next casualty can exceed the budget. A pass always tolerates one
+    // loss: the old alive <= ceil(entered x (1 - loss)) equals entered for 1-4 hulls at loss 0.2, so
+    // every small pass cut with nothing lost (All That Simmers 12-18: 2-4 Demons peeled 15 frames
+    // after each engage, 4 times). Identical to the old rule whenever entered x loss >= 1.
+    if(entered<=0) return false;
+    const int allowed=std::max(1,int(std::floor(float(entered)*lossLimit+1e-4f)));
+    return entered-alive>=allowed || minimumHealth<hurt;
 }
 inline int Support(int tanks,int numerator,int denominator=100) {
     return std::max(0,tanks)*std::max(0,numerator)/std::max(1,denominator);
