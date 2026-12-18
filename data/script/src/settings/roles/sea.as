@@ -282,6 +282,12 @@ namespace Sea {
             int OpeningTidals = 0;
             int OpeningMexes = 4;
             float OpeningMexRadius = 2400.0f;
+            // Owner 2026-12-18: the opening marches to water enemy territory touches
+            // (then a sea), never a pond with no enemy start; see sea_opening_water.as.
+            bool OpeningSeaTarget = true;
+            float OpeningSeaMaxMarch = 4000.0f;        // elmos from the start
+            float OpeningSeaFriendlyPenalty = 2000.0f; // a sea no enemy touches scores this much farther
+            float OpeningSeaLocalRadius = 640.0f;      // shallow water this close to the target counts as there
             int EconomyTurretSide = 4;
             bool T2EconomyTemplate = false;
             int TidalClusterSites = 48;

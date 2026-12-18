@@ -1,5 +1,6 @@
 #include "../../helpers/spatial/layout_helpers.as"
 #include "../construction/lifecycle.as"
+#include "sea_opening_water.as"
 
 namespace SeaLayout {
     class Berth {
@@ -513,19 +514,41 @@ namespace SeaLayout {
     }
     AIFloat3 OpeningAnchor(CCircuitUnit@ u, const string &in name) {
         AIFloat3 anchor=u.GetPos(ai.frame);
-        if (Global::RoleSettings::Sea::OpeningTidals>0 && aiBattle.Height(anchor)<0) return anchor;
+        // Owner 2026-12-18: never open on a pond no enemy start shares. With a
+        // target sea known, stay local only in that kind of water (or shallows
+        // beside the target); otherwise march there.
+        int targetBody=-1;
+        const AIFloat3 target=Global::RoleSettings::Sea::OpeningSeaTarget
+            ? SeaOpeningWater::Target(Global::Map::StartPos,targetBody) : AIFloat3(-1,0,-1);
+        const bool targeted=target.x>=0 && aiTerrainMgr.CanReachAt(u,target,u.circuitDef.GetBuildDistance());
+        if (Global::RoleSettings::Sea::OpeningTidals>0 && aiBattle.Height(anchor)<0) {
+            if (!targeted) return anchor;
+            const int here=aiBattle.WaterBody(anchor,false);
+            if (SeaOpeningWater::Allowed(here)
+                || (here<0 && anchor.distance2D(target)<=Global::RoleSettings::Sea::OpeningSeaLocalRadius)) return anchor;
+        }
         // Shore starts may be farther from buildable water than native's
         // local search. Keep the existing reachable-berth fallback there.
-        float nearest=1.0e20f;
+        float nearest=1.0e20f; bool berth=false;
         for (uint i=0;i<berths.length();++i) {
             Berth@ first=berths[i];
             if (first.name!=name || first.slot<0 || first.retired || first.oldUnit>=0
                 || !aiTerrainMgr.CanReachAt(u,first.centre,u.circuitDef.GetBuildDistance())) continue;
+            if (targeted && !SeaOpeningWater::Allowed(aiBattle.WaterBody(first.centre,false))) continue;
             const float distance=MapHelpers::SqDist(u.GetPos(ai.frame),first.centre);
-            if (distance<nearest) { nearest=distance; anchor=first.centre; }
+            if (distance<nearest) { nearest=distance; anchor=first.centre; berth=true; }
+        }
+        if (!berth && targeted) {
+            if (ai.frame-openingTargetLog>=30*SECOND) {
+                openingTargetLog=ai.frame;
+                GenericHelpers::LogUtil("[SEA][OpeningWater] march builder="+u.id+" body="+targetBody
+                    +" to="+int(target.x)+","+int(target.z)+" from="+int(anchor.x)+","+int(anchor.z),1);
+            }
+            return target;
         }
         return anchor;
     }
+    int openingTargetLog=-100000;
     IUnitTask@ Factory(CCircuitUnit@ u, const string &in name, int oldUnit=-1, const AIFloat3 &in anchor=AIFloat3(-1,0,-1), bool capacityExpansion=false) {
         CCircuitDef@ d=ai.GetCircuitDef(name);
         if (d is null || !d.IsAvailable(ai.frame) || !u.circuitDef.CanBuild(d)) return null;

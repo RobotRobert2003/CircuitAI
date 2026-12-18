@@ -1,0 +1,86 @@
+// Owner 2026-12-18 (Hellas Basin P12/P16): a SEA commander whose start is some
+// way from the shore took the nearest water, a small pond on our side, built its
+// opening tidals there and then retried a shipyard in the pond all game. The
+// opening now marches to the nearest water body that matters for naval play.
+//
+// Body ranks (WaterTheatres bodies, 8-deep, 64-elmo cells):
+//   2 = enemy territory touches it (enemy shore cells >= the theatre gate);
+//   1 = a sea (not a pond) with no enemy shore;
+//   0 = a pond with no enemy start in it: never an opening target.
+// The target is the interior water cell of the best body nearest to the start,
+// scored by distance (+ OpeningSeaFriendlyPenalty for rank 1), within
+// OpeningSeaMaxMarch. No body in reach -> (-1,0,-1) and callers keep the old
+// nearest-water behaviour. One O(water cells) pass per start, cached.
+namespace SeaOpeningWater {
+    array<AIFloat3> starts;
+    array<AIFloat3> targets;
+    array<int> targetBodies;
+    array<int> ranks;
+    int rankedAt=-1;
+
+    bool Ready() {
+        if (ranks.length()>0) return true;
+        if (!WaterTheatres::analysed) {
+            const array<AIFloat3> ours=Lanes::AllyStarts(), theirs=Lanes::EnemyStarts();
+            if (ours.length()==0 || theirs.length()==0) return false;
+            WaterTheatres::Analyse(ours,theirs);
+            if (!WaterTheatres::analysed) return false;
+        }
+        ranks.resize(WaterTheatres::bodies.length());
+        string text="";
+        for (uint i=0;i<WaterTheatres::bodies.length();++i) {
+            WaterTheatres::Body@ b=WaterTheatres::bodies[i];
+            ranks[i]=-1;
+            if (int(b.cells.length())<WaterTheatres::minCells) continue;
+            const int gate=AiMax(4,int(b.shore.length()/20));
+            ranks[i]=b.enemyShores>=gate ? 2 : b.pond ? 0 : 1;
+            text+=" "+b.id+(b.pond ? "P" : "S")+"="+ranks[i];
+        }
+        GenericHelpers::LogUtil("[SEA][OpeningWater] body ranks"+text,1);
+        return true;
+    }
+    int Rank(int body) {
+        if (!Ready() || body<0 || body>=int(ranks.length())) return -1;
+        return ranks[body];
+    }
+    bool Allowed(int body) { return Rank(body)>=1; }
+    AIFloat3 Target(const AIFloat3 &in start, int &out body) {
+        body=-1;
+        for (uint i=0;i<starts.length();++i)
+            if (starts[i].distance2D(start)<1.0f) { body=targetBodies[i]; return targets[i]; }
+        if (!Ready()) return AIFloat3(-1,0,-1);
+        const float limit=Global::RoleSettings::Sea::OpeningSeaMaxMarch;
+        const float penalty=Global::RoleSettings::Sea::OpeningSeaFriendlyPenalty;
+        float best=1.0e20f, nearestAny=1.0e20f; AIFloat3 result(-1,0,-1);
+        int nearestBody=-1;
+        for (uint i=0;i<WaterTheatres::bodies.length();++i) {
+            WaterTheatres::Body@ b=WaterTheatres::bodies[i];
+            const int rank=i<ranks.length() ? ranks[i] : -1;
+            if (rank<0) continue;
+            for (uint j=0;j<b.cells.length();++j) {
+                const int c=b.cells[j], x=c%WaterTheatres::width, z=c/WaterTheatres::width;
+                if (WaterTheatres::At(x-1,z)!=b.id || WaterTheatres::At(x+1,z)!=b.id
+                    || WaterTheatres::At(x,z-1)!=b.id || WaterTheatres::At(x,z+1)!=b.id) continue;
+                const AIFloat3 p=WaterTheatres::Pos(c);
+                const float d=p.distance2D(start);
+                if (d<nearestAny) { nearestAny=d; nearestBody=b.id; }
+                if (rank<1 || d>limit) continue;
+                const float score=d+(rank==1 ? penalty : 0.0f);
+                if (score<best) { best=score; result=p; body=b.id; }
+            }
+        }
+        starts.insertLast(start); targets.insertLast(result); targetBodies.insertLast(body);
+        if (start.distance2D(Global::Map::StartPos)<1.0f)
+            GenericHelpers::LogUtil("[SEA][OpeningWater] start="+int(start.x)+","+int(start.z)
+                +" target body="+body+" rank="+Rank(body)
+                +" at="+int(result.x)+","+int(result.z)
+                +" march="+(result.x>=0 ? int(result.distance2D(start)) : -1)
+                +" nearest body="+nearestBody+" rank="+Rank(nearestBody)+" at "+int(nearestAny),1);
+        return result;
+    }
+    int Body(const AIFloat3 &in start) {
+        int body=-1;
+        Target(start,body);
+        return body;
+    }
+}

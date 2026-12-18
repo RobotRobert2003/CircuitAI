@@ -508,6 +508,12 @@ namespace SeaCombat {
     int jointState=0;
     int jointFrame=-100000;
     int HomeBody(const AIFloat3 &in start) {
+        // Owner 2026-12-18: home water is the opening target (never a pond no
+        // enemy start shares), so seats that march to one sea pair up there.
+        if (Global::RoleSettings::Sea::OpeningSeaTarget) {
+            const int target=SeaOpeningWater::Body(start);
+            if (target>=0) return target;
+        }
         int body=aiBattle.WaterBody(start,false);
         for (int ring=1;ring<=12 && body<0;++ring) {
             const float r=128.0f*ring;

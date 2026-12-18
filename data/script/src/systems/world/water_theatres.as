@@ -12,6 +12,7 @@ namespace WaterTheatres {
         bool pond = false;
         bool shared = false;
         bool friendly = false;
+        int ownShores = 0, enemyShores = 0; // shore cells by territory (Analyse)
         AIFloat3 yard(-1.0f, 0.0f, -1.0f);
         AIFloat3 tidal(-1.0f, 0.0f, -1.0f);
         AIFloat3 plane(-1.0f, 0.0f, -1.0f);
@@ -26,6 +27,7 @@ namespace WaterTheatres {
     float minTidal = 10.0f;
     float siteRadius = 6400.0f;
     int minCells = 16;
+    bool analysed = false; // Analyse ran with both start lists
 
     AIFloat3 Pos(int c) { return AIFloat3(float(c % width) * CELL + CELL * 0.5f, 0.0f, float(c / width) * CELL + CELL * 0.5f); }
     int At(int x, int z) {
@@ -146,6 +148,7 @@ namespace WaterTheatres {
                 }
             }
             const int shoreGate = AiMax(4, int(b.shore.length() / 20));
+            b.ownShores = own; b.enemyShores = enemy;
             b.shared = own >= shoreGate && enemy >= shoreGate;
             b.friendly = own >= shoreGate && enemy == 0;
             b.yard = AIFloat3(-1.0f,0.0f,-1.0f);
@@ -164,6 +167,7 @@ namespace WaterTheatres {
                 + " shared=" + b.shared + " friendly=" + b.friendly + " yard=" + (b.yard.x >= 0.0f)
                 + " tidal=" + (b.tidal.x >= 0.0f) + " seaplane=" + (b.plane.x >= 0.0f), 1);
         }
+        analysed = analysed || (ours.length() > 0 && theirs.length() > 0);
         GenericHelpers::LogUtil("[Theatres] survey: " + ponds + " ponds, " + seas + " seas; " + yards
             + " shipyard candidates; tidal " + ai.GetTidalStrength() + " E/s; advisory only", 1);
     }
