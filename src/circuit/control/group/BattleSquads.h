@@ -242,7 +242,11 @@ struct BattleSquadTemplate {
     // reason to withdraw: a bounded leg (withdraw_min..max) walked to its end, then the squad presses on again.
     // guns_hurt_tanky_health > 0: a gun with at least this max health (tanky artillery: Daedalus, Myrmidon) is not
     // counted, so a squad of only such guns never pulls back. 0: every gun counts.
-    float noRetreat = 0.f, gunsHurtSeconds = 0.f, gunsHurtTankyHealth = 0.f;
+    // Owner 2026-12-18: guns_hurt_fraction > 0: the light guns (below guns_hurt_tanky_health) must lose this share
+    // of their combined max health within guns_hurt_seconds (damage, deaths counted at their last health; repair
+    // does not offset) before the squad pulls back; 0: any hit on a light gun. guns_hurt_leg > 0: that pull-back
+    // is this many elmos (a short step, not withdraw_min..max), and no_retreat squads skip the shelled pull-out.
+    float noRetreat = 0.f, gunsHurtSeconds = 0.f, gunsHurtTankyHealth = 0.f, gunsHurtFraction = 0.f, gunsHurtLeg = 0.f;
     // Opt-in defensive movement; all tuning remains in behaviour.json.
     float brushAngle = 0.65f, brushSeconds = 14.f, brushLoss = .2f, brushHurt = .65f;
     float repairDone = .995f, repairBehind = 500.f, heavyMargin = 100.f, guardRadius = 500.f;
@@ -495,6 +499,7 @@ private:
         int lastIdleMove = -100000, lastEngageMove = -100000, sentTarget = -1;
         bool sentEngage = false;
         bool joining = false;   // owner 2026-12-18 join_radius: still walking in from its factory
+        float gunHp = -1.f;     // owner 2026-12-18 guns_hurt_fraction: a light gun's health at the last decision
     };
     struct Squad {
         int id = -1, tmpl = -1;
@@ -526,6 +531,7 @@ private:
         springai::AIFloat3 legFrom = springai::AIFloat3(-1.f, 0.f, -1.f);
         ranged::Point legDir{0.f, 0.f};
         float legDist = 0.f;
+        std::vector<std::pair<int, float>> gunLoss;   // owner 2026-12-18 guns_hurt_fraction: (frame, light-gun health lost)
         springai::AIFloat3 legEnd = springai::AIFloat3(-1.f, 0.f, -1.f);  // owner 2026-12-16: the leg's end by land
         int retreatLog = -1;   // owner 2026-12-16: the next frame a land retreat may be logged
         // Owner 2026-12-06: the remembered target (target_memory_seconds): place, armed structure reach, id, frame seen.

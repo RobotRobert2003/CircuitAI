@@ -128,6 +128,8 @@ const Lever LEVERS[] = {
     {"no_retreat", &BattleSquadTemplate::noRetreat, 0.f, 1.f},
     {"guns_hurt_seconds", &BattleSquadTemplate::gunsHurtSeconds, 0.f, 60.f},
     {"guns_hurt_tanky_health", &BattleSquadTemplate::gunsHurtTankyHealth, 0.f, 100000.f},
+    {"guns_hurt_fraction", &BattleSquadTemplate::gunsHurtFraction, 0.f, 1.f},
+    {"guns_hurt_leg", &BattleSquadTemplate::gunsHurtLeg, 0.f, 4000.f},
     {"brush_angle", &BattleSquadTemplate::brushAngle, .1f, 1.4f},
     {"brush_seconds", &BattleSquadTemplate::brushSeconds, 2.f, 60.f},
     {"brush_loss", &BattleSquadTemplate::brushLoss, .01f, .2f},
@@ -1157,13 +1159,17 @@ void CBattleSquads::Decide(Squad& s, int frame)
     float own = 0.f, frontHp = 0.f, frontMax = 0.f, reachMax = 0.f;
     bool hasUtility = false, hasArtillery = false;
     int gunHitFrame = -1;   // owner 2026-12-16 guns_hurt_seconds: the last frame a gun took damage
+    float gunLossNow = 0.f, lightGunMax = 0.f;   // owner 2026-12-18 guns_hurt_fraction
     gunSpots.clear();
     // Owner 2026-12-18 join_radius: members still walking in from their factory are not the squad's body yet.
     const bool joinOn = t.joinRadius > 0.f && s.launched && s.defense == 0 && !s.reserve && Valid(s.lastCentre);
     int joiningCount = 0; CCircuitDef* gunDef = nullptr; float gunDefRange = 0.f;
     for (auto it = s.members.begin(); it != s.members.end();) {
         CCircuitUnit* unit = ai->GetTeamUnit(it->id);
-        if (unit == nullptr || unit->IsDead()) { squadOf.erase(it->id); it = s.members.erase(it); continue; }
+        if (unit == nullptr || unit->IsDead()) {
+            if (it->gunHp > 0.f) gunLossNow += it->gunHp;   // a light gun lost: its last health counts as damage
+            squadOf.erase(it->id); it = s.members.erase(it); continue;
+        }
         if (!Claim(s, unit)) {
             if (templates[s.tmpl].log > 0.f) ai->LOG("SQUAD: taken squad=%i unit=%i by another route frame=%i", s.id, it->id, frame);
             squadOf.erase(it->id); it = s.members.erase(it); continue;
@@ -1195,8 +1201,13 @@ void CBattleSquads::Decide(Squad& s, int frame)
                 const float r = unit->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND);
                 if (gunDef == nullptr || r > gunDefRange) { gunDef = unit->GetCircuitDef(); gunDefRange = r; }
                 // owner 2026-12-16: tanky artillery (Daedalus, Myrmidon: max health >= guns_hurt_tanky_health) never pulls back
-                if (t.gunsHurtTankyHealth <= 0.f || unit->GetCircuitDef()->GetHealth() < t.gunsHurtTankyHealth)
+                if (t.gunsHurtTankyHealth <= 0.f || unit->GetCircuitDef()->GetHealth() < t.gunsHurtTankyHealth) {
                     gunHitFrame = std::max(gunHitFrame, unit->GetDamagedFrame());
+                    const float gunMax = unit->GetCircuitDef()->GetHealth();
+                    const float hp = gunMax * std::clamp(unit->GetHealthPercent(), 0.f, 1.f);
+                    if (it->gunHp >= 0.f && hp < it->gunHp) gunLossNow += it->gunHp - hp;
+                    it->gunHp = hp; lightGunMax += gunMax;
+                }
                 if (t.mobileReachMargin >= 0.f) gunSpots.push_back(unit->GetPos(frame));   // owner 2026-12-06: who can fire on the guns
             }
         }
@@ -1603,8 +1614,19 @@ void CBattleSquads::Decide(Squad& s, int frame)
             : squad_formation::Settle(s.order, wanted, held, ratio, t.advantageEnter, entryScale, h, s.withdrawStreak);
     }
     if (s.homeward) wanted = Order::WITHDRAW;
-    const bool gunsHurt = t.gunsHurtSeconds > 0.f && gunHitFrame >= 0
-        && frame - gunHitFrame <= int(t.gunsHurtSeconds * FRAMES_PER_SEC);
+    // Owner 2026-12-18: "if all lighter guns lose about 5% of their combined health within 3 seconds it's ok to
+    // pull back, but only a short distance": the light guns' losses over the window against their combined max.
+    const int hurtWindow = int(t.gunsHurtSeconds * FRAMES_PER_SEC);
+    if (gunLossNow > 0.f) s.gunLoss.emplace_back(frame, gunLossNow);
+    while (!s.gunLoss.empty() && frame - s.gunLoss.front().first > hurtWindow) s.gunLoss.erase(s.gunLoss.begin());
+    float gunLossWindow = 0.f;
+    for (const auto& l : s.gunLoss) gunLossWindow += l.second;
+    const bool gunsHurt = t.gunsHurtSeconds > 0.f && (t.gunsHurtFraction > 0.f
+        ? lightGunMax > 0.f && gunLossWindow >= t.gunsHurtFraction * lightGunMax
+        : gunHitFrame >= 0 && frame - gunHitFrame <= hurtWindow);
+    if (gunsHurt && t.log > 0.f && t.gunsHurtFraction > 0.f && (s.order != Order::WITHDRAW))
+        ai->LOG("SQUAD: guns hurt squad=%i label=%s lost=%.0f of %.0f in %.0f s frame=%i", s.id, s.label.c_str(),
+            gunLossWindow, lightGunMax, t.gunsHurtSeconds, frame);
     if (assaultIndex >= 0) wanted = Order::ATTACK;   // owner 2026-12-04: outrange assault, whatever the balance
     // Owner 2026-12-14 (Rock Jungle AI 14 Artillery Screen: withdrew to a home anchor still inside Sheldon reach and
     // stood there for minutes): shelled by shooters beyond our reach, never sit in it. Charge the nearest shooter
@@ -1636,7 +1658,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
                 if (own > 0.f && guard < own * t.shelledChargeRatio) { mode = 1; chargeId = shooter; }
                 else { mode = 2; }
             }
-            if (mode == 2 && t.noRetreat > 0.f && !gunsHurt) mode = 0;   // owner 2026-12-16: pull out of shelling only while a gun is hit
+            if (mode == 2 && t.noRetreat > 0.f && (!gunsHurt || t.gunsHurtLeg > 0.f)) mode = 0;   // 12-18: short step only   // owner 2026-12-16: pull out of shelling only while a gun is hit
             if (mode == 2) {
                 const AIFloat3 out = OutOfShelling(s, t, centre);
                 if (Valid(out)) s.shellAnchor = out; else mode = 0;
@@ -1699,6 +1721,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
         s.legFrom = gunCentre;
         s.legDir = squad_formation::Toward(P(gunCentre), P(base), {-s.forward.x, -s.forward.z});
         s.legDist = lo + (t.withdrawMax - lo) * pressure;
+        if (t.noRetreat > 0.f && t.gunsHurtLeg > 0.f) s.legDist = t.gunsHurtLeg;   // owner 2026-12-18: only a short distance
         const char* why = nullptr;
         s.legEnd = RetreatPoint(s, t, gunCentre, s.legDir, s.legDist, frame, &why);
         logRetreat("leg", why, gunCentre, s.legEnd, s.legDist);
