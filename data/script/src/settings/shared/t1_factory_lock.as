@@ -10,5 +10,12 @@ namespace T1FactoryLock {
         int AfterT2Seconds = 120;
         // [T1Lock] stat line: blocked orders and what the locked labs built, every LogSeconds.
         int LogSeconds = 60;
+        // Owner 2026-12-18: T1 constructors hogged the metal meant for T2 units and porc. While the lock
+        // holds, the T1 bot labs and vehicle plants (locked or not: spam, edge lane and rez labs too) make
+        // only FRONT's commander-group T1 constructor replacement plus T1Constructors more T1 constructors,
+        // whoever asks. A recruit that dies unbuilt gives its place back. The budget is per lock: when every
+        // T2 factory has fallen the lock and the limit lift; a T2 factory that stands again starts a new one.
+        bool CapT1Constructors = true;
+        int T1Constructors = 5;
 }
 }

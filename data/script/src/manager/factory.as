@@ -130,11 +130,22 @@ namespace Factory {
 
 	IUnitTask@ AiMakeTask(CCircuitUnit@ u)
 	{
+		IUnitTask@ t = _AiMakeTaskChain(u);
+		// owner, 2026-12-18: the T1 constructor cap covers every provider and every T1 ground lab (spam, edge lane
+		// and rez labs too) while the T1 factory lock holds; a capped T1 constructor order waits 3 s instead
+		if (t is null) return t;
+		IUnitTask@ gated = T1FactoryLock::GateConstructor(u, t, "chain");
+		return gated !is null ? gated : aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+	}
+
+	IUnitTask@ _AiMakeTaskChain(CCircuitUnit@ u)
+	{
 		// Retirement owns the factory before every production provider, including
 		// constructor donations/recovery and spam. Checking only in the TECH
 		// delegate allowed these earlier providers to restart a retired lab.
 		if (Lifecycle::IsRetiring(u)) return null;
-        IUnitTask@ constructor = DefensiveGroups::ConstructorTask(u);
+        // owner, 2026-12-18: the T1 factory lock's T1 constructor cap; a capped answer falls through
+        IUnitTask@ constructor = T1FactoryLock::GateConstructor(u, DefensiveGroups::ConstructorTask(u), "defgroups");
         if (constructor !is null) return constructor;
         IUnitTask@ defensive = DefensiveGroups::FactoryTask(u);
         if (defensive !is null) return defensive;
@@ -279,6 +290,7 @@ namespace Factory {
 	void AiTaskRemoved(IUnitTask@ task, bool done)
 	{
 		HeavyWave::RecruitRemoved(task, done);
+		T1FactoryLock::TaskRemoved(task, done);   // owner, 2026-12-18: a T1 constructor that ended unbuilt is refunded
 		RoleConfig@ cfg = (Global::profileController is null) ? null : Global::profileController.RoleCfg;
 		if(cfg !is null && cfg.FactoryAiTaskRemovedHandler !is null)
 			cfg.FactoryAiTaskRemovedHandler(task, done);

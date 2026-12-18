@@ -35,6 +35,12 @@ namespace FrontConstructors {
     int openingTurret = -1;
     bool loaded = false;
     IUnitTask@ recruit = null;
+    int recruitSeat = -1;   // the seat `recruit` was ordered for
+    // Owner 2026-12-18: the T1 factory lock's T1 constructor cap lets the commander-group T1 constructor's
+    // replacement through on top of its budget (t1_factory_lock.as GateConstructor).
+    bool IsCommanderSeatRecruit(IUnitTask@ t) {
+        return t !is null && recruit !is null && t is recruit && recruitSeat == COMMANDER;
+    }
     void Load() {
         if (loaded) return;
         loaded = true;
@@ -106,7 +112,7 @@ namespace FrontConstructors {
             if (def is null || !factory.circuitDef.CanBuild(def) || !def.IsAvailable(ai.frame)) continue;
             IUnitTask@ task = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::BUILDPOWER,
                 Task::Priority::HIGH, def, factory.GetPos(ai.frame), 64.f));
-            @recruit = task;
+            @recruit = task; recruitSeat = seat;
             if (task !is null) GenericHelpers::LogUtil("[FrontConstructors] recruit seat=" + seat + " def=" + def.GetName(), 1);
             return task;
         }
