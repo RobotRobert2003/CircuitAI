@@ -156,6 +156,12 @@ const Lever LEVERS[] = {
     {"shelled_charge_ratio", &BattleSquadTemplate::shelledChargeRatio, 0.f, 20.f},
     {"shelled_margin", &BattleSquadTemplate::shelledMargin, 0.f, 1500.f},
     {"shelled_unarmed_reach", &BattleSquadTemplate::shelledUnarmedReach, 0.f, 3000.f},
+    // owner 2026-12-18 (Forge AI 15 Artillery Screen dithered): judged by the guns, strategic shooters ignored,
+    // the gun line held while the aim is in reach, recruits walking in not counted (BattleSquads.h)
+    {"shelled_by_guns", &BattleSquadTemplate::shelledByGuns, 0.f, 1.f},
+    {"shelled_max_reach", &BattleSquadTemplate::shelledMaxReach, 0.f, 40000.f},
+    {"gun_line_hold", &BattleSquadTemplate::gunLineHold, 0.f, 1.f},
+    {"join_radius", &BattleSquadTemplate::joinRadius, 0.f, 6000.f},
     // owner 2026-12-06 lane reserve (ReserveSquads.cpp)
     {"listed_artillery_only", &BattleSquadTemplate::listedArtilleryOnly, 0.f, 1.f},
     {"reserve_alert", &BattleSquadTemplate::reserveAlert, 100.f, 4000.f},
@@ -434,6 +440,25 @@ void CBattleSquads::ShellHit(CCircuitUnit* victim, int attackerId, const AIFloat
     const float own = def != nullptr && def->IsAttacker() ? def->GetMaxRange(CCircuitDef::RangeType::LAND) : 0.f;
     // In reach of the victim (or near an unarmed one): an ordinary fight, not shelling.
     if (d <= (own > 0.f ? own + 16.f : t.shelledUnarmedReach)) return;
+    // Owner 2026-12-18 shelled_max_reach (Forge AI 15: a hit from ~5,400 with no seen shooter was placed at the map
+    // edge and the whole group charged it): strategic artillery, or an unseen spot past seek_radius, is no shell.
+    if (t.shelledMaxReach > 0.f) {
+        if (d > t.shelledMaxReach) return;
+        if (attackerId < 0 && t.seekRadius > 0.f && Valid(s.gunCentre)
+            && s.gunCentre.SqDistance2D(from) > t.seekRadius * t.seekRadius) return;
+    }
+    // Owner 2026-12-18 shelled_by_guns (Forge AI 15: a screen tank hit by a Rocketeer from 712 pulled the group back
+    // though our Ambassadors reach 1,300): a shooter within the true reach of the squad's longest gun is a target
+    // (hit back, Decide), not a shell. The current hit-back shooter is kept while it keeps hitting. O(1).
+    if (t.shelledByGuns > 0.f && s.gunDef != nullptr && Valid(s.gunCentre)) {
+        const float r = TrueReach(s.gunDef, s.gunCentre, from, true);
+        if (r > 0.f && s.gunCentre.SqDistance2D(from) <= r * r) {
+            if (attackerId >= 0 && (s.hitBackId < 0 || s.hitBackId == attackerId || frame - s.hitBackFrame > 3 * FRAMES_PER_SEC)) {
+                s.hitBackId = attackerId; s.hitBackFrame = frame;
+            }
+            return;
+        }
+    }
     constexpr size_t SHELL_MAX = 24;
     for (auto& h : s.shells) if (attackerId >= 0 && h.attacker == attackerId) {
         h.frame = frame; h.from = from; h.at = at; h.reach = std::max(h.reach, d);
@@ -1063,6 +1088,9 @@ void CBattleSquads::Decide(Squad& s, int frame)
     float own = 0.f, frontHp = 0.f, frontMax = 0.f, reachMax = 0.f;
     bool hasUtility = false, hasArtillery = false;
     gunSpots.clear();
+    // Owner 2026-12-18 join_radius: members still walking in from their factory are not the squad's body yet.
+    const bool joinOn = t.joinRadius > 0.f && s.launched && s.defense == 0 && !s.reserve && Valid(s.lastCentre);
+    int joiningCount = 0; CCircuitDef* gunDef = nullptr; float gunDefRange = 0.f;
     for (auto it = s.members.begin(); it != s.members.end();) {
         CCircuitUnit* unit = ai->GetTeamUnit(it->id);
         if (unit == nullptr || unit->IsDead()) { squadOf.erase(it->id); it = s.members.erase(it); continue; }
@@ -1080,6 +1108,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
         if (t.fireStateSeconds > 0.f ? frame - it->fireFrame >= int(t.fireStateSeconds * FRAMES_PER_SEC) : it->fireFrame < 0) {
             unit->TrySetFireState(CCircuitDef::FireType::OPEN); it->fireFrame = frame;
         }
+        it->joining = joinOn && unit->GetPos(frame).SqDistance2D(s.lastCentre) > t.joinRadius * t.joinRadius;
+        if (it->joining) { ++joiningCount; ++it; continue; }
         centre += unit->GetPos(frame); ++counted;
         if (it->rank != Rank::ARTILLERY) {
             const float maxHp = unit->GetCircuitDef()->GetHealth();
@@ -1092,10 +1122,18 @@ void CBattleSquads::Decide(Squad& s, int frame)
             own += unit->GetCircuitDef()->GetCostM() * std::clamp(unit->GetHealthPercent(), 0.f, 1.f);
             if (it->rank == Rank::ARTILLERY) {
                 hasArtillery = true; gunCentre += unit->GetPos(frame); ++guns;
+                const float r = unit->GetCircuitDef()->GetMaxRange(CCircuitDef::RangeType::LAND);
+                if (gunDef == nullptr || r > gunDefRange) { gunDef = unit->GetCircuitDef(); gunDefRange = r; }
                 if (t.mobileReachMargin >= 0.f) gunSpots.push_back(unit->GetPos(frame));   // owner 2026-12-06: who can fire on the guns
             }
         }
         ++it;
+    }
+    if (counted == 0 && joiningCount > 0) {
+        // Owner 2026-12-18 join_radius: nobody stands near the last centre: every member is the body again.
+        for (Member& m : s.members) m.joining = false;
+        s.lastCentre = NONE_POS;
+        return;
     }
     if (counted == 0) {
         // A held squad waits for its first member; a launched one is gone.
@@ -1105,6 +1143,8 @@ void CBattleSquads::Decide(Squad& s, int frame)
     centre *= 1.f / float(counted);
     gunCentre = guns > 0 ? gunCentre * (1.f / float(guns)) : centre;
     s.reachMax = reachMax;   // owner 2026-12-16 max_detour: a target in reach is fought wherever the road goes
+    s.gunDef = gunDef; s.gunCentre = guns > 0 ? gunCentre : NONE_POS;   // owner 2026-12-18 shelled_by_guns
+    if (t.joinRadius > 0.f) s.lastCentre = centre;   // owner 2026-12-18 join_radius
     if (s.defense != 0) { DecideDefense(s, t, centre, frame); return; }
     // Owner 2026-12-06: a lane reserve holds behind the front porc (ReserveSquads.cpp), never merges or walks home.
     if (s.reserve) { DecideReserve(s, t, centre, own, hasUtility, hasArtillery, frame); return; }
@@ -1371,6 +1411,31 @@ void CBattleSquads::Decide(Squad& s, int frame)
             s.lockId = -1;
         }
     }
+    // Owner 2026-12-18 shelled_by_guns: a seen shooter inside the guns' reach that hit a member is the aim for
+    // shelled_window seconds after its last hit while it stays seen within the search area (not during an outrange
+    // assault or a dive); the guns fire on it from range_fraction of their reach. O(nearby).
+    if (t.shelledByGuns > 0.f && s.hitBackId >= 0) {
+        if (frame - s.hitBackFrame > int(t.shelledWindow * FRAMES_PER_SEC)) s.hitBackId = -1;
+        else if (assaultIndex < 0 && !s.dive && !s.homeward) {
+            const float area = std::max(t.seekRadius, t.engageRadius);
+            for (int i : nearby) {
+                const auto& c = contacts[i];
+                if (c.id != s.hitBackId) continue;
+                if (!c.ghost && c.def != nullptr && c.pos.SqDistance2D(gunCentre) <= area * area
+                    && GroundReachable(s, c.pos) && !(landBound && InSea(c.pos, t.seaDepth)) && !roundabout(c.id, c.pos)) {
+                    if (aimId != c.id && t.log > 0.f && frame >= s.hitBackLog) {
+                        s.hitBackLog = frame + 10 * FRAMES_PER_SEC;
+                        ai->LOG("SQUAD: hit back squad=%i team=%i label=%s shooter=%i (%s) at=%.0f,%.0f was=%i (%s) frame=%i",
+                            s.id, ai->GetTeamId(), s.label.c_str(), c.id, c.def->GetDef()->GetName(), c.pos.x, c.pos.z, aimId, aimFrom, frame);
+                    }
+                    aim = true; aimPos = c.pos; aimId = c.id; aimFrom = "hitback";
+                    aimReach = (!c.mobile && c.armed) ? c.groundRange : 0.f;
+                    if (t.aimLockSeconds > 0.f) { s.lockId = c.id; s.lockFrame = frame; }
+                }
+                break;
+            }
+        }
+    }
     if (aim) {
         s.memPos = aimPos; s.memReach = aimReach; s.memId = aimId; s.memFrame = frame;
     } else if (t.targetMemorySeconds > 0.f && Valid(s.memPos) && !s.homeward && !s.dive && !pressed
@@ -1580,7 +1645,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
         // The slowest member's lag behind its place along the advance.
         float lag = 0.f;
         for (const Member& m : s.members) {
-            if (!Valid(m.sent)) continue;
+            if (!Valid(m.sent) || m.joining) continue;   // owner 2026-12-18 join_radius: a recruit does not hold the advance
             CCircuitUnit* unit = ai->GetTeamUnit(m.id);
             if (unit == nullptr) continue;
             const AIFloat3& p = unit->GetPos(frame);
@@ -1618,7 +1683,7 @@ void CBattleSquads::Decide(Squad& s, int frame)
             float worst = 0.f; int lagging = 0;
             for (const Member& m : s.members) {
                 CCircuitUnit* unit = ai->GetTeamUnit(m.id);
-                if (unit == nullptr || !Valid(m.sent) || m.fireHeld) continue;  // a held gun is firing, not stalled
+                if (unit == nullptr || !Valid(m.sent) || m.fireHeld || m.joining) continue;  // a held gun is firing, not stalled
                 const float d = std::sqrt(unit->GetPos(frame).SqDistance2D(m.sent));
                 worst = std::max(worst, d);
                 if (d > t.paceTolerance) ++lagging;
@@ -1721,17 +1786,42 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
         screenReach = std::max(0.f, screen);
         // The rows in front of the guns, never closer than min_screen_distance.
         if (nearest >= 0.f) {
-            const float utility = std::max(t.minScreenDistance, artilleryNearest - s.rows.utility);
-            float front = std::max(t.minScreenDistance * .5f, artilleryNearest - s.rows.screen);
+            // Owner 2026-12-18 gun_line_hold (Forge AI 15: every 15 s re-aim moved the gun line 300-500 elmos sideways or
+            // back): attacking, the line stays while the aim is within the nearest gun's stand-off of it (the rows are
+            // then laid from the line's actual distance), and moves to a new aim at most once per correction_seconds.
+            float line = artilleryNearest;
+            bool hold = false;
+            if (t.gunLineHold > 0.f && s.order == Order::ATTACK && Valid(s.anchor)) {
+                const float now = std::sqrt(s.anchor.SqDistance2D(*target));
+                const int wait = int((t.correctionSeconds > 0.f ? t.correctionSeconds : 15.f) * FRAMES_PER_SEC);
+                if (now <= artilleryNearest + 16.f) { hold = true; line = std::max(t.minScreenDistance, now); }
+                else if (frame - s.lineFrame < wait) {
+                    // a move forward (toward the aim, along the facing) is never held back; sideways or back waits
+                    const float gain = (target->x + dir.x * line - s.anchor.x) * fwd.x + (target->z + dir.z * line - s.anchor.z) * fwd.z;
+                    hold = gain < t.repath;
+                }
+            }
+            const float utility = std::max(t.minScreenDistance, line - s.rows.utility);
+            float front = std::max(t.minScreenDistance * .5f, line - s.rows.screen);
             // Owner 2026-12-03 (A/B: screens lived 320 s against 395 s for the old squads' heavies):
             // against a tower the guns outrange, the screen holds just outside the tower's reach
             // instead of walking into it; the utility never stands in front of the screen.
-            const float hold = targetReach + t.porcHoldMargin;
-            if (targetReach > 0.f && t.porcHoldMargin >= 0.f && artilleryNearest > hold) front = std::max(front, std::min(hold, artilleryNearest));
+            const float porcHold = targetReach + t.porcHoldMargin;
+            if (targetReach > 0.f && t.porcHoldMargin >= 0.f && line > porcHold) front = std::max(front, std::min(porcHold, line));
             const float utilityAt = std::max(utility, front);
-            s.anchor = AIFloat3(target->x + dir.x * artilleryNearest, 0.f, target->z + dir.z * artilleryNearest);
-            s.rows.utility = artilleryNearest - utilityAt;
-            s.rows.screen = artilleryNearest - front;
+            if (!hold) {
+                const AIFloat3 next(target->x + dir.x * line, 0.f, target->z + dir.z * line);
+                if (!Valid(s.anchor) || s.anchor.SqDistance2D(next) > t.repath * t.repath) s.lineFrame = frame;
+                s.anchor = next;
+            }
+            s.rows.utility = line - utilityAt;
+            s.rows.screen = line - front;
+            if (hold && t.log > 0.f && frame >= s.lineLog) {
+                s.lineLog = frame + 15 * FRAMES_PER_SEC;
+                ai->LOG("SQUAD: line held squad=%i team=%i label=%s anchor=%.0f,%.0f target=%.0f,%.0f line=%.0f nearest=%.0f since=%is frame=%i",
+                    s.id, ai->GetTeamId(), s.label.c_str(), s.anchor.x, s.anchor.z, target->x, target->z, line, artilleryNearest,
+                    (frame - s.lineFrame) / FRAMES_PER_SEC, frame);
+            }
         } else {
             // No artillery: the screen fights at its own reach, the utility behind it.
             float front = std::max(t.minScreenDistance * .5f, screenReach);
@@ -1797,7 +1887,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
     float gunAlong = 0.f; int gunCount = 0;
     if (t.screenLeash >= 0.f && s.launched && !collapsed) {
         for (const Member& m : s.members) {
-            if (m.rank != Rank::ARTILLERY) continue;
+            if (m.rank != Rank::ARTILLERY || m.joining) continue;
             CCircuitUnit* unit = ai->GetTeamUnit(m.id);
             if (unit == nullptr || unit->IsDead()) continue;
             const AIFloat3& p = unit->GetPos(frame);
@@ -1808,7 +1898,7 @@ void CBattleSquads::Place(Squad& s, const BattleSquadTemplate& t, const AIFloat3
     }
     if (t.utilityTrail >= 0.f || t.artilleryTrail >= 0.f) {
         for (const Member& m : s.members) {
-            if (m.rank != Rank::SCREEN) continue;
+            if (m.rank != Rank::SCREEN || m.joining) continue;   // owner 2026-12-18 join_radius: a recruit does not pull the rows back
             CCircuitUnit* unit = ai->GetTeamUnit(m.id);
             if (unit == nullptr || unit->IsDead()) continue;
             const AIFloat3& p = unit->GetPos(frame);

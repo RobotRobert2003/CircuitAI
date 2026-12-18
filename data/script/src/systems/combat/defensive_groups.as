@@ -1541,6 +1541,9 @@ namespace DefensiveGroups {
     // ordered (ScreenPendingMax orders at a time). Owner 2026-12-16 screen first: while the squad's screen (any armed
     // ground member that is not a ScreenArtillery gun, plus ordered ScreenHulls) is under ScreenPerGun x its guns,
     // the order is a ScreenHulls hull; else a ScreenArtillery gun. Least represented first, ties in list order.
+    // Owner 2026-12-18 (Forge AI 15: 15 guns took 15 of the 16 places, so a screen that died was rebuilt one hull at
+    // a time): ScreenArtilleryMax caps the guns only; the screen is refilled to ScreenPerGun x the guns whatever the
+    // guns' count, ordered from our T2 production while the battlegroup stays forward (the hulls walk to it).
     // Commander Intercept production comes first. O(army + tickets x list).
     IUnitTask@ ScreenFactoryTask(CCircuitUnit@ f) {
         if (!ScreenOn() || !ScreenAlive()) return null;
@@ -1565,14 +1568,18 @@ namespace DefensiveGroups {
             if (n>=0) { ++haveHull[uint(n)]; ++total; }
             ++hullCount;   // a donated armed hull screens too
         }
-        if (total>=Global::DefensiveGroups::ScreenArtilleryMax) return null;
+        const bool gunsFull=gunCount>=Global::DefensiveGroups::ScreenArtilleryMax;
         const bool wantHull=float(hullCount)<Global::DefensiveGroups::ScreenPerGun*float(gunCount);
+        // a hull ordered only because this factory builds no gun: up to the screen a full gun line would want
+        const bool hullRoom=float(hullCount)<Global::DefensiveGroups::ScreenPerGun*float(Global::DefensiveGroups::ScreenArtilleryMax);
+        if (gunsFull && !wantHull) return null;
         const AIFloat3 at=aiMilitaryMgr.BattleSquadPosition(screenSquad);
         string n="";
         int had=0;
         for (int pass=0; pass<2 && n==""; ++pass) {
             // the wanted kind first; the other kind when this factory cannot build any of the wanted one
             const bool hull=(pass==0)==wantHull;
+            if (hull ? !wantHull && !hullRoom : gunsFull) continue;
             const array<string>@ names=hull ? hulls : guns;
             int best=-1, bestHave=0;
             for (uint k=0; k<names.length(); ++k) {
@@ -1593,7 +1600,7 @@ namespace DefensiveGroups {
         Ticket@ ticket=Ticket(); ticket.key=SCREEN; ticket.name=n; ticket.factory=f.id; ticket.frame=ai.frame; @ticket.task=task;
         tickets.insertLast(ticket);
         Log("artillery screen squad="+screenSquad+" factory="+f.id+" builds "+n+" ("+had+" of it; guns "+gunCount+", screen "+hullCount
-            +(wantHull ? ", screen first" : "")+"; "+total+" of "+Global::DefensiveGroups::ScreenArtilleryMax+")");
+            +(wantHull ? ", screen first" : "")+"; "+total+" in all, gun cap "+Global::DefensiveGroups::ScreenArtilleryMax+")");
         return task;
     }
     void Close(uint index) {

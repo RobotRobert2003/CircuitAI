@@ -304,6 +304,20 @@ struct BattleSquadTemplate {
     // A charge or pull stands at least shelled_step_seconds before the squad re-decides. 0 shelled_seconds: off.
     float shelledSeconds = 0.f, shelledWindow = 10.f, shelledPullSeconds = 12.f, shelledStepSeconds = 15.f;
     float shelledChargeRatio = 1.5f, shelledMargin = 150.f, shelledUnarmedReach = 600.f;
+    // Owner 2026-12-18 (Forge AI 15 Artillery Screen: 4 Starlight + 4 Ambassador dithered ~6 min; a screen tank hit by
+    // a Rocketeer from 712 counted as outranging fire though our Ambassadors reach 1,300, and a hit from ~5,400 with no
+    // seen shooter sent the whole group 4,800 elmos to the map edge). All 0 = off (the old rules):
+    //   shelled_by_guns    1: a hit is a shell only when the shooter stands beyond the true (height-aware) reach of the
+    //                      squad's longest gun from the guns' centre; a seen shooter inside it becomes the guns' aim
+    //                      (fired on from range_fraction of their reach) for shelled_window seconds.
+    //   shelled_max_reach  a hit from farther than this (strategic artillery: LRPC class), or from an unseen spot
+    //                      farther than seek_radius from the guns, is neither a shell nor a charge target.
+    //   gun_line_hold      1: attacking, the gun line (anchor) stays where it is while the aim is within the nearest
+    //                      gun's stand-off of it; it moves to a new aim at most once per correction_seconds.
+    //   join_radius        a member farther than this from the squad's last centre is still joining (a recruit
+    //                      walking from its factory): it gets its slot and walks there, but does not count in the
+    //                      centre, the guns' spots, own value, the advance pace, the stall check or the rows' trail.
+    float shelledByGuns = 0.f, shelledMaxReach = 0.f, gunLineHold = 0.f, joinRadius = 0.f;
     // Owner 2026-12-06 lane reserve (control/group/ReserveSquads.cpp; script systems/combat/lane_reserve.as):
     //   listed_artillery_only 1: only the template's "artillery" list is the artillery rank (the role-arty fallback
     //                      puts other guns in the screen), so only those guns go to the back on a snipe.
@@ -460,6 +474,7 @@ private:
         // owner 2026-12-07 move cap (move_cap_seconds): last non-engagement / engagement order of this member
         int lastIdleMove = -100000, lastEngageMove = -100000, sentTarget = -1;
         bool sentEngage = false;
+        bool joining = false;   // owner 2026-12-18 join_radius: still walking in from its factory
     };
     struct Squad {
         int id = -1, tmpl = -1;
@@ -551,6 +566,13 @@ private:
         springai::AIFloat3 landFrom = springai::AIFloat3(-1.f, 0.f, -1.f);
         int landFrame = -100000, landCls = -1, detourLog = -1;
         float reachMax = 0.f;   // the longest ground reach among armed members at the last decision
+        // Owner 2026-12-18 shelled_by_guns / gun_line_hold / join_radius: the longest gun and the guns' centre at the
+        // last decision, a seen shooter inside the guns' reach to hit back at (and when), when the gun line last
+        // moved, and the centre of the members present (not joining).
+        CCircuitDef* gunDef = nullptr;
+        springai::AIFloat3 gunCentre = springai::AIFloat3(-1.f, 0.f, -1.f);
+        springai::AIFloat3 lastCentre = springai::AIFloat3(-1.f, 0.f, -1.f);
+        int hitBackId = -1, hitBackFrame = -100000, hitBackLog = -1, lineFrame = -100000, lineLog = -1;
     };
 
     // Owner 2026-12-14 shelled_*: prunes old shells, updates shelledSince; true once shelled for `seconds`.
