@@ -467,10 +467,6 @@ namespace Sea {
             // rally toward its minimum, so the two SEA seats assemble and launch as one group.
             bool JointSeaPacket = false;
             float JointSeaPacketRadius = 900.0f;
-            int CheckpointRefreshSeconds = 5;
-            float CheckpointMinimumProgress = .20f;
-            float CheckpointLaneRadius = 640.0f;
-            float CheckpointSpacing = 600.0f;
             float FleetEnemyBaseHelpRadius = 1000.0f;
             float FleetCohortRadius = 720.0f;
             int FleetCohortMaximum = 24;

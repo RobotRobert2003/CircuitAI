@@ -5,18 +5,6 @@ void test_naval_endpoints_reject_map_corner_and_invalid_water() {
     Check(!SeaMath::NavalEndpointValid(3136,6496,8192,8192,-7,0,0,64));
     Check(!SeaMath::NavalEndpointValid(3136,6496,8192,8192,-20,1,0,64));
 }
-void test_sea_checkpoints_keep_lane_spacing_and_choose_behind_the_fleet() {
-    Check(SeaMath::CheckpointSpaced(.2f,-1.0f,.2f,.06f));
-    Check(!SeaMath::CheckpointSpaced(.19f,-1.0f,.2f,.06f));
-    Check(!SeaMath::CheckpointSpaced(.25f,.2f,.2f,.06f));
-    Check(SeaMath::CheckpointSpaced(.26f,.2f,.2f,.06f));
-    array<float> checkpoints={.2f,.36f,.61f,.82f};
-    Check(SeaMath::CheckpointBehind(checkpoints,.19f)==-1);
-    Check(SeaMath::CheckpointBehind(checkpoints,.2f)==0);
-    Check(SeaMath::CheckpointBehind(checkpoints,.6f)==1);
-    Check(SeaMath::CheckpointBehind(checkpoints,.81f)==2);
-    Check(SeaMath::CheckpointBehind(checkpoints,.99f)==3);
-}
 void test_t1_submarine_stream_waits_for_completed_fusions() {
     Check(SeaMath::T1SubmarineStreamReady(true,true,0,0));
     Check(!SeaMath::T1SubmarineStreamReady(true,true,0,2));

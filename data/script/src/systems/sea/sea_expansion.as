@@ -142,13 +142,7 @@ namespace SeaExpansion {
             // One adoption pass covers save/load and a mid-game role switch.
             // Later additions/removals maintain IDs; never retain unit handles.
             array<Id>@ ids=ai.GetOwnedUnitIds();
-            for (uint i=0;i<ids.length();++i) {
-                CCircuitUnit@ owned=ai.GetTeamUnit(ids[i]);
-                Added(owned);
-                if (owned !is null && owned.GetBuildProgress()>=1.0f
-                    && owned.circuitDef.GetExtractsMetal()>0.0f)
-                    Economy::MexTracker::RegisterMex(owned.GetPos(ai.frame));
-            }
+            for (uint i=0;i<ids.length();++i) Added(ai.GetTeamUnit(ids[i]));
             seeded=true;
         }
         // One shared sea-force snapshot, O(B*C) for B construction ships and C

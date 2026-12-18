@@ -44,10 +44,6 @@ namespace SeaSquads {
         int stageSince=0;
         AIFloat3 stageAnchor, stageEnemy, rearStage, midStage;
         array<AIFloat3> stageRoute;
-        array<AIFloat3> checkpointPoints, checkpointMexes;
-        array<float> checkpointProgress;
-        int checkpointFrame=-100000;
-        string checkpointSignature="";
         array<AIFloat3> sectorEndpoints;
         int sectorEnemy=0;
         float sectorEnemyMetal=0;
@@ -517,13 +513,10 @@ namespace SeaSquads {
         }
         return route[route.length()-1];
     }
-    void RouteProjection(const array<AIFloat3>& in route,const AIFloat3 &in point,
-        AIFloat3 &out projected,float &out progress,float &out distance) {
-        projected=route.length()>0 ? route[0] : AIFloat3(-1,0,-1);
-        progress=0; distance=1.0e30f;
+    float RouteProgress(const array<AIFloat3>& in route,const AIFloat3 &in point) {
         const float total=RouteLength(route);
-        if (total<=0) return;
-        float travelled=0;
+        if (total<=0) return 0;
+        float best=1e30f, travelled=0, progress=0;
         for (uint i=1;i<route.length();++i) {
             const AIFloat3 delta=route[i]-route[i-1];
             const float lengthSquared=delta.x*delta.x+delta.z*delta.z;
@@ -531,119 +524,14 @@ namespace SeaSquads {
             const float t=AiMax(0.0f,AiMin(1.0f,((point.x-route[i-1].x)*delta.x
                 +(point.z-route[i-1].z)*delta.z)/lengthSquared));
             const AIFloat3 on=route[i-1]+delta*t;
-            const float candidateDistance=MapHelpers::SqDist(point,on);
-            if (candidateDistance<distance) {
-                distance=candidateDistance;
-                projected=on;
+            const float distance=MapHelpers::SqDist(point,on);
+            if (distance<best) {
+                best=distance;
                 progress=(travelled+sqrt(lengthSquared)*t)/total;
             }
             travelled+=sqrt(lengthSquared);
         }
-    }
-    float RouteProgress(const array<AIFloat3>& in route,const AIFloat3 &in point) {
-        AIFloat3 projected;
-        float progress=0,distance=0;
-        RouteProjection(route,point,projected,progress,distance);
         return progress;
-    }
-    void ClearCheckpoints(Squad@ s) {
-        s.checkpointPoints.resize(0); s.checkpointMexes.resize(0);
-        s.checkpointProgress.resize(0); s.checkpointFrame=-100000;
-        s.checkpointSignature="";
-    }
-    void RefreshCheckpoints(Squad@ s) {
-        if (s is null || !s.present || !s.hasStages || s.stageRoute.length()<2) return;
-        if (ai.frame-s.checkpointFrame<AiMax(1,
-            Global::RoleSettings::Sea::CheckpointRefreshSeconds)*SECOND) return;
-        s.checkpointFrame=ai.frame;
-        // Builder callbacks cover normal construction, but gifts, supplied
-        // fixtures, save/load and role switches can bypass that lifecycle.
-        // Reconcile only at this bounded snapshot cadence, never per unit tick.
-        array<Id>@ ownedIds=ai.GetOwnedUnitIds();
-        for (uint i=0;i<ownedIds.length();++i) {
-            CCircuitUnit@ owned=ai.GetTeamUnit(ownedIds[i]);
-            if (owned !is null && owned.GetBuildProgress()>=1.0f
-                && owned.circuitDef.GetExtractsMetal()>0.0f)
-                Economy::MexTracker::RegisterMex(owned.GetPos(ai.frame));
-        }
-        array<AIFloat3> points,mexes;
-        array<float> progress;
-        const float total=RouteLength(s.stageRoute);
-        if (total<=0) { ClearCheckpoints(s); return; }
-        for (uint i=0;i<Economy::MexTracker::myMexes.length();++i) {
-            const AIFloat3 mex=Economy::MexTracker::myMexes[i].pos;
-            if (aiBattle.Height(mex)>=0 || aiBattle.WaterBody(mex,false)!=s.body) continue;
-            AIFloat3 projected;
-            float at=0,lateralSquared=0;
-            RouteProjection(s.stageRoute,mex,projected,at,lateralSquared);
-            if (projected.x<0
-                || lateralSquared>Global::RoleSettings::Sea::CheckpointLaneRadius
-                    *Global::RoleSettings::Sea::CheckpointLaneRadius
-                || at<Global::RoleSettings::Sea::CheckpointMinimumProgress
-                || aiBattle.WaterBody(projected,false)!=s.body
-                || !Safe(projected)) continue;
-            points.insertLast(projected); mexes.insertLast(mex); progress.insertLast(at);
-        }
-        for (uint i=1;i<progress.length();++i) {
-            uint at=i;
-            while (at>0 && progress[at-1]>progress[at]) {
-                const float swapProgress=progress[at]; progress[at]=progress[at-1]; progress[at-1]=swapProgress;
-                const AIFloat3 swapPoint=points[at]; points[at]=points[at-1]; points[at-1]=swapPoint;
-                const AIFloat3 swapMex=mexes[at]; mexes[at]=mexes[at-1]; mexes[at-1]=swapMex;
-                --at;
-            }
-        }
-        s.checkpointPoints.resize(0); s.checkpointMexes.resize(0); s.checkpointProgress.resize(0);
-        float previous=-1.0f;
-        const float minimum=Global::RoleSettings::Sea::CheckpointMinimumProgress;
-        const float spacing=Global::RoleSettings::Sea::CheckpointSpacing/AiMax(1.0f,total);
-        for (uint i=0;i<progress.length();++i) {
-            if (!SeaMath::CheckpointSpaced(progress[i],previous,minimum,spacing)) continue;
-            s.checkpointPoints.insertLast(points[i]);
-            s.checkpointMexes.insertLast(mexes[i]);
-            s.checkpointProgress.insertLast(progress[i]);
-            previous=progress[i];
-        }
-        string signature="";
-        for (uint i=0;i<s.checkpointProgress.length();++i)
-            signature+=int(s.checkpointProgress[i]*1000.0f)+":"+int(s.checkpointMexes[i].x)
-                +","+int(s.checkpointMexes[i].z)+";";
-        if (signature!=s.checkpointSignature) {
-            s.checkpointSignature=signature;
-            const int last=int(s.checkpointPoints.length())-1;
-            GenericHelpers::LogUtil("[SEA][Checkpoint] team="+ai.teamId+" body="+s.body
-                +" count="+s.checkpointPoints.length()+" rally="
-                +(last>=0 ? int(s.checkpointPoints[last].x)+","+int(s.checkpointPoints[last].z)
-                    : "-1,-1"),1);
-        }
-    }
-    bool CheckpointRallyAt(Squad@ s,float fleetProgress,
-        const AIFloat3 &in fallback,AIFloat3 &out point) {
-        point=fallback;
-        if (s is null) return false;
-        RefreshCheckpoints(s);
-        const int selected=SeaMath::CheckpointBehind(s.checkpointProgress,fleetProgress);
-        if (selected<0 || selected>=int(s.checkpointPoints.length())) return false;
-        const AIFloat3 candidate=s.checkpointPoints[selected];
-        if (candidate.x<0 || aiBattle.WaterBody(candidate,false)!=s.body
-            || !Safe(candidate) || !SafeLine(s.stageAnchor,candidate)) return false;
-        point=candidate;
-        return true;
-    }
-    bool CheckpointRally(Squad@ s,const AIFloat3 &in fallback,AIFloat3 &out point) {
-        return CheckpointRallyAt(s,s is null ? -1.0f : StageProgress(s),fallback,point);
-    }
-    bool RallyForBody(int body,const array<AIFloat3>& in route,
-        const AIFloat3 &in fleetPoint,const AIFloat3 &in fallback,AIFloat3 &out point) {
-        point=fallback;
-        if (route.length()<2) return false;
-        Squad@ s;
-        if (!squads.get(""+body,@s) || s is null) {
-            @s=Squad();
-            s.body=body; s.present=true; s.hasStages=true;
-            s.stageAnchor=route[0]; s.stageRoute=route;
-        }
-        return CheckpointRallyAt(s,RouteProgress(route,fleetPoint),fallback,point);
     }
     AIFloat3 HarborAnchor(Squad@ s,const AIFloat3 &in fallback) {
         AIFloat3 best(-1,0,-1); float nearest=1e30f; s.stageHarbor=-1;
@@ -859,11 +747,7 @@ namespace SeaSquads {
         if (!s.hasStages) {
             s.stageRoute.resize(0);
             s.stageRetry=ai.frame+30*SECOND;
-            ClearCheckpoints(s);
-        } else {
-            s.stageRetry=0;
-            s.checkpointFrame=-100000;
-        }
+        } else s.stageRetry=0;
     }
     bool OwnsLanePosition(int body,const AIFloat3 &in target) {
         array<AIFloat3> endpoints; AIFloat3 endpoint(-1,0,-1); int selected=-1;
@@ -970,11 +854,6 @@ namespace SeaSquads {
         const float minimum=AiMax(0.0f,Global::RoleSettings::Sea::SquadRallyMinimum);
         const float step=AiMax(0.01f,Global::RoleSettings::Sea::SquadRallyThreatStep);
         float fraction=s.stageFraction;
-        AIFloat3 checkpoint;
-        if (CheckpointRally(s,RoutePoint(s.stageRoute,fraction),checkpoint)) {
-            const float checkpointFraction=RouteProgress(s.stageRoute,checkpoint);
-            if (checkpointFraction>fraction) fraction=checkpointFraction;
-        }
         AIFloat3 point=RoutePoint(s.stageRoute,fraction);
         // The route stage is an intent, not a permanent rally. An enemy camp
         // on the quarter line must not receive every reinforcement one by one.
@@ -1074,12 +953,9 @@ namespace SeaSquads {
     }
     void RegressStage(Squad@ s) {
         if (!s.hasStages) return;
-        const AIFloat3 rear=RoutePoint(s.stageRoute,SeaMath::RegressSquadStage(
-            s.stageFraction,Global::RoleSettings::Sea::SquadFallbackStep,
-            Global::RoleSettings::Sea::SquadRallyMinimum));
-        AIFloat3 checkpoint;
-        s.stageFraction=CheckpointRally(s,rear,checkpoint)
-            ? RouteProgress(s.stageRoute,checkpoint) : RouteProgress(s.stageRoute,rear);
+        s.stageFraction=SeaMath::RegressSquadStage(s.stageFraction,
+            Global::RoleSettings::Sea::SquadFallbackStep,
+            Global::RoleSettings::Sea::SquadRallyMinimum);
         s.stageSince=ai.frame;
         s.rearmUntil=ai.frame+Global::RoleSettings::Sea::SquadRearmSeconds*SECOND;
         s.rally=RoutePoint(s.stageRoute,s.stageFraction);
@@ -1102,9 +978,6 @@ namespace SeaSquads {
             || !Safe(candidate)
             || (lead !is null && !aiTerrainMgr.CanReachAt(lead,candidate,128))) return false;
         point=candidate;
-        AIFloat3 checkpoint;
-        if (CheckpointRallyAt(s,RouteProgress(s.stageRoute,candidate),candidate,checkpoint))
-            point=checkpoint;
         return true;
     }
     bool PressureCompact(Squad@ s,int &out arrived) {
