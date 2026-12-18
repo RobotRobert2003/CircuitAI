@@ -21,6 +21,18 @@
 //     TopUpGapSeconds after its last one) from our finished T2 ground lab of its type, else from
 //     an allied BARb's lab (SquadUtility's request protocol). Top-ups arriving after the squad is
 //     gone stay with ordinary military policy.
+//
+// Owner 2026-12-18 (11:09 PST, Starwatcher: 25 Strongholds over the south lane, our FRONTs' T2 plants
+// busy with the mass wave, artillery screen and siege; the native "build AA" pick only runs once a
+// plant's queue is empty): FactoryAA. A FRONT's T2 vehicle plant or T2 bot lab checks the native
+// anti_air response rule (response.json "anti_air": enemy air metal x ratio >= our own finished
+// mobile AA metal x factor, factor 1 + (team size - 1) x eps_step; enemy air = every enemy aircraft
+// our team has seen and not seen die) before the T2 mass wave roll and the land siege. While the rule
+// holds, each factory decision builds one flak of the lab's type (Shredder / Fury / Charon or
+// Archangel / Manticore / Aquilon); the mass wave's queued tanks wait and are built after.
+// Constructor quotas, the bot artillery squad roll and every rule ahead of Front_FactoryTask
+// (artillery screen, lane porc artillery, T3 shift) keep their place.
+// The flak goes to the native CAntiAirTask (MilitaryManager::DefaultMakeTask, role anti_air).
 namespace Global {
 namespace LaneFlak {
     bool Enabled = true;
@@ -34,5 +46,7 @@ namespace LaneFlak {
     bool TopUp = true;
     int TopUpSeconds = 10;
     int TopUpGapSeconds = 45;
+    bool FactoryAA = true;
+    float OwnAACacheSeconds = 2.0f;   // our AA metal is re-summed at most this often
 }
 }

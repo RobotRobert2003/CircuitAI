@@ -575,6 +575,13 @@ namespace RoleFront {
             }
         }
 
+        // Owner 2026-12-18: the native "build AA" rule (response.json anti_air) ahead of the T2 mass wave and
+        // the land siege; the wave's queued tanks wait while it holds (settings/shared/lane_flak.as FactoryAA)
+        if (!constructorsOnly && (UnitHelpers::IsT2VehicleLab(factoryName) || UnitHelpers::IsT2BotLab(factoryName))) {
+            IUnitTask@ aa = LaneAir::FactoryAA(u, side, UnitHelpers::IsT2VehicleLab(factoryName));
+            if (aa !is null) return aa;
+        }
+
         // Owner (2026-10-19): a T2 vehicle plant rolls every few minutes for a held Bull/Tiger/Prometheus mass
         if (!constructorsOnly && UnitHelpers::IsT2VehicleLab(factoryName)) {
             IUnitTask@ massT2 = FrontTankMass::Try(u, factoryName, side, true);

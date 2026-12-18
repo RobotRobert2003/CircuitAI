@@ -18,6 +18,7 @@
 #include "../../global.as"
 #include "../../helpers/common/generic_helpers.as"
 #include "../../helpers/spatial/map_helpers.as"
+#include "../../task.as"
 
 namespace LaneAir {
     // per lane (FRONT team id) and per squad: the decaying peak
@@ -197,7 +198,55 @@ namespace LaneAir {
         }
     }
 
+    // FactoryAA (owner 2026-12-18): the native anti_air response rule, checked by a FRONT T2 ground lab
+    // ahead of its mass wave. Our AA metal = this AI's finished mobile units with the anti_air response
+    // role (as CMilitaryManager::AddResponse counts them), re-summed at most every OwnAACacheSeconds.
+    float ownAA = 0.0f;
+    int ownAAFrame = -100000;
+    float OwnAAMetal() {
+        if (ai.frame - ownAAFrame < int(Global::LaneFlak::OwnAACacheSeconds * SECOND)) return ownAA;
+        ownAAFrame = ai.frame;
+        ownAA = 0.0f;
+        array<Id>@ owned = ai.GetOwnedUnitIds();
+        for (uint k = 0; k < owned.length(); ++k) {
+            CCircuitUnit@ u = ai.GetTeamUnit(owned[k]);
+            if (u is null || u.circuitDef is null || !u.circuitDef.IsMobile() || u.GetBuildProgress() < 1.0f) continue;
+            if (u.circuitDef.IsRespRoleAny(Unit::Role::AA.mask)) ownAA += u.circuitDef.costM;
+        }
+        return ownAA;
+    }
+
+    // Does the native rule ask for AA now? Mirrors CMilitaryManager::RoleProbability's gates for the
+    // anti_air role: enemy air metal x ratio >= our AA metal x factor, and our AA + one more within
+    // maxPercent of the army. Writes the numbers for the log.
+    bool NativeWantsAA(float addCost, float &out enemyAir, float &out ratio, float &out factor) {
+        enemyAir = aiEnemyMgr.GetEnemyCost(Unit::Role::AIR.type);
+        ratio = 0.0f; factor = 1.0f;
+        const SResponseInfo@ r = aiMilitaryMgr.GetResponseInfo(Unit::Role::AA.type);
+        if (r is null) return false;
+        factor = r.factor;
+        const SVsInfo@ vs = r.GetVsInfo(Unit::Role::AIR.type);
+        if (vs is null) return false;
+        ratio = vs.ratio;
+        const float own = OwnAAMetal();
+        if (enemyAir <= 0.0f || enemyAir * ratio < own * factor) return false;
+        return own + addCost <= (aiMilitaryMgr.armyCost + addCost) * r.maxPercent;
+    }
+
+    IUnitTask@ FactoryAA(CCircuitUnit@ u, const string &in side, bool vehicle) {
+        if (!Global::LaneFlak::FactoryAA || u is null || u.circuitDef is null || u.GetBuildProgress() < 1.0f) return null;
+        const string flak = FlakOf(side, vehicle);
+        CCircuitDef@ d = flak.isEmpty() ? null : ai.GetCircuitDef(flak);
+        if (d is null || !u.circuitDef.CanBuild(d) || !d.IsAvailable(ai.frame)) return null;
+        float enemyAir, ratio, factor;
+        if (!NativeWantsAA(d.costM, enemyAir, ratio, factor)) return null;
+        Log("[FactoryAA] " + u.circuitDef.GetName() + "(" + u.id + ") builds " + flak + ": enemy air " + int(enemyAir)
+            + " x " + ratio + " >= our AA " + int(OwnAAMetal()) + " x " + factor + " (ahead of the mass wave and siege)");
+        return aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, d, u.GetPos(ai.frame), 64.f));
+    }
+
     void Load() {
+        ownAA = 0.0f; ownAAFrame = -100000;
         lanes.deleteAll(); squads.deleteAll();
         eligible.resize(0); eligibleVehicle.resize(0); eligibleLabel.resize(0); lastTopUp.resize(0);
         nextCheck = 0; nextTopUp = 0; lastLogFrame = -100000;
