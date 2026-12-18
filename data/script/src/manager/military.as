@@ -16,6 +16,7 @@
 #include "../systems/combat/battle_squads.as"
 #include "../systems/production/tech_rush_squad.as"
 #include "../systems/production/squad_utility.as"
+#include "../systems/combat/lane_air.as"   // owner 2026-12-18: T2/T3 squad flak from recent enemy air in their lane
 #include "../systems/production/t1_veh_arty_group.as"
 #include "../systems/production/rocket_arty_escort.as"
 #include "../systems/production/fatboy_group.as"
@@ -309,6 +310,7 @@ namespace Military {
         T3Shift::Load();
         TechRushSquad::Load();
         SquadUtility::Load();
+        LaneAir::Load();
         FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy
         FrontArtySquad::Load(); // T2 artillery squads too
         ScoutRaid::Reset(); // raid routes are rebuilt through Military::AiMakeTask

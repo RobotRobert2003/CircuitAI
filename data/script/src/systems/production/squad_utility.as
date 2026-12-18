@@ -40,6 +40,10 @@ namespace SquadUtility {
         array<int> offerTeam;
         array<bool> offerVehicle;
         int wanted = 0, admitted = 0;
+        // owner 2026-12-18 (LaneAir, settings/shared/lane_flak.as): radar and jammer `each`, flak `flak` (raised by
+        // recent enemy air in the squad's lane); a top-up order (flak only) for a launched squad
+        int each = 0, flak = 0, flakAdmitted = 0;
+        bool topUp = false;
     }
     array<Order@> orders;
     array<int> incoming;           // ids an ally sent us ...
@@ -50,7 +54,7 @@ namespace SquadUtility {
 
     // donor side
     class Owed {
-        int team = -1, token = -1, since = -1, lab = -1, each = 0;
+        int team = -1, token = -1, since = -1, lab = -1, each = 0, flak = 0;
         bool vehicle = false;      // the lab type we offered (bot lab or vehicle plant)
         bool queued = false;
         array<string> names;       // still to be built for them
@@ -120,19 +124,23 @@ namespace SquadUtility {
     }
     void UnholdAll(const array<string> &in names) { for (uint i = 0; i < names.length(); ++i) Unhold(names[i]); }
 
-    // `each` of every kind `lab` builds, caps lifted; the names planned (empty when none can be).
+    // `each` radar and jammer and `flak` flak (owner 2026-12-18) of the kinds `lab` builds, caps lifted; the names
+    // planned (empty when none can be). Flak first: a squad under air attack needs it before its sensors.
     // Headless 11-29: recruits enqueued up front were never taken by a FRONT vehicle plant whose
     // policy hands it its own task each ask (LandSiege Merls); the lab now gets them one by one
     // from Factory::AiMakeTask (FactoryMakeTask below). O(kinds x each).
-    array<string> Queue(CCircuitUnit@ lab, int each) {
+    array<string> Queue(CCircuitUnit@ lab, int each, int flak) {
         array<string> queued;
         const array<string> kinds = KindsFor(lab.circuitDef.GetName());
-        for (uint k = 0; k < kinds.length(); ++k) {
+        for (int o = int(kinds.length()) - 1; o >= 0; --o) {
+            const uint k = uint(o);
+            const int n = k == 2 ? flak : each;
+            if (n <= 0) continue;
             CCircuitDef@ d = ai.GetCircuitDef(kinds[k]);
             if (d is null || !lab.circuitDef.CanBuild(d)) continue;
-            Hold(d, each);
-            if (!d.IsAvailable(ai.frame)) { for (int i = 0; i < each; ++i) Unhold(kinds[k]); continue; }
-            for (int i = 0; i < each; ++i) queued.insertLast(kinds[k]);
+            Hold(d, n);
+            if (!d.IsAvailable(ai.frame)) { for (int i = 0; i < n; ++i) Unhold(kinds[k]); continue; }
+            for (int i = 0; i < n; ++i) queued.insertLast(kinds[k]);
         }
         return queued;
     }
@@ -178,7 +186,20 @@ namespace SquadUtility {
         return null;
     }
 
-    int FindSquad(int squad) { for (uint i = 0; i < orders.length(); ++i) if (orders[i].squad == squad) return int(i); return -1; }
+    // the squad's first (composition) order; a top-up order is not it
+    int FindSquad(int squad) { for (uint i = 0; i < orders.length(); ++i) if (orders[i].squad == squad && !orders[i].topUp) return int(i); return -1; }
+    // Owner 2026-12-18 (LaneAir): an open flak top-up for the squad, and the flak still owed to it by any open order.
+    bool HasTopUp(int squad) { for (uint i = 0; i < orders.length(); ++i) if (orders[i].squad == squad && orders[i].topUp) return true; return false; }
+    int FlakOwed(int squad) {
+        int n = 0;
+        for (uint i = 0; i < orders.length(); ++i) {
+            Order@ o = orders[i];
+            if (o.squad != squad || o.state == 3) continue;
+            if (o.state == 0) { for (uint k = 0; k < o.owed.length(); ++k) if (LaneAir::IsFlak(o.owed[k])) ++n; }
+            else n += AiMax(0, o.flak - o.flakAdmitted);
+        }
+        return n;
+    }
     int FindToken(int token) { for (uint i = 0; i < orders.length(); ++i) if (orders[i].token == token) return int(i); return -1; }
 
     int Allies() {
@@ -189,16 +210,33 @@ namespace SquadUtility {
         return n;
     }
 
-    // A new T3 squad asks for its utility. O(factories).
+    // A new T3 squad asks for its utility. O(factories). Owner 2026-12-18: its flak is raised to what recent
+    // enemy air in the lane it will push asks for (LaneAir, at most Global::LaneFlak::MaxFlak).
     void Request(int squad, const AIFloat3 &in near, bool vehicle, const string &in label) {
         if (squad < 0 || Each() <= 0 || FindSquad(squad) >= 0) return;
+        const int lane = LaneAir::LaneFor(near);
+        const int flak = LaneAir::Total(lane, Each());
+        if (flak > Each()) Log(label + " (squad " + squad + "): lane " + lane + " held " + int(LaneAir::LaneHeld(lane))
+            + " metal of enemy air -> " + flak + " flak");
+        LaneAir::Register(squad, vehicle, label);
+        Open(squad, near, vehicle, label, Each(), flak, false);
+    }
+
+    // Owner 2026-12-18 (LaneAir top-up): `flak` more flak for a launched squad. O(factories).
+    void RequestFlak(int squad, int flak, const AIFloat3 &in near, bool vehicle, const string &in label) {
+        if (squad < 0 || flak <= 0 || HasTopUp(squad)) return;
+        Open(squad, near, vehicle, label + " flak top-up", 0, flak, true);
+    }
+
+    void Open(int squad, const AIFloat3 &in near, bool vehicle, const string &in label, int each, int flak, bool topUp) {
         Order@ o = Order();
         o.squad = squad; o.label = label; o.vehicle = vehicle; o.started = ai.frame;
+        o.each = each; o.flak = flak; o.topUp = topUp;
         o.readyBy = ai.frame + AiMax(0, Global::BattleSquads::UtilityWaitSeconds) * SECOND;
         o.token = ai.frame * 16 + (seq++ % 16);
         CCircuitUnit@ lab = OwnLab(vehicle, near);
         if (lab !is null) {
-            o.owed = Queue(lab, Each());
+            o.owed = Queue(lab, each, flak);
             o.toPlace = o.owed;
             if (o.owed.length() > 0) {
                 o.lab = lab.id; o.wanted = int(o.owed.length()); o.state = 0;
@@ -214,7 +252,7 @@ namespace SquadUtility {
             Log(label + " (squad " + squad + "): no T2 ground lab of ours and no ally to ask; no utility");
             return;
         }
-        o.state = 1; o.askFrame = ai.frame; o.wanted = 3 * Each();
+        o.state = 1; o.askFrame = ai.frame; o.wanted = 2 * each + flak;
         orders.insertLast(o);
         AiSendMessage(MSG + "|req|" + o.token + "|" + (vehicle ? 1 : 0));
         Log(label + " (squad " + squad + "): no finished T2 ground lab of ours, asked the allies (request " + o.token + ")");
@@ -242,6 +280,7 @@ namespace SquadUtility {
     bool Enlist(Order@ o, CCircuitUnit@ unit, const string &in how) {
         if (aiMilitaryMgr.BattleSquadSize(o.squad) < 0 || !aiMilitaryMgr.BattleSquadAdd(o.squad, unit)) return false;
         ++o.admitted;
+        if (LaneAir::IsFlak(unit.circuitDef.GetName())) ++o.flakAdmitted;
         Log(o.label + " (squad " + o.squad + "): utility " + o.admitted + "/" + o.wanted + " " + unit.circuitDef.GetName() + " " + unit.id
             + " joined (" + how + ")");
         return true;
@@ -255,7 +294,10 @@ namespace SquadUtility {
         if (inc >= 0) {
             const int squad = incomingSquad[inc];
             incoming.removeAt(uint(inc)); incomingSquad.removeAt(uint(inc)); incomingAt.removeAt(uint(inc));
-            const int i = FindSquad(squad);
+            int i = -1;
+            for (uint k = 0; k < orders.length() && i < 0; ++k)
+                if (orders[k].squad == squad && (orders[k].state == 1 || orders[k].state == 2) && orders[k].admitted < orders[k].wanted) i = int(k);
+            if (i < 0) i = FindSquad(squad);
             return i >= 0 && Enlist(orders[i], unit, "sent by an ally");
         }
         const string n = unit.circuitDef.GetName();
@@ -335,7 +377,7 @@ namespace SquadUtility {
                 continue;
             }
             o.donor = o.offerTeam[best]; o.state = 2; o.acceptFrame = ai.frame;
-            AiSendMessage(MSG + "|accept|" + o.token + "|" + Each() + "|" + (o.offerVehicle[best] ? 1 : 0), o.donor);
+            AiSendMessage(MSG + "|accept|" + o.token + "|" + o.each + "|" + (o.offerVehicle[best] ? 1 : 0) + "|" + o.flak, o.donor);
             Log(o.label + " (squad " + o.squad + "): team " + o.donor + " builds our utility in its "
                 + (o.offerVehicle[best] ? "vehicle plant" : "bot lab") + " (" + o.offerTeam.length() + " offer(s))");
         }
@@ -394,7 +436,7 @@ namespace SquadUtility {
             if (!o.queued) {
                 CCircuitUnit@ lab = OwnLab(o.vehicle, Global::Map::StartPos);   // the type we offered
                 if (lab is null) { Log("utility for team " + o.team + ": our T2 ground lab is gone"); owedTo.removeAt(uint(i)); continue; }
-                o.names = Queue(lab, o.each);
+                o.names = Queue(lab, o.each, o.flak);
                 o.toPlace = o.names;
                 o.queued = true; o.lab = lab.id;
                 Log("building " + o.names.length() + " utility for team " + o.team + " in our " + lab.circuitDef.GetName() + " " + lab.id
@@ -447,10 +489,13 @@ namespace SquadUtility {
             if (FindOwed(from, tok) >= 0) return true;
             Owed@ o = Owed();
             o.team = from; o.token = tok; o.since = ai.frame;
-            o.each = p.length() >= 4 ? AiMax(1, AiMin(4, int(parseInt(p[3])))) : AiMax(1, Each());
+            o.each = p.length() >= 4 ? AiMax(0, AiMin(4, int(parseInt(p[3])))) : AiMax(1, Each());
             o.vehicle = p.length() >= 5 && p[4] == "1";
+            // owner 2026-12-18: the flak count (LaneAir); an older requester sends none and gets `each`
+            o.flak = p.length() >= 6 ? AiMax(0, AiMin(AiMax(1, Global::LaneFlak::MaxFlak), int(parseInt(p[5])))) : o.each;
+            if (o.each + o.flak <= 0) return true;
             owedTo.insertLast(o);
-            Log("team " + from + " asks for " + (3 * o.each) + " squad utility (request " + tok + ")");
+            Log("team " + from + " asks for " + (2 * o.each + o.flak) + " squad utility (" + o.flak + " flak, request " + tok + ")");
             return true;
         }
         if (verb == "cancel") {

@@ -188,6 +188,13 @@ namespace BattleSquads {
             + (why.isEmpty() ? "" : " (" + why + ")"), 1);
     }
 
+    // Owner 2026-12-18 (LaneAir top-up): a launched squad whose lane script keeps, and the FRONT lane (team id) it walks now; -1 none.
+    bool IsTracked(int squad) { return ids.find(squad) >= 0; }
+    int LaneTeamOf(int squad) {
+        const int i = ids.find(squad);
+        return i < 0 ? -1 : laneTeams[uint(i)];
+    }
+
     void Untrack(uint i) {
         const int kept = keepLane.find(ids[i]);
         if (kept >= 0) keepLane.removeAt(uint(kept));

@@ -108,6 +108,8 @@ namespace FrontArtySquad {
         s.native = aiMilitaryMgr.BattleSquadCreate(tmpl, s.label + " " + s.id, rally);
         if (s.native >= 0) GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " is battle squad " + s.native + " (" + tmpl
             + "), rally (" + int(rally.x) + ", " + int(rally.z) + ")", 1);
+        // owner 2026-12-18: once launched, a T2 squad is topped up with flak as enemy air hits its lane (lane_air.as)
+        if (s.native >= 0) LaneAir::Register(s.native, SquadUtility::IsVehicleLab(plant.circuitDef.GetName()), "[FRONT][ArtySquad] " + s.label + " " + s.id);
     }
 
     string OrderName(int order) {
@@ -243,8 +245,12 @@ namespace FrontArtySquad {
 
     // Queue a squad's members at lab u (and optional botLab); returns u's first recruit, null when nothing is buildable
     // tmpl: the native battle squad template ("" = t2_artillery for an artillery label, else t2_heavy)
-    IUnitTask@ Queue(CCircuitUnit@ u, CCircuitUnit@ botLab, const string &in side, const array<string> &in names,
+    IUnitTask@ Queue(CCircuitUnit@ u, CCircuitUnit@ botLab, const string &in side, const array<string> &in members,
                      int leadDefId, const string &in label, int gatherSeconds, const string &in tmpl = "") {
+        // owner 2026-12-18: flak raised to what recent enemy air in our lane asks for (lane_air.as), from this lab
+        array<string> names = members;
+        LaneAir::Raise(names, LaneAir::FlakOf(side, SquadUtility::IsVehicleLab(u.circuitDef.GetName())),
+            LaneAir::LaneFor(u.GetPos(ai.frame)), "[FRONT][ArtySquad] " + label, true);
         Squad@ s = Squad();
         s.id = nextSquadId++; s.factoryId = u.id; s.started = ai.frame; s.leadDefId = leadDefId; s.label = label;
         s.deadline = ai.frame + AiMax(1, gatherSeconds) * SECOND;
@@ -417,6 +423,9 @@ namespace FrontArtySquad {
         array<bool> fromBotLab;
         for (uint i = 0; i < bots.length(); ++i) { names.insertLast(bots[i]); fromBotLab.insertLast(true); }
         for (uint i = 0; i < vehicles.length(); ++i) { names.insertLast(vehicles[i]); fromBotLab.insertLast(false); }
+        // owner 2026-12-18: flak (from the vehicle plant) raised to what recent enemy air in our lane asks for (lane_air.as)
+        const int extraFlak = LaneAir::Raise(names, LaneAir::FlakOf(side, true), LaneAir::LaneFor(u.GetPos(ai.frame)), "[FRONT][ArtySquad] artillery squad");
+        for (int i = 0; i < extraFlak; ++i) fromBotLab.insertLast(false);
         {
             for (uint i = 0; i < names.length(); ++i) {
                 CCircuitUnit@ lab = fromBotLab[i] ? botLab : u;
