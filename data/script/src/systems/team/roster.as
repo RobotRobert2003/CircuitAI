@@ -59,6 +59,7 @@ namespace Roster {
     }
 
     dictionary entries;            // team id string -> Entry@
+    dictionary deadClaims;         // ally whose mex claim was released at its death
     int firstBroadcastFrame = -1;
     int lastBroadcastFrame = -1;
     int lastAdvancedConstructors = -1;
@@ -230,6 +231,32 @@ namespace Roster {
     {
         if (!IsReady()) return;
         ObserveMex();
+        // A seat's mex claim outlives the theatre window (SEA water stays its
+        // own all game, owner 2026-12-18) but not its death: release it so
+        // the other seats inherit, restore it if the team comes back. One
+        // economy snapshot per ally at this 1-second cadence (from
+        // RobotRobert's smrt-test-sea 5dbc3ea90).
+        array<Entry@>@ allies = All();
+        for (uint i = 0; allies !is null && i < allies.length(); ++i) {
+            Entry@ entry = allies[i];
+            if (entry is null) continue;
+            const string key = "" + entry.teamId;
+            if (!aiEconomyMgr.UpdateTeamEconomy(entry.teamId)
+                || aiEconomyMgr.GetTeamEcoFrame(entry.teamId) < 0) continue;
+            const bool alive = aiEconomyMgr.IsTeamAlive(entry.teamId);
+            const bool removed = deadClaims.exists(key);
+            if (!alive && !removed) {
+                aiEconomyMgr.RemoveMexAllyClaim(entry.teamId);
+                deadClaims.set(key, true);
+                GenericHelpers::LogUtil("[Team][MexClaim] team=" + entry.teamId
+                    + " role=" + RoleName(entry.role) + " dead; released claim", 1);
+            } else if (alive && removed && entry.claim.valid && MexClaim::Enabled()) {
+                MexClaim::Apply(entry.teamId, entry.startPos, entry.claim);
+                deadClaims.delete(key);
+                GenericHelpers::LogUtil("[Team][MexClaim] team=" + entry.teamId
+                    + " role=" + RoleName(entry.role) + " restored claim", 1);
+            }
+        }
         // A bounded definition count query, only broadcast on a state change.
         // Recipients can decline duplicate SUPPORT gifts after TECH supplied them.
         const int advanced = AdvancedConstructors();

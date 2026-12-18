@@ -167,7 +167,7 @@ static void TestWindowOpenings() {
     Require(l.rule == Rule::OPEN_LAND && l.owner == 0, "after the window land follows the horizontal start split (D-072)");
     in.entrants = { Ground(0, Unreachable, 500.f), Ship(1, 2000.f), Hover(2, 900.f) };
     const auto w = Resolve(in);
-    Require(w.rule == Rule::OPEN_CLASS && w.owner == 2, "after the window water goes to the nearest class that stands there");
+    Require(w.rule == Rule::SEA && w.owner == 1, "after the window live SEA still excludes a nearer hover");
     in.entrants = { Ground(0, Unreachable, 500.f), Ship(1, 2000.f) };
     Require(Resolve(in).owner == 1, "the ship when no hover reaches it");
     in.entrants = { Ground(0, Unreachable, 500.f) };
@@ -179,6 +179,13 @@ static void TestWindowOpenings() {
     in.window = false; in.theatreWindow = true;
     in.entrants = { Ground(0, 300.f, 1500.f), Ship(1, 800.f) };
     Require(Resolve(in).rule == Rule::SEA && Resolve(in).owner == 1, "a longer theatre window keeps the sea exclusive");
+    // The SEA reservation outlives the theatre window (owner 2026-12-18); AIR
+    // inherits the water only once the SEA claim is gone.
+    in.theatreWindow = false;
+    in.entrants.push_back(Air(2, 400.f));
+    Require(Resolve(in).rule == Rule::SEA && Resolve(in).owner == 1, "a live SEA claim blocks AIR after the theatre window");
+    in.entrants = { Ground(0, Unreachable, 500.f), Air(2, 400.f) };
+    Require(Resolve(in).rule == Rule::OPEN_CLASS && Resolve(in).owner == 2, "AIR inherits water only after the SEA claim is removed");
 }
 
 static void TestBalance() {
