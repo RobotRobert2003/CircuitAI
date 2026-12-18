@@ -64,6 +64,28 @@ the operation immediately. An uninterrupted inaccessible interval expires the
 group rather than leaving its units reserved indefinitely. This also uses the
 last legal sighting when the commander disappears from radar and LOS.
 
+### Hunt: raider groups join the intercept (trial, owner 2026-12-18)
+
+Replays of quejour on Moonshine Run and of Vic and Aslan3 on Pawn Retreat showed
+the same failure. Commander Intercept launched with one or two units at the
+rally, while our raider waves of 10 to 20 Blitz, Pawns or Incisors rolled
+elsewhere. The coalition pull only takes standing fighters within 5000 of the
+site (`CoalitionPullRadius`).
+
+With `InterceptHunt` on, every `HuntPullSeconds` (5 s) the leader of a kind 1
+operation groups the eligible army units of each AI by their task. A group
+counts if it is a native RAID or ATTACK task, or a FrontOpener mass batch still
+gathering. A group whose centre lies within `HuntMapShare` (0.5) of the larger
+map side from the commander joins the operation, before or after launch. A
+gathering batch is first handed over through `FrontOpener::HandOver`. An AI
+that is not one of the responder seats but has such a group in range opens a
+"hunter" operation. That operation does not absorb lane squads or standing
+units; it only takes the raider groups. Log lines: `<key> hunt: <kind> group of
+N at (x,z) d elmos from commander ...: M join`.
+
+Validation: arena `cmdr-hunt-moonshine` (live against trial) and the attack kit
+games on Pawn Retreat, which replay the human commanders' orders.
+
 ## Brush Guard
 
 Two battlegroups defend (owner 2026-12-06): Commander Intercept answers a push
