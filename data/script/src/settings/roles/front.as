@@ -885,6 +885,16 @@ namespace Front {
             float PorcClusterReach = 3000.0f;             // the builder must be this near the forward turret
             int PorcClusterMax = 6;                       // covered clusters at most
             int PorcClusterScanSeconds = 5;
+            // owner 2026-12-18 (Moonshine Run, AI 14: an Amputator behind two Cacophonies with the nearest enemy start
+            // 7,048 away and no enemy gun known, rebuilt after it died): a cluster gun (new, rebuilt, or T2 upgrade) is
+            // ordered only while its site faces a threat: at least PorcClusterThreatContacts armed enemy ground units
+            // (seen or radar, identified) seen within the last PorcClusterThreatRecentSeconds, or one known enemy static
+            // ground gun (seen, radar or ghost), within PorcClusterThreatRangeFraction of the gun's true (height-aware)
+            // reach from that site (owner 12-06 rule: 98%, no margin)
+            bool PorcClusterThreatGate = true;
+            int PorcClusterThreatContacts = 2;
+            int PorcClusterThreatRecentSeconds = 60;
+            float PorcClusterThreatRangeFraction = 0.98f;
             // vehicle constructors: native drops their builds inside a scouted enemy gun's reach, so they only
             // take a site outside every known enemy static ground gun's reach (+ margin)
             array<string> PorcClusterVehicleUnits = { "armcv", "corcv", "legcv", "armacv", "coracv", "legacv" };
