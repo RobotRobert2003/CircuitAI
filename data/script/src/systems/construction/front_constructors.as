@@ -99,7 +99,8 @@ namespace FrontConstructors {
         if (seat < 0) return null;
         // Owner 2026-12-18: with the T1 factory lock's T1 constructor budget spent only the commander seat is
         // replaced; other vacant seats wait (no order, so no order-then-abort churn every ask).
-        const bool capped = !T1FactoryLock::ConstructorRoom();
+        // owner 2026-12-18: the same while the lane is pushed in or losses mount (DefensiveGroups curtail)
+        const bool capped = !T1FactoryLock::ConstructorRoom() || DefensiveGroups::Curtailed();
         if (capped) {
             if (seats[COMMANDER] >= 0) return null;
             seat = COMMANDER;

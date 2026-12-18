@@ -631,11 +631,23 @@ namespace DefensiveGroups {
         const bool hunter=dive && kind==1;
         if (!mine && !hunter && (kind!=1 || !HasGantry() || !GantryReaches(site))) return null;
         if (kind==1) {
-            bool reachable=false;
+            bool reachable=false, tested=false;
             for (uint i=0;i<army.length() && !reachable;++i) {
                 CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
-                if (u !is null && Eligible(u,true) && u.circuitDef !is null
-                    && aiTerrainMgr.CanReachAt(u,site,Global::DefensiveGroups::InterceptReachRadius)) reachable=true;
+                if (u is null || !Eligible(u,true) || u.circuitDef is null) continue;
+                tested=true;
+                if (aiTerrainMgr.CanReachAt(u,site,Global::DefensiveGroups::InterceptReachRadius)) reachable=true;
+            }
+            // 2026-12-18 Moonshine arena: a push that kills our whole lane army first left nothing to test the path
+            // with, so the intercept never opened and the factories (held for it) never built: no answer at all. With
+            // no eligible unit, our own ground commander tests the path (the factories build ground units for it).
+            if (!tested && Global::DefensiveGroups::InterceptReachByCommander) {
+                CCircuitUnit@ c=Builder::GetCommander();
+                if (c !is null && c.circuitDef !is null && !c.circuitDef.IsAbleToFly()
+                    && aiTerrainMgr.CanReachAt(c,site,Global::DefensiveGroups::InterceptReachRadius)) {
+                    reachable=true;
+                    Log("intercept target="+target+" reach tested by our commander (no eligible unit left)");
+                }
             }
             if (!reachable) {
                 // 2026-12-13: Salt Reef headless logged the same commander ~100 times; once per target per 30 s.
@@ -919,6 +931,81 @@ namespace DefensiveGroups {
             Log(op.key+" deep push: depth "+int(op.depth*100.0f+0.5f)+"% (deepest "+int(op.deepest*100.0f+0.5f)+"%), "
                 +count+" enemy structure(s) "+int(metal)+" metal within "+int(r)+" of the push");
         }
+    }
+    // Owner 2026-12-18 Lane Curtail (Moonshine Run: the edge lane FRONT kept growing its economy with T1
+    // constructors while human 0's commander, Beamers and Centurions stood deep in its lane; "curtail constructor
+    // production when the lane is pushed in that far"). Every CurtailSampleSeconds: the enemy armed ground units
+    // and structures in our lane (within CurtailLaneWidth sideways of our start, on the team's home -> enemy axis)
+    // at or behind CurtailProgress; at CurtailMinMetal of them the lane is pushed in. A decaying ledger of our own
+    // losses (half-life CurtailLossSeconds) at CurtailLossMetal also curtails. While curtailed (and CurtailHold
+    // Seconds after) T1 constructor recruits are refused, except FRONT's commander-group replacement and while the
+    // metal bank is full (T1FactoryLock::CapReleaseMetalShare). O(ground contacts) per sample, O(1) per ask.
+    int curtailAt = -100000, curtailUntil = -1, curtailLog = -100000, curtailRefused = 0;
+    float curtailDepth = 1.0f, curtailMetal = 0.0f, lossLedger = 0.0f;
+    int lossAt = 0;
+    bool curtailPush = false, curtailLoss = false;
+    void UnitLost(CCircuitUnit@ u) {
+        if (u is null || u.circuitDef is null || !Global::DefensiveGroups::Curtail) return;
+        LossDecay(); lossLedger+=u.circuitDef.costM;
+    }
+    void LossDecay() {
+        const float half=float(AiMax(1,Global::DefensiveGroups::CurtailLossSeconds)*SECOND);
+        if (ai.frame>lossAt) { lossLedger*=pow(0.5f,float(ai.frame-lossAt)/half); lossAt=ai.frame; }
+    }
+    void CurtailScan() {
+        if (!Global::DefensiveGroups::Curtail
+            || ai.frame-curtailAt<Global::DefensiveGroups::CurtailSampleSeconds*SECOND) return;
+        curtailAt=ai.frame;
+        AIFloat3 home, enemy; Axes(home,enemy);
+        const AIFloat3 me=Global::Map::StartPos;
+        const float ex=enemy.x-home.x, ez=enemy.z-home.z, len2=ex*ex+ez*ez;
+        float metal=0.0f, deepest=1.0f;
+        if (enemy.x>=0.0f && len2>1.0f) {
+            const float len=sqrt(len2), w=Global::DefensiveGroups::CurtailLaneWidth;
+            const float meSide=((me.x-home.x)*ez-(me.z-home.z)*ex)/len;
+            const int contacts=aiBattle.GetGroundContactCount();
+            for (int i=0; i<contacts; ++i) {
+                if (aiBattle.GetGroundContactKind(i)!=0) continue;
+                const AIFloat3 p=aiBattle.GetGroundContactPos(i);
+                const float progress=((p.x-home.x)*ex+(p.z-home.z)*ez)/len2;
+                if (progress>Global::DefensiveGroups::CurtailProgress) continue;
+                if (abs(((p.x-home.x)*ez-(p.z-home.z)*ex)/len-meSide)>w) continue;
+                CCircuitDef@ d=ai.GetCircuitDef(aiBattle.GetGroundContactDefId(i));
+                if (d is null || d.IsAbleToFly() || d.GetMaxRange()<=0.0f) continue;
+                metal+=d.costM; deepest=AiMin(deepest,progress);
+            }
+        }
+        LossDecay();
+        const bool push=metal>=Global::DefensiveGroups::CurtailMinMetal;
+        const bool loss=Global::DefensiveGroups::CurtailLossMetal>0.0f && lossLedger>=Global::DefensiveGroups::CurtailLossMetal;
+        const bool was=Curtailed();
+        curtailPush=push; curtailLoss=loss; curtailMetal=metal; curtailDepth=deepest;
+        if (push || loss) curtailUntil=ai.frame+Global::DefensiveGroups::CurtailHoldSeconds*SECOND;
+        const bool now=Curtailed();
+        if (now!=was || (now && ai.frame-curtailLog>=30*SECOND)) {
+            curtailLog=ai.frame;
+            Log("T1 constructor curtail "+(now ? "on" : "off")+": lane pushed in "+int(metal)+" metal at "
+                +int(deepest*100.0f+0.5f)+"% (curtails at "+int(Global::DefensiveGroups::CurtailMinMetal)+" metal behind "
+                +int(Global::DefensiveGroups::CurtailProgress*100.0f+0.5f)+"%), losses "+int(lossLedger)+" metal (curtails at "
+                +int(Global::DefensiveGroups::CurtailLossMetal)+"), "+curtailRefused+" refused");
+        }
+    }
+    bool Curtailed() { return Global::DefensiveGroups::Curtail && ai.frame<curtailUntil; }
+    // Factory::AiMakeTask and FrontConstructors: t unchanged unless it is a T1 constructor recruit for a T1 ground
+    // lab while curtailed; then it is aborted (nobody holds it yet) and null comes back. O(1).
+    IUnitTask@ CurtailConstructor(CCircuitUnit@ u,IUnitTask@ t,const string &in src) {
+        if (t is null || !Curtailed() || u is null || u.circuitDef is null) return t;
+        if (!T1FactoryLock::IsT1GroundLab(u.circuitDef.GetName())) return t;
+        const CCircuitDef@ d=T1FactoryLock::_RecruitDef(t);
+        if (!T1FactoryLock::IsT1Constructor(d) || t.IsDead() || t.GetUnits().length()>0) return t;
+        if (Global::AISettings::Role==AiRole::FRONT && FrontConstructors::IsCommanderSeatRecruit(t)) return t;
+        const float storage=aiEconomyMgr.metal.storage;
+        if (storage>0.0f && aiEconomyMgr.metal.current>=storage*Global::T1FactoryLock::CapReleaseMetalShare) return t;
+        ++curtailRefused;
+        if (curtailRefused<=3 || curtailRefused%20==0)
+            Log("T1 constructor curtail refuses "+d.GetName()+" lab="+u.id+" from "+src+" ("+curtailRefused+" refused)");
+        aiFactoryMgr.AbortTask(t);
+        return null;
     }
     // The commander boundary this operation ends at: farther once the push was deep or brought porc.
     float DeepBoundary(Operation@ op) {
@@ -2008,6 +2095,7 @@ namespace DefensiveGroups {
         BotTick();
         IdleSweep();
         DefendSalvage::Tick();   // owner 2026-12-16: rez bot salvage crews behind the defend squads
+        CurtailScan();           // owner 2026-12-18: T1 constructor curtail while the lane is pushed in
         if (!Enabled()) { while (operations.length()>0) Close(operations.length()-1); return; }
         ArtyHaltTick();   // owner 2026-12-18
         if (ScreenAlive() && aiMilitaryMgr.BattleSquadSize(screenSquad)==0) {

@@ -135,6 +135,8 @@ namespace Factory {
 		// and rez labs too) while the T1 factory lock holds; a capped T1 constructor order waits 3 s instead
 		if (t is null) return t;
 		IUnitTask@ gated = T1FactoryLock::GateConstructor(u, t, "chain");
+		// owner, 2026-12-18: and none while the lane is pushed in or losses mount (DefensiveGroups curtail)
+		if (gated !is null) @gated = DefensiveGroups::CurtailConstructor(u, gated, "chain");
 		return gated !is null ? gated : aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
 	}
 
@@ -145,7 +147,8 @@ namespace Factory {
 		// delegate allowed these earlier providers to restart a retired lab.
 		if (Lifecycle::IsRetiring(u)) return null;
         // owner, 2026-12-18: the T1 factory lock's T1 constructor cap; a capped answer falls through
-        IUnitTask@ constructor = T1FactoryLock::GateConstructor(u, DefensiveGroups::ConstructorTask(u), "defgroups");
+        IUnitTask@ constructor = DefensiveGroups::CurtailConstructor(u,
+            T1FactoryLock::GateConstructor(u, DefensiveGroups::ConstructorTask(u), "defgroups"), "defgroups");
         if (constructor !is null) return constructor;
         IUnitTask@ defensive = DefensiveGroups::FactoryTask(u);
         if (defensive !is null) return defensive;

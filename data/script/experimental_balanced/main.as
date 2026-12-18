@@ -266,6 +266,7 @@ namespace Main {
         LolCannon::Destroyed(unit);   // owner 2026-11-15: losses round a lolcannon site abandon it
         Economy::MexTracker::UnitDestroyed(unit);   // owner 2026-12-07: lost mexes leave the upgrade list
         EcoRecovery::Destroyed(unit);   // owner 2026-12-10: base wipe recovery (eco_recovery.as), off by default
+        DefensiveGroups::UnitLost(unit);   // owner 2026-12-18: losses mounting curtail T1 constructors
     }
 
 	void AiUpdate()  // SlowUpdate, every 30 frames with initial offset of skirmishAIId

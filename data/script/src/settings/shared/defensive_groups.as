@@ -201,6 +201,8 @@ namespace Global { namespace DefensiveGroups {
     // within this radius: the native intercept ends an operation whose target no member reaches exactly (radius
     // 0), so opening one at 250 pulled 22 units off their lane only to end it the next second.
     float InterceptReachRadius = 0.0f;
+    // 2026-12-18: with no eligible unit left to test the path, our ground commander tests it (Moonshine arena)
+    bool InterceptReachByCommander = true;
     // Owner 2026-12-11: "Retreats should be at most 300 Elmos behind the front line, so that large mobile units
     // are not too far away to re-engage": a gathering rally more than RallyMaxBehindFront behind our porc front
     // line (PorcFrontLine) moves forward toward the site until it is not, but never into known enemy porc reach
@@ -229,6 +231,21 @@ namespace Global { namespace DefensiveGroups {
     // A coalition responder still mustering after the leader's go gets the go repeated only once LateBatchMin of
     // its units stand at its rally (all of its committed units when it has fewer). 0 = off (sent in at once).
     int LateBatchMin = 5;
+    // Owner 2026-12-18 Lane Curtail (Moonshine Run: the edge lane FRONT kept making T1 constructors to grow its
+    // economy while the push stood in its lane; "curtail constructor production when the lane is pushed in that
+    // far. Not 40% but whatever the actual % was where the beamers were built"). The lane is pushed in when enemy
+    // armed ground units and structures worth CurtailMinMetal stand at or behind CurtailProgress (team home -> enemy
+    // progress, as Boundary) within CurtailLaneWidth sideways of our start; losses of CurtailLossMetal (a ledger
+    // halving every CurtailLossSeconds, 0 = off) curtail too. Then, and CurtailHoldSeconds after, T1 labs make no
+    // T1 constructors but FRONT's commander-group replacement (or with the metal bank full).
+    bool Curtail = true;
+    int CurtailSampleSeconds = 3;
+    float CurtailProgress = 0.31f;     // Moonshine Run: the Beamers stood at 27-30%
+    float CurtailLaneWidth = 1500.0f;
+    float CurtailMinMetal = 600.0f;
+    float CurtailLossMetal = 2500.0f;
+    int CurtailLossSeconds = 60;
+    int CurtailHoldSeconds = 45;
     // Owner 2026-12-18 Deep Push (Moonshine Run: human 0 struck deep with the commander, T1.5 porc and Centurions;
     // "AI is responding with a high bonus and multiple AI, so it should be able to overwhelm"). Per Commander
     // Intercept, every DeepSampleSeconds: depth = how far past Boundary toward our start the push stands (0 at the
