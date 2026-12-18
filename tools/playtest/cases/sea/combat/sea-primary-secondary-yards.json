@@ -4,6 +4,8 @@
   "map": "Supreme Isthmus v2.1",
   "map_key": "supreme",
   "profile": "experimental_balanced",
+  "patrol_observer": true,
+  "native_task_observer": true,
   "starts": [[7492, 1220], [4814, 11077]],
   "checks": "sea/combat/sea-primary-secondary-yards.json",
   "protect_health": {"armsy": 1, "armasy": 1},

@@ -565,7 +565,9 @@ namespace SeaSquads {
     void RefreshCheckpoints(Squad@ s) {
         if (s is null || !s.present || !s.hasStages || s.stageRoute.length()<2) return;
         if (ai.frame-s.checkpointFrame<AiMax(1,
-            Global::RoleSettings::Sea::CheckpointRefreshSeconds)*SECOND) return;
+            Global::RoleSettings::Sea::CheckpointRefreshSeconds)*SECOND) {
+            return;
+        }
         s.checkpointFrame=ai.frame;
         // Builder callbacks cover normal construction, but gifts, supplied
         // fixtures, save/load and role switches can bypass that lifecycle.
@@ -633,8 +635,10 @@ namespace SeaSquads {
         point=fallback;
         if (s is null) return false;
         RefreshCheckpoints(s);
-        const int behind=SeaMath::CheckpointBehind(s.checkpointProgress,fleetProgress);
-        for (int selected=behind;selected>=0;--selected) {
+        const int first=probeNewest
+            ? int(s.checkpointPoints.length())-1
+            : SeaMath::CheckpointBehind(s.checkpointProgress,fleetProgress);
+        for (int selected=first;selected>=0;--selected) {
             if (selected>=int(s.checkpointPoints.length())) continue;
             const AIFloat3 candidate=s.checkpointPoints[selected];
             if (candidate.x<0 || aiBattle.WaterBody(candidate,false)!=s.body
@@ -657,10 +661,24 @@ namespace SeaSquads {
         Squad@ s;
         if (!squads.get(""+body,@s) || s is null) {
             @s=Squad();
-            s.body=body; s.present=true; s.hasStages=true;
-            s.stageAnchor=route[0]; s.stageRoute=route;
+            s.body=body;
+            squads.set(""+body,@s);
         }
-        return CheckpointRallyAt(s,RouteProgress(route,fleetPoint),fallback,point,
+        s.present=true;
+        if (s.stageRoute.length()<2) {
+            s.stageRoute.resize(0);
+            for (uint i=0;i<route.length();++i) s.stageRoute.insertLast(route[i]);
+            s.stageAnchor=route[0];
+        }
+        array<AIFloat3> laneRoute;
+        if (!s.hasStages && AssignedLaneRoute(body,route[0],laneRoute)) {
+            s.stageRoute.resize(0);
+            for (uint i=0;i<laneRoute.length();++i) s.stageRoute.insertLast(laneRoute[i]);
+            s.stageAnchor=laneRoute[0]; s.stageEnemy=laneRoute[laneRoute.length()-1];
+            s.hasStages=true; s.checkpointFrame=-100000;
+        }
+        if (!s.hasStages) { s.hasStages=true; s.checkpointFrame=-100000; }
+        return CheckpointRallyAt(s,RouteProgress(s.stageRoute,fleetPoint),fallback,point,
             probeNewest);
     }
     AIFloat3 HarborAnchor(Squad@ s,const AIFloat3 &in fallback) {
@@ -710,10 +728,11 @@ namespace SeaSquads {
             if (MapHelpers::SqDist(endpoints[i],point)<=256.0f*256.0f) return int(i);
         return -1;
     }
-    bool EnemyShipyardEndpoints(int body,array<AIFloat3> &out endpoints) {
+    bool EnemyShipyardEndpoints(int body,array<AIFloat3> &out endpoints,bool allowMemory=false) {
         endpoints.resize(0);
         const int contacts=aiBattle.GetSeaForceCount();
-        for (int pass=0;pass<2;++pass) {
+        const int passes=allowMemory ? 2 : 1;
+        for (int pass=0;pass<passes;++pass) {
             for (int i=0;i<contacts;++i) {
                 const int flags=aiBattle.GetSeaForceFlags(i);
                 if ((flags&1)!=0 || aiBattle.GetSeaForceBody(i)!=body
@@ -728,6 +747,20 @@ namespace SeaSquads {
             if (endpoints.length()>0) return true;
         }
         return false;
+    }
+    bool OwnsForwardEndpoint(const AIFloat3 &in point,
+        const AIFloat3 &in axisStart,const AIFloat3 &in axisEnd) {
+        array<Team::Roster::Entry@>@ seats=CoverageLanes::Seats(AiRole::SEA);
+        if (seats.length()<=1) return true;
+        array<int> teams;
+        array<float> sides;
+        for (uint i=0;i<seats.length();++i) {
+            teams.insertLast(seats[i].teamId);
+            sides.insertLast(CoverageLanes::Side(seats[i].startPos,axisStart,axisEnd));
+        }
+        const int owner=SeaMath::ClosestLateralSeat(
+            teams,sides,CoverageLanes::Side(point,axisStart,axisEnd),ai.teamId);
+        return owner==ai.teamId;
     }
     void SortEndpoints(array<AIFloat3> &inout endpoints,
         const AIFloat3 &in axisStart,const AIFloat3 &in axisEnd) {
@@ -746,11 +779,6 @@ namespace SeaSquads {
         AIFloat3 axisStart,axisEnd;
         CoverageLanes::Load();
         if (!CoverageLanes::Axis(axisStart,axisEnd)) return false;
-        if (EnemyShipyardEndpoints(body,endpoints)) {
-            shipyard=true;
-            SortEndpoints(endpoints,axisStart,axisEnd);
-            return true;
-        }
         array<AIFloat3>@ starts=Lanes::EnemyStarts();
         for (uint i=0;i<starts.length();++i) {
             if (!EnemySeaStart(starts[i])) continue;
@@ -769,7 +797,37 @@ namespace SeaSquads {
             }
         }
         SortEndpoints(endpoints,axisStart,axisEnd);
-        return endpoints.length()>0;
+        array<AIFloat3> ownedYards;
+        array<AIFloat3> shipyards;
+        if (EnemyShipyardEndpoints(body,shipyards,endpoints.length()==0)) {
+            for (uint i=0;i<shipyards.length();++i)
+                if (OwnsForwardEndpoint(shipyards[i],axisStart,axisEnd))
+                    ownedYards.insertLast(shipyards[i]);
+        }
+        if (endpoints.length()==0) {
+            if (ownedYards.length()==0) return false;
+            SortEndpoints(ownedYards,axisStart,axisEnd);
+            for (uint i=0;i<ownedYards.length();++i) endpoints.insertLast(ownedYards[i]);
+            shipyard=true;
+            return true;
+        }
+        if (ownedYards.length()==0) return true;
+        int rank=0,count=1;
+        CoverageLanes::Seat(AiRole::SEA,axisStart,axisEnd,rank,count);
+        const int selected=SeaMath::AssignedSector(rank,count,int(endpoints.length()));
+        if (selected<0 || selected>=int(endpoints.length())) return true;
+        int nearest=0;
+        float distance=MapHelpers::SqDist(ownedYards[0],endpoints[uint(selected)]);
+        for (uint i=1;i<ownedYards.length();++i) {
+            const float candidate=MapHelpers::SqDist(ownedYards[i],endpoints[uint(selected)]);
+            if (candidate<distance) { distance=candidate; nearest=int(i); }
+        }
+        // Preserve the complete enemy start table and replace exactly this
+        // SEA seat's slot. A one-entry shipyard list would make every lane use
+        // the same AssignedSector(0), collapsing the whole allied SEA line.
+        endpoints[uint(selected)]=ownedYards[uint(nearest)];
+        shipyard=true;
+        return true;
     }
     bool DedicatedAssignment(int body,AIFloat3 &out endpoint,array<AIFloat3> &out endpoints,
         int &out selected) {
@@ -807,6 +865,8 @@ namespace SeaSquads {
             || cached.selected!=selected
             || cached.endpoints.length()!=endpoints.length()
             || MapHelpers::SqDist(cached.goal,endpoint)>1.0f;
+        const bool restored=cached !is null && cached.shipyard && !shipyard;
+        const AIFloat3 previousGoal=cached is null ? AIFloat3(-1,0,-1) : cached.goal;
         @cached=EndpointAssignment(); cached.goal=endpoint; cached.selected=selected;
         cached.refreshFrame=ai.frame; cached.shipyard=shipyard;
         for (uint i=0;i<endpoints.length();++i) cached.endpoints.insertLast(endpoints[i]);
@@ -815,6 +875,11 @@ namespace SeaSquads {
             GenericHelpers::LogUtil("[SEA][Endpoint] secondary body="+body
                 +" bases="+endpoints.length()+" primary="
                 +int(endpoint.x)+","+int(endpoint.z),1);
+        }
+        if (restored) {
+            GenericHelpers::LogUtil("[SEA][Endpoint] restored team="+ai.teamId
+                +" body="+body+" from="+int(previousGoal.x)+","+int(previousGoal.z)
+                +" to="+int(endpoint.x)+","+int(endpoint.z),1);
         }
         if (changed) GenericHelpers::LogUtil("[SEA][Endpoint] team="+ai.teamId+" body="+body
             +" seat="+rank+"/"+count+" endpoint="+selected+"/"+endpoints.length()
@@ -827,6 +892,26 @@ namespace SeaSquads {
         if (!Global::RoleSettings::Sea::SquadOpposingStarts) return false;
         s.sectorEndpoints.resize(0); s.assignedEndpoint=-1;
         return DedicatedAssignment(s.body,endpoint,s.sectorEndpoints,s.assignedEndpoint);
+    }
+    bool AssignedLaneRoute(int body,const AIFloat3 &in from,
+        array<AIFloat3> &out route) {
+        route.resize(0);
+        AIFloat3 endpoint(-1,0,-1);
+        array<AIFloat3> endpoints;
+        int selected=-1;
+        if (!DedicatedAssignment(body,endpoint,endpoints,selected)) return false;
+        AIFloat3 axisStart,axisEnd;
+        int rank=0,count=1;
+        CoverageLanes::Load();
+        if (!CoverageLanes::Axis(axisStart,axisEnd)) return false;
+        CoverageLanes::Seat(AiRole::SEA,axisStart,axisEnd,rank,count);
+        const float share=(float(rank)+.5f)/float(AiMax(1,count));
+        array<AIFloat3>@ assigned=CoverageLanes::Route(
+            from,endpoint,axisStart,axisEnd,Lanes::NAVAL,share,count);
+        if (assigned is null || assigned.length()<2) return false;
+        CoverageLanes::NavalOffshoreRoute(assigned,body);
+        for (uint i=0;i<assigned.length();++i) route.insertLast(assigned[i]);
+        return route.length()>1;
     }
     void ConfigureStages(Squad@ s,const AIFloat3 &in fallback) {
         const AIFloat3 anchor=HarborAnchor(s,fallback);
@@ -884,6 +969,30 @@ namespace SeaSquads {
         }
     }
     bool OwnsLanePosition(int body,const AIFloat3 &in target) {
+        AIFloat3 axisStart,axisEnd;
+        CoverageLanes::Load();
+        if (CoverageLanes::Axis(axisStart,axisEnd)) {
+            array<Team::Roster::Entry@>@ seats=CoverageLanes::Seats(AiRole::SEA);
+            int own=-1,count=1;
+            CoverageLanes::Seat(AiRole::SEA,axisStart,axisEnd,own,count);
+            if (count>1 && seats.length()>1) {
+                Team::Roster::Entry@ nearest=null;
+                float best=1e30f;
+                const float targetSide=CoverageLanes::Side(target,axisStart,axisEnd);
+                for (uint i=0;i<seats.length();++i) {
+                    const float distance=abs(CoverageLanes::Side(
+                        seats[i].startPos,axisStart,axisEnd)-targetSide);
+                    if (distance<best) { best=distance; @nearest=seats[i]; }
+                }
+                if (nearest !is null) {
+                    int candidate=0,seatCount=1;
+                    CoverageLanes::SeatOf(nearest.teamId,nearest.startPos,
+                        AiRole::SEA,axisStart,axisEnd,candidate,seatCount);
+                    return SeaMath::AdjacentSeaLane(own,candidate,seatCount,
+                        Global::RoleSettings::Sea::FleetHelpAdjacentLanes);
+                }
+            }
+        }
         array<AIFloat3> endpoints; AIFloat3 endpoint(-1,0,-1); int selected=-1;
         if (!DedicatedAssignment(body,endpoint,endpoints,selected)
             || selected<0 || selected>=int(endpoints.length())) return true;
@@ -892,12 +1001,15 @@ namespace SeaSquads {
             const float candidate=MapHelpers::SqDist(target,endpoints[i]);
             if (candidate<distance) { distance=candidate; nearest=int(i); }
         }
-        if (nearest==selected) return true;
-        const float helpRadius=Global::RoleSettings::Sea::FleetEnemyBaseHelpRadius;
-        return helpRadius>0.f
-            && MapHelpers::SqDist(endpoints[selected],endpoints[nearest])<=helpRadius*helpRadius;
+        return SeaMath::AdjacentSeaLane(selected,nearest,int(endpoints.length()),
+            Global::RoleSettings::Sea::FleetHelpAdjacentLanes);
     }
     bool OwnsPosition(int body,const AIFloat3 &in target) {
+        AIFloat3 axisStart,axisEnd;
+        CoverageLanes::Load();
+        if (CoverageLanes::Axis(axisStart,axisEnd)
+            && CoverageLanes::Seats(AiRole::SEA).length()>1)
+            return OwnsLanePosition(body,target);
         if (!squads.exists(""+body)) return OwnsLanePosition(body,target);
         Squad@ s;
         if (!squads.get(""+body,@s) || s is null
@@ -907,11 +1019,9 @@ namespace SeaSquads {
             const float candidate=MapHelpers::SqDist(target,s.sectorEndpoints[i]);
             if (candidate<distance) { distance=candidate; nearest=int(i); }
         }
-        if (nearest==s.assignedEndpoint) return true;
-        const float helpRadius=Global::RoleSettings::Sea::FleetEnemyBaseHelpRadius;
-        return helpRadius>0.f
-            && MapHelpers::SqDist(s.sectorEndpoints[s.assignedEndpoint],
-                s.sectorEndpoints[nearest])<=helpRadius*helpRadius;
+        return SeaMath::AdjacentSeaLane(s.assignedEndpoint,nearest,
+            int(s.sectorEndpoints.length()),
+            Global::RoleSettings::Sea::FleetHelpAdjacentLanes);
     }
     bool OwnsTarget(SeaOperations::Cohort@ g,const AIFloat3 &in target) {
         Squad@ s=Of(g);
@@ -1407,7 +1517,8 @@ namespace SeaSquads {
                 Team::Roster::Entry@ entry=allies[ally];
                 if (entry is null || entry.teamId==ai.teamId
                     || !aiEconomyMgr.IsTeamAlive(entry.teamId)
-                    || MapHelpers::SqDist(contact,entry.startPos)>defenseRadius*defenseRadius) continue;
+                    || MapHelpers::SqDist(contact,entry.startPos)>defenseRadius*defenseRadius
+                    || !OwnsPosition(s.body,entry.startPos)) continue;
                 if (cost>s.candidateDefenseMetal || (cost==s.candidateDefenseMetal
                     && (s.candidateDefenseTarget<0 || MapHelpers::SqDist(contact,entry.startPos)
                         <MapHelpers::SqDist(s.candidateDefenseContact,s.candidateDefensePoint)))) {
@@ -1444,6 +1555,7 @@ namespace SeaSquads {
                 }
                 if (!SeaMath::AlliedFight(s.body,help.body,ownFight.x,ownFight.z,
                     help.point.x,help.point.z,Global::RoleSettings::Sea::SquadAllyFightRadius)
+                    || !OwnsPosition(s.body,help.point)
                     || help.metal<=s.candidateDefenseMetal) continue;
                 s.candidateDefenseTeam=help.team;
                 s.candidateDefenseTarget=help.target;

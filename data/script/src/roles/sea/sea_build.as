@@ -560,6 +560,47 @@ namespace SeaBuild {
         if (p.x<0) return null;
         return aiBuilderMgr.Enqueue(TaskB::Spot(Task::BuildType::MEXUP,Task::Priority::HIGH,d,p,-1));
     }
+    IUnitTask@ AdvancedSonar(CCircuitUnit@ u) {
+        if (u is null || !SeaConstructor::IsT2(u.circuitDef)) return null;
+        const string side=UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
+        CCircuitDef@ d=ai.GetCircuitDef(UnitHelpers::GetAdvancedNavalSonarNameForSide(side));
+        if (d is null || !d.IsAvailable(ai.frame) || !u.circuitDef.CanBuild(d) || d.count>0)
+            return null;
+        IUnitTask@ queued=aiBuilderMgr.FindQueuedTask(u,int(Task::BuildType::SONAR));
+        IBuilderTask@ work=cast<IBuilderTask>(queued);
+        if (work !is null && work.buildDef is d) return queued;
+        if (aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::SONAR),d)>0) return null;
+        int slot=-1;
+        const AIFloat3 origin=u.GetPos(ai.frame);
+        for (int ring=0;ring<=16 && slot<0;++ring) {
+            if (ring==0) {
+                if (aiTerrainMgr.CanReserveBuilding(d,origin,0)
+                    && aiTerrainMgr.CanReachAt(u,origin,u.circuitDef.GetBuildDistance()))
+                    slot=aiTerrainMgr.ReserveBuilding(d,origin,0);
+                continue;
+            }
+            const float radius=float(ring)*128.0f;
+            for (int spoke=0;spoke<16;++spoke) {
+                const float angle=float(spoke)*6.2831853f/16.0f;
+                const AIFloat3 point=origin+AIFloat3(cos(angle)*radius,0,sin(angle)*radius);
+                if (!aiTerrainMgr.CanReserveBuilding(d,point,0)
+                    || !aiTerrainMgr.CanReachAt(u,point,u.circuitDef.GetBuildDistance())) continue;
+                slot=aiTerrainMgr.ReserveBuilding(d,point,0);
+                if (slot>=0) break;
+            }
+        }
+        if (slot<0) return null;
+        IUnitTask@ task=SeaLayout::Pinned(d,slot,Task::BuildType::SONAR,Task::Priority::NOW);
+        if (task is null) { aiTerrainMgr.ReleaseReservation(slot); return null; }
+        if (task !is null) {
+            SeaEconomy::Admit(d,false,true);
+            GenericHelpers::LogUtil("[SEA][Sonar] advanced="
+                +d.GetName()+" builder="+u.id+" at="
+                +int(aiTerrainMgr.GetReservationPos(slot).x)+","
+                +int(aiTerrainMgr.GetReservationPos(slot).z),1);
+        }
+        return task;
+    }
     IUnitTask@ Support(CCircuitUnit@ u) {
         const string side=UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
         CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(side));
@@ -1140,8 +1181,9 @@ namespace SeaBuild {
         // Recover an admitted factory before admitting more repeatable economy.
         // Native only offers unassigned reachable work; current productive tasks
         // are preserved by the caller. This does not forcibly re-staff a frame.
-        array<int> kinds={int(Task::BuildType::FACTORY),int(Task::BuildType::ENERGY),int(Task::BuildType::NANO),int(Task::BuildType::CONVERT)};
-        if (job==2) { kinds[1]=int(Task::BuildType::CONVERT); kinds[3]=int(Task::BuildType::ENERGY); }
+        array<int> kinds={int(Task::BuildType::SONAR),int(Task::BuildType::FACTORY),
+            int(Task::BuildType::ENERGY),int(Task::BuildType::NANO),int(Task::BuildType::CONVERT)};
+        if (job==2) { kinds[2]=int(Task::BuildType::CONVERT); kinds[4]=int(Task::BuildType::ENERGY); }
         for (uint i=0; i<kinds.length(); ++i) {
             IUnitTask@ task=aiBuilderMgr.FindQueuedTask(u,kinds[i]);
             if (task is null) continue;
@@ -1605,7 +1647,7 @@ namespace SeaBuild {
         if (build is null || build.buildDef is null || build.target !is null || SeaEconomy::OwnsTask(task)) return task;
         const Task::BuildType kind=PlacementKind(build.buildDef,build.GetBuildType());
         if (kind==Task::BuildType::MEX && SeaExpansion::Active() && SeaExpansion::Worker(u)
-            && (!aiEconomyMgr.IsMexTaskUsable(task) || !SeaExpansion::SafeApproach(u.GetPos(ai.frame),build.GetBuildPos()) || !SeaExpansion::Escorted(build.GetBuildPos()))) {
+            && (!aiEconomyMgr.IsMexTaskUsable(task) || !SeaExpansion::SafeApproach(u.GetPos(ai.frame),build.GetBuildPos()) || !SeaExpansion::Escorted(u,build.GetBuildPos()))) {
             if (build.GetUnits().length()==0) aiBuilderMgr.AbortTask(task);
             return Wait();
         }
@@ -1681,8 +1723,9 @@ namespace SeaBuild {
         IBuilderTask@ current=cast<IBuilderTask>(u.task);
         if (current !is null && !current.IsDead() && current.GetBuildType()<int(Task::BuildType::REPAIR)) return current;
         if (!u.circuitDef.IsMobile()) { IUnitTask@ t=Assist(u); return t is null ? Wait() : t; }
-        IUnitTask@ homeEnergy=PriorityGrowth(u); if (homeEnergy !is null) return homeEnergy;
         IUnitTask@ queued=Resume(u); if (queued !is null) return queued;
+        @queued=AdvancedSonar(u); if (queued !is null) return queued;
+        IUnitTask@ homeEnergy=PriorityGrowth(u); if (homeEnergy !is null) return homeEnergy;
         @queued=Seaplane(u); if (queued !is null) return queued;
         @queued=SeaEcoLayout::Support(u); if (queued !is null) return queued;
         @queued=CapitalAssist(u); if (queued !is null) return queued;

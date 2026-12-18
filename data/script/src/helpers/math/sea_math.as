@@ -414,6 +414,15 @@ namespace SeaMath {
         const int wanted=One+(cruisers-after)/per;
         return wanted<maximum ? wanted : maximum;
     }
+    bool AdjacentSeaLane(int own,int candidate,int count,int adjacent=1) {
+        if (own<Zero || candidate<Zero || own>=count || candidate>=count
+            || adjacent<Zero) return false;
+        const int distance=own>=candidate ? own-candidate : candidate-own;
+        return distance<=adjacent;
+    }
+    bool RetireT1Combat(int completedT2,int threshold) {
+        return threshold>Zero && completedT2>=threshold;
+    }
     bool HarborDefenseThreat(bool fleetNearHome,bool defenseAssigned,
         float targetDistanceSquared,float homeRadius) {
         return (fleetNearHome || defenseAssigned) && homeRadius>Zero
@@ -772,6 +781,18 @@ namespace SeaMath {
         // Keep each SEA seat on its closest side instead of crossing the map.
         const int selected=int(float(safeRank%safeSeats)*float(sectors)/float(safeSeats));
         return selected<sectors ? selected : sectors-1;
+    }
+    int ClosestLateralSeat(const array<int>& in teams,const array<float>& in sides,
+        float target,int fallback) {
+        if (teams.length()!=sides.length() || teams.length()==0) return fallback;
+        int selected=teams[0]; float distance=abs(sides[0]-target);
+        for (uint i=1;i<teams.length();++i) {
+            const float candidate=abs(sides[i]-target);
+            if (candidate<distance || (candidate==distance && teams[i]<selected)) {
+                selected=teams[i]; distance=candidate;
+            }
+        }
+        return selected;
     }
     bool NavalCorridorSeatsDistinct(int corridors,int seats) {
         return seats<=0 || corridors>=seats;

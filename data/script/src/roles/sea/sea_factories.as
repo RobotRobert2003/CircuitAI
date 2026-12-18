@@ -362,6 +362,7 @@ namespace SeaFactories {
         return SeaFleetPlan::Produce(yard,side);
     }
     IUnitTask@ RR04T1Ratio(CCircuitUnit@ yard, const string &in side) {
+        if (SeaCombat::T1CombatRetired(side)) return null;
         CCircuitDef@ frigate=ai.GetCircuitDef(side=="armada" ? "armpship" : side=="cortex" ? "corpship" : "legnavyfrigate");
         CCircuitDef@ destroyer=ai.GetCircuitDef(side=="armada" ? "armroy" : side=="cortex" ? "corroy" : "legnavydestro");
         if (frigate is null || destroyer is null) return null;

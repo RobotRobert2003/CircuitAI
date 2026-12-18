@@ -5,7 +5,8 @@
     {"key": "primary", "pattern": "\\[SEA\\]\\[Endpoint\\].*source=shipyard goal=6500,1400", "scope": "any", "by_minute": 1},
     {"key": "secondary", "pattern": "\\[SEA\\]\\[Endpoint\\] secondary body=0 bases=2 primary=6500,1400", "scope": "any", "after_key": "primary", "by_minute": 1.5},
     {"key": "primary-loss", "pattern": "\\[SeaArena\\].*fixture_removed team=1 unit=armsy count=1", "scope": "any", "after_key": "secondary", "by_minute": 2},
-    {"key": "secondary-promotion", "pattern": "\\[SEA\\]\\[Endpoint\\] retarget body=0 from=6500,1400 to=6500,1800 via rally", "scope": "any", "after_key": "primary-loss", "by_minute": 2}
+    {"key": "secondary-promotion", "pattern": "\\[SEA\\]\\[Endpoint\\] retarget body=0 from=6500,1400 to=6500,1800 tasks=[1-9][0-9]* on active attack", "scope": "any", "after_key": "primary-loss", "by_minute": 2},
+    {"key": "move-to-secondary", "pattern": "\\[SeaArena\\].* frame=1500 command id=.* command=10 first=6496", "scope": "any", "after_key": "secondary-promotion", "by_minute": 2.5}
   ],
   "forbid": [
     {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},

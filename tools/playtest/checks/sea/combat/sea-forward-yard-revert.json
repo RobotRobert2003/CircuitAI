@@ -1,0 +1,14 @@
+{
+  "stop_minute": 3,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "forward", "pattern": "\\[SEA\\]\\[Endpoint\\] team=0.*source=shipyard goal=5000,800", "scope": "any", "by_minute": 1},
+    {"key": "loss", "pattern": "\\[SeaArena\\].*fixture_removed team=1 unit=armsy count=1", "scope": "any", "after_key": "forward", "by_minute": 1},
+    {"key": "revert", "pattern": "\\[SEA\\]\\[Endpoint\\] restored team=0 body=0 from=5000,800 to=9467,761", "scope": "any", "after_key": "loss", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

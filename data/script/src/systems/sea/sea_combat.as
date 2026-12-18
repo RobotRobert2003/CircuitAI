@@ -109,6 +109,7 @@ namespace SeaCombat {
         }
         SeaNativeWaves::Removed(u);
         SeaRR04Combat::Removed(u);
+        SeaExpansion::Removed(u);
     }
     class FleetPacket {
         int body=-1, started=0, phase=0, claimShips=-1, defendState=-1, defendContactFrame=-1;
@@ -164,6 +165,31 @@ namespace SeaCombat {
                 -aiBuilderMgr.GetUnfinishedCount(definition));
         }
         return completed;
+    }
+    int CompletedTierTwoCombat(const string &in side) {
+        array<string> names;
+        if (side=="armada")
+            names={"armcrus","armlship","armbats","armmship","armepoch",
+                "armserp","armsubk","armaas"};
+        else if (side=="cortex")
+            names={"corcrus","corfship","corbats","cormship","corblackhy",
+                "corssub","corshark","corarch"};
+        else
+            names={"leganavycruiser","leganavyantiswarm","leganavybattleship",
+                "leganavymissileship","leganavyflagship","leganavyheavysub",
+                "leganavybattlesub","leganavyaaship","leganavyartyship"};
+        int completed=0;
+        for (uint i=0;i<names.length();++i) {
+            CCircuitDef@ definition=ai.GetCircuitDef(names[i]);
+            if (definition is null) continue;
+            completed+=AiMax(0,definition.count
+                -aiBuilderMgr.GetUnfinishedCount(definition));
+        }
+        return completed;
+    }
+    bool T1CombatRetired(const string &in side) {
+        return SeaMath::RetireT1Combat(CompletedTierTwoCombat(side),
+            Global::RoleSettings::Sea::T1CombatStopAtT2Ships);
     }
     bool MissileShip(const CCircuitDef@ definition) {
         return definition !is null
@@ -596,6 +622,8 @@ namespace SeaCombat {
         }
         if (u.task !is null
             && aiMilitaryMgr.IsSquadCasualtyRecoveryActive(u.task)) return u.task;
+        IUnitTask@ expansionEscort=SeaExpansion::MilitaryTask(u);
+        if (expansionEscort !is null) return expansionEscort;
         if (Active() && Global::RoleSettings::Sea::RR04Combat) {
             IUnitTask@ packet=PacketMilitaryTask(u);
             if (packet !is null) return packet;
@@ -1264,6 +1292,9 @@ namespace SeaCombat {
         return true;
     }
     void CaptureEndpointChanges() {
+        int changedBody=-1, oldGoalX=-1, oldGoalZ=-1, changedTasks=0;
+        AIFloat3 newGoal(-1,0,-1);
+        array<IUnitTask@> retargeted;
         for (uint i=0;i<owned.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
             if (!MainFleetUnit(unit) || unit is null || unit.task is null
@@ -1287,15 +1318,30 @@ namespace SeaCombat {
             }
             if (MapHelpers::SqDist(AIFloat3(float(oldX),0,float(oldZ)),goal)
                 <=256.0f*256.0f) continue;
+            if (changedBody>=0 && body!=changedBody) continue;
+            bool duplicate=false;
+            for (uint r=0;r<retargeted.length();++r)
+                if (retargeted[r] is unit.task) { duplicate=true; break; }
+            if (duplicate) continue;
+            if (aiMilitaryMgr.SetGatherFocus(
+                    unit.task,goal,Global::RoleSettings::Sea::TaskForceRadius)) {
+                changedBody=body; oldGoalX=oldX; oldGoalZ=oldZ; newGoal=goal;
+                retargeted.insertLast(unit.task); ++changedTasks;
+                continue;
+            }
             IUnitTask@ gather=PacketMilitaryTask(unit);
             if (gather is null || gather is unit.task
                 || !aiMilitaryMgr.TransferUnit(unit,gather)) continue;
-            aiTerrainMgr.SetLayoutInt(key+".x",int(goal.x));
-            aiTerrainMgr.SetLayoutInt(key+".z",int(goal.z));
-            GenericHelpers::LogUtil("[SEA][Endpoint] retarget body="+body
-                +" from="+oldX+","+oldZ+" to="+int(goal.x)+","+int(goal.z)
-                +" via rally",1);
-            return;
+            changedBody=body; oldGoalX=oldX; oldGoalZ=oldZ; newGoal=goal;
+            retargeted.insertLast(gather); ++changedTasks;
+        }
+        if (changedBody>=0 && changedTasks>0) {
+            const string key="sea.packet.goal."+changedBody;
+            aiTerrainMgr.SetLayoutInt(key+".x",int(newGoal.x));
+            aiTerrainMgr.SetLayoutInt(key+".z",int(newGoal.z));
+            GenericHelpers::LogUtil("[SEA][Endpoint] retarget body="+changedBody
+                +" from="+oldGoalX+","+oldGoalZ+" to="+int(newGoal.x)+","+int(newGoal.z)
+                +" tasks="+changedTasks+" on active attack",1);
         }
     }
     void AdvanceNativeSurfacePackets() {
@@ -1890,6 +1936,15 @@ namespace SeaCombat {
                 && scout.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(scout)) return NoteSmallBoat(scout);
             CCircuitDef@ rez=ResurrectionSubPriority(yard);
             if (rez !is null) return rez;
+            if (T1CombatRetired(side)) {
+                CCircuitDef@ sub=ai.GetCircuitDef(side=="armada" ? "armsub"
+                    : side=="cortex" ? "corsub" : "legnavysub");
+                if (sub !is null && SeaControl::NeedSubs(
+                        aiBattle.WaterBody(yard.GetPos(ai.frame),false))
+                    && sub.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(sub))
+                    return sub;
+                return null;
+            }
             if (Global::RoleSettings::Sea::RR04Combat) {
                 if (!SeaFactories::T2Finished(side)) return null;
                 const string name=side=="armada" ? "armroy" : side=="cortex" ? "corroy"
@@ -1923,6 +1978,10 @@ namespace SeaCombat {
     CCircuitDef@ Select(CCircuitUnit@ yard,bool urgentOnly=false) {
         if (!Active()) return null;
         Tick();
+        if (yard !is null && UnitHelpers::IsT1Shipyard(yard.circuitDef.GetName())
+            && T1CombatRetired(UnitHelpers::GetSideForUnitName(
+                yard.circuitDef.GetName())))
+            return T1Priority(yard);
         if (!urgentOnly) { CCircuitDef@ priority=T1Priority(yard); if (priority !is null) return priority; }
         array<float> have(3,0.0f);
         dictionary localCounts;

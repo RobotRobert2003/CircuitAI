@@ -654,6 +654,12 @@ void test_capital_ships_follow_the_cruiser_core() {
     Check(!SeaMath::FlagshipCycleReady(1,4,0,5,1));
     Check(SeaMath::FlagshipCycleReady(1,5,0,5,1));
     Check(SeaMath::FlagshipCycleReady(1,10,0,5,2));
+    Check(!SeaMath::RetireT1Combat(9,10));
+    Check(SeaMath::RetireT1Combat(10,10));
+    Check(SeaMath::AdjacentSeaLane(2,1,8,1));
+    Check(SeaMath::AdjacentSeaLane(2,3,8,1));
+    Check(!SeaMath::AdjacentSeaLane(2,4,8,1));
+    Check(!SeaMath::AdjacentSeaLane(2,2,0,1));
     Check(SeaMath::FlagshipReady(12000,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(11999,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(20000,14,5,0,1,15,5,12000,true,true));
@@ -889,6 +895,15 @@ void test_assigned_sea_sectors_are_same_side_and_stable() {
     Check(SeaMath::AssignedSector(0,1,3)==0);
     Check(SeaMath::AssignedSector(0,0,2)==0);
     Check(SeaMath::AssignedSector(0,2,0)==-1);
+}
+void test_forward_shipyard_belongs_to_only_the_closest_lateral_sea_lane() {
+    array<int> teams={11,12,13,14};
+    array<float> sides={-3000,-1000,1000,3000};
+    Check(SeaMath::ClosestLateralSeat(teams,sides,-2600,11)==11);
+    Check(SeaMath::ClosestLateralSeat(teams,sides,-700,11)==12);
+    Check(SeaMath::ClosestLateralSeat(teams,sides,800,11)==13);
+    Check(SeaMath::ClosestLateralSeat(teams,sides,2900,11)==14);
+    Check(SeaMath::ClosestLateralSeat(teams,sides,0,11)==12);
 }
 
 void test_supported_threat_counts_nearby_enemy_fleets_on_the_same_body() {

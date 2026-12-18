@@ -56,6 +56,11 @@ void CAttackTask::SetAttackFocus(const AIFloat3& pos, float radius)
     navalLaneGoal = AIFloat3(-1.f, 0.f, -1.f);
     navalLaneFrame = -1;
     navalLaneIndex = 0;
+    if (leader != nullptr && !units.empty()) {
+        SetTarget(nullptr);
+        state = State::ROAM;
+        FallbackFocusPos();
+    }
 }
 
 void CAttackTask::SetNavalCombat(const SNavalCombat& value)
@@ -751,7 +756,8 @@ void CAttackTask::AdvanceNavalLane()
     for (CCircuitUnit* unit : units) {
         if (unit == nullptr || unit->GetTask() != this) continue;
         TRY_UNIT(manager->GetCircuit(), unit,
-            unit->CmdFightTo(waypoint, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
+            unit->CmdSetTarget(nullptr);
+            unit->CmdMoveTo(waypoint, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
                 frame + 12 * FRAMES_PER_SEC);
             unit->CmdWantedSpeed(lowestSpeed);
         )

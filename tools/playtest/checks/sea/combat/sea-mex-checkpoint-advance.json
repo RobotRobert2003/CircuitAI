@@ -1,0 +1,14 @@
+{
+  "stop_minute": 1.5,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "checkpoint", "pattern": "\\[SEA\\]\\[Checkpoint\\] team=0 body=0 count=[2-9]\\d* rally=8\\d{3},\\d+", "scope": "any", "by_minute": 1},
+    {"key": "forward-rally", "pattern": "\\[SEA\\]\\[Packet\\] forward-rally body=0 .* rally=8\\d{3},\\d+", "scope": "any", "after_key": "checkpoint", "by_minute": 1}
+  ],
+  "forbid": [
+    {"key": "static-rally", "pattern": "\\[SEA\\]\\[Packet\\] forward-rally .* rally=[2-4]\\d{3},\\d+", "scope": "any"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT (?!INV-215\\b)", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

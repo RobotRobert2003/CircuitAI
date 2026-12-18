@@ -1693,6 +1693,13 @@ namespace UnitHelpers {
         if (side == "legion") return "legarad";
         return "armarad";
     }
+    string GetAdvancedNavalSonarNameForSide(const string &in side)
+    {
+        if (side == "armada") return "armason";
+        if (side == "cortex") return "corason";
+        if (side == "legion") return "leganavalsonarstation";
+        return "armason";
+    }
 
     string GetLRPCNameForSide(const string &in side)
     {

@@ -1,0 +1,23 @@
+{
+  "name": "sea-forward-yard-revert",
+  "description": "The nearest SEA lane adopts one forward enemy shipyard, then restores its stable base endpoint after that yard is destroyed.",
+  "map": "Deeploria Fields v1.5.1",
+  "map_key": "deeploria",
+  "profile": "experimental_balanced",
+  "starts": [[676, 1042], [9467, 761]],
+  "checks": "sea/combat/sea-forward-yard-revert.json",
+  "protect_health": {"armsy": 1},
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "ScoutOpeningChance": "0.0"
+  },
+  "remove_units": [
+    {"team": 1, "unit": "armsy", "count": 1, "second": 45}
+  ],
+  "groups": [
+    {"unit": "corfrad", "team": 0, "count": 1, "position": [4500, 800]},
+    {"unit": "corroy", "team": 0, "count": 5, "position": [1200, 1100], "columns": 2, "spacing": 100},
+    {"unit": "armsy", "team": 1, "count": 1, "position": [5000, 800], "after_seconds": 15}
+  ]
+}

@@ -1813,9 +1813,12 @@ namespace SeaOperations {
                     }
                     continue;
                 }
-                // Only untargeted submarines secure shores. Observed ships,
-                // then naval factories, preempt the perimeter on the next tick.
-                if (submarine && SeaSubmarines::Perimeter(g,def)) continue;
+                // T1 submarines secure shores. T2 battle cohorts keep moving
+                // offensively even when the 4+1 pair is incomplete; grouping
+                // improves the attack but is no longer a permission gate.
+                if (submarine && !SeaSubmarines::BattleMember(g)
+                    && !Global::RoleSettings::Sea::SubmarineAdvanceWithoutTarget
+                    && SeaSubmarines::Perimeter(g,def)) continue;
                 AIFloat3 screen;
                 if (!fleetMember && !scout && SeaInvasion::Screen(g.body,g.defId,screen)) {
                     // A blocked untouched factory can move its reservation.

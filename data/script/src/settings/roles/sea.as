@@ -326,6 +326,7 @@ namespace Sea {
             int RR04SeaWonAssaultSubs = 60;
             int RR04SuperFleetUnits = 20;
             int RR04FirstCapitalFleetUnits = 12;
+            int T1CombatStopAtT2Ships = 10; // retain scouts, cons, rez subs and home-defense T1 subs only
             int RR04ExtraNukeCooldownSeconds = 120;
             int RR04FrigatesPerDestroyer = 2;
             int RR04T1AntiSubShips = 3;
@@ -369,6 +370,7 @@ namespace Sea {
             bool FleetAttackKnownBases = true;
             bool SubmarineHoldFireline = true;
             bool SubmarineBattleGroups = false;
+            bool SubmarineAdvanceWithoutTarget = false; // opt-in offensive lane search for untargeted T1/T2 subs
             int SubmarineBattleFastShips = 4;
             float SubmarineBattleJoinRadius = 2400.0f;
             float SubmarineBattleRearGap = 480.0f;
@@ -394,10 +396,11 @@ namespace Sea {
             int FleetRallyWaitSeconds = 60;
             int CheckpointRefreshSeconds = 5;
             float CheckpointMinimumProgress = .20f;
-            float CheckpointLaneRadius = 640.0f;
+            float CheckpointLaneRadius = 1200.0f;
             float CheckpointSpacing = 600.0f;
             float CheckpointThreatRadius = 600.0f;
             float FleetEnemyBaseHelpRadius = 1000.0f;
+            int FleetHelpAdjacentLanes = 1; // own lane plus this many neighboring SEA seats
             float FleetCohortRadius = 720.0f;
             int FleetCohortMaximum = 24;
             float FleetPursuitLeash = 1000.0f;
@@ -647,6 +650,7 @@ namespace Sea {
             float ExpansionMaxThreat = 0.1f; // unarmed workers wait for navy to clear known weapon coverage
             float ExpansionThreatBuffer = 256.0f;
             float ExpansionEscortMetal = 600.0f; // nearby combat ships required toward the contested frontier
+            int ExpansionEscortUnits = 2;        // fast assault hulls guarding each expanding T1 con
             int ExpansionRetrySeconds = 10;
             float ExpansionSurfaceIncome = 30.0f; // torpedoes first; funded surface towers later
             // Role switch cadence (seconds)

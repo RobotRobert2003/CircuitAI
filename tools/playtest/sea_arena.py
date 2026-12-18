@@ -483,6 +483,14 @@ namespace SeaRetreatProbe {
             probe=probe.replace('readyAssaultSubs=0;', f'readyAssaultSubs={count};', 1)
         source+='\n'+probe
         path.write_text(source)
+    if case.get('expansion_escort_probe'):
+        path=staged/'src/systems/sea/sea_combat.as'
+        source=path.read_text()
+        needle='SeaOperations::Tick();'
+        assert source.count(needle)==1
+        source=source.replace(needle,needle+'\n SeaExpansionEscortProbe::Tick();')
+        source+='\n'+(HERE/'fixtures/sea_expansion_escort.as').read_text()
+        path.write_text(source)
     case.update(seed=a.seed,side=a.side,minutes=a.minutes,speed=a.speed,control=a.control,order_slack=a.order_slack,
                 bonus_all=getattr(a,'bonus_all',None))
     if a.cost:

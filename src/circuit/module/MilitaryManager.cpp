@@ -1426,10 +1426,19 @@ bool CMilitaryManager::SetGatherPower(IUnitTask* task, float power)
 bool CMilitaryManager::SetGatherFocus(IUnitTask* task, const AIFloat3& focus, float radius)
 {
     auto* gather = dynamic_cast<CDefendTask*>(task);
-    if (gather == nullptr || gather->IsDead() || gather->GetManager() != this
-        || !gather->IsGather() || !geom::is_valid(focus)
+    if (gather != nullptr && !gather->IsDead() && gather->GetManager() == this
+        && gather->IsGather() && geom::is_valid(focus)
+        && std::isfinite(radius) && radius >= 0.f) {
+        gather->SetAttackFocus(focus, radius);
+        return true;
+    }
+    // The SEA endpoint can move after the packet promotes. Refresh the
+    // already-running ATTACK squad in place instead of rebuilding the fleet.
+    auto* attack = dynamic_cast<CAttackTask*>(task);
+    if (attack == nullptr || attack->IsDead() || attack->GetManager() != this
+        || !geom::is_valid(focus)
         || !std::isfinite(radius) || radius < 0.f) return false;
-    gather->SetAttackFocus(focus, radius);
+    attack->SetAttackFocus(focus, radius);
     return true;
 }
 

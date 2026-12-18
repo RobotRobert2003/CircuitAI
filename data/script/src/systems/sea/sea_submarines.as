@@ -13,7 +13,7 @@ namespace SeaSubmarines {
     const float MinimumWaterDepth=-20.0f;
     class Focus { int target=-1, body=-1; AIFloat3 position; }
     dictionary focusCells;
-    dictionary battlePartners, battlePairLogs, unpairedRearBodies;
+    dictionary battlePartners, battlePairLogs;
     class Squad {
         int body=-1, target=-1, reportedTarget=-999, cohorts=0, ships=0, reportFrame=-100000;
         float metal=0, targetMetal=0;
@@ -52,13 +52,10 @@ namespace SeaSubmarines {
         if (!BattleMember(group)) return false;
         int partnerSerial=-1;
         if (!BattlePartner(group,partnerSerial)) {
-            // A missing/destroyed rear must not freeze a complete four-sub screen
-            // forever. It advances alone until a replacement rear can pair;
-            // unpaired rear cohorts still hold for the next complete screen.
-            const bool fast=FastBattleSub(ai.GetCircuitDef(group.defId));
-            return fast && int(group.ids.length())>=AiMax(1,
-                Global::RoleSettings::Sea::SubmarineBattleFastShips)
-                && !unpairedRearBodies.exists(""+group.body);
+            // Pairing is preferred, not a permission gate. A destroyed or
+            // absent companion must not leave the surviving T2 group on a
+            // defensive shoreline forever.
+            return group.ids.length()>0;
         }
         SeaOperations::Cohort@ partner=SeaOperations::BySerial(partnerSerial);
         if (partner is null || partner.body!=group.body) return false;
@@ -70,7 +67,6 @@ namespace SeaSubmarines {
     }
     void AssignBattleGroups() {
         battlePartners.deleteAll();
-        unpairedRearBodies.deleteAll();
         if (!Global::RoleSettings::Sea::SubmarineBattleGroups) {
             battlePairLogs.deleteAll();
             return;
@@ -104,12 +100,6 @@ namespace SeaSubmarines {
                     +" fast="+best.serial+" ships="+best.ids.length()
                     +" rear="+rear.serial+" ships="+rear.ids.length(),1);
             }
-        }
-        for (uint r=0;r<SeaOperations::groups.length();++r) {
-            SeaOperations::Cohort@ rear=SeaOperations::groups[r];
-            if (BattleRear(rear) && rear.ids.length()>0
-                && !battlePartners.exists(""+rear.serial))
-                unpairedRearBodies.set(""+rear.body,true);
         }
     }
     int BattleTarget(SeaOperations::Cohort@ rear) {

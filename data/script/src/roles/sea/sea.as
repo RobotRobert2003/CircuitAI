@@ -624,6 +624,10 @@ namespace RoleSea {
                 Donate::TryDonate(unit);
             }
         }
+        if (SeaConstructor::IsT2(cdef)) {
+            IUnitTask@ sonar=SeaBuild::AdvancedSonar(unit);
+            if (sonar !is null && unit.task !is sonar) aiBuilderMgr.AssignTask(unit,sonar);
+        }
 
 		// constructor with BASE attribute is assigned to tasks near base
 		if (cdef.costM < 200.f) {

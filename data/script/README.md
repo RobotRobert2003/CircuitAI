@@ -49,6 +49,15 @@ SEA fleet packets keep a valid strategic focus when a Supreme-style map has no
 usable dedicated SEA-seat endpoint: a same-water enemy contact comes first,
 then the nearest connected enemy water or beach projection. Quiet fleets can
 release on that fallback focus instead of remaining DEFEND at their harbor.
+Observed forward enemy shipyards replace the endpoint only for the laterally
+closest SEA lane: its slot in the complete endpoint table changes, while every
+other SEA seat retains its stable main-base sector. The complete table remains
+the authority for lane assignment so a shipyard-only one-entry list cannot
+collapse every seat onto the new yard.
+SEA keeps its opening floating radar and expansion radar coverage. Once an
+advanced sea constructor is available, it also places one home advanced sonar
+(`armason`, `corason`, or `leganavalsonarstation`) and uses that advanced sonar
+definition for later expansion coverage.
 
 After `TechLateMinute` (15 by default), an SEA with the basic sustained T2
 income and controlled water may frame its first T2 shipyard even when the full
@@ -1098,8 +1107,12 @@ point.
 T2 submarine combat can form stable 4+1 battle groups. Four faction fast
 assault subs (`armsubk`, `corshark`, or `leganavybattlesub`) screen one
 long-range sub (`armserp`, `corssub`, or `leganavyheavysub`). Both cohorts
-wait for the complete 4+1 pair, the rear sub inherits the screen's target, and
-its route stays behind the fast line at its own firing range. Production adds
+prefer the complete 4+1 pair, the rear sub inherits the screen's target, and
+its route stays behind the fast line at its own firing range. Incomplete T2
+cohorts continue toward the assigned offensive lane instead of reverting to a
+defensive shore hold. Balanced also opts T1 and other untargeted submarines
+into that offensive lane search; home threats and in-range contacts still take
+precedence. Other profiles retain the legacy perimeter hold. Production adds
 one rear sub for each completed set of four fast subs.
 Cheap Legion drone definitions (`legdrone`, `legheavydrone`, and
 `legheavydronesmall`) do not add to SEA's T2 air-response cost. They can still
@@ -1530,6 +1543,25 @@ the corresponding SEA roster claim is removed because that team is dead. The
 roster performs this transition at its existing one-second cadence, so no new
 per-unit scan or recurring message is added.
 
+An expanding T1 sea constructor admits a contested mex only when two eligible
+fast assault hulls are available on its water body. Those two units receive
+persistent native guard tasks on the constructor while its MEX task is live
+and return to ordinary SEA military policy when the expansion task ends.
+Armada uses `armdecade`, Cortex `coresupp`, and Legion `legnavyscout`; the count
+is configurable with `Sea::ExpansionEscortUnits`.
+
+Once 10 completed T2 combat hulls exist, T1 shipyards stop ordinary combat
+production. They remain available for constructors, resurrection submarines,
+scout replacement and T1 submarines only when the home water still needs
+submarine support. The combat cutoff is the script lever
+`Sea::T1CombatStopAtT2Ships`.
+
+SEA assistance is bounded by stable roster-seat order rather than raw map
+distance. On Deeploria-style 8v8 SEA maps, a surface fleet or submarine may
+help its own lane and the neighboring `Sea::FleetHelpAdjacentLanes` seats on
+either side (default 1). Requests and targets two or more lanes away are
+ignored even when the last known enemy shipyard endpoint is shared.
+
 SEA fleet rallies stay on the furthest completed owned sea-mex checkpoint the
 fleet has passed. A structurally valid mex is probed by rallying there; it is
 not declared tactically unsafe from a remote prediction. Once live fleet
@@ -1537,7 +1569,10 @@ pressure or health proves that hold unsafe within 600 elmos, the fallback scans
 rearward through earlier safe checkpoints. The fixed 20% rally is used only
 when none remains. Existing packet gathers receive a native position update
 whenever the selected mex checkpoint advances, so they do not remain at an old
-rally.
+rally. Checkpoints are admitted within the shared 1,200-elmo SEA lane band,
+then projected onto that AI seat's assigned CoverageLanes route; the rally
+marker and the movement target therefore use the same line drawn by the SEA
+lane widget.
 
 Balanced enables `Sea::OpeningTidals=3` (default zero leaves other profiles
 unchanged). Before normal commander economy/yard assistance, finish the free,

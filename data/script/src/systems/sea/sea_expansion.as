@@ -5,12 +5,18 @@
 // micro and no terrain-graph rebuild is needed at a builder decision.
 namespace SeaExpansion {
     dictionary retryAt;
+    dictionary expansionTasks;  // worker -> admitted MEX task, including pre-assignment handoff
     dictionary blocked;
     dictionary withdrawing;
     dictionary fortAfterMex;
     array<IUnitTask@> forts;
     array<AIFloat3> enemyStarts;
     array<int> ships;
+    class ExpansionEscort {
+        int unit=-1, worker=-1;
+        IUnitTask@ task;
+    }
+    array<ExpansionEscort@> escorts;
     bool seeded=false;
     int tickFrame=-100000;
     bool Active() {
@@ -28,6 +34,125 @@ namespace SeaExpansion {
     }
     bool Worker(CCircuitUnit@ u) {
         return u !is null && SeaConstructor::IsT1(u.circuitDef) && Job(u)==0;
+    }
+    IBuilderTask@ ExpansionTask(CCircuitUnit@ worker) {
+        if (worker is null) return null;
+        IBuilderTask@ task=cast<IBuilderTask>(worker.task);
+        if (task !is null && !task.IsDead()
+            && task.GetBuildType()==int(Task::BuildType::MEX)) return task;
+        IBuilderTask@ admitted=null;
+        if (expansionTasks.get(""+worker.id,@admitted) && admitted !is null
+            && !admitted.IsDead() && admitted.GetBuildType()==int(Task::BuildType::MEX))
+            return admitted;
+        expansionTasks.delete(""+worker.id);
+        return null;
+    }
+    int AvailableEscorts(CCircuitUnit@ worker) {
+        if (worker is null) return 0;
+        const int body=aiBattle.WaterBody(worker.GetPos(ai.frame),false);
+        int available=0;
+        array<Id>@ ids=ai.GetOwnedUnitIds();
+        for (uint i=0;i<ids.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
+            if (!FastAssault(unit) || aiBattle.WaterBody(unit.GetPos(ai.frame),false)!=body
+                || !aiTerrainMgr.CanReachAt(unit,worker.GetPos(ai.frame),
+                    unit.circuitDef.GetMaxRange())) continue;
+            IUnitTask@ task=unit.task;
+            if (task !is null && (task.IsExternalControlled()
+                || task.GetType()==int(Task::Type::PLAYER)
+                || task.GetType()==int(Task::Type::RETREAT))) continue;
+            bool reservedElsewhere=false;
+            for (uint e=0;e<escorts.length();++e) {
+                if (escorts[e] !is null && escorts[e].unit==unit.id
+                    && escorts[e].worker!=worker.id) { reservedElsewhere=true; break; }
+            }
+            if (reservedElsewhere) continue;
+            ++available;
+        }
+        return available;
+    }
+    void AssignEscorts() {
+        const int wanted=AiMax(0,Global::RoleSettings::Sea::ExpansionEscortUnits);
+        if (wanted==0) return;
+        array<Id>@ ids=ai.GetOwnedUnitIds();
+        for (uint i=0;i<ids.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
+            if (!FastAssault(unit)) continue;
+            bool assigned=false;
+            for (uint e=0;e<escorts.length();++e) {
+                if (escorts[e] !is null && escorts[e].unit==unit.id) {
+                    assigned=true; break;
+                }
+            }
+            if (assigned) continue;
+            IUnitTask@ task=MilitaryTask(unit);
+            if (task !is null && unit.task !is task) aiMilitaryMgr.TransferUnit(unit,task);
+        }
+    }
+    bool FastAssault(CCircuitUnit@ unit) {
+        if (unit is null || unit.GetBuildProgress()<1 || unit.circuitDef is null) return false;
+        const string name=unit.circuitDef.GetName();
+        return name=="armdecade" || name=="coresupp" || name=="legnavyscout";
+    }
+    int EscortsFor(int worker) {
+        int count=0;
+        for (uint i=0;i<escorts.length();++i)
+            if (escorts[i] !is null && escorts[i].worker==worker
+                && escorts[i].task !is null && !escorts[i].task.IsDead()) ++count;
+        return count;
+    }
+    void PruneEscorts() {
+        for (int i=int(escorts.length())-1;i>=0;--i) {
+            ExpansionEscort@ escort=escorts[i];
+            if (escort is null) { escorts.removeAt(i); continue; }
+            CCircuitUnit@ unit=ai.GetTeamUnit(escort.unit);
+            CCircuitUnit@ worker=ai.GetTeamUnit(escort.worker);
+            const bool valid=unit !is null && FastAssault(unit)
+                && worker !is null && ExpansionTask(worker) !is null
+                && escort.task !is null && !escort.task.IsDead();
+            if (valid) continue;
+            if (unit !is null && escort.task !is null
+                && !escort.task.IsDead() && unit.task is escort.task) {
+                IUnitTask@ replacement=aiMilitaryMgr.DefaultMakeTask(unit);
+                if (replacement !is null) aiMilitaryMgr.TransferUnit(unit,replacement);
+            }
+            escorts.removeAt(i);
+        }
+    }
+    IUnitTask@ MilitaryTask(CCircuitUnit@ unit) {
+        if (!Active() || !FastAssault(unit)) return null;
+        PruneEscorts();
+        for (uint i=0;i<escorts.length();++i) {
+            if (escorts[i].unit==unit.id && escorts[i].task !is null
+                && !escorts[i].task.IsDead()) return escorts[i].task;
+        }
+        const int wanted=AiMax(0,Global::RoleSettings::Sea::ExpansionEscortUnits);
+        if (wanted==0) return null;
+        CCircuitUnit@ best=null; float bestDistance=1e30f;
+        const AIFloat3 here=unit.GetPos(ai.frame);
+        const int body=aiBattle.WaterBody(here,false);
+        for (uint i=0;i<ships.length();++i) {
+            CCircuitUnit@ worker=ai.GetTeamUnit(ships[i]);
+            if (worker is null || !Worker(worker) || ExpansionTask(worker) is null
+                || EscortsFor(worker.id)>=wanted) continue;
+            const AIFloat3 pos=worker.GetPos(ai.frame);
+            if (aiBattle.WaterBody(pos,false)!=body
+                || !aiTerrainMgr.CanReachAt(unit,pos,unit.circuitDef.GetMaxRange())) continue;
+            const float distance=MapHelpers::SqDist(here,pos);
+            if (distance<bestDistance) { bestDistance=distance; @best=worker; }
+        }
+        if (best is null) return null;
+        SFightTask guard=TaskF::Guard(best);
+        guard.persistent=true;
+        IUnitTask@ task=aiMilitaryMgr.Enqueue(guard);
+        if (task is null) return null;
+        ExpansionEscort@ assigned=ExpansionEscort();
+        assigned.unit=unit.id; assigned.worker=best.id; @assigned.task=task;
+        escorts.insertLast(assigned);
+        GenericHelpers::LogUtil("[SEA][ExpansionEscort] unit="+unit.id
+            +" def="+unit.circuitDef.GetName()+" worker="+best.id
+            +" assigned="+EscortsFor(best.id)+"/"+wanted,1);
+        return task;
     }
     void Added(CCircuitUnit@ u) {
         if (u is null || !SeaConstructor::IsT1(u.circuitDef) || u.GetBuildProgress()<1 || ships.find(u.id)>=0) return;
@@ -73,10 +198,12 @@ namespace SeaExpansion {
         }
         return true;
     }
-    bool Escorted(const AIFloat3 &in p) {
+    bool Escorted(CCircuitUnit@ worker,const AIFloat3 &in p) {
         float enemySq=1e30f;
         for (uint i=0;i<enemyStarts.length();++i) enemySq=AiMin(enemySq,MapHelpers::SqDist(p,enemyStarts[i]));
         if (!SeaMath::ExpansionNeedsEscort(MapHelpers::SqDist(p,Global::Map::StartPos),enemySq)) return true;
+        if (worker !is null && AvailableEscorts(worker)
+            >=AiMax(0,Global::RoleSettings::Sea::ExpansionEscortUnits)) return true;
         const int body=aiBattle.WaterBody(p,false), count=aiBattle.GetSeaForceCount();
         float cover=0;
         for (int i=0;i<count;++i) {
@@ -92,6 +219,8 @@ namespace SeaExpansion {
     void Tick() {
         if (!Active() || ai.frame-tickFrame<SECOND) return;
         tickFrame=ai.frame; enemyStarts=Lanes::ScriptStarts(true);
+        PruneEscorts();
+        AssignEscorts();
         if (!seeded) {
             // One adoption pass covers save/load and a mid-game role switch.
             // Later additions/removals maintain IDs; never retain unit handles.
@@ -135,7 +264,7 @@ namespace SeaExpansion {
             GenericHelpers::LogUtil("[SEA][Expansion] withdraw ship="+u.id+" x="+int(safe.x)+" z="+int(safe.z),1);
         }
     }
-    void Reset() { retryAt.deleteAll(); blocked.deleteAll(); withdrawing.deleteAll(); fortAfterMex.deleteAll(); forts.resize(0); enemyStarts.resize(0); ships.resize(0); jobs.deleteAll(); for (uint j=0;j<3;++j) jobCounts[j]=0; seeded=false; tickFrame=-100000; }
+    void Reset() { retryAt.deleteAll(); expansionTasks.deleteAll(); blocked.deleteAll(); withdrawing.deleteAll(); fortAfterMex.deleteAll(); forts.resize(0); enemyStarts.resize(0); ships.resize(0); escorts.resize(0); jobs.deleteAll(); for (uint j=0;j<3;++j) jobCounts[j]=0; seeded=false; tickFrame=-100000; }
     void Removed(CCircuitUnit@ u) {
         if (u is null) return;
         const string key=""+u.id;
@@ -143,7 +272,12 @@ namespace SeaExpansion {
         jobs.delete(key); aiTerrainMgr.SetLayoutInt("sea.worker."+u.id,-1);
         retryAt.delete(key); blocked.delete(key); withdrawing.delete(key);
         fortAfterMex.delete(key);
+        expansionTasks.delete(key);
         const int index=ships.find(u.id); if (index>=0) ships.removeAt(index);
+        for (int i=int(escorts.length())-1;i>=0;--i)
+            if (escorts[i] !is null
+                && (escorts[i].unit==u.id || escorts[i].worker==u.id))
+                escorts.removeAt(i);
     }
     IUnitTask@ Fortify(CCircuitUnit@ u) {
         for (int i=int(forts.length())-1;i>=0;--i)
@@ -160,13 +294,19 @@ namespace SeaExpansion {
             if (sq>=best || aiBattle.Height(p)>=0) continue;
             centre=p; best=sq;
         }
-        if (centre.x<0 || !SafeApproach(from,centre) || !Escorted(centre)) return null;
+        if (centre.x<0 || !SafeApproach(from,centre) || !Escorted(u,centre)) return null;
         int mexes=0;
         for (uint i=0;i<Economy::MexTracker::myMexes.length();++i)
             if (MapHelpers::SqDist(centre,Economy::MexTracker::myMexes[i].pos)<=clusterRadius*clusterRadius) ++mexes;
         if (mexes<1) return null;
         const string side=UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
-        const array<string> names={side=="armada" ? "armfrad" : side=="cortex" ? "corfrad" : "legfrad",
+        CCircuitDef@ advancedSonar=ai.GetCircuitDef(
+            UnitHelpers::GetAdvancedNavalSonarNameForSide(side));
+        const bool useAdvancedSonar=advancedSonar !is null
+            && advancedSonar.IsAvailable(ai.frame) && u.circuitDef.CanBuild(advancedSonar);
+        const string sonar=useAdvancedSonar ? advancedSonar.GetName()
+            : side=="armada" ? "armfrad" : side=="cortex" ? "corfrad" : "legfrad";
+        const array<string> names={sonar,
             side=="armada" ? "armtl" : side=="cortex" ? "cortl" : "legtl",
             UnitHelpers::GetFloatingAALightNameForSide(side),UnitHelpers::GetFloatingHeavyLaserNameForSide(side)};
         for (uint i=0;i<names.length();++i) {
@@ -183,7 +323,9 @@ namespace SeaExpansion {
             if (pending) continue;
             if (!SeaMath::ExpansionFortFunded(aiEconomyMgr.metal.current,aiEconomyMgr.metal.income,
                 aiEconomyMgr.energy.current,aiEconomyMgr.energy.income,d.costM,d.costE)) continue;
-            IUnitTask@ task=aiBuilderMgr.Enqueue(TaskB::Common(i==0 ? Task::BuildType::RADAR : Task::BuildType::DEFENCE,Task::Priority::NORMAL,
+            IUnitTask@ task=aiBuilderMgr.Enqueue(TaskB::Common(
+                i==0 ? (useAdvancedSonar ? Task::BuildType::SONAR : Task::BuildType::RADAR)
+                    : Task::BuildType::DEFENCE,Task::Priority::NORMAL,
                 d,centre,128.0f,true,90*SECOND));
             if (task !is null) {
                 forts.insertLast(task);
@@ -257,7 +399,7 @@ namespace SeaExpansion {
                 const AIFloat3 candidate=mex.GetBuildPos();
                 const bool usable=aiEconomyMgr.IsMexTaskUsable(task);
                 if (usable && aiTerrainMgr.CanReachAt(u,candidate,u.circuitDef.GetBuildDistance())
-                    && SafeApproach(from,candidate) && Escorted(candidate)) break;
+                    && SafeApproach(from,candidate) && Escorted(u,candidate)) break;
                 excluded.insertLast(candidate);
                 if (mex.target is null && mex.GetUnits().length()==0) aiBuilderMgr.AbortTask(task);
                 @mex=null; @task=null;
@@ -275,7 +417,7 @@ namespace SeaExpansion {
             const AIFloat3 candidate=mex.GetBuildPos();
             const bool usable=aiEconomyMgr.IsMexTaskUsable(task);
             if (usable && aiTerrainMgr.CanReachAt(u,candidate,u.circuitDef.GetBuildDistance())
-                && SafeApproach(from,candidate) && Escorted(candidate)) break;
+                && SafeApproach(from,candidate) && Escorted(u,candidate)) break;
             if (!usable) GenericHelpers::LogUtil("[SEA][Expansion] stale mex skipped ship="+u.id+" x="+int(candidate.x)+" z="+int(candidate.z),2);
             excluded.insertLast(candidate);
             if (mex.target is null && mex.GetUnits().length()==0) aiBuilderMgr.AbortTask(task);
@@ -292,6 +434,7 @@ namespace SeaExpansion {
             Invariants::Violation("INV-158",""+u.id,"SEA frontier claim is not a mex task");
         retryAt.delete(key);
         fortAfterMex.set(key,true);
+        expansionTasks.set(key,@mex);
         GenericHelpers::LogUtil("[SEA][Expansion] mex ship="+u.id+" x="+int(mex.GetBuildPos().x)+" z="+int(mex.GetBuildPos().z)
             +" distance="+int(sqrt(MapHelpers::SqDist(from,mex.GetBuildPos()))),1);
         return task;

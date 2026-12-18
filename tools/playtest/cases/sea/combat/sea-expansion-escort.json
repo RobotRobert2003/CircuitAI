@@ -1,0 +1,21 @@
+{
+  "name": "sea-expansion-escort",
+  "storage_scenario": "sea-expansion-escort",
+  "description": "Two fast assault hulls follow a T1 sea constructor's active mex expansion task.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-expansion-escort.json",
+  "expansion_escort_probe": true,
+  "settings": {
+    "ScoutOpeningChance": "0.0",
+    "ExpansionRetrySeconds": "1"
+  },
+  "groups": [
+    {"unit": "armcs", "team": 0, "count": 1, "position": [2600, 4400]},
+    {"unit": "armdecade", "team": 0, "count": 2, "position": [2700, 4500], "columns": 2, "spacing": 100},
+    {"unit": "armsy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [12925, 4000]}
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "sea-mex-checkpoint-advance",
+  "storage_scenario": "sea-mex-advance",
+  "description": "A gathering fleet behind a completed owned sea mex advances its rally to that furthest mex instead of staying at the static 20% point.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-mex-checkpoint-advance.json",
+  "settings": {
+    "ScoutOpeningChance": "0.0",
+    "FleetRallyWaitSeconds": "60"
+  },
+  "groups": [
+    {"unit": "coruwmme", "team": 0, "count": 1, "position": [5000, 4400]},
+    {"unit": "coruwmme", "team": 0, "count": 1, "position": [8000, 4400]},
+    {"unit": "corroy", "team": 0, "count": 5, "position": [3000, 4400], "columns": 5, "spacing": 90},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [12925, 4000]}
+  ]
+}
