@@ -40,6 +40,8 @@ namespace DefensiveGroups {
         // frame of the last widening (or the open), the last standing-unit pull.
         int lanes = 0, widenAt = -1, lastPull = -100000, peakAt = -100000, lastLateGo = -100000, enoughAt = -1;
         int underSince = -1;  // kind 1: first frame the native read the commander as under water (state 3)
+        int lastHunt = -100000, lastHuntLog = -100000, hunted = 0;  // owner 2026-12-18 Hunt: last pull, last idle log, units taken
+        bool hunter = false;  // owner 2026-12-18 Hunt: opened only because a raider group of ours was in range
         AIFloat3 site, home, enemy;
         float enemyMetal = 0.0f;
         int enemyCount = 0, lastStatus = -100000;
@@ -496,11 +498,103 @@ namespace DefensiveGroups {
         const int added=Standing(op);
         if (added>0) Log(op.key+" coalition pulls "+added+" standing unit(s) within "+int(Global::DefensiveGroups::CoalitionPullRadius)+" of the site");
     }
+    // ---- Hunt (owner 2026-12-18, Global::DefensiveGroups::InterceptHunt). ----
+    // Raider groups are this AI's native RAID / ATTACK fighter tasks (FrontTankMass and FrontOpener waves after
+    // their gather, native raid squads) and the open FrontOpener mass batch still gathering at its lab. A group
+    // whose centre is within HuntRadius of an open Commander Intercept's commander joins that battlegroup whole.
+    // Cost: O(army + groups x army-in-group) per HuntPullSeconds per kind-1 operation; no allocation outside the
+    // scan's local arrays (bounded by the army index).
+    bool HuntOn() { return Enabled() && Global::DefensiveGroups::InterceptHunt && Global::DefensiveGroups::HuntMapShare>0.0f; }
+    float HuntRadius() { return Global::DefensiveGroups::HuntMapShare*float(AiMax(AiTerrainWidth(),AiTerrainHeight())); }
+    // 1 RAID, 2 ATTACK, 3 a gathering FrontOpener mass batch; 0 not a raider group.
+    int RaidKind(CCircuitUnit@ u) {
+        if (u is null || u.circuitDef is null) return 0;
+        IUnitTask@ t=u.task;
+        if (t is null || t.IsExternalControlled() || t.GetType()!=int(Task::Type::FIGHTER)) return 0;
+        if (!FrontOpener::closed && FrontOpener::mass && FrontOpener::gather is t) return 3;
+        IFighterTask@ ft=cast<IFighterTask>(t);
+        if (ft is null) return 0;
+        const Task::FightType f=Task::FightType(ft.GetFightType());
+        if (f==Task::FightType::RAID) return 1;
+        if (f==Task::FightType::ATTACK) return 2;
+        return 0;
+    }
+    // This AI's raider groups, one entry per task: kind, centre and member ids (flattened: ids[first[g]..]). O(army x groups).
+    void RaidGroups(array<IUnitTask@> &out tasks,array<int> &out kinds,array<AIFloat3> &out centres,array<int> &out first,array<int> &out ids) {
+        tasks.resize(0); kinds.resize(0); centres.resize(0); first.resize(0); ids.resize(0);
+        array<int> owner; array<float> sx,sz; array<int> n;
+        for (uint i=0; i<army.length(); ++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
+            const int kind=RaidKind(u);
+            if (kind==0 || !Eligible(u,false)) continue;
+            IUnitTask@ t=u.task;
+            int g=-1;
+            for (uint k=0; k<tasks.length(); ++k) if (tasks[k] is t) { g=int(k); break; }
+            if (g<0) { g=int(tasks.length()); tasks.insertLast(t); kinds.insertLast(kind); sx.insertLast(0.0f); sz.insertLast(0.0f); n.insertLast(0); }
+            const AIFloat3 at=u.GetPos(ai.frame);
+            sx[uint(g)]+=at.x; sz[uint(g)]+=at.z; ++n[uint(g)];
+            owner.insertLast(g); ids.insertLast(u.id);
+        }
+        // regroup ids by group so a caller walks one group's members contiguously
+        array<int> sorted; sorted.reserve(ids.length());
+        for (uint g=0; g<tasks.length(); ++g) {
+            first.insertLast(int(sorted.length()));
+            centres.insertLast(AIFloat3(sx[g]/float(AiMax(1,n[g])),0.0f,sz[g]/float(AiMax(1,n[g]))));
+            for (uint i=0; i<ids.length(); ++i) if (owner[i]==int(g)) sorted.insertLast(ids[i]);
+        }
+        first.insertLast(int(sorted.length()));
+        ids=sorted;
+    }
+    // Has this AI a raider group within HuntRadius of `site`? (a non-responder then opens its share). O(army x groups).
+    bool HuntInRange(const AIFloat3 &in site) {
+        if (!HuntOn()) return false;
+        array<IUnitTask@> tasks; array<int> kinds,first,ids; array<AIFloat3> centres;
+        RaidGroups(tasks,kinds,centres,first,ids);
+        const float r=HuntRadius();
+        for (uint g=0; g<centres.length(); ++g) if (centres[g].SqDistance2D(site)<=r*r) return true;
+        return false;
+    }
+    string RaidKindName(int kind) { return kind==1 ? "raid" : (kind==2 ? "attack" : "gathering batch"); }
+    // Every HuntPullSeconds, the kind-1 operation driving its squad takes this AI's raider groups within HuntRadius
+    // of the commander, whole, before and after launch. A gathering FrontOpener mass batch closes (FrontOpener::
+    // HandOver cancels its unstarted recruits) once its gathered units joined, as AirEmergencyDefense::TakeBatch.
+    void Hunt(Operation@ op) {
+        if (!HuntOn() || op.kind!=1 || op.squad<0 || ai.frame-op.lastHunt<Global::DefensiveGroups::HuntPullSeconds*SECOND) return;
+        op.lastHunt=ai.frame;
+        if (aiMilitaryMgr.BattleSquadSize(op.squad)<0) return;
+        array<IUnitTask@> tasks; array<int> kinds,first,ids; array<AIFloat3> centres;
+        RaidGroups(tasks,kinds,centres,first,ids);
+        const float r=HuntRadius();
+        for (uint g=0; g<tasks.length(); ++g) {
+            const float d=sqrt(centres[g].SqDistance2D(op.site));
+            if (d>r) continue;
+            int moved=0, size=first[g+1]-first[g]; string names;
+            for (int k=first[g]; k<first[g+1]; ++k) {
+                CCircuitUnit@ u=ai.GetTeamUnit(ids[uint(k)]);
+                if (u is null) continue;
+                if (Add(op,u,false,true)) {
+                    ++moved; ++op.hunted;
+                    if (moved<=4) names+=(names=="" ? "" : ", ")+u.circuitDef.GetName();
+                }
+            }
+            if (kinds[g]==3 && moved>0) {
+                const int cancelled=FrontOpener::HandOver();
+                if (cancelled>0) Log(op.key+" hunt: gathering batch closed, "+cancelled+" unstarted recruit(s) cancelled");
+            }
+            if (moved>0 || ai.frame-op.lastHuntLog>=30*SECOND) {
+                if (moved==0) op.lastHuntLog=ai.frame;
+                Log(op.key+" hunt: "+RaidKindName(kinds[g])+" group of "+size+" at ("+int(centres[g].x)+","+int(centres[g].z)+") "
+                    +int(d)+" elmos from commander "+op.target+" (radius "+int(r)+"): "+moved+" join squad="+op.squad
+                    +(names!="" ? " ("+names+(moved>4 ? ", ..." : "")+")" : "")+(op.launched ? " after launch" : "")
+                    +"; hunted so far "+op.hunted);
+            }
+        }
+    }
     string CallMessage(Operation@ op) {
         return MSG+"|call|"+op.key+"|"+op.kind+"|"+op.target+"|"+op.site.x+"|"+op.site.z+"|"+op.enemyMetal+"|"+op.started+"|"+op.enemyCount
             +(Global::DefensiveGroups::Coalition ? "|"+op.lanes : "");
     }
-    Operation@ Open(int kind,int target,const AIFloat3 &in site,float metal,int count,int started,int leader,const string &in key,int lanes=0) {
+    Operation@ Open(int kind,int target,const AIFloat3 &in site,float metal,int count,int started,int leader,const string &in key,int lanes=0,bool hunt=false) {
         Operation@ op=Find(key);
         if (op !is null) {
             op.site=site; op.seen=ai.frame;
@@ -522,7 +616,10 @@ namespace DefensiveGroups {
             lastPruneLog=ai.frame;
             Log((kind==1 ? "intercept" : "brush")+" "+key+" at ("+int(site.x)+","+int(site.z)+"): our seat does not answer; seats skipped: "+prunedSeats);
         }
-        if (!mine && (kind!=1 || !HasGantry() || !GantryReaches(site))) return null;
+        // Owner 2026-12-18 Hunt: a seat that does not answer still opens its share of an intercept when one of its
+        // raider groups stands within HuntRadius of the commander (the caller checked HuntInRange).
+        const bool hunter=!mine && kind==1 && hunt && !(HasGantry() && GantryReaches(site));
+        if (!mine && !hunter && (kind!=1 || !HasGantry() || !GantryReaches(site))) return null;
         if (kind==1) {
             bool reachable=false;
             for (uint i=0;i<army.length() && !reachable;++i) {
@@ -545,7 +642,7 @@ namespace DefensiveGroups {
         if (!BattleSquads::Has(tmpl)) return null;
         @op=Operation(); op.kind=kind; op.target=target; op.key=key; op.site=site;
         op.enemyMetal=metal; op.enemyCount=count; op.started=started; op.seen=ai.frame; op.leader=leader; op.front=mine; op.fronts=fronts;
-        op.lanes=lanes; op.widenAt=ai.frame; op.lastPull=ai.frame; op.peakAt=ai.frame;
+        op.lanes=lanes; op.widenAt=ai.frame; op.lastPull=ai.frame; op.peakAt=ai.frame; op.hunter=hunter;
         Axes(op.home,op.enemy);
         // Owner 2026-12-11 coalition: one battlegroup per AI per front. Near an operation we already answer, the
         // new one shares that squad (its own key, leader and ready reports; Host decides who drives it).
@@ -570,10 +667,10 @@ namespace DefensiveGroups {
             aiMilitaryMgr.BattleSquadDefense(op.squad,kind,target,site);
             operations.insertLast(op);
         }
-        Absorb(op);
-        Standing(op);
+        if (!hunter) { Absorb(op); Standing(op); }   // a hunter brings only its raider groups
+        Hunt(op);
         Log("opened "+key+" squad="+op.squad+" members="+op.members.length()+" target="+target
-            +(Global::DefensiveGroups::Coalition ? " lanes="+LanesOf(op) : ""));
+            +(Global::DefensiveGroups::Coalition ? " lanes="+LanesOf(op) : "")+(hunter ? " (hunter: raider group in range, not a responder seat)" : ""));
         return op;
     }
     void Call(int kind,int target,const AIFloat3 &in siteIn,float metal,int count) {
@@ -609,7 +706,10 @@ namespace DefensiveGroups {
             if ((kind!=1 && kind!=2) || fronts.length()==0 || sender is null || sender.role!=AiRole::FRONT) return true;
             Operation@ existing=Find(p[2]);
             if (existing !is null && existing.leader!=from) return true;
-            Open(kind,parseInt(p[4]),at,parseFloat(p[7]),p.length()>=10 ? parseInt(p[9]) : 0,parseInt(p[8]),from,p[2],lanes);
+            Operation@ opened=Open(kind,parseInt(p[4]),at,parseFloat(p[7]),p.length()>=10 ? parseInt(p[9]) : 0,parseInt(p[8]),from,p[2],lanes);
+            // Owner 2026-12-18 Hunt: not a responder, but a raider group of ours stands within HuntRadius.
+            if (opened is null && existing is null && kind==1 && HuntInRange(at))
+                Open(kind,parseInt(p[4]),at,parseFloat(p[7]),p.length()>=10 ? parseInt(p[9]) : 0,parseInt(p[8]),from,p[2],lanes,true);
         } else {
             Operation@ op=Find(p[2]);
             if (op is null) return true;
@@ -1900,6 +2000,7 @@ namespace DefensiveGroups {
                 if (op.launchAt>=0) AiSendMessage(MSG+"|go|"+op.key+"|"+op.launchAt);
             }
             if (op.kind==1) RequestBots(op);
+            if (op.kind==1 && drives) Hunt(op);   // owner 2026-12-18: raider groups in range join, before and after launch
             // A Brush Guard merged into a Commander Intercept keeps its repair crew on the shared squad
             // (the first such Brush Guard only; the intercept has no crew of its own).
             const bool crews=drives || (op.kind==2 && Host(op.squad).kind==1 && SquadCrewOwner(op.squad) is op);
@@ -1953,7 +2054,7 @@ namespace DefensiveGroups {
                     }
                 }
             }
-            if (!op.launched) { Pull(op); Muster(op); }
+            if (!op.launched) { if (!op.hunter) Pull(op); Muster(op); }
         }
     }
     void Load() {

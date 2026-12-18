@@ -162,6 +162,17 @@ namespace Global { namespace DefensiveGroups {
     // is detected among the attackers": a Commander Intercept opening near our Brush Guard moves that battlegroup
     // whole into a new Commander Intercept battlegroup (its fan, dodge and attack windows), launched if it was.
     bool InterceptMergesBrush = true;
+    // Owner 2026-12-18 (Moonshine Run quejour, Pawn Retreat Vic/Aslan: commander pushes deep into our lanes while
+    // our raider waves (FrontTankMass/FrontOpener batches, native raid squads) were elsewhere): "converting
+    // nearby/within half a map raider groups into commander hunting commander-intercept battlegroups bearing down
+    // on the commander". While a Commander Intercept is open, every HuntPullSeconds each AI (a responder, or any
+    // other AI that has such a group in range: it then opens its own share of the operation) moves its raider
+    // groups (native RAID / ATTACK squad tasks, plus a FrontOpener batch still gathering) whose centre stands within
+    // HuntMapShare x the longer map side of the commander into that intercept battlegroup, each group whole, before
+    // and after launch. Add's reach and long-path checks still apply per unit. false = off.
+    bool InterceptHunt = true;
+    float HuntMapShare = 0.5f;
+    int HuntPullSeconds = 5;
     // Owner 2026-12-11: "ignore ... threats from unreachable or long-pathing land bases by land": a FRONT seat
     // whose land route to the site is over ResponseMaxDetour x the straight line (and the line over
     // ResponseDetourMinDistance) never answers it; no seat left = the threat is ignored. 0 = off.
