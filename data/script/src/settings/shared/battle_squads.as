@@ -34,6 +34,10 @@ namespace BattleSquads {
     float LaneTrackSlack = 400.0f;
     // Owner 2026-12-18: log a squad whose goal stayed put this long (lead member, lane place, order); 0 = off.
     int GoalHeldLogSeconds = 60;
+    // Owner 2026-12-18: a squad's lane place is its native anchor's when that lies on the lane ahead of the
+    // lead member's place (at most LaneAhead + LaneAnchorLead ahead of it, within LaneTrackSlack of the lane).
+    bool LaneFromAnchor = true;
+    float LaneAnchorLead = 300.0f;
     // Owner 2026-12-03: lane chaining. A squad whose leading member comes within ChainArriveRadius
     // of the end of the lane it attacks (its own lane, a lane it switched to, or a chained lane)
     // then attacks, one after another, the other ground lanes near it: nearest first (distance from

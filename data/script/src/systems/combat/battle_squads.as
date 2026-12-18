@@ -141,6 +141,18 @@ namespace BattleSquads {
             + int(p.x) + ", " + int(p.z) + ")" + place + ", lane " + laneTeams[i] + (dive ? ", dive" : "") + (chained ? ", chained" : ""), 1);
     }
 
+    // The native anchor's place on `path` when the anchor stands within LaneTrackSlack of the lane between the
+    // lead's place `at` and LaneAhead + LaneAnchorLead past it, so the anchor never walks more than that ahead of
+    // its lead gun (a withdrawn or turned formation keeps the lead's place). O(points).
+    float AnchorPlace(int squad, array<AIFloat3>@ path, float at) {
+        const AIFloat3 a = aiMilitaryMgr.BattleSquadPosition(squad);
+        if (a.x < 0.0f) return at;
+        float near;
+        const float placed = CoverageLanes::ProgressWithin(path, a, at,
+            at + Global::BattleSquads::LaneAhead + Global::BattleSquads::LaneAnchorLead, near);
+        return near <= Global::BattleSquads::LaneTrackSlack && placed > at ? placed : at;
+    }
+
     // Owner 2026-12-18 (live Tartar, AI 15 on P16): the squad's place on the lane it walks. Its lane ran up
     // a spike to the map's top edge at (9776,144) and back, and its T1 artillery squad stood at the spike
     // from 11:30 to 14:10 (cause not reproduced in headless games on that lane; LogHeld traces the next one).
@@ -324,6 +336,10 @@ namespace BattleSquads {
                 // owner 2026-11-30: down its lane, LaneAhead elmos past the squad's place on it
                 float off;
                 float at = LaneProgress(uint(i), path, m.GetPos(ai.frame), off);
+                // owner 2026-12-18 (headless Tartar, AI 15's live lane): the formation's anchor may cut across a fold
+                // ahead of the lead gun, whose own place then sits LaneAhead behind the anchor: the goal was the anchor
+                // itself and the squad stood. The place is the anchor's when it lies on the lane ahead of the lead's.
+                if (Global::BattleSquads::LaneFromAnchor) at = AnchorPlace(squad, path, at);
                 int index;
                 // owner 2026-12-16 circuitous routes: a place on the lane across water joins the lane where the squad
                 // reaches it by land
