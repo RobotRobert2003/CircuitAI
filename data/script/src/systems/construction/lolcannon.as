@@ -1054,6 +1054,171 @@ namespace LolCannon {
     AIFloat3 firstRefused;           // the first candidate whose cannon was refused, for the native reason
     int firstRefusedF = 0;
 
+    // ---------------------------------------------------------------- alternate turret blocks (owner 2026-12-18)
+    // "Enhance the lolcannon block after several denies": once AltBlockAfterDenies searches in a row ended with no
+    // site and at least one candidate whose cannon reserved but whose 4 x 6 turret block did not fit (turrets
+    // short), TrySite also tries split blocks: two full 2 x 4 blocks (either way round), else three full 2 x 3,
+    // each anywhere round the cannon that every turret in it can assist from (the Construction Turret's
+    // build distance less AltBlockReachMargin, centre to centre; the cannon's own radius is not counted), never
+    // in its yard (BlockGap) and never behind its back edge (that ground is the storages'). Further blocks,
+    // partly reserved, top the count up to TurretsWanted(). The storages then go to the rear, away from the
+    // construction: a 2-wide strip of Rows(StoresNeeded(), 2) + AltStorageSpareRows (2 x 5 for 7, 2 x 6 for 9),
+    // either way round, AltStorageBackGap or more behind the cannon and a turret pitch clear of every turret
+    // slot; as in the standard layout they never refuse the site. The first standard site found turns this
+    // off again. O(candidate blocks x their slots) reservation probes per candidate site, at most
+    // AltBlockTries blocks per mode and 5 x 2 x AltStorageBackSteps strips.
+    bool altBlock = false;           // the site found uses split blocks (turretPos is their slots)
+    float blockRadius = 260.0f;      // turrets counted round blockCentre: 260 for the 4 x 6 block, the split blocks' own reach
+    int blockDenies = 0;             // searches in a row with turrets short and no site
+    string altWhat = "";
+    bool AltOn() { return Global::LolCannon::AltBlocks && blockDenies >= AiMax(1, Global::LolCannon::AltBlockAfterDenies); }
+    bool RectsOverlap(float a1, float l1, float ha1, float hl1, float a2, float l2, float ha2, float hl2)
+    {
+        return AiMax(a1 - a2, a2 - a1) < ha1 + ha2 && AiMax(l1 - l2, l2 - l1) < hl1 + hl2;
+    }
+    // The slots of a cols x rows block centred `a` across and `l` along from gp (pitch pA x pL).
+    void BlockSlots(const AIFloat3 &in gp, int f, int cols, int rows, float a, float l, float pA, float pL, array<AIFloat3> &out res)
+    {
+        const AIFloat3 fwd = Layout::Fwd(f), side = Layout::Side(f);
+        res.resize(0);
+        for (int r = 0; r < rows; ++r)
+            for (int c = 0; c < cols; ++c)
+                res.insertLast(At(gp, side, a + LolCannonMath::Offset(c, cols, pA), fwd, l + LolCannonMath::Offset(r, rows, pL)));
+    }
+    // Split turret blocks round the cannon reserved at gp: true with tp / tr holding at least MinTurrets
+    // reserved slots; false with nothing held (got: the most reserved). See the section comment.
+    bool TryAltBlocks(CCircuitDef@ gun, CCircuitDef@ nano, const AIFloat3 &in gp, int f, array<AIFloat3> &out tp, array<int> &out tr,
+        int &out got)
+    {
+        got = 0;
+        tp.resize(0); tr.resize(0);
+        if (gun is null || nano is null) return false;
+        const float nA = LolCannonMath::Pitch(Layout::Across(nano, f)), nL = LolCannonMath::Pitch(Layout::Along(nano, f));
+        const float gA = LolCannonMath::Pitch(Layout::Across(gun, f)) * 0.5f, gL = LolCannonMath::Pitch(Layout::Along(gun, f)) * 0.5f;
+        const float gap = BlockGap();
+        const float reach = nano.GetBuildDistance() - Global::LolCannon::AltBlockReachMargin;
+        if (reach <= gA + gap) return false;
+        const float step = AiMin(nA, nL) * 2.0f;
+        const int span = int(reach / step) + 1;
+        const int wanted = TurretsWanted();
+        for (int mode = 0; mode < 2; ++mode) {
+            const int longSide = (mode == 0) ? 4 : 3;
+            const int per = 2 * longSide;
+            const int need = (Global::LolCannon::MinTurrets + per - 1) / per;
+            // candidate block centres, nearest the cannon first (insertion order by distance)
+            array<float> ca, cl, cd;
+            array<int> co;
+            for (int o = 0; o < 2; ++o) {
+                const int cols = (o == 0) ? 2 : longSide, rows = (o == 0) ? longSide : 2;
+                const float ha = float(cols) * nA * 0.5f, hl = float(rows) * nL * 0.5f;
+                for (int i = -span; i <= span; ++i) {
+                    for (int j = -span; j <= span; ++j) {
+                        const float a = float(i) * step, l = float(j) * step;
+                        if (RectsOverlap(a, l, ha, hl, 0.0f, 0.0f, gA + gap, gL + gap)) continue;   // the cannon and its yard
+                        if (l < -gL) continue;                                                     // the rear is the storages'
+                        const float fa = AiMax(a, -a) + ha - nA * 0.5f, fl = AiMax(l, -l) + hl - nL * 0.5f;
+                        if (fa * fa + fl * fl > reach * reach) continue;                           // every turret in reach
+                        const float d = a * a + l * l;
+                        uint at = cd.length();
+                        while (at > 0 && cd[at - 1] > d) --at;
+                        ca.insertAt(at, a); cl.insertAt(at, l); cd.insertAt(at, d); co.insertAt(at, o);
+                    }
+                }
+            }
+            array<float> ua, ul, uha, uhl;   // blocks taken
+            int full = 0, tries = 0;
+            for (uint k = 0; k < ca.length() && tries < Global::LolCannon::AltBlockTries && int(tp.length()) < wanted; ++k) {
+                const int cols = (co[k] == 0) ? 2 : longSide, rows = (co[k] == 0) ? longSide : 2;
+                const float ha = float(cols) * nA * 0.5f, hl = float(rows) * nL * 0.5f;
+                bool clash = false;
+                for (uint u = 0; u < ua.length() && !clash; ++u) clash = RectsOverlap(ca[k], cl[k], ha, hl, ua[u], ul[u], uha[u], uhl[u]);
+                if (clash) continue;
+                ++tries;
+                array<AIFloat3> slots, bp;
+                array<int> br;
+                BlockSlots(gp, f, cols, rows, ca[k], cl[k], nA, nL, slots);
+                const bool extra = full >= need;
+                const int n = Pick(nano, slots, f, extra ? AiMin(int(slots.length()), wanted - int(tp.length())) : int(slots.length()), false, bp, br);
+                if (n == 0 || (!extra && n < int(slots.length()))) { ReleaseAll(br); continue; }
+                for (uint s = 0; s < bp.length(); ++s) { tp.insertLast(bp[s]); tr.insertLast(br[s]); }
+                ua.insertLast(ca[k]); ul.insertLast(cl[k]); uha.insertLast(ha); uhl.insertLast(hl);
+                if (!extra) ++full;
+            }
+            if (full >= need && int(tp.length()) >= Global::LolCannon::MinTurrets) {
+                altWhat = "" + full + " blocks of 2 x " + longSide + (int(ua.length()) > full ? " + " + (int(ua.length()) - full) + " partial" : "");
+                return true;
+            }
+            got = AiMax(got, int(tp.length()));
+            ReleaseAll(tr);
+            tp.resize(0); tr.resize(0);
+        }
+        return false;
+    }
+    // The storages behind the cannon at gp, clear of the turret slots tp: the first strip that reserves all
+    // StoresNeeded(), else the one that reserved most, its refused slots ordered unpinned (id -1). Returns the
+    // reserved count; strip is its centre.
+    int RearStrip(CCircuitDef@ gun, CCircuitDef@ nano, CCircuitDef@ st, const AIFloat3 &in gp, int f, const array<AIFloat3> &in tp,
+        array<AIFloat3> &out sp, array<int> &out sr, AIFloat3 &out strip)
+    {
+        sp.resize(0); sr.resize(0);
+        strip = gp;
+        if (gun is null || nano is null || st is null) return 0;
+        const int want = StoresNeeded();
+        const int rowsN = LolCannonMath::Rows(want, 2) + AiMax(0, Global::LolCannon::AltStorageSpareRows);
+        const float sA = LolCannonMath::Pitch(Layout::Across(st, f)), sL = LolCannonMath::Pitch(Layout::Along(st, f));
+        const float gL = LolCannonMath::Pitch(Layout::Along(gun, f)) * 0.5f;
+        const float nP = AiMax(LolCannonMath::Pitch(Layout::Across(nano, f)), LolCannonMath::Pitch(Layout::Along(nano, f)));
+        const AIFloat3 fwd = Layout::Fwd(f), side = Layout::Side(f);
+        const array<float> sides = { 0.0f, 1.0f, -1.0f, 2.0f, -2.0f };
+        int bestN = -1;
+        float bestA = 0.0f, bestL = 0.0f;
+        int bestO = 0;
+        for (int back = 0; back < AiMax(1, Global::LolCannon::AltStorageBackSteps); ++back) {
+            for (int o = 0; o < 2; ++o) {
+                const int cols = (o == 0) ? 2 : rowsN, rows = (o == 0) ? rowsN : 2;
+                const float ha = float(cols) * sA * 0.5f, hl = float(rows) * sL * 0.5f;
+                const float l = -(gL + Global::LolCannon::AltStorageBackGap + hl + float(back) * 2.0f * sL);
+                for (uint s = 0; s < sides.length(); ++s) {
+                    const float a = sides[s] * 2.0f * ha;
+                    // away from the construction: a turret pitch clear of every turret slot
+                    bool near = false;
+                    for (uint k = 0; k < tp.length() && !near; ++k) {
+                        const float dx = tp[k].x - gp.x, dz = tp[k].z - gp.z;
+                        const float ta = dx * side.x + dz * side.z, tl = dx * fwd.x + dz * fwd.z;
+                        near = RectsOverlap(a, l, ha + nP, hl + nP, ta, tl, nP * 0.5f, nP * 0.5f);
+                    }
+                    if (near) continue;
+                    array<AIFloat3> slots, p;
+                    array<int> r;
+                    BlockSlots(gp, f, cols, rows, a, l, sA, sL, slots);
+                    const int n = Pick(st, slots, f, want, false, p, r);
+                    if (n >= want) { sp = p; sr = r; strip = At(gp, side, a, fwd, l); return n; }
+                    ReleaseAll(r);
+                    if (n > bestN) { bestN = n; bestA = a; bestL = l; bestO = o; }
+                }
+            }
+        }
+        if (bestN < 0) return 0;
+        const int cols = (bestO == 0) ? 2 : rowsN, rows = (bestO == 0) ? rowsN : 2;
+        array<AIFloat3> slots;
+        BlockSlots(gp, f, cols, rows, bestA, bestL, sA, sL, slots);
+        strip = At(gp, side, bestA, fwd, bestL);
+        return Pick(st, slots, f, want, true, sp, sr);
+    }
+    // blockCentre / blockRadius for the turret slots tp (the split blocks), or the 4 x 6 block's
+    void SetBlock(bool alt, const array<AIFloat3> &in tp)
+    {
+        altBlock = alt;
+        blockRadius = 260.0f;
+        if (!alt || tp.length() == 0) return;
+        float x = 0.0f, z = 0.0f;
+        for (uint k = 0; k < tp.length(); ++k) { x += tp[k].x; z += tp[k].z; }
+        blockCentre = AIFloat3(x / float(tp.length()), 0.0f, z / float(tp.length()));
+        float r2 = 0.0f;
+        for (uint k = 0; k < tp.length(); ++k) r2 = AiMax(r2, MapHelpers::SqDist(tp[k], blockCentre));
+        blockRadius = sqrt(r2) + 40.0f;
+    }
+
     // One candidate: the cannon and MinTurrets turrets reserved, either hand; the
     // storages reserve where they can and never refuse the site. On success the
     // slots are kept (TECH), or held (FRONT, keep false; HoldBlock) and let go
@@ -1088,12 +1253,33 @@ namespace LolCannon {
             storesReserved = Pick(st, sc, f, StoresNeeded(), true, sp, sr);
             site = gp; facing = f; blockCentre = bc; stripCentre = stc;
             turretPos = tp; storePos = sp;
+            SetBlock(false, tp);
             if (keep) { gunRes = id; turretRes = tr; storeRes = sr; }
             else {
                 gunRes = id;
                 turretRes = tr; storeRes = sr;
             }
             return true;
+        }
+        // owner 2026-12-18: after several denies, the split blocks and the rear storage strip
+        if (AltOn()) {
+            array<AIFloat3> tp, sp;
+            array<int> tr, sr;
+            int got = 0;
+            if (TryAltBlocks(gun, nano, gp, f, tp, tr, got)) {
+                AIFloat3 stc;
+                storesReserved = RearStrip(gun, nano, st, gp, f, tp, sp, sr, stc);
+                site = gp; facing = f; stripCentre = stc;
+                turretPos = tp; storePos = sp;
+                gunRes = id; turretRes = tr; storeRes = sr;
+                SetBlock(true, tp);
+                GenericHelpers::LogUtil("[LolCannon] alternate turret block at (" + int(gp.x) + ", " + int(gp.z) + ") after " + blockDenies
+                    + " denied searches: " + altWhat + ", " + tp.length() + " turret slots within " + int(nano.GetBuildDistance()) + " of the cannon; "
+                    + storesReserved + " of " + StoresNeeded() + " storages reserved in a 2 x " + (LolCannonMath::Rows(StoresNeeded(), 2)
+                    + AiMax(0, Global::LolCannon::AltStorageSpareRows)) + " strip behind it at (" + int(stc.x) + ", " + int(stc.z) + ")", 1);
+                return true;
+            }
+            bestTurrets = AiMax(bestTurrets, got);
         }
         ++shortTurrets;
         aiTerrainMgr.ReleaseReservation(id);
@@ -1786,7 +1972,17 @@ namespace LolCannon {
         }
         if (!layoutOn) aiTerrainMgr.SetLayoutEnabled(false);
         // owner 2026-11-18: no free site; the nearest blocked one our crews may clear starts a round
-        if (!found && clr.length() > 0 && !LolCannonClear::Active()) PickClear(gun, nano, st, clr, clrF, clrS, clrD, clrTargets, targetWhy + backWhy, 1.0e30f);
+        if (!found && clr.length() > 0 && !LolCannonClear::Active()) {
+            PickClear(gun, nano, st, clr, clrF, clrS, clrD, clrTargets, targetWhy + backWhy, 1.0e30f);
+            if (yieldFound) { yieldFound = false; found = true; }   // a site freed by a gantry plan's yield, reserved
+        }
+        // owner 2026-12-18: a search with turrets short and no site is a deny; enough in a row turn the split blocks on
+        if (found && !altBlock) blockDenies = 0;
+        else if (!found && shortTurrets > 0) {
+            ++blockDenies;
+            if (Global::LolCannon::AltBlocks && blockDenies == AiMax(1, Global::LolCannon::AltBlockAfterDenies))
+                GenericHelpers::LogUtil("[LolCannon] alternate turret blocks on after " + blockDenies + " searches with turrets short", 1);
+        }
         if (!found)
             GenericHelpers::LogUtil("[LolCannon] no site for " + gun.GetName() + " (range " + int(range) + ") just inside reach of "
                 + starts.length() + " enemy start(s): " + best.length() + " candidates (" + heightSkips + " ring spots out of height-aware reach), " + scored + " scored, " + tried
@@ -1889,11 +2085,17 @@ namespace LolCannon {
     // metal/geo spots, with only clearable structures of ours (or, once a cannon, none of ours: the allied
     // SMRTBARbs are asked) starts a clearing round. O(our units) once + O(cells) per candidate.
     bool allyOnlyAsked = false;
+    // owner 2026-12-18 (SitePriority): a candidate freed by a gantry plan's yield with nothing of ours left on it
+    // was reserved by TryCleared at once (no round): Plan takes it as found
+    bool yieldFound = false;
     bool PickClear(CCircuitDef@ gun, CCircuitDef@ nano, CCircuitDef@ st, const array<AIFloat3> &in cand, const array<int> &in candF,
         const array<int> &in candS, const array<float> &in candD, const array<AIFloat3> &in starts, const string &in why, float maxSqD)
     {
-        LolCannonClear::keepAround = doneSites;   // our finished cannons keep their turret blocks
+        LolCannonClear::SetKeepAround();   // our finished cannons and LRPC blocks keep their turret blocks
+        LolCannonClear::judgeRound = LolCannonClear::roundsThisCannon + 1;   // T3 unstick's list for the round to run
         LolCannonClear::Index();
+        SitePriority::NewSearch();
+        yieldFound = false;
         LolCannonClear::pFirstKept = "";
         LolCannonClear::pKeptShown = 0;
         int front = 0, kept = 0, many = 0, ground = 0, allyOnly = 0, reserved = 0;
@@ -1922,8 +2124,18 @@ namespace LolCannon {
                 if (ai.IsOwnedUnit(b)) own.insertLast(b.id);
             }
             array<string> allyNames;
-            const string held = ReservedAfterClear(gun, nano, st, p, f, own, true, allyNames);
+            string held = ReservedAfterClear(gun, nano, st, p, f, own, true, allyNames);
+            // owner 2026-12-18: past 2 gantries and 600 M/s, our unstarted gantry plans on the site give it up
+            // (SitePriority::Yield releases them; tested again at once, no task dispatch between)
+            bool yielded = false;
+            if (held.length() > 0 && SitePriority::Yield(SitePriority::LOL, p, hx, hz) > 0) {
+                yielded = true;
+                allyNames.resize(0);
+                held = ReservedAfterClear(gun, nano, st, p, f, own, true, allyNames);
+                SitePriority::Log("lolcannon site " + LolCannonClear::At(p) + (held.length() == 0 ? " passes after the yield" : " still refused: " + held));
+            }
             if (held.length() > 0) {
+                if (yielded) LolCannonClear::failed.insertLast(p);   // the gantry plan stays released and re-plans elsewhere
                 if (reserved++ == 0) firstReserved = LolCannonClear::At(p) + " " + held;
                 continue;
             }
@@ -1943,7 +2155,17 @@ namespace LolCannon {
             }
             // nothing of ours there: allied structures only (asked for), or nothing at all (refused for the
             // engine's ground, which no round fixes)
-            if (n == 0 && (!allies || allyNames.length() == 0)) { ++allyOnly; continue; }
+            if (n == 0 && (!allies || allyNames.length() == 0)) {
+                // freed by the yield with nothing of ours on it: no round, the site is tried at once
+                if (yielded) {
+                    LolCannonClear::site = p; LolCannonClear::facing = f; LolCannonClear::startIndex = candS[i];
+                    LolCannonClear::target = starts[candS[i]];
+                    if (TryCleared()) { yieldFound = true; return false; }
+                    LolCannonClear::failed.insertLast(p);
+                }
+                ++allyOnly;
+                continue;
+            }
             ++LolCannonClear::nPicks;
             string how;
             const string pick = "candidate " + (i + 1) + " of " + cand.length() + ", " + int(sqrt(candD[i])) + " from home, "
@@ -1955,6 +2177,14 @@ namespace LolCannon {
                 + (firstReserved.length() > 0 ? " (first " + firstReserved + ")" : "") : "")
                 + "; reserves once cleared (" + own.length() + " of ours" + (allyNames.length() > 0 ? ", allied " + JoinNames(allyNames) : "") + ")";
             if (LolCannonClear::Start(p, f, candS[i], starts[candS[i]], p, hx, hz, hit, pick, gun)) return true;
+            // owner 2026-12-18 (Hellas Basin 12-17: the lease refused 3 times for our own held gantry zone): the
+            // lease over the whole rectangle refused for our unstarted gantry plans: they yield, and Start once more
+            if (LolCannonClear::leaseRefused && SitePriority::Yield(SitePriority::LOL, p, hx, hz) > 0) {
+                const bool ok = LolCannonClear::Start(p, f, candS[i], starts[candS[i]], p, hx, hz, hit, pick + "; after a gantry plan's yield", gun);
+                SitePriority::Log("lolcannon site " + LolCannonClear::At(p) + (ok ? ": the clearing lease holds after the yield" : ": still refused after the yield"));
+                if (ok) return true;
+                LolCannonClear::failed.insertLast(p);
+            }
         }
         LolCannonClear::Log("no clearable site among " + cand.length() + " blocked candidates" + (maxSqD < 1.0e29f ? " within "
             + int(sqrt(maxSqD)) + " of home (a free one further out)" : "") + ": " + front + " in front of the front line, "
@@ -2022,7 +2252,7 @@ namespace LolCannon {
     void AdvanceClear()
     {
         if (!LolCannonClear::Ours()) {
-            ReleaseCrew("no clearing round");
+            ReleaseClearCrew("no clearing round");
             phase = IDLE;
             nextPlan = ai.frame + 30 * SECOND;
             return;
@@ -2042,9 +2272,33 @@ namespace LolCannon {
         if (Plan()) { Begin(false); return; }
         if (LolCannonClear::Ours()) return;   // Plan started another round: the crews stay
         ++fails;
-        ReleaseCrew("no lolcannon site after clearing");
+        ReleaseClearCrew("no lolcannon site after clearing");
         phase = IDLE;
         nextPlan = ai.frame + 30 * SECOND;
+    }
+
+    // Owner 2026-12-18: the crew of a clearing that found no site has no old task to go back to: a member still on
+    // one of our waits is taken off it (as AbandonAll does), so native idle hands it fresh work at once; reclaims
+    // were aborted by LolCannonClear::End. Ids read before the release; each re-read with ai.IsOwnedUnit; a
+    // player's or a retreating unit is left alone. O(crew).
+    void ReleaseClearCrew(const string &in why)
+    {
+        array<string>@ keys = crewOf.getKeys();
+        array<int> ids;
+        for (uint k = 0; keys !is null && k < keys.length(); ++k) ids.insertLast(parseInt(keys[k]));
+        ReleaseCrew(why);
+        int idled = 0;
+        for (uint i = 0; i < ids.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(ids[i]);
+            if (!ai.IsOwnedUnit(u) || u.circuitDef is null) continue;
+            IUnitTask@ t = u.task;
+            if (t is null || t.IsDead() || t.GetType() == int(Task::Type::PLAYER) || t.GetType() == int(Task::Type::RETREAT)) continue;
+            IBuilderTask@ b = cast<IBuilderTask>(t);
+            if (b is null || Task::BuildType(b.GetBuildType()) != Task::BuildType::WAIT) continue;
+            aiBuilderMgr.AbortTask(t);
+            ++idled;
+        }
+        if (idled > 0) GenericHelpers::LogUtil("[LolCannon] " + idled + " clearing crew taken off their waits", 2);
     }
 
     void ResetSlots()
@@ -2233,7 +2487,7 @@ namespace LolCannon {
     IUnitTask@ TurretWork(CCircuitUnit@ u)
     {
         return SlotWork(u, Nano(), Task::BuildType::NANO, turretPos, turretRes, turretTask, turretMiss, blockCentre,
-            Global::LolCannon::TurretsAtOnce, "turret", nanosNearAll >= int(turretPos.length()));
+            Global::LolCannon::TurretsAtOnce, "turret", nanosNearAll >= int(turretPos.length()), blockRadius);
     }
 
     IUnitTask@ StoreWork(CCircuitUnit@ u)
@@ -2270,7 +2524,7 @@ namespace LolCannon {
     // little off its slot, so the slot saw none and ordered again). Once a second.
     void CountSite()
     {
-        CountNear(Nano(), blockCentre, 260.0f, nanosNear, nanosNearAll);
+        CountNear(Nano(), blockCentre, blockRadius, nanosNear, nanosNearAll);
         // the storages over a wider ring round the cannon: an unpinned order whose
         // spot was taken goes up wherever native finds room (c18e812e test: 1-6 extra)
         const float storeR = (stripCentre.x < 0.0f) ? 0.0f : StoreReach() + sqrt(MapHelpers::SqDist(site, stripCentre));
@@ -2290,7 +2544,17 @@ namespace LolCannon {
     }
 
     // A storage at q would overlap the turret block (its slots and spare rows).
-    bool OnTurretBlock(CCircuitDef@ st, const AIFloat3 &in q) { return OnBlockAt(st, q, blockCentre, facing); }
+    bool OnTurretBlock(CCircuitDef@ st, const AIFloat3 &in q)
+    {
+        if (!altBlock) return OnBlockAt(st, q, blockCentre, facing);
+        // the split blocks: on or touching any of their slots
+        CCircuitDef@ nano = Nano();
+        if (nano is null || st is null) return false;
+        const float r = (LolCannonMath::Pitch(Layout::Across(nano, facing)) + LolCannonMath::Pitch(Layout::Across(st, facing))) * 0.5f;
+        for (uint k = 0; k < turretPos.length(); ++k)
+            if (AiMax(q.x - turretPos[k].x, turretPos[k].x - q.x) < r && AiMax(q.z - turretPos[k].z, turretPos[k].z - q.z) < r) return true;
+        return false;
+    }
 
     // ... the turret block centred at `centre`, laid out facing f.
     bool OnBlockAt(CCircuitDef@ st, const AIFloat3 &in q, const AIFloat3 &in centre, int f)
@@ -3399,7 +3663,7 @@ namespace LolCannon {
         const bool done = stores >= int(storePos.length());
         const bool stuck = !done && OpenStores() == 0
             && aiBuilderMgr.FindUnfinishedNear(stripCentre, StoreReach(), Store()) is null;
-        const bool turretsDone = !turretsOpen && aiBuilderMgr.FindUnfinishedNear(blockCentre, 260.0f, Nano()) is null;
+        const bool turretsDone = !turretsOpen && aiBuilderMgr.FindUnfinishedNear(blockCentre, blockRadius, Nano()) is null;
         if (turretsDone && crewCount[AIR] + crewCount[GROUND] > 0 && !(done || stuck) && !ExtrasOn())
             KeepOnly(STARTER, STORE, false, "turrets " + CountStanding(Nano(), turretPos, 24.0f) + " of " + turretPos.length() + " done");
         if (!((done || stuck) && turretsDone) && ai.frame < storesUntil) return;
@@ -4223,6 +4487,7 @@ namespace LolCannon {
             Slots(gun, nano, st, site, facing, 1.0f, tc, sc, blockCentre, stripCentre);
             const array<AIFloat3> tp = First(tc, TurretsWanted()), sp = First(sc, StoresNeeded());
             turretPos = tp; storePos = sp;
+            SetBlock(false, tp);   // a rebuild is laid out as the 4 x 6 block (known gap: a split-block site's own layout is not kept)
             gunRes = -1; turretRes.resize(0); storeRes.resize(0);
             for (uint k = 0; k < tp.length(); ++k) turretRes.insertLast(-1);
             for (uint k = 0; k < sp.length(); ++k) storeRes.insertLast(-1);
@@ -4566,6 +4831,7 @@ namespace LolCannon {
         if (watchIds.length() > 0) WatchFirstTargets();
         ScoutAreas();
         LolCannonScouts::Tick();
+        LolCannonClear::IdleTick();   // owner 2026-12-18: a round's helpers back on a task
         if (ai.frame >= nextFireCheck) {
             nextFireCheck = ai.frame + 60 * SECOND;
             KeepFireState();

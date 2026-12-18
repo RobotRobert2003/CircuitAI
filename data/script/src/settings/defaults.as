@@ -20,6 +20,7 @@
 #include "shared/idle_reclaim.as"
 #include "shared/lolcannon.as"
 #include "shared/lrpc_block.as"
+#include "shared/site_priority.as"
 #include "shared/site_safety.as"
 #include "shared/rez_replenish.as"
 #include "shared/eco_recovery.as"

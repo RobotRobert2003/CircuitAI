@@ -10,6 +10,7 @@
 #include "../world/porc_front_line.as"
 #include "../team/ally_clear.as"
 #include "../combat/t3_unstick.as"
+#include "site_priority.as"
 
 /******************************************************************************
 
@@ -45,23 +46,27 @@ and only while fewer than ClearMaxCannons lolcannons stand on our ally team
 (ai.AlliedFinishedCount, every SMRTBARb on it, us included) and fewer than
 ClearMaxRounds rounds were run for this cannon.
 
-Allowed (Kind): Global::Team::AllyClearPorc (T1 and T1.5 porc and AA: LLT,
-Beamer/HLLT, HLT, Claw/Maw/Dragon's Breath, the T1 and T1.5 AA, Hive),
-Global::LolCannon::ClearExtraKinds (the T1 plasma batteries Gauntlet,
-Agitator, Amputator) and Global::Team::AllyClearEco (wind, solar, T1
-converter) except energy storage; DeepKind: ClearDeepKinds (T2 pop-up porc
-Pit Bull / Viper / Chimera, heavy pop-up artillery Rattlesnake / Persecutor /
-Eviscerator, and T1 construction turrets that stand beside our porc, never
-a factory's nor a finished lolcannon's block). Whoever placed them, TECH's
-weapon clusters included (roles/tech/tech_weapons.as kill zones and coast).
-Owner, 2026-11-18: porc on the front line is never reclaimed; porc, AA and
-plasma batteries go only Global::PorcFrontLine::BehindMargin (500) or more
-behind the porc line at their own spot, the deep kinds only ClearDeepMargin
-(1500) or more behind it, and with no line known near them they stay
-(LineKeeps). Never (Critical, logged by kind): fusions and advanced fusions,
-antinukes, long-range AA, tactical and EMP launchers, nukes, long-range
-plasma, lolcannons, factories, energy storage; every other structure (heavy
-porc, T2 flak, mexes, radar ...) is not on the list and keeps the site.
+Allowed (Kind, owner 2026-12-18): exactly T3 unstick's list for the round about to
+run (T3Unstick::Clearable(name, round), settings/shared/t3_unstick.as; round 1:
+T1 porc and AA, T1 eco and T1 energy storage, T1 construction turrets, T2 flak,
+the heavy pop-up artillery, the T1 plasma batteries, T1 mexes, T2 radars and
+jammers, T2 converters, walls, metal storage, advanced solars; round 2 adds T2
+pop-up porc; round 3 fusion reactors), less what the native reclaim protection
+keeps (T3Unstick::StaysProtected, TECH's T1 energy storage lifted for its one
+order). Anything off that list keeps the site. Kept too: a structure a player
+controls (Task::Type::PLAYER), an unfinished frame in round 1 (its builders may
+still be on it), and a fusion whose loss would take the 10 s minimum energy
+income below its own lolcannon MinEnergyIncome + Global::SitePriority::
+FusionEnergyMargin (an allied fusion only: AllyGive on the ally's side, for
+an "lc." key of round FusionRound or later, ending ".f"; our own fusions have
+no such guard). Whoever placed them, TECH's weapon clusters included.
+Position rules (where, not what): porc and AA (AllyClearPorc, T3 ExtraClear)
+go only Global::PorcFrontLine::BehindMargin (500) or more behind the porc line
+at their own spot, the ClearDeepKinds (T2 pop-up porc, heavy pop-up artillery)
+only ClearDeepMargin (1500) or more behind it, and with no line known near them
+they stay (LineKeeps, owner 2026-11-18: porc on the front line is never
+reclaimed); a construction turret beside a factory or in a finished lolcannon's
+turret block stays; eco is judged by the site alone.
 
 The round (LolCannon phase CLEAR, before BUILD): one native reclaim per
 blocker (T3Unstick's path: TaskB::Reclaim HIGH, ClearRoundSeconds),
@@ -91,17 +96,6 @@ most ClearProbes. A round is O(blockers) per second and per crew ask.
 namespace LolCannonClear {
     const float Cell = 256.0f;
 
-    // Never cleared (owner, 2026-11-18): advanced fusions, antinukes, long-range AA, tactical / EMP
-    // launchers, nukes, long-range plasma and lolcannons (as FrontGantryClear::CriticalNames).
-    // Fusions, energy storage and factories are tested by helper.
-    const array<string> CriticalNames = {
-        "armafus", "corafus", "legafus",
-        "armamd", "corfmd", "legabm",
-        "armmercury", "corscreamer", "leglraa",
-        "armemp", "cortron", "legperdition",
-        "armsilo", "corsilo", "legsilo",
-        "armbrtha", "corint", "leglrpc", "armvulc", "corbuzz", "legstarfall" };
-
     bool On() { return Global::LolCannon::ClearSites; }
     void Log(const string &in s) { GenericHelpers::LogUtil("[LolCannon][Clear] " + s, 1); }
     string At(const AIFloat3 &in p) { return "(" + int(p.x) + ", " + int(p.z) + ")"; }
@@ -119,52 +113,42 @@ namespace LolCannonClear {
             || UnitHelpers::IsT1AircraftPlant(n) || UnitHelpers::IsT2AircraftPlant(n) || UnitHelpers::IsGantryLab(n)
             || UnitHelpers::IsT1HoverPlant(n) || UnitHelpers::IsFloatingHoverPlant(n);
     }
-    // "" when the structure is not one of the owner's never-reclaim kinds
-    string Critical(const string &in n)
-    {
-        if (UnitHelpers::IsAnyFusionReactor(n)) return "fusion";
-        if (CriticalNames.find(n) >= 0) return "critical";
-        // owner 2026-12-16: T1 energy storage is on T3 unstick's list (ClearT3UnstickKinds); advanced stays
-        if (UnitHelpers::IsEnergyStorage(n) && !(Global::LolCannon::ClearT3UnstickKinds && T3Unstick::IsT1EnergyStorage(n))) return "energy storage";
-        if (IsFactory(n)) return "factory";
-        return "";
-    }
-    // The kinds a lolcannon site may be cleared of: T1/T1.5 porc and AA, T1 eco (no energy storage).
-    // O(list length); also judges allied buildings for an "lc." request (ally_clear.as).
-    bool Kind(const string &in n)
-    {
-        if (Critical(n).length() > 0) return false;
-        return Global::Team::AllyClearPorc.find(n) >= 0 || Global::Team::AllyClearEco.find(n) >= 0
-            || Global::LolCannon::ClearExtraKinds.find(n) >= 0
-            // owner 2026-12-16: "does not count the list of t3-unstick-reclaimable buildings as blocking construction"
-            || (Global::LolCannon::ClearT3UnstickKinds && T3Unstick::Clearable(n, 1));
-    }
-    // ... and, on a site well behind the front line (ClearDeepMargin past the line), the commander group's
-    // construction turrets and T2 pop-up porc and heavy pop-up artillery (owner, 2026-11-18): Global::LolCannon::
-    // ClearDeepKinds (Pit Bull, Viper, Chimera; Rattlesnake, Persecutor, Eviscerator; T1 construction turrets)
-    bool DeepKind(const string &in n)
-    {
-        if (Critical(n).length() > 0) return false;
-        return Global::LolCannon::ClearDeepKinds.find(n) >= 0;
-    }
-    // Porc (and pop-up artillery): what the porc front line protects (PorcFrontLine)
+    // The clearing round the kinds are judged for (1-based): set by the caller before Index / Assess / Start
+    // (LolCannon: its rounds for this cannon + 1; the LRPC block: its own rounds + 1)
+    int judgeRound = 1;
+    int Round() { return AiMax(1, judgeRound); }
+    // Owner 2026-12-18: what a site may be cleared of is T3 unstick's list, one owner (T3Unstick::Clearable),
+    // widening by round as T3 unstick's does. O(list length); also judges allied buildings for an "lc." request.
+    bool Kind(const string &in n) { return T3Unstick::Clearable(n, Round()); }
+    // Position rule only (where, not what): the kinds that must stand ClearDeepMargin behind the porc line
+    // (T2 pop-up porc, heavy pop-up artillery: Global::LolCannon::ClearDeepKinds)
+    bool DeepKind(const string &in n) { return Global::LolCannon::ClearDeepKinds.find(n) >= 0; }
+    // Porc (and pop-up artillery, T2 flak, plasma batteries): what the porc front line protects (PorcFrontLine)
     bool IsPorcKind(const string &in n)
     {
-        return Global::Team::AllyClearPorc.find(n) >= 0 || Global::LolCannon::ClearExtraKinds.find(n) >= 0
-            || (Global::LolCannon::ClearDeepKinds.find(n) >= 0 && !UnitHelpers::IsT1Nano(n));
+        return Global::Team::AllyClearPorc.find(n) >= 0 || Global::T3Unstick::ExtraClear.find(n) >= 0 || DeepKind(n);
+    }
+    // An "lc." key ends ".f" when its round is FusionRound or later (owner 2026-12-18): allied fusions may be given,
+    // each only while its owner's energy stays FusionEnergyMargin above its lolcannon gate (AllyGive). Without it
+    // allied structures are judged on round PopupRound's list at most.
+    int KeyRound(const string &in key)
+    {
+        if (key == "lc.") return Round();   // our own probe (LolCannon::PickClear): this round's list
+        const bool f = key.length() > 2 && key.substr(key.length() - 2) == ".f";
+        return f ? Global::T3Unstick::FusionRound : AiMin(Round(), Global::T3Unstick::PopupRound);
     }
     // What an "lc." request may hand over (ally_clear.as, requester side: the kinds only)
-    bool KeyKind(const string &in key, const string &in n) { return Kind(n) || DeepKind(n); }
+    bool KeyKind(const string &in key, const string &in n) { return T3Unstick::Clearable(n, KeyRound(key)); }
 
     // Owner, 2026-11-18: "leave alive all porc on the front line, the furthest forward that defensive buildings
     // are alive and have been alive more than 2 minutes; only reclaim the left-behind porc 500+ behind that".
-    // A building of a clearable kind at p: "" when it may go, else why it stays. Porc and pop-up artillery must be
+    // A building of a clearable kind at p: "" when it may go, else why it stays. Porc must be
     // Global::PorcFrontLine::BehindMargin (500) behind our porc line there (PorcFrontLine::Behind; no line near
-    // it: kept); the deep kinds (T2 pop-up porc and artillery, construction turrets) ClearDeepMargin behind it.
+    // it: kept); the deep kinds (T2 pop-up porc, heavy pop-up artillery) ClearDeepMargin behind it.
     // Eco is judged by the site alone. O(defensive buildings) per porc building asked (PorcFrontLine::LineAt).
     string LineKeeps(const string &in n, const AIFloat3 &in p)
     {
-        const bool deep = !Kind(n) && DeepKind(n);
+        const bool deep = DeepKind(n);
         if (!deep && !IsPorcKind(n)) return "";
         bool known = false;
         const float b = PorcFrontLine::Behind(p, known);
@@ -174,26 +158,52 @@ namespace LolCannonClear {
         return (b < 0.0f ? "on the front line, " + int(-b) + " ahead of" : "front porc, " + int(b) + " behind")
             + " the porc line (needs " + int(need) + ")";
     }
-    // Owner side of an "lc." request (ally_clear.as): our own building u, judged against our own porc line
-    bool AllyGive(CCircuitUnit@ u)
+    // Owner side of an "lc." request (ally_clear.as): our own building u, judged against our own porc line. A fusion
+    // only for a ".f" key and only while our energy stays FusionEnergyMargin above our lolcannon gate (FusionKeeps).
+    bool AllyGive(CCircuitUnit@ u, const string &in key)
     {
-        if (!ai.IsOwnedUnit(u) || u.circuitDef is null) return false;
+        if (!ai.IsOwnedUnit(u) || u.circuitDef is null || u.circuitDef.IsMobile()) return false;
         const string n = u.circuitDef.GetName();
-        return (Kind(n) || DeepKind(n)) && LineKeeps(n, u.GetPos(ai.frame)).length() == 0;
+        const bool f = key.length() > 2 && key.substr(key.length() - 2) == ".f";
+        if (!T3Unstick::Clearable(n, f ? Global::T3Unstick::FusionRound : Global::T3Unstick::PopupRound) || T3Unstick::StaysProtected(u)) return false;
+        if (u.task !is null && u.task.GetType() == int(Task::Type::PLAYER)) return false;
+        if (FusionKeeps(u).length() > 0) return false;
+        return LineKeeps(n, u.GetPos(ai.frame)).length() == 0;
     }
-    // 1 clearable on any site behind the front line, 2 only on a deep one, 0 kept (why says what)
+    // Owner 2026-12-18: an allied fusion (we are the ally asked) may go only while our 10 s minimum energy income
+    // less its output stays Global::SitePriority::FusionEnergyMargin above the lolcannon's energy gate. Our own
+    // fusions in our own rounds have no such guard. "" may go, else why not.
+    string FusionKeeps(CCircuitUnit@ u)
+    {
+        if (!ai.IsOwnedUnit(u) || u.circuitDef is null || !UnitHelpers::IsAnyFusionReactor(u.circuitDef.GetName())) return "";
+        const float left = Economy::GetMinEnergyIncomeLast10s() - aiEconomyMgr.GetEnergyMake(u.circuitDef);
+        const float need = Global::LolCannon::MinEnergyIncome + Global::SitePriority::FusionEnergyMargin;
+        return left >= need ? "" : "fusion would drop energy to " + int(left) + " (needs " + int(need) + ")";
+    }
+    // 1 clearable (2: a deep kind, ClearDeepMargin behind the porc line), 0 kept (why says what). Kept: off T3
+    // unstick's list for this round, natively protected, player-controlled, a frame in round 1. Handle checked
+    // with ai.IsOwnedUnit before any read. O(list length).
     int Judge(CCircuitUnit@ u, string &out why)
     {
         why = "";
         if (!ai.IsOwnedUnit(u) || u.circuitDef is null || u.circuitDef.IsMobile()) { why = "gone"; return 0; }
         const string n = u.circuitDef.GetName();
-        const string crit = Critical(n);
-        if (crit.length() > 0) { why = crit; return 0; }
+        if (!Kind(n)) { why = "not on T3 unstick's list (round " + Round() + ")"; return 0; }
         if (T3Unstick::StaysProtected(u)) { why = "protected"; return 0; }   // TECH's T1 energy storage: lifted as T3 unstick does
-        if (Kind(n)) return 1;
-        if (DeepKind(n)) return 2;
-        why = "not on the list";
-        return 0;
+        if (u.task !is null && u.task.GetType() == int(Task::Type::PLAYER)) { why = "player-controlled"; return 0; }
+        if (u.GetBuildProgress() < 1.0f && Round() == 1) { why = "frame (round 1)"; return 0; }
+        return DeepKind(n) ? 2 : 1;
+    }
+    // The owner-asked keeps (player, frame) are logged by name, each structure at most every 120 s
+    dictionary keepLogged;           // id -> int64 frame
+    void LogKeep(CCircuitUnit@ u, const string &in why)
+    {
+        if (!ai.IsOwnedUnit(u) || u.circuitDef is null) return;
+        if (why.findFirst("player-controlled") < 0 && why.findFirst("frame (round 1)") < 0) return;
+        int64 at = 0;
+        if (keepLogged.get("" + u.id, at) && ai.frame - int(at) < 120 * SECOND) return;
+        keepLogged.set("" + u.id, int64(ai.frame));
+        Log("kept " + u.circuitDef.GetName() + " " + u.id + ": " + why);
     }
 
     // Lolcannons standing on our ally team (every SMRTBARb on it, us included). O(3).
@@ -280,7 +290,8 @@ namespace LolCannonClear {
     // lolcannon then acts only on its own (Ours)
     bool lrpc = false;
     bool Ours() { return active && !lrpc; }
-    bool Allowed(const string &in n) { return Kind(n) || DeepKind(n); }   // a round's blockers were judged by Assess
+    bool Allowed(const string &in n) { return Kind(n); }   // a round's blockers were judged by Assess
+    bool leaseRefused = false;       // the last Start failed for the clearing lease (SitePriority may yield and retry)
     bool Failed(const AIFloat3 &in p)
     {
         for (uint i = 0; i < failed.length(); ++i) if (p.SqDistance2D(failed[i]) < 300.0f * 300.0f) return true;
@@ -305,18 +316,19 @@ namespace LolCannonClear {
     array<CCircuitUnit@> sUnit;
     array<AIFloat3> sPos;
     array<float> sHalf, sCost;
-    array<int> sOk;                  // Judge: 1 Kind, 2 DeepKind, 0 kept (LineKeeps may still keep a 1 or 2)
+    array<int> sOk;                  // Judge: 1 clearable, 2 a deep kind, 0 kept (LineKeeps may still keep a 1 or 2)
     array<bool> sLined;              // LineKeeps already applied
     array<string> sWhy;
     dictionary grid;                 // "cx:cz" -> array<int>@
-    int indexFrame = -1;
+    int indexFrame = -1, indexRound = -1;
 
     string CellKey(int cx, int cz) { return "" + cx + ":" + cz; }
     // One pass over our structures. O(our units); once per Pick.
     void Index()
     {
-        if (indexFrame == ai.frame) return;
+        if (indexFrame == ai.frame && indexRound == Round()) return;
         indexFrame = ai.frame;
+        indexRound = Round();
         sUnit.resize(0); sPos.resize(0); sHalf.resize(0); sCost.resize(0); sOk.resize(0); sWhy.resize(0); sLined.resize(0);
         grid.deleteAll();
         array<Id>@ own = ai.GetOwnedUnitIds();
@@ -344,27 +356,22 @@ namespace LolCannonClear {
                 list.insertLast(k);
             }
         }
-        // Construction turrets count only as the commander group's porc turrets: one beside our porc or pop-up
-        // artillery (within NanoPorcRadius) and not beside a factory (a factory's cluster) nor round a
-        // lolcannon this program built (its own turret block). O(nanos x structures in their cells).
+        // Owner 2026-12-18: construction turrets go as T3 unstick's list allows, except one beside a factory
+        // (within NanoPorcRadius: a factory's cluster, a gantry's block) or in the block of a lolcannon or LRPC
+        // block this AI built (keepAround). O(nanos x structures in their cells).
         array<int> near;
         const float r = NanoPorcRadius;
         for (uint k = 0; k < sUnit.length(); ++k) {
-            if (sOk[k] != 2 || !UnitHelpers::IsT1Nano(sUnit[k].circuitDef.GetName())) continue;
+            if (sOk[k] == 0 || !UnitHelpers::IsT1Nano(sUnit[k].circuitDef.GetName())) continue;
             string why = "";
             for (uint g = 0; g < keepAround.length() && why.length() == 0; ++g)
-                if (sPos[k].SqDistance2D(keepAround[g]) < 900.0f * 900.0f) why = "a lolcannon's turret block";
-            bool porc = false;
+                if (sPos[k].SqDistance2D(keepAround[g]) < 900.0f * 900.0f) why = "a lolcannon's or LRPC block's turret block";
             if (why.length() == 0) {
                 Blockers(sPos[k], r, r, near);
                 for (uint i = 0; i < near.length() && why.length() == 0; ++i) {
-                    if (!ai.IsOwnedUnit(sUnit[near[i]])) continue;
-                    const string n = sUnit[near[i]].circuitDef.GetName();
-                    if (IsFactory(n)) why = "a factory's turret";
-                    else if (Global::Team::AllyClearPorc.find(n) >= 0 || Global::LolCannon::ClearExtraKinds.find(n) >= 0
-                        || (DeepKind(n) && !UnitHelpers::IsT1Nano(n))) porc = true;
+                    if (!ai.IsOwnedUnit(sUnit[near[i]]) || sUnit[near[i]].circuitDef is null) continue;
+                    if (IsFactory(sUnit[near[i]].circuitDef.GetName())) why = "a factory's turret";
                 }
-                if (why.length() == 0 && !porc) why = "not beside our porc";
             }
             if (why.length() == 0) continue;
             sOk[k] = 0;
@@ -372,7 +379,13 @@ namespace LolCannonClear {
         }
     }
     const float NanoPorcRadius = 400.0f;
-    array<AIFloat3> keepAround;      // LolCannon's finished cannons (doneSites): their turret blocks are kept
+    array<AIFloat3> keepAround;      // our finished lolcannons and LRPC blocks: their turret blocks are kept
+    // Before a search (LolCannon::PickClear, LrpcBlock::PickClear): every block of ours keeps its turrets
+    void SetKeepAround()
+    {
+        keepAround = LolCannon::doneSites;
+        for (uint i = 0; i < LrpcBlock::doneSites.length(); ++i) keepAround.insertLast(LrpcBlock::doneSites[i]);
+    }
     // Our structures overlapping the rectangle (each once). O(structures in its cells).
     void Blockers(const AIFloat3 &in c, float hx, float hz, array<int>@ res)
     {
@@ -414,6 +427,7 @@ namespace LolCannonClear {
                 if (keep.length() > 0) { sOk[k] = 0; sWhy[k] = sUnit[k].circuitDef.GetName() + " " + keep; }
             }
             if (sOk[k] == 0) {
+                LogKeep(sUnit[k], sWhy[k]);
                 // the first kept structure of up to 4 candidates, for the "no clearable site" line
                 if (pKeptShown < 4) { pFirstKept += (pKeptShown > 0 ? "; " : "") + sWhy[k] + " at " + At(sPos[k]); ++pKeptShown; }
                 return -1;
@@ -443,12 +457,13 @@ namespace LolCannonClear {
         Release(false);
         ReleaseProtection();
         lrpc = false;
+        leaseRefused = false;
         site = p; facing = f; startIndex = s; target = tgt;
         rectCentre = c; rectHX = hx; rectHZ = hz;
         if (Global::AISettings::Role == AiRole::TECH) {
             // Admission precedes Enqueue: callbacks can assign new construction.
             clearingZone = aiTerrainMgr.ReserveClearingZone(c, 0, hx, hz);
-            if (clearingZone <= 0) { Log("site " + At(site) + ": clearing lease refused; existing plans kept"); return false; }
+            if (clearingZone <= 0) { leaseRefused = true; Log("site " + At(site) + ": clearing lease refused; existing plans kept"); return false; }
             @clearingGun = gun;
             nextReserve = ai.frame;
             TryReserveEarly();
@@ -461,8 +476,9 @@ namespace LolCannonClear {
             if (!ai.IsOwnedUnit(b)) continue;
             const int bid = b.id;
             const string name = b.circuitDef.GetName();
-            // owner, 2026-11-18 (as T3Unstick): past TECH's bank gate, never an energy storage (Kind keeps those)
-            if (!Allowed(name) || T3Unstick::StaysProtected(b)) { list += " " + name + "(kept)"; continue; }
+            // owner 2026-12-18: T3 unstick's list for this round, judged again now (Judge: protected, player, frame)
+            string keep;
+            if (Judge(b, keep) == 0) { list += " " + name + "(kept: " + keep + ")"; continue; }
             Attribute(b);   // the [RECLAIM] audit line
             // owner 2026-12-16: T3-unstick style (T3Unstick::EnqueueReclaim: TECH's T1 energy storage protection
             // lifted for this order only, the reclaim sanctioned for TECH's audit)
@@ -480,10 +496,10 @@ namespace LolCannonClear {
             metal += b.circuitDef.costM;
             bool lk = false;
             const float behind = IsPorcKind(name) || DeepKind(name) ? PorcFrontLine::Behind(blockerAt[blockerAt.length() - 1], lk) : 0.0f;
-            list += " " + name + " " + bid + (Kind(name) ? "" : "(deep)") + (lk ? "(+" + int(behind) + ")" : "");
+            list += " " + name + " " + bid + (DeepKind(name) ? "(deep)" : "") + (lk ? "(+" + int(behind) + ")" : "");
         }
         ++roundsThisCannon; ++nRounds;
-        allyKey = "lc." + ai.teamId + "." + nRounds;
+        allyKey = "lc." + ai.teamId + "." + nRounds + (Round() >= Global::T3Unstick::FusionRound ? ".f" : "");
         const bool asked = Team::AllyClear::Hold(allyKey, rectCentre, rectHX, rectHZ);
         if (blockers.length() == 0 && !asked) {
             ReleaseProtection();
@@ -583,12 +599,50 @@ namespace LolCannonClear {
                 T3Unstick::AddCleared(blockerAt[i], blockerHalf[i], "lolcannon site blocker " + blockerName[i] + " " + blockers[i]);
         }
         nReclaimed += gone;
+        NoteHelpers();
         Log("round at " + At(site) + " ended (" + why + ") after " + ((ai.frame - roundStart) / SECOND) + " s: " + gone + " of "
             + blockers.length() + " blockers gone" + (left.length() > 0 ? ", still standing [" + left + " ]" : ""));
         Release(true);
         active = false;
         return left;
     }
+    // ------------------------------------------------------------------ back to idle (owner 2026-12-18)
+
+    // No reclaimer has an old task to go back to (crews were taken off their work, turrets pulled by
+    // TurretsOnReclaim lose theirs): each goes back to its own manager's native idle when its reclaim ends. At End
+    // the units on our open reclaims are recorded (by id: their handles may not outlive the abort) and read again
+    // IdleCheckSeconds later; one of ours, alive, with no live task is logged (the fix for that case is native).
+    // O(units on the round's reclaims) at End, the same once at the check.
+    const int IdleCheckSeconds = 2;
+    array<int> idleIds;
+    int idleCheckAt = -1;
+    void NoteHelpers()
+    {
+        Team::AllyClear::ReceivedUnits(allyKey, gifts);
+        for (uint i = 0; i < blockers.length() + gifts.length(); ++i) {
+            const int bid = (i < blockers.length()) ? blockers[i] : (ai.IsOwnedUnit(gifts[i - blockers.length()]) ? gifts[i - blockers.length()].id : -1);
+            IUnitTask@ t = null;
+            if (bid < 0 || !reclaimTask.get("" + bid, @t) || t is null || t.IsDead()) continue;
+            array<CCircuitUnit@>@ on = t.GetUnits();
+            for (uint j = 0; on !is null && j < on.length(); ++j)
+                if (ai.IsOwnedUnit(on[j]) && idleIds.find(on[j].id) < 0) idleIds.insertLast(on[j].id);
+        }
+        if (idleIds.length() > 0) idleCheckAt = ai.frame + IdleCheckSeconds * SECOND;
+    }
+    // Once a second (LolCannon::Tick, LrpcBlock::Tick through IdleTick). O(recorded ids) once.
+    void IdleTick()
+    {
+        if (idleCheckAt < 0 || ai.frame < idleCheckAt) return;
+        idleCheckAt = -1;
+        for (uint i = 0; i < idleIds.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(idleIds[i]);
+            if (!ai.IsOwnedUnit(u) || u.circuitDef is null) continue;
+            if (u.task !is null && !u.task.IsDead()) continue;
+            Log("helper " + u.circuitDef.GetName() + " " + idleIds[i] + " left with no task " + IdleCheckSeconds + " s after the round ended");
+        }
+        idleIds.resize(0);
+    }
+
     // LolCannon tried the cleared site: it holds now, or not (dropped for this cannon)
     void Result(bool ok)
     {

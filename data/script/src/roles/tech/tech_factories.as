@@ -461,6 +461,7 @@ namespace TechFactories {
 
     // D-119: a gantry's turret blocks, biggest first (cols, rows): 50, 40, 32, 24, 18, 6
     const array<int> T3Blocks = { 10, 5, 8, 5, 8, 4, 6, 4, 6, 3, 3, 2 };
+    int keptOutLogged = -1;   // the frame Plan last logged a keep-out skip (one line per search)
 
     // The first spot, at least FrontMinShare of the way toward the front (and no
     // nearer than the furthest cluster), where the cluster fits: along the line
@@ -509,6 +510,19 @@ namespace TechFactories {
                 for (int k = 0; k <= 2 * tries; ++k) {
                     const float off = (k == 0) ? 0.0f : float((k + 1) / 2) * step * ((k % 2 == 1) ? 1.0f : -1.0f);
                     const AIFloat3 p(bx - uz * off, home.y, bz + ux * off);
+                    // owner 2026-12-18 (SitePriority): ground a gantry plan yielded to a lolcannon / LRPC block site
+                    // stays free of new gantry plans until that site's lease takes it. O(KeepOutMax).
+                    if (tier >= 3 && SitePriority::koLo.length() > 0) {
+                        AIFloat3 kc; float khx, khz;
+                        CandidateRect(lab, nano, p, facing, kc, khx, khz);
+                        if (SitePriority::KeptOut(kc, khx, khz)) {
+                            if (keptOutLogged != ai.frame) {
+                                keptOutLogged = ai.frame;
+                                GenericHelpers::LogUtil("[TECH][Expansion] gantry plan skips keep-out (" + int(p.x) + ", " + int(p.z) + ")", 1);
+                            }
+                            continue;
+                        }
+                    }
                     // D-119: a gantry needs room for its smallest block; the biggest that fits is taken below
                     if (!Fits(lab, nano, p, facing, (tier >= 3) ? T3Blocks[T3Blocks.length() - 1] : rows, roomy)) continue;
                     if (tier >= 3 && earlyGantry && !TechGantry::ReachableBattlefield(p, facing)) continue;
@@ -681,12 +695,27 @@ namespace TechFactories {
             ClusterRect(c, rc, rhx, rhz);
             if (Team::AllyClear::Hold("tech." + c.labRes, rc, rhx, rhz)) return null;
         }
-        GenericHelpers::LogUtil("[TECH][Expansion] relocate blocked unused " + c.defName + " slot=" + c.labRes, 1);
+        ReleaseClusterGround(c, "relocate blocked unused");
+        return Plan(ai.GetCircuitDef(c.defName), false, c.earlyGantry);
+    }
+
+    // The release of an unused plan (ReadyCluster's relocation; owner 2026-12-18 SitePriority's yield): its turret
+    // group, factory slot, exit lane, envelope (and a lone spam row's lanes) go back, the held-plan keys are reset,
+    // and the cluster is left a held plan with no ground (labRes -1, ahead), which no active tier, cooldown or
+    // ExistingGantry counts; PlanAhead / OpenCluster plan it afresh. O(1) native releases.
+    void ReleaseClusterGround(Cluster@ c, const string &in why)
+    {
+        if (c is null || c.labRes < 0) return;
+        GenericHelpers::LogUtil("[TECH][Expansion] " + why + " " + c.defName + " slot=" + c.labRes, 1);
         const int zone = aiTerrainMgr.GetGroupZone(c.nanoGroup);
         if (zone > 0) aiTerrainMgr.ReleaseZone(zone); else aiTerrainMgr.ReleaseGroup(c.nanoGroup);
         aiTerrainMgr.ReleaseReservation(c.labRes);
         if (c.exitZone > 0) aiTerrainMgr.ReleaseZone(c.exitZone);
-        if (c.envelope > 0) aiTerrainMgr.ReleaseZone(c.envelope);
+        if (c.envelope > 0) {
+            aiTerrainMgr.ReleaseZone(c.envelope);
+            // a later slot with the same id must not adopt the released envelope (NewCluster reads this key)
+            aiTerrainMgr.SetLayoutInt("tech.cluster." + c.labRes + ".envelope", 0);
+        }
         if (c.row !is null && c.row.labs.length() == 1) {
             if (c.row.laneL > 0) aiTerrainMgr.ReleaseZone(c.row.laneL);
             if (c.row.laneR > 0) aiTerrainMgr.ReleaseZone(c.row.laneR);
@@ -701,7 +730,52 @@ namespace TechFactories {
         }
         c.labRes = -1; c.nanoGroup = 0; c.envelope = 0; c.exitZone = 0;
         c.ahead = true; // an abandoned plan must not count as an active tier/cooldown
-        return Plan(ai.GetCircuitDef(c.defName), false, c.earlyGantry);
+    }
+
+    // Owner 2026-12-18 (SitePriority): a gantry cluster that has not started - a held plan or an activated one
+    // with nothing built: its slot still only planned, no gantry frame or live order, no turret ordered, framed
+    // or refilled, its turret group not started. Such a cluster may yield its ground. O(support tasks).
+    bool Unstarted(Cluster@ c)
+    {
+        if (c is null || c.tier < 3 || c.labRes < 0 || c.started || c.built || c.labSeen) return false;
+        if (c.turretPos.length() > 0 || c.turretFrame >= 0) return false;
+        if (c.labTask !is null && !c.labTask.IsDead()) return false;
+        if (c.refillTask !is null && !c.refillTask.IsDead()) return false;
+        for (uint i = 0; i < c.supportTasks.length(); ++i)
+            if (c.supportTasks[i] !is null && !c.supportTasks[i].IsDead()) return false;
+        if (aiTerrainMgr.GetReservationState(c.labRes) != 0) return false;
+        if (c.nanoGroup > 0 && aiTerrainMgr.GetGroupActivationState(c.nanoGroup) == 2) return false;
+        return LabAt(c) is null;
+    }
+
+    // The ground a cluster holds, axis-aligned (lo / hi corners): its planned rectangle (ClusterRect) widened by
+    // its envelope, turret group and exit lane zones where native holds them. O(1).
+    void ClusterGround(Cluster@ c, AIFloat3 &out lo, AIFloat3 &out hi)
+    {
+        AIFloat3 rc; float rhx, rhz;
+        ClusterRect(c, rc, rhx, rhz);
+        lo = AIFloat3(rc.x - rhx, 0.0f, rc.z - rhz);
+        hi = AIFloat3(rc.x + rhx, 0.0f, rc.z + rhz);
+        const array<int> zones = { c.envelope, (c.nanoGroup > 0) ? aiTerrainMgr.GetGroupZone(c.nanoGroup) : 0, c.exitZone };
+        for (uint i = 0; i < zones.length(); ++i) {
+            if (zones[i] <= 0) continue;
+            const AIFloat3 a = aiTerrainMgr.GetZoneCorner(zones[i], false), b = aiTerrainMgr.GetZoneCorner(zones[i], true);
+            if (a.x < 0.0f || b.x < 0.0f) continue;   // released or unknown
+            lo.x = AiMin(lo.x, AiMin(a.x, b.x)); lo.z = AiMin(lo.z, AiMin(a.z, b.z));
+            hi.x = AiMax(hi.x, AiMax(a.x, b.x)); hi.z = AiMax(hi.z, AiMax(a.z, b.z));
+        }
+    }
+
+    // A gantry candidate's ground before it reserves (Plan): the factory and the biggest turret block behind it.
+    void CandidateRect(CCircuitDef@ lab, CCircuitDef@ nano, const AIFloat3 &in p, int f, AIFloat3 &out centre, float &out hx, float &out hz)
+    {
+        const int cols = T3Blocks[0], rows = T3Blocks[1];
+        const float cell = SQUARE_SIZE * 2;
+        const float across = float(AiMax(Layout::Across(lab, f), cols * Layout::Across(nano, f))) * FootprintHalfScale * cell;
+        const float along = float(Layout::Along(lab, f) + rows * Layout::Along(nano, f)) * FootprintHalfScale * cell;
+        centre = p - Layout::Fwd(f) * (float(rows * Layout::Along(nano, f)) * FootprintHalfScale * cell);
+        hx = ((f & 1) == 1) ? along : across;
+        hz = ((f & 1) == 1) ? across : along;
     }
 
     // The cluster a new `def` goes into: one of that def whose factory does not

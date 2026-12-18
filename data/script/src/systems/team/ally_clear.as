@@ -69,10 +69,10 @@ namespace AllyClear {
         const int round = (f.length() >= 3) ? parseInt(f[2]) + 1 : 1;
         return IsSquadKey(key) ? T3Unstick::SquadClearable(name, round) : T3Unstick::Clearable(name, round);
     }
-    // Lolcannon site clearing (owner, 2026-11-18; lolcannon_clear.as): key "lc.<team>.<round>" from FRONT or
-    // TECH; the owner gives only what LolCannonClear::AllyGive allows (T1 eco without energy storage; T1/T1.5 porc, AA
-    // and T1 plasma batteries 500+ behind its own porc front line; T2 pop-up porc and artillery and construction
-    // turrets ClearDeepMargin behind it)
+    // Lolcannon site clearing (owner, 2026-11-18; lolcannon_clear.as): key "lc.<team>.<round>[.f]" from FRONT or
+    // TECH; the owner gives only what LolCannonClear::AllyGive allows (owner 2026-12-18: T3 unstick's list of round
+    // PopupRound, porc 500+ behind its own porc front line, T2 pop-up porc and heavy pop-up artillery ClearDeepMargin
+    // behind it; with ".f" also fusions, each only while its energy stays FusionEnergyMargin above its lolcannon gate)
     bool lcRequests = false;
     bool IsLolKey(const string &in key) { return key.findFirst("lc.") == 0; }
     // FRONT gantry site clearing (owner, 2026-11-18; front_gantry_clear.as): key "fg.<team>.<round>"; the
@@ -310,7 +310,7 @@ namespace AllyClear {
                 if (!ai.IsOwnedUnit(u) || u.circuitDef.IsMobile()) continue;
                 const string name = u.circuitDef.GetName();
                 const bool fusion = UnitHelpers::IsAnyFusionReactor(name);
-                const bool eligible = lc ? LolCannonClear::AllyGive(u) : fg ? FrontGantryClear::Kind(name)
+                const bool eligible = lc ? LolCannonClear::AllyGive(u, f[2]) : fg ? FrontGantryClear::Kind(name)
                     : gf ? GantryFrontKind(name) : (Allowed(name) || T3Eligible(f[2], name));
                 if (!eligible || (keepEnergy && (IsEco(name) || fusion))) continue;
                 if (aiBuilderMgr.IsReclaimProtected(u.circuitDef)) continue;   // never hand over what we may not reclaim ourselves

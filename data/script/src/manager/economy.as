@@ -32,6 +32,7 @@ namespace Economy {
 		IdleReclaim::Tick(); // idle con wreck runs: end, abort unsafe, expire sites (every 2 s)
 		LolCannon::Tick();   // lolcannon caps, vetoes and the FRONT/TECH program (every 1 s)
 		LrpcBlock::Tick();   // the TECH heavy LRPC block, when rolled (every 1 s)
+		SitePriority::Tick();   // owner 2026-12-18: TECH's lolcannon / LRPC block 2 sites outrank future gantry sites (every 1 s)
 		RezBulk::Tick();     // owner 2026-12-17: idle rez bots share bulk area orders, 3-10 per order (every 1 s)
 		const SResourceInfo@ metal = aiEconomyMgr.metal;
 		const SResourceInfo@ energy = aiEconomyMgr.energy;

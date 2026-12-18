@@ -630,6 +630,7 @@ namespace LrpcBlock {
                 const float within = sqrt(bestD[i]) - Global::LrpcBlock::ClearPreferElmos;
                 clearing = PickClear(gun, nano, clr, clrF, clrD, within * within);
                 if (clearing) break;
+                if (yieldFound) { yieldFound = false; found = true; break; }   // freed by a gantry plan's yield, reserved
             }
             ++tried;
             found = TrySite(gun, nano, best[i], bestF[i]);
@@ -641,7 +642,10 @@ namespace LrpcBlock {
                     + int(sqrt(bestD[i])) + " from home, ground " + int(score * 100.0f) + "%, " + pos[NANO].length() + " turret slots; anchor "
                     + anchorWhat + " at (" + int(anchor.x) + ", " + int(anchor.z) + ")" + StepWhy(unsafeN, firstUnsafe, forward) + SepWhy(), 1);
         }
-        if (!found && !clearing && clr.length() > 0) clearing = PickClear(gun, nano, clr, clrF, clrD, 1.0e30f);
+        if (!found && !clearing && clr.length() > 0) {
+            clearing = PickClear(gun, nano, clr, clrF, clrD, 1.0e30f);
+            if (yieldFound) { yieldFound = false; found = true; }   // freed by a gantry plan's yield, reserved
+        }
         if (!layoutOn) aiTerrainMgr.SetLayoutEnabled(false);
         if (!found && (!quiet || clearing))
             GenericHelpers::LogUtil("[LrpcBlock] no " + (clearing ? "free " : "") + "site " + int(rMin) + ".." + int(rMax) + " from the anchor " + anchorWhat + " at (" + int(anchor.x)
@@ -836,11 +840,18 @@ namespace LrpcBlock {
     // The nearest kept candidate within maxSqD of home whose blockers are all ours and of the kinds the
     // lolcannon clears (LolCannonClear::Assess: behind the front, T1 eco and porc behind the porc line,
     // at most ClearMaxBlockers / ClearMaxMetal) starts a round. O(our units) once + O(cells) per candidate.
+    // owner 2026-12-18 (SitePriority): a candidate freed by a gantry plan's yield with nothing of ours on it was
+    // reserved by TrySite at once (no round): Plan takes it as found
+    bool yieldFound = false;
     bool PickClear(CCircuitDef@ gun, CCircuitDef@ nano, const array<AIFloat3> &in cand, const array<int> &in candF,
         const array<float> &in candD, float maxSqD)
     {
+        yieldFound = false;
         if (!MayClear()) return false;
+        LolCannonClear::SetKeepAround();   // our finished lolcannons and LRPC blocks keep their turret blocks
+        LolCannonClear::judgeRound = clearRounds + 1;   // T3 unstick's list for the round to run
         LolCannonClear::Index();
+        SitePriority::NewSearch();
         LolCannonClear::pFirstKept = "";
         LolCannonClear::pKeptShown = 0;
         int front = 0, kept = 0, many = 0, none = 0;
@@ -853,11 +864,33 @@ namespace LrpcBlock {
             if (n == -2) { ++front; continue; }
             if (n == -1) { ++kept; continue; }
             if (n == -3) { ++many; continue; }
-            if (n == 0) { ++none; continue; }
+            if (n == 0) {
+                // owner 2026-12-18: nothing of ours on it, refused for reserved ground: past 2 gantries and 600 M/s our
+                // unstarted gantry plans on it give it up and the site is tried at once (no round, no task dispatch between)
+                if (SitePriority::Yield(SitePriority::LRPC, cand[i], hx, hz) > 0) {
+                    const bool ok = TrySite(gun, nano, cand[i], candF[i]);
+                    SitePriority::Log("LRPC block 2 site " + LolCannonClear::At(cand[i]) + (ok ? " passes after the yield" : " still refused after the yield"));
+                    if (ok) {
+                        GenericHelpers::LogUtil("[LrpcBlock] site for " + pos[GUN].length() + " " + gun.GetName() + " at (" + int(site.x) + ", " + int(site.z)
+                            + ") after a gantry plan's yield, " + int(sqrt(candD[i])) + " from home, " + pos[NANO].length() + " turret slots" + SepWhy(), 1);
+                        yieldFound = true;
+                        return false;
+                    }
+                    LolCannonClear::failed.insertLast(cand[i]);
+                }
+                ++none;
+                continue;
+            }
             // gun null: no early cannon reservation (the grid's centre is not a cannon spot)
             const string why = "LRPC block " + (blocksDone + 1) + ", candidate " + (i + 1) + " of " + cand.length() + ", " + int(sqrt(candD[i]))
                 + " from home, " + n + " blocker(s), " + int(metal) + " M";
-            if (!LolCannonClear::Start(cand[i], candF[i], -1, anchor, cand[i], hx, hz, hit, why, null)) continue;
+            if (!LolCannonClear::Start(cand[i], candF[i], -1, anchor, cand[i], hx, hz, hit, why, null)) {
+                // owner 2026-12-18: the lease refused for our unstarted gantry plans: they yield, and Start once more
+                if (!LolCannonClear::leaseRefused || SitePriority::Yield(SitePriority::LRPC, cand[i], hx, hz) == 0) continue;
+                const bool ok = LolCannonClear::Start(cand[i], candF[i], -1, anchor, cand[i], hx, hz, hit, why + "; after a gantry plan's yield", null);
+                SitePriority::Log("LRPC block 2 site " + LolCannonClear::At(cand[i]) + (ok ? ": the clearing lease holds after the yield" : ": still refused after the yield"));
+                if (!ok) { LolCannonClear::failed.insertLast(cand[i]); continue; }
+            }
             LolCannonClear::lrpc = true;
             if (LolCannonClear::roundsThisCannon > 0) --LolCannonClear::roundsThisCannon;   // not the lolcannon's budget
             ++clearRounds;
@@ -1741,6 +1774,7 @@ namespace LrpcBlock {
     {
         if (!On() || ai.frame < nextTick) return;
         nextTick = ai.frame + SECOND;
+        LolCannonClear::IdleTick();   // owner 2026-12-18: a round's helpers back on a task
         CheckExtra();
         if (phase == DONE) {
             // owner 2026-12-14: the further block once lolcannon BeforeLolCannon-1's program ended

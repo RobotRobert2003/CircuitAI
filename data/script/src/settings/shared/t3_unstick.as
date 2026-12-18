@@ -35,10 +35,13 @@ namespace Global { namespace T3Unstick {
     bool AbortSelfReclaim = true;
     // Cleared on top of AllyClearPorc (T1 porc), AllyClearEco (T1 eco) and T1
     // construction turrets (owner, 2026-10-20): T2 flak and the T2 pop-up
-    // artillery (Rattlesnake, Persecutor, Eviscerator).
+    // artillery (Rattlesnake, Persecutor, Eviscerator); owner 2026-12-18 (the lolcannon and
+    // LRPC block site clearing use this list too): the T1 plasma batteries Gauntlet, Agitator,
+    // Amputator.
     array<string> ExtraClear = {
         "armflak", "corflak", "legflak",
-        "armamb", "cortoast", "legacluster" };
+        "armamb", "cortoast", "legacluster",
+        "armguard", "corpun", "legcluster" };
     // Our own T1 metal extractors are cleared too (owner, 2026-11-12): a T1 mex
     // penning a T3 is reclaimed like T1 eco; its spot is free for a T2 mex.
     array<string> MexClear = {
@@ -50,8 +53,9 @@ namespace Global { namespace T3Unstick {
         "armmmkr", "cormmkr", "legadveconv", "armuwmmm", "coruwmmm" };
     array<string> WallClear = {           // dragon's teeth and fortification walls, land and floating
         "armdrag", "cordrag", "legdrag", "armfdrag", "corfdrag", "legfdrag", "armfort", "corfort", "legforti" };
-    array<string> StorageClear = {        // metal storage
-        "armmstor", "cormstor", "legmstor", "armuwms", "coruwms" };
+    array<string> StorageClear = {        // metal storage; owner 2026-12-18: Hardened Metal Storage too
+        "armmstor", "cormstor", "legmstor", "armuwms", "coruwms",
+        "armuwadvms", "coruwadvms", "legamstor" };
     // Owner, 2026-11-18 (Stronghold: legadvsol 5143 and a legestor penned Astraeus 18128): advanced solars,
     // and T1 energy storage even for TECH, whose D-290 protection is lifted for that one reclaim only
     // (T3Unstick::EnqueueReclaim). Advanced energy storage stays protected.

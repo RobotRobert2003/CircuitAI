@@ -184,6 +184,21 @@ namespace LolCannon {
     // spare rows round the block, tried after the middle ones (centre out): a
     // site holds when any MinTurrets of the (rows + spare) x cols slots reserve
     int TurretSpareRows = 2;
+    // owner 2026-12-18 (systems/construction/lolcannon.as, alternate turret blocks): after
+    // AltBlockAfterDenies searches in a row with turrets short and no site, a candidate whose
+    // 4 x 6 block does not fit may take two full 2 x 4 blocks, else three full 2 x 3, anywhere
+    // every turret can assist the cannon from (build distance less AltBlockReachMargin, not
+    // behind the cannon), at most AltBlockTries blocks tried per shape; the storages then go
+    // behind the cannon, AltStorageBackGap or more back, in a 2-wide strip of
+    // Rows(storages, 2) + AltStorageSpareRows (2 x 5 for 7, 2 x 6 for Legion's 9), moved back
+    // up to AltStorageBackSteps times. The first standard site found turns it off again.
+    bool AltBlocks = true;
+    int AltBlockAfterDenies = 3;
+    float AltBlockReachMargin = 16.0f;
+    int AltBlockTries = 40;
+    int AltStorageSpareRows = 1;
+    float AltStorageBackGap = 96.0f;
+    int AltStorageBackSteps = 4;
     int TurretsAtOnce = 8;          // turret orders in flight at once (the crew helps the rest)
     // turrets first (owner 2026-10-28: two FRONT cannons went up with none): the
     // cannon is ordered only once TurretsBeforeCannon turrets stand, or every slot
@@ -441,20 +456,15 @@ namespace LolCannon {
     int ExtraRepickRings = 8;
     float ExtraShieldReach = 420.0f;
     // site clearing (owner, 2026-11-18; systems/construction/lolcannon_clear.as): with no free
-    // site, a candidate blocked only by our own T1 eco and T1/T1.5 porc and AA (TECH's weapon
-    // clusters too; never fusions, AFUS, antinukes, long-range AA, launchers, nukes, LRPC,
-    // lolcannons, factories, energy storage, T2 porc) is cleared by the crews, the allied
-    // SMRTBARbs asked for theirs, and tried again. Only while fewer than ClearMaxCannons
+    // site, a candidate blocked only by structures of ours the crews may reclaim is cleared, the
+    // allied SMRTBARbs asked for theirs, and tried again. Only while fewer than ClearMaxCannons
     // lolcannons stand on our ally team, and only for a site behind the front line: at least
     // ClearFrontMargin further from the enemy start it is sited against than the line drawn
     // ClearFrontShare of the way from that start to the allied start nearest it.
-    // owner 2026-12-16: on top of the kinds below, everything T3 unstick's first round may reclaim
-    // (T3Unstick::Clearable round 1: T1 porc and eco, T1 energy storage, T1 construction turrets,
-    // T2 flak and pop-up artillery, T1 mexes, T2 radars and jammers, T2 converters, walls, metal
-    // storage, advanced solars) never blocks a site that passes the coverage gate: it is cleared
-    // T3-unstick style (T3Unstick::EnqueueReclaim) for every cannon (ClearMaxCannons 2 -> 99).
+    // owner 2026-12-18: what may be reclaimed is exactly T3 unstick's list for the round
+    // (T3Unstick::Clearable(name, round), settings/shared/t3_unstick.as), cleared T3-unstick style
+    // (T3Unstick::EnqueueReclaim) for every cannon (ClearMaxCannons 99). The LRPC block uses the same.
     bool ClearSites = true;
-    bool ClearT3UnstickKinds = true;
     int ClearMaxCannons = 99;
     float ClearFrontShare = 0.5f;
     float ClearFrontMargin = 0.0f;
@@ -466,16 +476,12 @@ namespace LolCannon {
     int ClearRoundSeconds = 120;    // a round's reclaims are given up after this
     int ClearMaxRounds = 4;         // rounds per cannon
     int ClearCrewPerBlocker = 3;    // crew members on one blocker's reclaim
-    // cleared on top of Global::Team::AllyClearPorc and AllyClearEco (owner 2026-11-18: "good spots taken up by
-    // LLTs, hives, amputators"): the T1 plasma batteries Gauntlet, Agitator, Amputator
-    array<string> ClearExtraKinds = { "armguard", "corpun", "legcluster" };
-    // well behind our porc front line, at least ClearDeepMargin behind it (owner 2026-11-18): also the commander
-    // group's construction turrets, T2 pop-up porc (Pit Bull, Viper, Chimera) and heavy pop-up artillery
-    // (Rattlesnake, Persecutor, Eviscerator). T1/T1.5 porc, AA and plasma batteries need
-    // Global::PorcFrontLine::BehindMargin (500) behind it (systems/world/porc_front_line.as); none on the line
-    // itself (the furthest-forward defences alive 2+ min) is ever cleared
+    // Position rule (where, not what; owner 2026-11-18): T2 pop-up porc (Pit Bull, Scorpion, Chimera)
+    // and heavy pop-up artillery (Rattlesnake, Persecutor, Eviscerator) go only ClearDeepMargin behind
+    // our porc front line; the other porc and AA (T1 / T1.5 porc and AA, T2 flak, plasma batteries) need
+    // Global::PorcFrontLine::BehindMargin (500) behind it (systems/world/porc_front_line.as); none on the
+    // line itself (the furthest-forward defences alive 2+ min) is ever cleared
     float ClearDeepMargin = 1500.0f;
-    array<string> ClearDeepKinds = { "armnanotc", "cornanotc", "legnanotc", "armpb", "corvipe", "legapopupdef",
-        "armamb", "cortoast", "legacluster" };
+    array<string> ClearDeepKinds = { "armpb", "corvipe", "legapopupdef", "armamb", "cortoast", "legacluster" };
 }
 }
