@@ -207,6 +207,13 @@ struct BattleSquadTemplate {
     //   reachable_slots   1: a slot the member's own move type cannot reach (steep cell, closed pocket, other
     //                     area) is moved to the nearest reachable ground within 320 elmos, else not sent.
     float squadGuns = 0.f, aimLockSeconds = 0.f, facingDeadband = 0.f, fireLock = 0.f, fireStateSeconds = 15.f, reachableSlots = 1.f;  // reachable_slots: on for every battlegroup (owner 12-16)
+    // Owner 2026-12-18 fire_hold_ground (headless Forge: Artillery Screen guns spent 4-11% of their time moving or
+    // standing with a seen enemy inside their weapon range and not firing; most had priority fire on it while they
+    // kept walking to their slot under fire_lock): 1 = a gun with a seen (LOS or radar) ground enemy inside its full
+    // true reach is not moved. It stops where it stands and fires (priority fire on a mobile, ATTACK on a structure),
+    // also on a target between range_fraction and 100% of its reach; its slot is sent again only once nothing is in
+    // reach. Pull-backs (withdraw) and walking home still move it.
+    float fireHoldGround = 0.f;
     // Owner 2026-12-16 (Rock Jungle AI 13: an Artillery Screen of 9 Blitz and 13 more aimed for 9 minutes at
     // targets across a lake reachable only by a bypass twice as long, and stood on its own shore):
     //   max_detour        a target, seek pick, ghost or remembered aim whose land route from the squad (its least

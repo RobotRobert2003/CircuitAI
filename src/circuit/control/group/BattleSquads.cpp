@@ -114,6 +114,7 @@ const Lever LEVERS[] = {
     {"aim_lock_seconds", &BattleSquadTemplate::aimLockSeconds, 0.f, 120.f},
     {"facing_deadband", &BattleSquadTemplate::facingDeadband, 0.f, 90.f},
     {"fire_lock", &BattleSquadTemplate::fireLock, 0.f, 1.f},
+    {"fire_hold_ground", &BattleSquadTemplate::fireHoldGround, 0.f, 1.f},
     {"fire_state_seconds", &BattleSquadTemplate::fireStateSeconds, 0.f, 600.f},
     {"reachable_slots", &BattleSquadTemplate::reachableSlots, 0.f, 1.f},
     {"max_detour", &BattleSquadTemplate::maxDetour, 0.f, 10.f},              // owner 2026-12-16 circuitous routes
@@ -2273,6 +2274,11 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
     const bool lineCheck = t.fireLineCheck > 0.f && engage == nullptr && battle != nullptr && battle->IsFlatShot(def);
     struct InReach { int tier; float d; int i; };
     InReach inReach[16]; int inReachCount = 0;
+    const bool holdGround = t.fireHoldGround > 0.f && gun && !lineCheck;
+    int full = -1; float fullD = 0.f;
+    auto fullReachOf = [&](const CRangedWorld::Contact& c) {
+        return (t.trueReach > 0.f ? TrueReach(def, here, c.pos) : range) + c.radius * .5f;
+    };
     auto aimOf = [](const CRangedWorld::Contact& c) { return c.def != nullptr ? c.def->GetHeight() * .5f : 16.f; };
     for (int i : fireNearby) {
         const auto& c = contacts[i];
@@ -2286,6 +2292,9 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
         const float reach = engage != nullptr
             ? world->Range(*engage, here, c.pos) * def->GetEngageFraction() + c.radius * .5f
             : (t.trueReach > 0.f ? TrueReach(def, here, c.pos) : range) * t.rangeFraction + c.radius * .5f;
+        // owner 2026-12-18 fire_hold_ground: a seen target between range_fraction and the full true reach also holds
+        // the gun where it stands (the nearest one, used only when nothing is inside range_fraction).
+        if (holdGround && engage == nullptr && d > reach && d <= fullReachOf(c) && (full < 0 || d < fullD)) { full = i; fullD = d; }
         if (d <= reach) {
             int tier = c.id == s.target ? 0 : CRangedWorld::CommanderContact(c) ? 5
                 : (c.armed ? (c.mobile ? 2 : 1) : (c.mobile ? 4 : 3));
@@ -2344,6 +2353,7 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
             }
         }
     }
+    if (best < 0 && standPick < 0 && full >= 0) { best = full; bestD = fullD; }   // owner 2026-12-18 fire_hold_ground
     const int pick = best >= 0 ? best : (standPick >= 0 ? standPick : walk);
     if (pick < 0) { if (m.fireHeld) FireRelease(s, m, unit); return false; }
     const auto& c = contacts[pick];
@@ -2364,7 +2374,8 @@ bool CBattleSquads::FireStep(Squad& s, const BattleSquadTemplate& t, Member& m, 
             TRY_UNIT(ai, unit, unit->CmdMoveTo(goal, 0, timeout); unit->CmdSetTarget(enemy);)
         } else if (c.mobile && !walking) {
             // Owner 2026-12-16 fire_lock: priority fire without a STOP (the gun keeps its last move order).
-            if (t.fireLock > 0.f) { TRY_UNIT(ai, unit, unit->CmdSetTarget(enemy);) }
+            // Owner 2026-12-18 fire_hold_ground: a gun with a seen target in reach stops where it stands and fires.
+            if (t.fireLock > 0.f && !holdGround) { TRY_UNIT(ai, unit, unit->CmdSetTarget(enemy);) }
             else { TRY_UNIT(ai, unit, unit->CmdStop(); unit->CmdSetTarget(enemy);) }
         } else {   // a structure, or any target walked to: the engine's ATTACK closes the last elmos
             unit->Attack(enemy, false, timeout, false);
