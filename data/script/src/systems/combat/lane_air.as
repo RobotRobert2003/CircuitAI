@@ -25,6 +25,7 @@ namespace LaneAir {
     class Memory { float peak = 0.0f; int frame = -1; float now = 0.0f; }
     dictionary lanes;      // "team" -> Memory@
     dictionary squads;     // "squad" -> Memory@
+    Memory@ teamAir = Memory();   // all armed enemy air our team sees, map-wide (FactoryAA)
     array<int> eligible;           // registered T2/T3 battle squads
     array<bool> eligibleVehicle;   // parallel: the squad prefers vehicle-plant flak
     array<string> eligibleLabel;   // parallel: for the log
@@ -129,6 +130,9 @@ namespace LaneAir {
             pos.insertLast(aiBattle.GetAirContactPos(c));
             cost.insertLast(aiBattle.GetAirContactCost(c));
         }
+        float all = 0.0f;
+        for (uint k = 0; k < cost.length(); ++k) all += cost[k];
+        Observe(teamAir, all);
         const array<int>@ teams = CoverageLanes::LaneTeams();
         const float width = Global::LaneFlak::LaneWidth;
         for (uint t = 0; t < teams.length(); ++t) {
@@ -162,7 +166,8 @@ namespace LaneAir {
                 const float h = LaneHeld(teams[t]);
                 if (h > 0.0f) s += (s.isEmpty() ? "" : ", ") + "team " + teams[t] + " " + int(h) + " (" + Wanted(h) + " flak)";
             }
-            if (!s.isEmpty()) { Log("recent enemy air by lane: " + s); lastLogFrame = ai.frame; }
+            const float map = Held(teamAir);
+            if (!s.isEmpty() || map > 0.0f) { Log("recent enemy air map-wide " + int(map) + "; by lane: " + s); lastLogFrame = ai.frame; }
         }
     }
 
@@ -216,11 +221,14 @@ namespace LaneAir {
         return ownAA;
     }
 
-    // Does the native rule ask for AA now? Mirrors CMilitaryManager::RoleProbability's gates for the
-    // anti_air role: enemy air metal x ratio >= our AA metal x factor, and our AA + one more within
-    // maxPercent of the army. Writes the numbers for the log.
+    // Does the native rule ask for AA now? CMilitaryManager::RoleProbability's gates for the anti_air
+    // role (its ratio, factor and maxPercent from response.json): enemy air x ratio >= our AA metal x
+    // factor, our AA + one more within maxPercent of the army. Enemy air here is the armed air our team
+    // has seen recently, map-wide (held peak fading over MemorySeconds), not the native ever-seen total:
+    // that total only drops for kills seen in LOS and reached 228k metal in a 40 min headless game
+    // (2026-12-18 g2), where FRONTs then built AA without end and the T2 mass wave never ran.
     bool NativeWantsAA(float addCost, float &out enemyAir, float &out ratio, float &out factor) {
-        enemyAir = aiEnemyMgr.GetEnemyCost(Unit::Role::AIR.type);
+        enemyAir = Held(teamAir);
         ratio = 0.0f; factor = 1.0f;
         const SResponseInfo@ r = aiMilitaryMgr.GetResponseInfo(Unit::Role::AA.type);
         if (r is null) return false;
@@ -229,7 +237,7 @@ namespace LaneAir {
         if (vs is null) return false;
         ratio = vs.ratio;
         const float own = OwnAAMetal();
-        if (enemyAir <= 0.0f || enemyAir * ratio < own * factor) return false;
+        if (enemyAir < Global::LaneFlak::MinMetal || enemyAir * ratio < own * factor) return false;
         return own + addCost <= (aiMilitaryMgr.armyCost + addCost) * r.maxPercent;
     }
 
@@ -240,14 +248,14 @@ namespace LaneAir {
         if (d is null || !u.circuitDef.CanBuild(d) || !d.IsAvailable(ai.frame)) return null;
         float enemyAir, ratio, factor;
         if (!NativeWantsAA(d.costM, enemyAir, ratio, factor)) return null;
-        Log("[FactoryAA] " + u.circuitDef.GetName() + "(" + u.id + ") builds " + flak + ": enemy air " + int(enemyAir)
+        Log("[FactoryAA] " + u.circuitDef.GetName() + "(" + u.id + ") builds " + flak + ": recent enemy air " + int(enemyAir)
             + " x " + ratio + " >= our AA " + int(OwnAAMetal()) + " x " + factor + " (ahead of the mass wave and siege)");
         return aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, d, u.GetPos(ai.frame), 64.f));
     }
 
     void Load() {
         ownAA = 0.0f; ownAAFrame = -100000;
-        lanes.deleteAll(); squads.deleteAll();
+        lanes.deleteAll(); squads.deleteAll(); @teamAir = Memory();
         eligible.resize(0); eligibleVehicle.resize(0); eligibleLabel.resize(0); lastTopUp.resize(0);
         nextCheck = 0; nextTopUp = 0; lastLogFrame = -100000;
     }

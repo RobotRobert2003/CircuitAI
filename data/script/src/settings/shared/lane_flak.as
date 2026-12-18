@@ -26,12 +26,14 @@
 // busy with the mass wave, artillery screen and siege; the native "build AA" pick only runs once a
 // plant's queue is empty): FactoryAA. A FRONT's T2 vehicle plant or T2 bot lab checks the native
 // anti_air response rule (response.json "anti_air": enemy air metal x ratio >= our own finished
-// mobile AA metal x factor, factor 1 + (team size - 1) x eps_step; enemy air = every enemy aircraft
-// our team has seen and not seen die) before the T2 mass wave roll and the land siege. While the rule
+// mobile AA metal x factor, factor 1 + (team size - 1) x eps_step) before the T2 mass wave roll and the land siege. While the rule
 // holds, each factory decision builds one flak of the lab's type (Shredder / Fury / Charon or
 // Archangel / Manticore / Aquilon); the mass wave's queued tanks wait and are built after.
 // Constructor quotas, the bot artillery squad roll and every rule ahead of Front_FactoryTask
 // (artillery screen, lane porc artillery, T3 shift) keep their place.
+// Enemy air is the armed air our team has seen recently, map-wide (the lane memory above, no lane
+// filter), not the native ever-seen total: that total only drops for kills seen in LOS, reached 228k
+// metal in a 40 min headless game, and the FRONTs then built AA without end (2026-12-18 g2).
 // The flak goes to the native CAntiAirTask (MilitaryManager::DefaultMakeTask, role anti_air).
 namespace Global {
 namespace LaneFlak {
