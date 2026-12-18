@@ -350,6 +350,8 @@ namespace CommanderCombat {
             Option("fallback_prepare_seconds",Global::Commander::FallbackPrepareSeconds);
             Option("fallback_hold_seconds",Global::Commander::FallbackHoldSeconds);
             Option("fallback_porc_range",Global::Commander::FallbackPorcRange);
+            Option("fallback_duel_seconds",Global::Commander::FallbackDuelSeconds);
+            Option("fallback_duel_health",Global::Commander::FallbackDuelHealth);
             Option("sensor_memory",Global::Commander::SensorMemory);
             Option("t3_leash",Global::Commander::T3Leash);
             Option("t3_hold_seconds",Global::Commander::T3HoldSeconds);

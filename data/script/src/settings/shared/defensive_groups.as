@@ -359,6 +359,7 @@ namespace Global { namespace DefensiveGroups {
     bool SalvageProduce = true;
     int SalvagePendingMax = 1;
     int SalvageLingerSeconds = 180;
+    bool SalvageWreck = true;          // owner 2026-12-18: rez bots to the end of an intercepted commander's fight
     int SalvageDoneSeconds = 20;
     int SalvageLog = 1;                // [DefendSalvage] lines
 } }

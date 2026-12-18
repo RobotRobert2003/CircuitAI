@@ -28,6 +28,10 @@ namespace Global { namespace Commander {
     bool Fallback=true;
     float FallbackMetal=400.f, FallbackRangeScale=2.f, FallbackGroupRadius=400.f;
     float FallbackOffset=120.f, FallbackSearch=2000.f, FallbackHoldSeconds=3.f, FallbackPorcRange=1500.f;
+    // Owner 2026-12-18: "commander defensive behavior ... doesn't avoid attacking commanders that early in game (pre 6
+    // minutes I would say) but instead challenges them". Before FallbackDuelSeconds a commander with at least
+    // FallbackDuelHealth of its health leaves enemy commanders out of its fallback check (their escorts still count).
+    float FallbackDuelSeconds=360.f, FallbackDuelHealth=0.5f;
     float FallbackPrepareSeconds=4.f; // weapon-clear arrival plus time to establish the next line
     // Seconds a mobile enemy sensor lost from sight and radar still blocks a
     // concealed approach; afterwards its position is treated as unknown.

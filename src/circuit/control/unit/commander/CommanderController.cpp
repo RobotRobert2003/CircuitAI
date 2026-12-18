@@ -302,6 +302,7 @@ const control::CConfigTable<CommanderConfig>& ConfigTable() {
         Fall<&BC::groupRadius>("fallback_group_radius",50,2000),Fall<&BC::offset>("fallback_offset",0,600),
         Fall<&BC::search>("fallback_search",300,10000),Fall<&BC::holdSeconds>("fallback_hold_seconds",0,30),
         Fall<&BC::porcRange>("fallback_porc_range",200,5000),
+        Fall<&BC::duelSeconds>("fallback_duel_seconds",0,1800),Fall<&BC::duelHealth>("fallback_duel_health",0,1),
         // D-299 work ladder
         Work<&WC::stationaryAssist>("stationary_assist",0,1),
         Work<&WC::radius>("work_radius",0,3000),Work<&WC::clearance>("work_clearance",0,2000),
@@ -659,6 +660,9 @@ void CCommanderController::Observe(CCircuitUnit* unit,int frame) {
     contacts.clear(); threats.clear(); seeds.clear(); attackers.clear(); submergedContact=false; protectedAfus=-1;
     ++observeSerial; // invalidates the lazy HeavyGroup memo
     nearestDot=-1; visibleReachDps=0; dronesInReach=0; nearestDronePos={-1,0,-1};
+    // Owner 2026-12-18: early in the game a healthy commander challenges enemy commanders instead of falling back.
+    const bool duel=cfg->fallback.duelSeconds>0 && frame<int(cfg->fallback.duelSeconds*FRAMES_PER_SEC)
+        && unit->GetHealthPercent()>=cfg->fallback.duelHealth;
     auto& claims=ai->GetAllyTeam()->GetCommanderShots(); claims.Prune(frame);
     auto world=ai->GetMilitaryManager()->GetRangedWorld();
     auto* api=ai->GetUnitAPI(); auto* def=unit->GetCircuitDef();
@@ -723,7 +727,7 @@ void CCommanderController::Observe(CCircuitUnit* unit,int frame) {
             // A previously identified radar contact keeps its definition; its
             // last known position is conservative for the fallback group.
             auto* known=enemy->GetCircuitDef();
-            if(known && canHit(world->CapabilitiesFor(known)))
+            if(known && canHit(world->CapabilitiesFor(known)) && !(duel && known->IsRoleComm()))
                 attackers.push_back({P(enemy->GetPos()),known->GetCostM()});
             continue;
         }
@@ -753,7 +757,7 @@ void CCommanderController::Observe(CCircuitUnit* unit,int frame) {
         if(c.targetable && !c.blocker) seeds.push_back(int(contacts.size()-1));
         if(enemy->GetUnit()->IsBeingBuilt() || enemy->GetUnit()->IsParalyzed()
             || enemy->GetUnit()->GetRulesParamFloat("disarmed",0)>0) continue;
-        if(canHit(cap)) attackers.push_back({c.pos,c.cost});
+        if(canHit(cap) && !(duel && c.blocker)) attackers.push_back({c.pos,c.cost});   // owner 2026-12-18 early duel
         observeWeapons(id,c,cap);
         // Owner 2026-11-02: a drone whose weapon reaches the commander.
         if(ed->IsDrone()) {

@@ -554,6 +554,10 @@ struct CommanderFallbackConfig {
     float offset=120,search=2000,holdSeconds=3,porcRange=1500;
     float prepareSeconds=4; // safe station arrival/preparation buffer; script/JSON lever
     float goalHoldSeconds=0; // 0: the fallback goal may change every replan
+    // Owner 2026-12-18: before duel_seconds of game time, a healthy commander (health share at least
+    // duel_health) does not fall back from enemy commanders: their metal is left out of the fallback group,
+    // so the commander stands and fights a lone or lightly escorted early commander. Escorts still count.
+    float duelSeconds=0,duelHealth=.5f;
 };
 struct CommanderWorkConfig {
     float stationaryAssist=1; // assist/repair in reach while the current owner holds

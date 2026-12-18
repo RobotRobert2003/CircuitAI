@@ -32,6 +32,7 @@ namespace DefendSalvage {
         bool active = false;
         int members = 0, endedAt = -1, lastFound = -1, opened = -1, lastLog = -100000;
         int rezzes = 0, reclaims = 0;
+        int wreckUntil = -1;            // a wreck crew (Wreck()): no squad, works round a fixed point until then
         array<Bot@> bots;
         array<AIFloat3> trail;
         int lastTrail = -100000;
@@ -241,7 +242,7 @@ namespace DefendSalvage {
         if (ai.frame<nextTick) return;
         nextTick=ai.frame+SECOND;
         if (!On()) { while (crews.length()>0) Close(crews.length()-1,"off"); return; }
-        for (uint i=0; i<crews.length(); ++i) crews[i].active=false;
+        for (uint i=0; i<crews.length(); ++i) crews[i].active=crews[i].wreckUntil>ai.frame;
         // The squads to follow: each driven, launched (or assaulting) defense squad. O(operations x crews).
         for (uint i=0; i<DefensiveGroups::operations.length(); ++i) {
             DefensiveGroups::Operation@ op=DefensiveGroups::operations[i];
@@ -381,6 +382,21 @@ namespace DefendSalvage {
         @b.task=aiBuilderMgr.EnqueueGroupFollow(u.id,96.0f,false,c.follow);
         b.sent=c.follow;
         return b.task;
+    }
+
+    // Owner 2026-12-18: an early enemy commander fight "immediately builds and dispatches or gets traded rezbots to
+    // rez or recover the metal". A crew with no squad, held active for SalvageLingerSeconds round the point where
+    // an intercepted commander's fight ended: it claims, builds or trades for bots like a squad crew (Wanted from
+    // SalvageMin), searches round the point, then lingers on it like any ended crew. One per key. O(crews).
+    void Wreck(const string &in key,const AIFloat3 &in at,int target) {
+        if (!On() || at.x<0.0f) return;
+        for (uint i=0; i<crews.length(); ++i) if (crews[i].key==key) return;
+        Crew@ c=Crew(); c.squad=-1000-target; c.key=key; c.opened=ai.frame; c.lastFound=ai.frame;
+        c.wreckUntil=ai.frame+Global::DefensiveGroups::SalvageLingerSeconds*SECOND;
+        c.members=Global::DefensiveGroups::SalvageMin*AiMax(1,Global::DefensiveGroups::SalvagePerUnits);
+        c.centre=at; c.trail.insertLast(at); c.active=true;
+        crews.insertLast(c);
+        Log("crew "+key+" opened on the commander fight at "+P(at));
     }
 
     void Load() { crews.resize(0); orders.resize(0); nextTick=0; shortfall=0; }

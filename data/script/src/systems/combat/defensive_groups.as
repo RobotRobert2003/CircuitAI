@@ -2003,6 +2003,9 @@ namespace DefensiveGroups {
             if (ended || op.kind==1 && nativeState==7 || op.kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND || op.seen<0
                 || aiMilitaryMgr.BattleSquadSize(op.squad)<0) {
                 if (op.leader==ai.teamId) AiSendMessage(MSG+"|end|"+op.key);
+                // Owner 2026-12-18: the commander is dead (or left): the first responder's rez bots go to where the
+                // fight ended, launched or not, to recover its wrecks. Dives share the intercept's crew key.
+                if (ended && op.leader==ai.teamId && Global::DefensiveGroups::SalvageWreck) DefendSalvage::Wreck("wreck-"+op.target,op.site,op.target);
                 Close(uint(i)); continue;
             }
             if (op.kind==1 && op.leader==ai.teamId && ai.frame-op.lastCall>=3*SECOND) {
