@@ -613,13 +613,13 @@ float CBattleSquads::Value(int squad) const
     return it == squads.end() ? -1.f : it->second.own;
 }
 
-bool CBattleSquads::GroundReachable(const Squad& squad, const AIFloat3& target) const
+bool CBattleSquads::GroundReachable(const Squad& squad, const AIFloat3& target, float range) const
 {
     auto* terrain = ai->GetTerrainManager();
     for (const Member& member : squad.members) {
         CCircuitUnit* unit = ai->GetTeamUnit(member.id);
         if (unit != nullptr && !unit->IsDead()
-            && terrain->CanReachAt(unit, target, 0.f)) return true;
+            && terrain->CanReachAt(unit, target, range)) return true;
     }
     return false;
 }

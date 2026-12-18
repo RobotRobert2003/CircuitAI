@@ -640,7 +640,7 @@ private:
     // Owner 2026-12-06 lane reserve (ReserveSquads.cpp). O(M log M + K x P + K_s x G) per decision for M members,
     // K contacts near the post and porc, P porc, K_s static contacts and G guns (a handful each).
     void DecideReserve(Squad& s, const BattleSquadTemplate& t, const springai::AIFloat3& centre, float own, bool hasUtility, bool hasArtillery, int frame);
-    bool GroundReachable(const Squad& squad, const springai::AIFloat3& target) const;
+    bool GroundReachable(const Squad& squad, const springai::AIFloat3& target, float range = 0.f) const;
     // Owner 2026-12-16 max_detour: the least capable ground lane class among the members (vehicle < bot;
     // hovers, amphibians, ships and aircraft cross water and are left out), -1 none. A squad of all-terrain
     // walkers only is -1 too (owner 12-16: they need no route check). O(M).
