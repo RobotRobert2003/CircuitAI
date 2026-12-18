@@ -447,6 +447,23 @@ namespace CoverageLanes {
         }
         distance=best;return at;
     }
+    // Owner 2026-12-18 (The Tartar Steppe, AI 15 on P16): Progress restricted to the lane between
+    // progress lo and hi. A lane that folds (a spike up to the map edge and back) passes close to
+    // itself; the plain nearest point then jumps back across the fold. O(points).
+    float ProgressWithin(const array<AIFloat3>& in points,const AIFloat3& in p,float lo,float hi,float& out distance) {
+        float best=1e30f,at=AiMax(0.f,lo),walked=0;
+        for(uint i=1;i<points.length();++i) {
+            const AIFloat3 a=points[i-1],b=points[i];
+            const float dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz,len=sqrt(len2);
+            if(walked+len<lo || walked>hi || len<=0){walked+=len;continue;}
+            const float uLo=AiMax(0.f,(lo-walked)/len),uHi=AiMin(1.f,(hi-walked)/len);
+            float u=((p.x-a.x)*dx+(p.z-a.z)*dz)/len2;u=AiMax(uLo,AiMin(uHi,u));
+            const float px=a.x+dx*u-p.x,pz=a.z+dz*u-p.z,d=sqrt(px*px+pz*pz);
+            if(d<best){best=d;at=walked+len*u;}
+            walked+=len;
+        }
+        distance=best;return at;
+    }
     // The point at a progress, and the index of the last vertex at or before it.
     AIFloat3 PointAt(const array<AIFloat3>& in points,float progress,int& out index) {
         index=0;

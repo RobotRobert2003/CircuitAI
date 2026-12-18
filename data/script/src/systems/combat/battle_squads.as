@@ -32,6 +32,14 @@ namespace BattleSquads {
     // the D-127 lane fallback (lanes[]).
     array<int> homeTeams;    // parallel: the lane (team id) the squad belongs to
     array<int> laneTeams;    // parallel: the lane it walks now (homeTeams unless switched)
+    // Owner 2026-12-18 (live Tartar, AI 15's T1 artillery squad stood 3.5 min at the top edge): the squad's
+    // place along the lane it walks, -1 unknown; kept per lane team (laneAtTeam) so a folding lane is walked on.
+    array<float> laneAt;     // parallel
+    array<int> laneAtTeam;   // parallel
+    // owner 2026-12-18: a goal that stays put (within 64 elmos) for GoalHeldLogSeconds is logged with the lead
+    // member and its lane place, so a squad parked mid-lane names its cause in the infolog.
+    array<AIFloat3> heldGoal; // parallel
+    array<int> heldSince;     // parallel: frame the goal came to rest, -1 unknown
     array<bool> committedPush; // Brush conversion: clear its lane, then reuse the lane/corridor chain
     // Owner 2026-12-03: lane chaining (Chain*, settings/shared/battle_squads.as)
     const int CHAIN_NONE = -1, CHAIN_LANE = 0, CHAIN_CORRIDOR = 1;
@@ -69,6 +77,8 @@ namespace BattleSquads {
         lanes.insertLast(-1); switchedAt.insertLast(-1); nextCheck.insertLast(ai.frame + SECOND * (1 + squad % 10));
         const int home = HomeLane(first);
         homeTeams.insertLast(home); laneTeams.insertLast(home);
+        laneAt.insertLast(-1.0f); laneAtTeam.insertLast(-1);
+        heldGoal.insertLast(first); heldSince.insertLast(-1);
         GenericHelpers::LogUtil("[BattleSquads] squad " + squad + " walks " + (home < 0 ? "the D-127 lane (no FRONT lane published)"
             : (home == ai.teamId ? "our own lane" : "team " + home + "'s lane")), 1);
         committedPush.insertLast(false);
@@ -116,6 +126,50 @@ namespace BattleSquads {
             if (at >= len) break;
         }
         return best;
+    }
+    // A goal held GoalHeldLogSeconds: one line per period while it stays (O(lane points) then, else O(1)).
+    void LogHeld(uint i, CCircuitUnit@ m, array<AIFloat3>@ path, const AIFloat3 &in goal, bool dive, bool chained) {
+        if (heldSince[i] < 0 || goal.SqDistance2D(heldGoal[i]) > 64.0f * 64.0f) { heldGoal[i] = goal; heldSince[i] = ai.frame; return; }
+        const int held = (ai.frame - heldSince[i]) / SECOND;   // Update runs once a second: one line per period
+        if (held < Global::BattleSquads::GoalHeldLogSeconds || held % Global::BattleSquads::GoalHeldLogSeconds != 0) return;
+        const AIFloat3 p = m.GetPos(ai.frame);
+        string place = "";
+        if (path !is null) { float off; const float at = CoverageLanes::Progress(path, p, off);
+            place = " place " + int(laneAt[i]) + " (nearest " + int(at) + ", " + int(off) + " off)"; }
+        GenericHelpers::LogUtil("[BattleSquads] squad " + ids[i] + " goal held " + held + " s at ("
+            + int(goal.x) + ", " + int(goal.z) + "): order " + aiMilitaryMgr.BattleSquadOrder(ids[i]) + ", lead " + m.id + " at ("
+            + int(p.x) + ", " + int(p.z) + ")" + place + ", lane " + laneTeams[i] + (dive ? ", dive" : "") + (chained ? ", chained" : ""), 1);
+    }
+
+    // Owner 2026-12-18 (live Tartar, AI 15 on P16): the squad's place on the lane it walks. Its lane ran up
+    // a spike to the map's top edge at (9776,144) and back, and its T1 artillery squad stood at the spike
+    // from 11:30 to 14:10 (cause not reproduced in headless games on that lane; LogHeld traces the next one).
+    // On a folding lane the nearest lane point can lie back across the fold (headless 12-18: squads of
+    // six AIs, 700 to 1,500 elmos back), which pulls the goal back. The place is searched only from
+    // LaneTrackBack behind the last one to LaneTrackAhead ahead of it, so it never jumps back across a
+    // fold; when the squad stands far from that stretch (more than LaneTrackSlack farther than from the
+    // lane's nearest point: sent home, moved off), it takes the nearest point again. O(points).
+    float LaneProgress(uint i, array<AIFloat3>@ path, const AIFloat3 &in pos, float &out off) {
+        float at = CoverageLanes::Progress(path, pos, off);
+        const float last = laneAt[i];
+        if (last >= 0.0f && laneAtTeam[i] == laneTeams[i] && Global::BattleSquads::LaneTrackAhead > 0.0f) {
+            float near;
+            const float kept = CoverageLanes::ProgressWithin(path, pos, last - Global::BattleSquads::LaneTrackBack,
+                last + Global::BattleSquads::LaneTrackAhead, near);
+            if (near <= off + Global::BattleSquads::LaneTrackSlack) {
+                if (kept > at + Global::BattleSquads::LaneAhead) {
+                    int64 logged = -1000000;
+                    if (!joinLogAt.get("t" + ids[i], logged) || int64(ai.frame) - logged >= int64(30 * SECOND)) {
+                        joinLogAt.set("t" + ids[i], int64(ai.frame));
+                        GenericHelpers::LogUtil("[BattleSquads] squad " + ids[i] + " keeps its place " + int(kept)
+                            + " on the lane; the nearest point " + int(at) + " lies back across a fold", 1);
+                    }
+                }
+                at = kept; off = near;
+            }
+        }
+        laneAt[i] = at; laneAtTeam[i] = laneTeams[i];
+        return at;
     }
     // A land route over LaneMaxDetour x the straight line (floored at LaneDetourMinDistance). No route or unknown: false.
     bool Circuitous(float route, float straight) {
@@ -203,6 +257,8 @@ namespace BattleSquads {
         chainKind.removeAt(i); chainId.removeAt(i); chainReverse.removeAt(i); chainEnd.removeAt(i);
         chainRetry.removeAt(i); chainHeldSince.removeAt(i); reached.removeAt(i);
         homeTeams.removeAt(i); laneTeams.removeAt(i);
+        laneAt.removeAt(i); laneAtTeam.removeAt(i);
+        heldGoal.removeAt(i); heldSince.removeAt(i);
     }
 
     // AiUpdate (every 30 frames): O(tracked squads), one objective query each.
@@ -267,7 +323,7 @@ namespace BattleSquads {
             } else if (path !is null) {
                 // owner 2026-11-30: down its lane, LaneAhead elmos past the squad's place on it
                 float off;
-                float at = CoverageLanes::Progress(path, m.GetPos(ai.frame), off);
+                float at = LaneProgress(uint(i), path, m.GetPos(ai.frame), off);
                 int index;
                 // owner 2026-12-16 circuitous routes: a place on the lane across water joins the lane where the squad
                 // reaches it by land
@@ -285,6 +341,7 @@ namespace BattleSquads {
                                     + " (" + int(best) + " elmos) instead of across " + int(off) + " (land " + int(r) + ")", 1);
                             }
                             at = join;
+                            laneAt[i] = at;
                         }
                     }
                 }
@@ -295,6 +352,7 @@ namespace BattleSquads {
             } else goal = Military::AiGroundObjective(m, goals[i]);
             goals[i] = goal;
             aiMilitaryMgr.BattleSquadGoal(squad, goal);
+            if (Global::BattleSquads::GoalHeldLogSeconds > 0) LogHeld(uint(i), m, path, goal, dive, chained);
         }
     }
 
@@ -684,6 +742,8 @@ namespace BattleSquads {
     void Load() {
         ids.resize(0); goals.resize(0); lanes.resize(0); switchedAt.resize(0); nextCheck.resize(0);
         homeTeams.resize(0); laneTeams.resize(0);
+        laneAt.resize(0); laneAtTeam.resize(0);
+        heldGoal.resize(0); heldSince.resize(0);
         committedPush.resize(0);
         chainKind.resize(0); chainId.resize(0); chainReverse.resize(0); chainEnd.resize(0);
         chainRetry.resize(0); chainHeldSince.resize(0); reached.resize(0);

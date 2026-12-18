@@ -24,6 +24,16 @@ namespace BattleSquads {
     // LaneSampleStep elmos.
     float LaneAhead = 700.0f;
     float LaneSampleStep = 400.0f;
+    // Owner 2026-12-18 (live Tartar, AI 15's artillery squad parked at a lane spike on the top edge): the
+    // squad's place on its lane is searched from LaneTrackBack behind its last place to LaneTrackAhead
+    // ahead (read every second), so it never jumps back across a lane that folds (0: it only moves on);
+    // more than LaneTrackSlack farther from that stretch than from the lane's nearest point (withdrawn,
+    // sent home, a new lead member), it takes the nearest point again. LaneTrackAhead 0 = off.
+    float LaneTrackBack = 0.0f;
+    float LaneTrackAhead = 1500.0f;
+    float LaneTrackSlack = 400.0f;
+    // Owner 2026-12-18: log a squad whose goal stayed put this long (lead member, lane place, order); 0 = off.
+    int GoalHeldLogSeconds = 60;
     // Owner 2026-12-03: lane chaining. A squad whose leading member comes within ChainArriveRadius
     // of the end of the lane it attacks (its own lane, a lane it switched to, or a chained lane)
     // then attacks, one after another, the other ground lanes near it: nearest first (distance from
