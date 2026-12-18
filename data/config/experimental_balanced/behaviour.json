@@ -179,15 +179,12 @@
         // is over 1.75 x the straight line beyond 600 elmos (BattleSquads.h max_detour; the default of every template)
         "max_detour": 1.75, "detour_min_distance": 600,
         // owner 2026-12-18 (Forge AI 15: 4 Starlight + 4 Ambassador dithered ~6 min; "advantages are not seized quickly"):
-        // the artillery rules of t1_vehicle_artillery, for this battlegroup only: withdraw only from 2.5 x our value
-        // (no momentum fall-back), an enemy is a threat only once a gun stands inside its true reach, a pull-back is
-        // one 300-500 elmo leg from where the guns stood (never a walk home), a lost aim is kept 10 s, a stalled squad
-        // is re-sent. Shelling is judged by our longest gun, strategic shooters (reach over 2,500) and unseen spots
+        // with no_retreat above: an enemy is a threat only once a gun stands inside its true reach, a lost aim is kept
+        // 10 s, a stalled squad is re-sent. Shelling is judged by our longest gun, strategic shooters (reach over 2,500) and unseen spots
         // past seek_radius are ignored, the gun line holds while the aim is in reach (moves forward at once, sideways or
         // back at most every correction_seconds), and recruits farther than 1,200 from the squad walk in without
         // pulling it back (BattleSquads.h)
-        "overwhelm_ratio": 2.5, "static_reach_margin": 0, "mobile_reach_margin": 0,
-        "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 12, "target_memory_seconds": 10, "stall_seconds": 30,
+        "static_reach_margin": 0, "mobile_reach_margin": 0, "target_memory_seconds": 10, "stall_seconds": 30,
         "shelled_by_guns": 1, "shelled_max_reach": 2500, "gun_line_hold": 1, "join_radius": 1200,
         "break_size": 0, "size_max": 96, "merge_radius": 0, "home_radius": 1200,
         "ghost_margin": 50, "ghost_max_range": 1500, "period": 1, "log": 1
