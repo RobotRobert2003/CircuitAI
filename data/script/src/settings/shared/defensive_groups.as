@@ -164,15 +164,21 @@ namespace Global { namespace DefensiveGroups {
     bool InterceptMergesBrush = true;
     // Owner 2026-12-18 (Moonshine Run quejour, Pawn Retreat Vic/Aslan: commander pushes deep into our lanes while
     // our raider waves (FrontTankMass/FrontOpener batches, native raid squads) were elsewhere): "converting
-    // nearby/within half a map raider groups into commander hunting commander-intercept battlegroups bearing down
-    // on the commander". While a Commander Intercept is open, every HuntPullSeconds each AI (a responder, or any
-    // other AI that has such a group in range: it then opens its own share of the operation) moves its raider
-    // groups (native RAID / ATTACK squad tasks, plus a FrontOpener batch still gathering) whose centre stands within
-    // HuntMapShare x the longer map side of the commander into that intercept battlegroup, each group whole, before
-    // and after launch. Add's reach and long-path checks still apply per unit. false = off.
-    bool InterceptHunt = true;
-    float HuntMapShare = 0.5f;
-    int HuntPullSeconds = 5;
+    // nearby/within half a map raider groups into commander hunting ... battlegroups bearing down on the commander",
+    // then "a similar battlegroup to commander-intercept but named differently since it involves an earlier attack
+    // and a mostly unescorted commander, or lightly escorted commander. It should dive commanders like
+    // commander-intercept". Commander Dive: when the first responder calls a Commander Intercept before
+    // DiveEarlySeconds of game time, or on a commander escorted by at most DiveMaxEscort armed ground units, it also
+    // calls a Commander Dive ("dive-<commander>", its own battlegroup). Every AI that has a raider group (native RAID /
+    // ATTACK squad task, or a FrontOpener batch still gathering) whose centre stands within DiveMapShare x the
+    // longer map side of the commander opens its share and moves those groups in whole, every DivePullSeconds,
+    // before and after launch. A dive takes only raider groups (no lane squads, standing units or bot requests);
+    // it musters, launches and dives like Commander Intercept. The intercept itself no longer takes raider groups.
+    bool CommanderDive = true;
+    float DiveMapShare = 0.5f;
+    int DivePullSeconds = 5;
+    int DiveEarlySeconds = 360;
+    int DiveMaxEscort = 4;
     // Owner 2026-12-11: "ignore ... threats from unreachable or long-pathing land bases by land": a FRONT seat
     // whose land route to the site is over ResponseMaxDetour x the straight line (and the line over
     // ResponseDetourMinDistance) never answers it; no seat left = the threat is ignored. 0 = off.
