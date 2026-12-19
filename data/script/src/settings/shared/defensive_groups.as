@@ -156,6 +156,16 @@ namespace Global { namespace DefensiveGroups {
     int GatherLossBack = 3;
     float GatherFallBack = 500.0f;
     int GatherFallSteps = 3;
+    // Owner 2026-12-19 (same arena: the commander stood ~1,200 behind its push as an unidentified radar dot, so
+    // no intercept opened until 8:45): native reports the nearest unidentified ground dot behind a brush push
+    // (within intercept_contact_radius); one fast unit (ProbeMaxCost or cheaper; else the fastest member of a
+    // Brush Guard keeping ProbeMinMembers) goes to look, for at most ProbeSeconds, one probe at a time, the next
+    // no sooner than ProbeCooldownSeconds after the last start. ProbeSeconds 0 = off.
+    int ProbeSeconds = 60;
+    int ProbeLostSeconds = 10;
+    int ProbeCooldownSeconds = 20;
+    float ProbeMaxCost = 400.0f;
+    int ProbeMinMembers = 4;
     // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
     // once, brush-10, brush-12, comm-27111 and comm-9538, each in its own squad with its own leader and launch
     // clock, so part of an army held at a rally while another part attacked; team 12's main army never joined

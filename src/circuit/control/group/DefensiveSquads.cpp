@@ -104,10 +104,16 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
     const int interceptTemplate=TemplateIndex("commander_intercept");
     const float commanderRadius=interceptTemplate>=0
         ? std::max(radius,templates[interceptTemplate].interceptContactRadius) : radius;
+    const bool commanderLog=frame%(30*FRAMES_PER_SEC)<3*FRAMES_PER_SEC;
+    int commanderRows=0;
     for(const auto& c:contacts) {
         const auto* commander=c.def ? c.def : c.seenDef;
-        if(c.ghost || !c.mobile || !commander || !commander->IsEnemyRoleAny(CCircuitDef::COMM) || Underwater(c)
-            || InSea(c.pos,seaDepth) || defensive::Progress(P(c.pos),P(home),P(enemy))>boundary) continue;
+        if(c.ghost || !c.mobile || !commander || !commander->IsEnemyRoleAny(CCircuitDef::COMM)) continue;
+        // Owner 2026-12-19 diagnostic (once per 30 s window): why a commander in sight is not an intercept target.
+        if(commanderLog) ai->LOG("DEFENSE: commander %i at %.0f,%.0f progress=%.3f los=%i underwater=%i sea=%i frame=%i",
+            c.id,c.pos.x,c.pos.z,defensive::Progress(P(c.pos),P(home),P(enemy)),int(c.los),int(Underwater(c)),
+            int(InSea(c.pos,seaDepth)),frame);
+        if(Underwater(c) || InSea(c.pos,seaDepth) || defensive::Progress(P(c.pos),P(home),P(enemy))>boundary) continue;
         world->Nearby(c.pos,commanderRadius,nearby);
         int escorts=0,kills=0; float metal=0.f;
         // Probe only this commander and its local escorts, rather than
@@ -128,7 +134,9 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
                 || InSea(e.pos,seaDepth)) continue;
             ++escorts; metal+=escort->GetCostM(); lostTo(e.id);
         }
+        if(commanderLog) ai->LOG("DEFENSE: commander %i escorts=%i kills=%i radius=%.0f frame=%i",c.id,escorts,kills,commanderRadius,frame);
         if(escorts>0 && kills>0) {
+            ++commanderRows;
             if(emitted++) result<<';';
             result<<"1|"<<c.id<<'|'<<c.pos.x<<'|'<<c.pos.z<<'|'<<metal<<'|'<<escorts;
         }
@@ -236,6 +244,27 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
                 }
                 if(emitted++) result<<';';
                 result<<"2|-1|"<<at.x<<'|'<<at.z<<'|'<<metal<<'|'<<count;
+                // Owner 2026-12-19 (Moonshine replay-copy arena: the commander stood ~1,200 behind its Centurions as
+                // an unidentified radar dot, so no intercept opened until our units happened to see it at 8:45):
+                // with no commander row, report the nearest unidentified ground dot (or one last seen as a
+                // commander) deeper than the push and within intercept_contact_radius of it, as
+                // "4|id|x|z|distance|0", so script can send a probe to identify it. One Nearby query per brush
+                // row (every 3 s). Script decides whether to act.
+                if(commanderRows==0 && interceptTemplate>=0 && templates[interceptTemplate].interceptContactRadius>0.f) {
+                    const float reach=templates[interceptTemplate].interceptContactRadius;
+                    const float atProgress=defensive::Progress(P(at),P(home),P(enemy));
+                    world->Nearby(at,reach,nearby);
+                    const CRangedWorld::Contact* dot=nullptr; float best=std::numeric_limits<float>::max();
+                    for(int i:nearby) {
+                        const auto& c=contacts[i];
+                        if(c.def || c.ghost || !c.mobile || c.airDot || !onLand(c.pos)) continue;
+                        if(c.seenDef && !c.seenDef->IsEnemyRoleAny(CCircuitDef::COMM)) continue;
+                        const float d2=c.pos.SqDistance2D(at);
+                        if(d2>reach*reach || d2<400.f*400.f || defensive::Progress(P(c.pos),P(home),P(enemy))<=atProgress) continue;
+                        if(d2<best) { best=d2; dot=&c; }
+                    }
+                    if(dot) result<<";4|"<<dot->id<<'|'<<dot->pos.x<<'|'<<dot->pos.z<<'|'<<std::sqrt(best)<<"|0";
+                }
             }
         }
     }

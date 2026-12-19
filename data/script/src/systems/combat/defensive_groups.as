@@ -88,6 +88,11 @@ namespace DefensiveGroups {
     int artyHaltUntil = -1, artyHaltAsked = -1;
     bool artyHaltCached = false, artyHaltLogged = false;
     string artyHaltWhy = "";
+    // Owner 2026-12-19 (Moonshine replay-copy arena): one probe battlegroup (-1 none) sent to identify the
+    // unidentified radar dot standing behind a brush push (native row kind 4), its unit, the dot, when it left,
+    // when native last reported the dot, and when the next probe may go.
+    int probeSquad = -1, probeUnit = -1, probeDot = -1, probeStart = -1, probeSeen = -1, probeNext = 0;
+    AIFloat3 probeAt(-1.0f,0.0f,-1.0f);
 
     void Log(const string &in s) { GenericHelpers::LogUtil("[DefensiveGroups] " + s, 1); }
     bool Enabled() { return Global::DefensiveGroups::Enabled; }
@@ -1520,6 +1525,75 @@ namespace DefensiveGroups {
             }
         }
     }
+    // Owner 2026-12-19 (Moonshine replay-copy arena: the commander stood ~1,200 behind its Centurions as an
+    // unidentified radar dot; no intercept opened until our units happened to see it at 8:45). Native reports the
+    // nearest such dot behind a brush push (row kind 4); one fast unit goes to look, so an identified commander
+    // opens the normal Commander Intercept (which then takes over the Brush Guard). The unit is a free army unit
+    // (ProbeMaxCost or cheaper, fastest) or, failing that, the fastest member of a Brush Guard that keeps
+    // ProbeMinMembers. O(army + brush members) per probe start, at most once per ProbeCooldownSeconds.
+    bool HasIntercept() {
+        for (uint i=0; i<operations.length(); ++i) if (operations[i].kind==1) return true;
+        return false;
+    }
+    void ProbeDot(int dot,const AIFloat3 &in at,float behind) {
+        if (Global::DefensiveGroups::ProbeSeconds<=0 || HasIntercept()) return;
+        probeSeen=ai.frame;
+        if (probeSquad>=0) {
+            if (dot!=probeDot || probeAt.SqDistance2D(at)>100.0f*100.0f) {
+                probeDot=dot; probeAt=at; aiMilitaryMgr.BattleSquadGoal(probeSquad,at);
+            }
+            return;
+        }
+        if (ai.frame<probeNext) return;
+        probeNext=ai.frame+Global::DefensiveGroups::ProbeCooldownSeconds*SECOND;
+        CCircuitUnit@ best=null; Operation@ from=null; float speed=0.0f;
+        for (uint i=0; i<army.length(); ++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
+            if (u is null || !Eligible(u,false) || u.circuitDef.GetCostM()>Global::DefensiveGroups::ProbeMaxCost) continue;
+            if (Global::DefensiveGroups::InterceptSkip.find(u.circuitDef.GetName())>=0) continue;
+            if (u.circuitDef.GetSpeed()<=speed || !aiTerrainMgr.CanReachAt(u,at,250.0f)) continue;
+            @best=u; speed=u.circuitDef.GetSpeed();
+        }
+        if (best is null) for (uint i=0; i<operations.length(); ++i) {
+            Operation@ op=operations[i];
+            if (op.kind!=2 || int(op.members.length())<Global::DefensiveGroups::ProbeMinMembers) continue;
+            for (uint k=0; k<op.members.length(); ++k) {
+                CCircuitUnit@ u=ai.GetTeamUnit(op.members[k]);
+                if (u is null || u.circuitDef.GetCostM()>Global::DefensiveGroups::ProbeMaxCost || u.circuitDef.GetSpeed()<=speed) continue;
+                if (aiMilitaryMgr.BattleSquadOf(u.id)!=op.squad || !aiTerrainMgr.CanReachAt(u,at,250.0f)) continue;
+                @best=u; @from=op; speed=u.circuitDef.GetSpeed();
+            }
+        }
+        if (best is null) { Log("probe: no unit to look at the dot "+dot+" at ("+int(at.x)+","+int(at.z)+"), "+int(behind)+" behind the push"); return; }
+        string tmpl=Global::DefensiveGroups::InterceptLaneTemplate;
+        if (!BattleSquads::Has(tmpl)) tmpl=Global::DefensiveGroups::BrushTemplate;
+        const int squad=aiMilitaryMgr.BattleSquadCreate(tmpl,"Probe",best.GetPos(ai.frame));
+        if (squad<0) return;
+        if (from !is null) {
+            if (!aiMilitaryMgr.BattleSquadRemove(from.squad,best)) { aiMilitaryMgr.BattleSquadRelease(squad); return; }
+            const int k=from.members.find(best.id); if (k>=0) from.members.removeAt(uint(k));
+        }
+        if (!aiMilitaryMgr.BattleSquadAdd(squad,best)) { aiMilitaryMgr.BattleSquadRelease(squad); return; }
+        aiMilitaryMgr.BattleSquadLaunch(squad);
+        aiMilitaryMgr.BattleSquadGoal(squad,at);
+        probeSquad=squad; probeUnit=best.id; probeDot=dot; probeAt=at; probeStart=ai.frame;
+        Log("probe: "+best.circuitDef.GetName()+" "+best.id+(from !is null ? " from "+from.key : "")+" goes to look at the dot "
+            +dot+" at ("+int(at.x)+","+int(at.z)+"), "+int(behind)+" behind the push");
+    }
+    // Once a second: the probe ends when its unit dies, an intercept opens, native stops reporting the dot for
+    // ProbeLostSeconds, or after ProbeSeconds. O(1).
+    void ProbeTick() {
+        if (probeSquad<0) return;
+        string why="";
+        if (ai.GetTeamUnit(probeUnit) is null || aiMilitaryMgr.BattleSquadSize(probeSquad)<=0) why="its unit is gone";
+        else if (HasIntercept()) why="a Commander Intercept opened";
+        else if (ai.frame-probeSeen>Global::DefensiveGroups::ProbeLostSeconds*SECOND) why="the dot is no longer reported";
+        else if (ai.frame-probeStart>Global::DefensiveGroups::ProbeSeconds*SECOND) why="time is up";
+        if (why=="") return;
+        if (aiMilitaryMgr.BattleSquadSize(probeSquad)>=0) aiMilitaryMgr.BattleSquadRelease(probeSquad);
+        Log("probe of dot "+probeDot+" ended after "+((ai.frame-probeStart)/SECOND)+" s: "+why);
+        probeSquad=-1; probeUnit=-1; probeDot=-1;
+    }
     // Owner 2026-12-19 (Moonshine replay-copy arena): until launch, script owns the rally. The rally made at open
     // (SafeRally) stays put however the site moves, fallSteps x GatherFallBack further toward our start, then out of
     // enemy threat. Every RallyRepinSeconds per unlaunched operation that created its squad: O(RallyThreatSteps)
@@ -2293,10 +2367,12 @@ namespace DefensiveGroups {
                 const array<string>@ rows=observations.split(";");
                 for (uint i=0; i<rows.length(); ++i) {
                     const array<string>@ p=rows[i].split("|"); if (p.length()!=6) continue;
+                    if (parseInt(p[0])==4) { ProbeDot(parseInt(p[1]),AIFloat3(parseFloat(p[2]),0.0f,parseFloat(p[3])),parseFloat(p[4])); continue; }
                     Call(parseInt(p[0]),parseInt(p[1]),AIFloat3(parseFloat(p[2]),0.0f,parseFloat(p[3])),parseFloat(p[4]),parseInt(p[5]));
                 }
             }
         }
+        ProbeTick();
         for (int i=int(operations.length())-1; i>=0; --i) {
             if (uint(i)>=operations.length()) continue; // an ended intercept took its sharers with it (EndShared)
             Operation@ op=operations[i];
