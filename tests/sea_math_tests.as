@@ -5,6 +5,18 @@ void test_naval_endpoints_reject_map_corner_and_invalid_water() {
     Check(!SeaMath::NavalEndpointValid(3136,6496,8192,8192,-7,0,0,64));
     Check(!SeaMath::NavalEndpointValid(3136,6496,8192,8192,-20,1,0,64));
 }
+void test_sea_checkpoints_keep_lane_spacing_and_choose_behind_the_fleet() {
+    Check(SeaMath::CheckpointSpaced(.2f,-1.0f,.2f,.06f));
+    Check(!SeaMath::CheckpointSpaced(.19f,-1.0f,.2f,.06f));
+    Check(!SeaMath::CheckpointSpaced(.25f,.2f,.2f,.06f));
+    Check(SeaMath::CheckpointSpaced(.26f,.2f,.2f,.06f));
+    array<float> checkpoints={.2f,.36f,.61f,.82f};
+    Check(SeaMath::CheckpointBehind(checkpoints,.19f)==-1);
+    Check(SeaMath::CheckpointBehind(checkpoints,.2f)==0);
+    Check(SeaMath::CheckpointBehind(checkpoints,.6f)==1);
+    Check(SeaMath::CheckpointBehind(checkpoints,.81f)==2);
+    Check(SeaMath::CheckpointBehind(checkpoints,.99f)==3);
+}
 void test_t1_submarine_stream_waits_for_completed_fusions() {
     Check(SeaMath::T1SubmarineStreamReady(true,true,0,0));
     Check(!SeaMath::T1SubmarineStreamReady(true,true,0,2));
@@ -643,6 +655,13 @@ void test_capital_ships_follow_the_cruiser_core() {
     Check(SeaMath::CapitalTarget(7,4,3,3)==2);
     Check(SeaMath::CapitalTarget(40,4,3,3)==3);
     Check(SeaMath::CapitalTarget(9,4,0,3)==0);
+    Check(SeaMath::FlagshipReady(8000,10,2,0,1,10,2,8000,true,true));
+    Check(SeaMath::FlagshipReady(8000,10,2,1,2,10,2,8000,true,true));
+    Check(!SeaMath::FlagshipReady(8000,10,2,2,2,10,2,8000,true,true));
+    Check(SeaMath::FlagshipCycleReady(0,0,-1,5,1));
+    Check(!SeaMath::FlagshipCycleReady(1,4,0,5,1));
+    Check(SeaMath::FlagshipCycleReady(1,5,0,5,1));
+    Check(SeaMath::FlagshipCycleReady(1,10,0,5,2));
     Check(SeaMath::FlagshipReady(12000,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(11999,15,5,0,1,15,5,12000,true,true));
     Check(!SeaMath::FlagshipReady(20000,14,5,0,1,15,5,12000,true,true));

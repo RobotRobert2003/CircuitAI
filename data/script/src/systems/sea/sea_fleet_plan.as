@@ -13,6 +13,7 @@
 // Cost per factory ask: three def lookups and pending counts, three layout
 // ints in phase two; at most three recruit attempts. No unit scan.
 namespace SeaFleetPlan {
+    int flagshipLogFrame=-100000;
     string CruiserName(const string &in side) { return UnitHelpers::GetNavalT2DestroyerNameForSide(side); }
     string MissileName(const string &in side) { return UnitHelpers::GetNavalMissileShipNameForSide(side); }
     string BattleshipName(const string &in side) {
@@ -36,6 +37,8 @@ namespace SeaFleetPlan {
     // production stream after the threshold, not the whole standing fleet.
     int Queued(int hull) { return aiTerrainMgr.GetLayoutInt("sea.fleet.phase2."+hull,0); }
     void NoteQueued(int hull) { aiTerrainMgr.SetLayoutInt("sea.fleet.phase2."+hull,Queued(hull)+1); }
+    int PhaseQueued() { return Queued(SeaMath::FleetCruiser)+Queued(SeaMath::FleetMissile)
+        +Queued(SeaMath::FleetBattleship); }
     int Allowed(CCircuitUnit@ yard,CCircuitDef@ d,int hull) {
         return d !is null && d.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(d) ? 1<<hull : 0;
     }
@@ -62,72 +65,84 @@ namespace SeaFleetPlan {
             +" subs="+Have(sub),1);
         return task;
     }
-    // Owner 2026-12-14: the flagship gate lived only in SeaComposition::Select,
-    // which a T2 yard never reaches under RR04 (this plan always has a hull),
-    // so 15 sneaky-coast games built none. Ask it here, ahead of the hulls.
-    // Gates unchanged in kind (FlagshipReady): completed cruisers and
-    // battleships, fleet metal, holding the water, no sub threat; the
-    // flagship count stays under MaxFlagships and RR04HeavyAllowed (one heavy
-    // hull at a time) applies through Recruit. Names (units.json): armepoch
-    // Epoch, corblackhy Black Hydra, leganavyflagship Neptune,
-    // leganavyartyship Corinth. Cost: four def lookups, no unit scan.
     IUnitTask@ Flagship(CCircuitUnit@ yard,const string &in side) {
-        array<string> names={side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship"};
+        if (yard is null || !Global::RoleSettings::Sea::CapitalShips
+            || !UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName())) return null;
+        array<string> names={side=="armada" ? "armepoch"
+            : side=="cortex" ? "corblackhy" : "leganavyflagship"};
         if (side=="legion") names.insertLast("leganavyartyship");
-        CCircuitDef@ pick=null;
-        int flagships=0, smallest=1000000;
+        CCircuitDef@ flagship=null;
+        int flagships=0, smallest=1000000000;
         for (uint i=0;i<names.length();++i) {
-            CCircuitDef@ d=ai.GetCircuitDef(names[i]);
-            if (d is null || !d.IsAvailable(ai.frame) || !yard.circuitDef.CanBuild(d)) continue;
-            const int n=Have(d);
-            flagships+=n;
-            if (n<smallest) { smallest=n; @pick=d; }
+            CCircuitDef@ candidate=ai.GetCircuitDef(names[i]);
+            if (candidate is null) continue;
+            const int count=candidate.count+aiFactoryMgr.GetPendingRecruitCount(candidate);
+            flagships+=count;
+            if (count<smallest) { smallest=count; @flagship=candidate; }
         }
-        if (pick is null) return null;
-        // Owner 2026-12-14: a finished fusion reactor of any kind is also
-        // required: Naval Fusion Reactor (armuwfus/coruwfus/leganavalfusion),
-        // Fusion Reactor (armfus/corfus/legfus), Cloakable Fusion Reactor
-        // armckfus, or Advanced Fusion Reactor (armafus/corafus/legafus).
-        array<string> fusionNames={"armuwfus","coruwfus","leganavalfusion","armfus","corfus","legfus",
-            "armckfus","armafus","corafus","legafus"};
-        int fusions=0;
-        for (uint i=0;i<fusionNames.length();++i) {
-            CCircuitDef@ f=ai.GetCircuitDef(fusionNames[i]);
-            if (f !is null) fusions+=AiMax(0,f.count-aiBuilderMgr.GetUnfinishedCount(f));
-        }
-        if (fusions<Global::RoleSettings::Sea::FlagshipRequiredFusions) return null;
+        const string name=flagship is null ? names[0] : flagship.GetName();
         CCircuitDef@ cruiser=ai.GetCircuitDef(CruiserName(side));
         CCircuitDef@ battleship=ai.GetCircuitDef(BattleshipName(side));
-        const int cruisers=Finished(cruiser);
-        const int battleships=Finished(battleship);
-        const bool subSafe=SeaComposition::EnemySubMetal()<Global::RoleSettings::Sea::SiegeMaxEnemySubMetal;
-        if (!SeaMath::FlagshipReady(SeaCombat::fleet,cruisers,battleships,flagships,
-                Global::RoleSettings::Sea::MaxFlagships,
+        const int completedCruisers=cruiser is null ? 0
+            : AiMax(0,cruiser.count-aiBuilderMgr.GetUnfinishedCount(cruiser));
+        const int completedBattleships=battleship is null ? 0
+            : AiMax(0,battleship.count-aiBuilderMgr.GetUnfinishedCount(battleship));
+        const int maximum=Global::RoleSettings::Sea::MaxFlagships*int(names.length());
+        const int cycleUnits=AiMax(1,Global::RoleSettings::Sea::FleetPhaseTwoCruisers
+            +Global::RoleSettings::Sea::FleetPhaseTwoMissileShips
+            +Global::RoleSettings::Sea::FleetPhaseTwoBattleships);
+        const int phaseQueued=PhaseQueued();
+        int phaseAtLast=aiTerrainMgr.GetLayoutInt("sea.fleet.lastFlagshipCycle",-1);
+        if (flagships>0 && phaseAtLast<0) {
+            phaseAtLast=phaseQueued;
+            aiTerrainMgr.SetLayoutInt("sea.fleet.lastFlagshipCycle",phaseAtLast);
+        }
+        const bool cycleReady=SeaMath::FlagshipCycleReady(flagships,phaseQueued,
+            phaseAtLast,cycleUnits,
+            AiMax(1,AiMin(2,Global::RoleSettings::Sea::FlagshipFleetCycles)));
+        const float enemySub=SeaComposition::EnemySubMetal();
+        const float antiSub=SeaComposition::AntiSubMetal();
+        const bool holding=SeaEconomy::HoldingWater();
+        const bool subSafe=SeaMath::CapitalSubSafe(enemySub,antiSub,
+            Global::RoleSettings::Sea::SiegeMaxEnemySubMetal,
+            Global::RoleSettings::Sea::FlagshipSubCoverRatio);
+        const bool ready=flagship !is null && flagship.IsAvailable(ai.frame)
+            && yard.circuitDef.CanBuild(flagship)
+            && cycleReady
+            && SeaMath::FlagshipReady(SeaCombat::fleet,completedCruisers,
+                completedBattleships,flagships,maximum,
                 Global::RoleSettings::Sea::FlagshipRequiredCruisers,
                 Global::RoleSettings::Sea::FlagshipRequiredBattleships,
-                Global::RoleSettings::Sea::FlagshipFleetMetal,SeaEconomy::HoldingWater(),subSafe))
+                Global::RoleSettings::Sea::FlagshipFleetMetal,holding,subSafe);
+        if (!ready) {
+            if (ai.frame-flagshipLogFrame>=30*SECOND) {
+                flagshipLogFrame=ai.frame;
+                GenericHelpers::LogUtil("[SEA][Capital] flagship hold name="+name
+                    +" fleet="+int(SeaCombat::fleet)
+                    +" cruisers="+completedCruisers
+                    +" battleships="+completedBattleships
+                    +" existing="+flagships
+                    +" cycles="+(phaseQueued-phaseAtLast)+"/"+cycleUnits
+                        *AiMax(1,AiMin(2,Global::RoleSettings::Sea::FlagshipFleetCycles))
+                    +" water="+(holding ? 1 : 0)
+                    +" antiSub="+int(antiSub)+" enemySub="+int(enemySub),1);
+            }
             return null;
-        IUnitTask@ task=SeaFactories::Recruit(yard,pick,Task::RecruitType::FIREPOWER);
-        if (task !is null) GenericHelpers::LogUtil("[SEA][Capital] flagship "+pick.GetName()+" fleet="+SeaCombat::fleet
-            +" cruisers="+cruisers+" battleships="+battleships+" fusions="+fusions+" flagships="+flagships,1);
-        return task;
-    }
-    // Finished hulls only: a hull still in the yard's build frame is left out.
-    int Finished(CCircuitDef@ d) {
-        if (d is null || d.count<=0) return 0;
-        array<Id> ids;
-        ai.GetOwnedUnitIdsForDef(d,ids);
-        int n=0;
-        for (uint i=0;i<ids.length();++i) {
-            CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
-            if (unit !is null && unit.GetBuildProgress()>=1.0f) ++n;
         }
-        return n;
+        IUnitTask@ task=SeaFactories::Recruit(yard,flagship,Task::RecruitType::FIREPOWER);
+        if (task !is null) {
+            aiTerrainMgr.SetLayoutInt("sea.fleet.lastFlagshipCycle",phaseQueued);
+            GenericHelpers::LogUtil("[SEA][Capital] flagship recruit="
+                +flagship.GetName()+" fleet="+int(SeaCombat::fleet)
+                +" cruisers="+completedCruisers+" battleships="+completedBattleships
+                +" antiSub="+int(antiSub)+" enemySub="+int(enemySub),1);
+        }
+        return task;
     }
     IUnitTask@ Produce(CCircuitUnit@ yard,const string &in side,bool opening=false) {
         if (yard is null || !UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName())) return null;
-        IUnitTask@ capital=Flagship(yard,side);
-        if (capital !is null) return capital;
+        IUnitTask@ flagship=Flagship(yard,side);
+        if (flagship !is null) return flagship;
         CCircuitDef@ cruiser=ai.GetCircuitDef(CruiserName(side));
         CCircuitDef@ missile=ai.GetCircuitDef(MissileName(side));
         CCircuitDef@ battleship=ai.GetCircuitDef(BattleshipName(side));

@@ -94,10 +94,8 @@ namespace Sea {
             int CapitalAfterCruisers = 3;
             int CruisersPerBattleship = 3;
             int MaxBattleships = 5;
-            int FlagshipRequiredCruisers = 0;
-            int FlagshipRequiredBattleships = 5;
-            // Owner 2026-12-14: finished fusion reactors (naval, land or advanced).
-            int FlagshipRequiredFusions = 1;
+            int FlagshipRequiredCruisers = 10;
+            int FlagshipRequiredBattleships = 2;
             int T2PacketInitialFrontline = 0;
             int T2PacketFrontlineGrowth = 0;
             int MissileShipMinimumFrontlineT2 = 0;
@@ -120,9 +118,10 @@ namespace Sea {
             int FleetPhaseTwoCruisers = 2;
             int FleetPhaseTwoMissileShips = 1;
             int FleetOpeningShips = 4;
-            float FlagshipFleetMetal = 12000.0f;
+            float FlagshipFleetMetal = 8000.0f;
             float FlagshipSubCoverRatio = 1.25f;
             int MaxFlagships = 1;
+            int FlagshipFleetCycles = 1; // 1-2 weighted phase-two cycles between capital ships
             int FlagshipJammerEscort = 1;
             int FlagshipAAEscort = 5;
             float SiegeShipFleetMetal = 5000.0f;
@@ -467,6 +466,11 @@ namespace Sea {
             // rally toward its minimum, so the two SEA seats assemble and launch as one group.
             bool JointSeaPacket = false;
             float JointSeaPacketRadius = 900.0f;
+            int CheckpointRefreshSeconds = 5;
+            float CheckpointMinimumProgress = .20f;
+            float CheckpointLaneRadius = 640.0f;
+            float CheckpointSpacing = 600.0f;
+            float CheckpointThreatRadius = 600.0f;
             float FleetEnemyBaseHelpRadius = 1000.0f;
             float FleetCohortRadius = 720.0f;
             int FleetCohortMaximum = 24;

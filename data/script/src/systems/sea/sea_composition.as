@@ -27,6 +27,29 @@ namespace SeaComposition {
         }
         return metal;
     }
+    float AntiSubMetal(const dictionary &in localCounts) {
+        float metal=0;
+        for (uint i=0;i<SeaCombat::roster.length();++i) {
+            CCircuitDef@ definition=SeaCombat::roster[i].def;
+            if (definition is null
+                || (!definition.HasSurfToWater() && !definition.HasSubToWater())) continue;
+            const int count=DictIntOr(localCounts,""+definition.id)
+                +aiFactoryMgr.GetPendingRecruitCount(definition);
+            metal+=definition.costM*float(count);
+        }
+        return metal;
+    }
+    float AntiSubMetal() {
+        float metal=0;
+        for (uint i=0;i<SeaCombat::roster.length();++i) {
+            CCircuitDef@ definition=SeaCombat::roster[i].def;
+            if (definition is null
+                || (!definition.HasSurfToWater() && !definition.HasSubToWater())) continue;
+            const int count=definition.count+aiFactoryMgr.GetPendingRecruitCount(definition);
+            metal+=definition.costM*float(count);
+        }
+        return metal;
+    }
     CCircuitDef@ Select(CCircuitUnit@ yard,const dictionary &in localCounts) {
         const string side=UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName());
         const bool advanced=UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName());
@@ -140,7 +163,7 @@ namespace SeaComposition {
                     : battleship.count-aiBuilderMgr.GetUnfinishedCount(battleship));
             if (flagship !is null && flagship.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(flagship)
                 && SeaMath::FlagshipReady(SeaCombat::fleet,completedCruisers,completedBattleships,flagships,
-                    Global::RoleSettings::Sea::MaxFlagships,
+                    Global::RoleSettings::Sea::MaxFlagships*(side=="legion" ? 2 : 1),
                     Global::RoleSettings::Sea::FlagshipRequiredCruisers,
                     Global::RoleSettings::Sea::FlagshipRequiredBattleships,
                     Global::RoleSettings::Sea::FlagshipFleetMetal,SeaEconomy::HoldingWater(),subSafe)) {

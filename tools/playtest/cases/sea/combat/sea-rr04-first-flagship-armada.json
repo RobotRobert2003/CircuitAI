@@ -8,7 +8,9 @@
   "checks": "sea/combat/sea-rr04-first-flagship-armada.json",
   "rr04_t1_production_observer": true,
   "rr04_t2_factory_fixture": true,
-  "settings": {"RR04MinimumAA":"2","RR04MinimumCruisers":"3","RR04MissileShips":"2"},
+  "batch_spawn": true,
+  "rr04_probe_second": 70,
+  "settings": {"RR04MinimumAA":"2"},
   "groups": [
     {"unit": "armasy", "team": 0, "count": 1, "position": [2300, 4400]},
     {"unit": "armacsub", "team": 0, "count": 3, "position": [2500, 4200], "columns": 3, "spacing": 120},
@@ -16,8 +18,10 @@
     {"unit": "armcrus", "team": 0, "count": 15, "position": [3100, 4400], "columns": 5, "spacing": 120},
     {"unit": "armantiship", "team": 0, "count": 1, "position": [3500, 4600]},
     {"unit": "armsjam", "team": 0, "count": 1, "position": [3600, 4600]},
+    {"unit": "armmls", "team": 0, "count": 1, "position": [3650, 4650]},
     {"unit": "armmship", "team": 0, "count": 2, "position": [3800, 4600], "columns": 2, "spacing": 120},
-    {"unit": "armsubk", "team": 0, "count": 3, "position": [3400, 4200], "columns": 3, "spacing": 100},
+    {"unit": "armsubk", "team": 0, "count": 5, "position": [3400, 4200], "columns": 5, "spacing": 100},
+    {"unit": "armserp", "team": 0, "count": 4, "position": [3400, 4050], "columns": 4, "spacing": 100},
     {"unit": "armbats", "team": 0, "count": 5, "position": [3900, 4200], "columns": 5, "spacing": 120}
   ]
 }

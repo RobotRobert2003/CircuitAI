@@ -150,12 +150,11 @@ inline Result Resolve(const Inputs& in) {
     // enemy's, is that SEA seat's for the whole game, both windows included.
     // Home wins (a SEA start's own islet stays its home); water spots never get here.
     if (in.seaLane >= 0 && in.dryLand) { out.rule = Rule::SEA_LANE; out.owner = in.seaLane; return out; }
-    // 3. Sea: water a SEA claimant's ships reach is that claimant's by sailing
-    // distance, dealt out evenly among the SEA seats (BalanceSea), all game:
-    // owner 2026-12-18 (Serene Caldera: after the theatre window the nearest
-    // class took over and the central SEA seat held 32 of 68 water spots, P5
-    // none). Same rule as RobotRobert's smrt-test-sea 5dbc3ea90: a live SEA
-    // claim keeps its water; AIR and hover inherit it once that claim is gone.
+    // 3. Sea: while a live SEA claimant reaches water, its sailing-distance
+    // share remains exclusive after the race window too. AIR and HOVER may
+    // inherit those spots only after the SEA claim is removed by roster death
+    // reconciliation.
+    // Spots are dealt out evenly among the SEA seats (BalanceSea, owner 2026-12-18).
     if (out.mask & NAVAL) {
         const int sea = nearest(cls, [](const Entrant& e) { return e.kind == NAVAL; });
         if (sea >= 0) { out.rule = Rule::SEA; out.owner = sea; return out; }

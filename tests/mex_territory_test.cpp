@@ -179,13 +179,15 @@ static void TestWindowOpenings() {
     in.window = false; in.theatreWindow = true;
     in.entrants = { Ground(0, 300.f, 1500.f), Ship(1, 800.f) };
     Require(Resolve(in).rule == Rule::SEA && Resolve(in).owner == 1, "a longer theatre window keeps the sea exclusive");
-    // The SEA reservation outlives the theatre window (owner 2026-12-18); AIR
-    // inherits the water only once the SEA claim is gone.
+    // The SEA reservation outlives the temporary race window. AIR inherits it
+    // only once the dead SEA claimant is absent from the roster.
     in.theatreWindow = false;
     in.entrants.push_back(Air(2, 400.f));
-    Require(Resolve(in).rule == Rule::SEA && Resolve(in).owner == 1, "a live SEA claim blocks AIR after the theatre window");
+    Require(Resolve(in).rule == Rule::SEA && Resolve(in).owner == 1,
+        "a live SEA claim blocks AIR after the theatre window");
     in.entrants = { Ground(0, Unreachable, 500.f), Air(2, 400.f) };
-    Require(Resolve(in).rule == Rule::OPEN_CLASS && Resolve(in).owner == 2, "AIR inherits water only after the SEA claim is removed");
+    Require(Resolve(in).rule == Rule::OPEN_CLASS && Resolve(in).owner == 2,
+        "AIR inherits water only after the SEA claim is removed");
 }
 
 static void TestBalance() {
