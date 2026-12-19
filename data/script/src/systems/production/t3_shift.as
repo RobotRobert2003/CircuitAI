@@ -116,6 +116,7 @@ namespace T3Shift {
         if (Global::T3Shift::ArtySquadChance <= 0.0f || !FrontArtySquad::Enabled()) return null;
         if (FrontArtySquad::Gathering(f.id)) return aiFactoryMgr.GetPendingFactoryTask(f);
         if (nextArtyRoll >= 0 && ai.frame < nextArtyRoll) return null;
+        if (DefensiveGroups::ArtyHalted()) return null;   // owner 2026-12-18: a due roll waits for the halt to end
         if (!GantryStands()) return null;
         const int interval = AiMax(1, Global::RoleSettings::Front::VehicleT2TankMassIntervalSeconds) * SECOND;
         if (nextArtyRoll < 0) {

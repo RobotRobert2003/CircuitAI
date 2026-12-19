@@ -135,6 +135,8 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
     // brush_guard brush_any_tier: a no-commander push of any tier is a brush push (owner 2026-12-06).
     const int brushTemplate=TemplateIndex("brush_guard");
     const bool anyTier=brushTemplate>=0 && templates[brushTemplate].brushAnyTier>.5f;
+    const float minMetal=brushTemplate>=0 ? templates[brushTemplate].brushMinMetal : 0.f;
+    const int minMetalCount=brushTemplate>=0 ? std::max(1,int(templates[brushTemplate].brushMinMetalCount+.5f)) : 3;
     const bool diagnostic=frame%(30*FRAMES_PER_SEC)<3*FRAMES_PER_SEC;
     int logged=0;
     for(const auto& [key,h]:history.hits) {
@@ -189,7 +191,9 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
             // unknown tier merely because it moved from LOS into radar.
             // This classifies composition only; firing still uses live LOS.
             const auto* def=c.def ? c.def : c.seenDef;
-            if(!def) { pure=false; continue; }
+            // Owner 2026-12-18 (White Fire Remake): with any tier admitted, an unidentified radar dot in the push
+            // no longer blocks it (it is not counted); only a commander makes the force not a brush push.
+            if(!def) { if(!anyTier) pure=false; continue; }
             if(!def->IsMobile() || !def->IsAttacker()) continue;
             if((def->GetTechLevel()>1.f && !anyTier) || def->IsEnemyRoleAny(CCircuitDef::COMM)) pure=false;
             knownForce=knownForce || brushForce.Contains(c.id,frame,memory);
@@ -205,11 +209,14 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
                 && frame-g.sample<sustain*FRAMES_PER_SEC) { initial=g; break; }
             found=growing.emplace(key,initial).first;
         }
-        if(diagnostic) ai->LOG("DEFENSE: growth pure=%i count=%i initial=%i first=%i frame=%i",int(pure),count,found->second.initial,found->second.first,frame);
+        // Owner 2026-12-18: big enough = minimum units, or (brush_min_metal) a few heavy units of that much metal.
+        const bool enough=count>=minimum || (minMetal>0.f && count>=minMetalCount && metal>=minMetal);
+        if(diagnostic) ai->LOG("DEFENSE: growth pure=%i count=%i metal=%.0f enough=%i initial=%i first=%i frame=%i",
+            int(pure),count,metal,int(enough),found->second.initial,found->second.first,frame);
         // Mixed T1/T2 may sustain a positively identified admitted force;
-        // fresh admission still requires the growing pure-T1 assault.
-        if((pure && count>=minimum) || knownForce) {
-            const bool admitted=pure && count>=minimum && found->second.Observe(count,frame,sustain*FRAMES_PER_SEC,true);
+        // fresh admission needs a pure (no commander) force held for the sustain window.
+        if((pure && enough) || knownForce) {
+            const bool admitted=pure && enough && found->second.Observe(count,frame,sustain*FRAMES_PER_SEC,true);
             if(admitted || knownForce) {
                 found->second.active=true;
                 found->second.sample=frame;

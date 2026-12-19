@@ -2,8 +2,32 @@ namespace Global { namespace DefensiveGroups {
     bool Enabled = true;
     float Boundary = 0.4f;            // normalized home -> enemy progress
     float ContactRadius = 1000.0f;
-    int BrushSustainSeconds = 30;
+    // Owner 2026-12-18 (White Fire Remake AI 15: "make sure brush guard production works for t1 pushes and t2
+    // pushes when they're past 40% of the map to our base"): a no-commander push of any tier on our side of
+    // Boundary that killed something there opens a Brush Guard once its force (BrushMinEnemies units, or the
+    // brush_guard template's brush_min_metal) has held BrushSustainSeconds; it no longer has to keep growing
+    // (DLL Growth::Observe). 30 -> 15 s.
+    int BrushSustainSeconds = 15;
     int BrushMinEnemies = 8;
+    // Owner 2026-12-18 (White Fire Remake AI 15 kept its T2 plant on the artillery screen while a push walked into
+    // its base): "Have the artillery battlegroup production halted and remembered when an attack comes close (the
+    // kind that summons a defensive squad, like brush guard)". While this AI answers a Commander Intercept, a Brush
+    // Guard still defending (not yet a Frontline Assault) or an allied AIR's emergency, and ArtyHaltResumeSeconds
+    // after the last one ends, no artillery battlegroup production runs: the artillery screen orders nothing and its
+    // unstarted orders are cancelled; a gathering T2 artillery squad cancels its unstarted orders, keeps its
+    // members at the rally and its missing ones on its list, and re-orders them when the halt ends (its gather
+    // clock stops meanwhile); no new artillery squad roll (T2 tank mass, T3 shift, T2 bot lab) or lane porc
+    // artillery squad starts, and the rolls wait for the halt to end instead of being lost. Log [DefensiveGroups]
+    // "artillery production halted/resumed", [FRONT][ArtySquad] "paused/resumes".
+    bool ArtyHaltOnDefense = true;
+    int ArtyHaltResumeSeconds = 20;
+    // Owner 2026-12-18: "the proper course was to make a brush guard against t2 and immediately hammer out bulls and
+    // jaguars". A T2 vehicle plant answering a Brush Guard builds its faction's heavy and fast T2 tanks at once,
+    // alternating (Armada Bull armbull / Jaguar armlatnk, Cortex Tiger correap / Salamander corsala, Legion
+    // Prometheus legaheattank / Gladiator legaskirmtank; checked against language/en/units.json), until the T2Opening
+    // count of the fast one is made; its radar, jammer and flak come only once this AI has BrushUtilityAfter tanks
+    // (living + ordered) in the group, and no artillery support (ScreenArtillery kinds) is ordered for it.
+    int BrushUtilityAfter = 6;
     int QuietSeconds = 90;
     int InterceptFronts = 2;
     int BrushLanes = 2;               // impacted lane and nearest living FRONT

@@ -270,6 +270,10 @@ struct BattleSquadTemplate {
     // brush_any_tier 1 on the brush_guard template admits a growing no-commander push of any tier
     // (T2/T3 included). 0: the old pure-T1 admission. A commander in the force never makes it a brush push.
     float brushAnyTier = 0.f;
+    // Owner 2026-12-18 (White Fire Remake: AI 15 was overrun by a T2 push): brush_min_metal > 0 also admits a
+    // no-commander push of at least brush_min_metal_count units whose metal reaches brush_min_metal, so a few
+    // T2 tanks count as a push before there are minimum (BrushMinEnemies) of them. 0: count only.
+    float brushMinMetal = 0.f, brushMinMetalCount = 3.f;
     // Owner 2026-12-06 (Swirly Rock: AI 15's brush guard peeled before a single shot, then sat in repair):
     // brush_exchange 1 = a brush pass trades fire: the sweep runs its whole arc (brush_angle) or brush_seconds
     // with the majority's 98% true-range anchor, rather than peeling at the first majority volley; it still

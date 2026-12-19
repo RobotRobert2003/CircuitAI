@@ -64,6 +64,14 @@ namespace FrontArtySquad {
         bool ghostHeld;         // held or backing out at ghost porc reach (owner, 2026-11-02), for the log
         int native;             // owner 2026-11-24: the native battle squad (-1: this script squad moves itself)
         bool keepLane;          // owner 2026-12-14: never switched off its own lane (lane porc artillery squads)
+        // Owner 2026-12-18 (White Fire Remake AI 15): the squad's factory orders (parallel: def id, lab id), so a
+        // halt (DefensiveGroups::ArtyHalted) can cancel the unstarted ones and re-order them when it ends.
+        array<IUnitTask@> orders;
+        array<int> orderDef, orderLab;
+        array<int> waitDef, waitLab;   // cancelled by the halt, re-ordered at resume
+        bool paused = false;
+        int pausedAt = -1;
+        bool defense = false;          // a Brush Guard's own artillery (asked for at porc): never paused
     }
     array<Squad@> squads;
     int nextSquadId = 1;
@@ -113,7 +121,7 @@ namespace FrontArtySquad {
     // Update for a battle squad: launch at the gather deadline, drop the record once the native squad is gone.
     void NativeStep(uint index, Squad@ s) {
         if (!s.released) {
-            if (s.slots.length() > 0 && ai.frame < s.deadline) return;   // still gathering at the rally
+            if (s.paused || (s.slots.length() > 0 && ai.frame < s.deadline)) return;   // still gathering at the rally (or paused)
             s.released = true;
             GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " departs as battle squad " + s.native + " with "
                 + s.members.length() + " member(s) (" + Census(s) + ")"
@@ -201,6 +209,7 @@ namespace FrontArtySquad {
             return null;
         }
         if (ai.frame < nextBotRoll || BotGathering()) return null;   // one bot squad gathers at a time
+        if (DefensiveGroups::ArtyHalted()) return null;   // owner 2026-12-18: a due roll waits for the halt to end
         nextBotRoll = ai.frame + interval;
         const float chance = AiMin(1.0f, Global::RoleSettings::Front::T2BotSquadChance);
         // AiDice's rare -1 endpoint counts as a miss (KI-628)
@@ -254,6 +263,7 @@ namespace FrontArtySquad {
             IUnitTask@ r = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, def, pos, 64.f));
             if (r is null) { skipped += (skipped == "" ? "" : ", ") + names[i]; continue; }
             if (first is null) @first = r;
+            AddOrder(s, r, def.id, u.id);
             s.slots.insertLast(def.id);
             queued += (queued == "" ? "" : ", ") + names[i];
         }
@@ -302,10 +312,80 @@ namespace FrontArtySquad {
         if (label != "") s.label = label;
     }
 
+    // A paused squad (artillery halt) does not hold its plant: the plant answers the attack meanwhile.
     bool Gathering(int factoryId) {
         for (uint i = 0; i < squads.length(); ++i)
-            if (squads[i].factoryId == factoryId && !squads[i].released) return true;
+            if (squads[i].factoryId == factoryId && !squads[i].released && !squads[i].paused) return true;
         return false;
+    }
+
+    void AddOrder(Squad@ s, IUnitTask@ r, int defId, int labId) {
+        s.orders.insertLast(r); s.orderDef.insertLast(defId); s.orderLab.insertLast(labId);
+    }
+
+    // Owner 2026-12-18: the squad queued last is a Brush Guard's own artillery (defensive_groups.as).
+    void DefenseLast() {
+        if (squads.length() > 0) squads[squads.length() - 1].defense = true;
+    }
+
+    // Owner 2026-12-18 (White Fire Remake: AI 15's T2 plant kept building artillery squad and screen members while a
+    // human push walked into its base): "Have the artillery battlegroup production halted and remembered when an
+    // attack comes close". While DefensiveGroups::ArtyHalted, every gathering squad (not a Brush Guard's own
+    // artillery) pauses: its unstarted orders are cancelled and remembered, a member already on the pad finishes,
+    // the members stay at the rally and the squad does not depart; its plant is free for the defense. When the halt
+    // ends, the remembered members are ordered again at their labs and the gather deadline moves on by the pause.
+    // O(squads x orders), from Update.
+    void HaltStep() {
+        string why;
+        const bool halted = DefensiveGroups::ArtyHalted(why);
+        for (uint i = 0; i < squads.length(); ++i) {
+            Squad@ s = squads[i];
+            if (s.released || s.defense) continue;
+            if (halted && !s.paused) {
+                s.paused = true; s.pausedAt = ai.frame;
+                string cancelled = "";
+                for (int k = int(s.orders.length()) - 1; k >= 0; --k) {
+                    IUnitTask@ r = s.orders[uint(k)];
+                    const int defId = s.orderDef[uint(k)], labId = s.orderLab[uint(k)];
+                    s.orders.removeAt(uint(k)); s.orderDef.removeAt(uint(k)); s.orderLab.removeAt(uint(k));
+                    if (r is null || r.IsDead() || !DefensiveGroups::Unstarted(r)) continue;
+                    if (s.slots.find(defId) < 0) continue;   // already came out
+                    s.waitDef.insertLast(defId); s.waitLab.insertLast(labId);
+                    r.Abort();
+                    CCircuitDef@ d = ai.GetCircuitDef(defId);
+                    cancelled += (cancelled == "" ? "" : ", ") + (d is null ? "" + defId : d.GetName());
+                }
+                GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " (" + s.label + ") paused: " + why + "; "
+                    + s.members.length() + " member(s) wait at the rally, " + s.waitDef.length() + " order(s) remembered"
+                    + (cancelled == "" ? "" : " (" + cancelled + ")") + ", " + s.slots.length() + " to come in all", 1);
+            } else if (!halted && s.paused) {
+                s.paused = false;
+                const int pausedFor = ai.frame - s.pausedAt;
+                s.deadline += pausedFor;
+                string queued = "", dropped = "";
+                for (uint k = 0; k < s.waitDef.length(); ++k) {
+                    CCircuitDef@ d = ai.GetCircuitDef(s.waitDef[k]);
+                    CCircuitUnit@ lab = ai.GetTeamUnit(s.waitLab[k]);
+                    IUnitTask@ r = null;
+                    if (d !is null && lab !is null && lab.circuitDef !is null && lab.circuitDef.CanBuild(d) && d.IsAvailable(ai.frame))
+                        @r = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, d, lab.GetPos(ai.frame), 64.f));
+                    const string n = d is null ? "" + s.waitDef[k] : d.GetName();
+                    if (r is null) {
+                        const int slot = s.slots.find(s.waitDef[k]);
+                        if (slot >= 0) s.slots.removeAt(uint(slot));
+                        dropped += (dropped == "" ? "" : ", ") + n;
+                        continue;
+                    }
+                    AddOrder(s, r, s.waitDef[k], s.waitLab[k]);
+                    queued += (queued == "" ? "" : ", ") + n;
+                }
+                s.waitDef.resize(0); s.waitLab.resize(0);
+                GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " (" + s.label + ") resumes after " + (pausedFor / SECOND)
+                    + " s: " + why + " quiet; re-ordered " + (queued == "" ? "none" : queued)
+                    + (dropped == "" ? "" : "; dropped " + dropped + " (lab gone or unbuildable)") + ", " + s.slots.length()
+                    + " to come, departs by " + (s.deadline / SECOND) + " s", 1);
+            }
+        }
     }
 
     // Queue the squad at plant u; returns the plant's first recruit, null when the squad can't be built.
@@ -350,6 +430,7 @@ namespace FrontArtySquad {
                 IUnitTask@ r = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::FIREPOWER, Task::Priority::HIGH, def, pos, 64.f));
                 if (r is null) { skipped += (skipped == "" ? "" : ", ") + names[i]; continue; }
                 if (first is null && lab is u) @first = r;
+                AddOrder(s, r, def.id, lab.id);
                 s.slots.insertLast(def.id);
                 queued += (queued == "" ? "" : ", ") + names[i];
             }
@@ -666,6 +747,7 @@ namespace FrontArtySquad {
     void Update() {
         if (squads.length() == 0 || ai.frame < nextUpdate) return;
         nextUpdate = ai.frame + AiMax(1, Global::RoleSettings::Front::ArtySquadUpdateSeconds) * SECOND;
+        HaltStep();   // owner 2026-12-18
         const int resend = 15 * SECOND;
         for (int i = int(squads.length()) - 1; i >= 0; --i) {
             Squad@ s = squads[i];
@@ -679,7 +761,7 @@ namespace FrontArtySquad {
             }
             if (s.native >= 0) { NativeStep(uint(i), s); continue; }   // owner 2026-11-24: the native squad moves it
             if (!s.released) {
-                if (s.slots.length() > 0 && ai.frame < s.deadline) continue;   // still gathering at the plant
+                if (s.paused || (s.slots.length() > 0 && ai.frame < s.deadline)) continue;   // still gathering at the plant (or paused)
                 s.released = true;
                 GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " departs with " + s.members.length() + " member(s) ("
                     + Census(s) + ")" + (s.slots.length() > 0 ? " (" + s.slots.length() + " never came, gather deadline)" : ""), 1);

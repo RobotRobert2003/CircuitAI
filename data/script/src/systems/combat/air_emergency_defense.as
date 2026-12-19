@@ -1004,7 +1004,7 @@ namespace AirEmergencyDefense {
         if (FrontOpener::OwnsFactory(f) && (!FrontOpener::mass || !Global::RoleSettings::Front::AirEmergencyDefenseTakeTankMass)) return true;
         for (uint i = 0; i < FrontArtySquad::squads.length(); ++i) {
             FrontArtySquad::Squad@ s = FrontArtySquad::squads[i];
-            if (s !is null && !s.released && (s.factoryId == f.id || s.botLabId == f.id)) return true;
+            if (s !is null && !s.released && !s.paused && (s.factoryId == f.id || s.botLabId == f.id)) return true;   // paused: owner 2026-12-18
         }
         for (uint i = 0; i < FrontWaveEscort::waves.length(); ++i) {
             FrontWaveEscort::Wave@ w = FrontWaveEscort::waves[i];

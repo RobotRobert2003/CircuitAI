@@ -145,6 +145,8 @@ const Lever LEVERS[] = {
     {"breakthrough_ratio", &BattleSquadTemplate::breakthroughRatio, 1.f, 100.f},
     {"commander_priority", &BattleSquadTemplate::commanderPriority, .01f, 1.f},
     {"brush_any_tier", &BattleSquadTemplate::brushAnyTier, 0.f, 1.f},
+    {"brush_min_metal", &BattleSquadTemplate::brushMinMetal, 0.f, 100000.f},        // owner 2026-12-18
+    {"brush_min_metal_count", &BattleSquadTemplate::brushMinMetalCount, 1.f, 100.f},
     {"brush_exchange", &BattleSquadTemplate::brushExchange, 0.f, 1.f},
     {"move_cap_seconds", &BattleSquadTemplate::moveCapSeconds, 0.f, 60.f},
     {"engage_move_seconds", &BattleSquadTemplate::engageMoveSeconds, 0.f, 30.f},

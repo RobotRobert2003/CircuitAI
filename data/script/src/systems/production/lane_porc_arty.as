@@ -217,6 +217,7 @@ namespace LanePorcArty {
         if (EdgeLanes::IsEdgeLab(u) || Spam::routeByFactory.exists("" + u.id)) return null;
         if (!ConsOut(u, side, bot)) return null;
         if (FrontArtySquad::Gathering(u.id) || (bot && FrontArtySquad::BotGathering())) return null;
+        if (DefensiveGroups::ArtyHalted()) return null;   // owner 2026-12-18: the trigger waits for the halt to end
         const string tmpl = BattleSquads::Has(Global::LanePorcArty::Template) ? Global::LanePorcArty::Template : "";
         const string label = bot ? "lane porc artillery bot squad" : "lane porc artillery squad";
         IUnitTask@ first = bot

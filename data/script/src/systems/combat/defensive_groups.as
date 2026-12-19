@@ -66,6 +66,11 @@ namespace DefensiveGroups {
     // its production tickets carry (Global::DefensiveGroups::Screen*).
     int screenSquad = -1;
     const string SCREEN = "artillery-screen";
+    // Owner 2026-12-18 artillery halt (Global::DefensiveGroups::ArtyHaltOnDefense): the frame the halt ends (-1 off),
+    // the reason it holds, and the frame/answer of the last evaluation (asked by many factories in one frame).
+    int artyHaltUntil = -1, artyHaltAsked = -1;
+    bool artyHaltCached = false, artyHaltLogged = false;
+    string artyHaltWhy = "";
 
     void Log(const string &in s) { GenericHelpers::LogUtil("[DefensiveGroups] " + s, 1); }
     bool Enabled() { return Global::DefensiveGroups::Enabled; }
@@ -992,7 +997,10 @@ namespace DefensiveGroups {
             } else if (Vehicle(n)) {
                 if (op.artyFactory==f.id) {
                     op.artyFactory=-1;
-                    return FrontArtySquad::Begin(f,Side(f),Global::RoleSettings::Front::VehicleT2TankMassGatherSeconds);
+                    IUnitTask@ arty=FrontArtySquad::Begin(f,Side(f),Global::RoleSettings::Front::VehicleT2TankMassGatherSeconds);
+                    // owner 2026-12-18: the Brush Guard's own artillery (asked for at porc) is never paused by the halt
+                    if (arty !is null) FrontArtySquad::DefenseLast();
+                    return arty;
                 }
                 if (FrontArtySquad::Gathering(f.id)) return null;
                 const bool advanced=UnitHelpers::IsT2VehicleLab(n);
@@ -1002,13 +1010,29 @@ namespace DefensiveGroups {
                 if (main=="") continue;
                 const int tanks=Count(op,main,false);
                 if (advanced) {
-                    const array<string> utility=SquadUtility::KindsFor(n);
-                    for (uint k=0; k<utility.length(); ++k) {
-                        const int have=CountKinds(op,k==0 ? Global::DefensiveGroups::Radar
-                            : (k==1 ? Global::DefensiveGroups::Jammer : Global::DefensiveGroups::Flak));
-                        if (have<1) {
-                            IUnitTask@ task=Recruit(op,f,utility[k]);
-                            return task is null ? aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND)) : task;
+                    // Owner 2026-12-18 (White Fire Remake: "the proper course was to make a brush guard against t2
+                    // and immediately hammer out bulls and jaguars"): the faction's heavy (Bull/Tiger/Prometheus) and
+                    // fast T2 tank (Jaguar/Salamander/Gladiator, the T2Opening batch) at once, alternated: the fast one
+                    // while it is not ahead of the heavies and its batch is not made, else the heavy. Radar, jammer
+                    // and flak only once BrushUtilityAfter of these tanks are living or ordered for this group.
+                    const int faction=Global::DefensiveGroups::Heavy.find(main);
+                    string opening=""; int required=0; int64 completed=0;
+                    if (faction>=0 && uint(faction)<Global::DefensiveGroups::T2Opening.length()
+                        && uint(faction)<Global::DefensiveGroups::T2OpeningCount.length()) {
+                        opening=Global::DefensiveGroups::T2Opening[uint(faction)];
+                        required=Global::DefensiveGroups::T2OpeningCount[uint(faction)];
+                        if (!op.openingAdded.get(opening,completed)) completed=0;
+                    }
+                    const int heavies=Count(op,main), fast=opening=="" ? 0 : Count(op,opening);
+                    if (heavies+fast>=Global::DefensiveGroups::BrushUtilityAfter) {
+                        const array<string> utility=SquadUtility::KindsFor(n);
+                        for (uint k=0; k<utility.length(); ++k) {
+                            const int have=CountKinds(op,k==0 ? Global::DefensiveGroups::Radar
+                                : (k==1 ? Global::DefensiveGroups::Jammer : Global::DefensiveGroups::Flak));
+                            if (have<1) {
+                                IUnitTask@ task=Recruit(op,f,utility[k]);
+                                if (task !is null) return task;
+                            }
                         }
                     }
                     // Owner 2026-12-06 (T3 shift, systems/production/t3_shift.as): once Brush Guard or the lane
@@ -1021,18 +1045,12 @@ namespace DefensiveGroups {
                             return task is null ? aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND)) : task;
                         }
                     }
-                    const int faction=Global::DefensiveGroups::Heavy.find(main);
-                    if (faction<0 || uint(faction)>=Global::DefensiveGroups::T2Opening.length()
-                        || uint(faction)>=Global::DefensiveGroups::T2OpeningCount.length()) return null;
-                    const string opening=Global::DefensiveGroups::T2Opening[uint(faction)];
-                    const int required=Global::DefensiveGroups::T2OpeningCount[uint(faction)];
-                    int64 completed=0; if (!op.openingAdded.get(opening,completed)) completed=0;
-                    if (completed<required) {
-                        // Completion, not queue admission, unlocks heavies. The
-                        // lifetime count is not reset by later combat losses.
-                        if (completed+Pending(op,opening)<required) {
+                    if (opening!="" && completed<required) {
+                        if (completed+Pending(op,opening)<required && fast<=heavies) {
                             IUnitTask@ task=Recruit(op,f,opening); if (task !is null) return task;
                         }
+                        IUnitTask@ task=Recruit(op,f,main); if (task !is null) return task;
+                        if (completed+Pending(op,opening)<required) { @task=Recruit(op,f,opening); if (task !is null) return task; }
                         return aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND));
                     }
                     array<string> support; array<int> percent;
@@ -1040,6 +1058,8 @@ namespace DefensiveGroups {
                     else if (main=="armbull") { support=array<string>={"armlatnk","armmart"}; percent=array<int>={50,20}; }
                     else { support=array<string>={"legmed","legamcluster"}; percent=array<int>={20,20}; }
                     for (uint k=0; k<support.length(); ++k) if (Count(op,support[k])<tanks*percent[k]/100) {
+                        // owner 2026-12-18: no artillery (ScreenArtillery kinds) for a Brush Guard
+                        if (Global::DefensiveGroups::ScreenArtillery.find(support[k])>=0) continue;
                         IUnitTask@ task=Recruit(op,f,support[k]); if (task !is null) return task;
                     }
                 } else {
@@ -1454,6 +1474,64 @@ namespace DefensiveGroups {
         return false;
     }
     bool ScreenOn() { return Enabled() && Global::DefensiveGroups::Screen; }
+    // Owner 2026-12-18 (White Fire Remake: AI 15's T2 plant built artillery screen guns while a human push walked
+    // into its base): "Have the artillery battlegroup production halted and remembered when an attack comes close
+    // (the kind that summons a defensive squad, like brush guard)". True while this AI answers a Commander
+    // Intercept, a Brush Guard that still defends (not converted to a Frontline Assault, not gone quiet) or, as a
+    // FRONT, an allied AIR's base emergency; and for ArtyHaltResumeSeconds after the last one ends. why: the cause
+    // (the last one seen while the resume clock runs). O(operations + emergencies), once per frame.
+    bool ArtyHalted(string &out why) {
+        why=artyHaltWhy;
+        if (artyHaltAsked==ai.frame) return artyHaltCached;
+        artyHaltAsked=ai.frame;
+        string cause="";
+        if (Enabled() && Global::DefensiveGroups::ArtyHaltOnDefense) {
+            for (uint i=0; i<operations.length() && cause==""; ++i) {
+                Operation@ op=operations[i];
+                if (op.kind==1) cause=op.key+" (commander intercept)";
+                else if (op.kind==2 && !op.assault && (op.launched || ai.frame-op.seen<=Global::DefensiveGroups::QuietSeconds*SECOND))
+                    cause=op.key+" (brush guard)";
+            }
+            if (cause=="" && Global::AISettings::Role==AiRole::FRONT && AirEmergencyDefense::Enabled()) {
+                AirEmergencyDefense::Emergency@ e=AirEmergencyDefense::ActiveFor(Global::Map::StartPos);
+                if (e !is null) cause="AIR team "+e.airTeam+" emergency "+e.serial;
+            }
+        }
+        if (cause!="") { artyHaltWhy=cause; artyHaltUntil=ai.frame+AiMax(0,Global::DefensiveGroups::ArtyHaltResumeSeconds)*SECOND; }
+        artyHaltCached=cause!="" || (artyHaltUntil>=0 && ai.frame<artyHaltUntil);
+        why=artyHaltWhy;
+        return artyHaltCached;
+    }
+    bool ArtyHalted() { string why; return ArtyHalted(why); }
+    // A factory order whose unit is not begun yet (no nanoframe): cancelling it loses nothing.
+    bool Unstarted(IUnitTask@ t) {
+        IBuilderTask@ b=cast<IBuilderTask>(t);
+        return b !is null && b.target is null;
+    }
+    // Once a second from Tick: logs the halt's start and end, and cancels the artillery screen's unstarted orders
+    // (an order a factory already builds finishes). The screen re-orders what it lacks once the halt ends: its
+    // orders follow what the battlegroup misses, so nothing is lost. O(tickets).
+    void ArtyHaltTick() {
+        string why;
+        const bool halted=ArtyHalted(why);
+        if (halted!=artyHaltLogged) {
+            artyHaltLogged=halted;
+            Log(halted ? "artillery production halted: "+why+" (screen, artillery squads and their rolls wait)"
+                : "artillery production resumed: "+why+" quiet "+Global::DefensiveGroups::ArtyHaltResumeSeconds+" s");
+        }
+        if (!halted) return;
+        int cancelled=0; string names="";
+        // An order whose unit is already on the pad finishes (a cancelled nanoframe would be lost).
+        for (int k=int(tickets.length())-1; k>=0; --k) {
+            Ticket@ ticket=tickets[uint(k)];
+            if (ticket.key!=SCREEN || ticket.task is null || ticket.task.IsDead() || !Unstarted(ticket.task)) continue;
+            // Remove ownership before Abort can synchronously ask the factory for a task.
+            tickets.removeAt(uint(k)); SquadUtility::Unhold(ticket.name);
+            ticket.task.Abort();
+            ++cancelled; names+=(names=="" ? "" : ", ")+ticket.name;
+        }
+        if (cancelled>0) Log("artillery screen squad="+screenSquad+": "+cancelled+" unstarted order(s) cancelled while halted ("+names+")");
+    }
     bool ScreenAlive() {
         if (screenSquad>=0 && aiMilitaryMgr.BattleSquadSize(screenSquad)<0) screenSquad=-1;
         return screenSquad>=0;
@@ -1548,6 +1626,7 @@ namespace DefensiveGroups {
     IUnitTask@ ScreenFactoryTask(CCircuitUnit@ f) {
         if (!ScreenOn() || !ScreenAlive()) return null;
         for (uint i=0; i<operations.length(); ++i) if (operations[i].kind==1) return null;
+        if (ArtyHalted()) return null;   // owner 2026-12-18: halted while an attack is close (ArtyHaltTick)
         const array<string>@ guns=@Global::DefensiveGroups::ScreenArtillery;
         const array<string>@ hulls=@Global::DefensiveGroups::ScreenHulls;
         array<int> haveGun(guns.length(),0), haveHull(hulls.length(),0);
@@ -1752,6 +1831,7 @@ namespace DefensiveGroups {
         IdleSweep();
         DefendSalvage::Tick();   // owner 2026-12-16: rez bot salvage crews behind the defend squads
         if (!Enabled()) { while (operations.length()>0) Close(operations.length()-1); return; }
+        ArtyHaltTick();   // owner 2026-12-18
         if (ScreenAlive() && aiMilitaryMgr.BattleSquadSize(screenSquad)==0) {
             bool waiting=false;
             for (uint k=0; k<tickets.length(); ++k) if (tickets[k].key==SCREEN) waiting=true;
@@ -1903,6 +1983,7 @@ namespace DefensiveGroups {
         DefendSalvage::Load();
         while (operations.length()>0) Close(operations.length()-1);
         army.resize(0); nextTick=0; nextDetect=0; laneSquads.resize(0); screenSquad=-1;
+        artyHaltUntil=-1; artyHaltAsked=-1; artyHaltCached=false; artyHaltLogged=false; artyHaltWhy="";
         const array<Id>@ ids=ai.GetOwnedUnitIds();
         for (uint i=0; i<ids.length(); ++i) { CCircuitUnit@ u=ai.GetTeamUnit(ids[i]); if (u !is null) UnitAdded(u); }
     }

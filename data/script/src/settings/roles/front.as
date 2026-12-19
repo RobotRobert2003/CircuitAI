@@ -984,7 +984,7 @@ int TacticalTradeDonorKeep = 1;            // a donor gives an idle T2 construct
             // Grunt, Pawn, Blitz, Incisor, Phobos, Alaris, Fiend, Tiger, Bull, Gunslinger, Sprinter, Banisher,
             // Welder, Hoplite, Gladiator, Mammoth (owner 2026-12-05). Each lab makes the ones it can build, in turn.
             array<string> AirEmergencyDefenseUnits = { "corak", "armpw", "armflash", "corgator", "legcen", "leghades",
-                "corpyro", "correap", "armbull", "armmav", "armfast", "corban", "armzeus", "legstr", "legaskirmtank",
+                "corpyro", "correap", "armbull", "armlatnk", "armmav", "armfast", "corban", "armzeus", "legstr", "legaskirmtank",
                 "corsumo" };
             // T3 response (owner, 2026-11-24). While an emergency this AI answers is on, its finished T3 gantries
             // (FRONT and TECH) build AirEmergencyDefenseT3Units (Razorback, Demon, Praetorian: each gantry the one

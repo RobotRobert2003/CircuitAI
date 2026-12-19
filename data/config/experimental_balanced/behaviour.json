@@ -105,6 +105,9 @@
         "breakthrough_ratio": 1.8, "commander_priority": 0.25,
         // owner 2026-12-06: brush guard answers any no-commander push, any tier
         "brush_any_tier": 1,
+        // owner 2026-12-18 (White Fire Remake AI 15, T2 push): 3+ units worth 2000+ metal (e.g. 3 Bulls) are a push
+        // too, before there are BrushMinEnemies of them (DefensiveSquads.cpp Pressure)
+        "brush_min_metal": 2000, "brush_min_metal_count": 3,
         // owner 2026-12-07 (Tartar Steppe order flood): seek enemies within seek_radius; every hull gets one block
         // engagement MOVE into its reach of the target (re-sent at most every engage_move_seconds), every other
         // move at most once per move_cap_seconds (DefensiveSquads.cpp, BattleSquads.h move_cap_seconds)

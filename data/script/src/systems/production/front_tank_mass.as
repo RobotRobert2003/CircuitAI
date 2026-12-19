@@ -150,6 +150,9 @@ namespace FrontTankMass {
         if (ai.frame < nextRoll[t]) return null;
         // Owner (2026-10-20): an artillery squad still gathering at this plant: roll once it departs
         if (t == 1 && FrontArtySquad::Gathering(u.id)) return null;
+        // Owner 2026-12-18: while an attack is close (DefensiveGroups::ArtyHalted) the due T2 roll, which can hit the
+        // artillery squad, waits for the halt to end instead of being lost.
+        if (t == 1 && DefensiveGroups::ArtyHalted()) return null;
         // The opener's tanks or the last mass still gather: roll once they are released
         if (!FrontOpener::closed) {
             if (ai.frame < FrontOpener::deadline) return null;

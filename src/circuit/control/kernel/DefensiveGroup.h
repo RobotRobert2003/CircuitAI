@@ -60,12 +60,17 @@ inline bool Advancing(const Hit& h,Point home,Point enemy,float boundary,int fra
 struct Growth {
     int first=-1, sample=-1, initial=0, peak=0;
     bool active=false;
+    // Owner 2026-12-18 (White Fire Remake: a human push walked into AI 15's base and no Brush Guard opened all
+    // game; every sampled force there arrived whole, 18 -> 18 and 43 -> 35, so the old "count > initial" growth
+    // rule never passed): a force that keeps its strength (the caller samples it only while it meets the size
+    // or metal floor) for `sustain` frames on our side of the boundary is admitted, growing or not. Losing over
+    // half of it, or no sample for 2 x sustain, starts the clock again.
     bool Observe(int count,int frame,int sustain,bool advancing) {
         if(first<0 || frame-sample>sustain*2 || count<initial/2) {
             first=frame; initial=count; peak=count; active=false;
         }
         sample=frame; peak=std::max(peak,count);
-        active=active || (advancing && count>initial && frame-first>=sustain);
+        active=active || (advancing && frame-first>=sustain);
         return active;
     }
 };
