@@ -100,11 +100,15 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
     };
     std::ostringstream result;
     int emitted=0;
+    // intercept_contact_radius (owner 2026-12-19): a commander that stands back from its push still escorts it.
+    const int interceptTemplate=TemplateIndex("commander_intercept");
+    const float commanderRadius=interceptTemplate>=0
+        ? std::max(radius,templates[interceptTemplate].interceptContactRadius) : radius;
     for(const auto& c:contacts) {
         const auto* commander=c.def ? c.def : c.seenDef;
         if(c.ghost || !c.mobile || !commander || !commander->IsEnemyRoleAny(CCircuitDef::COMM) || Underwater(c)
             || InSea(c.pos,seaDepth) || defensive::Progress(P(c.pos),P(home),P(enemy))>boundary) continue;
-        world->Nearby(c.pos,radius,nearby);
+        world->Nearby(c.pos,commanderRadius,nearby);
         int escorts=0,kills=0; float metal=0.f;
         // Probe only this commander and its local escorts, rather than
         // scanning every recent hit and searching the escort vector for each.
@@ -120,7 +124,7 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
             const auto& e=contacts[i];
             const auto* escort=e.def ? e.def : e.seenDef;
             // Owner 2026-12-11: "ignore sea threats": an escort out in the sea is not part of the land fight.
-            if(e.id==c.id || !escort || !e.mobile || !escort->IsAttacker() || escort->IsAbleToFly() || e.pos.SqDistance2D(c.pos)>radius*radius
+            if(e.id==c.id || !escort || !e.mobile || !escort->IsAttacker() || escort->IsAbleToFly() || e.pos.SqDistance2D(c.pos)>commanderRadius*commanderRadius
                 || InSea(e.pos,seaDepth)) continue;
             ++escorts; metal+=escort->GetCostM(); lostTo(e.id);
         }
@@ -277,6 +281,11 @@ bool CBattleSquads::Defense(int id,int mode,int target,const AIFloat3& site) {
     // Once launched, the native observer owns this commander's last sighting.
     if(mode==1 && s.launched && s.defense==1 && s.focus==target) return true;
     if(!s.launched && s.goal.x>=0.f) {
+        // Owner 2026-12-19: log a large drift (the Moonshine replay-copy arena lost Brush Guard members far
+        // forward of where the rally was created). Script re-pins the rally with BattleSquadRally.
+        if(site.SqDistance2D(s.goal)>SQUARE(150.f))
+            ai->LOG("DEFENSE: rally drift squad=%i by %.0f,%.0f to %.0f,%.0f frame=%i",
+                id,site.x-s.goal.x,site.z-s.goal.z,s.rally.x+site.x-s.goal.x,s.rally.z+site.z-s.goal.z,ai->GetLastFrame());
         s.rally.x+=site.x-s.goal.x; s.rally.z+=site.z-s.goal.z;
         CTerrainManager::CorrectPosition(s.rally);
     }

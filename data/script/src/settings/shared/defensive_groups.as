@@ -147,6 +147,15 @@ namespace Global { namespace DefensiveGroups {
     // there (any enemy unit or turret in reach). < 0 = off.
     float RallyThreatMax = 1.0f;
     int RallyThreatSteps = 15;
+    // Owner 2026-12-19 (Moonshine replay-copy arena: a Brush Guard against 12-16 Centurions parked ~550 from our
+    // factories held 0-3 of 8-10 units at its rally for 4-6 minutes; members died 350-500 forward of the rally as
+    // created). Until launch, script re-pins the rally every RallyRepinSeconds (native drift no longer moves it):
+    // RallyBehind behind the current site, GatherFallBack further toward our start for every GatherLossBack
+    // members lost before launch (at most GatherFallSteps times), then out of enemy threat. 0 = off.
+    int RallyRepinSeconds = 2;
+    int GatherLossBack = 3;
+    float GatherFallBack = 500.0f;
+    int GatherFallSteps = 3;
     // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
     // once, brush-10, brush-12, comm-27111 and comm-9538, each in its own squad with its own leader and launch
     // clock, so part of an army held at a rally while another part attacked; team 12's main army never joined

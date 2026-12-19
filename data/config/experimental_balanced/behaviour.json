@@ -77,8 +77,12 @@
         "pace_tolerance": 200, "repath": 24, "period": 0.5,
         "intercept_patrol_seconds": 600, "intercept_patrol_radius": 120,
         // owner 2026-12-18 (Moonshine arena): keep the commander as the target while a member reaches within 200 of
-        // it (Stumpy shoots 350), not only its exact spot: a vehicle FRONT dropped the intercept on a hill top
+        // it (Stout shoots 350), not only its exact spot: a vehicle FRONT dropped the intercept on a hill top
         "intercept_reach_radius": 200,
+        // owner 2026-12-19 (Moonshine replay-copy arena): a commander standing up to 1500 behind its push (the
+        // human's held its hill ~950-1200 behind 12-22 Centurions) still has those attackers as escorts, so it
+        // becomes an intercept target. The script's ContactRadius (1000) stays for everything else.
+        "intercept_contact_radius": 1500,
         // owner 2026-12-06 (Forge): a wider fan round the commander, sideways D-gun dodges and real ATTACK windows
         "intercept_fan": 2.2, "intercept_dodge": 90, "intercept_dodge_seconds": 3,
         "intercept_attack_cycle": 6, "intercept_attack_seconds": 2.5,

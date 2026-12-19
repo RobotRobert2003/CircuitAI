@@ -157,6 +157,7 @@ const Lever LEVERS[] = {
     {"intercept_patrol_seconds", &BattleSquadTemplate::interceptPatrolSeconds, 1.f, 3600.f},
     {"intercept_patrol_radius", &BattleSquadTemplate::interceptPatrolRadius, 16.f, 500.f},
     {"intercept_reach_radius", &BattleSquadTemplate::interceptReachRadius, 0.f, 600.f},
+    {"intercept_contact_radius", &BattleSquadTemplate::interceptContactRadius, 0.f, 3000.f},
     {"intercept_fan", &BattleSquadTemplate::interceptFan, .1f, 2.6f},
     {"intercept_dodge", &BattleSquadTemplate::interceptDodge, 0.f, 300.f},
     {"intercept_dodge_seconds", &BattleSquadTemplate::interceptDodgeSeconds, .5f, 30.f},
@@ -338,6 +339,17 @@ bool CBattleSquads::SetGoal(int squad, const AIFloat3& goal)
     const auto it = squads.find(squad);
     if (it == squads.end() || !std::isfinite(goal.x) || !std::isfinite(goal.z)) return false;
     it->second.goal = goal;
+    return true;
+}
+
+bool CBattleSquads::SetRally(int squad, const AIFloat3& rally)
+{
+    const auto it = squads.find(squad);
+    if (it == squads.end() || it->second.launched || !std::isfinite(rally.x) || !std::isfinite(rally.z)) return false;
+    AIFloat3 p = rally;
+    CTerrainManager::CorrectPosition(p);
+    it->second.rally = p;
+    it->second.anchor = p;   // an unlaunched squad holds at its rally (Update sets anchor = rally)
     return true;
 }
 

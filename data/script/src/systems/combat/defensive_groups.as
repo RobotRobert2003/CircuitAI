@@ -58,6 +58,10 @@ namespace DefensiveGroups {
         AIFloat3 reinforceAt(-1.0f,0.0f,-1.0f);
         array<int> held;
         int heldLog = -100000;
+        // Owner 2026-12-19 (Moonshine replay-copy arena): members lost before launch, rally fall-back steps taken,
+        // the rally script last pinned and when (RepinRally).
+        int gatherLost = 0, fallSteps = 0, repinAt = -100000;
+        AIFloat3 basis(-1.0f,0.0f,-1.0f), pinned(-1.0f,0.0f,-1.0f);
         array<int> fronts, members;
         array<Crew@> crew;
         dictionary ready;
@@ -707,12 +711,17 @@ namespace DefensiveGroups {
                 if (merged>=0) { op.squad=merged; op.launched=launched; }
             }
             operations.insertLast(op);
+            // Owner 2026-12-19: the operation that now drives an unlaunched shared squad keeps its pinned rally.
+            if (!op.launched && near.basis.x>=0.0f && Host(op.squad) is op) {
+                op.basis=near.basis; op.pinned=near.pinned; op.fallSteps=near.fallSteps; op.gatherLost=near.gatherLost;
+            }
             Log("coalition: "+key+" shares the battlegroup of "+near.key+" squad="+op.squad+" ("+int(sqrt(near.site.SqDistance2D(site)))
                 +" elmos apart; driven by "+Host(op.squad).key+")");
         } else {
             const AIFloat3 rally=SafeRally(site,Global::Map::StartPos,key);
             op.squad=aiMilitaryMgr.BattleSquadCreate(tmpl,hunter ? "Commander Dive" : (kind==1 ? "Commander Intercept" : "Brush Guard"),rally);
             if (op.squad<0) return null;
+            op.basis=rally; op.pinned=rally;
             aiMilitaryMgr.BattleSquadDefense(op.squad,kind,target,site);
             operations.insertLast(op);
         }
@@ -1498,8 +1507,52 @@ namespace DefensiveGroups {
         const int slot=army.find(u.id); if (slot>=0) army.removeAt(uint(slot));
         for (uint i=0; i<operations.length(); ++i) {
             const int member=operations[i].members.find(u.id);
-            if (member>=0) operations[i].members.removeAt(uint(member));
+            if (member<0) continue;
+            operations[i].members.removeAt(uint(member));
+            Operation@ op=operations[i];
+            // Owner 2026-12-19: every GatherLossBack members lost before launch move the rally GatherFallBack back.
+            if (op.launched || Global::DefensiveGroups::GatherLossBack<=0) continue;
+            ++op.gatherLost;
+            if (op.gatherLost%Global::DefensiveGroups::GatherLossBack==0 && op.fallSteps<Global::DefensiveGroups::GatherFallSteps) {
+                ++op.fallSteps; op.repinAt=-100000;
+                Log(op.key+" lost "+op.gatherLost+" member(s) before launch: rally falls back "
+                    +int(op.fallSteps*Global::DefensiveGroups::GatherFallBack)+" elmos toward our start");
+            }
         }
+    }
+    // Owner 2026-12-19 (Moonshine replay-copy arena): until launch, script owns the rally. The rally made at open
+    // (SafeRally) stays put however the site moves, fallSteps x GatherFallBack further toward our start, then out of
+    // enemy threat. Every RallyRepinSeconds per unlaunched operation that created its squad: O(RallyThreatSteps)
+    // threat map reads.
+    void RepinRally(Operation@ op) {
+        const int every=Global::DefensiveGroups::RallyRepinSeconds;
+        if (every<=0 || op.launched || op.basis.x<0.0f || ai.frame-op.repinAt<every*SECOND) return;
+        op.repinAt=ai.frame;
+        const AIFloat3 home=Global::Map::StartPos;
+        const AIFloat3 site=op.site;
+        AIFloat3 p=op.basis;
+        const float back=op.fallSteps*Global::DefensiveGroups::GatherFallBack;
+        const float distance=sqrt(p.SqDistance2D(home));
+        if (back>0.0f && distance>1.0f) {
+            const float t=AiMin(1.0f,back/distance);
+            p=AIFloat3(p.x+(home.x-p.x)*t,0.0f,p.z+(home.z-p.z)*t);
+        }
+        // quiet threat step (OutOfThreat logs; this runs every few seconds)
+        const float maxThreat=Global::DefensiveGroups::RallyThreatMax;
+        if (maxThreat>=0.0f) {
+            const float d=sqrt(p.SqDistance2D(home));
+            float moved=0.0f; int steps=0;
+            const AIFloat3 from=p;
+            while (d>1.0f && moved<d && steps<Global::DefensiveGroups::RallyThreatSteps && aiBattle.SurfThreat(p)>maxThreat) {
+                moved=AiMin(d,moved+Global::DefensiveGroups::RallyPorcStep); ++steps;
+                p=AIFloat3(from.x+(home.x-from.x)*moved/d,0.0f,from.z+(home.z-from.z)*moved/d);
+            }
+        }
+        const bool changed=op.pinned.x<0.0f || op.pinned.SqDistance2D(p)>150.0f*150.0f;
+        if (!aiMilitaryMgr.BattleSquadRally(op.squad,p)) return;
+        if (changed) Log(op.key+" rally pinned at ("+int(p.x)+","+int(p.z)+"), "+int(sqrt(p.SqDistance2D(site)))
+            +" from the site, fall-back "+int(back)+", lost before launch "+op.gatherLost);
+        op.pinned=p;
     }
     Operation@ CrewOwner(int id) {
         for (uint i=0; i<operations.length(); ++i) for (uint k=0; k<operations[i].crew.length(); ++k)
@@ -2318,6 +2371,7 @@ namespace DefensiveGroups {
             if (!drives) { if (crews) RepairCrew(op); if (!op.launched) Muster(op); continue; }
             aiMilitaryMgr.BattleSquadDefense(op.squad,op.guard!=-1 ? 3 : op.kind,op.guard!=-1 ? op.guard : op.target,
                 op.laneSite.x>=0.0f ? op.laneSite : op.site);
+            if (!op.launched) { if (op.pinned.x>=0.0f) aiMilitaryMgr.BattleSquadRally(op.squad,op.pinned); RepinRally(op); }
             if (op.kind==2) {
                 RepairCrew(op);
                 const int state=aiMilitaryMgr.BattleSquadDefenseState(op.squad);
