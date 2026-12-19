@@ -14,7 +14,9 @@ InitialUnits (10) units out of our gantries (the t3rush / FRONT rush opening
 and its battle squad, unchanged), every UnitsPerRoll (3) more gantry units
 earn one RollChance (50%) roll, taken on the next gantry ask. Units of a wave
 do not count. A roll earned while a wave is still building or holding waits
-for its close (at most MaxPendingRolls wait).
+for its close (at most MaxPendingRolls wait). Owner 2026-12-19: a FRONT's
+first roll comes with its FirstRollUnitFront-th (4th) gantry unit instead
+(OpeningUnits), and FrontGantry asks for the wave before its rush.
 
 A hit picks the wave's kind, artillery or heavy (KindArtilleryWeight /
 KindHeavyWeight); a heavy pick once late is the superheavy wave on
@@ -194,8 +196,16 @@ namespace HeavyWave {
         return AIFloat3(from.x + (goal.x - from.x) / len * step, from.y, from.z + (goal.z - from.z) / len * step);
     }
 
+    // Gantry units before the roll counting starts: TECH InitialUnits (first roll at 13); owner 2026-12-19: a FRONT's
+    // first roll comes with its FirstRollUnitFront-th unit (4), so its free units are that less one roll's worth.
+    int OpeningUnits() {
+        const int first = Global::HeavyWave::FirstRollUnitFront;
+        if (IsTech() || first <= 0) return Global::HeavyWave::InitialUnits;
+        return AiMax(0, first - AiMax(1, Global::HeavyWave::UnitsPerRoll));
+    }
+
     string RollState() {
-        return "gantry units " + gantryUnits + " (first " + Global::HeavyWave::InitialUnits + " free), "
+        return "gantry units " + gantryUnits + " (first " + OpeningUnits() + " free), "
             + sinceRoll + "/" + AiMax(1, Global::HeavyWave::UnitsPerRoll) + " to the next roll, " + pendingRolls + " roll(s) waiting";
     }
 
@@ -203,8 +213,9 @@ namespace HeavyWave {
     // InitialUnits, every UnitsPerRoll units earn one roll; at most MaxPendingRolls wait. O(1).
     void CountGantryUnit(CCircuitUnit@ unit) {
         ++gantryUnits;
-        if (gantryUnits <= Global::HeavyWave::InitialUnits) {
-            if (gantryUnits == Global::HeavyWave::InitialUnits)
+        const int opening = OpeningUnits();
+        if (gantryUnits <= opening) {
+            if (gantryUnits == opening)
                 GenericHelpers::LogUtil(Tag() + "gantry unit " + gantryUnits + " (" + unit.circuitDef.GetName() + ") out at t="
                     + (ai.frame / SECOND) + " s: opening done, a roll every " + AiMax(1, Global::HeavyWave::UnitsPerRoll) + " gantry units", 1);
             return;

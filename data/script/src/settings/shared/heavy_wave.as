@@ -15,6 +15,11 @@ namespace HeavyWave {
     // battlegroup of either artillery or heavy". Replaces FirstHeavies (3 heavies armed the rolls) and the
     // 300 s RollIntervalSeconds timer.
     int InitialUnits = 10;
+    // owner 2026-12-19: "Let's have 4 units from FRONT and then the first roll of battlegroup". A FRONT earns its
+    // first roll when its FirstRollUnitFront-th gantry unit is out (then every UnitsPerRoll: 7, 10, ...) instead of
+    // after InitialUnits; a hit's group is built before the rest of the 10-unit rush (FrontGantry::Produce).
+    // 0 = FRONT uses InitialUnits like TECH.
+    int FirstRollUnitFront = 4;
     int UnitsPerRoll = 3;
     float RollChance = 0.5f;
     int MaxPendingRolls = 1;   // rolls earned while a wave builds or holds wait for it; more are dropped
