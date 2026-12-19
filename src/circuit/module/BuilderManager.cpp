@@ -4038,3 +4038,31 @@ int circuit::CBuilderManager::CommanderAirAskTier(int i) const { return circuit-
 springai::AIFloat3 circuit::CBuilderManager::CommanderAirAskSite(int i) const { return circuit->GetCommanderController()->CommanderAirAskSite(i); }
 void circuit::CBuilderManager::CommanderAirAsksClear() { circuit->GetCommanderController()->CommanderAirAsksClear(); }
 void circuit::CBuilderManager::CommanderAirResult(int key,bool built) { circuit->GetCommanderController()->CommanderAirResult(key,built); }
+// Owner 2026-12-19 (frame finish): a builder paused off an unfinished frame (retreat, enemy near)
+// returns to it. One record per builder; at most 256 records (cleared past that), each a few bytes.
+void circuit::CBuilderManager::RememberPausedFrame(CCircuitUnit* builder, CCircuitUnit* frame)
+{
+	if ((builder == nullptr) || (frame == nullptr) || frame->IsFinished()) return;
+	if (pausedFrames.size() >= 256) pausedFrames.clear();
+	pausedFrames[builder->GetId()] = SPausedFrame{frame->GetId(), circuit->GetLastFrame()};
+	circuit->LOG("[FrameKeep] paused builder=%i %s frame=%i %s", builder->GetId(), builder->GetCircuitDef()->GetDef()->GetName(),
+			frame->GetId(), frame->GetCircuitDef()->GetDef()->GetName());
+}
+
+circuit::CCircuitUnit* circuit::CBuilderManager::TakePausedFrame(CCircuitUnit* builder)
+{
+	if ((builder == nullptr) || pausedFrames.empty()) return nullptr;
+	auto it = pausedFrames.find(builder->GetId());
+	if (it == pausedFrames.end()) return nullptr;
+	const int frameNow = circuit->GetLastFrame();
+	CCircuitUnit* frame = circuit->GetTeamUnit(it->second.frameId);
+	if ((frame == nullptr) || frame->IsFinished() || (frameNow - it->second.since > FRAMES_PER_SEC * 300)) {
+		pausedFrames.erase(it);
+		return nullptr;
+	}
+	// still unsafe: keep the record and let policy give other work for now
+	if (circuit->GetInflMap()->GetInfluenceAt(frame->GetPos(frameNow)) < -INFL_EPS) return nullptr;
+	pausedFrames.erase(it);
+	circuit->LOG("[FrameKeep] resume builder=%i frame=%i %s", builder->GetId(), frame->GetId(), frame->GetCircuitDef()->GetDef()->GetName());
+	return frame;
+}

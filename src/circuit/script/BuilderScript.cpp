@@ -120,6 +120,10 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterObjectMethod("CBuilderManager", "void SetDefenceChainNanoCap(int, float)", asMETHOD(CBuilderManager, SetDefenceChainNanoCap), asCALL_THISCALL); ASSERT(r >= 0);  // owner 2026-11-30
 	// D-290: script-owned reclaim protection (TECH: energy storage); empty by default
 	r = engine->RegisterObjectMethod("CBuilderManager", "void SetReclaimProtected(const CCircuitDef@, bool)", asMETHOD(CBuilderManager, SetReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
+	// owner 2026-12-19 (frame finish): a started frame is completed by default; paused builders return
+	r = engine->RegisterObjectMethod("CBuilderManager", "void SetFrameKeep(bool)", asMETHOD(CBuilderManager, SetFrameKeep), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "bool IsFrameKeep() const", asMETHOD(CBuilderManager, IsFrameKeep), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "CCircuitUnit@ TakePausedFrame(CCircuitUnit@)", asMETHOD(CBuilderManager, TakePausedFrame), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "bool IsReclaimProtected(const CCircuitDef@) const", asMETHOD(CBuilderManager, IsReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "void ClearReclaimProtected()", asMETHOD(CBuilderManager, ClearReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "float GetRecoveryMetal(CCircuitUnit@, float)", asMETHOD(CBuilderManager, GetRecoveryMetal), asCALL_THISCALL); ASSERT(r >= 0);

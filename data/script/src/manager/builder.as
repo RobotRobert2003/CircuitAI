@@ -2062,6 +2062,13 @@ namespace Builder {
 		{ IUnitTask@ aa = AirSightAA::Work(u); if (aa !is null) return aa; }
 		// owner 2026-12-10: after a base wipe a small crew rebuilds the factory, mexes, then energy (eco_recovery.as)
 		{ IUnitTask@ er = EcoRecovery::Work(u); if (er !is null) return er; }
+		// owner 2026-12-19 (frame finish): a started frame is completed by default. A builder that left an
+		// unfinished frame for a pause (retreat, enemy near; native records it) goes back to it once the frame
+		// is safe. One map lookup per ask; none recorded: nothing more.
+		{
+			CCircuitUnit@ fr = aiBuilderMgr.TakePausedFrame(u);
+			if (fr !is null) { IUnitTask@ back = aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::HIGH, fr)); if (back !is null) return back; }
+		}
 		// owner 2026-11-30: TECH's dedicated eco builders (AFUS and converter seats, D-108 air roles) go
 		// straight to TECH's rule table, which limits them to their own rows (and the rush's chain).
 		// No program below (mex upgraders, crews, squads, pools, clearing) sees them. After the AA drop
@@ -2141,6 +2148,9 @@ namespace Builder {
             // Delivery at the first mex is useful only if later providers do
             // not immediately send the economy constructor to a distant vent.
             // Keep combat-group seats and external/retreat ownership intact.
+            // owner 2026-12-19 (Swirly Rock AI 13): a pad fusion/AFUS frame nobody works on takes this T2 constructor
+            // before the local mex upgrade below can send it 1300 elmos away (front_eco_pad.as Unstaffed)
+            { IUnitTask@ padFrame = FrontEcoPad::Unstaffed(u); if (padFrame !is null) return padFrame; }
             if (u.circuitDef !is null && !u.circuitDef.IsAbleToFly()
                 && UnitHelpers::GetConstructorTier(u.circuitDef) == 2 && !CommanderGroup::Owns(u.id)
                 && !IsOnFusion(u) && !FrontTactical::Owns(u) && !FrontAgitator::OnOrder(u) && !SiloAntiNukes::Owns(u)

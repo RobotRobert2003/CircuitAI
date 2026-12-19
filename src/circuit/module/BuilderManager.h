@@ -390,6 +390,17 @@ public:
 	void SetDefenceChainNanoCap(int max, float radius) { defenceChainNanoMax = std::max(0, max); defenceChainNanoRadius = std::max(0.f, radius); }
 	int GetDefenceChainNanoMax() const { return defenceChainNanoMax; }
 	float GetDefenceChainNanoRadius() const { return defenceChainNanoRadius; }
+	// Owner 2026-12-19 (frame finish): a started frame is completed by default. While on, native
+	// re-evaluation never hands a builder on an unfinished frame back to policy unless an enemy is
+	// near (negative influence); the obstruct step-away spares a builder in reach of its frame.
+	// Script lever (default on).
+	void SetFrameKeep(bool value) { frameKeep = value; }
+	bool IsFrameKeep() const { return frameKeep; }
+	// A builder that left an unfinished frame for a pause (retreat, enemy near) returns to it:
+	// RememberPausedFrame records it; TakePausedFrame returns the frame once it is safe and
+	// unfinished (null otherwise; the record goes when the frame is finished, gone or 5 min old).
+	void RememberPausedFrame(CCircuitUnit* builder, CCircuitUnit* frame);
+	CCircuitUnit* TakePausedFrame(CCircuitUnit* builder);
 	bool IsExperimentalAirDirect() const { return experimentalAirDirect; }
 	float GetExperimentalDirectRange() const { return experimentalDirectRange; }
 	float GetExperimentalSearchRadius() const { return experimentalSearchRadius; }
@@ -735,6 +746,9 @@ private:
 	std::unordered_map<IBuilderTask::BT, std::unordered_map<CCircuitDef*, SBuildChain*>> buildChains;
 	int defenceChainNanoMax = 0;  // owner 2026-11-30, SetDefenceChainNanoCap
 	float defenceChainNanoRadius = 500.f;  // owner
+	bool frameKeep = true;  // owner 2026-12-19, SetFrameKeep
+	struct SPausedFrame { int frameId; int since; };
+	std::unordered_map<int, SPausedFrame> pausedFrames;  // builder unit id -> the frame it paused (bounded: 256)
 	struct SSuper {
 		float minIncome;  // metal per second
 		float maxTime;  // seconds

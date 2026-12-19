@@ -93,6 +93,7 @@ public:
 		executors.erase(unit);
 		engaged.erase(unit);
 		approaching.erase(unit);
+		steppedAway.erase(unit);
 		constructionHealth.erase(unit);
 		return IUnitTask::ForgetUnit(unit);
 	}
@@ -108,6 +109,7 @@ protected:
 
 public:
 	virtual void OnUnitIdle(CCircuitUnit* unit) override;
+	virtual void OnUnitMoveFailed(CCircuitUnit* unit) override;
 	virtual void OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 	virtual void OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 
@@ -153,7 +155,17 @@ public:
 	// takes no job whose spot lies in reach of seen or ghost enemy porc.
 	bool IsPorcBlocked(CCircuitUnit* unit) const;
 
+	// Owner 2026-12-19 (frame finish): this task's structure stands unfinished
+	// (a frame). One engine call (build progress) when a target exists.
+	bool IsFramed() const;
+
 protected:
+	// Owner 2026-12-19: the builder is inside the engine's build range of the
+	// frame (3D, EngineBuildRange): it can work on it without a step.
+	bool InFrameReach(CCircuitUnit* unit, const springai::AIFloat3& pos);
+	// The idle of a builder the AI itself stepped away re-issues the job (true: handled, no failure).
+	// On a frame, progress since the last counted idle clears buildFails first (then false).
+	bool ResumeFrameOnIdle(CCircuitUnit* unit);
 	void SetTaskPos(const springai::AIFloat3& pos) { position = pos; }
 	CCircuitUnit* GetNextAssignee();
 	void Update(CCircuitUnit* unit);
@@ -247,6 +259,12 @@ protected:
 	std::set<CCircuitUnit*> executors;
 	std::set<CCircuitUnit*> engaged;  // D-064: units whose construction command stands (a second one restarts the nanolathe)
 	std::set<CCircuitUnit*> approaching;  // D-064: units walking to their approach point; the arrival idle gives the command
+	// Owner 2026-12-19 (Swirly Rock AI 13): units the obstruct step-away moved (that MOVE replaces the
+	// queue, so the unit idles); their next idle re-issues the job and is not a build failure
+	std::set<CCircuitUnit*> steppedAway;
+	// Owner 2026-12-19: the frame's build progress at the last counted idle; more progress since
+	// clears buildFails (shared by every builder of the task, never reset before). Not saved: -1 after load.
+	float idleProgress = -1.f;
 
 #ifdef DEBUG_VIS
 	virtual void Log() override;
