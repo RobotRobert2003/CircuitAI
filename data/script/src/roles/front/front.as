@@ -553,6 +553,9 @@ namespace RoleFront {
 
         // Owner (2026-10-31): while a T2 bot lab stands, a roll every few minutes for a held heavy or artillery bot squad
         if (!constructorsOnly && UnitHelpers::IsT2BotLab(factoryName) && !EdgeLanes::IsEdgeLab(u) && !Spam::routeByFactory.exists("" + u.id)) {
+            // Owner 2026-12-19: the lab's heavy battlegroup, after its artillery battlegroup or at once
+            IUnitTask@ heavyFollow = FrontArtySquad::HeavyFollow(u, side);
+            if (heavyFollow !is null) return heavyFollow;
             IUnitTask@ botSquad = FrontArtySquad::BotRoll(u, side);
             if (botSquad !is null) return botSquad;
         }
@@ -584,6 +587,11 @@ namespace RoleFront {
 
         // Owner (2026-10-19): a T2 vehicle plant rolls every few minutes for a held Bull/Tiger/Prometheus mass
         if (!constructorsOnly && UnitHelpers::IsT2VehicleLab(factoryName)) {
+            // Owner 2026-12-19: the plant's heavy battlegroup, after its artillery battlegroup or at once
+            if (!EdgeLanes::IsEdgeLab(u) && !Spam::routeByFactory.exists("" + u.id)) {
+                IUnitTask@ heavyFollow = FrontArtySquad::HeavyFollow(u, side);
+                if (heavyFollow !is null) return heavyFollow;
+            }
             IUnitTask@ massT2 = FrontTankMass::Try(u, factoryName, side, true);
             if (massT2 !is null) return massT2;
         }

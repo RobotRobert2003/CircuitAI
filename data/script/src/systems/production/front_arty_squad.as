@@ -243,6 +243,97 @@ namespace FrontArtySquad {
         return first;
     }
 
+    // Owner 2026-12-19: "have all fronts queue up a heavy battlegroup from their factory's t2 list after the artillery
+    // battlegroup is complete, or immediately if it did not produce an artillery battlegroup". Once per T2 factory
+    // (T2 bot lab or T2 vehicle plant of FRONT's main type, not an edge or spam lab; asked from front.as after the T2
+    // constructor rules): while an artillery battlegroup that factory builds for (as its plant or as the bot lab of a
+    // Legion vehicle squad) is not complete (not departed, paused by the artillery halt included, or departed on its
+    // gather deadline with orders here still to come out), it waits, at most T2HeavyFollowMaxWaitSeconds; then, or at
+    // once when there is none, it queues the factory's heavy battlegroup as a t2_heavy battle squad:
+    //   T2 bot lab       the heavy bot squad (BotComposition, not the superheavy roll) with its radar, 2 jammers, flak
+    //   T2 vehicle plant VehicleT2TankMassMin..Max Bull / Tiger / Prometheus with the jammer, radar and flak vehicle
+    //                    (the T2 tank wave's units, FrontWaveEscort::EscortNames)
+    // The squad then holds the factory's own rolls as any squad does (Gathering, BotGathering). One served id per
+    // factory (a rebuilt lab is a new factory and gets its own). Cost: O(squads) per ask of an unserved T2 factory;
+    // nothing once served. Log [FRONT][ArtySquad] heavy follow.
+    array<int> heavyFollowServed;   // factory ids that queued (or could never queue) their heavy battlegroup
+    array<int> heavyFollowWaitLogged;   // factory ids that logged their wait once
+    array<int> heavyFollowWaitSince;    // parallel: frame that wait began
+
+    // An artillery battlegroup building for factory id that is not complete: not departed (gathering or paused), or
+    // departed on its gather deadline with orders at this factory still to come out (the 2026-12-19 test: a Legion
+    // plant's leftover artillery orders took its next 4 minutes, so the heavy battlegroup left with 1 of 10).
+    // left = those live orders at this factory.
+    bool ArtilleryPending(int factoryId, int &out squadId, int &out left) {
+        squadId = -1; left = 0;
+        for (uint i = 0; i < squads.length(); ++i) {
+            Squad@ s = squads[i];
+            if (s.factoryId != factoryId && s.botLabId != factoryId) continue;
+            if (s.label.findFirst("artillery") < 0) continue;
+            int live = 0;
+            for (uint k = 0; k < s.orders.length(); ++k)
+                if (s.orderLab[k] == factoryId && s.orders[k] !is null && !s.orders[k].IsDead()) ++live;
+            if (s.released && live == 0) continue;
+            squadId = s.id; left = live;
+            return true;
+        }
+        return false;
+    }
+
+    IUnitTask@ HeavyFollow(CCircuitUnit@ u, const string &in side) {
+        if (!Global::RoleSettings::Front::T2HeavyFollowSquad || u is null || u.circuitDef is null || u.GetBuildProgress() < 1.0f) return null;
+        if (heavyFollowServed.find(u.id) >= 0) return null;
+        const string fname = u.circuitDef.GetName();
+        const bool bot = UnitHelpers::IsT2BotLab(fname);
+        if (!bot && !UnitHelpers::IsT2VehicleLab(fname)) return null;
+        if (!bot && FrontTankMass::mainType == 0) return null;   // a bot FRONT's vehicle plant makes no squads (FrontTankMass::Try)
+        int artyId, artyLeft;
+        if (ArtilleryPending(u.id, artyId, artyLeft)) {
+            const int w = heavyFollowWaitLogged.find(u.id);
+            if (w < 0) {
+                heavyFollowWaitLogged.insertLast(u.id);
+                heavyFollowWaitSince.insertLast(ai.frame);
+                GenericHelpers::LogUtil("[FRONT][ArtySquad] heavy follow: factory " + u.id + " (" + fname + ") waits for artillery squad "
+                    + artyId + " to be complete (" + artyLeft + " of its orders here still to come)", 1);
+                return null;
+            }
+            // a stuck order (never built, never dead) must not hold the heavy battlegroup for the rest of the game
+            if (ai.frame - heavyFollowWaitSince[uint(w)] < AiMax(1, Global::RoleSettings::Front::T2HeavyFollowMaxWaitSeconds) * SECOND)
+                return null;
+            GenericHelpers::LogUtil("[FRONT][ArtySquad] heavy follow: factory " + u.id + " waited " + Global::RoleSettings::Front::T2HeavyFollowMaxWaitSeconds
+                + " s for artillery squad " + artyId + " (" + artyLeft + " order(s) left); going on", 1);
+        }
+        // one bot squad gathers at a time (BotRoll's rule); an earlier squad still gathering at this plant goes first
+        if (Gathering(u.id) || (bot && BotGathering())) return null;
+        array<string> names;
+        string label;
+        int gather;
+        if (bot) {
+            names = BotComposition(side, false);
+            label = "heavy bot squad";
+            gather = Global::RoleSettings::Front::T2BotSquadGatherSeconds;
+        } else {
+            names = FrontWaveEscort::EscortNames(side);
+            const string tank = FrontTankMass::MainTank(side);
+            const int lo = AiMax(1, Global::RoleSettings::Front::VehicleT2TankMassMin);
+            const int count = AiRandom(lo, AiMax(lo, Global::RoleSettings::Front::VehicleT2TankMassMax));
+            if (tank != "") for (int i = 0; i < count; ++i) names.insertLast(tank);
+            label = "heavy vehicle squad";
+            gather = Global::RoleSettings::Front::VehicleT2TankMassGatherSeconds;
+        }
+        heavyFollowServed.insertLast(u.id);
+        const bool after = heavyFollowWaitLogged.find(u.id) >= 0;
+        IUnitTask@ first = names.length() == 0 ? null : Queue(u, null, side, names, -1, label, gather, "t2_heavy");
+        if (first is null) {
+            GenericHelpers::LogUtil("[FRONT][ArtySquad] heavy follow: nothing buildable for the " + label + " at factory " + u.id, 1);
+            return null;
+        }
+        if (!bot) squads[squads.length() - 1].botLabId = -1;   // a vehicle squad: not a bot squad (BotGathering)
+        GenericHelpers::LogUtil("[FRONT][ArtySquad] heavy follow: factory " + u.id + " (" + fname + ") queued its " + label
+            + (after ? " after its artillery squad was complete" : " at once (no artillery squad)"), 1);
+        return first;
+    }
+
     // Queue a squad's members at lab u (and optional botLab); returns u's first recruit, null when nothing is buildable
     // tmpl: the native battle squad template ("" = t2_artillery for an artillery label, else t2_heavy)
     IUnitTask@ Queue(CCircuitUnit@ u, CCircuitUnit@ botLab, const string &in side, const array<string> &in members,

@@ -522,6 +522,12 @@ namespace Front {
             // for one faction bot squad (heavy, or artillery on T2BotSquadArtyShare) with a radar, two jammer and a flak
             // bot, held at the lab until complete, then moved as the artillery squad above. Off here.
             float T2BotSquadChance = 0.0f;
+            // Owner 2026-12-19: every FRONT's T2 bot lab / T2 vehicle plant queues one heavy battlegroup (heavy bot squad, or
+            // Bull/Tiger/Prometheus with jammer/radar/flak) once its artillery battlegroup is complete (departed and every
+            // order at that factory out), or at once without one (FrontArtySquad::HeavyFollow). The wait ends after
+            // T2HeavyFollowMaxWaitSeconds anyway (a stuck order).
+            bool T2HeavyFollowSquad = true;
+            int T2HeavyFollowMaxWaitSeconds = 900;
             int T2BotSquadIntervalSeconds = 180;
             float T2BotSquadArtyShare = 0.5f;
             float T2BotSquadLightShare = 0.5f;    // Armada artillery rolls that make the light squad (owner, 2026-11-01)
