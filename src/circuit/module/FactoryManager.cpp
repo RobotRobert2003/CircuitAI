@@ -789,7 +789,7 @@ void CFactoryManager::ReadConfig()
             number("escape_max", policy.escapeMax, 16.f, 1200.f);
             boolean("threat_in_reach", policy.threatInReach);
     boolean("press_shot", policy.pressShot);               // owner 2026-12-19 (Fatboy)
-    number("kite_below", policy.kiteBelow, 0.f, 1.f);
+    number("kite_below", policy.kiteBelow, 0.f, 1.f); number("press_lead", policy.pressLead, 0.f, 60.f);
             if (policy.escapeMin > policy.escapeMax) valid = false;
             if (policy.threatInReach && policy.coordinated) valid = false;
     if (policy.pressShot && policy.coordinated) valid = false;

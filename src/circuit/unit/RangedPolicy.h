@@ -349,6 +349,7 @@ struct RangedPolicy {
     // Individual controller only.
     bool pressShot = false;
     float kiteBelow = 0.85f;
+    float pressLead = 1.5f;   // s before the reload ends that the press resumes (step back while reloading)
     // Owner 2026-11-12 (Barrage vs Beamer/Twin Guard, both 490): static porc
     // and ghost porc reach is the bare weapon range, without the structure's
     // radius (range + radius was 490 + ~40, past a 535 Barrage's 0.99 ring).

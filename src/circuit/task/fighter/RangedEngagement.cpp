@@ -120,7 +120,7 @@ CRangedEngagement::CRangedEngagement(CCircuitAI* ai,IUnitTask* owner,CCircuitUni
     // firing range clears liveWeapon; treating that as ready made poke phases
     // alternate every decision while the gun was actually still reloading.
     // One wrapper per controller lifetime, one fresh callback per decision.
-    if(((policy.coordinated && policy.pokeIn>0.f) || (policy.screenPoke && !policy.coordinated)) && !caps.weapons.empty()) {   // owner 2026-11-24: screen_poke reads the reload too
+    if(((policy.coordinated && policy.pokeIn>0.f) || ((policy.screenPoke || policy.pressShot) && !policy.coordinated)) && !caps.weapons.empty()) {   // 12-19: press_shot reads the reload too   // owner 2026-11-24: screen_poke reads the reload too
         pokeWeapon.reset(unit->GetUnit()->GetWeapon(caps.weapons.front().mount.get()));
         pokeReload=pokeWeapon->GetReloadFrame();
     }
@@ -713,7 +713,7 @@ float CRangedEngagement::TrueReach(const AIFloat3& from,const AIFloat3& to) cons
 // ghost porc still veto. Otherwise the old DangerSign with mobiles.
 bool CRangedEngagement::SiteDanger(const RangedPolicy& p,const AIFloat3& at) const
 {
-    return p.pressShot ? world.StaticDangerSign(at,StaticMargin(p),p.pressStatic,GhostRange(p))>0
+    return p.pressShot && pressLoaded ? world.StaticDangerSign(at,StaticMargin(p),p.pressStatic,GhostRange(p))>0
         : world.DangerSign(at,p.safetyMargin,p.pressStatic,GhostRange(p),StaticDanger(p))>0;
 }
 bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFloat3* objective,float maxRange)
@@ -1952,6 +1952,7 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             if(s>fullScore) { fullScore=s; fullTarget=i; }
         } else if(c.mobile && d<=reach+c.radius+300.f && d<stepDist) { stepDist=d; stepTarget=i; }
     }
+    pressLoaded=!pokeWeapon || pokeReload<=frame+int(policy.pressLead*FRAMES_PER_SEC);
     const CRangedWorld::Contact* closing=nullptr;
     float urgency=0.f;
     const bool forward=std::any_of(caps.weapons.begin(),caps.weapons.end(),[](const auto& w){return w.forward;});
@@ -1967,7 +1968,9 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
         if(c.def && (c.def->GetCategory()&policy.avoidCategory)) continue;
         // Owner 2026-12-19 (Fatboy): press_shot fights a mobile that matches our reach (stepping
         // back only leaves our own range); only one we outrange is kited.
-        if(policy.pressShot && c.mobile && !c.ghost && c.groundRange>=policy.kiteBelow*maxRange) continue;
+        // 12-19 Tzar arena: pressing through the reload lost 3 of 4 Fatboys; the press holds only
+        // while the gun is loaded (or within press_lead s of it), and the reload steps back.
+        if(policy.pressShot && pressLoaded && c.mobile && !c.ghost && c.groundRange>=policy.kiteBelow*maxRange) continue;
         // White Fire 12-19 replay (AI 11 Fatboy 14236): Legion Hive drones (air, 280 elmo/s) kept it
         // stepping back and forth; it cannot shoot them or outrun them. press_shot never escapes air
         // or a contact more than twice our speed.

@@ -97,6 +97,7 @@ private:
     springai::AIFloat3 lastPos, destination;
     std::unique_ptr<springai::Weapon> liveWeapon;
     std::unique_ptr<springai::Weapon> pokeWeapon; // primary mount, owned for this engagement
+    bool pressLoaded=true; // press_shot: gun loaded (or within press_lead s), so mobiles of our reach are pressed
     int pokeReload=-1,pokeShotFrame=-100000;
     std::shared_ptr<IPathQuery> query;
     // Callback cancellation must not depend on allocator reuse of this/owner.
