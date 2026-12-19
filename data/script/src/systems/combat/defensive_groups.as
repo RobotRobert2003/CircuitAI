@@ -1124,7 +1124,10 @@ namespace DefensiveGroups {
         for (uint i=0; i<operations.length(); ++i) {
             Operation@ op=operations[i];
             if (op.kind!=2 || op.launched || Host(op.squad) !is op || op.site.SqDistance2D(at)>near2) continue;
-            const AIFloat3 rally=SafeRally(at,toward,op.key);
+            // Round 11 (round 10 rallied RallyBehind off the mass, on its walk, and lost 10-12k metal there): rally
+            // at the threatened base, MassAheadBaseOffset from its start toward the mass, stepped back out of threat.
+            const float dist=sqrt(toward.SqDistance2D(at)), off=AiMin(dist,Global::DefensiveGroups::MassAheadBaseOffset);
+            const AIFloat3 rally=OutOfThreat(AIFloat3(toward.x+(at.x-toward.x)*off/dist,0.0f,toward.z+(at.z-toward.z)*off/dist),toward,op.key);
             if (op.pinned.x>=0.0f && rally.SqDistance2D(op.pinned)<300.0f*300.0f) continue;
             op.basis=rally; op.pinned=rally; op.fallSteps=0;
             aiMilitaryMgr.BattleSquadRally(op.squad,rally);

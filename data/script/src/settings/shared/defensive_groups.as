@@ -192,6 +192,7 @@ namespace Global { namespace DefensiveGroups {
     float MassAheadMinMove = 150.0f;
     float MassAheadRange = 6000.0f;
     float MassAheadCos = 0.7f;
+    float MassAheadBaseOffset = 700.0f;   // round 11: the rally stands this far from the threatened start toward the mass
     bool BrushOutlivesIntercept = true;
     float CoalitionGatherNeedCap = 1.5f;
     // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
