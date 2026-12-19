@@ -59,7 +59,7 @@ advanced sea constructor is available, it also places one home advanced sonar
 (`armason`, `corason`, or `leganavalsonarstation`) and uses that advanced sonar
 definition for later expansion coverage.
 In `experimental_balanced`, the ten-T2 retirement permanently stops the normal
-T1 submarine stream. T1 submarines remain only as a four-hull home-defense
+T1 submarine stream. T1 submarines remain only as a fifteen-hull home-defense
 reserve while an urgent harbor contact is present; surviving T1 hulls return to
 their birth-water anchor when no target exists. Submarine cohorts keep a target
 for eight seconds and bridge a two-second sonar dropout unless a new urgent
