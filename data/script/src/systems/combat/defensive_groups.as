@@ -1549,7 +1549,7 @@ namespace DefensiveGroups {
         CCircuitUnit@ best=null; Operation@ from=null; float speed=0.0f;
         for (uint i=0; i<army.length(); ++i) {
             CCircuitUnit@ u=ai.GetTeamUnit(army[i]);
-            if (u is null || !Eligible(u,false) || u.circuitDef.GetCostM()>Global::DefensiveGroups::ProbeMaxCost) continue;
+            if (u is null || !Eligible(u,false) || u.circuitDef.costM>Global::DefensiveGroups::ProbeMaxCost) continue;
             if (Global::DefensiveGroups::InterceptSkip.find(u.circuitDef.GetName())>=0) continue;
             if (u.circuitDef.GetSpeed()<=speed || !aiTerrainMgr.CanReachAt(u,at,250.0f)) continue;
             @best=u; speed=u.circuitDef.GetSpeed();
@@ -1559,7 +1559,7 @@ namespace DefensiveGroups {
             if (op.kind!=2 || int(op.members.length())<Global::DefensiveGroups::ProbeMinMembers) continue;
             for (uint k=0; k<op.members.length(); ++k) {
                 CCircuitUnit@ u=ai.GetTeamUnit(op.members[k]);
-                if (u is null || u.circuitDef.GetCostM()>Global::DefensiveGroups::ProbeMaxCost || u.circuitDef.GetSpeed()<=speed) continue;
+                if (u is null || u.circuitDef.costM>Global::DefensiveGroups::ProbeMaxCost || u.circuitDef.GetSpeed()<=speed) continue;
                 if (aiMilitaryMgr.BattleSquadOf(u.id)!=op.squad || !aiTerrainMgr.CanReachAt(u,at,250.0f)) continue;
                 @best=u; @from=op; speed=u.circuitDef.GetSpeed();
             }
