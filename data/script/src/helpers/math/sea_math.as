@@ -24,6 +24,15 @@ namespace SeaMath {
     bool T1SubmarineStreamReady(bool enabled, bool t2Finished, int completedFusions, int requiredFusions) {
         return enabled && t2Finished && completedFusions>=requiredFusions;
     }
+    bool T1SubmarineHomeDefenseNeed(bool urgentThreat,int own,int pending,int maximum) {
+        return maximum>0 && urgentThreat && AiMax(0,own)+AiMax(0,pending)<maximum;
+    }
+    bool HoldCommittedSubmarineTarget(int elapsedFrames,int seconds,int previous,int selected,
+        bool previousUrgent,bool selectedUrgent) {
+        return seconds>0 && previous>=0 && selected!=previous && elapsedFrames>=0
+            && elapsedFrames<seconds*SECOND
+            && (!selectedUrgent || previousUrgent);
+    }
     bool TidalReclaimFits(float energyIncome,float energyPull,float tidalOutput,
         float pendingOutput,float margin,float metal,float storage,float refund,float pendingRefund) {
         return energyIncome>=0 && energyPull>=0 && tidalOutput>0 && margin>=1

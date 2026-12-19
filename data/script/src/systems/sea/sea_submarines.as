@@ -257,6 +257,16 @@ namespace SeaSubmarines {
     bool Handles(const CCircuitDef@ definition) {
         return definition !is null && Global::RoleSettings::Sea::CombatSubmarineDefinitions.find(definition.GetName())>=0;
     }
+    bool TierOne(const CCircuitDef@ definition) {
+        if (definition is null) return false;
+        const string name=definition.GetName();
+        return name=="armsub" || name=="corsub" || name=="legnavysub";
+    }
+    bool RetiredHomeDefense(const CCircuitDef@ definition) {
+        return Global::RoleSettings::Sea::T1SubmarineHomeDefenseMaximum>=0
+            && TierOne(definition)
+            && SeaCombat::T1CombatRetired(UnitHelpers::GetSideForUnitName(definition.GetName()));
+    }
     bool HoldsFireline(const CCircuitDef@ definition) {
         return Global::RoleSettings::Sea::SubmarineHoldFireline && definition !is null
             && Global::RoleSettings::Sea::FirelineSubmarineDefinitions.find(definition.GetName())>=0;
@@ -347,7 +357,9 @@ namespace SeaSubmarines {
             }
             GenericHelpers::LogUtil("[SEA][SubFireline] hold cohort="+g.serial+" target="+target,1);
         }
-        g.holdingFireline=true; g.target=target; g.route.SetNavalAttack(target);
+        g.holdingFireline=true;
+        if (g.target!=target) g.targetSince=ai.frame;
+        g.target=target; g.route.SetNavalAttack(target);
     }
     // D-301: hunter subs (Barracuda, Predator, Architeuthis) are built to kill
     // subs; their own BAR target categories prefer ships, so rank a submerged

@@ -58,6 +58,13 @@ SEA keeps its opening floating radar and expansion radar coverage. Once an
 advanced sea constructor is available, it also places one home advanced sonar
 (`armason`, `corason`, or `leganavalsonarstation`) and uses that advanced sonar
 definition for later expansion coverage.
+In `experimental_balanced`, the ten-T2 retirement permanently stops the normal
+T1 submarine stream. T1 submarines remain only as a four-hull home-defense
+reserve while an urgent harbor contact is present; surviving T1 hulls return to
+their birth-water anchor when no target exists. Submarine cohorts keep a target
+for eight seconds and bridge a two-second sonar dropout unless a new urgent
+threat supersedes it, which prevents dozens of small target flips from
+rebuilding every fleet route each second.
 
 After `TechLateMinute` (15 by default), an SEA with the basic sustained T2
 income and controlled water may frame its first T2 shipyard even when the full

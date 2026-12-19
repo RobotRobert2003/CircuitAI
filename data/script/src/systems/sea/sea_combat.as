@@ -191,6 +191,31 @@ namespace SeaCombat {
         return SeaMath::RetireT1Combat(CompletedTierTwoCombat(side),
             Global::RoleSettings::Sea::T1CombatStopAtT2Ships);
     }
+    bool T1HomeDefenseSubmarineNeeded(int body, CCircuitDef@ submarine) {
+        const int maximum=Global::RoleSettings::Sea::T1SubmarineHomeDefenseMaximum;
+        if (maximum<0) return SeaControl::NeedSubs(body);
+        bool urgentThreat=false;
+        array<string>@ contactIds=enemyContacts.getKeys();
+        for (uint i=0;contactIds !is null && i<contactIds.length();++i) {
+            EnemyContact@ contact;
+            if (!enemyContacts.get(contactIds[i],@contact) || contact is null) continue;
+            if (contact.body==body && contact.urgent
+                && ai.frame-contact.seen<=2*SECOND) {
+                urgentThreat=true; break;
+            }
+        }
+        int local=0;
+        const float radius=Global::RoleSettings::Sea::AlliedHarborDefenseRadius;
+        for (uint i=0;i<owned.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
+            if (unit is null || submarine is null || unit.circuitDef !is submarine
+                || aiBattle.WaterBody(unit.GetPos(ai.frame),false)!=body
+                || MapHelpers::SqDist(unit.GetPos(ai.frame),Global::Map::StartPos)>radius*radius) continue;
+            ++local;
+        }
+        const int pending=submarine is null ? 0 : aiFactoryMgr.GetPendingRecruitCount(submarine);
+        return SeaMath::T1SubmarineHomeDefenseNeed(urgentThreat,local,pending,maximum);
+    }
     bool MissileShip(const CCircuitDef@ definition) {
         return definition !is null
             && definition.GetName()==UnitHelpers::GetNavalMissileShipNameForSide(
@@ -1939,8 +1964,8 @@ namespace SeaCombat {
             if (T1CombatRetired(side)) {
                 CCircuitDef@ sub=ai.GetCircuitDef(side=="armada" ? "armsub"
                     : side=="cortex" ? "corsub" : "legnavysub");
-                if (sub !is null && SeaControl::NeedSubs(
-                        aiBattle.WaterBody(yard.GetPos(ai.frame),false))
+                if (sub !is null && T1HomeDefenseSubmarineNeeded(
+                        aiBattle.WaterBody(yard.GetPos(ai.frame),false),sub)
                     && sub.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(sub))
                     return sub;
                 return null;

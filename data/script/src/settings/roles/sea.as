@@ -225,6 +225,10 @@ namespace Sea {
             int FleetRoutesPerTick = 16;        // combat re-routes per census, rest next census
             bool MergeChasingCohorts = true;    // one pack per hull chasing one target
             float ChaseMergeRadius = 900.0f;
+            // 0 preserves legacy target switching. Balanced enables a short
+            // commitment so competing contacts cannot route-flip every census.
+            int SubmarineTargetCommitSeconds = 0;
+            int SubmarineTargetSignalGraceSeconds = 0;
             // D-351: submarine routes go out one leg at a time (elmos); the
             // next leg follows when the leg is walked. 0 = whole route.
             float SubmarineLegLength = 1024.0f;
@@ -539,6 +543,9 @@ namespace Sea {
             // Keep the normal T1 surface composition until this many naval
             // fusions are complete. 0 preserves the pre-gate T1 sub stream.
             int T1SubmarinesAfterT2Fusions = 0;
+            // -1 preserves the old post-retirement stream. A non-negative
+            // value enables a finite, urgent home-defense-only replacement cap.
+            int T1SubmarineHomeDefenseMaximum = -1;
             bool AssaultSubResponse = false;
             int AssaultSubResponseMinimum = 3;
             float AssaultSubResponseRatio = 2.0f;

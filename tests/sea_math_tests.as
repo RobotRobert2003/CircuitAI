@@ -25,6 +25,18 @@ void test_t1_submarine_stream_waits_for_completed_fusions() {
     Check(!SeaMath::T1SubmarineStreamReady(true,false,3,2));
     Check(!SeaMath::T1SubmarineStreamReady(false,true,3,2));
 }
+void test_t1_submarine_home_defense_is_bounded_and_threat_driven() {
+    Check(SeaMath::T1SubmarineHomeDefenseNeed(true,3,0,4));
+    Check(!SeaMath::T1SubmarineHomeDefenseNeed(true,3,1,4));
+    Check(!SeaMath::T1SubmarineHomeDefenseNeed(false,0,0,4));
+    Check(!SeaMath::T1SubmarineHomeDefenseNeed(true,0,0,0));
+}
+void test_submarine_target_commit_rejects_only_nonurgent_flips() {
+    Check(SeaMath::HoldCommittedSubmarineTarget(7*SECOND,8,10,11,false,false));
+    Check(!SeaMath::HoldCommittedSubmarineTarget(8*SECOND,8,10,11,false,false));
+    Check(!SeaMath::HoldCommittedSubmarineTarget(7*SECOND,8,10,11,false,true));
+    Check(SeaMath::HoldCommittedSubmarineTarget(7*SECOND,8,10,11,true,true));
+}
 void test_recovery_lane_waits_until_main_fleet_passes_the_wreck() {
     Check(SeaMath::RecoveryLaneSide(1000,1600,384)==1);
     Check(SeaMath::RecoveryLaneSide(1600,1000,384)==-1);

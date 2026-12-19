@@ -470,6 +470,9 @@ namespace Main {
         Global::RoleSettings::Sea::AssaultSubFrontlinePerShip = 2;
         Global::RoleSettings::Sea::SubmarineBattleGroups = true;
         Global::RoleSettings::Sea::SubmarineAdvanceWithoutTarget = true;
+        Global::RoleSettings::Sea::SubmarineTargetCommitSeconds = 8;
+        Global::RoleSettings::Sea::SubmarineTargetSignalGraceSeconds = 2;
+        Global::RoleSettings::Sea::T1SubmarineHomeDefenseMaximum = 4;
         Global::RoleSettings::Sea::SubmarineBattleFastShips = 4;
         Global::RoleSettings::Sea::SubmarineBattleJoinRadius = 2400.0f;
         Global::RoleSettings::Sea::SubmarineBattleRearGap = 480.0f;
