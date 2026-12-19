@@ -1048,6 +1048,49 @@ namespace DefensiveGroups {
         aiFactoryMgr.AbortTask(t);
         return null;
     }
+    // Owner 2026-12-19 (Esker Creek: 14-16 Centurions walked from AI 14's lane into TECH's base killing nothing on
+    // the way, so native never admitted the push; TECH's Brush Guard opened when its base started dying). Native
+    // admits a brush push only on advancing kills. When it reports none, a seen mass on our side of Boundary of
+    // MassMinCount+ armed mobile ground units and MassMinMetal+ metal within ContactRadius of its deepest unit,
+    // more than AntiSpamEnemyShare of them Centurions/Pounders (AntiSpamUnits), is called as a brush push.
+    // O(ground contacts) every 3 s; MassMinCount 0 = off.
+    int massLog = -100000;
+    void HeavyMass(const AIFloat3 &in home,const AIFloat3 &in enemy) {
+        const int minCount=Global::DefensiveGroups::MassMinCount;
+        if (minCount<=0) return;
+        const float ex=enemy.x-home.x, ez=enemy.z-home.z, len2=ex*ex+ez*ez;
+        if (len2<1.0f) return;
+        const float b=Global::DefensiveGroups::Boundary;
+        const int contacts=aiBattle.GetGroundContactCount();
+        int seed=-1; float deepest=b;
+        for (int i=0; i<contacts; ++i) {
+            CCircuitDef@ d=ai.GetCircuitDef(aiBattle.GetGroundContactDefId(i));
+            if (d is null || Global::DefensiveGroups::AntiSpamUnits.find(d.GetName())<0) continue;   // seed: the deepest Centurion/Pounder
+            const AIFloat3 p=aiBattle.GetGroundContactPos(i);
+            const float progress=((p.x-home.x)*ex+(p.z-home.z)*ez)/len2;
+            if (progress<=deepest) { deepest=progress; seed=i; }
+        }
+        if (seed<0) return;
+        const AIFloat3 at=aiBattle.GetGroundContactPos(seed);
+        const float r=Global::DefensiveGroups::ContactRadius, r2=r*r;
+        int count=0, heavy=0; float metal=0.0f;
+        for (int i=0; i<contacts; ++i) {
+            const AIFloat3 p=aiBattle.GetGroundContactPos(i);
+            if (MapHelpers::SqDist(at,p)>r2) continue;
+            CCircuitDef@ d=ai.GetCircuitDef(aiBattle.GetGroundContactDefId(i));
+            if (d is null || !d.IsMobile() || d.IsAbleToFly() || d.GetMaxRange()<=0.0f || d.IsRoleAny(Unit::Role::COMM.mask)) continue;
+            ++count; metal+=d.costM;
+            if (Global::DefensiveGroups::AntiSpamUnits.find(d.GetName())>=0) ++heavy;
+        }
+        if (count<minCount || metal<Global::DefensiveGroups::MassMinMetal
+            || float(heavy)<=Global::DefensiveGroups::AntiSpamEnemyShare*float(count)) return;
+        if (ai.frame-massLog>=30*SECOND) {
+            massLog=ai.frame;
+            Log("heavy mass at ("+int(at.x)+","+int(at.z)+"), progress "+int(deepest*100.0f+0.5f)+"%: "+count+" armed unit(s), "
+                +heavy+" Centurion/Pounder, "+int(metal)+" metal, no kills yet: called as a brush push");
+        }
+        Call(2,-1,at,metal,count);
+    }
     // Owner 2026-12-18 Deep Push and full metal gate: every Commander Intercept; owner 2026-12-19 (Esker Creek,
     // BrushAntiCenturion) also a Brush Guard against a Centurion + Pounder push (AntiSpamHeavy). O(1).
     bool DeepOp(Operation@ op) {
@@ -2408,11 +2451,14 @@ namespace DefensiveGroups {
                 const string observations=aiMilitaryMgr.DefensivePressure(home,enemy,Global::DefensiveGroups::Boundary,
                     Global::DefensiveGroups::ContactRadius,Global::DefensiveGroups::BrushSustainSeconds,Global::DefensiveGroups::BrushMinEnemies);
                 const array<string>@ rows=observations.split(";");
+                bool brushRow=false;
                 for (uint i=0; i<rows.length(); ++i) {
                     const array<string>@ p=rows[i].split("|"); if (p.length()!=6) continue;
                     if (parseInt(p[0])==4) { ProbeDot(parseInt(p[1]),AIFloat3(parseFloat(p[2]),0.0f,parseFloat(p[3])),parseFloat(p[4])); continue; }
+                    if (parseInt(p[0])==2) brushRow=true;
                     Call(parseInt(p[0]),parseInt(p[1]),AIFloat3(parseFloat(p[2]),0.0f,parseFloat(p[3])),parseFloat(p[4]),parseInt(p[5]));
                 }
+                if (!brushRow) HeavyMass(home,enemy);
             }
         }
         ProbeTick();

@@ -180,6 +180,11 @@ namespace Global { namespace DefensiveGroups {
     // Round 8 (Esker arena, round 7: the depth boost doubled a Brush Guard's need while TECH's base burned): the
     // Brush Guard keeps the full metal gate and the extra lanes but not the depth boost unless this is on.
     bool BrushDeepBoost = false;
+    // Round 9 (Esker: the Centurions killed nothing on the way, so no brush push was admitted until TECH's base
+    // died): a seen Centurion/Pounder mass on our side of Boundary is called as a brush push without kills
+    // (HeavyMass in systems/combat/defensive_groups.as). MassMinCount 0 = off.
+    int MassMinCount = 8;
+    float MassMinMetal = 1500.0f;
     bool BrushOutlivesIntercept = true;
     float CoalitionGatherNeedCap = 1.5f;
     // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
