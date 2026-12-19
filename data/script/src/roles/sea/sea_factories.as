@@ -477,6 +477,18 @@ namespace SeaFactories {
             CCircuitDef@ counter=SeaCombat::Select(yard,true);
             if (counter !is null) { SeaComposition::Pending(yard,true); IUnitTask@ response=Recruit(yard,counter,Task::RecruitType::FIREPOWER,false,true); if (response !is null) return response; }
         }
+        if (!advanced && SeaExpansion::EscortProductionDeficit()>0) {
+            CCircuitDef@ escort=LightAssaultDef();
+            if (escort !is null && escort.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(escort)) {
+                IUnitTask@ task=Recruit(yard,escort,Task::RecruitType::FIREPOWER);
+                if (task !is null) {
+                    SeaComposition::Pending(yard,true);
+                    GenericHelpers::LogUtil("[SEA][ExpansionEscort] recruit="
+                        +escort.GetName()+" deficit="+SeaExpansion::EscortProductionDeficit(),1);
+                    return task;
+                }
+            }
+        }
         if (!advanced && SeaEconomy::TechHold()) {
             // D-300: bank for the first advanced yard. Threat counters above
             // still run; keep the two constructors that build and assist it.

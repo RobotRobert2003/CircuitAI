@@ -1,0 +1,23 @@
+{
+  "name": "sea-opening-wave-separate-escort",
+  "storage_scenario": "sea-opening-wave-separate-escort",
+  "description": "The opening light-assault packet remains intact while SEA builds separate constructor guards.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-opening-wave-separate-escort.json",
+  "expansion_escort_probe": true,
+  "production": true,
+  "settings": {
+    "ScoutOpeningChance": "1.0",
+    "ScoutOpeningCount": "5",
+    "ExpansionRetrySeconds": "1"
+  },
+  "groups": [
+    {"unit": "armcs", "team": 0, "count": 1, "position": [2600, 4400]},
+    {"unit": "armdecade", "team": 0, "count": 5, "position": [3100, 4400], "columns": 3, "spacing": 64},
+    {"unit": "armsy", "team": 0, "count": 1, "position": [2300, 4400]},
+    {"unit": "corsy", "team": 1, "count": 1, "position": [12925, 4000]}
+  ]
+}

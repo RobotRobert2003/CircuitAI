@@ -27,6 +27,12 @@ namespace SeaMath {
     bool T1SubmarineHomeDefenseNeed(bool urgentThreat,int own,int pending,int maximum) {
         return maximum>0 && urgentThreat && AiMax(0,own)+AiMax(0,pending)<maximum;
     }
+    bool ExpansionEscortCandidate(bool hull,bool finished,bool waveMember,bool waveActive) {
+        return hull && finished && !waveMember && !waveActive;
+    }
+    int ExpansionEscortShortfall(bool productionOpen,int demanded,int available,int pending) {
+        return productionOpen ? AiMax(0,demanded-AiMax(0,available)-AiMax(0,pending)) : 0;
+    }
     bool HoldCommittedSubmarineTarget(int elapsedFrames,int seconds,int previous,int selected,
         bool previousUrgent,bool selectedUrgent) {
         return seconds>0 && previous>=0 && selected!=previous && elapsedFrames>=0

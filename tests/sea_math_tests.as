@@ -31,6 +31,15 @@ void test_t1_submarine_home_defense_is_bounded_and_threat_driven() {
     Check(!SeaMath::T1SubmarineHomeDefenseNeed(false,0,0,4));
     Check(!SeaMath::T1SubmarineHomeDefenseNeed(true,0,0,0));
 }
+void test_expansion_guards_do_not_take_light_assault_wave_ships() {
+    Check(!SeaMath::ExpansionEscortCandidate(true,true,true,false));
+    Check(!SeaMath::ExpansionEscortCandidate(true,true,false,true));
+    Check(SeaMath::ExpansionEscortCandidate(true,true,false,false));
+    Check(!SeaMath::ExpansionEscortCandidate(false,true,false,false));
+    Check(SeaMath::ExpansionEscortShortfall(true,4,2,0)==2);
+    Check(SeaMath::ExpansionEscortShortfall(true,4,3,1)==0);
+    Check(SeaMath::ExpansionEscortShortfall(false,4,0,0)==0);
+}
 void test_submarine_target_commit_rejects_only_nonurgent_flips() {
     Check(SeaMath::HoldCommittedSubmarineTarget(7*SECOND,8,10,11,false,false));
     Check(!SeaMath::HoldCommittedSubmarineTarget(8*SECOND,8,10,11,false,false));

@@ -54,7 +54,7 @@ namespace SeaExpansion {
         array<Id>@ ids=ai.GetOwnedUnitIds();
         for (uint i=0;i<ids.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
-            if (!FastAssault(unit) || aiBattle.WaterBody(unit.GetPos(ai.frame),false)!=body
+            if (!EscortCandidate(unit) || aiBattle.WaterBody(unit.GetPos(ai.frame),false)!=body
                 || !aiTerrainMgr.CanReachAt(unit,worker.GetPos(ai.frame),
                     unit.circuitDef.GetMaxRange())) continue;
             IUnitTask@ task=unit.task;
@@ -77,7 +77,7 @@ namespace SeaExpansion {
         array<Id>@ ids=ai.GetOwnedUnitIds();
         for (uint i=0;i<ids.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
-            if (!FastAssault(unit)) continue;
+            if (!EscortCandidate(unit)) continue;
             bool assigned=false;
             for (uint e=0;e<escorts.length();++e) {
                 if (escorts[e] !is null && escorts[e].unit==unit.id) {
@@ -94,6 +94,38 @@ namespace SeaExpansion {
         const string name=unit.circuitDef.GetName();
         return name=="armdecade" || name=="coresupp" || name=="legnavyscout";
     }
+    bool EscortCandidate(CCircuitUnit@ unit) {
+        return unit !is null && SeaMath::ExpansionEscortCandidate(
+            FastAssault(unit),unit.GetBuildProgress()>=1,
+            SeaCombat::LightAssaultUnit(unit.id),
+            SeaFactories::LightAssaultHull(unit.circuitDef));
+    }
+    int EscortProductionDeficit() {
+        if (!Active()) return 0;
+        const int wanted=AiMax(0,Global::RoleSettings::Sea::ExpansionEscortUnits);
+        if (wanted==0) return 0;
+        int demanded=0;
+        for (uint i=0;i<ships.length();++i) {
+            CCircuitUnit@ worker=ai.GetTeamUnit(ships[i]);
+            if (worker !is null && Worker(worker) && ExpansionTask(worker) !is null)
+                demanded+=wanted;
+        }
+        if (demanded==0) return 0;
+        int available=0;
+        array<Id>@ ids=ai.GetOwnedUnitIds();
+        for (uint i=0;i<ids.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(ids[i]);
+            if (EscortCandidate(unit)) ++available;
+        }
+        CCircuitDef@ definition=ai.GetCircuitDef(
+            SeaFactories::LightAssaultName(Global::AISettings::Side));
+        const int pending=definition is null ? 0
+            : aiFactoryMgr.GetPendingRecruitCount(definition);
+        const bool openingReleased=!SeaFactories::LightAssaultSelected()
+            || aiTerrainMgr.GetLayoutInt("sea.lightAssault.released",0)!=0;
+        return SeaMath::ExpansionEscortShortfall(
+            openingReleased,demanded,available,pending);
+    }
     int EscortsFor(int worker) {
         int count=0;
         for (uint i=0;i<escorts.length();++i)
@@ -107,7 +139,7 @@ namespace SeaExpansion {
             if (escort is null) { escorts.removeAt(i); continue; }
             CCircuitUnit@ unit=ai.GetTeamUnit(escort.unit);
             CCircuitUnit@ worker=ai.GetTeamUnit(escort.worker);
-            const bool valid=unit !is null && FastAssault(unit)
+            const bool valid=unit !is null && EscortCandidate(unit)
                 && worker !is null && ExpansionTask(worker) !is null
                 && escort.task !is null && !escort.task.IsDead();
             if (valid) continue;
@@ -120,7 +152,7 @@ namespace SeaExpansion {
         }
     }
     IUnitTask@ MilitaryTask(CCircuitUnit@ unit) {
-        if (!Active() || !FastAssault(unit)) return null;
+        if (!Active() || !EscortCandidate(unit)) return null;
         PruneEscorts();
         for (uint i=0;i<escorts.length();++i) {
             if (escorts[i].unit==unit.id && escorts[i].task !is null

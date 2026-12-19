@@ -82,6 +82,10 @@ Recovery submarines treat low metal as a local salvage emergency: reclaim and
 resurrection on their connected water body precede repair work, scans refresh
 every two seconds, and nearby wrecks are no longer rejected by fleet-sector
 ownership. Threat-path safety still prevents unsafe recovery routes.
+Constructor guards never take ships from the opening light-assault packet:
+those hulls remain wave-owned by stable unit ID. Once the wave releases, SEA
+counts active expanding constructors and builds separate fast-assault escorts
+for any remaining guard slots.
 
 Ground FRONT groups admit a contact or Commander Intercept target only when at
 least one member's movement area can reach that position. Reserve, brush,
