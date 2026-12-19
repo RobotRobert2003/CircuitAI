@@ -53,7 +53,11 @@ namespace Global { namespace DefensiveGroups {
     float MixMaxShare = 0.6f;
     // 5 -> 3 after the Forge test 2026-12-08: groups losing units as fast as they gather stayed under 5
     // living members, so a Brush Guard took 38 Incisors and nothing else.
-    int MixMinGroup = 3;
+    // Owner 2026-12-19 (All That Glitters, AI 13): "The unit mix rule doesn't apply until the defense has more than
+    // 10 units and always exempts the heavy/light tank pair." 3 -> 12: the share is checked only once the group
+    // already holds more than 10 units (living members plus pending recruits), i.e. from the 12th unit on. The
+    // Brush Guard T2 tank pair is exempt at any size (DefensiveGroups::Recruit pair=true).
+    int MixMinGroup = 12;
     // T1 and T2 ground fighters that bot labs (rotated together with AirEmergencyDefenseUnits) and vehicle
     // plants (when their pick is over the share) fill groups with. Each factory uses the ones it can build.
     // Names checked against language/en/units.json 2026-12-08:
