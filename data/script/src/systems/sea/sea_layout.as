@@ -560,7 +560,15 @@ namespace SeaLayout {
         // RefreshGeometry. Later factories keep the strict berth rules below.
         if (UnitHelpers::IsT1Shipyard(name) && !hadFactory && oldUnit<0) {
             if (aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),d)>0) return null;
-            const AIFloat3 openingAnchor=OpeningAnchor(u,name);
+            AIFloat3 openingAnchor=OpeningAnchor(u,name);
+            // Owner 2026-12-19: the opening target is a cell where this yard fits.
+            // Once the commander is beside it, site the yard there, not where it stands.
+            if (Global::RoleSettings::Sea::OpeningSeaTarget && !SeaOpeningWater::gaveUp) {
+                int targetBody=-1;
+                const AIFloat3 target=SeaOpeningWater::Target(Global::Map::StartPos,targetBody);
+                if (target.x>=0 && u.GetPos(ai.frame).distance2D(target)<=Global::RoleSettings::Sea::OpeningSeaLocalRadius)
+                    openingAnchor=target;
+            }
             IUnitTask@ opening=aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::NOW,d,openingAnchor,null,0.0f,false,true,180*SECOND));
             if (opening !is null) AiPreferFactoryFacing(opening,facing);
             return opening;
