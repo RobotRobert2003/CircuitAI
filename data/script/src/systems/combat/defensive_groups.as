@@ -35,6 +35,7 @@ namespace DefensiveGroups {
         int lastGantryLog = -100000;
         int recruited = 0;          // kind 2: members this AI ever admitted (standing + produced)
         bool filled = false;        // kind 2: reached BrushMaxMembers once; never recruits again
+        int retreatSince = -1;      // kind 2, launched: first frame an enemy commander near it stood past BrushRetreatProgress
         int lostSince = -1;   // kind 1, launched: first frame the commander was not in sight (-1 seen)
         // Owner 2026-12-11 coalition: FRONT lanes answering (0 = the default cap; the leader widens it), the
         // frame of the last widening (or the open), the last standing-unit pull.
@@ -2242,6 +2243,59 @@ namespace DefensiveGroups {
         ToScreen(keep,at,op.key+" ended ("+why+"), "+donated+" unit(s) to the lane reserve of lane "+lane);
         return true;
     }
+    // Owner 2026-12-19 (Swirly Rock live, AI 10 brush-10 launched 14:48 and refilled to 24:00: MickeyTheQ's
+    // commander sat at (5600,600), 56% of the way to the enemy, behind its Beamer porc at 47-52%; AI 10 fed
+    // Prometheus, Gladiators and Phobos into it one by one, to Beamers, Hounds and Sharpshooters, and kept building more): "The
+    // commander had retreated from our base. What should happen in that case is to order the t2 factory to produce an
+    // artillery group to attack down the lane, and add the remaining commander intercept heavies and lights to that
+    // artillery group." A launched Brush Guard of ours that has had a seen enemy commander within BrushRetreatRadius
+    // of its battlegroup standing past BrushRetreatProgress (home -> enemy, Axes) for BrushRetreatSeconds ends: no
+    // more refills, and its units join the artillery screen down the nearest lane (InterceptToScreen, whose
+    // factories then build ScreenArtillery guns and hulls). Every second: O(operations x ground contacts).
+    void BrushRetreatTick() {
+        const float minProgress=Global::DefensiveGroups::BrushRetreatProgress;
+        if (minProgress<=0.0f || !ScreenOn() || operations.length()==0) return;
+        AIFloat3 home,enemy; Axes(home,enemy);
+        const float ex=enemy.x-home.x, ez=enemy.z-home.z, len2=ex*ex+ez*ez;
+        if (enemy.x<0.0f || len2<1.0f) return;
+        const float r=Global::DefensiveGroups::BrushRetreatRadius, r2=r*r;
+        const int contacts=aiBattle.GetGroundContactCount();
+        for (int i=int(operations.length())-1; i>=0; --i) {
+            if (uint(i)>=operations.length()) continue;
+            Operation@ op=operations[uint(i)];
+            if (op.kind!=2 || !op.launched || Host(op.squad) !is op) { if (op.kind==2) op.retreatSince=-1; continue; }
+            const AIFloat3 at=aiMilitaryMgr.BattleSquadPosition(op.squad);
+            if (at.x<0.0f) continue;
+            float deepest=-1.0f; int commander=-1; AIFloat3 seen;
+            for (int c=0; c<contacts; ++c) {
+                CCircuitDef@ d=ai.GetCircuitDef(aiBattle.GetGroundContactDefId(c));
+                if (d is null || !d.IsRoleAny(Unit::Role::COMM.mask)) continue;
+                const AIFloat3 p=aiBattle.GetGroundContactPos(c);
+                if (MapHelpers::SqDist(at,p)>r2) continue;
+                const float progress=((p.x-home.x)*ex+(p.z-home.z)*ez)/len2;
+                if (progress>deepest) { deepest=progress; commander=c; seen=p; }
+            }
+            if (commander<0 || deepest<minProgress) { op.retreatSince=-1; continue; }
+            if (op.retreatSince<0) {
+                op.retreatSince=ai.frame;
+                Log(op.key+" faces a commander back at "+int(deepest*100.0f+0.5f)+"% ("+int(seen.x)+","+int(seen.z)+"), "
+                    +int(sqrt(MapHelpers::SqDist(at,seen)))+" from its battlegroup; ends in "+Global::DefensiveGroups::BrushRetreatSeconds+" s if it stays");
+            }
+            if (ai.frame-op.retreatSince<Global::DefensiveGroups::BrushRetreatSeconds*SECOND) continue;
+            const string why="commander back at "+int(deepest*100.0f+0.5f)+"% for "+((ai.frame-op.retreatSince)/SECOND)+" s";
+            operations.removeAt(uint(i));
+            // No end message: each coalition AI ends its own copy here, so its units go to its own screen.
+            for (int k=int(tickets.length())-1; k>=0; --k) if (tickets[k].key==op.key) {
+                Ticket@ ticket=tickets[k]; tickets.removeAt(uint(k));
+                if (ticket.task !is null && !ticket.task.IsDead()) ticket.task.Abort();
+                SquadUtility::Unhold(ticket.name);
+            }
+            for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].task !is null && !op.crew[k].task.IsDead()) op.crew[k].task.Abort();
+            DropHeld(op);
+            Log(op.key+" ends: "+why+"; no more refills, its units go to the artillery screen");
+            if (!InterceptToScreen(op,why)) { aiMilitaryMgr.BattleSquadRelease(op.squad); Log("released "+op.key); }
+        }
+    }
     // While the artillery screen stands, our existing factories add Screen units up to ScreenArtilleryMax living +
     // ordered (ScreenPendingMax orders at a time). Owner 2026-12-16 screen first: while the squad's screen (any armed
     // ground member that is not a ScreenArtillery gun, plus ordered ScreenHulls) is under ScreenPerGun x its guns,
@@ -2463,6 +2517,7 @@ namespace DefensiveGroups {
         if (!Enabled()) { while (operations.length()>0) Close(operations.length()-1); return; }
         ArtyHaltTick();   // owner 2026-12-18
         ReinforceTick();         // owner 2026-12-18: recruits for a launched intercept go in batches
+        BrushRetreatTick();      // owner 2026-12-19: a Brush Guard facing a commander back past 50% becomes the screen
         if (ScreenAlive() && aiMilitaryMgr.BattleSquadSize(screenSquad)==0) {
             bool waiting=false;
             for (uint k=0; k<tickets.length(); ++k) if (tickets[k].key==SCREEN) waiting=true;

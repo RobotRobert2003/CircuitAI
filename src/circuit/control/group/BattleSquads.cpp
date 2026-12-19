@@ -974,7 +974,17 @@ bool CBattleSquads::Claim(Squad& s, CCircuitUnit* unit)
     CRouteTask* route = EnsureRoute(s);
     if (task == route) return true;
     if (type == IUnitTask::Type::FIGHTER
-        && static_cast<IFighterTask*>(task)->GetFightType() == IFighterTask::FightType::ROUTE) return false;
+        && static_cast<IFighterTask*>(task)->GetFightType() == IFighterTask::FightType::ROUTE) {
+        // Owner 2026-12-19 (Swirly Rock live): a unit script moved here from another battle squad (BattleSquadRemove
+        // then BattleSquadAdd: the radar-dot probe, a Brush Guard outliving its intercept) still runs its old squad's
+        // route, which no longer lists it; it is ours. Any other script route (air emergency, spam lane) keeps it.
+        // O(S), only for such a unit, once (the route is reassigned below).
+        const auto own = squadOf.find(unit->GetId());
+        if (own == squadOf.end() || own->second != s.id) return false;
+        bool squadRoute = false;
+        for (const auto& [id, o] : squads) if (id != s.id && o.route == task) { squadRoute = true; break; }
+        if (!squadRoute) return false;
+    }
     if(s.defense) unit->SetMicroUntil(-1);
     military->AssignTask(unit, route);
     unit->TrySetFireState(CCircuitDef::FireType::OPEN);

@@ -195,6 +195,13 @@ namespace Global { namespace DefensiveGroups {
     float MassAheadRange = 6000.0f;
     float MassAheadCos = 0.7f;
     float MassAheadBaseOffset = 700.0f;   // round 11: the rally stands this far from the threatened start toward the mass
+    // Owner 2026-12-19 (Swirly Rock: AI 10's Brush Guard refilled for 9 minutes against a commander parked at 56%
+    // behind its porc): a launched Brush Guard with a seen enemy commander within BrushRetreatRadius standing past
+    // BrushRetreatProgress for BrushRetreatSeconds ends, and its units join the artillery screen down the lane
+    // (BrushRetreatTick). BrushRetreatProgress 0 = off.
+    float BrushRetreatProgress = 0.5f;
+    float BrushRetreatRadius = 3000.0f;
+    int BrushRetreatSeconds = 20;
     bool BrushOutlivesIntercept = true;
     float CoalitionGatherNeedCap = 1.5f;
     // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
