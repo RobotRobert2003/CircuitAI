@@ -1831,7 +1831,10 @@ namespace DefensiveGroups {
                 if (Global::DefensiveGroups::DeepPush && DeepOp(op)) {
                     enemyCount+=op.porcCount*Global::DefensiveGroups::DeepPorcCount;
                     enemyMetal+=op.porcMetal*Global::DefensiveGroups::DeepPorcWeight;
-                    boost=1.0f+Global::DefensiveGroups::DeepBoost*op.deepest;
+                    // Owner 2026-12-19 (Esker arena round 7: the boost raised a Brush Guard's need from 3,240 to
+                    // 6,480 metal while the Centurions ate TECH's base): a Brush Guard grows its need only with
+                    // BrushDeepBoost; it still calls the extra lanes.
+                    if (op.kind==1 || Global::DefensiveGroups::BrushDeepBoost) boost=1.0f+Global::DefensiveGroups::DeepBoost*op.deepest;
                     // the deeper the push, the more FRONT lanes answer it (CallMessage carries the lanes)
                     const int lanesWanted=Global::DefensiveGroups::InterceptFronts
                         +int(float(Global::DefensiveGroups::DeepExtraLanes)*op.deepest+0.5f);

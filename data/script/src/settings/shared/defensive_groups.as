@@ -177,6 +177,9 @@ namespace Global { namespace DefensiveGroups {
     //  - CoalitionGatherNeedCap: the coalition's gather share counts against at most this x the unit need, not
     //    every committed unit (Esker 11:18: 38 committed against a need of 8 waited for 29 at the rally).
     bool BrushAntiCenturion = true;
+    // Round 8 (Esker arena, round 7: the depth boost doubled a Brush Guard's need while TECH's base burned): the
+    // Brush Guard keeps the full metal gate and the extra lanes but not the depth boost unless this is on.
+    bool BrushDeepBoost = false;
     bool BrushOutlivesIntercept = true;
     float CoalitionGatherNeedCap = 1.5f;
     // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
