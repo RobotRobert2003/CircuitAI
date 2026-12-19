@@ -200,7 +200,9 @@ namespace Global { namespace DefensiveGroups {
     // Owner 2026-12-16: a Commander Intercept opens only when one of our units reaches the commander's spot
     // within this radius: the native intercept ends an operation whose target no member reaches exactly (radius
     // 0), so opening one at 250 pulled 22 units off their lane only to end it the next second.
-    float InterceptReachRadius = 0.0f;
+    // Owner 2026-12-18: the native intercept now keeps its target within behaviour.json intercept_reach_radius
+    // (200), so the opening test uses the same radius. Keep the two equal.
+    float InterceptReachRadius = 200.0f;
     // 2026-12-18: with no eligible unit left to test the path, our ground commander tests it (Moonshine arena)
     bool InterceptReachByCommander = true;
     // Owner 2026-12-11: "Retreats should be at most 300 Elmos behind the front line, so that large mobile units

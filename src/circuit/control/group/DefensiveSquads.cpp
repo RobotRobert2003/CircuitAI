@@ -584,7 +584,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
             // after launch while their guns could hit it from the next sector. Reachable within the squad's
             // median armed reach (standoff) counts as reachable; the per-hull CanEverHit patrol check below still
             // decides whether the squad can actually shoot it.
-            if(GroundReachable(s,c.pos,standoff) || Underwater(c) || InSea(c.pos,t.seaDepth)) target=&c;
+            if(GroundReachable(s,c.pos,std::max(standoff,t.interceptReachRadius)) || Underwater(c) || InSea(c.pos,t.seaDepth)) target=&c;
             else unreachableTarget=true;
             break;
         }
@@ -695,7 +695,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
             // even if a downhill gun could reach it from a distant shelf.
             // Patrol placement below retains in-range preferred fire. Using
             // weapon range here confused a possible shot with a chase route.
-            if(!ai->GetTerrainManager()->CanReachAt(u,s.goal,standoff)) continue;   // same tolerance as the focus check above
+            if(!ai->GetTerrainManager()->CanReachAt(u,s.goal,std::max(standoff,t.interceptReachRadius))) continue;   // same tolerance as the focus check above
             const auto reach=ai->GetBattle()->CanEverHit(u->GetCircuitDef(),u->GetArea(),u->GetPos(frame),s.goal,aim,t.rangeFraction);
             if(reach==CBattleAnalysis::ShotReach::OK) { accessible=true; break; }
             if(reach==CBattleAnalysis::ShotReach::UNKNOWN) unknown=true;

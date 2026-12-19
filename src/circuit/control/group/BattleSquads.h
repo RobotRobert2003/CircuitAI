@@ -312,6 +312,11 @@ struct BattleSquadTemplate {
     //       Eviscerator). Heavy porc itself is not a target; other porc and units under it are. -1: off.
     float retreatPorcBehind = -1.f, porcLaneWidth = 1200.f, enemyPorcMargin = -1.f;
     float interceptPatrolSeconds = 600.f, interceptPatrolRadius = 120.f;
+    // Owner 2026-12-18 (Moonshine arena: a vehicle FRONT's whole intercept ended "patrol over" one second after
+    // launch because no Stumpy could stand exactly on the hill where the commander stopped, the spot the human's
+    // commander reached at 15%): the intercept keeps its commander target while a member can reach a point
+    // within this many elmos of it. 0 = the exact spot (the old rule). Lever intercept_reach_radius.
+    float interceptReachRadius = 0.f;
     float interceptFan = 1.55f;
     // Owner 2026-12-06 (Forge: intercept hulls stood still in the commander's D-gun line): in range of the
     // commander each hull strafes sideways by intercept_dodge elmos, switching side every

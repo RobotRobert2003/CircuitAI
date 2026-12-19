@@ -156,6 +156,7 @@ const Lever LEVERS[] = {
     {"enemy_porc_margin", &BattleSquadTemplate::enemyPorcMargin, -1.f, 1000.f},
     {"intercept_patrol_seconds", &BattleSquadTemplate::interceptPatrolSeconds, 1.f, 3600.f},
     {"intercept_patrol_radius", &BattleSquadTemplate::interceptPatrolRadius, 16.f, 500.f},
+    {"intercept_reach_radius", &BattleSquadTemplate::interceptReachRadius, 0.f, 600.f},
     {"intercept_fan", &BattleSquadTemplate::interceptFan, .1f, 2.6f},
     {"intercept_dodge", &BattleSquadTemplate::interceptDodge, 0.f, 300.f},
     {"intercept_dodge_seconds", &BattleSquadTemplate::interceptDodgeSeconds, .5f, 30.f},
