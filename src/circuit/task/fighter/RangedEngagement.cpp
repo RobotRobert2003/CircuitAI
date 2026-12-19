@@ -724,6 +724,9 @@ bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFlo
     if(frame<marchRetryFrame) return marching && moving;   // halted at the front, or a failed path: wait
     AIFloat3 goal;
     if(objective) goal=*objective; else if(!MarchGoal(pos,goal)) return false;
+    // 12-19 arena crash (frame 333, live DLL too): an off-map ghost/assault goal read the height map out of bounds.
+    if(!std::isfinite(goal.x) || !std::isfinite(goal.z)) return false;
+    { const AIFloat3 raw=goal; CTerrainManager::CorrectPosition(goal); if(raw.SqDistance2D(goal)>64.f*64.f) return false; }   // off the map: no march
     goal.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(goal.x,goal.z);
     // Owner 2026-12-06: the stop is range_fraction of the true (height-aware) reach from here to the goal.
     if(objective) maxRange=TrueReach(pos,goal);
@@ -1965,6 +1968,10 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
         // Owner 2026-12-19 (Fatboy): press_shot fights a mobile that matches our reach (stepping
         // back only leaves our own range); only one we outrange is kited.
         if(policy.pressShot && c.mobile && !c.ghost && c.groundRange>=policy.kiteBelow*maxRange) continue;
+        // White Fire 12-19 replay (AI 11 Fatboy 14236): Legion Hive drones (air, 280 elmo/s) kept it
+        // stepping back and forth; it cannot shoot them or outrun them. press_shot never escapes air
+        // or a contact more than twice our speed.
+        if(policy.pressShot && c.def && (c.def->IsAbleToFly() || c.def->GetSpeed()>2.f*caps.speed)) continue;
         const float d=std::sqrt(pos.SqDistance2D(c.pos));
         // Owner 2026-11-24 (Centurion D-gunned walking at a charging commander): with commander_reach_margin a
         // commander's closing speed counts our own approach too (relative velocity), so the hull turns away in time.
@@ -2392,6 +2399,8 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             if (assaultGhost || GhostStructure(pos,ghostPos,&policy.topTargetDefs,policy.heavyPorcDefs.empty(),&policy.ghostHeavyDefs)) {
                 // Owner 2026-11-23: 98% of the real reach from here to the ground under the image:
                 // shorter uphill, longer from a hilltop (engine reach, same as firing sites).
+                if(!std::isfinite(ghostPos.x) || !std::isfinite(ghostPos.z)) ghostPos=pos;
+                CTerrainManager::CorrectPosition(ghostPos);   // 12-19: never read the height map off the map
                 ghostPos.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(ghostPos.x,ghostPos.z);
                 float realReach=0.f;
                 for(const auto& w:caps.weapons) if(w.range>=maxRange*0.9f) realReach=std::max(realReach,world.Range(w,pos,ghostPos));
