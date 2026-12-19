@@ -1970,7 +1970,8 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
         // back only leaves our own range); only one we outrange is kited.
         // 12-19 Tzar arena: pressing through the reload lost 3 of 4 Fatboys; the press holds only
         // while the gun is loaded (or within press_lead s of it), and the reload steps back.
-        if(policy.pressShot && pressLoaded && c.mobile && !c.ghost && c.groundRange>=policy.kiteBelow*maxRange) continue;
+        // Owner 2026-12-19: "outrange" uses our elevation-adjusted reach to it (uphill shorter, hilltop longer).
+        if(policy.pressShot && pressLoaded && c.mobile && !c.ghost && c.groundRange>=policy.kiteBelow*TrueReach(pos,c.pos)) continue;
         // White Fire 12-19 replay (AI 11 Fatboy 14236): Legion Hive drones (air, 280 elmo/s) kept it
         // stepping back and forth; it cannot shoot them or outrun them. press_shot never escapes air
         // or a contact more than twice our speed.
