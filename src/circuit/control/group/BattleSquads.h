@@ -453,7 +453,7 @@ public:
     springai::AIFloat3 Position(int squad) const;
     int RepairTarget(int squad) const;
     bool HeavyPorc(const springai::AIFloat3& point, float margin);
-    // Owner 2026-12-09 sea rule (sea_depth). O(1) except DryPoint, O(128) elevation lookups when the point is wet.
+    // Owner 2026-12-09 sea rule (sea_depth). O(1) except DryPoint, up to ~1,900 elevation lookups when the point is wet.
     static bool SeaCapable(const CCircuitDef* def);
     bool InSea(const springai::AIFloat3& point, float depth) const;
     float SeaDepthAny() const;

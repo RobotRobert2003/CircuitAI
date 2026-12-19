@@ -1033,26 +1033,47 @@ bool CBattleSquads::LandBound(const Squad& s) const
     return land > 0 && land >= sea;
 }
 
-// A land-only hull's slot in the sea moves to the first dry ground its own area reaches, walking from the slot
-// toward the hull, then toward base; false: none (keep the last order). O(1) when dry, else up to 128 lookups.
+// A land-only hull's slot in the sea moves to the nearest dry ground its own area reaches around the slot (owner
+// 2026-12-18), else the first walking from the slot toward the hull; false: none (keep the last order). O(1) when
+// dry, else up to ~1,900 lookups.
 bool CBattleSquads::DryPoint(CCircuitUnit* unit, AIFloat3& point, float depth)
 {
     if (depth <= 0.f || unit == nullptr || SeaCapable(unit->GetCircuitDef()) || !InSea(point, depth)) return true;
     auto terrain = ai->GetTerrainManager();
     const AIFloat3 here = unit->GetPos(ai->GetLastFrame());
-    const AIFloat3 base = ai->GetSetupManager()->GetBasePos();
-    for (const AIFloat3& toward : {here, base}) {
-        const float dist = std::sqrt(point.SqDistance2D(toward));
-        const int steps = std::clamp(int(dist / 64.f) + 1, 1, 64);
-        for (int k = 1; k <= steps; ++k) {
-            const float f = float(k) / float(steps);
-            AIFloat3 q(point.x + (toward.x - point.x) * f, 0.f, point.z + (toward.z - point.z) * f);
-            CTerrainManager::CorrectPosition(q);
-            if (InSea(q, depth) || !terrain->CanMoveToPos(unit->GetArea(), q)) continue;
-            q.y = terrain->GetAreaData()->GetElevationAt(q.x, q.z);
-            point = q;
-            return true;
+    auto dry = [&](AIFloat3 q, AIFloat3& out) {
+        CTerrainManager::CorrectPosition(q);
+        if (InSea(q, depth) || !terrain->CanMoveToPos(unit->GetArea(), q)) return false;
+        q.y = terrain->GetAreaData()->GetElevationAt(q.x, q.z);
+        out = q;
+        return true;
+    };
+    // Owner 2026-12-18 (Thermal Shock AI 11: the Artillery Screen's gun line stood in a lake ~2,800 elmos across;
+    // the straight walk from each wet slot toward the hull, then toward base, crossed the lake and stopped on the
+    // home shore, so ~35 members were sent back to the backline and stood there, recruits never left it): the
+    // nearest dry ground the hull's own area reaches AROUND the slot, ring by ring every 64 elmos out to
+    // DRY_RING_MAX; on the first ring with one, the spot nearest the hull. O(rings x 2 pi r / 64), only when wet.
+    constexpr float DRY_RING_STEP = 64.f, DRY_RING_MAX = 1536.f, TWO_PI = 6.2831853f;
+    for (float r = DRY_RING_STEP; r <= DRY_RING_MAX; r += DRY_RING_STEP) {
+        const int n = std::clamp(int(TWO_PI * r / DRY_RING_STEP), 8, 160);
+        AIFloat3 best; float bestSq = -1.f;
+        for (int k = 0; k < n; ++k) {
+            const float a = TWO_PI * float(k) / float(n);
+            AIFloat3 q;
+            if (!dry(AIFloat3(point.x + r * std::cos(a), 0.f, point.z + r * std::sin(a)), q)) continue;
+            const float sq = q.SqDistance2D(here);
+            if (bestSq < 0.f || sq < bestSq) { best = q; bestSq = sq; }
         }
+        if (bestSq >= 0.f) { point = best; return true; }
+    }
+    // A slot deep in open sea: the first dry ground walking from it toward the hull. Never toward base: that
+    // walk ends on the home shore (the backline), not at the fight.
+    const float dist = std::sqrt(point.SqDistance2D(here));
+    const int steps = std::clamp(int(dist / 64.f) + 1, 1, 128);
+    for (int k = 1; k <= steps; ++k) {
+        const float f = float(k) / float(steps);
+        AIFloat3 q;
+        if (dry(AIFloat3(point.x + (here.x - point.x) * f, 0.f, point.z + (here.z - point.z) * f), q)) { point = q; return true; }
     }
     return false;
 }
