@@ -779,6 +779,44 @@ namespace SeaBuild {
             +int(aiEconomyMgr.energy.income),1);
         return storage;
     }
+    // Owner 2026-12-18: walk to the opening sea before the first tidal order.
+    // Native never assigns a commander a cheap energy order more than its
+    // build distance + 128 away (CBEnergyTask::CanAssignTo), so a far order
+    // would sit unassigned. The Front WalkHome pattern: a held wait task plus
+    // CmdMoveTo, re-issued every 8 s. After OpeningSeaWalkSeconds the target
+    // is dropped and the opening builds where it stands (old behaviour).
+    int openingWalkStart=-1, openingWalkMove=-100000;
+    IUnitTask@ OpeningWalk(CCircuitUnit@ u) {
+        if (!Global::RoleSettings::Sea::OpeningSeaTarget || SeaOpeningWater::gaveUp) return null;
+        int body=-1;
+        const AIFloat3 target=SeaOpeningWater::Target(Global::Map::StartPos,body);
+        if (target.x<0) return null;
+        const AIFloat3 pos=u.GetPos(ai.frame);
+        const float build=u.circuitDef.GetBuildDistance();
+        if (pos.distance2D(target)<=build+Global::RoleSettings::Sea::OpeningSeaArrive) return null;
+        const int here=aiBattle.WaterBody(pos,false);
+        if (aiBattle.Height(pos)<0 && (SeaOpeningWater::Allowed(here)
+            || (here<0 && pos.distance2D(target)<=Global::RoleSettings::Sea::OpeningSeaLocalRadius))) return null;
+        if (!aiTerrainMgr.CanReachAt(u,target,build)) return null;
+        if (openingWalkStart<0) openingWalkStart=ai.frame;
+        if (ai.frame-openingWalkStart>=Global::RoleSettings::Sea::OpeningSeaWalkSeconds*SECOND) {
+            SeaOpeningWater::gaveUp=true;
+            GenericHelpers::LogUtil("[SEA][OpeningWater] walk timed out builder="+u.id+" at="+int(pos.x)+","+int(pos.z)
+                +" target="+int(target.x)+","+int(target.z)+"; build where it stands",1);
+            return null;
+        }
+        IUnitTask@ cur=u.task;
+        if (cur !is null && !cur.IsDead() && cur.GetType()==int(Task::Type::WAIT)) {
+            if (ai.frame-openingWalkMove>=8*SECOND) { u.CmdMoveTo(target); openingWalkMove=ai.frame; }
+            return cur;
+        }
+        IUnitTask@ wait=aiBuilderMgr.Enqueue(TaskB::Wait(20*SECOND));
+        if (wait is null) return null;
+        u.CmdMoveTo(target); openingWalkMove=ai.frame;
+        GenericHelpers::LogUtil("[SEA][OpeningWater] walk builder="+u.id+" body="+body+" to="+int(target.x)+","+int(target.z)
+            +" from="+int(pos.x)+","+int(pos.z)+" left="+int(pos.distance2D(target)),1);
+        return wait;
+    }
     IUnitTask@ CommanderOpening(CCircuitUnit@ u) {
         const int tidals=Global::RoleSettings::Sea::OpeningTidals;
         if (tidals<=0 || aiTerrainMgr.GetLayoutInt("sea.opening.phase",0)>=3) return null;
@@ -923,6 +961,8 @@ namespace SeaBuild {
             @task=aiBuilderMgr.FindQueuedTask(u,int(Task::BuildType::ENERGY));
             IBuilderTask@ queued=cast<IBuilderTask>(task);
             if (queued is null || queued.buildDef !is tidal) {
+                IUnitTask@ walk=OpeningWalk(u);
+                if (walk !is null) return walk;
                 @task=aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::ENERGY,Task::Priority::NOW,tidal,
                     SeaLayout::OpeningAnchor(u,UnitHelpers::GetT1ShipyardForSide(side)),256.0f,true,180*SECOND));
             }

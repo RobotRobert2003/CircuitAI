@@ -518,7 +518,7 @@ namespace SeaLayout {
         // target sea known, stay local only in that kind of water (or shallows
         // beside the target); otherwise march there.
         int targetBody=-1;
-        const AIFloat3 target=Global::RoleSettings::Sea::OpeningSeaTarget
+        const AIFloat3 target=Global::RoleSettings::Sea::OpeningSeaTarget && !SeaOpeningWater::gaveUp
             ? SeaOpeningWater::Target(Global::Map::StartPos,targetBody) : AIFloat3(-1,0,-1);
         const bool targeted=target.x>=0 && aiTerrainMgr.CanReachAt(u,target,u.circuitDef.GetBuildDistance());
         if (Global::RoleSettings::Sea::OpeningTidals>0 && aiBattle.Height(anchor)<0) {

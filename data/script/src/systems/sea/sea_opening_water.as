@@ -16,7 +16,7 @@ namespace SeaOpeningWater {
     array<AIFloat3> targets;
     array<int> targetBodies;
     array<int> ranks;
-    int rankedAt=-1;
+    bool gaveUp=false; // the opening walk timed out: build where the commander stands
 
     bool Ready() {
         if (ranks.length()>0) return true;
