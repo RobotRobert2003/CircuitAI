@@ -72,6 +72,12 @@ namespace FrontArtySquad {
         bool paused = false;
         int pausedAt = -1;
         bool defense = false;          // a Brush Guard's own artillery (asked for at porc): never paused
+        // Owner 2026-12-19 (lane porc artillery): the squad sets off once needCount members of each kind in needKinds
+        // (KIND_*) are out; the rest of its members are still claimed and join the launched battle squad on the way.
+        // Owner 2026-12-19 (heavy battlegroup): 2 screen units, 1 radar, 1 jammer, 1 flak (needCount parallel).
+        bool early = false;
+        array<int> needKinds;
+        array<int> needCount;
     }
     array<Squad@> squads;
     int nextSquadId = 1;
@@ -91,6 +97,99 @@ namespace FrontArtySquad {
     bool IsHeavy(const string &in n) {
         return n == "armfboy" || n == "armbull" || n == "leginc" || n == "legaheattank" || n == "legstr" || n == "armmav"
             || n == "armzeus" || n == "correap" || n == "corsumo" || n == "corcan";
+    }
+
+    // Owner 2026-12-19: kinds for the early departure. Ids checked against BAR language/en/units.json 2026-12-19:
+    // radar armseer Prophet, corvrad Omen, legavrad Pheme, armmark Compass, corvoyr Augur, legaradk Euclid;
+    // jammer armjam Umbra, coreter Obscurer, legavjam Cicero, armaser Smuggler, corspec Deceiver, legajamk Tiresias;
+    // flak armyork Shredder, corsent Fury, legvflak Charon, armaak Archangel, coraak Manticore, legadvaabot Aquilon.
+    // The screen is IsHeavy (the t2_artillery "screen" rank); every other member is artillery.
+    const int KIND_SCREEN = 0, KIND_RADAR = 1, KIND_JAMMER = 2, KIND_FLAK = 3, KIND_ARTY = 4;
+    int KindOf(const string &in n) {
+        if (IsHeavy(n)) return KIND_SCREEN;
+        if (n == "armseer" || n == "corvrad" || n == "legavrad" || n == "armmark" || n == "corvoyr" || n == "legaradk") return KIND_RADAR;
+        if (n == "armjam" || n == "coreter" || n == "legavjam" || n == "armaser" || n == "corspec" || n == "legajamk") return KIND_JAMMER;
+        if (n == "armyork" || n == "corsent" || n == "legvflak" || n == "armaak" || n == "coraak" || n == "legadvaabot") return KIND_FLAK;
+        return KIND_ARTY;
+    }
+    string KindName(int k) {
+        if (k == KIND_SCREEN) return "screen";
+        if (k == KIND_RADAR) return "radar";
+        if (k == KIND_JAMMER) return "jammer";
+        if (k == KIND_FLAK) return "flak";
+        return "artillery";
+    }
+
+    // Owner 2026-12-19: how many of kind k an early squad waits for: earlyScreen screen units (the heavy battlegroup
+    // sets off with 2 heavies), one of every other kind.
+    int EarlyNeed(int k, int earlyScreen) { return k == KIND_SCREEN ? AiMax(1, earlyScreen) : 1; }
+
+    // Owner 2026-12-19: build order of an early-departing squad: the first earlyScreen screen units, the first radar,
+    // jammer and flak, the first artillery unit, then everyone else in the composition's order. O(names x kinds).
+    array<uint> EarlyOrder(const array<string> &in names, int earlyScreen = 1) {
+        array<uint> order;
+        for (int k = KIND_SCREEN; k <= KIND_ARTY; ++k) {
+            int taken = 0;
+            for (uint i = 0; i < names.length() && taken < EarlyNeed(k, earlyScreen); ++i)
+                if (KindOf(names[i]) == k) { order.insertLast(i); ++taken; }
+        }
+        for (uint i = 0; i < names.length(); ++i)
+            if (order.find(i) < 0) order.insertLast(i);
+        return order;
+    }
+
+    // Owner 2026-12-19: the kinds the squad's queued members hold, in KIND order, and how many of each its early
+    // departure waits for (at most as many as were queued).
+    void SetEarly(Squad@ s, int earlyScreen = 1) {
+        s.early = s.native >= 0;   // only a native battle squad takes members after its launch
+        s.needKinds.resize(0); s.needCount.resize(0);
+        if (!s.early) return;
+        for (int k = KIND_SCREEN; k <= KIND_ARTY; ++k) {
+            int queued = 0;
+            for (uint i = 0; i < s.slots.length(); ++i) {
+                CCircuitDef@ d = ai.GetCircuitDef(s.slots[i]);
+                if (d !is null && KindOf(d.GetName()) == k) ++queued;
+            }
+            if (queued == 0) continue;
+            s.needKinds.insertLast(k);
+            s.needCount.insertLast(AiMin(queued, EarlyNeed(k, earlyScreen)));
+        }
+    }
+
+    // Early departure ready: each needed kind has its count of living members, or as many as it can still get (lost
+    // at the rally with no other on order). `have` lists the kinds for the log. O(kinds x (members + slots)), once a second.
+    bool CoreReady(Squad@ s, string &out have) {
+        have = "";
+        bool ready = true;
+        for (uint n = 0; n < s.needKinds.length(); ++n) {
+            const int k = s.needKinds[n];
+            const int need = n < s.needCount.length() ? s.needCount[n] : 1;
+            int got = 0, coming = 0;
+            string who = "";
+            for (uint i = 0; i < s.members.length(); ++i) {
+                CCircuitUnit@ m = ai.GetTeamUnit(s.members[i]);
+                if (m is null || m.circuitDef is null || KindOf(m.circuitDef.GetName()) != k) continue;
+                if (got < need) who += (who == "" ? "" : "+") + m.circuitDef.GetName();
+                ++got;
+            }
+            for (uint i = 0; i < s.slots.length(); ++i) {
+                CCircuitDef@ d = ai.GetCircuitDef(s.slots[i]);
+                if (d !is null && KindOf(d.GetName()) == k) ++coming;
+            }
+            if (got < need && coming > 0) ready = false;
+            if (got < need) who += (who == "" ? "" : " ") + (coming > 0 ? "waiting" : "none left");
+            have += (have == "" ? "" : ", ") + KindName(k) + (need > 1 ? " x" + need : "") + " " + who;
+        }
+        return ready;
+    }
+    // A launched early squad whose remaining members are still on order: it keeps claiming them.
+    bool Reinforcing(Squad@ s) { return s.released && s.early && s.slots.length() > 0; }
+
+    string EarlyNote(Squad@ s) {
+        if (!s.early) return "";
+        string k = "";
+        for (uint i = 0; i < s.needKinds.length(); ++i) k += (k == "" ? "" : ", ") + KindName(s.needKinds[i]);
+        return "; departs once one " + k + " is out, the rest join on the way";
     }
 
     string ClassOf(const string &in n) {
@@ -123,19 +222,39 @@ namespace FrontArtySquad {
     // Update for a battle squad: launch at the gather deadline, drop the record once the native squad is gone.
     void NativeStep(uint index, Squad@ s) {
         if (!s.released) {
-            if (s.paused || (s.slots.length() > 0 && ai.frame < s.deadline)) return;   // still gathering at the rally (or paused)
+            if (s.paused) return;
+            // owner 2026-12-19: an early squad sets off once its first screen, radar, jammer, flak and artillery are out
+            string core = "";
+            const bool early = s.early && s.slots.length() > 0 && CoreReady(s, core);
+            if (!early && s.slots.length() > 0 && ai.frame < s.deadline) return;   // still gathering at the rally
             s.released = true;
-            GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " departs as battle squad " + s.native + " with "
-                + s.members.length() + " member(s) (" + Census(s) + ")"
-                + (s.slots.length() > 0 ? " (" + s.slots.length() + " never came, gather deadline)" : ""), 1);
-            s.slots.resize(0);
+            string rest = "";
+            if (s.slots.length() > 0)
+                rest = s.early ? "; " + s.slots.length() + " more join on the way" + (early ? "" : " (gather deadline)")
+                               : " (" + s.slots.length() + " never came, gather deadline)";
+            GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + (early ? " departs early" : " departs") + " as battle squad "
+                + s.native + " with " + s.members.length() + " member(s) (" + Census(s) + ")"
+                + (early ? " [" + core + "]" : "") + rest, 1);
+            if (!s.early) s.slots.resize(0);
             aiMilitaryMgr.BattleSquadLaunch(s.native);
             BattleSquads::Track(s.native, s.leadGoal);
             if (s.keepLane) BattleSquads::KeepLane(s.native);   // owner 2026-12-14: lane porc artillery stays in its lane
         }
         if (aiMilitaryMgr.BattleSquadSize(s.native) < 0) {
+            // owner 2026-12-19: the members still on order for an early squad have no squad to join: cancel the unstarted ones
+            string cancelled = "";
+            if (Reinforcing(s)) {
+                for (uint k = 0; k < s.orders.length(); ++k) {
+                    IUnitTask@ r = s.orders[k];
+                    if (r is null || r.IsDead() || !DefensiveGroups::Unstarted(r) || s.slots.find(s.orderDef[k]) < 0) continue;
+                    r.Abort();
+                    CCircuitDef@ d = ai.GetCircuitDef(s.orderDef[k]);
+                    cancelled += (cancelled == "" ? "" : ", ") + (d is null ? "" + s.orderDef[k] : d.GetName());
+                }
+            }
             GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + ": battle squad " + s.native
-                + " ended (merged, home or destroyed); " + s.members.length() + " member(s) left (" + Census(s) + ")", 1);
+                + " ended (merged, home or destroyed); " + s.members.length() + " member(s) left (" + Census(s) + ")"
+                + (cancelled == "" ? "" : "; cancelled the unstarted reinforcements " + cancelled), 1);
             squads.removeAt(index);
             return;
         }
@@ -143,7 +262,8 @@ namespace FrontArtySquad {
             s.nextLog = ai.frame + 20 * SECOND;
             GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + ": battle squad " + s.native + " "
                 + OrderName(aiMilitaryMgr.BattleSquadOrder(s.native)) + ", " + aiMilitaryMgr.BattleSquadSize(s.native)
-                + " in the squad, " + s.members.length() + " of ours (" + Census(s) + ")", 1);
+                + " in the squad, " + s.members.length() + " of ours (" + Census(s) + ")"
+                + (Reinforcing(s) ? ", " + s.slots.length() + " more to join" : ""), 1);
         }
     }
 
@@ -196,7 +316,7 @@ namespace FrontArtySquad {
 
     bool BotGathering() {
         for (uint i = 0; i < squads.length(); ++i)
-            if (squads[i].botLabId >= 0 && squads[i].botLabId == squads[i].factoryId && !squads[i].released) return true;
+            if (squads[i].botLabId >= 0 && squads[i].botLabId == squads[i].factoryId && (!squads[i].released || Reinforcing(squads[i]))) return true;
         return false;
     }
 
@@ -323,7 +443,8 @@ namespace FrontArtySquad {
         }
         heavyFollowServed.insertLast(u.id);
         const bool after = heavyFollowWaitLogged.find(u.id) >= 0;
-        IUnitTask@ first = names.length() == 0 ? null : Queue(u, null, side, names, -1, label, gather, "t2_heavy");
+        IUnitTask@ first = names.length() == 0 ? null : Queue(u, null, side, names, -1, label, gather, "t2_heavy",
+            Global::RoleSettings::Front::T2HeavyFollowEarlyDeparture, Global::RoleSettings::Front::T2HeavyFollowEarlyHeavies);
         if (first is null) {
             GenericHelpers::LogUtil("[FRONT][ArtySquad] heavy follow: nothing buildable for the " + label + " at factory " + u.id, 1);
             return null;
@@ -336,8 +457,11 @@ namespace FrontArtySquad {
 
     // Queue a squad's members at lab u (and optional botLab); returns u's first recruit, null when nothing is buildable
     // tmpl: the native battle squad template ("" = t2_artillery for an artillery label, else t2_heavy)
+    // early: the squad sets off once its departure core is out (EarlyOrder builds it first; earlyScreen screen units,
+    // one of each other kind) and the rest join it on the way.
     IUnitTask@ Queue(CCircuitUnit@ u, CCircuitUnit@ botLab, const string &in side, const array<string> &in members,
-                     int leadDefId, const string &in label, int gatherSeconds, const string &in tmpl = "") {
+                     int leadDefId, const string &in label, int gatherSeconds, const string &in tmpl = "", bool early = false,
+                     int earlyScreen = 1) {
         // owner 2026-12-18: flak raised to what recent enemy air in our lane asks for (lane_air.as), from this lab
         array<string> names = members;
         LaneAir::Raise(names, LaneAir::FlakOf(side, SquadUtility::IsVehicleLab(u.circuitDef.GetName())),
@@ -351,7 +475,11 @@ namespace FrontArtySquad {
         string queued = "", skipped = "";
         IUnitTask@ first = null;
         const AIFloat3 pos = u.GetPos(ai.frame);
-        for (uint i = 0; i < names.length(); ++i) {
+        array<uint> order;
+        if (early) order = EarlyOrder(names, earlyScreen);   // owner 2026-12-19: the departure core first
+        else for (uint i = 0; i < names.length(); ++i) order.insertLast(i);
+        for (uint o = 0; o < order.length(); ++o) {
+            const uint i = order[o];
             CCircuitDef@ def = ai.GetCircuitDef(names[i]);
             if (def is null || !u.circuitDef.CanBuild(def) || !def.IsAvailable(ai.frame)) {
                 skipped += (skipped == "" ? "" : ", ") + names[i];
@@ -371,8 +499,9 @@ namespace FrontArtySquad {
         }
         squads.insertLast(s);
         StartNative(s, u, tmpl != "" ? tmpl : (label.findFirst("artillery") >= 0 ? "t2_artillery" : "t2_heavy"));
+        if (early) SetEarly(s, earlyScreen);
         GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " (" + label + ") at factory " + u.id + " (" + side + "): queued " + queued
-            + (skipped == "" ? "" : "; unavailable " + skipped), 1);
+            + (skipped == "" ? "" : "; unavailable " + skipped) + EarlyNote(s), 1);
         return first;
     }
 
@@ -412,7 +541,7 @@ namespace FrontArtySquad {
     // A paused squad (artillery halt) does not hold its plant: the plant answers the attack meanwhile.
     bool Gathering(int factoryId) {
         for (uint i = 0; i < squads.length(); ++i)
-            if (squads[i].factoryId == factoryId && !squads[i].released && !squads[i].paused) return true;
+            if (squads[i].factoryId == factoryId && (!squads[i].released || Reinforcing(squads[i])) && !squads[i].paused) return true;
         return false;
     }
 
@@ -437,7 +566,7 @@ namespace FrontArtySquad {
         const bool halted = DefensiveGroups::ArtyHalted(why);
         for (uint i = 0; i < squads.length(); ++i) {
             Squad@ s = squads[i];
-            if (s.released || s.defense) continue;
+            if ((s.released && !Reinforcing(s) && !s.paused) || s.defense) continue;   // owner 2026-12-19: reinforcements pause too
             if (halted && !s.paused) {
                 s.paused = true; s.pausedAt = ai.frame;
                 string cancelled = "";
@@ -453,7 +582,7 @@ namespace FrontArtySquad {
                     cancelled += (cancelled == "" ? "" : ", ") + (d is null ? "" + defId : d.GetName());
                 }
                 GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " (" + s.label + ") paused: " + why + "; "
-                    + s.members.length() + " member(s) wait at the rally, " + s.waitDef.length() + " order(s) remembered"
+                    + (s.released ? "the launched squad fights on, " : s.members.length() + " member(s) wait at the rally, ") + s.waitDef.length() + " order(s) remembered"
                     + (cancelled == "" ? "" : " (" + cancelled + ")") + ", " + s.slots.length() + " to come in all", 1);
             } else if (!halted && s.paused) {
                 s.paused = false;
@@ -480,7 +609,7 @@ namespace FrontArtySquad {
                 GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " (" + s.label + ") resumes after " + (pausedFor / SECOND)
                     + " s: " + why + " quiet; re-ordered " + (queued == "" ? "none" : queued)
                     + (dropped == "" ? "" : "; dropped " + dropped + " (lab gone or unbuildable)") + ", " + s.slots.length()
-                    + " to come, departs by " + (s.deadline / SECOND) + " s", 1);
+                    + " to come, " + (s.released ? "joining on the way" : "departs by " + (s.deadline / SECOND) + " s"), 1);
             }
         }
     }
@@ -488,7 +617,10 @@ namespace FrontArtySquad {
     // Queue the squad at plant u; returns the plant's first recruit, null when the squad can't be built.
     // Owner 2026-12-14: tmpl names another native template; forced queues it even with the rolls off
     // (VehicleT2ArtySquadChance 0), for the lane porc artillery squad (lane_porc_arty.as).
-    IUnitTask@ Begin(CCircuitUnit@ u, const string &in side, int gatherSeconds, const string &in tmpl = "", bool forced = false) {
+    // Owner 2026-12-19: early = the squad sets off with its first screen, radar, jammer, flak and artillery (built first)
+    // and the rest join it on the way (lane porc artillery).
+    IUnitTask@ Begin(CCircuitUnit@ u, const string &in side, int gatherSeconds, const string &in tmpl = "", bool forced = false,
+                     bool early = false) {
         if ((!forced && !Enabled()) || u is null || u.circuitDef is null) return null;
         array<string> vehicles, bots; string lead;
         Composition(side, vehicles, bots, lead);
@@ -518,7 +650,11 @@ namespace FrontArtySquad {
         const int extraFlak = LaneAir::Raise(names, LaneAir::FlakOf(side, true), LaneAir::LaneFor(u.GetPos(ai.frame)), "[FRONT][ArtySquad] artillery squad");
         for (int i = 0; i < extraFlak; ++i) fromBotLab.insertLast(false);
         {
-            for (uint i = 0; i < names.length(); ++i) {
+            array<uint> order;
+            if (early) order = EarlyOrder(names);   // owner 2026-12-19: the departure core first
+            else for (uint i = 0; i < names.length(); ++i) order.insertLast(i);
+            for (uint o = 0; o < order.length(); ++o) {
+                const uint i = order[o];
                 CCircuitUnit@ lab = fromBotLab[i] ? botLab : u;
                 if (lab is null) continue;
                 const AIFloat3 pos = lab.GetPos(ai.frame);
@@ -544,8 +680,9 @@ namespace FrontArtySquad {
         }
         squads.insertLast(s);
         StartNative(s, u, tmpl != "" ? tmpl : "t2_artillery");
+        if (early) SetEarly(s);
         GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + " at factory " + u.id + " (" + side + "): queued " + queued
-            + (skipped == "" ? "" : "; unavailable " + skipped), 1);
+            + (skipped == "" ? "" : "; unavailable " + skipped) + EarlyNote(s), 1);
         return first;
     }
 
@@ -555,7 +692,7 @@ namespace FrontArtySquad {
         for (uint i = 0; i < squads.length(); ++i) {
             Squad@ s = squads[i];
             if (s.members.find(unit.id) >= 0) return true;
-            if (s.released || unit.GetProductionFrame() < s.started) continue;
+            if ((s.released && !Reinforcing(s)) || unit.GetProductionFrame() < s.started) continue;   // owner 2026-12-19
             const int producer = unit.GetProducerId();
             if (producer != s.factoryId && (s.botLabId < 0 || producer != s.botLabId)) continue;
             const int slot = s.slots.find(unit.circuitDef.id);
@@ -565,7 +702,7 @@ namespace FrontArtySquad {
             s.slotSent.insertLast(AIFloat3(-1.0f, 0.0f, -1.0f));
             if (s.native >= 0) aiMilitaryMgr.BattleSquadAdd(s.native, unit);
             GenericHelpers::LogUtil("[FRONT][ArtySquad] squad " + s.id + ": member " + s.members.length() + " " + unit.circuitDef.GetName()
-                + " " + unit.id + " (" + ClassOf(unit.circuitDef.GetName()) + ")"
+                + " " + unit.id + " (" + ClassOf(unit.circuitDef.GetName()) + ")" + (s.released ? ", joins the launched squad" : "")
                 + (s.slots.length() == 0 ? "; squad complete" : ", " + s.slots.length() + " to come"), 1);
             return true;
         }

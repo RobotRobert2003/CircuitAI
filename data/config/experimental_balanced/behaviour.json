@@ -50,6 +50,9 @@
 		// losing trade ledger): no momentum fall-back; it presses on down its lane and pulls back 300-500 elmos only from an
 		// armed force of 2.5 x its own value (BattleSquads.h overwhelm_ratio, as t1_vehicle_artillery / t2_fatboy)
 		"no_retreat": 1, "guns_hurt_seconds": 3, "guns_hurt_tanky_health": 5000, "guns_hurt_fraction": 0.05, "guns_hurt_leg": 200, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		// owner 2026-12-19: the lane porc squad sets off early and its later members walk in from the lab: recruits farther
+		// than 1,200 from the squad do not pull its centre or rows back (BattleSquads.h join_radius, as artillery_screen)
+		"join_radius": 1200,
 		"break_size": 0, "size_max": 32, "merge_radius": 1500, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1500, "period": 1, "log": 1
 	},
@@ -65,6 +68,9 @@
 		"pace_step": 300, "pace_tolerance": 220, "wait_seconds": 20, "repath": 64, "withdraw_step": 500,
 		"withdraw_screen_delay": 2, "order_min_seconds": 4,
 		"momentum_prior": 600, "momentum_half_life": 120,
+		// owner 2026-12-19: the FRONT heavy battlegroup sets off with 2 heavies, radar, jammer and flak; the rest walk in
+		// from the factory: recruits farther than 1,200 from the squad do not pull it back (BattleSquads.h join_radius)
+		"join_radius": 1200,
 		"break_size": 2, "size_max": 32, "merge_radius": 1500, "home_radius": 1200, "period": 1, "log": 1,
 		// owner 2026-11-25: half the heavy squads dive through the front for the enemy backline, eco first
 		"dive_chance": 0.5,

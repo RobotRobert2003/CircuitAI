@@ -4,6 +4,10 @@ namespace Global { namespace LanePorcArty {
     // behaviour.json "squad_formations" template of the squad. Owner 2026-12-14: the normal T2 artillery
     // battlegroup, following the lane of the AI that builds it.
     string Template = "t2_artillery";
+    // Owner 2026-12-19: the squad sets off down its lane once its first screen unit, one radar, one jammer, one flak
+    // and its first artillery unit are out (these are built first); the rest of the battlegroup is built after and
+    // joins it on the way (front_arty_squad.as early departure; t2_artillery join_radius). false: it gathers whole.
+    bool EarlyDeparture = true;
     // Heavy laser towers, checked against BAR language/en/units.json 2026-12-14: armhlt Overwatch, corhlt Warden
     // ("Area Control Laser Tower"), armfhlt Manta, corfhlt Coral ("Floating Heavy Laser Tower"). Legion has none:
     // its porc counts by metal.

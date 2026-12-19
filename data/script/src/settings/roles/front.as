@@ -528,6 +528,12 @@ namespace Front {
             // T2HeavyFollowMaxWaitSeconds anyway (a stuck order).
             bool T2HeavyFollowSquad = true;
             int T2HeavyFollowMaxWaitSeconds = 900;
+            // Owner 2026-12-19: "have this early battlegroup set off with 2 of its heavies and 1 each of its
+            // flak-radar-jammer and have the rest catch up on the way". Those are built first; the battlegroup departs
+            // once they are out and the rest join the launched battle squad from the same factory (t2_heavy
+            // join_radius keeps walkers from pulling it back). false: it gathers whole as before.
+            bool T2HeavyFollowEarlyDeparture = true;
+            int T2HeavyFollowEarlyHeavies = 2;
             int T2BotSquadIntervalSeconds = 180;
             float T2BotSquadArtyShare = 0.5f;
             float T2BotSquadLightShare = 0.5f;    // Armada artillery rolls that make the light squad (owner, 2026-11-01)

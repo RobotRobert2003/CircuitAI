@@ -45,7 +45,11 @@ FRONT only.
           battle squad Template (the normal t2_artillery battlegroup). It
           gathers at the rally, then walks our own lane and keeps it
           (BattleSquads::KeepLane); the fighting is the native artillery
-          controller's.
+          controller's. Owner 2026-12-19 (EarlyDeparture): its first screen
+          unit, one radar, one jammer, one flak and its first artillery unit
+          are built first and it sets off as soon as they are out; the rest
+          of the battlegroup follows from the same lab and joins it on the
+          way.
 
 Log [FRONT][LanePorcArty]. Cost: the census is O(enemy units) native plus
 O(P x lane vertices) for P porc every ScanSeconds; the lab check is
@@ -222,8 +226,9 @@ namespace LanePorcArty {
         const string label = bot ? "lane porc artillery bot squad" : "lane porc artillery squad";
         IUnitTask@ first = bot
             ? FrontArtySquad::Queue(u, null, side, FrontArtySquad::BotComposition(side, true), -1, label,
-                Global::RoleSettings::Front::T2BotSquadGatherSeconds, tmpl)
-            : FrontArtySquad::Begin(u, side, Global::RoleSettings::Front::VehicleT2TankMassGatherSeconds, tmpl, true);
+                Global::RoleSettings::Front::T2BotSquadGatherSeconds, tmpl, Global::LanePorcArty::EarlyDeparture)
+            : FrontArtySquad::Begin(u, side, Global::RoleSettings::Front::VehicleT2TankMassGatherSeconds, tmpl, true,
+                Global::LanePorcArty::EarlyDeparture);
         if (first is null) {
             retryAt = ai.frame + int(AiMax(1.0f, Global::LanePorcArty::RetrySeconds) * SECOND);
             Log("no squad member buildable at " + factoryName + " " + u.id + "; next try at " + (retryAt / SECOND) + " s");
