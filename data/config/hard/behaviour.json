@@ -1015,7 +1015,7 @@
 			"fire_state": 2,   // owner 2026-12-01: Fatboys fire at will always (always_fire_at_will keeps the ranged controller open)
 			"role": ["heavy"],
 			"attribute": ["ranged"],
-			"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "stage_when_blocked": true},
+			"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.98, "spacing": 144, "safety_margin": 0, "static_margin": 48, "reaction_seconds": 1.0, "prefer_heavy": false, "stage_when_blocked": true, "threat_in_reach": true, "escape_min": 64, "escape_max": 200},   // owner 2026-12-18: 98% true reach; a mobile threat counts only inside its own reach; escape steps 64-200 (one reload walk)
 			"threat":{"air": 0.0, "water": 0.0, "surf": 1.5,
 				"vs":{"artillery": 2.0, "anti_air": 2.0, "vy": 0.7}
 			}

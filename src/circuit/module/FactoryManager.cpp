@@ -785,6 +785,11 @@ void CFactoryManager::ReadConfig()
             number("press_static", policy.pressStatic, 0.f, 3.f);
             number("ghost_porc_range", policy.ghostPorcRange, 0.f, ranged_policy_defaults::GHOST_PORC_MAX_RANGE);
             number("static_margin", policy.staticMargin, 0.f, 512.f);
+            number("escape_min", policy.escapeMin, 0.f, 600.f);      // owner 2026-12-18 (Fatboy)
+            number("escape_max", policy.escapeMax, 16.f, 1200.f);
+            boolean("threat_in_reach", policy.threatInReach);
+            if (policy.escapeMin > policy.escapeMax) valid = false;
+            if (policy.threatInReach && policy.coordinated) valid = false;
             number("direct_move_radius", policy.directMoveRadius, 0.f, 1024.f);
             boolean("static_exact_reach", policy.staticExactReach);
             number("kite_min_tech", policy.kiteMinTech, 0.f, 4.f);           // owner 2026-11-18 (Astraeus 2)

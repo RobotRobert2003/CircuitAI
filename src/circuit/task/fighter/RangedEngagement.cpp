@@ -1960,7 +1960,10 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
         // commander's closing speed counts our own approach too (relative velocity), so the hull turns away in time.
         const bool cmdRel=world.CommanderReach() && CRangedWorld::CommanderContact(c);
         const float closingSpeed=ranged::ClosingSpeed(P(pos),P(c.pos),cmdRel ? P(AIFloat3(c.velocity.x-ownVelocity.x,0.f,c.velocity.z-ownVelocity.z)) : P(c.velocity));
-        const float reach=hazard+(c.mobile?policy.safetyMargin:StaticMargin(policy))+closingSpeed*escapeSeconds;
+        // Owner 2026-12-18 (Fatboy): threat_in_reach. A mobile threat counts only once
+        // we stand inside its own reach: no safety margin, no closing-speed lead.
+        const float reach=(policy.threatInReach && c.mobile && !c.ghost) ? hazard
+            : hazard+(c.mobile?policy.safetyMargin:StaticMargin(policy))+closingSpeed*escapeSeconds;
         if(d<reach && reach-d>urgency) { closing=&c; urgency=reach-d; }
     }
     // Owner 2026-11-02: inside a ghost porc's reach, leave it like observed
@@ -2002,8 +2005,9 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             // outside), not a 160+ retreat out of our own range. Mobiles keep
             // the full escape.
             const bool staticStep=policy.staticMargin>=0.f && (!closing->mobile || closing->ghost);
-            const float separation=staticStep?urgency+16.f:std::max(160.f,urgency+policy.hysteresis);
-            AIFloat3 escape=pos+away*std::min(600.f,separation);
+            // Owner 2026-12-18 (Fatboy): escape_min/escape_max bound the step (default 160..600).
+            const float separation=staticStep?urgency+16.f:std::max(policy.escapeMin,urgency+policy.hysteresis);
+            AIFloat3 escape=pos+away*std::min(policy.escapeMax,separation);
             CTerrainManager::CorrectPosition(escape);
             escape.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(escape.x,escape.z);
             if(world.Safe(pos,escape,StaticMargin(policy),true,policy.pressStatic,GhostRange(policy))) {

@@ -335,6 +335,13 @@ struct RangedPolicy {
     // escape. With static_margin set, a hull that drifts into static reach
     // steps out just past it (16 elmos) instead of backing off 160+.
     float staticMargin = -1.f;
+    // Owner 2026-12-18 (Fatboy micro retreated too far, few shots per reload):
+    // escape_min/escape_max bound one escape step from a threat (defaults keep
+    // the old 160..600). threat_in_reach: a mobile threat triggers the escape
+    // only once we stand inside its own reach (its range + radius), with no
+    // safety margin and no closing-speed lead. Individual controller only.
+    float escapeMin = 160.f, escapeMax = 600.f;
+    bool threatInReach = false;
     // Owner 2026-11-12 (Barrage vs Beamer/Twin Guard, both 490): static porc
     // and ghost porc reach is the bare weapon range, without the structure's
     // radius (range + radius was 490 + ~40, past a 535 Barrage's 0.99 ring).
