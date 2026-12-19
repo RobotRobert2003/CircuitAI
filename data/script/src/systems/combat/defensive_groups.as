@@ -1976,8 +1976,9 @@ namespace DefensiveGroups {
             if (op.guard>=0 && aiMilitaryMgr.BattleSquadSize(op.guard)<0) op.guard=-1;
             if (op.guard<=-2 && ai.GetTeamUnit(-2-op.guard) is null) op.guard=-1;
             const int commander=op.kind==1 ? aiMilitaryMgr.CommanderInterceptState(op.target,op.home,op.enemy,
-                Global::DefensiveGroups::Boundary,Global::DefensiveGroups::ContactRadius) : 0;
+                op.dive ? Global::DefensiveGroups::DiveBoundary : Global::DefensiveGroups::Boundary,Global::DefensiveGroups::ContactRadius) : 0;
             const bool ended=op.kind==1 && commander<0;
+            if (ended) Log(op.key+" ends: commander "+op.target+" dead or past "+(op.dive ? "DiveBoundary" : "Boundary"));
             // 3 = under water (DLL 2026-12-08): no land weapon can target it, so the intercept, launched or still
             // gathering, ends after InterceptUnderwaterSeconds instead of idling at the shore or the rally.
             if (op.kind==1 && !ended && aiMilitaryMgr.BattleSquadSize(op.squad)>=0) {

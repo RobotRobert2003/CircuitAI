@@ -179,6 +179,11 @@ namespace Global { namespace DefensiveGroups {
     int DivePullSeconds = 5;
     int DiveEarlySeconds = 360;
     int DiveMaxEscort = 4;
+    // Owner 2026-12-18 (Moonshine arena, reach-fix build): a dive is opened while the commander is inside Boundary,
+    // but it ended "released" 1 s after launch every time, because the commander stepped back past Boundary (0.4 of
+    // the way home -> enemy) and CommanderInterceptState read that as "left". A dive bears down on the commander
+    // ("dive commanders"), so it ends only past DiveBoundary.
+    float DiveBoundary = 0.75f;
     // Owner 2026-12-11: "ignore ... threats from unreachable or long-pathing land bases by land": a FRONT seat
     // whose land route to the site is over ResponseMaxDetour x the straight line (and the line over
     // ResponseDetourMinDistance) never answers it; no seat left = the threat is ignored. 0 = off.
