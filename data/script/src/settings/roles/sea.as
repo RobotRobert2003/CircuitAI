@@ -289,7 +289,7 @@ namespace Sea {
             float OpeningSeaFriendlyPenalty = 2000.0f; // a sea no enemy touches scores this much farther
             float OpeningSeaLocalRadius = 640.0f;      // shallow water this close to the target counts as there
             float OpeningSeaArrive = 96.0f;            // walk until within build distance + this of the target
-            int OpeningSeaWalkSeconds = 150;           // then give up and build where the commander stands
+            int OpeningSeaWalkSeconds = 240;           // then give up and build where the commander stands
             int EconomyTurretSide = 4;
             bool T2EconomyTemplate = false;
             int TidalClusterSites = 48;

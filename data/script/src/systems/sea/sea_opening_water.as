@@ -11,17 +11,19 @@
 // scored by distance (+ OpeningSeaFriendlyPenalty for rank 1), within
 // OpeningSeaMaxMarch. No body in reach -> (-1,0,-1) and callers keep the old
 // nearest-water behaviour. One O(water cells) pass per start, cached.
-// Owner 2026-12-19 (test): the north-east Hellas sea is tidal-deep (20) by its
-// near shore but not shipyard-deep (30), so commanders built 3 tidals there and
-// then retried a yard all game. Candidates are now tried nearest first and the
-// first one where the T1 shipyard fits (native build test, 4 facings) wins; if
-// none fits within reach the nearest candidate is kept (tidals still help).
+// Owner 2026-12-19 (test): commanders that marched to the north Hellas sea built
+// 3 tidals and then retried a yard all game. Its near shore is only tidal-deep,
+// and native CTerrainManager::CanBeBuiltAt vetoes every shipyard in a ship area
+// under 16% of the map while a larger one exists (that sea is about 15%). Deep
+// cells are now tried nearest first (up to MaxYardTests) and the first one where
+// the T1 shipyard passes the native build test (4 facings) wins; if none fits in
+// reach, the nearest candidate is kept (tidals still help).
 namespace SeaOpeningWater {
     array<AIFloat3> starts;
     array<AIFloat3> targets;
     array<int> targetBodies;
     array<int> ranks;
-    const uint MaxYardTests=96; // nearest deep candidates given the native shipyard build test
+    const uint MaxYardTests=1500; // nearest deep candidates given the native shipyard build test
     const float YardDepth=32.0f; // cell-centre depth pre-filter (shipyards: minwaterdepth 30)
     bool gaveUp=false; // the opening walk timed out: build where the commander stands
 
@@ -60,7 +62,7 @@ namespace SeaOpeningWater {
         const float penalty=Global::RoleSettings::Sea::OpeningSeaFriendlyPenalty;
         float nearestAny=1.0e20f; AIFloat3 result(-1,0,-1);
         int nearestBody=-1;
-        array<float> scores; array<AIFloat3> cands; array<int> candBodies;
+        array<double> keys; array<AIFloat3> cells; array<int> cellBodies;
         float fallbackScore=1.0e20f; AIFloat3 fallback(-1,0,-1); int fallbackBody=-1;
         for (uint i=0;i<WaterTheatres::bodies.length();++i) {
             WaterTheatres::Body@ b=WaterTheatres::bodies[i];
@@ -78,21 +80,21 @@ namespace SeaOpeningWater {
                 if (score<fallbackScore) { fallbackScore=score; fallback=p; fallbackBody=b.id; }
                 // Shipyards need 30 deep (BAR minwaterdepth); only deep cells reach the build test.
                 if (aiBattle.Height(p)>-YardDepth) continue;
-                uint k=0;
-                while (k<scores.length() && scores[k]<=score) ++k;
-                if (k>=MaxYardTests) continue;
-                scores.insertAt(k,score); cands.insertAt(k,p); candBodies.insertAt(k,b.id);
-                if (scores.length()>MaxYardTests) { scores.removeLast(); cands.removeLast(); candBodies.removeLast(); }
+                // Key = whole score, then the cell's list index: sorts nearest first.
+                keys.insertLast(double(int(score))*65536.0+double(cells.length()));
+                cells.insertLast(p); cellBodies.insertLast(b.id);
             }
         }
         const CCircuitDef@ yard=ai.GetCircuitDef(UnitHelpers::GetT1ShipyardForSide(Global::AISettings::Side));
-        int fit=-1;
-        for (uint k=0;k<cands.length() && fit<0;++k) {
-            if (yard is null) break;
+        keys.sortAsc();
+        int fit=-1; uint tested=0;
+        for (uint k=0;k<keys.length() && tested<MaxYardTests && fit<0 && yard !is null;++k) {
+            const int i=int(keys[k]-floor(keys[k]/65536.0)*65536.0);
+            ++tested;
             for (int f=0;f<4;++f)
-                if (aiTerrainMgr.BuildableFraction(yard,cands[k],0.0f,0.0f,f)>=1.0f) { fit=int(k); break; }
+                if (aiTerrainMgr.BuildableFraction(yard,cells[i],0.0f,0.0f,f)>=1.0f) { fit=i; break; }
         }
-        if (fit>=0) { result=cands[fit]; body=candBodies[fit]; }
+        if (fit>=0) { result=cells[fit]; body=cellBodies[fit]; }
         else { result=fallback; body=fallbackBody; }
         starts.insertLast(start); targets.insertLast(result); targetBodies.insertLast(body);
         if (start.distance2D(Global::Map::StartPos)<1.0f)
@@ -100,7 +102,7 @@ namespace SeaOpeningWater {
                 +" target body="+body+" rank="+Rank(body)
                 +" at="+int(result.x)+","+int(result.z)
                 +" march="+(result.x>=0 ? int(result.distance2D(start)) : -1)
-                +" yardFits="+(fit>=0)+" tested="+cands.length()
+                +" yardFits="+(fit>=0)+" tested="+tested+"/"+keys.length()
                 +" nearest body="+nearestBody+" rank="+Rank(nearestBody)+" at "+int(nearestAny),1);
         return result;
     }
