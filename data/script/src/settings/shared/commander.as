@@ -31,7 +31,9 @@ namespace Global { namespace Commander {
     // Owner 2026-12-18: "commander defensive behavior ... doesn't avoid attacking commanders that early in game (pre 6
     // minutes I would say) but instead challenges them". Before FallbackDuelSeconds a commander with at least
     // FallbackDuelHealth of its health leaves enemy commanders out of its fallback check (their escorts still count).
-    float FallbackDuelSeconds=360.f, FallbackDuelHealth=0.5f;
+    // Owner 2026-12-19 trials: with the duel at 360 s our commander traded itself for the attacker in 3 of 3 early
+    // fights (Pawn x2, Moonshine base-kill); off (0) it traded in 1 of 3, as live does. Off by default.
+    float FallbackDuelSeconds=0.f, FallbackDuelHealth=0.5f;
     float FallbackPrepareSeconds=4.f; // weapon-clear arrival plus time to establish the next line
     // Seconds a mobile enemy sensor lost from sight and radar still blocks a
     // concealed approach; afterwards its position is treated as unknown.
