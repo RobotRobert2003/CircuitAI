@@ -66,6 +66,7 @@ private:
     // shot, no danger and no usable firing site, walk a threat-aware path towards
     // the objective (or the nearest known enemy) and stop where the walk would
     // enter live or ghost static coverage: the front. False when nothing to do.
+    bool SiteDanger(const RangedPolicy& p,const springai::AIFloat3& at) const;   // owner 2026-12-19 (press_shot)
     bool March(CCircuitUnit* unit,const springai::AIFloat3& pos,const springai::AIFloat3* objective,float maxRange);
     // Owner 2026-12-06 ("97-100% weapon range calculations in all ranged and artillery units use the true range"):
     // the longest height-aware 2-D reach of our main weapons (range >= 0.9 x the longest) from `from` to the ground

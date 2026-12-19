@@ -788,8 +788,11 @@ void CFactoryManager::ReadConfig()
             number("escape_min", policy.escapeMin, 0.f, 600.f);      // owner 2026-12-18 (Fatboy)
             number("escape_max", policy.escapeMax, 16.f, 1200.f);
             boolean("threat_in_reach", policy.threatInReach);
+    boolean("press_shot", policy.pressShot);               // owner 2026-12-19 (Fatboy)
+    number("kite_below", policy.kiteBelow, 0.f, 1.f);
             if (policy.escapeMin > policy.escapeMax) valid = false;
             if (policy.threatInReach && policy.coordinated) valid = false;
+    if (policy.pressShot && policy.coordinated) valid = false;
             number("direct_move_radius", policy.directMoveRadius, 0.f, 1024.f);
             boolean("static_exact_reach", policy.staticExactReach);
             number("kite_min_tech", policy.kiteMinTech, 0.f, 4.f);           // owner 2026-11-18 (Astraeus 2)

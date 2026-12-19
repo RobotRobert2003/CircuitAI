@@ -709,6 +709,13 @@ float CRangedEngagement::TrueReach(const AIFloat3& from,const AIFloat3& to) cons
     for(const auto& w:caps.weapons) if(!w.fake && w.range>=maxRange*0.9f) real=std::max(real,world.Range(w,from,ground));
     return real>0.f ? real : maxRange;
 }
+// Owner 2026-12-19 (Fatboy): press_shot stands and walks inside mobile reach; static and
+// ghost porc still veto. Otherwise the old DangerSign with mobiles.
+bool CRangedEngagement::SiteDanger(const RangedPolicy& p,const AIFloat3& at) const
+{
+    return p.pressShot ? world.StaticDangerSign(at,StaticMargin(p),p.pressStatic,GhostRange(p))>0
+        : world.DangerSign(at,p.safetyMargin,p.pressStatic,GhostRange(p),StaticDanger(p))>0;
+}
 bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFloat3* objective,float maxRange)
 {
     if(noMarch) return false;
@@ -762,7 +769,7 @@ bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFlo
                 return false;
             }
             if(p.marchHeavyArmy>0.f) return !HeavyArmyAt(b,p,&refused);   // owner 2026-11-24 (Centurion)
-            if(world.DangerSign(b,p.safetyMargin,p.pressStatic,GhostRange(p),StaticDanger(p))>0) { refused="danger"; return false; }
+            if(SiteDanger(p,b)) { refused="danger"; return false; }
             return true;
         };
         std::string why;   // trace only (2026-11-21 Daedalus idle): which check cut the leg
@@ -1955,6 +1962,9 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
         // D-294: escaping a much faster avoided contact (Tick) is futile and
         // only spends MOVEs. It remains a hazard for Safe/DangerSign below.
         if(c.def && (c.def->GetCategory()&policy.avoidCategory)) continue;
+        // Owner 2026-12-19 (Fatboy): press_shot fights a mobile that matches our reach (stepping
+        // back only leaves our own range); only one we outrange is kited.
+        if(policy.pressShot && c.mobile && !c.ghost && c.groundRange>=policy.kiteBelow*maxRange) continue;
         const float d=std::sqrt(pos.SqDistance2D(c.pos));
         // Owner 2026-11-24 (Centurion D-gunned walking at a charging commander): with commander_reach_margin a
         // commander's closing speed counts our own approach too (relative velocity), so the hull turns away in time.
@@ -2451,7 +2461,7 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             if(!world.FreeSlot(id,point,spacing)) { ++slotRejected; continue; }
             if(UnknownStaticBlocks(unit,pos,point)) { ++coverageRejected; continue; }   // owner 2026-11-21
             if(!world.Safe(pos,point,StaticMargin(policy),true,policy.pressStatic,GhostRange(policy))
-                || world.DangerSign(point,policy.safetyMargin,policy.pressStatic,GhostRange(policy),StaticDanger(policy))>0.f) {
+                || SiteDanger(policy,point)) {
                 if(report && k==0) {
                     world.Nearby(point,900.f,coverageProbe);
                     for(int ci:coverageProbe) {
@@ -2496,7 +2506,7 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             // Advance, never replace an already closer position with rearward
             // staging. Slot reservations preserve spacing between the hulls.
             if (point.SqDistance2D(c.pos) >= pos.SqDistance2D(c.pos)
-                || !world.FreeSlot(id, point, spacing) || world.DangerSign(point, policy.safetyMargin, policy.pressStatic, GhostRange(policy), StaticDanger(policy)) > 0.f
+                || !world.FreeSlot(id, point, spacing) || SiteDanger(policy, point)
                 || !world.Safe(pos, point, StaticMargin(policy), true, policy.pressStatic, GhostRange(policy))
                 || UnknownStaticBlocks(unit, pos, point)
                 || !ai->GetTerrainManager()->CanMoveToPos(unit->GetArea(), point)) continue;

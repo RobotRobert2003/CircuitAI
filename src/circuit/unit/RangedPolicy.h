@@ -342,6 +342,13 @@ struct RangedPolicy {
     // safety margin and no closing-speed lead. Individual controller only.
     float escapeMin = 160.f, escapeMax = 600.f;
     bool threatInReach = false;
+    // Owner 2026-12-19 (Fatboy: shoot every reload, press forward for shots):
+    // press_shot. Mobile enemies never veto a firing site or a march leg (static
+    // and ghost porc still do), and a mobile threat is escaped only when we
+    // outrange it: its ground range below kite_below x our max range.
+    // Individual controller only.
+    bool pressShot = false;
+    float kiteBelow = 0.85f;
     // Owner 2026-11-12 (Barrage vs Beamer/Twin Guard, both 490): static porc
     // and ghost porc reach is the bare weapon range, without the structure's
     // radius (range + radius was 490 + ~40, past a 535 Barrage's 0.99 ring).
