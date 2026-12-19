@@ -426,6 +426,7 @@ namespace Main {
         Global::RoleSettings::Sea::SquadGatherFallbackStep = 0.10f;
         Global::RoleSettings::Sea::AlliedHarborDefenseRadius = 2400.0f;
         Global::RoleSettings::Sea::AlliedHarborDefenseShare = 0.5f;
+        Global::RoleSettings::Sea::ShallowOpeningHarborSearchRadius = 4000.0f;
         Global::RoleSettings::Sea::FleetLegLength = 500.0f;
         // Stable local squads decide their own launches. Joint allied fleet
         // coordination remains opt-in outside this profile.

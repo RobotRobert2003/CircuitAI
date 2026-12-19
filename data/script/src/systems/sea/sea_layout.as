@@ -492,6 +492,15 @@ namespace SeaLayout {
             if (aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),d)>0) return null;
             const AIFloat3 openingAnchor=OpeningAnchor(u,name);
             IUnitTask@ opening=aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::NOW,d,openingAnchor,null,0.0f,false,true,180*SECOND));
+            IBuilderTask@ openingBuilder=cast<IBuilderTask>(opening);
+            if (openingBuilder !is null
+                && aiBattle.Height(openingAnchor)
+                    >-Global::RoleSettings::Sea::ShallowOpeningHarborDepth) {
+                openingBuilder.siteRadius=Global::RoleSettings::Sea::ShallowOpeningHarborSearchRadius;
+                GenericHelpers::LogUtil("[SEA][OpeningYard] shallow start search="
+                    +int(openingBuilder.siteRadius)+" body="+aiBattle.WaterBody(openingAnchor,false)
+                    +" anchor="+int(openingAnchor.x)+","+int(openingAnchor.z),1);
+            }
             if (opening !is null) AiPreferFactoryFacing(opening,facing);
             return opening;
         }

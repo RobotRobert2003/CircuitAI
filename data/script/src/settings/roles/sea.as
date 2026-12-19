@@ -615,6 +615,8 @@ namespace Sea {
             int CapitalAssistWorkers = 3;
             float HarborSearchRadius = 1200.0f;
             float ForwardHarborSearchRadius = 2400.0f; // crowded allied coasts can exhaust the opening-radius search
+            float ShallowOpeningHarborDepth = 8.0f;
+            float ShallowOpeningHarborSearchRadius = 1600.0f;
             float FirstPlannedHarborAdvance = 768.0f; // leave rear economy room when the native opening yard hugs shore/map edge
             float EnergyPerMetal = 25.0f;
             float ExitLength = 800.0f; // protected departure lane beyond densely packed support
