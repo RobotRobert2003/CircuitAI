@@ -2003,7 +2003,13 @@ namespace DefensiveGroups {
             // while ordinary pressure uses a bounded quiet expiry.
             if (ended || op.kind==1 && nativeState==7 || op.kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND || op.seen<0
                 || aiMilitaryMgr.BattleSquadSize(op.squad)<0) {
-                if (op.leader==ai.teamId) AiSendMessage(MSG+"|end|"+op.key);
+                // Owner 2026-12-19 (Moonshine arena seed 13): the leader's own dive squad died at 1:47 and its "end"
+                // pulled two allies' launched squads (6 units each) off a living commander. A launched intercept or
+                // dive whose commander is still there ends only for the leader: the others fight on and end on
+                // their own commander check.
+                const bool alone=op.kind==1 && op.launched && !ended && aiMilitaryMgr.BattleSquadSize(op.squad)<0;
+                if (op.leader==ai.teamId && !alone) AiSendMessage(MSG+"|end|"+op.key);
+                if (alone) Log(op.key+" leader squad gone; the commander lives, so the allies' launched squads keep on");
                 // Owner 2026-12-18: the commander is dead (or left): the first responder's rez bots go to where the
                 // fight ended, launched or not, to recover its wrecks. Dives share the intercept's crew key.
                 if (ended && op.leader==ai.teamId && Global::DefensiveGroups::SalvageWreck) DefendSalvage::Wreck("wreck-"+op.target,op.site,op.target);
