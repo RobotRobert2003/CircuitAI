@@ -946,7 +946,7 @@ namespace DefensiveGroups {
     // DeepSampleSeconds per operation: the push's depth past Boundary (0 at the boundary, 1 at our start) and the
     // enemy armed structures within DeepPorcRadius of it. O(ground contacts), else O(1).
     void DeepScan(Operation@ op) {
-        if (!Global::DefensiveGroups::DeepPush || op.kind!=1
+        if (!Global::DefensiveGroups::DeepPush || !DeepOp(op)
             || ai.frame-op.deepAt<Global::DefensiveGroups::DeepSampleSeconds*SECOND) return;
         op.deepAt=ai.frame;
         const float b=Global::DefensiveGroups::Boundary;
@@ -1047,6 +1047,11 @@ namespace DefensiveGroups {
             Log("T1 constructor curtail refuses "+d.GetName()+" lab="+u.id+" from "+src+" ("+curtailRefused+" refused)");
         aiFactoryMgr.AbortTask(t);
         return null;
+    }
+    // Owner 2026-12-18 Deep Push and full metal gate: every Commander Intercept; owner 2026-12-19 (Esker Creek,
+    // BrushAntiCenturion) also a Brush Guard against a Centurion + Pounder push (AntiSpamHeavy). O(1).
+    bool DeepOp(Operation@ op) {
+        return op.kind==1 || op.kind==2 && op.antiSpam && Global::DefensiveGroups::BrushAntiCenturion;
     }
     // The commander boundary this operation ends at: farther once the push was deep or brought porc.
     float DeepBoundary(Operation@ op) {
@@ -1823,7 +1828,7 @@ namespace DefensiveGroups {
                 // Owner 2026-12-18 Deep Push: the porc standing at the push joins the escort (each structure
                 // DeepPorcCount units, its metal x DeepPorcWeight), and the whole need grows with the depth.
                 float boost=1.0f;
-                if (Global::DefensiveGroups::DeepPush && op.kind==1) {
+                if (Global::DefensiveGroups::DeepPush && DeepOp(op)) {
                     enemyCount+=op.porcCount*Global::DefensiveGroups::DeepPorcCount;
                     enemyMetal+=op.porcMetal*Global::DefensiveGroups::DeepPorcWeight;
                     boost=1.0f+Global::DefensiveGroups::DeepBoost*op.deepest;
@@ -1840,7 +1845,7 @@ namespace DefensiveGroups {
                     int(float(enemyCount)*Global::DefensiveGroups::InterceptCountRatio*boost+0.999f));
                 // Owner 2026-12-18 ("it should be able to overwhelm"): a Centurion + Pounder push needs full metal.
                 bool antiSpam=false;
-                if (op.kind==1) for (uint i=0; i<operations.length(); ++i) if (operations[i].squad==op.squad && operations[i].antiSpam) antiSpam=true;
+                if (DeepOp(op)) for (uint i=0; i<operations.length(); ++i) if (operations[i].squad==op.squad && operations[i].antiSpam) antiSpam=true;
                 const bool heavyGate=antiSpam && Global::DefensiveGroups::InterceptAntiSpamCostRatio>0.0f;
                 needMetal=enemyMetal*(heavyGate ? Global::DefensiveGroups::InterceptAntiSpamCostRatio : Global::DefensiveGroups::InterceptCostRatio)*boost;
                 enough=units>=need && total>=needMetal;
@@ -1855,7 +1860,11 @@ namespace DefensiveGroups {
                     const bool gate=committedUnits>=need && committedTotal>=needMetal;
                     if (!gate) op.enoughAt=-1;
                     else if (op.enoughAt<0) op.enoughAt=ai.frame;
-                    const bool gathered=float(units)>=Global::DefensiveGroups::CoalitionGatherShare*float(committedUnits);
+                    // Owner 2026-12-19 (Esker Creek 11:18: 38 committed against a need of 8 waited for 29 at the
+                    // rally): the share counts against at most CoalitionGatherNeedCap x the unit need.
+                    const float gatherOf=Global::DefensiveGroups::CoalitionGatherNeedCap>0.0f
+                        ? AiMin(float(committedUnits),Global::DefensiveGroups::CoalitionGatherNeedCap*float(need)) : float(committedUnits);
+                    const bool gathered=float(units)>=Global::DefensiveGroups::CoalitionGatherShare*gatherOf;
                     enough=gate && (gathered || ai.frame-op.enoughAt>=Global::DefensiveGroups::CoalitionGatherSeconds*SECOND && rallyUnits);
                 }
                 // Owner 2026-12-14 (Rock Jungle): the timeout needs the unit gate too (committed units in a coalition).
@@ -2077,6 +2086,36 @@ namespace DefensiveGroups {
         DropHeld(op);
         Log(op.key+" ends with the squad ("+why+"): no hand-over");
     }
+    // Owner 2026-12-19 BrushOutlivesIntercept (Esker Creek 11:21: comm-6427 ended when quejour's commander fell
+    // behind its Centurions, which ended brush-14 sharing its squad with 39 units committed; brush-14 reopened
+    // empty and launched after TECH's Fusion died). Before an ending intercept's squad goes to the artillery
+    // screen, every Brush Guard sharing it moves the members it admitted into one new Brush Guard squad, launched
+    // if the old one was, rallying at its pinned rally; the intercept's own members still go to the screen (owner
+    // 2026-12-12). O(operations x members).
+    void KeepBrushes(int squad,const string &in why) {
+        int fresh=-1;
+        for (uint k=0; k<operations.length(); ++k) {
+            Operation@ b=operations[k];
+            if (b.squad!=squad || b.kind!=2) continue;
+            if (fresh<0) {
+                const AIFloat3 at=b.pinned.x>=0.0f ? b.pinned : aiMilitaryMgr.BattleSquadPosition(squad);
+                fresh=aiMilitaryMgr.BattleSquadCreate(Global::DefensiveGroups::BrushTemplate,"Brush Guard",at);
+                if (fresh<0) return;
+                aiMilitaryMgr.BattleSquadDefense(fresh,2,-1,b.site);
+            }
+            int moved=0;
+            for (uint i=0; i<b.members.length(); ++i) {
+                CCircuitUnit@ u=ai.GetTeamUnit(b.members[i]);
+                if (u is null || aiMilitaryMgr.BattleSquadOf(u.id)!=squad) continue;
+                aiMilitaryMgr.BattleSquadRemove(squad,u);
+                if (aiMilitaryMgr.BattleSquadAdd(fresh,u)) ++moved;
+            }
+            b.squad=fresh;
+            if (b.launched) aiMilitaryMgr.BattleSquadLaunch(fresh);
+            else if (b.pinned.x>=0.0f) aiMilitaryMgr.BattleSquadRally(fresh,b.pinned);
+            Log(b.key+" outlives "+why+": keeps "+moved+" unit(s) in its own squad="+fresh+(b.launched ? " (launched)" : ""));
+        }
+    }
     // Owner 2026-12-12 (Supreme Isthmus 12-12: comm-10242 ended 6 s after brush-14/brush-15 merged into it, the
     // squad went back to brush-14 and its repair crew and members flooded 860 orders/s for 8 minutes): an ended
     // Commander Intercept (already out of `operations`) is never handed to a Brush Guard. Every Brush Guard
@@ -2085,6 +2124,7 @@ namespace DefensiveGroups {
     bool InterceptToScreen(Operation@ op,const string &in why) {
         if (!ScreenOn() || op.squad<0 || aiMilitaryMgr.BattleSquadSize(op.squad)<0) return false;
         const int squad=op.squad;
+        if (Global::DefensiveGroups::BrushOutlivesIntercept) KeepBrushes(squad,op.key+" "+why);
         for (int k=int(operations.length())-1; k>=0; --k) if (operations[uint(k)].squad==squad) EndShared(uint(k),op.key+" "+why);
         array<CCircuitUnit@> units;
         for (uint i=0; i<army.length(); ++i) {

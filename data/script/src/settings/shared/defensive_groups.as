@@ -166,6 +166,19 @@ namespace Global { namespace DefensiveGroups {
     int ProbeCooldownSeconds = 20;
     float ProbeMaxCost = 400.0f;
     int ProbeMinMembers = 4;
+    // Owner 2026-12-19 (Esker Creek: 14-16 Centurions with no commander walked from AI 14's lane into TECH's base;
+    // "translate how to kill centurion attacks quickly to the non-commander defending battlegroup"):
+    //  - BrushAntiCenturion: a Brush Guard against a Centurion + Pounder push (AntiSpamHeavy) gets the intercept's
+    //    rules: the full metal gate (InterceptAntiSpamCostRatio) and the Deep Push depth boost and extra lanes;
+    //  - BrushOutlivesIntercept: an ending Commander Intercept no longer ends a Brush Guard sharing its squad (Esker
+    //    11:21: 39 committed units dissolved, the Brush Guard reopened with none and launched after TECH's Fusion
+    //    died). The Brush Guard keeps the units it admitted in a squad of its own; the intercept's own units still
+    //    join the artillery screen (owner 2026-12-12: an ended intercept is never handed to a Brush Guard);
+    //  - CoalitionGatherNeedCap: the coalition's gather share counts against at most this x the unit need, not
+    //    every committed unit (Esker 11:18: 38 committed against a need of 8 waited for 29 at the rally).
+    bool BrushAntiCenturion = true;
+    bool BrushOutlivesIntercept = true;
+    float CoalitionGatherNeedCap = 1.5f;
     // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
     // once, brush-10, brush-12, comm-27111 and comm-9538, each in its own squad with its own leader and launch
     // clock, so part of an army held at a rally while another part attacked; team 12's main army never joined
