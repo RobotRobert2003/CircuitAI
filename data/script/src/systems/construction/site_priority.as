@@ -166,13 +166,22 @@ namespace SitePriority {
     {
         if (!IsOn(who)) return 0;
         int n = 0;
+        // why nothing yielded (logged once per search): our clusters overlapping the site and why each stays
+        string stays = "";
+        int overl = 0;
         for (uint i = 0; i < TechFactories::clusters.length(); ++i) {
             if (searchYields >= Global::SitePriority::MaxYieldsPerSearch || yields[who] >= Global::SitePriority::MaxYieldsPerProgram) break;
             TechFactories::Cluster@ k = TechFactories::clusters[i];
-            if (!TechFactories::Unstarted(k)) continue;
+            if (k is null || k.labRes < 0) continue;
             AIFloat3 lo, hi;
             TechFactories::ClusterGround(k, lo, hi);
             if (c.x + hx <= lo.x || c.x - hx >= hi.x || c.z + hz <= lo.z || c.z - hz >= hi.z) continue;
+            ++overl;
+            if (!TechFactories::Unstarted(k)) {
+                if (overl <= 3) stays += " " + k.defName + " slot=" + k.labRes + " at " + At(k.pos) + " (tier " + k.tier
+                    + (k.built || k.labSeen ? ", standing" : (k.started ? ", started" : (k.ahead ? ", held, not unstarted" : ", planned, not unstarted"))) + ")";
+                continue;
+            }
             const AIFloat3 at = k.pos;
             const int slot = k.labRes;
             const string def = k.defName;
@@ -182,6 +191,13 @@ namespace SitePriority {
             Log("yield " + def + " cluster slot=" + slot + " at " + At(at) + " for " + NAMES[who] + " site " + At(c) + " ("
                 + yields[who] + "/" + Global::SitePriority::MaxYieldsPerProgram + " for it)");
         }
+        if (lastNoYield != ai.frame) { lastNoYield = ai.frame; noYieldLogs = 0; }
+        if (n == 0 && searchYields == 0 && noYieldLogs++ < 3) {
+            Log("no gantry plan of ours yields for " + NAMES[who] + " site " + At(c) + ": " + overl + " of our "
+                + TechFactories::clusters.length() + " factory clusters overlap it" + (stays.length() > 0 ? ":" + stays : "")
+                + (yields[who] >= Global::SitePriority::MaxYieldsPerProgram ? " (yield cap reached)" : ""));
+        }
         return n;
     }
+    int lastNoYield = -1, noYieldLogs = 0;   // the no-yield line: at most 3 sites per search
 }  // namespace SitePriority
