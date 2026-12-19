@@ -297,65 +297,122 @@ namespace SeaEcoLayout {
     class CompactShape {
         int kind=0, nanos=0;
         float halfAcross=0, halfAlong=0;
+        // Residue (0 or 8) of every piece edge, mod 16, in the shape's own
+        // across/along frame. The centre p is snapped to the same residue so
+        // every footprint edge lands on the 16-elmo lattice (ReservationCells
+        // refuses unaligned footprints; a snap per piece would open gaps).
+        float edgeAcross=0, edgeAlong=0;
         array<CompactItem@> items;
+    }
+    float Mod16(float x) { const float m=x-floor(x/16.0f)*16.0f; return m<.5f || m>15.5f ? 0.0f : m; }
+    // Nearest value to x whose residue mod 16 is r.
+    float OnGrid(float x, float r) { return floor((x-r)/16.0f+.5f)*16.0f+r; }
+    float GapOf(float g) { return floor(AiMax(0.0f,g)/16.0f)*16.0f; }
+    void Envelope(CompactShape@ s, CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion, int facing) {
+        s.halfAcross=0; s.halfAlong=0;
+        for (uint i=0;i<s.items.length();++i) {
+            CompactItem@ it=s.items[i];
+            CCircuitDef@ d=it.kind==0 ? converter : it.kind==1 ? fusion : nano;
+            s.halfAcross=AiMax(s.halfAcross,abs(it.across)+AcrossOf(d,facing)*.5f);
+            s.halfAlong=AiMax(s.halfAlong,abs(it.along)+AlongOf(d,facing)*.5f);
+            if (it.kind==2) {
+                s.edgeAcross=Mod16(it.across-AcrossOf(d,facing)*.5f);
+                s.edgeAlong=Mod16(it.along-AlongOf(d,facing)*.5f);
+            }
+        }
+    }
+    // Owner 2026-12-18: four rows of pieces flush round the turret block, a
+    // pinwheel: row k starts at one corner of the block face and runs past the
+    // next corner, so no two rows overlap and every gap is CompactPieceGap
+    // (0 = touching). kinds = the row's pieces in order from its start corner.
+    // h = half side of the turret block. Writes (across, along) centres.
+    void PinwheelRow(int row, const array<int>& in kinds, float h, float pg, int facing,
+        CCircuitDef@ converter, CCircuitDef@ fusion, array<int>@ k, array<float>@ a, array<float>@ l) {
+        float u=-h;
+        for (uint i=0;i<kinds.length();++i) {
+            CCircuitDef@ d=kinds[i]==1 ? fusion : converter;
+            const float w=row%2==0 ? AcrossOf(d,facing) : AlongOf(d,facing);
+            const float depth=row%2==0 ? AlongOf(d,facing) : AcrossOf(d,facing);
+            const float cu=u+w*.5f, cv=h+pg+depth*.5f;
+            u+=w+pg;
+            k.insertLast(kinds[i]);
+            if (row==0) { a.insertLast(cu); l.insertLast(cv); }
+            else if (row==1) { a.insertLast(cv); l.insertLast(-cu); }
+            else if (row==2) { a.insertLast(-cu); l.insertLast(-cv); }
+            else { a.insertLast(-cv); l.insertLast(cu); }
+        }
+    }
+    // The 12 pinwheel slots (each row: fusion against the block, then two
+    // converters) round a 3x3 turret block of pitch q.
+    void Pinwheel(float q, float nanoSide, float pg, int facing, CCircuitDef@ converter, CCircuitDef@ fusion,
+        array<int>@ k, array<float>@ a, array<float>@ l) {
+        const array<int> kinds={1,0,0};
+        const float h=q+nanoSide*.5f;
+        for (int row=0;row<4;++row) PinwheelRow(row,kinds,h,pg,facing,converter,fusion,k,a,l);
     }
     CompactShape@ Compact(int kind, CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion, int facing) {
         CompactShape s; s.kind=kind;
-        const float gap=16.0f;
-        const float cA=AcrossOf(converter,facing), cL=AlongOf(converter,facing);
-        const float fA=AcrossOf(fusion,facing), fL=AlongOf(fusion,facing);
+        // Owner 2026-12-18: turrets touch each other (CompactTurretGap) and the
+        // fusions and converters touch the turrets and each other (CompactPieceGap).
+        const float tg=GapOf(Global::RoleSettings::Sea::CompactTurretGap);
+        const float pg=GapOf(Global::RoleSettings::Sea::CompactPieceGap);
         const float nA=AcrossOf(nano,facing), nL=AlongOf(nano,facing);
         if (kind==1) {
-            // Strip: C C F F C C / 4x2 turrets / C C F F C C.
-            const array<int> row={0,0,1,1,0,0};
-            float width=gap*5.0f;
-            for (uint i=0;i<row.length();++i) width+=row[i]==1 ? fA : cA;
-            const float rowAlong=AiMax(cL,fL);
-            const float tg=AiMax(0.0f,Global::RoleSettings::Sea::CompactTurretGap); // owner 2026-12-18: tight turrets
-            const float by=(2.0f*nL+tg)*.5f+gap+rowAlong*.5f;
-            for (int sign=-1;sign<=1;sign+=2) {
-                float x=-width*.5f;
-                for (uint i=0;i<row.length();++i) {
-                    const float w=row[i]==1 ? fA : cA;
-                    s.items.insertLast(CompactItem(row[i],x+w*.5f,float(sign)*by)); x+=w+gap;
-                }
-            }
+            // Strip: C C F F C C / 4x2 turrets / C C F F C C, each piece row flush
+            // against its side of the turret rows.
             for (int r=0;r<2;++r) for (int c=0;c<4;++c)
                 s.items.insertLast(CompactItem(2,(float(c)-1.5f)*(nA+tg),(float(r)-.5f)*(nL+tg)));
+            const float turretEdgeAcross=Mod16(-1.5f*(nA+tg)-nA*.5f);
+            const float face=nL+tg*.5f;
+            const array<int> row={0,0,1,1,0,0};
+            float width=pg*5.0f;
+            for (uint i=0;i<row.length();++i) width+=row[i]==1 ? AcrossOf(fusion,facing) : AcrossOf(converter,facing);
+            for (int sign=-1;sign<=1;sign+=2) {
+                float x=OnGrid(-width*.5f,turretEdgeAcross);
+                for (uint i=0;i<row.length();++i) {
+                    CCircuitDef@ d=row[i]==1 ? fusion : converter;
+                    const float w=AcrossOf(d,facing);
+                    s.items.insertLast(CompactItem(row[i],x+w*.5f,float(sign)*(face+pg+AlongOf(d,facing)*.5f))); x+=w+pg;
+                }
+            }
             s.nanos=8;
-            s.halfAcross=AiMax(width*.5f,(4.0f*nA+3.0f*tg)*.5f); s.halfAlong=by+rowAlong*.5f;
         } else {
-            // Square: a ring of 12 slots (fusions mid-side, converters at the
-            // corners and beside them) round a 3x3 turret block.
-            const float pitch=AiMax(AiMax(cA,cL),AiMax(fA,fL))+gap;
-            const array<float> cx={-1.5f,-.5f,.5f,1.5f,1.5f,1.5f,1.5f,.5f,-.5f,-1.5f,-1.5f,-1.5f};
-            const array<float> cz={-1.5f,-1.5f,-1.5f,-1.5f,-.5f,.5f,1.5f,1.5f,1.5f,1.5f,.5f,-.5f};
-            const array<int> kinds={0,1,0,0,1,0,0,1,0,0,1,0};
-            for (uint i=0;i<kinds.length();++i) s.items.insertLast(CompactItem(kinds[i],cx[i]*pitch,cz[i]*pitch));
-            // Owner 2026-12-18: the 3x3 turret grid is packed tight (CompactTurretGap, was 32).
-            const float q=AiMax(nA,nL)+AiMax(0.0f,Global::RoleSettings::Sea::CompactTurretGap);
+            // Square: a 3x3 turret block with the 12 pieces pinwheeled round it.
+            const float q=AiMax(nA,nL)+tg;
             for (int r=-1;r<=1;++r) for (int c=-1;c<=1;++c) s.items.insertLast(CompactItem(2,float(c)*q,float(r)*q));
+            array<int> k; array<float> a, l;
+            Pinwheel(q,AiMax(nA,nL),pg,facing,converter,fusion,@k,@a,@l);
+            for (uint i=0;i<k.length();++i) s.items.insertLast(CompactItem(k[i],a[i],l[i]));
             s.nanos=9;
-            s.halfAcross=1.5f*pitch+AiMax(cA,fA)*.5f; s.halfAlong=1.5f*pitch+AiMax(cL,fL)*.5f;
         }
+        Envelope(s,nano,converter,fusion,facing);
         return s;
     }
     // Owner 2026-12-15 (8 Horses: the rigid strip and square found no flat,
     // free seabed): any arrangement of 4 fusions, 8 converters and 8-9 turrets
     // with 80% of the turrets reaching every fusion and converter. Turrets on
-    // a 3x3 grid (pitch = turret + CompactTurretGap, 0 = touching) round p, then fusions, then converters
-    // on a 32-elmo lattice nearest p first, out to CompactClusterRadius
-    // (centre distance, so every turret within 113 of p reaches every piece
-    // within 287; TryCompact recounts the reach). Each spot: depth for its
-    // def, 16-elmo gaps to the pieces taken, then CanReserveBuilding. At most
-    // ~410 lattice points and 160 footprint tests. Null when short.
+    // a tight 3x3 grid (pitch = turret + CompactTurretGap) round p. Owner
+    // 2026-12-18: each piece first tries its pinwheel slot flush against the
+    // turret block (as the square); a slot the seabed refuses falls back to
+    // the nearest free 16-elmo lattice spot touching nothing it overlaps,
+    // out to CompactClusterRadius. p must sit on the turret block's lattice
+    // residue (PlanCompactSearch snaps it). Each spot: depth for its def, then
+    // CanReserveBuilding. At most 160 footprint tests. Null when short.
     string ShapeName(int kind) { return kind==1 ? "strip" : kind==2 ? "square" : "cluster"; }
+    bool ClusterClear(float a, float l, float hA, float hL, float pg,
+        const array<float>& in ta, const array<float>& in tl, const array<float>& in ha, const array<float>& in hl) {
+        for (uint k=0;k<ta.length();++k)
+            if (abs(a-ta[k])<hA+ha[k]+pg-.5f && abs(l-tl[k])<hL+hl[k]+pg-.5f) return false;
+        return true;
+    }
     CompactShape@ Cluster(const AIFloat3 &in p, int facing, CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
         CompactShape s; s.kind=3;
         array<float> ta, tl, ha, hl;
         int tests=0;
-        // Owner 2026-12-18: tight 3x3 turret grid (CompactTurretGap, was 32).
-        const float q=AiMax(AlongOf(nano,facing),AcrossOf(nano,facing))+AiMax(0.0f,Global::RoleSettings::Sea::CompactTurretGap);
+        const float tg=GapOf(Global::RoleSettings::Sea::CompactTurretGap);
+        const float pg=GapOf(Global::RoleSettings::Sea::CompactPieceGap);
+        const float side=AiMax(AlongOf(nano,facing),AcrossOf(nano,facing));
+        const float q=side+tg;
         for (int r=-1;r<=1;++r) for (int c=-1;c<=1;++c) {
             const float a=float(c)*q, l=float(r)*q;
             const AIFloat3 x=LayoutHelpers::Offset(p,facing,a,l);
@@ -367,38 +424,42 @@ namespace SeaEcoLayout {
         if (s.items.length()<8) return null;
         s.nanos=int(s.items.length());
         const float reach=Global::RoleSettings::Sea::CompactClusterRadius;
-        array<float> la, ll;
-        for (float a=-reach;a<=reach;a+=32.0f) for (float l=-reach;l<=reach;l+=32.0f)
-            if (a*a+l*l<=reach*reach) { la.insertLast(a); ll.insertLast(l); }
-        // nearest first (insertion sort on squared radius; ~410 points)
-        for (uint i=1;i<la.length();++i) {
-            const float a=la[i], l=ll[i], d=a*a+l*l; int j=int(i)-1;
-            while (j>=0 && la[j]*la[j]+ll[j]*ll[j]>d) { la[j+1]=la[j]; ll[j+1]=ll[j]; --j; }
-            la[j+1]=a; ll[j+1]=l;
-        }
+        array<int> pk; array<float> pa, pl;
+        Pinwheel(q,side,pg,facing,converter,fusion,@pk,@pa,@pl);
+        const float edge=Mod16(side*.5f);  // turret block edge residue; every piece edge shares it
         for (int kind=1;kind>=0;--kind) {
             CCircuitDef@ d=kind==1 ? fusion : converter;
             const int want=kind==1 ? 4 : 8;
             const float hA=AcrossOf(d,facing)*.5f, hL=AlongOf(d,facing)*.5f, deep=kind==1 ? -26.0f : -16.0f;
             int got=0;
-            for (uint i=0;i<la.length() && got<want && tests<160;++i) {
-                bool clear=true;
-                for (uint k=0;k<ta.length() && clear;++k)
-                    if (abs(la[i]-ta[k])<hA+ha[k]+16.0f && abs(ll[i]-tl[k])<hL+hl[k]+16.0f) clear=false;
-                if (!clear) continue;
-                const AIFloat3 x=LayoutHelpers::Offset(p,facing,la[i],ll[i]);
+            // 1. Its pinwheel slots, flush against the turrets or the pieces beside them.
+            for (uint i=0;i<pk.length() && got<want && tests<160;++i) {
+                if (pk[i]!=kind || !ClusterClear(pa[i],pl[i],hA,hL,pg,ta,tl,ha,hl)) continue;
+                const AIFloat3 x=LayoutHelpers::Offset(p,facing,pa[i],pl[i]);
                 if (aiBattle.Height(x)>=deep) continue;
                 ++tests; if (!aiTerrainMgr.CanReserveBuilding(d,x,facing)) continue;
-                s.items.insertLast(CompactItem(kind,la[i],ll[i]));
-                ta.insertLast(la[i]); tl.insertLast(ll[i]); ha.insertLast(hA); hl.insertLast(hL);
+                s.items.insertLast(CompactItem(kind,pa[i],pl[i]));
+                ta.insertLast(pa[i]); tl.insertLast(pl[i]); ha.insertLast(hA); hl.insertLast(hL);
                 ++got;
+            }
+            // 2. The rest: square rings of the 16-elmo lattice, nearest first.
+            const float ra=OnGrid(0.0f,Mod16(edge+hA)), rl=OnGrid(0.0f,Mod16(edge+hL));
+            for (int ring=0;got<want && tests<160 && float(ring)*16.0f<=reach;++ring) {
+                for (int i=-ring;i<=ring && got<want && tests<160;++i) for (int j=-ring;j<=ring && got<want && tests<160;++j) {
+                    if (abs(i)!=ring && abs(j)!=ring) continue;
+                    const float a=ra+float(i)*16.0f, l=rl+float(j)*16.0f;
+                    if (a*a+l*l>reach*reach || !ClusterClear(a,l,hA,hL,pg,ta,tl,ha,hl)) continue;
+                    const AIFloat3 x=LayoutHelpers::Offset(p,facing,a,l);
+                    if (aiBattle.Height(x)>=deep) continue;
+                    ++tests; if (!aiTerrainMgr.CanReserveBuilding(d,x,facing)) continue;
+                    s.items.insertLast(CompactItem(kind,a,l));
+                    ta.insertLast(a); tl.insertLast(l); ha.insertLast(hA); hl.insertLast(hL);
+                    ++got;
+                }
             }
             if (got<want) return null;
         }
-        for (uint k=0;k<ta.length();++k) {
-            s.halfAcross=AiMax(s.halfAcross,abs(ta[k])+ha[k]);
-            s.halfAlong=AiMax(s.halfAlong,abs(tl[k])+hl[k]);
-        }
+        Envelope(s,nano,converter,fusion,facing);
         return s;
     }
     bool TryCompact(const AIFloat3 &in p, const AIFloat3 &in harbor, int facing, int body, CCircuitUnit@ builder,
@@ -549,15 +610,17 @@ namespace SeaEcoLayout {
             CompactShape@ s=null;
             if (variant==4) {
                 // The free cluster: pieces wherever the seabed takes them (below).
-                p.x=floor(p.x/16.0f)*16.0f; p.z=floor(p.z/16.0f)*16.0f;
+                // On the turret block's lattice residue (Cluster tests every piece at this p).
+                { const float e=Mod16(float(nano.GetFootprintX()>nano.GetFootprintZ() ? nano.GetFootprintX() : nano.GetFootprintZ())*8.0f); p.x=OnGrid(p.x,e); p.z=OnGrid(p.z,e); }
                 if (aiBattle.Height(p)>=-26.0f || (body>=0 && aiBattle.WaterBody(p,false)!=body)) { TemplateFailure(0); continue; }
                 compactMedium+=3;
                 @s=Cluster(p,facing,nano,converter,fusion);
                 if (s is null) { TemplateFailure(1); continue; }
             } else @s=Compact(variant<2 ? 2 : 1,nano,converter,fusion,facing);
-            // Snap the envelope edges to the reservation lattice.
+            // Every piece edge onto the 16-elmo reservation lattice (a no-op for the
+            // cluster, whose p was snapped before its pieces were tested).
             const float hx=facing%2==0 ? s.halfAcross : s.halfAlong, hz=facing%2==0 ? s.halfAlong : s.halfAcross;
-            p.x=floor((p.x-hx)/16.0f)*16.0f+hx; p.z=floor((p.z-hz)/16.0f)*16.0f+hz;
+            p.x=OnGrid(p.x,facing%2==0 ? s.edgeAcross : s.edgeAlong); p.z=OnGrid(p.z,facing%2==0 ? s.edgeAlong : s.edgeAcross);
             if (p.x<hx || p.z<hz || p.x>AiTerrainWidth()-hx || p.z>AiTerrainHeight()-hz) { TemplateFailure(0); continue; }
             if (TryCompact(p,harbor,facing,body,builder,nano,converter,fusion,s)) { compactCursor=0; return true; }
         }
