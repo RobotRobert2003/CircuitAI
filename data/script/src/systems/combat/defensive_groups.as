@@ -1011,19 +1011,18 @@ namespace DefensiveGroups {
                 const int tanks=Count(op,main,false);
                 if (advanced) {
                     // Owner 2026-12-18 (White Fire Remake: "the proper course was to make a brush guard against t2
-                    // and immediately hammer out bulls and jaguars"): the faction's heavy (Bull/Tiger/Prometheus) and
-                    // fast T2 tank (Jaguar/Salamander/Gladiator, the T2Opening batch) at once, alternated: the fast one
-                    // while it is not ahead of the heavies and its batch is not made, else the heavy. Radar, jammer
-                    // and flak only once BrushUtilityAfter of these tanks are living or ordered for this group.
+                    // and immediately hammer out bulls and jaguars"; 12-19: "3 jaguars for every 2 bulls"): the
+                    // faction's fast T2 tank (Jaguar/Salamander/Gladiator, T2Opening) and heavy (Bull/Tiger/
+                    // Prometheus) from the first unit, BrushFastPerHeavy fast : 1 heavy (living + ordered, so losses
+                    // are replaced on the side that lost them), also after the T3 shift. Radar, jammer and flak only
+                    // once BrushUtilityAfter of these tanks are living or ordered for this group; no artillery.
                     const int faction=Global::DefensiveGroups::Heavy.find(main);
-                    string opening=""; int required=0; int64 completed=0;
-                    if (faction>=0 && uint(faction)<Global::DefensiveGroups::T2Opening.length()
-                        && uint(faction)<Global::DefensiveGroups::T2OpeningCount.length()) {
-                        opening=Global::DefensiveGroups::T2Opening[uint(faction)];
-                        required=Global::DefensiveGroups::T2OpeningCount[uint(faction)];
-                        if (!op.openingAdded.get(opening,completed)) completed=0;
+                    string fastName="";
+                    if (faction>=0 && uint(faction)<Global::DefensiveGroups::T2Opening.length()) {
+                        array<string> one={Global::DefensiveGroups::T2Opening[uint(faction)]};
+                        fastName=Buildable(f,one);
                     }
-                    const int heavies=Count(op,main), fast=opening=="" ? 0 : Count(op,opening);
+                    const int heavies=Count(op,main), fast=fastName=="" ? 0 : Count(op,fastName);
                     if (heavies+fast>=Global::DefensiveGroups::BrushUtilityAfter) {
                         const array<string> utility=SquadUtility::KindsFor(n);
                         for (uint k=0; k<utility.length(); ++k) {
@@ -1035,33 +1034,12 @@ namespace DefensiveGroups {
                             }
                         }
                     }
-                    // Owner 2026-12-06 (T3 shift, systems/production/t3_shift.as): once Brush Guard or the lane
-                    // reserve is well stocked, the T2 plant builds only Jaguar/Salamander/Gladiator for the group
-                    // after its utility; no more heavies, opening batch or heavy support. The gantry takes over.
-                    if (T3Shift::On()) {
-                        CCircuitDef@ cheap=T3Shift::Cheap(f);
-                        if (cheap !is null) {
-                            IUnitTask@ task=Recruit(op,f,cheap.GetName());
-                            return task is null ? aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND)) : task;
-                        }
-                    }
-                    if (opening!="" && completed<required) {
-                        if (completed+Pending(op,opening)<required && fast<=heavies) {
-                            IUnitTask@ task=Recruit(op,f,opening); if (task !is null) return task;
-                        }
-                        IUnitTask@ task=Recruit(op,f,main); if (task !is null) return task;
-                        if (completed+Pending(op,opening)<required) { @task=Recruit(op,f,opening); if (task !is null) return task; }
-                        return aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND));
-                    }
-                    array<string> support; array<int> percent;
-                    if (main=="correap") { support=array<string>={"corgol"}; percent=array<int>={20}; }
-                    else if (main=="armbull") { support=array<string>={"armlatnk","armmart"}; percent=array<int>={50,20}; }
-                    else { support=array<string>={"legmed","legamcluster"}; percent=array<int>={20,20}; }
-                    for (uint k=0; k<support.length(); ++k) if (Count(op,support[k])<tanks*percent[k]/100) {
-                        // owner 2026-12-18: no artillery (ScreenArtillery kinds) for a Brush Guard
-                        if (Global::DefensiveGroups::ScreenArtillery.find(support[k])>=0) continue;
-                        IUnitTask@ task=Recruit(op,f,support[k]); if (task !is null) return task;
-                    }
+                    // fast while fast < ratio x heavies + 1: J, B, J, J, B, J, B, J, J, B ... (3 : 2 at 1.5)
+                    const bool wantFast=fastName!="" && float(fast)<Global::DefensiveGroups::BrushFastPerHeavy*float(heavies)+1.0f;
+                    const string first=wantFast ? fastName : main, second=wantFast ? main : fastName;
+                    IUnitTask@ pick=Recruit(op,f,first); if (pick !is null) return pick;
+                    if (second!="") { @pick=Recruit(op,f,second); if (pick !is null) return pick; }
+                    return aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND));
                 } else {
                     const string riot=Buildable(f,Global::DefensiveGroups::T1Riot);
                     if (riot!="" && Count(op,riot)<tanks/5) { IUnitTask@ task=Recruit(op,f,riot); if (task !is null) return task; }

@@ -23,11 +23,13 @@ namespace Global { namespace DefensiveGroups {
     int ArtyHaltResumeSeconds = 20;
     // Owner 2026-12-18: "the proper course was to make a brush guard against t2 and immediately hammer out bulls and
     // jaguars". A T2 vehicle plant answering a Brush Guard builds its faction's heavy and fast T2 tanks at once,
-    // alternating (Armada Bull armbull / Jaguar armlatnk, Cortex Tiger correap / Salamander corsala, Legion
-    // Prometheus legaheattank / Gladiator legaskirmtank; checked against language/en/units.json), until the T2Opening
-    // count of the fast one is made; its radar, jammer and flak come only once this AI has BrushUtilityAfter tanks
-    // (living + ordered) in the group, and no artillery support (ScreenArtillery kinds) is ordered for it.
+    // mixed BrushFastPerHeavy : 1 (Armada Bull armbull / Jaguar armlatnk, Cortex Tiger correap / Salamander corsala,
+    // Legion Prometheus legaheattank / Gladiator legaskirmtank; checked against language/en/units.json); its radar,
+    // jammer and flak come only once this AI has BrushUtilityAfter tanks (living + ordered) in the group, and no
+    // artillery support is ordered for it.
     int BrushUtilityAfter = 6;
+    // Owner 2026-12-19: "3 jaguars for every 2 bulls" (fast T2 tanks per heavy in that answer, T3 shift included).
+    float BrushFastPerHeavy = 1.5f;
     int QuietSeconds = 90;
     int InterceptFronts = 2;
     int BrushLanes = 2;               // impacted lane and nearest living FRONT
