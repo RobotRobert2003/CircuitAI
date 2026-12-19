@@ -58,11 +58,11 @@ SEA keeps its opening floating radar and expansion radar coverage. Once an
 advanced sea constructor is available, it also places one home advanced sonar
 (`armason`, `corason`, or `leganavalsonarstation`) and uses that advanced sonar
 definition for later expansion coverage.
-On Hellas, the P4/P16 SEA starts are shallow coastal water rather than
-shipyard-capable 30-deep water. The native theatre graph keeps connected
-shallows attached to their deep sea, and the opening yard extends its search to
-4,000 elmos only from a start shallower than 8. Isolated ponds remain tidal-only
-because exact shipyard depth and footprint checks still gate every candidate.
+On Hellas, the P4/P16 SEA starts are commander-accessible coastal land rather
+than shipyard-capable 30-deep water. The opening yard extends its search to
+4,000 elmos from a start shallower than 8, so it can leave the local tidal/pond
+basin and reach the first legal deep-water berth. Basins without a legal yard
+remain tidal-only; this does not place shipyards in merely shallow water.
 In `experimental_balanced`, the ten-T2 retirement permanently stops the normal
 T1 submarine stream. T1 submarines remain only as a fifteen-hull home-defense
 reserve while an urgent harbor contact is present; surviving T1 hulls return to

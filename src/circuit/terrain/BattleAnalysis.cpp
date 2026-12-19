@@ -5,7 +5,6 @@
  */
 
 #include "terrain/BattleAnalysis.h"
-#include "terrain/WaterBasin.h"
 #include "terrain/AirSafety.h"
 #include "terrain/WaterSurvey.h"
 #include "map/MapManager.h"
@@ -47,7 +46,6 @@ using namespace terrain;
 #define BA_WADE_DEPTH    20.f  // BOT/TANK movedefs: land units stop 20 deep
 #define BA_SHIP_DEPTH    8.f   // BOAT3/4/5
 #define BA_SUB_DEPTH     15.f  // UBOAT4: submarines
-#define BA_COASTAL_DEPTH 2.f   // connected sea attachment, not a ship passability claim
 #define BA_CLIFF_GRADE   0.75f // steeper than this from the water: nothing climbs out
 #define BA_HOVER_GRADE   0.45f
 #define BA_NEAR_WATER    600.f // a beach's water must be this close to count
@@ -1571,7 +1569,6 @@ void CBattleAnalysis::BuildWater()
 		return;
 	}
 	Label(body8, BA_SHIP_DEPTH);
-	water::AttachShallow(body8,maxHeight,gw,gh,BA_COASTAL_DEPTH);
 	Label(body15, BA_SUB_DEPTH);
 	int n8 = 0, n15 = 0;
 	for (int b : body8) n8 = std::max(n8, b + 1);

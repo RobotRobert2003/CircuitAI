@@ -1,8 +1,8 @@
 {
   "stop_minute": 5,
   "expect": [
-    {"key": "shallow-sea", "pattern": "\\[SEA\\]\\[OpeningYard\\] shallow start search=4000 body=[0-9]+ anchor=\\d+,\\d+", "scope": "test", "by_minute": 3},
-    {"key": "opening-yard", "pattern": "\\[Playtest\\] finished (armsy|corsy|legsy) team 0", "scope": "test", "after_key": "shallow-sea", "by_minute": 5}
+    {"key": "shallow-sea", "pattern": "\\[SEA\\]\\[OpeningYard\\] shallow start search=4000 body=-1 anchor=\\d+,\\d+", "scope": "test", "by_minute": 3},
+    {"key": "opening-yard", "pattern": "\\[Playtest\\] finished (armsy|corsy|legsy) team 0", "scope": "any", "after_key": "shallow-sea", "by_minute": 5}
   ],
   "forbid": [
     {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},

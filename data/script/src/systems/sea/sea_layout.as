@@ -498,7 +498,8 @@ namespace SeaLayout {
                     >-Global::RoleSettings::Sea::ShallowOpeningHarborDepth) {
                 openingBuilder.siteRadius=Global::RoleSettings::Sea::ShallowOpeningHarborSearchRadius;
                 GenericHelpers::LogUtil("[SEA][OpeningYard] shallow start search="
-                    +int(openingBuilder.siteRadius)+" body="+aiBattle.WaterBody(openingAnchor,false)
+                    +int(openingBuilder.siteRadius)
+                    +" body="+aiBattle.WaterBody(Global::Map::StartPos,false)
                     +" anchor="+int(openingAnchor.x)+","+int(openingAnchor.z),1);
             }
             if (opening !is null) AiPreferFactoryFacing(opening,facing);
