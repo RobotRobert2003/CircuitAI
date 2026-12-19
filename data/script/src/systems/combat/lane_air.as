@@ -216,7 +216,8 @@ namespace LaneAir {
         for (uint k = 0; k < owned.length(); ++k) {
             CCircuitUnit@ u = ai.GetTeamUnit(owned[k]);
             if (u is null || u.circuitDef is null || !u.circuitDef.IsMobile() || u.GetBuildProgress() < 1.0f) continue;
-            if (u.circuitDef.IsRespRoleAny(Unit::Role::AA.mask)) ownAA += u.circuitDef.costM;
+            // a flak type counts even without the anti_air role (Charon had none until 2026-12-18)
+            if (u.circuitDef.IsRespRoleAny(Unit::Role::AA.mask) || IsFlak(u.circuitDef.GetName())) ownAA += u.circuitDef.costM;
         }
         return ownAA;
     }

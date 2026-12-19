@@ -840,6 +840,15 @@
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},
+			// 2026-12-18: Charon had no entry, so no anti_air role: the "build AA" rule never counted it
+			// (a Legion T2 vehicle plant kept building it) and it never joined the native anti-air task.
+			// Same entry as Shredder (armyork).
+			"legvflak": {
+				"role": ["anti_air"],
+				"attribute": ["support"],
+				"threat": {"air": 1.0, "surf": 0.0, "water": 0.0, "default": 1.0},
+				"power": 1.0
+			},
 			"legaradk": {
 				"role": ["assault", "radar"],
 				"attribute": ["support"],
