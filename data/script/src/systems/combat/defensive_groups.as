@@ -52,6 +52,12 @@ namespace DefensiveGroups {
         // (0..1, and the deepest seen), and the enemy armed structures standing at it.
         float depth = 0.0f, deepest = 0.0f, porcMetal = 0.0f;
         int porcCount = 0, deepAt = -100000, deepLog = -100000;
+        // Owner 2026-12-18 (Moonshine replay): recruits for a launched intercept wait in this gather task until a
+        // batch stands at reinforceAt (Hold, ReinforceTick).
+        IUnitTask@ reinforce;
+        AIFloat3 reinforceAt(-1.0f,0.0f,-1.0f);
+        array<int> held;
+        int heldLog = -100000;
         array<int> fronts, members;
         array<Crew@> crew;
         dictionary ready;
@@ -199,7 +205,26 @@ namespace DefensiveGroups {
     // Owner 2026-12-09: the rally RallyBehind behind the site, stepped back toward home while a known enemy
     // armed structure (seen or ghost) reaches it. O(steps x enemy infos), once per operation.
     AIFloat3 SafeRally(const AIFloat3 &in site,const AIFloat3 &in home,const string &in key) {
-        return NearFront(RallyOutOfPorc(site,home,key),site,key);
+        return OutOfThreat(NearFront(RallyOutOfPorc(site,home,key),site,key),home,key);
+    }
+    // Owner 2026-12-18 (Moonshine replay: Commander Intercept rallies 57-544 elmos from 13-22 Centurions, the Brush
+    // Guard's 324-400): step toward our start while the threat map shows more than RallyThreatMax surface threat
+    // (enemy units and turrets in reach). O(RallyThreatSteps) threat map reads, once per rally.
+    AIFloat3 OutOfThreat(const AIFloat3 &in rally,const AIFloat3 &in home,const string &in key) {
+        const float maxThreat=Global::DefensiveGroups::RallyThreatMax;
+        if (maxThreat<0.0f) return rally;
+        const float threat=aiBattle.SurfThreat(rally);
+        const float distance=sqrt(rally.SqDistance2D(home));
+        if (threat<=maxThreat || distance<1.0f) return rally;
+        AIFloat3 p=rally; float back=0.0f, left=threat; int steps=0;
+        while (left>maxThreat && steps<Global::DefensiveGroups::RallyThreatSteps && back<distance) {
+            back=AiMin(distance,back+Global::DefensiveGroups::RallyPorcStep); ++steps;
+            p=AIFloat3(rally.x+(home.x-rally.x)*back/distance,0.0f,rally.z+(home.z-rally.z)*back/distance);
+            left=aiBattle.SurfThreat(p);
+        }
+        Log(key+" rally pulled back "+int(back)+" elmos out of enemy threat ("+int(threat)+" -> "+int(left)+") to ("
+            +int(p.x)+","+int(p.z)+")");
+        return p;
     }
     // Owner 2026-12-11: at most RallyMaxBehindFront behind our porc front line. Steps of 100 elmos toward the
     // site, stopping RallyMinFromSite short of it and before any step into known enemy porc reach. O(40 x porc).
@@ -216,6 +241,8 @@ namespace DefensiveGroups {
             const float t=(moved+100.0f)/AiMax(1.0f,distance);
             const AIFloat3 next(rally.x+(site.x-rally.x)*t,0.0f,rally.z+(site.z-rally.z)*t);
             if (aiBattle.EnemyStaticCovering(next,margin,maxRange)>=0) break;
+            // owner 2026-12-18: nor into enemy units' reach (OutOfThreat would only pull it back again)
+            if (Global::DefensiveGroups::RallyThreatMax>=0.0f && aiBattle.SurfThreat(next)>Global::DefensiveGroups::RallyThreatMax) break;
             p=next; moved+=100.0f;
             bool k=false; left=PorcFrontLine::Behind(p,k);
             if (!k || left<=maxBehind) break;
@@ -1349,7 +1376,7 @@ namespace DefensiveGroups {
             // Consume ownership before transfer callbacks can re-enter admission.
             tickets.removeAt(i);
             Operation@ op=Find(ticket.key);
-            if (op !is null) Add(op,u,true);
+            if (op !is null && !Hold(op,u)) Add(op,u,true);
             else if (ticket.key==SCREEN && ScreenOn()) {
                 array<CCircuitUnit@> one = {u};
                 ToScreen(one,u.GetPos(ai.frame),"artillery screen recruit "+u.circuitDef.GetName()+" "+u.id);
@@ -1377,8 +1404,80 @@ namespace DefensiveGroups {
             && tickets[k].name==u.circuitDef.GetName() && u.GetProductionFrame()>=tickets[k].frame) {
             UnitAdded(u); break;
         }
+        IUnitTask@ held=HeldTask(u.id); if (held !is null) return held;
         if (Owns(u.id)) return aiMilitaryMgr.BattleSquadTask(u);
         return null;
+    }
+    // Owner 2026-12-18 (Moonshine replay, AI 14: 201 recruits joined two launched Commander Intercepts one at a
+    // time and walked alone into 15-22 Centurions): a recruit for a launched intercept waits in a gather task at a
+    // point behind the squad, out of enemy threat, until ReinforceBatchMin stand there (ReinforceTick). O(1) plus
+    // one rally search when the gather task is made.
+    bool Hold(Operation@ op,CCircuitUnit@ u) {
+        if (op.kind!=1 || !op.launched || Global::DefensiveGroups::ReinforceBatchMin<=0) return false;
+        if (aiMilitaryMgr.BattleSquadSize(op.squad)<0) return false;
+        if (op.reinforce is null || op.reinforce.IsDead()) {
+            AIFloat3 from=aiMilitaryMgr.BattleSquadPosition(op.squad);
+            if (from.x<0.0f) from=op.site;
+            op.reinforceAt=OutOfThreat(RallyOutOfPorc(from,Global::Map::StartPos,op.key),Global::Map::StartPos,op.key);
+            // The power threshold never trips: ReinforceTick hands the batch over, and an ending operation aborts it.
+            @op.reinforce=aiMilitaryMgr.EnqueueGather(TaskF::Defend(Task::FightType::ATTACK,1000000.0f),op.reinforceAt,ai.frame+20*MINUTE);
+            if (op.reinforce is null) return false;
+            op.held.resize(0);
+            Log(op.key+" reinforcements gather at ("+int(op.reinforceAt.x)+","+int(op.reinforceAt.z)+"), "
+                +int(sqrt(op.reinforceAt.SqDistance2D(from)))+" elmos behind the squad; batches of "+Global::DefensiveGroups::ReinforceBatchMin);
+        }
+        if (!aiMilitaryMgr.TransferUnit(u,op.reinforce)) return false;
+        op.held.insertLast(u.id);
+        return true;
+    }
+    IUnitTask@ HeldTask(int id) {
+        for (uint i=0; i<operations.length(); ++i) {
+            Operation@ op=operations[i];
+            if (op.reinforce !is null && !op.reinforce.IsDead() && op.held.find(id)>=0) return op.reinforce;
+        }
+        return null;
+    }
+    // Once a second: a batch of ReinforceBatchMin recruits standing at the gather point joins the launched squad;
+    // recruits still walking there wait for the next batch. O(operations x held).
+    void ReinforceTick() {
+        const int batch=Global::DefensiveGroups::ReinforceBatchMin;
+        for (uint i=0; i<operations.length(); ++i) {
+            Operation@ op=operations[i];
+            if (op.held.length()==0) continue;
+            array<int> arrived;
+            for (int k=int(op.held.length())-1; k>=0; --k) {
+                CCircuitUnit@ u=ai.GetTeamUnit(op.held[k]);
+                if (u is null || op.reinforce is null || op.reinforce.IsDead() || u.task !is op.reinforce) { op.held.removeAt(uint(k)); continue; }
+                if (u.GetPos(ai.frame).SqDistance2D(op.reinforceAt)<=Global::DefensiveGroups::ReinforceArrive*Global::DefensiveGroups::ReinforceArrive)
+                    arrived.insertLast(u.id);
+            }
+            if (int(arrived.length())<batch || aiMilitaryMgr.BattleSquadSize(op.squad)<0) {
+                if (op.held.length()>0 && ai.frame-op.heldLog>=15*SECOND) {
+                    op.heldLog=ai.frame;
+                    Log(op.key+" reinforcements wait: "+arrived.length()+"/"+batch+" at the gather point, "+op.held.length()+" held");
+                }
+                continue;
+            }
+            int sent=0;
+            for (uint k=0; k<arrived.length(); ++k) {
+                const int at=op.held.find(arrived[k]); if (at>=0) op.held.removeAt(uint(at));
+                CCircuitUnit@ u=ai.GetTeamUnit(arrived[k]);
+                if (u is null || !aiMilitaryMgr.BattleSquadAdd(op.squad,u)) continue;
+                op.members.insertLast(u.id);
+                IUnitTask@ route=aiMilitaryMgr.BattleSquadTask(u);
+                if (route !is null && u.task !is route) aiMilitaryMgr.TransferUnit(u,route);
+                ++sent;
+            }
+            Log(op.key+" reinforcements go in: "+sent+" units together, "+op.held.length()+" still held");
+        }
+    }
+    // An ending operation lets its held recruits go back to normal work. Ownership is cleared before Abort can
+    // ask for their next task.
+    void DropHeld(Operation@ op) {
+        IUnitTask@ gather=op.reinforce; @op.reinforce=null;
+        const uint n=op.held.length(); op.held.resize(0);
+        if (gather !is null && !gather.IsDead()) gather.Abort();
+        if (n>0) Log(op.key+" ended with "+n+" reinforcement(s) held: back to normal work");
     }
     IUnitTask@ MilitaryTask(CCircuitUnit@ u) {
         IUnitTask@ reserved=RecruitTask(u); if (reserved !is null) return reserved;
@@ -1612,7 +1711,11 @@ namespace DefensiveGroups {
                 }
                 need=AiMax(Global::DefensiveGroups::InterceptMinGroup,
                     int(float(enemyCount)*Global::DefensiveGroups::InterceptCountRatio*boost+0.999f));
-                needMetal=enemyMetal*Global::DefensiveGroups::InterceptCostRatio*boost;
+                // Owner 2026-12-18 ("it should be able to overwhelm"): a Centurion + Pounder push needs full metal.
+                bool antiSpam=false;
+                if (op.kind==1) for (uint i=0; i<operations.length(); ++i) if (operations[i].squad==op.squad && operations[i].antiSpam) antiSpam=true;
+                const bool heavyGate=antiSpam && Global::DefensiveGroups::InterceptAntiSpamCostRatio>0.0f;
+                needMetal=enemyMetal*(heavyGate ? Global::DefensiveGroups::InterceptAntiSpamCostRatio : Global::DefensiveGroups::InterceptCostRatio)*boost;
                 enough=units>=need && total>=needMetal;
                 // Owner 2026-12-18 (Thermal Shock): the paths that do not wait for the full gate at the rally still
                 // need LaunchRallyShare of the unit need standing there, or the committed units walk in one by one.
@@ -1632,7 +1735,8 @@ namespace DefensiveGroups {
                 const int gateUnits=coalition ? committedUnits : units;
                 timeout=Global::DefensiveGroups::InterceptGatherSeconds>0
                     && ai.frame-op.started>=Global::DefensiveGroups::InterceptGatherSeconds*SECOND
-                    && units>=Global::DefensiveGroups::InterceptTimeoutMinGroup && gateUnits>=need && rallyUnits;
+                    && units>=Global::DefensiveGroups::InterceptTimeoutMinGroup && gateUnits>=need && rallyUnits
+                    && (!heavyGate || (coalition ? committedTotal : total)>=needMetal);
                 if (op.kind==2) timeout=false; // Brush Guard has never had a gather timeout
                 // Owner 2026-12-14 ("artillery under fire should be engaged/charged, not sat in"): shelled at the
                 // rally, go with the unit gate and ShelledMetalShare of the metal gate. O(1) native query.
@@ -1843,6 +1947,7 @@ namespace DefensiveGroups {
             SquadUtility::Unhold(ticket.name);
         }
         for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].task !is null && !op.crew[k].task.IsDead()) op.crew[k].task.Abort();
+        DropHeld(op);
         Log(op.key+" ends with the squad ("+why+"): no hand-over");
     }
     // Owner 2026-12-12 (Supreme Isthmus 12-12: comm-10242 ended 6 s after brush-14/brush-15 merged into it, the
@@ -1959,6 +2064,7 @@ namespace DefensiveGroups {
             SquadUtility::Unhold(ticket.name);
         }
         for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].task !is null && !op.crew[k].task.IsDead()) op.crew[k].task.Abort();
+        DropHeld(op);
         // Owner 2026-12-12: an ended Commander Intercept's squad becomes the artillery screen, never a Brush Guard's.
         if (op.kind==1 && InterceptToScreen(op,"released")) return;
         // Owner 2026-12-11 coalition: a squad another operation of ours shares stays with it.
@@ -1984,6 +2090,7 @@ namespace DefensiveGroups {
             SquadUtility::Unhold(ticket.name);
         }
         for (uint k=0; k<op.crew.length(); ++k) if (op.crew[k].task !is null && !op.crew[k].task.IsDead()) op.crew[k].task.Abort();
+        DropHeld(op);
         // Owner 2026-12-12: an ended Commander Intercept's squad becomes the artillery screen, never a Brush Guard's.
         if (op.kind==1 && InterceptToScreen(op,why)) return;
         // Owner 2026-12-11 coalition: survivors in a squad another operation of ours shares keep fighting there.
@@ -2098,6 +2205,7 @@ namespace DefensiveGroups {
         CurtailScan();           // owner 2026-12-18: T1 constructor curtail while the lane is pushed in
         if (!Enabled()) { while (operations.length()>0) Close(operations.length()-1); return; }
         ArtyHaltTick();   // owner 2026-12-18
+        ReinforceTick();         // owner 2026-12-18: recruits for a launched intercept go in batches
         if (ScreenAlive() && aiMilitaryMgr.BattleSquadSize(screenSquad)==0) {
             bool waiting=false;
             for (uint k=0; k<tickets.length(); ++k) if (tickets[k].key==SCREEN) waiting=true;

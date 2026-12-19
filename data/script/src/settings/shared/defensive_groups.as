@@ -130,6 +130,23 @@ namespace Global { namespace DefensiveGroups {
     // local enemy metal value").
     float InterceptCountRatio = 0.60f;
     float InterceptCostRatio = 0.75f;
+    // Owner 2026-12-18 (Moonshine replay: AI 15 launched with 1,665 metal into 8 Centurions and the commander, 1,890
+    // metal; "AI is responding with a high bonus and multiple AI, so it should be able to overwhelm"): a push heavy
+    // in Centurion + Pounder (the AntiSpamHeavy rule) needs this x the escort's metal instead of InterceptCostRatio,
+    // and the gather timeout then needs that metal too. 0 = InterceptCostRatio, timeout without metal.
+    float InterceptAntiSpamCostRatio = 1.0f;
+    // Owner 2026-12-18 (Moonshine replay, AI 14: 201 factory recruits joined two launched Commander Intercepts and
+    // each walked alone into 15-22 Centurions; 62 units, 8,305 metal lost 10-15 min): a recruit for a launched
+    // intercept waits at a gather point behind the squad, out of enemy threat, and goes in once ReinforceBatchMin
+    // recruits stand within ReinforceArrive of that point. 0 = off (each joins the squad at once).
+    int ReinforceBatchMin = 5;
+    float ReinforceArrive = 400.0f;
+    // Owner 2026-12-18 (same replay: rallies 57-544 elmos from a 13-22 Centurion ball, Centurion range 325; the
+    // rally only stepped out of turret reach): a rally, or a reinforcement gather point, steps RallyPorcStep toward
+    // our start, at most RallyThreatSteps times, while the threat map shows more than RallyThreatMax surface threat
+    // there (any enemy unit or turret in reach). < 0 = off.
+    float RallyThreatMax = 1.0f;
+    int RallyThreatSteps = 15;
     // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
     // once, brush-10, brush-12, comm-27111 and comm-9538, each in its own squad with its own leader and launch
     // clock, so part of an army held at a rally while another part attacked; team 12's main army never joined
