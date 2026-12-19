@@ -187,8 +187,10 @@ namespace Global { namespace DefensiveGroups {
     float MassMinMetal = 1500.0f;
     // Round 10: an unlaunched Brush Guard against such a mass re-pins its rally ahead of the push when the mass moves
     // MassAheadMinMove+ in MassAheadSeconds toward an ally's start within MassAheadRange (cosine MassAheadCos+).
-    // MassAheadSeconds 0 = off.
-    int MassAheadSeconds = 6;
+    // MassAheadSeconds 0 = off. Off since round 12: on the Esker arena the rally on the mass's walk (round 10) lost
+    // 10.4-11.8k metal and the rally at the threatened base (round 11) 9.3-11.6k, against 7.5-8.3k for round 9; the
+    // units crossed the Centurions' walk on the way and launched later.
+    int MassAheadSeconds = 0;
     float MassAheadMinMove = 150.0f;
     float MassAheadRange = 6000.0f;
     float MassAheadCos = 0.7f;
