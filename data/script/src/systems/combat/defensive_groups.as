@@ -932,11 +932,14 @@ namespace DefensiveGroups {
         }
         return best=="" ? null : Recruit(op,f,best);
     }
-    IUnitTask@ Recruit(Operation@ op,CCircuitUnit@ f,const string &in n) {
+    // Owner 2026-12-19 (All That Glitters, AI 13: "do build the 1. pick. Those should only be capped at whatever the
+    // total is"): pair=true for the Brush Guard T2 vehicle plant's fast/heavy pair. The pair skips MixMaxShare (with
+    // 1 fast + 1 heavy every third tank was over 60% and the plant waited 400 of 595 s); BrushMaxMembers still caps it.
+    IUnitTask@ Recruit(Operation@ op,CCircuitUnit@ f,const string &in n,bool pair=false) {
         CCircuitDef@ d=ai.GetCircuitDef(n);
         if (d is null || !f.circuitDef.CanBuild(d) || (op.kind!=1 && !Reachable(d,f.GetPos(ai.frame),op.site))) return null;
         if (BrushFull(op)) return null;
-        if (!MixAllows(op,n) || !LightAllowed(n)) {
+        if ((!pair && !MixAllows(op,n)) || !LightAllowed(n)) {
             // Owner 2026-12-08: over the share, build the least-represented other fighter instead.
             // Owner 2026-12-11: likewise once this AI has LightMaxPerAI light units in its battlegroups.
             // RecruitDiverse only calls back with types under the share, so this does not recurse twice.
@@ -1150,8 +1153,8 @@ namespace DefensiveGroups {
                     // fast while fast < ratio x heavies + 1: J, B, J, J, B, J, B, J, J, B ... (3 : 2 at 1.5)
                     const bool wantFast=fastName!="" && float(fast)<Global::DefensiveGroups::BrushFastPerHeavy*float(heavies)+1.0f;
                     const string first=wantFast ? fastName : main, second=wantFast ? main : fastName;
-                    IUnitTask@ pick=Recruit(op,f,first); if (pick !is null) return pick;
-                    if (second!="") { @pick=Recruit(op,f,second); if (pick !is null) return pick; }
+                    IUnitTask@ pick=Recruit(op,f,first,true); if (pick !is null) return pick;
+                    if (second!="") { @pick=Recruit(op,f,second,true); if (pick !is null) return pick; }
                     return aiFactoryMgr.Enqueue(TaskS::Wait(true,SECOND));
                 } else {
                     const string riot=Buildable(f,Global::DefensiveGroups::T1Riot);
