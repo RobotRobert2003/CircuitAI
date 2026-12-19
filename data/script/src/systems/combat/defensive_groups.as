@@ -1055,7 +1055,7 @@ namespace DefensiveGroups {
     // more than AntiSpamEnemyShare of them Centurions/Pounders (AntiSpamUnits), is called as a brush push.
     // O(ground contacts) every 3 s; MassMinCount 0 = off.
     int massLog = -100000;
-    void HeavyMass(const AIFloat3 &in home,const AIFloat3 &in enemy) {
+    void HeavyMass(const AIFloat3 &in home,const AIFloat3 &in enemy,bool callIt) {
         const int minCount=Global::DefensiveGroups::MassMinCount;
         if (minCount<=0) return;
         const float ex=enemy.x-home.x, ez=enemy.z-home.z, len2=ex*ex+ez*ez;
@@ -1084,12 +1084,53 @@ namespace DefensiveGroups {
         }
         if (count<minCount || metal<Global::DefensiveGroups::MassMinMetal
             || float(heavy)<=Global::DefensiveGroups::AntiSpamEnemyShare*float(count)) return;
-        if (ai.frame-massLog>=30*SECOND) {
+        if (callIt && ai.frame-massLog>=30*SECOND) {
             massLog=ai.frame;
             Log("heavy mass at ("+int(at.x)+","+int(at.z)+"), progress "+int(deepest*100.0f+0.5f)+"%: "+count+" armed unit(s), "
                 +heavy+" Centurion/Pounder, "+int(metal)+" metal, no kills yet: called as a brush push");
         }
-        Call(2,-1,at,metal,count);
+        if (callIt) Call(2,-1,at,metal,count);
+        MassAhead(at);
+    }
+    // Round 10 (Esker arena, round 9: the Brush Guard rallied by its FRONT start, 1,600 elmos off the Centurions'
+    // walk, and caught them only at TECH's Advanced Bot Lab). Every MassAheadSeconds the mass's deepest Centurion is
+    // compared with its last sample; moving MassAheadMinMove or more toward an ally's start (within
+    // MassAheadRange, cosine at least MassAheadCos), the unlaunched Brush Guard near the mass that we drive re-pins
+    // its rally on the line from the mass to that start (SafeRally toward it), so it gathers ahead of the push.
+    // O(allies + operations) per sample.
+    AIFloat3 massPrev(-1.0f,0.0f,-1.0f);
+    int massPrevAt = -1;
+    void MassAhead(const AIFloat3 &in at) {
+        const int every=Global::DefensiveGroups::MassAheadSeconds;
+        if (every<=0) return;
+        if (massPrevAt>=0 && ai.frame-massPrevAt<every*SECOND) return;
+        const AIFloat3 prev=massPrev; const int prevAt=massPrevAt;
+        massPrev=at; massPrevAt=ai.frame;
+        if (prevAt<0 || ai.frame-prevAt>3*every*SECOND) return;
+        const float dx=at.x-prev.x, dz=at.z-prev.z, moved=sqrt(dx*dx+dz*dz);
+        if (moved<Global::DefensiveGroups::MassAheadMinMove) return;
+        const float range=Global::DefensiveGroups::MassAheadRange;
+        float bestCos=Global::DefensiveGroups::MassAheadCos; AIFloat3 toward(-1.0f,0.0f,-1.0f); int towardTeam=-1;
+        array<Team::Roster::Entry@>@ allies=Team::Roster::All();
+        for (uint i=0; i<allies.length(); ++i) {
+            const AIFloat3 s=allies[i].startPos;
+            const float vx=s.x-at.x, vz=s.z-at.z, d=sqrt(vx*vx+vz*vz);
+            if (d<1.0f || d>range) continue;
+            const float c=(vx*dx+vz*dz)/(d*moved);
+            if (c>=bestCos) { bestCos=c; toward=s; towardTeam=allies[i].teamId; }
+        }
+        if (towardTeam<0) return;
+        const float near2=4.0f*Global::DefensiveGroups::ContactRadius*Global::DefensiveGroups::ContactRadius;
+        for (uint i=0; i<operations.length(); ++i) {
+            Operation@ op=operations[i];
+            if (op.kind!=2 || op.launched || Host(op.squad) !is op || op.site.SqDistance2D(at)>near2) continue;
+            const AIFloat3 rally=SafeRally(at,toward,op.key);
+            if (op.pinned.x>=0.0f && rally.SqDistance2D(op.pinned)<300.0f*300.0f) continue;
+            op.basis=rally; op.pinned=rally; op.fallSteps=0;
+            aiMilitaryMgr.BattleSquadRally(op.squad,rally);
+            Log(op.key+" rally ahead of the push: the mass moved "+int(moved)+" toward team "+towardTeam+"'s start (cos "
+                +int(bestCos*100.0f+0.5f)+"%), rally at ("+int(rally.x)+","+int(rally.z)+")");
+        }
     }
     // Owner 2026-12-18 Deep Push and full metal gate: every Commander Intercept; owner 2026-12-19 (Esker Creek,
     // BrushAntiCenturion) also a Brush Guard against a Centurion + Pounder push (AntiSpamHeavy). O(1).
@@ -2458,7 +2499,7 @@ namespace DefensiveGroups {
                     if (parseInt(p[0])==2) brushRow=true;
                     Call(parseInt(p[0]),parseInt(p[1]),AIFloat3(parseFloat(p[2]),0.0f,parseFloat(p[3])),parseFloat(p[4]),parseInt(p[5]));
                 }
-                if (!brushRow) HeavyMass(home,enemy);
+                HeavyMass(home,enemy,!brushRow);
             }
         }
         ProbeTick();

@@ -185,6 +185,13 @@ namespace Global { namespace DefensiveGroups {
     // (HeavyMass in systems/combat/defensive_groups.as). MassMinCount 0 = off.
     int MassMinCount = 8;
     float MassMinMetal = 1500.0f;
+    // Round 10: an unlaunched Brush Guard against such a mass re-pins its rally ahead of the push when the mass moves
+    // MassAheadMinMove+ in MassAheadSeconds toward an ally's start within MassAheadRange (cosine MassAheadCos+).
+    // MassAheadSeconds 0 = off.
+    int MassAheadSeconds = 6;
+    float MassAheadMinMove = 150.0f;
+    float MassAheadRange = 6000.0f;
+    float MassAheadCos = 0.7f;
     bool BrushOutlivesIntercept = true;
     float CoalitionGatherNeedCap = 1.5f;
     // Owner 2026-12-11 (Hera Planum live, teams 10 and 12: each AI answered three or four defense operations at
