@@ -310,6 +310,9 @@ namespace Sea {
             // Owner 2026-12-15: the free cluster's reach for fusions and
             // converters from its turret grid centre (turrets within 113).
             float CompactClusterRadius = 287.0f;
+            // Owner 2026-12-18: elmos between neighbouring turrets of the compact 3x3
+            // grid (square and cluster). 0 = footprints touch; the old grid left 32.
+            float CompactTurretGap = 0.0f;
             // Owner 2026-12-15: length of a standing yard's straight exit zone;
             // 0 keeps ExitLength (test lever for narrow channels).
             float YardExitCone = 0.0f;

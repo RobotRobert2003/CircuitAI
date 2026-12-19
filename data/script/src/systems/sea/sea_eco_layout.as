@@ -311,7 +311,8 @@ namespace SeaEcoLayout {
             float width=gap*5.0f;
             for (uint i=0;i<row.length();++i) width+=row[i]==1 ? fA : cA;
             const float rowAlong=AiMax(cL,fL);
-            const float by=(2.0f*nL+gap)*.5f+gap+rowAlong*.5f;
+            const float tg=AiMax(0.0f,Global::RoleSettings::Sea::CompactTurretGap); // owner 2026-12-18: tight turrets
+            const float by=(2.0f*nL+tg)*.5f+gap+rowAlong*.5f;
             for (int sign=-1;sign<=1;sign+=2) {
                 float x=-width*.5f;
                 for (uint i=0;i<row.length();++i) {
@@ -320,9 +321,9 @@ namespace SeaEcoLayout {
                 }
             }
             for (int r=0;r<2;++r) for (int c=0;c<4;++c)
-                s.items.insertLast(CompactItem(2,(float(c)-1.5f)*(nA+gap),(float(r)-.5f)*(nL+gap)));
+                s.items.insertLast(CompactItem(2,(float(c)-1.5f)*(nA+tg),(float(r)-.5f)*(nL+tg)));
             s.nanos=8;
-            s.halfAcross=AiMax(width*.5f,(4.0f*nA+3.0f*gap)*.5f); s.halfAlong=by+rowAlong*.5f;
+            s.halfAcross=AiMax(width*.5f,(4.0f*nA+3.0f*tg)*.5f); s.halfAlong=by+rowAlong*.5f;
         } else {
             // Square: a ring of 12 slots (fusions mid-side, converters at the
             // corners and beside them) round a 3x3 turret block.
@@ -331,7 +332,8 @@ namespace SeaEcoLayout {
             const array<float> cz={-1.5f,-1.5f,-1.5f,-1.5f,-.5f,.5f,1.5f,1.5f,1.5f,1.5f,.5f,-.5f};
             const array<int> kinds={0,1,0,0,1,0,0,1,0,0,1,0};
             for (uint i=0;i<kinds.length();++i) s.items.insertLast(CompactItem(kinds[i],cx[i]*pitch,cz[i]*pitch));
-            const float q=AiMax(nA,nL)+32.0f;
+            // Owner 2026-12-18: the 3x3 turret grid is packed tight (CompactTurretGap, was 32).
+            const float q=AiMax(nA,nL)+AiMax(0.0f,Global::RoleSettings::Sea::CompactTurretGap);
             for (int r=-1;r<=1;++r) for (int c=-1;c<=1;++c) s.items.insertLast(CompactItem(2,float(c)*q,float(r)*q));
             s.nanos=9;
             s.halfAcross=1.5f*pitch+AiMax(cA,fA)*.5f; s.halfAlong=1.5f*pitch+AiMax(cL,fL)*.5f;
@@ -341,7 +343,7 @@ namespace SeaEcoLayout {
     // Owner 2026-12-15 (8 Horses: the rigid strip and square found no flat,
     // free seabed): any arrangement of 4 fusions, 8 converters and 8-9 turrets
     // with 80% of the turrets reaching every fusion and converter. Turrets on
-    // a 3x3 grid (pitch = turret + 32) round p, then fusions, then converters
+    // a 3x3 grid (pitch = turret + CompactTurretGap, 0 = touching) round p, then fusions, then converters
     // on a 32-elmo lattice nearest p first, out to CompactClusterRadius
     // (centre distance, so every turret within 113 of p reaches every piece
     // within 287; TryCompact recounts the reach). Each spot: depth for its
@@ -352,7 +354,8 @@ namespace SeaEcoLayout {
         CompactShape s; s.kind=3;
         array<float> ta, tl, ha, hl;
         int tests=0;
-        const float q=AiMax(AlongOf(nano,facing),AcrossOf(nano,facing))+32.0f;
+        // Owner 2026-12-18: tight 3x3 turret grid (CompactTurretGap, was 32).
+        const float q=AiMax(AlongOf(nano,facing),AcrossOf(nano,facing))+AiMax(0.0f,Global::RoleSettings::Sea::CompactTurretGap);
         for (int r=-1;r<=1;++r) for (int c=-1;c<=1;++c) {
             const float a=float(c)*q, l=float(r)*q;
             const AIFloat3 x=LayoutHelpers::Offset(p,facing,a,l);
