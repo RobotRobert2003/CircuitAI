@@ -262,6 +262,23 @@ namespace Global { namespace DefensiveGroups {
     // the way home -> enemy) and CommanderInterceptState read that as "left". A dive bears down on the commander
     // ("dive commanders"), so it ends only past DiveBoundary.
     float DiveBoundary = 0.75f;
+    // Owner 2026-12-20 (Stronghold 12-19: AI 10/11's dives held their Blitz at the rally for 10 minutes, the escort
+    // gate never passed): "having the originating factory restock the dive to its necessary numbers to kill a
+    // commander ... so that it launches, and then it launches". The numbers are the D-gun ring arena's (12-19, the
+    // commander D-guns every raider in range, 3 of 3 reps): 8 Blitz, 10 Incisors, 12 Alaris kill it. A dive
+    // launches once that many raiders are committed (DiveKillCounts of its raider kind, the coalition counts every
+    // AI's share) with CoalitionGatherShare at the rally; the escort gate does not apply to a dive. While short,
+    // the factory that built most of the dive's raiders (any of our factories that builds them, if it is gone)
+    // builds that raider for it: its living members plus orders, plus the allies' reported shares. 0 counts or
+    // DiveRestock=false: the escort gate as before and no restock.
+    array<string> DiveKillRaiders = {"armflash", "corgator", "leghades"};
+    array<int> DiveKillCounts = {8, 10, 12};
+    bool DiveRestock = true;
+    // Owner 2026-12-20: "when a waiting dive loses members, release them to any existing commander-intercept or
+    // brush guard". A dive that loses a member before launch ends; its survivors join our nearest Commander
+    // Intercept, else our nearest Brush Guard (no fall-back of the dive's rally). With neither open the dive
+    // keeps waiting and its factory restocks the loss.
+    bool DiveReleaseOnLoss = true;
     // Owner 2026-12-11: "ignore ... threats from unreachable or long-pathing land bases by land": a FRONT seat
     // whose land route to the site is over ResponseMaxDetour x the straight line (and the line over
     // ResponseDetourMinDistance) never answers it; no seat left = the threat is ignored. 0 = off.

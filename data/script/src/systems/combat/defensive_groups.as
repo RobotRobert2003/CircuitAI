@@ -44,6 +44,7 @@ namespace DefensiveGroups {
         int lastHunt = -100000, lastHuntLog = -100000, hunted = 0;  // owner 2026-12-18 Hunt: last pull, last idle log, units taken
         bool hunter = false;  // owner 2026-12-18: takes only raider groups (no lane squads, standing units or bot requests)
         bool dive = false;    // owner 2026-12-18 Commander Dive (key dive-<commander>): early or lightly escorted commander
+        bool releaseAsk = false;  // owner 2026-12-20: a waiting dive lost a member (UnitRemoved); the tick releases it
         AIFloat3 site, home, enemy;
         float enemyMetal = 0.0f;
         int enemyCount = 0, lastStatus = -100000;
@@ -641,6 +642,98 @@ namespace DefensiveGroups {
     bool DiveWanted(int count) {
         return HuntOn() && (ai.frame<Global::DefensiveGroups::DiveEarlySeconds*SECOND || count<=Global::DefensiveGroups::DiveMaxEscort);
     }
+    // ---- Dive restock (owner 2026-12-20, settings DiveKillRaiders/DiveKillCounts/DiveRestock). Each helper is
+    // O(kinds x (members + tickets)) or O(members), asked once per factory ask and once a second per dive. ----
+    // Index in DiveKillRaiders of the dive's raider: the kind most of our living members are, else the first that
+    // factory `f` builds (f null: none). -1: no such raider.
+    int DiveKind(Operation@ op,CCircuitUnit@ f) {
+        const array<string>@ kinds=@Global::DefensiveGroups::DiveKillRaiders;
+        int best=-1, most=0;
+        for (uint k=0; k<kinds.length(); ++k) {
+            const int have=Count(op,kinds[k],false);
+            if (have>most) { most=have; best=int(k); }
+        }
+        if (best>=0 || f is null || f.circuitDef is null) return best;
+        for (uint k=0; k<kinds.length(); ++k) {
+            CCircuitDef@ d=ai.GetCircuitDef(kinds[k]);
+            if (d !is null && f.circuitDef.CanBuild(d)) return int(k);
+        }
+        return -1;
+    }
+    // The raiders that kill the dive's commander (DiveKillCounts of its kind; with no member yet, the kind our
+    // factories build). 0: restock off or no kill raider (the escort gate then applies).
+    int DiveNeed(Operation@ op) {
+        if (!Global::DefensiveGroups::DiveRestock) return 0;
+        int kind=DiveKind(op,null);
+        if (kind<0) {
+            const array<string>@ keys=Factory::allFactories.getKeys();
+            for (uint k=0; k<keys.length() && kind<0; ++k) {
+                CCircuitUnit@ f=null;
+                if (Factory::allFactories.get(keys[k],@f) && f !is null) kind=DiveKind(op,f);
+            }
+        }
+        const array<int>@ counts=@Global::DefensiveGroups::DiveKillCounts;
+        return kind<0 || uint(kind)>=counts.length() ? 0 : AiMax(0,counts[uint(kind)]);
+    }
+    // Raiders committed to the dive: our living members plus orders, and each ally's last report (within 10 s).
+    int DiveCommitted(Operation@ op) {
+        int total=MixTotal(op);
+        const array<string>@ keys=op.ready.getKeys();
+        const string mine=""+ai.teamId;
+        for (uint i=0; i<keys.length(); ++i) {
+            Ready@ ready=null;
+            if (keys[i]==mine || !op.ready.get(keys[i],@ready) || ready is null || ai.frame-ready.frame>10*SECOND) continue;
+            total+=ready.committed>=0 ? ready.committed : ready.count;
+        }
+        return total;
+    }
+    // The factory of ours that built most of the dive's living members (CCircuitUnit::GetProducerId); -1: none left.
+    int DiveOrigin(Operation@ op) {
+        array<int> ids, built;
+        for (uint i=0; i<op.members.length(); ++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(op.members[i]);
+            if (u is null || aiMilitaryMgr.BattleSquadOf(u.id)!=op.squad) continue;
+            const int producer=u.GetProducerId();
+            if (producer<0) continue;
+            const int at=ids.find(producer);
+            if (at<0) { ids.insertLast(producer); built.insertLast(1); } else ++built[uint(at)];
+        }
+        int best=-1, most=0;
+        for (uint k=0; k<ids.length(); ++k) {
+            CCircuitUnit@ f=ai.GetTeamUnit(ids[k]);
+            if (f !is null && ai.IsOwnedUnit(f) && built[k]>most) { most=built[k]; best=ids[k]; }
+        }
+        return best;
+    }
+    // The raider factory `f` builds for a waiting dive short of its kill count, "" none. Only the originating
+    // factory restocks; any of our factories that builds the raider when that one is gone.
+    string DiveRestockName(Operation@ op,CCircuitUnit@ f) {
+        if (!op.dive || op.launched || !Global::DefensiveGroups::DiveRestock || op.squad<0 || f is null || f.circuitDef is null
+            || aiMilitaryMgr.BattleSquadSize(op.squad)<0 || Host(op.squad) !is op) return "";
+        const int kind=DiveKind(op,f);
+        if (kind<0) return "";
+        const string n=Global::DefensiveGroups::DiveKillRaiders[uint(kind)];
+        CCircuitDef@ d=ai.GetCircuitDef(n);
+        if (d is null || !f.circuitDef.CanBuild(d)) return "";
+        const int origin=DiveOrigin(op);
+        if (origin>=0 && origin!=f.id) return "";
+        const int need=DiveNeed(op);
+        return need>0 && DiveCommitted(op)<need ? n : "";
+    }
+    // Owner 2026-12-20: `op` (new, not yet in operations) replaces the old dive `old` on its squad.
+    void TakeOverDive(Operation@ op,Operation@ old) {
+        const int index=operations.findByRef(old);
+        if (index>=0) operations.removeAt(uint(index));
+        op.squad=old.squad; op.launched=old.launched; op.launchAt=old.launchAt; op.lostSince=old.lostSince;
+        op.basis=old.basis; op.pinned=old.pinned; op.fallSteps=old.fallSteps; op.gatherLost=old.gatherLost;
+        op.hunted=old.hunted; op.lastHunt=old.lastHunt;
+        for (uint i=0; i<old.members.length(); ++i) if (op.members.find(old.members[i])<0) op.members.insertLast(old.members[i]);
+        for (uint i=0; i<tickets.length(); ++i) if (tickets[i].key==old.key) tickets[i].key=op.key;
+        @op.reinforce=old.reinforce; op.reinforceAt=old.reinforceAt; op.held=old.held;
+        for (uint i=0; i<old.crew.length(); ++i) op.crew.insertLast(old.crew[i]);
+        operations.insertLast(op);
+        aiMilitaryMgr.BattleSquadDefense(op.squad,1,op.target,op.site);
+    }
     Operation@ Open(int kind,int target,const AIFloat3 &in site,float metal,int count,int started,int leader,const string &in key,int lanes=0,bool dive=false) {
         Operation@ op=Find(key);
         if (op !is null) {
@@ -706,7 +799,15 @@ namespace DefensiveGroups {
         // Owner 2026-12-11 coalition: one battlegroup per AI per front. Near an operation we already answer, the
         // new one shares that squad (its own key, leader and ready reports; Host decides who drives it).
         Operation@ near=Nearby(site,dive);
-        if (near !is null) {
+        if (near !is null && hunter && near.dive) {
+            // Owner 2026-12-20: "Only a new dive can take over an old dive" (Nearby never gives a dive to anything
+            // else, nor anything else to a dive). The new dive takes the old one's battlegroup, members, orders,
+            // rally and launch state and drives it at its own commander; the old dive ends without an end message
+            // (each ally takes over its own copy when the new call reaches it). O(operations + members + tickets).
+            TakeOverDive(op,near);
+            Log("dive takeover: "+key+" takes the battlegroup of "+near.key+" squad="+op.squad+" ("+op.members.length()+" member(s), "
+                +(op.launched ? "launched" : "waiting")+", "+int(sqrt(near.site.SqDistance2D(site)))+" elmos apart)");
+        } else if (near !is null) {
             op.squad=near.squad;
             // Owner 2026-12-11: a commander among the attackers turns the Brush Guard battlegroup into a
             // Commander Intercept battlegroup.
@@ -778,7 +879,8 @@ namespace DefensiveGroups {
             if (existing !is null && existing.leader!=from) return true;
             // Owner 2026-12-18 Commander Dive: any AI with a raider group within HuntRadius opens its share.
             const bool dive=kind==1 && p[2].findFirst("dive-")==0;
-            if (dive && existing is null && !HuntInRange(at)) return true;
+            // Owner 2026-12-20: or an old dive of ours stands near it, which the new dive takes over.
+            if (dive && existing is null && !HuntInRange(at) && Nearby(at,true) is null) return true;
             Open(kind,parseInt(p[4]),at,parseFloat(p[7]),p.length()>=10 ? parseInt(p[9]) : 0,parseInt(p[8]),from,p[2],lanes,dive);
         } else {
             Operation@ op=Find(p[2]);
@@ -1220,7 +1322,7 @@ namespace DefensiveGroups {
         CCircuitDef@ d=ai.GetCircuitDef(n);
         if (d is null || !f.circuitDef.CanBuild(d) || (op.kind!=1 && !Reachable(d,f.GetPos(ai.frame),op.site))) return null;
         if (BrushFull(op)) return null;
-        if ((!pair && !MixAllows(op,n)) || !LightAllowed(n)) {
+        if ((!pair && !MixAllows(op,n)) || (!op.dive && !LightAllowed(n))) {   // owner 2026-12-20: a dive is raiders
             // Owner 2026-12-08: over the share, build the least-represented other fighter instead.
             // Owner 2026-12-11: likewise once this AI has LightMaxPerAI light units in its battlegroups.
             // RecruitDiverse only calls back with types under the share, so this does not recurse twice.
@@ -1288,6 +1390,7 @@ namespace DefensiveGroups {
             Operation@ op=operations[i];
             if (op.kind==2 && !op.launched && ai.frame-op.seen>Global::DefensiveGroups::QuietSeconds*SECOND) continue;
             if (op.kind==2 && op.filled) continue;
+            if (op.kind==1 && op.dive && DiveRestockName(op,f)!="") return true;   // owner 2026-12-20: dive restock
             if ((op.kind==1 && op.front) || (op.kind==2 && (Vehicle(n) || (!Global::DefensiveGroups::BrushVehicleOnly
                 && (UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n)))))) return true;
         }
@@ -1342,7 +1445,17 @@ namespace DefensiveGroups {
                 IUnitTask@ fatboyGroup=FatboyGroup::FactoryMakeTask(f);   // owner 2026-12-07 (armalab only)
                 if (fatboyGroup !is null) return fatboyGroup;
             }
-            if (kind==1 && op.dive) continue;   // owner 2026-12-18: a Commander Dive takes raider groups only, no production
+            if (kind==1 && op.dive) {
+                // Owner 2026-12-18: a Commander Dive takes raider groups, no other production. Owner 2026-12-20: its
+                // originating factory restocks it to the kill count (DiveRestockName), and only with that raider.
+                const string restock=DiveRestockName(op,f);
+                if (restock=="") continue;
+                IUnitTask@ task=Recruit(op,f,restock,true);
+                if (task !is null) Log(op.key+" restock: factory="+f.id+" builds "+restock+", "+DiveCommitted(op)+"/"+DiveNeed(op)
+                    +" raiders committed (kill count)");
+                if (task !is null) return task;
+                continue;
+            }
             if (kind==1) {
                 const bool gantry=UnitHelpers::IsGantryLab(n);
                 const bool ground=UnitHelpers::IsT1BotLab(n) || UnitHelpers::IsT2BotLab(n) || Vehicle(n);
@@ -1580,6 +1693,54 @@ namespace DefensiveGroups {
     }
     // An ending operation lets its held recruits go back to normal work. Ownership is cleared before Abort can
     // ask for their next task.
+    // Owner 2026-12-20: "when a waiting dive loses members, release them to any existing commander-intercept or brush
+    // guard". The dive at `index` ends (no end message: each ally releases its own share on its own losses); its
+    // living members join our Commander Intercept (not a dive) nearest the dive's rally, else our nearest Brush
+    // Guard; one the heir refuses (Add: reach, long path) goes back to normal work. False, and the dive keeps
+    // waiting, when neither is open. O(operations + members + tickets).
+    bool ReleaseDive(uint index) {
+        Operation@ op=operations[index];
+        if (aiMilitaryMgr.BattleSquadSize(op.squad)<0) return false;
+        const AIFloat3 rally=aiMilitaryMgr.BattleSquadPosition(op.squad);
+        const AIFloat3 from=rally.x>=0.0f ? rally : op.site;
+        Operation@ heir=null;
+        for (int kind=1; kind<=2 && heir is null; ++kind) {
+            float nearest=1e30f;
+            for (uint i=0; i<operations.length(); ++i) {
+                Operation@ o=operations[i];
+                if (o is op || o.kind!=kind || o.dive || o.assault || o.squad<0 || o.squad==op.squad
+                    || aiMilitaryMgr.BattleSquadSize(o.squad)<0) continue;
+                const float d=o.site.SqDistance2D(from);
+                if (d<nearest) { nearest=d; @heir=o; }
+            }
+        }
+        if (heir is null) {
+            if (ai.frame-op.lastStatus>=15*SECOND) {
+                op.lastStatus=ai.frame;
+                Log(op.key+" lost a member before launch; no commander intercept or brush guard to release to, keeps waiting");
+            }
+            return false;
+        }
+        operations.removeAt(index);
+        for (int k=int(tickets.length())-1; k>=0; --k) if (tickets[k].key==op.key) {
+            Ticket@ ticket=tickets[k]; tickets.removeAt(uint(k));
+            if (ticket.task !is null && !ticket.task.IsDead()) ticket.task.Abort();
+            SquadUtility::Unhold(ticket.name);
+        }
+        DropHeld(op);
+        array<CCircuitUnit@> units;
+        for (uint i=0; i<op.members.length(); ++i) {
+            CCircuitUnit@ u=ai.GetTeamUnit(op.members[i]);
+            if (u !is null && aiMilitaryMgr.BattleSquadOf(u.id)==op.squad) units.insertLast(u);
+        }
+        for (uint i=0; i<units.length(); ++i) aiMilitaryMgr.BattleSquadRemove(op.squad,units[i]);
+        aiMilitaryMgr.BattleSquadRelease(op.squad);
+        int moved=0;
+        for (uint i=0; i<units.length(); ++i) if (Add(heir,units[i],false,true)) ++moved;
+        Log(op.key+" lost a member before launch: released, "+moved+" of "+units.length()+" unit(s) join "+heir.key+" squad="+heir.squad
+            +(heir.launched ? " (launched)" : ""));
+        return true;
+    }
     void DropHeld(Operation@ op) {
         IUnitTask@ gather=op.reinforce; @op.reinforce=null;
         const uint n=op.held.length(); op.held.resize(0);
@@ -1608,6 +1769,8 @@ namespace DefensiveGroups {
             if (member<0) continue;
             operations[i].members.removeAt(uint(member));
             Operation@ op=operations[i];
+            // Owner 2026-12-20: a waiting dive does not fall back; the tick releases it (ReleaseDive).
+            if (op.dive && !op.launched && Global::DefensiveGroups::DiveReleaseOnLoss) { op.releaseAsk=true; continue; }
             // Owner 2026-12-19: every GatherLossBack members lost before launch move the rally GatherFallBack back.
             if (op.launched || Global::DefensiveGroups::GatherLossBack<=0) continue;
             ++op.gatherLost;
@@ -1939,6 +2102,10 @@ namespace DefensiveGroups {
                 if (DeepOp(op)) for (uint i=0; i<operations.length(); ++i) if (operations[i].squad==op.squad && operations[i].antiSpam) antiSpam=true;
                 const bool heavyGate=antiSpam && Global::DefensiveGroups::InterceptAntiSpamCostRatio>0.0f;
                 needMetal=enemyMetal*(heavyGate ? Global::DefensiveGroups::InterceptAntiSpamCostRatio : Global::DefensiveGroups::InterceptCostRatio)*boost;
+                // Owner 2026-12-20: a Commander Dive launches on the raiders that kill its commander (DiveNeed), not
+                // on the escort gate; its factory restocks it up to that count (DiveRestockName).
+                const int diveNeed=op.dive ? DiveNeed(op) : 0;
+                if (diveNeed>0) { need=diveNeed; needMetal=0.0f; }
                 enough=units>=need && total>=needMetal;
                 // Owner 2026-12-18 (Thermal Shock): the paths that do not wait for the full gate at the rally still
                 // need LaunchRallyShare of the unit need standing there, or the committed units walk in one by one.
@@ -2568,6 +2735,10 @@ namespace DefensiveGroups {
             // Owner 2026-12-11 coalition: one operation drives a shared squad (mode, crew, relocation, pulls);
             // the others keep their own call, ready reports and go. Always true with Coalition off.
             const bool drives=Host(op.squad) is op;
+            if (op.releaseAsk) {   // owner 2026-12-20: off the destroy callback, so the moves run here
+                op.releaseAsk=false;
+                if (op.dive && !op.launched && ReleaseDive(uint(i))) continue;
+            }
             if (op.kind==2 && drives && nativeState>=4 && !op.assault) {
                 op.assault=true; op.guard=-1; op.needsArtillery=false; op.artyFactory=-1; op.relocating=false;
                 BattleSquads::TrackAssault(op.squad,op.enemy,op.lane>=0 ? op.lane : BattleSquads::LaneAt(op.site));
