@@ -157,7 +157,7 @@ namespace FrontArtySquad {
     }
 
     // Early departure ready: each needed kind has its count of living members, or as many as it can still get (lost
-    // at the rally with no other on order). `have` lists the kinds for the log. O(kinds x (members + slots)), once a second.
+    // at the rally with no other on order). `have` lists the kinds for the log. O(kinds x (members + orders)), once a second.
     bool CoreReady(Squad@ s, string &out have) {
         have = "";
         bool ready = true;
@@ -172,8 +172,16 @@ namespace FrontArtySquad {
                 if (got < need) who += (who == "" ? "" : "+") + m.circuitDef.GetName();
                 ++got;
             }
-            for (uint i = 0; i < s.slots.length(); ++i) {
-                CCircuitDef@ d = ai.GetCircuitDef(s.slots[i]);
+            // coming = live factory orders of this kind (or ones the halt remembers); a dropped order never comes
+            // (Proving Grounds 12-19: a Cortex bot squad's Augur order vanished and the squad waited on its radar)
+            for (uint i = 0; i < s.orders.length(); ++i) {
+                IUnitTask@ r = s.orders[i];
+                if (r is null || r.IsDead() || s.slots.find(s.orderDef[i]) < 0) continue;
+                CCircuitDef@ d = ai.GetCircuitDef(s.orderDef[i]);
+                if (d !is null && KindOf(d.GetName()) == k) ++coming;
+            }
+            for (uint i = 0; i < s.waitDef.length(); ++i) {
+                CCircuitDef@ d = ai.GetCircuitDef(s.waitDef[i]);
                 if (d !is null && KindOf(d.GetName()) == k) ++coming;
             }
             if (got < need && coming > 0) ready = false;
