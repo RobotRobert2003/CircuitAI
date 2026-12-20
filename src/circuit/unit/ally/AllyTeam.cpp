@@ -28,6 +28,7 @@
 
 #include "spring/SpringCallback.h"
 #include "spring/SpringMap.h"
+#include "unit/enemy/ArtyField.h"
 #include "Log.h"
 
 #include "AIFloat3.h"
@@ -48,6 +49,12 @@ CAllyTeam::CAllyTeam(const TeamIds& tids, const geom::CRegion* sb)
 		, isResetStart(true)
 		, uEnemyMark(0)
 {
+}
+
+CArtyField& CAllyTeam::GetArtyField()
+{
+	if (artyField == nullptr) artyField = std::make_shared<CArtyField>();
+	return *artyField;
 }
 
 CAllyTeam::~CAllyTeam()

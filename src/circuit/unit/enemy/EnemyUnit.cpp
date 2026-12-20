@@ -8,6 +8,7 @@
 #include "unit/enemy/EnemyUnit.h"
 #include "task/fighter/FighterTask.h"
 #include "util/Utils.h"
+#include <algorithm>
 
 #include "WeaponMount.h"
 #include "WrappWeapon.h"
@@ -178,6 +179,11 @@ void CEnemyUnit::UpdateInRadarData(const AIFloat3& p)
 {
 	data.pos = p;
 	CTerrainData::CorrectPosition(data.pos);
+	if ((artyMoved != nullptr) && (artySnapLayer >= 0)) {  // artyfield: largest move since the snapshot, per layer
+		const float dx = data.pos.x - artySnapX, dz = data.pos.z - artySnapZ;
+		float& m = artyMoved[artySnapLayer];
+		m = std::max(m, dx * dx + dz * dz);
+	}
 
 	// IsNeutral works in los or radar, @see rts/ExternalAI/AICallback.cpp CAICallback::IsUnitNeutral
 	unit->IsNeutral() ? SetNeutral() : ClearNeutral();

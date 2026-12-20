@@ -11,6 +11,7 @@
 #include "unit/CoreUnit.h"
 #include "unit/CircuitDef.h"
 
+#include <cstdint>
 #include <set>
 
 namespace springai {
@@ -118,6 +119,13 @@ public:
 	void SetDarkSince(int frame) { darkSince = frame; }
 	int GetDarkSince() const { return darkSince; }
 
+	// artyfield (unit/enemy/ArtyField.h): this unit's position and layer (0 static, 1 ground, 2 air) in the ally
+	// team's artillery snapshot. Every later position write (UpdateInRadarData, the one writer of data.pos) records
+	// the squared distance from it in the manager's per-layer maximum, which is the snapshot's exact staleness pad.
+	// `moved` points into the CEnemyManager that owns this unit (set at registration; null for a fake).
+	void SetArtyMoved(float* moved) { artyMoved = moved; }
+	void SetArtySnap(float x, float z, int layer) { artySnapX = x; artySnapZ = z; artySnapLayer = int8_t(layer); }
+
 	void SetCost(float value) { data.cost = value; }
 	float GetCost() const { return data.cost; }
 
@@ -178,6 +186,9 @@ private:
 
 	int knownFrame;
 	int lastSeen;
+	float* artyMoved = nullptr;
+	float artySnapX = 0.f, artySnapZ = 0.f;
+	int8_t artySnapLayer = -1;  // -1: not in the snapshot yet (it is on the manager's fresh list)
 	int darkSince = -1;
 	int buildSeenFrame = -1;  // first LOS frame it was seen being built; -1 when finished or never seen building
 

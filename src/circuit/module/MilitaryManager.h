@@ -694,6 +694,8 @@ public:
 		// picked target is kept radar_keep_seconds after it drops out, with no stop order.
 		bool radarDriftPad = true;
 		int radarKeepFrames = 3 * 30;
+		// Owner 2026-12-19 (artyfield): the shared enemy grid is rebuilt at most this often (frames).
+		int fieldFrames = 15;
 		std::vector<int> targetingFacilityDefs;
 		mutable float radarError = 96.f;     // cached OwnRadarError (ArtilleryTask.cpp)
 		mutable int radarErrorFrame = -100000;
@@ -817,6 +819,7 @@ public:
 		// A re-sighting (radar or LOS) starts a new period: a fresh 3 (heavy) or 1.
 		std::unordered_map<int, int> ghostDone;
 		std::unordered_map<int, std::pair<int, int>> ghostCount;
+		int ghostPruneFrame = -1;  // artyfield: the ghost ledgers' live/gone entries are pruned every 10 s (was on each full scan)
 		springai::AIFloat3 spot;
 		std::unordered_map<int, int> skipUntil;  // enemy id -> frame (done prep targets, sniped threats)
 	};

@@ -16,6 +16,8 @@
 #include "unit/RouteLimit.h"
 #include "unit/enemy/EnemyUnit.h"
 #include "unit/enemy/EnemyManager.h"
+#include "unit/enemy/ArtyField.h"
+#include "unit/ally/AllyTeam.h"
 #include "spring/CustomCommand.h"
 #include "spring/SpringUnit.h"
 #include "util/Utils.h"
@@ -526,18 +528,49 @@ bool CRangedEngagement::MarchGoal(const AIFloat3& pos,AIFloat3& goal)
         if(d<best) { best=d; goal=g.pos; }
     }
     if(best<std::numeric_limits<float>::max()) return true;
-    // 2. any known enemy ground unit or structure, last known position
-    for(const auto& kv:ai->GetEnemyInfos()) {
-        const CEnemyInfo* e=kv.second;
-        if(e==nullptr || e->IsHidden()) continue;
-        const CCircuitDef* d=e->GetCircuitDef();
-        if(d!=nullptr && d->IsAbleToFly()) continue;
-        const AIFloat3& p=e->GetPos();
-        if(!std::isfinite(p.x) || !std::isfinite(p.z) || p.x<0.f || p.z<0.f) continue;
-        const float dist=pos.SqDistance2D(p);
-        if(dist<best) { best=dist; goal=p; }
+    // 2. any known enemy ground unit or structure, last known position (nearest; ties: lower id)
+    {
+        // Owner 2026-12-19 (artyfield): was a loop over every enemy; now nearest-first rings of the ally team's
+        // shared enemy grid (unit/enemy/ArtyField.h), stopping once no farther ring can hold a nearer one.
+        auto take=[&](const CEnemyInfo* e,int eid,float& b,int& bid,AIFloat3& g) {
+            if(e==nullptr || e->IsHidden()) return;
+            const CCircuitDef* d=e->GetCircuitDef();
+            if(d!=nullptr && d->IsAbleToFly()) return;
+            const AIFloat3& p=e->GetPos();
+            if(!std::isfinite(p.x) || !std::isfinite(p.z) || p.x<0.f || p.z<0.f) return;
+            const float dist=pos.SqDistance2D(p);
+            if(dist<b || (dist==b && eid<bid)) { b=dist; bid=eid; g=p; }
+        };
+        auto legacy=[&](AIFloat3& g) {
+            float b=std::numeric_limits<float>::max(); int bid=std::numeric_limits<int>::max();
+            for(const auto& kv:ai->GetEnemyInfos()) take(kv.second,kv.first,b,bid,g);
+            return b<std::numeric_limits<float>::max();
+        };
+        auto fielded=[&](AIFloat3& g) {
+            CArtyField& f=ai->GetAllyTeam()->GetArtyField();
+            f.Refresh(ai,ai->GetLastFrame(),ai->GetMilitaryManager()->GetArtySnipeInfo().fieldFrames);
+            float b=std::numeric_limits<float>::max(); int bid=std::numeric_limits<int>::max();
+            f.Rings(pos.x,pos.z,CArtyField::ALL,[&](const std::vector<int>& ring,float lb) {
+                if(b<std::numeric_limits<float>::max() && lb*lb>b) return false;
+                for(int eid:ring) take(ai->GetEnemyInfo(eid),eid,b,bid,g);
+                return true;
+            });
+            return b<std::numeric_limits<float>::max();
+        };
+        bool found;
+        if(!artyprof::UseField()) {
+            artyprof::Scope s(artyprof::RANGED_MARCH);
+            found=legacy(goal);
+        } else {
+            { artyprof::Scope s(artyprof::RANGED_MARCH); found=fielded(goal); }
+            if(artyprof::Verify()) {
+                AIFloat3 o=goal; bool of;
+                { artyprof::Scope s(artyprof::RANGED_MARCH,true); of=legacy(o); }
+                artyprof::Compare(artyprof::RANGED_MARCH,(of==found) && (!found || (o.x==goal.x && o.z==goal.z)));
+            }
+        }
+        if(found) return true;
     }
-    if(best<std::numeric_limits<float>::max()) return true;
     // 3. the nearest enemy start in the start script
     auto* setup=ai->GetSetupManager();
     const int starts=setup->GetScriptStartCount();
@@ -677,27 +710,70 @@ void CRangedEngagement::UpdateScreenPoke(CCircuitUnit* unit,const AIFloat3& pos,
 }
 bool CRangedEngagement::GhostStructure(const AIFloat3& pos,AIFloat3& goal,const std::unordered_set<int>* topDefs,bool onlyTop,const std::unordered_set<int>* alsoDefs) const
 {
-    float best=std::numeric_limits<float>::max();
     const std::unordered_map<int,int>* doneLedger=(alsoDefs!=nullptr && !alsoDefs->empty())
         ? &ai->GetMilitaryManager()->GetArtySnipeState(id,ai->GetLastFrame()).ghostDone : nullptr;
-    for(const auto& kv:ai->GetEnemyManager()->GetEnemyUnits()) {
-        const CEnemyUnit* e=kv.second;
-        if(e==nullptr || e->IsHidden() || e->IsInRadarOrLOS() || e->IsBeingBuilt()) continue;
+    // Its value (top targets at 1e-4 of their squared distance), or < 0 when it is no candidate.
+    auto value=[&](const CEnemyUnit* e) {
+        if(e==nullptr || e->IsHidden() || e->IsInRadarOrLOS() || e->IsBeingBuilt()) return -1.f;
         const CCircuitDef* d=e->GetCircuitDef();
-        if(d==nullptr || d->IsMobile() || d->IsAbleToFly()) continue;
+        if(d==nullptr || d->IsMobile() || d->IsAbleToFly()) return -1.f;
         // owner 2026-11-23: other artillery: top targets only; owner 2026-11-24: plus the hull's ghost_heavy defs (Lance: Sentinel/Warden)
-        if(onlyTop && (topDefs==nullptr || topDefs->count(d->GetId())==0) && (alsoDefs==nullptr || alsoDefs->count(d->GetId())==0)) continue;
-        if(e->GetData().losStatus & (SEnemyData::DEAD|SEnemyData::DYING)) continue;
+        if(onlyTop && (topDefs==nullptr || topDefs->count(d->GetId())==0) && (alsoDefs==nullptr || alsoDefs->count(d->GetId())==0)) return -1.f;
+        if(e->GetData().losStatus & (SEnemyData::DEAD|SEnemyData::DYING)) return -1.f;
         // owner 2026-11-24 (Lance): a ghost_heavy hull leaves a ghost once its volleys for this dark period are spent
         // (GhostFireStep ledger: 3 heavy / 1 other); it becomes an objective again when seen and lost again.
-        if(doneLedger!=nullptr) { auto it=doneLedger->find(e->GetId()); if(it!=doneLedger->end() && it->second==e->GetDarkSince()) continue; }
+        if(doneLedger!=nullptr) { auto it=doneLedger->find(e->GetId()); if(it!=doneLedger->end() && it->second==e->GetDarkSince()) return -1.f; }
         const AIFloat3& p=e->GetPos();
-        if(!std::isfinite(p.x) || !std::isfinite(p.z) || p.x<0.f || p.z<0.f) continue;
+        if(!std::isfinite(p.x) || !std::isfinite(p.z) || p.x<0.f || p.z<0.f) return -1.f;
         float dist=pos.SqDistance2D(p);
         if(topDefs!=nullptr && topDefs->count(d->GetId())) dist*=1e-4f;   // owner 2026-11-23: top targets first
-        if(dist<best) { best=dist; goal=p; }
+        return dist;
+    };
+    CEnemyManager* mgr=ai->GetEnemyManager();
+    // best value; ties: lower id (the old loop's tie went by hash order)
+    auto take=[&](const CEnemyUnit* e,int eid,float& b,int& bid,AIFloat3& g) {
+        const float v=value(e);
+        if(v<0.f) return;
+        if(v<b || (v==b && eid<bid)) { b=v; bid=eid; g=e->GetPos(); }
+    };
+    auto legacy=[&](AIFloat3& g) {
+        float b=std::numeric_limits<float>::max(); int bid=std::numeric_limits<int>::max();
+        for(const auto& kv:mgr->GetEnemyUnits()) take(kv.second,kv.first,b,bid,g);
+        return b<std::numeric_limits<float>::max();
+    };
+    // Owner 2026-12-19 (artyfield): was a loop over every enemy unit. Now the ally team's shared enemy grid: the top
+    // (and also) defs from its per-def lists, then (unless onlyTop) the other structures nearest-first by rings
+    // until no farther ring can beat the best value.
+    auto fielded=[&](AIFloat3& g) {
+        CArtyField& f=ai->GetAllyTeam()->GetArtyField();
+        f.Refresh(ai,ai->GetLastFrame(),ai->GetMilitaryManager()->GetArtySnipeInfo().fieldFrames);
+        float b=std::numeric_limits<float>::max(); int bid=std::numeric_limits<int>::max();
+        static std::vector<int> ids;
+        static const std::unordered_set<int> none;
+        f.ByDefSets((topDefs!=nullptr) ? *topDefs : none,alsoDefs,ids);
+        for(int eid:ids) take(mgr->GetEnemyUnit(eid),eid,b,bid,g);
+        if(!onlyTop) {
+            f.Rings(pos.x,pos.z,CArtyField::STATIC,[&](const std::vector<int>& ring,float lb) {
+                if(b<std::numeric_limits<float>::max() && lb*lb>b) return false;
+                for(int eid:ring) take(mgr->GetEnemyUnit(eid),eid,b,bid,g);
+                return true;
+            });
+        }
+        return b<std::numeric_limits<float>::max();
+    };
+    bool found;
+    if(!artyprof::UseField()) {
+        artyprof::Scope s(artyprof::RANGED_GHOST);
+        found=legacy(goal);
+    } else {
+        { artyprof::Scope s(artyprof::RANGED_GHOST); found=fielded(goal); }
+        if(artyprof::Verify()) {
+            AIFloat3 o=goal; bool of;
+            { artyprof::Scope s(artyprof::RANGED_GHOST,true); of=legacy(o); }
+            artyprof::Compare(artyprof::RANGED_GHOST,(of==found) && (!found || (o.x==goal.x && o.z==goal.z)));
+        }
     }
-    return best<std::numeric_limits<float>::max();
+    return found;
 }
 float CRangedEngagement::TrueReach(const AIFloat3& from,const AIFloat3& to) const
 {

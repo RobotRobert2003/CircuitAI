@@ -968,6 +968,7 @@ void CMilitaryManager::ReadConfig()
 		artySnipeInfo.holdBeforeMove = snipeArtyCfg.get("hold_before_move", true).asBool();
 		artySnipeInfo.radarDriftPad = snipeArtyCfg.get("radar_drift_pad", true).asBool();
 		artySnipeInfo.radarKeepFrames = int(std::max(0.f, snipeArtyCfg.get("radar_keep_seconds", 3.f).asFloat()) * FRAMES_PER_SEC);
+		artySnipeInfo.fieldFrames = std::max(1, snipeArtyCfg.get("field_rebuild_frames", 15).asInt());
 		artySnipeInfo.targetingFacilityDefs.clear();
 		for (CCircuitDef& tdef : circuit->GetCircuitDefs()) {
 			if (tdef.GetDef()->IsTargetingFacility()) artySnipeInfo.targetingFacilityDefs.push_back(tdef.GetId());

@@ -9,6 +9,7 @@
 #include "task/fighter/AirWaveTask.h"
 #include "task/fighter/EscortStrikeTask.h"
 #include "CircuitAI.h"
+#include "util/ArtySampler.h"
 #include "scheduler/Scheduler.h"
 #include "script/ScriptManager.h"
 #include "script/InitScript.h"
@@ -910,6 +911,12 @@ int CCircuitAI::Update(int frame)
 {
 	destroyed.clear();
 	lastFrame = frame;
+	// artyfield sampling profiler (util/ArtySampler.h): off unless CIRCUIT_ARTY_SAMPLE names a file; the first AI
+	// to update starts it for this thread. One static flag test per call otherwise.
+	artyprof::samplerMinute = frame / (FRAMES_PER_SEC * 60);
+	if (artyprof::SamplerStart() != 0) {
+		LOG("[ArtySampler] started at frame %i, output %s", frame, artyprof::SamplerPath());
+	}
 	if (isResigned) {
 		Release(RELEASE_RESIGN);
 		NotifyResign();

@@ -48,6 +48,7 @@ class CDefenceData;
 class CPathFinder;
 class CFactoryData;
 class CRangedObservation;
+class CArtyField;
 
 class CAllyTeam final {
 public:
@@ -131,6 +132,8 @@ public:
 	// exactly when a private snapshot taken at that moment would differ.
 	const std::shared_ptr<CRangedObservation>& GetRangedObservation(CCircuitAI* reader);
 	unsigned GetEnemyRevision() const { return enemyRevision; }
+	// Owner 2026-12-19 (artyfield): the artillery's shared, interval-rebuilt enemy grid (ArtyField.h).
+	CArtyField& GetArtyField();
 
 	void OccupyCluster(int clusterId, int teamId);
 	SClusterTeam GetClusterTeam(int clusterId);
@@ -276,6 +279,7 @@ private:
 
 	std::shared_ptr<CEnemyManager> enemyManager;
 	std::shared_ptr<CRangedObservation> rangedObservation;
+	std::shared_ptr<CArtyField> artyField;
 	unsigned enemyRevision = 0;
 
 	int uEnemyMark;
