@@ -188,8 +188,34 @@ namespace FrontArtySquad {
     string EarlyNote(Squad@ s) {
         if (!s.early) return "";
         string k = "";
-        for (uint i = 0; i < s.needKinds.length(); ++i) k += (k == "" ? "" : ", ") + KindName(s.needKinds[i]);
-        return "; departs once one " + k + " is out, the rest join on the way";
+        for (uint i = 0; i < s.needKinds.length(); ++i)
+            k += (k == "" ? "" : ", ") + (i < s.needCount.length() ? s.needCount[i] : 1) + " " + KindName(s.needKinds[i]);
+        return "; departs once " + k + " are out, the rest join on the way";
+    }
+
+    // Owner 2026-12-19: the order to re-queue defs (the halt's remembered orders) in: for an early squad not yet
+    // departed, the defs its departure core still lacks first (EarlyOrder's kind order), then the rest as given.
+    // Anything else: as given. O(defs x (kinds + members)), once per resume.
+    array<uint> CoreFirst(Squad@ s, const array<int> &in defs) {
+        array<uint> order;
+        if (s.early && !s.released) {
+            for (uint n = 0; n < s.needKinds.length(); ++n) {
+                const int k = s.needKinds[n];
+                int missing = n < s.needCount.length() ? s.needCount[n] : 1;
+                for (uint i = 0; i < s.members.length(); ++i) {
+                    CCircuitUnit@ m = ai.GetTeamUnit(s.members[i]);
+                    if (m !is null && m.circuitDef !is null && KindOf(m.circuitDef.GetName()) == k) --missing;
+                }
+                for (uint i = 0; i < defs.length() && missing > 0; ++i) {
+                    CCircuitDef@ d = ai.GetCircuitDef(defs[i]);
+                    if (d is null || KindOf(d.GetName()) != k || order.find(i) >= 0) continue;
+                    order.insertLast(i); --missing;
+                }
+            }
+        }
+        for (uint i = 0; i < defs.length(); ++i)
+            if (order.find(i) < 0) order.insertLast(i);
+        return order;
     }
 
     string ClassOf(const string &in n) {
@@ -589,7 +615,10 @@ namespace FrontArtySquad {
                 const int pausedFor = ai.frame - s.pausedAt;
                 s.deadline += pausedFor;
                 string queued = "", dropped = "";
-                for (uint k = 0; k < s.waitDef.length(); ++k) {
+                // owner 2026-12-19: an early squad still at the rally re-orders its missing departure core first
+                const array<uint> resumeOrder = CoreFirst(s, s.waitDef);
+                for (uint o = 0; o < resumeOrder.length(); ++o) {
+                    const uint k = resumeOrder[o];
                     CCircuitDef@ d = ai.GetCircuitDef(s.waitDef[k]);
                     CCircuitUnit@ lab = ai.GetTeamUnit(s.waitLab[k]);
                     IUnitTask@ r = null;
