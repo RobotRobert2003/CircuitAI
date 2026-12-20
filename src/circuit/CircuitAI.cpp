@@ -9,6 +9,7 @@
 #include "task/fighter/AirWaveTask.h"
 #include "task/fighter/EscortStrikeTask.h"
 #include "CircuitAI.h"
+#include "unit/enemy/ArtyField.h"
 #include "util/ArtySampler.h"
 #include "scheduler/Scheduler.h"
 #include "script/ScriptManager.h"
@@ -907,6 +908,15 @@ int CCircuitAI::Release(int reason)
 	return 0;  // signaling: OK
 }
 
+void CCircuitAI::LogLine(const char* line) const
+{
+	const uint64_t c0 = artyprof::ThreadCycles();
+	const auto t0 = std::chrono::steady_clock::now();
+	log->DoLog(line);
+	const uint64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+	artyprof::LogCostAdd(artyprof::ThreadCycles() - c0, ns);
+}
+
 int CCircuitAI::Update(int frame)
 {
 	destroyed.clear();
@@ -916,6 +926,21 @@ int CCircuitAI::Update(int frame)
 	artyprof::samplerMinute = frame / (FRAMES_PER_SEC * 60);
 	if (artyprof::SamplerStart() != 0) {
 		LOG("[ArtySampler] started at frame %i, output %s", frame, artyprof::SamplerPath());
+	}
+	// [LogCost] (util/ArtySampler.h): what the AIs' log lines cost inside the engine, all AIs of this process together.
+	// One line every ten game minutes from whichever AI updates first in the new period; every minute while profiling.
+	{
+		static const double calib = artyprof::CyclesPerMs();  // first call starts the cycle counter's calibration
+		(void)calib;
+		const int periodMin = artyprof::Profiling() ? 1 : 10;
+		artyprof::SLogCost lc;
+		if (artyprof::LogCostTake(frame / (FRAMES_PER_SEC * 60 * periodMin), lc) && (lc.lines > 0)) {
+			const double cpm = artyprof::CyclesPerMs();
+			const double cpuMs = (cpm > 0.0) ? double(lc.cycles) / cpm : 0.0;
+			LOG("[LogCost] min=%i lines=%llu cpuMs=%.1f wallMs=%.1f cpuUsPerLine=%.1f wallUsPerLine=%.1f maxMs=%.2f",
+					frame / (FRAMES_PER_SEC * 60), (unsigned long long)lc.lines, cpuMs, lc.ns * 1e-6,
+					cpuMs * 1000.0 / lc.lines, lc.ns * 1e-3 / lc.lines, lc.maxNs * 1e-6);
+		}
 	}
 	if (isResigned) {
 		Release(RELEASE_RESIGN);

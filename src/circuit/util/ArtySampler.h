@@ -50,6 +50,23 @@ uint64_t ThreadCycles();
 // Cycles per millisecond of that counter, measured against the wall clock since the first call; 0 until 100 ms passed.
 double CyclesPerMs();
 
+// Exact cost of AI log lines (owner 2026-12-20, follow-up "cut the CPU cost of AI log lines"). Every line the AI hands
+// to the engine is timed with the thread cycle counter and the wall clock (two cheap reads each, far below the cost of
+// one line) and added to process-wide totals. CCircuitAI::Update prints them as one "[LogCost]" line every ten game
+// minutes (every minute while CIRCUIT_ARTY_PROFILE=1), so the cost can be read from any game's infolog, a live one
+// included. Found with it: spring-headless copies each line to its hidden console at about 4 ms of CPU; the live
+// client has no console.
+struct SLogCost {
+	uint64_t lines = 0;
+	uint64_t cycles = 0;  // thread CPU cycles inside the engine's log call
+	uint64_t ns = 0;      // wall time inside it
+	uint64_t maxNs = 0;   // slowest single line (wall)
+};
+void LogCostAdd(uint64_t cycles, uint64_t ns);
+// True once per new bucket number (process-wide, the first AI to ask gets it): fills out with the totals since the
+// previous take and clears them.
+bool LogCostTake(int bucket, SLogCost& out);
+
 }  // namespace artyprof
 }  // namespace circuit
 

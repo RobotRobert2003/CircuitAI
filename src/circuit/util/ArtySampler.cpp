@@ -6,6 +6,7 @@
 
 #include "util/ArtySampler.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -239,6 +240,31 @@ uint64_t ThreadCycles() { return 0; }
 double CyclesPerMs() { return 0.0; }
 
 #endif
+
+namespace {
+std::atomic<uint64_t> logLines{0}, logCycles{0}, logNs{0}, logMaxNs{0};
+std::atomic<int> logBucket{0};
+}  // namespace
+
+void LogCostAdd(uint64_t cycles, uint64_t ns)
+{
+	// relaxed atomics: lines can come from worker threads too; the slowest-line value may lose a race, which is fine
+	logLines.fetch_add(1, std::memory_order_relaxed);
+	logCycles.fetch_add(cycles, std::memory_order_relaxed);
+	logNs.fetch_add(ns, std::memory_order_relaxed);
+	if (ns > logMaxNs.load(std::memory_order_relaxed)) logMaxNs.store(ns, std::memory_order_relaxed);
+}
+
+bool LogCostTake(int bucket, SLogCost& out)
+{
+	int last = logBucket.load(std::memory_order_relaxed);
+	if ((bucket <= last) || !logBucket.compare_exchange_strong(last, bucket)) return false;
+	out.lines = logLines.exchange(0);
+	out.cycles = logCycles.exchange(0);
+	out.ns = logNs.exchange(0);
+	out.maxNs = logMaxNs.exchange(0);
+	return true;
+}
 
 }  // namespace artyprof
 }  // namespace circuit

@@ -335,8 +335,10 @@ public:
 		if (!loglevel::Pass(fmt)) {
 			return;
 		}
-		log->DoLog(utils::string_format(std::string(fmt), args...).c_str());
+		LogLine(utils::string_format(std::string(fmt), args...).c_str());
 	}
+	// Hands one finished line to the engine and adds its exact cost to the [LogCost] totals (util/ArtySampler.h).
+	void LogLine(const char* line) const;
 	springai::Game*       GetGame()       const { return game.get(); }
 	CMap*                 GetMap()        const { return map.get(); }
 	springai::Lua*        GetLua()        const { return lua.get(); }
