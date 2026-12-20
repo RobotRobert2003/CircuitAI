@@ -687,12 +687,12 @@ namespace DefensiveGroups {
         }
         return total;
     }
-    // The factory of ours that built most of the dive's living members (CCircuitUnit::GetProducerId); -1: none left.
-    int DiveOrigin(Operation@ op) {
+    // The factory of ours that built most of the dive's living `n` raiders (CCircuitUnit::GetProducerId); -1: none left.
+    int DiveOrigin(Operation@ op,const string &in n) {
         array<int> ids, built;
         for (uint i=0; i<op.members.length(); ++i) {
             CCircuitUnit@ u=ai.GetTeamUnit(op.members[i]);
-            if (u is null || aiMilitaryMgr.BattleSquadOf(u.id)!=op.squad) continue;
+            if (u is null || aiMilitaryMgr.BattleSquadOf(u.id)!=op.squad || u.circuitDef.GetName()!=n) continue;
             const int producer=u.GetProducerId();
             if (producer<0) continue;
             const int at=ids.find(producer);
@@ -715,7 +715,7 @@ namespace DefensiveGroups {
         const string n=Global::DefensiveGroups::DiveKillRaiders[uint(kind)];
         CCircuitDef@ d=ai.GetCircuitDef(n);
         if (d is null || !f.circuitDef.CanBuild(d)) return "";
-        const int origin=DiveOrigin(op);
+        const int origin=DiveOrigin(op,n);
         if (origin>=0 && origin!=f.id) return "";
         const int need=DiveNeed(op);
         return need>0 && DiveCommitted(op)<need ? n : "";
