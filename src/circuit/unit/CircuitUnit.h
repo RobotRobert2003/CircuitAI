@@ -322,9 +322,14 @@ private:
     // stale until the server echoes them (MoveQueueFull, NoteMoveOrder).
     int moveReplaceFrame=-1, movesSinceReplace=0;
     bool moveCapBypass=false;  // a cap-exempt owner (spam lane) is issuing
+    int builderRecoveryFrame=-100000;
+    int waitCommandFrame=-100000;
+    bool waitCommandState=false;
+    int waitRemovalFrame=-100000;
 public:
     bool MoveQueueFull(short options) const;
     void NoteMoveOrder(short options);
+    bool TryBuilderRecoveryMove(int cooldown);
     // RAII: while alive, the unit's queued moves skip the 2-waypoint catch-all.
     struct MoveCapBypass {
         CCircuitUnit* u; bool prev;

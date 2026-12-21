@@ -49,6 +49,7 @@ namespace SeaOperations {
         AIFloat3 position;
     }
     array<Contact> contactSnapshot;
+    int contactSnapshotFrame=-100000;
     dictionary byKey, memberGroup;
     dictionary persistentEscortVips;
     dictionary escortAssignmentLog;
@@ -174,7 +175,30 @@ namespace SeaOperations {
             if (groups[i].escortGuard !is null && !groups[i].escortGuard.IsDead()) groups[i].escortGuard.Abort();
         }
         groups.resize(0); repairSites.resize(0); contactSnapshot.resize(0);
+        contactSnapshotFrame=-100000;
         byKey.deleteAll(); memberGroup.deleteAll(); persistentEscortVips.deleteAll(); nextSerial=0;
+    }
+    int CaptureContacts() {
+        if (contactSnapshotFrame==ai.frame) return int(contactSnapshot.length());
+        const int contacts=aiBattle.GetSeaForceCount();
+        contactSnapshot.resize(contacts);
+        for (int i=0;i<contacts;++i) {
+            Contact copy;
+            copy.id=aiBattle.GetSeaForceId(i);
+            copy.definitionId=aiBattle.GetSeaForceDefId(i);
+            copy.body=aiBattle.GetSeaForceBody(i);
+            copy.flags=aiBattle.GetSeaForceFlags(i);
+            copy.cost=aiBattle.GetSeaForceCost(i);
+            copy.position=aiBattle.GetSeaForcePos(i);
+            copy.owner=aiBattle.GetSeaForceTeam(i);
+            contactSnapshot[i]=copy;
+        }
+        contactSnapshotFrame=ai.frame;
+        return contacts;
+    }
+    int RefreshContacts() {
+        contactSnapshotFrame=-100000;
+        return CaptureContacts();
     }
     void Census() {
         // Persistent unit->cohort leases avoid reshuffling every second. A
@@ -1043,6 +1067,7 @@ namespace SeaOperations {
         }
     }
     void LogState() {
+        if (LOG_LEVEL < 2) return;
         if (ai.frame<stateLog) return;
         stateLog=ai.frame+60*SECOND;
         dictionary targetOf;
@@ -1118,25 +1143,12 @@ namespace SeaOperations {
         }
         BuildTaskForces();
         BuildFlagshipEscorts();
-        const int contacts=aiBattle.GetSeaForceCount(); // legal SEA extension; AIR snapshot unchanged
+        const int contacts=CaptureContacts(); // legal SEA extension; AIR snapshot unchanged
         // Copy the immutable census once. Every cohort previously crossed the
         // AngelScript/native boundary several times for the same contacts,
         // making late-game cost proportional to groups * contacts * bindings.
         // Retaining this value array avoids reallocation while preserving the
         // native ID order and every target decision.
-        if (int(contactSnapshot.length())<contacts) contactSnapshot.resize(contacts);
-        for (int i=0;i<contacts;++i) {
-            Contact copy;
-            copy.id=aiBattle.GetSeaForceId(i);
-            copy.definitionId=aiBattle.GetSeaForceDefId(i);
-            copy.body=aiBattle.GetSeaForceBody(i);
-            copy.flags=aiBattle.GetSeaForceFlags(i);
-            copy.cost=aiBattle.GetSeaForceCost(i);
-            copy.position=aiBattle.GetSeaForcePos(i);
-            copy.owner=aiBattle.GetSeaForceTeam(i);
-            contactSnapshot[i]=copy;
-        }
-        if (int(contactSnapshot.length())>contacts) contactSnapshot.resize(contacts);
         SeaSubmarines::BuildSquads(contacts);
         SeaSquads::Build(contacts);
         SeaCombat::ObserveActiveNativeFleets();

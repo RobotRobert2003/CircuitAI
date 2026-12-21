@@ -168,16 +168,95 @@ def main():
                                ('workforce','Tick'),('raids','Update'),('waves','Update')]:
             wrap(scripts/f'src/systems/air/air_{section}.as',method,'void','','','air.'+section)
     if a.detail_sea:
+        squad_path=scripts/'src/systems/sea/sea_squads.as'
+        source=squad_path.read_text(encoding='utf-8')
+        marker='void Build(int contacts) {'
+        assert source.count(marker)==1
+        source=source.replace(marker,marker+
+            '\n        if (AiPerfEnabled) AiLog("[SeaPerfInput] frame="+ai.frame'
+            '+ " team="+ai.teamId+" contacts="+contacts'
+            '+ " cohorts="+SeaOperations::groups.length()'
+            '+ " owned="+SeaCombat::owned.length()'
+            '+ " squads="+squads.getSize()'
+            '+ " ally_waves="+allyWaves.getSize()'
+            '+ " help_requests="+helpRequests.getSize());',1)
+        squad_path.write_text(source,encoding='utf-8')
         for section in ['economy','combat','patrol','operations','recovery','coast','expansion','invasion','eco_layout']:
             wrap(scripts/f'src/systems/sea/sea_{section}.as','Tick','void','','','sea.'+section)
+        for section in ['control','native_waves','protection']:
+            wrap(scripts/f'src/systems/sea/sea_{section}.as','Tick','void','','','sea.'+section)
+        control_path=scripts/'src/systems/sea/sea_control.as'
+        source=control_path.read_text(encoding='utf-8')
+        boundaries=[
+            ('if (!SeaShorelines::ready) return;',
+             'if (!SeaShorelines::ready) return;\n'
+             '        if (AiPerfEnabled) AiPerfBeginLabel("sea.control-assets");'),
+            ('        for (uint i=0;i<basins.length();++i) {\n            Basin@ b=basins[i]; b.shores=0;',
+             '        if (AiPerfEnabled) { AiPerfEndLabel(); AiPerfBeginLabel("sea.control-shores"); }\n'
+             '        for (uint i=0;i<basins.length();++i) {\n            Basin@ b=basins[i]; b.shores=0;'),
+            ('        const int contacts=SeaOperations::CaptureContacts();',
+             '        if (AiPerfEnabled) { AiPerfEndLabel(); AiPerfBeginLabel("sea.control-contacts"); }\n'
+             '        const int contacts=SeaOperations::CaptureContacts();'),
+            ('        for (uint i=0;i<basins.length();++i) {\n            Basin@ b=basins[i]; const int before=b.state;',
+             '        if (AiPerfEnabled) { AiPerfEndLabel(); AiPerfBeginLabel("sea.control-publish"); }\n'
+             '        for (uint i=0;i<basins.length();++i) {\n            Basin@ b=basins[i]; const int before=b.state;'),
+        ]
+        for needle,replacement in boundaries:
+            if source.count(needle)!=1:
+                raise ValueError('Expected one SEA control attribution boundary: '+needle)
+            source=source.replace(needle,replacement,1)
+        final='        }\n    }\n}'
+        if source.count(final)<1:
+            raise ValueError('Expected SEA control closing loop')
+        position=source.rfind(final)
+        source=source[:position]+('        }\n'
+            '        if (AiPerfEnabled) AiPerfEndLabel();\n    }\n}')+source[position+len(final):]
+        control_path.write_text(source,encoding='utf-8')
         for section in ['build','factories']:
             wrap(role_script_path(scripts/'src', 'sea_'+section),'Tick','void','','','sea.'+section)
         wrap(scripts/'src/systems/sea/sea_layout.as','RefreshGeometry','void','','','sea.geometry')
         wrap(scripts/'src/systems/sea/sea_shorelines.as','Tick','void','','','sea.shore-classification')
+        combat_path=scripts/'src/systems/sea/sea_combat.as'
+        source=combat_path.read_text(encoding='utf-8')
+        boundaries=[
+            ('frame=ai.frame; Init();',
+             'frame=ai.frame; Init();\n        if (AiPerfEnabled) AiPerfBeginLabel("sea.combat-owned");'),
+            ('aiBattle.SampleNavalThreat(origin,Global::RoleSettings::Sea::ThreatResponseRadius);',
+             'aiBattle.SampleNavalThreat(origin,Global::RoleSettings::Sea::ThreatResponseRadius);\n'
+             '        if (AiPerfEnabled) { AiPerfEndLabel(); AiPerfBeginLabel("sea.combat-contacts"); }'),
+            ('        // One second, O(R) over remembered naval IDs.',
+             '        if (AiPerfEnabled) { AiPerfEndLabel(); AiPerfBeginLabel("sea.combat-memory"); }\n'
+             '        // One second, O(R) over remembered naval IDs.'),
+            ('        SeaPatrol::Tick();',
+             '        if (AiPerfEnabled) { AiPerfEndLabel(); AiPerfBeginLabel("sea.combat-tail"); }\n'
+             '        SeaPatrol::Tick();'),
+            ('        PublishStats();\n    }',
+             '        PublishStats();\n        if (AiPerfEnabled) AiPerfEndLabel();\n    }'),
+        ]
+        for needle,replacement in boundaries:
+            if source.count(needle)!=1:
+                raise ValueError('Expected one SEA combat attribution boundary: '+needle)
+            source=source.replace(needle,replacement,1)
+        combat_path.write_text(source,encoding='utf-8')
+        for name in ['CarrierControl','AuthorizeNativeSurfaceAttacks',
+                     'ObserveActiveNativeFleets','AdvanceNativeSurfacePackets',
+                     'ConsolidateNativeSurfaceFleet','PublishNativeSurfaceStats']:
+            wrap(combat_path,name,'void','','','sea.combat-'+{
+                'CarrierControl':'carrier',
+                'AuthorizeNativeSurfaceAttacks':'surface-attacks',
+                'ObserveActiveNativeFleets':'native-observe',
+                'AdvanceNativeSurfacePackets':'native-packets',
+                'ConsolidateNativeSurfaceFleet':'fleet-consolidation',
+                'PublishNativeSurfaceStats':'native-stats',
+            }[name])
         # Attribution only. Keep nested labels separate from their parents:
         # objective selection, route solving and AA danger checks scale with
         # different inputs and must not be credited to layout work by default.
         wrap(scripts/'src/systems/sea/sea_operations.as','Census','void','','','sea.cohort-census')
+        wrap(scripts/'src/systems/sea/sea_operations.as','LogState','void','','','sea.cohort-log')
+        wrap(scripts/'src/systems/sea/sea_operations.as','PersistentFlagshipEscorts','void','','','sea.flagship-escorts')
+        wrap(squad_path,'Build','void','int contacts','contacts','sea.squad-build')
+        wrap(squad_path,'Publish','void','Squad@ s','s','sea.squad-publish')
         route_path=scripts/'src/systems/sea/sea_operations.as'
         transit=', bool transit=false' if 'bool transit=false' in route_path.read_text() else ''
         cautious=', bool cautious=true' if 'bool cautious=true' in route_path.read_text() else ''

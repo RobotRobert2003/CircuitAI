@@ -2,7 +2,7 @@ function widget:GetInfo()
     return {name="AIR command observer",desc="Read-only synchronized order counts",author="CircuitAI",layer=126,enabled=true,handler=true}
 end
 local previous,hook
-local counts,last,moveBursts={},{},{}
+local counts,last,moveBursts={}, {},{}
 local detailConfig=VFS.FileExists("LuaUI/Config/full_match_perf.lua",VFS.RAW_FIRST) and VFS.Include("LuaUI/Config/full_match_perf.lua",nil,VFS.RAW_FIRST) or {}
 local jointDetail=detailConfig.command_detail==true
 local unitDetail=detailConfig.unit_command_detail==true
@@ -14,11 +14,20 @@ local waitSamples={}
 -- No position reads, unit scans, commands or cross-frame policy caches.
 -- WAIT-removal diagnosis adds one queue read per 64 matching events below.
 -- The top ten are a bounded log, not a sample used to compute team totals.
-local function recordUnit(id,name,team,cmd,origin,params)
+local function signature(cmd,params,options)
+    local values={tostring(cmd)}
+    for _,v in ipairs(params or {}) do values[#values+1]=tostring(v) end
+    local keys={}
+    for key in pairs(options or {}) do keys[#keys+1]=tostring(key) end
+    table.sort(keys)
+    for _,key in ipairs(keys) do values[#values+1]=key..":"..tostring((options or {})[tonumber(key) or key]) end
+    return table.concat(values,":")
+end
+local function recordUnit(id,name,team,cmd,origin,params,options)
     local members=unitCounts[team]
     if not members then members={};unitCounts[team]=members end
     local row=members[id]
-    if not row then row={id=id,name=name,count=0,native=0,lua=0,unknown=0,parameters=0,removeWait=0,byCommand={},frame=-1,burst=0,maxBurst=0};members[id]=row end
+    if not row then row={id=id,name=name,count=0,native=0,lua=0,unknown=0,parameters=0,removeWait=0,sameFrame=0,byCommand={},frame=-1,burst=0,maxBurst=0,lastSignature=nil};members[id]=row end
     row.count=row.count+1;row[origin]=row[origin]+1
     if origin=="native" then row.parameters=row.parameters+#(params or {}) end
     row.byCommand[cmd]=(row.byCommand[cmd] or 0)+1
@@ -41,7 +50,10 @@ local function recordUnit(id,name,team,cmd,origin,params)
         end
     end
     local frame=Spring.GetGameFrame()
-    if row.frame~=frame then row.frame=frame;row.burst=0 end
+    local current=signature(cmd,params,options)
+    if row.frame~=frame then row.frame=frame;row.burst=0;row.lastSignature=nil end
+    if row.lastSignature==current then row.sameFrame=row.sameFrame+1 end
+    row.lastSignature=current
     row.burst=row.burst+1;row.maxBurst=math.max(row.maxBurst,row.burst)
 end
 local function count(id,def,team,cmd,params,options,tag,player,fromSynced,fromLua)
@@ -50,7 +62,7 @@ local function count(id,def,team,cmd,params,options,tag,player,fromSynced,fromLu
     c.byOrigin[origin]=(c.byOrigin[origin] or 0)+1
     local d=UnitDefs[def]
     local name=d and d.name or "unknown"
-    if unitDetail then recordUnit(id,name,team,cmd,origin=="nonlua" and "native" or origin,params) end
+    if unitDetail then recordUnit(id,name,team,cmd,origin=="nonlua" and "native" or origin,params,options) end
     c.byDef[name]=(c.byDef[name] or 0)+1
     c.byCommand[cmd]=(c.byCommand[cmd] or 0)+1
     -- Separate attribution run only: marginal definition/command totals do
@@ -111,13 +123,15 @@ function widget:GameFrame(frame)
         end
         for team,members in pairs(unitCounts) do
             local rows={};local total,native,lua,unknown,parameters=0,0,0,0,0
+            local sameFrame=0
             for _,row in pairs(members) do
-                rows[#rows+1]=row;total=total+row.count;native=native+row.native;lua=lua+row.lua;unknown=unknown+row.unknown;parameters=parameters+row.parameters
+                rows[#rows+1]=row;total=total+row.count;native=native+row.native;lua=lua+row.lua;unknown=unknown+row.unknown;parameters=parameters+row.parameters;sameFrame=sameFrame+row.sameFrame
             end
             table.sort(rows,function(a,b) return a.count>b.count or (a.count==b.count and a.id<b.id) end)
             local count=#rows
             Spring.Echo(string.format("[CommandUnits] frame=%d team=%d commanded_units=%d orders=%d nonlua=%d lua=%d unknown=%d nonlua_parameters=%d p50=%d p95=%d max=%d",
                 frame,team,count,total,native,lua,unknown,parameters,rows[count-math.ceil(count*.5)+1].count,rows[count-math.ceil(count*.95)+1].count,rows[1].count))
+            Spring.Echo(string.format("[CommandDuplicates] frame=%d team=%d same_frame=%d",frame,team,sameFrame))
             for index=1,math.min(10,count) do
                 local row=rows[index];local dominant,amount=0,-1
                 for cmd,value in pairs(row.byCommand) do if value>amount or (value==amount and cmd<dominant) then dominant,amount=cmd,value end end

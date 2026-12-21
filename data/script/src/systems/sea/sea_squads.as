@@ -24,6 +24,11 @@ namespace SeaSquads {
         // largest recent observation for SquadEnemyMemorySeconds so a fleet
         // that slips into fog still counts (no positions are retained).
         float bodyEnemy=0, enemyMemory=0; int memoryFrame=-1;
+        // Fresh census scratch keyed by cohort serial. Build clears it and
+        // CurrentReadyValue accepts it only for that exact frame; transfers,
+        // health changes and destruction cannot leak across a later census.
+        int readyFrame=-100000;
+        dictionary readyPower, readyMetal, readyShips, readyFirst;
         float leadPower=0, leadRange=0;
         int ships=0, joinedShips=0, joinedLiveShips=0, joinedRepairingShips=0;
         int gatheredCohorts=0, gatheredShips=0;
@@ -230,7 +235,7 @@ namespace SeaSquads {
             const float arrival=Global::RoleSettings::Sea::SquadRegroupArrivalRadius;
             if (MapHelpers::SqDist(cohort.centre,s.defensePoint)>arrival*arrival) continue;
             float cohortPower=0,cohortMetal=0; int readyShips=0,firstReady=-1;
-            ReadyValue(cohort,cohortPower,cohortMetal,readyShips,firstReady);
+            CurrentReadyValue(s,cohort,cohortPower,cohortMetal,readyShips,firstReady);
             if (readyShips<=0) continue;
             power+=cohortPower; metal+=cohortMetal; ships+=readyShips;
         }
@@ -779,6 +784,18 @@ namespace SeaSquads {
             metal+=definition.costM*health;
             if (firstUnit<0) firstUnit=unit.id;
             ++ships;
+        }
+    }
+    void CurrentReadyValue(Squad@ s,SeaOperations::Cohort@ g,float &out power,
+        float &out metal,int &out ships,int &out firstUnit) {
+        if (s is null || g is null || s.readyFrame!=ai.frame) {
+            ReadyValue(g,power,metal,ships,firstUnit);
+            return;
+        }
+        const string key=""+g.serial;
+        if (!s.readyPower.get(key,power) || !s.readyMetal.get(key,metal)
+            || !s.readyShips.get(key,ships) || !s.readyFirst.get(key,firstUnit)) {
+            ReadyValue(g,power,metal,ships,firstUnit);
         }
     }
     void MemberState(SeaOperations::Cohort@ g,int &out live,int &out repairing) {
@@ -1687,7 +1704,7 @@ namespace SeaSquads {
                 SeaOperations::Cohort@ g=SeaOperations::BySerial(s.gatheredSerials[j]);
                 if (g is null) continue;
                 float p,metal; int readyShips,firstReady;
-                ReadyValue(g,p,metal,readyShips,firstReady);
+                CurrentReadyValue(s,g,p,metal,readyShips,firstReady);
                 const CCircuitDef@ definition=ai.GetCircuitDef(g.defId);
                 if (readyShips>0 && SeaProtection::Flagship(definition)
                     && (capital<0 || g.serial<capital)) capital=g.serial;
@@ -1721,7 +1738,7 @@ namespace SeaSquads {
             if (g is null) continue;
             const CCircuitDef@ definition=ai.GetCircuitDef(g.defId);
             float power,metal; int readyShips,firstReady;
-            ReadyValue(g,power,metal,readyShips,firstReady);
+            CurrentReadyValue(s,g,power,metal,readyShips,firstReady);
             if (readyShips>0 && SeaProtection::Flagship(definition)
                 && (capital<0 || serial<capital)) capital=serial;
             if (readyShips>0 && power>top) {
@@ -1763,6 +1780,9 @@ namespace SeaSquads {
         for (uint i=0;i<keys.length();++i) {
             Squad@ s; squads.get(keys[i],@s);
             s.present=false; s.power=0; s.gathered=0; s.gatheredMetal=0; s.joinedPower=0; s.joinedMetal=0; s.enemyMetal=0; s.bodyEnemy=0;
+            s.readyFrame=ai.frame;
+            s.readyPower.deleteAll(); s.readyMetal.deleteAll();
+            s.readyShips.deleteAll(); s.readyFirst.deleteAll();
             s.alliedShips=0; s.alliedRequiredShips=0; s.alliedPower=0; s.alliedMetal=0;
             s.sectorEnemy=0; s.sectorEnemyMetal=0;
             s.ships=0; s.joinedShips=0; s.joinedLiveShips=0; s.joinedRepairingShips=0;
@@ -1784,10 +1804,16 @@ namespace SeaSquads {
             if (g.ids.length()==0 || !Handles(g)) continue;
             const string key=""+g.body;
             Squad@ s;
-            if (!squads.get(key,@s)) { @s=Squad(); s.body=g.body; squads.set(key,@s); }
+            if (!squads.get(key,@s)) {
+                @s=Squad(); s.body=g.body; s.readyFrame=ai.frame;
+                squads.set(key,@s);
+            }
             s.present=true;
             float power,metal; int readyShips,firstReady;
             ReadyValue(g,power,metal,readyShips,firstReady);
+            const string readyKey=""+g.serial;
+            s.readyPower.set(readyKey,power); s.readyMetal.set(readyKey,metal);
+            s.readyShips.set(readyKey,readyShips); s.readyFirst.set(readyKey,firstReady);
             int liveShips=0, repairingShips=0;
             MemberState(g,liveShips,repairingShips);
             if (liveShips>0) alive.set(key+":"+g.serial,true);
@@ -1835,7 +1861,7 @@ namespace SeaSquads {
                 if (g is null || s.joined.exists(""+g.serial)) continue;
                 if (!compact) { s.looseSerials.insertLast(g.serial); s.looseCentres.insertLast(g.centre); continue; }
                 float power,metal; int readyShips,firstReady;
-                ReadyValue(g,power,metal,readyShips,firstReady);
+                CurrentReadyValue(s,g,power,metal,readyShips,firstReady);
                 s.falling.delete(""+g.serial);
                 s.gatheredShips+=readyShips;
                 s.gathered+=power; s.gatheredMetal+=metal;
@@ -2088,7 +2114,7 @@ namespace SeaSquads {
                 SeaOperations::Cohort@ g=SeaOperations::BySerial(preferredLead);
                 if (g !is null) {
                     float power,metal; int readyShips,firstReady;
-                    ReadyValue(g,power,metal,readyShips,firstReady);
+                    CurrentReadyValue(s,g,power,metal,readyShips,firstReady);
                     s.leadPower=power; s.leadCentre=g.centre; s.leadRange=ai.GetCircuitDef(g.defId).GetMaxRange(1);
                     s.leadGoal=g.route !is null && !g.route.IsDead() ? g.goal : g.centre;
                     s.target=g.target>=0 ? g.target : -1;

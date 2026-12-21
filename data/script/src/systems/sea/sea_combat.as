@@ -280,11 +280,11 @@ namespace SeaCombat {
             GenericHelpers::LogUtil("[SEA][Packet] rejected assigned focus body="+body
                 +" goal="+int(candidate.x)+","+int(candidate.z),1);
         float best=1e30f;
-        const int contacts=aiBattle.GetSeaForceCount();
+        const int contacts=SeaOperations::CaptureContacts();
         for (int i=0;i<contacts;++i) {
-            if ((aiBattle.GetSeaForceFlags(i)&1)!=0
-                || aiBattle.GetSeaForceBody(i)!=body) continue;
-            const AIFloat3 point=aiBattle.GetSeaForcePos(i);
+            if ((SeaOperations::contactSnapshot[i].flags&1)!=0
+                || SeaOperations::contactSnapshot[i].body!=body) continue;
+            const AIFloat3 point=SeaOperations::contactSnapshot[i].position;
             if (!SeaSquads::ValidEndpoint(body,point)) continue;
             const float distance=MapHelpers::SqDist(origin,point);
             if (distance<best) { best=distance; focus=point; }
@@ -1019,12 +1019,12 @@ namespace SeaCombat {
         own=0; enemy=0;
         centre=AIFloat3(-1,0,-1);
         if (group is null || group.ids.length()==0 || body<0) return false;
-        const int contacts=aiBattle.GetSeaForceCount();
+        const int contacts=SeaOperations::CaptureContacts();
         int anchor=-1; float nearest=1.0e30f;
         for (int i=0;i<contacts;++i) {
-            const int flags=aiBattle.GetSeaForceFlags(i);
-            if ((flags&(1|8|128))!=0 || aiBattle.GetSeaForceBody(i)!=body) continue;
-            const int defId=aiBattle.GetSeaForceDefId(i);
+            const int flags=SeaOperations::contactSnapshot[i].flags;
+            if ((flags&(1|8|128))!=0 || SeaOperations::contactSnapshot[i].body!=body) continue;
+            const int defId=SeaOperations::contactSnapshot[i].definitionId;
             const CCircuitDef@ d=defId>=0 ? ai.GetCircuitDef(defId) : null;
             const bool armed=d !is null && d.GetBuildSpeed()<=0 && !d.IsAbleToFly()
                 && (d.HasSurfToLand() || d.HasSubToLand()
@@ -1034,13 +1034,13 @@ namespace SeaCombat {
                 CCircuitUnit@ unit=ai.GetTeamUnit(group.ids[member]);
                 if (unit is null) continue;
                 const float distance=MapHelpers::SqDist(
-                    unit.GetPos(ai.frame),aiBattle.GetSeaForcePos(i));
+                    unit.GetPos(ai.frame),SeaOperations::contactSnapshot[i].position);
                 if (distance<nearest) { nearest=distance; anchor=i; }
             }
         }
         const float radius=Global::RoleSettings::Sea::FleetScreenRadius;
         if (anchor<0 || nearest>radius*radius) return false;
-        centre=aiBattle.GetSeaForcePos(anchor);
+        centre=SeaOperations::contactSnapshot[anchor].position;
         for (uint member=0;member<group.ids.length();++member) {
             CCircuitUnit@ unit=ai.GetTeamUnit(group.ids[member]);
             if (PacketCombatReady(unit)
@@ -1048,15 +1048,15 @@ namespace SeaCombat {
                 own+=unit.circuitDef.costM*unit.GetHealthPercent();
         }
         for (int i=0;i<contacts;++i) {
-            const int flags=aiBattle.GetSeaForceFlags(i);
-            if ((flags&(1|8|128))!=0 || aiBattle.GetSeaForceBody(i)!=body
-                || MapHelpers::SqDist(centre,aiBattle.GetSeaForcePos(i))>radius*radius) continue;
-            const int defId=aiBattle.GetSeaForceDefId(i);
+            const int flags=SeaOperations::contactSnapshot[i].flags;
+            if ((flags&(1|8|128))!=0 || SeaOperations::contactSnapshot[i].body!=body
+                || MapHelpers::SqDist(centre,SeaOperations::contactSnapshot[i].position)>radius*radius) continue;
+            const int defId=SeaOperations::contactSnapshot[i].definitionId;
             const CCircuitDef@ d=defId>=0 ? ai.GetCircuitDef(defId) : null;
             const bool armed=d !is null && d.GetBuildSpeed()<=0 && !d.IsAbleToFly()
                 && (d.HasSurfToLand() || d.HasSubToLand()
                     || d.HasSurfToWater() || d.HasSubToWater());
-            if (armed) enemy+=aiBattle.GetSeaForceCost(i);
+            if (armed) enemy+=SeaOperations::contactSnapshot[i].cost;
             else if ((flags&16)!=0) enemy+=Global::RoleSettings::Sea::UnknownSubContactMetal;
         }
         return true;
@@ -1079,16 +1079,16 @@ namespace SeaCombat {
     }
     bool LocalEnemyInRange(int body,const PacketGroup@ group) {
         if (group is null || group.ids.length()==0 || body<0) return false;
-        const int contacts=aiBattle.GetSeaForceCount();
+        const int contacts=SeaOperations::CaptureContacts();
         for (int i=0;i<contacts;++i) {
-            const int flags=aiBattle.GetSeaForceFlags(i);
-            if ((flags&(1|8|128))!=0 || aiBattle.GetSeaForceBody(i)!=body) continue;
-            const int targetDefId=aiBattle.GetSeaForceDefId(i);
+            const int flags=SeaOperations::contactSnapshot[i].flags;
+            if ((flags&(1|8|128))!=0 || SeaOperations::contactSnapshot[i].body!=body) continue;
+            const int targetDefId=SeaOperations::contactSnapshot[i].definitionId;
             const CCircuitDef@ targetDef=targetDefId>=0 ? ai.GetCircuitDef(targetDefId) : null;
             if (targetDef is null || targetDef.GetBuildSpeed()>0 || targetDef.IsAbleToFly())
                 continue;
             const bool submerged=(flags&2)!=0;
-            const AIFloat3 target=aiBattle.GetSeaForcePos(i);
+            const AIFloat3 target=SeaOperations::contactSnapshot[i].position;
             for (uint member=0;member<group.ids.length();++member) {
                 CCircuitUnit@ own=ai.GetTeamUnit(group.ids[member]);
                 if (own is null) continue;
@@ -1123,15 +1123,15 @@ namespace SeaCombat {
         }
         for (uint i=0;i<group.ids.length() && !defenseAssigned;++i)
             defenseAssigned=harborDefenseUnits.exists(""+group.ids[i]);
-        const int contacts=aiBattle.GetSeaForceCount();
+        const int contacts=SeaOperations::CaptureContacts();
         for (int i=0;i<contacts;++i) {
-            const int flags=aiBattle.GetSeaForceFlags(i);
-            if ((flags&(1|8|128))!=0 || aiBattle.GetSeaForceBody(i)!=body) continue;
-            const int targetDefId=aiBattle.GetSeaForceDefId(i);
+            const int flags=SeaOperations::contactSnapshot[i].flags;
+            if ((flags&(1|8|128))!=0 || SeaOperations::contactSnapshot[i].body!=body) continue;
+            const int targetDefId=SeaOperations::contactSnapshot[i].definitionId;
             const CCircuitDef@ targetDef=targetDefId>=0 ? ai.GetCircuitDef(targetDefId) : null;
             if (targetDef is null || targetDef.GetBuildSpeed()>0 || targetDef.IsAbleToFly())
                 continue;
-            const AIFloat3 target=aiBattle.GetSeaForcePos(i);
+            const AIFloat3 target=SeaOperations::contactSnapshot[i].position;
             if (SeaMath::HarborDefenseThreat(
                     nearHome,defenseAssigned,MapHelpers::SqDist(target,home),homeRadius)) {
                 homeThreat=true;
@@ -1239,17 +1239,17 @@ namespace SeaCombat {
         }
         if (frigates==0) return false;
         bool hover=false;
-        const int contacts=aiBattle.GetSeaForceCount();
+        const int contacts=SeaOperations::CaptureContacts();
         for (int contact=0;contact<contacts && !hover;++contact) {
-            const int flags=aiBattle.GetSeaForceFlags(contact);
-            if ((flags&(1|8|512))!=512 || aiBattle.GetSeaForceBody(contact)!=body) continue;
-            const int definitionId=aiBattle.GetSeaForceDefId(contact);
+            const int flags=SeaOperations::contactSnapshot[contact].flags;
+            if ((flags&(1|8|512))!=512 || SeaOperations::contactSnapshot[contact].body!=body) continue;
+            const int definitionId=SeaOperations::contactSnapshot[contact].definitionId;
             const CCircuitDef@ definition=definitionId>=0
                 ? ai.GetCircuitDef(definitionId) : null;
             if (definition is null || !definition.HasSurfToLand()) continue;
             const float reach=definition.GetMaxRange(1)
                 +Global::RoleSettings::Sea::HoverEvadeMargin;
-            const AIFloat3 enemy=aiBattle.GetSeaForcePos(contact);
+            const AIFloat3 enemy=SeaOperations::contactSnapshot[contact].position;
             for (uint f=0;f<frigateIds.length();++f) {
                 CCircuitUnit@ frigate=ai.GetTeamUnit(frigateIds[f]);
                 if (frigate !is null
@@ -2026,39 +2026,40 @@ namespace SeaCombat {
         AIFloat3 origin=Global::Map::StartPos;
         for (uint i=0;i<SeaLayout::berths.length();++i) if (SeaLayout::berths[i].slot>=0 && !SeaLayout::berths[i].retired) { origin=SeaLayout::berths[i].centre; break; }
         aiBattle.SampleNavalThreat(origin,Global::RoleSettings::Sea::ThreatResponseRadius);
-        const int contacts=aiBattle.GetSeaForceCount(), basin=aiBattle.WaterBody(origin,false);
+        const int contacts=SeaOperations::RefreshContacts(), basin=aiBattle.WaterBody(origin,false);
+        array<Team::Roster::Entry@>@ allies=Team::Roster::WithRole(AiRole::SEA);
         float nextSub=aiBattle.GetNavalThreatCost(1);
         float ignoredDroneAir=0.0f;
         for (int i=0;i<contacts;++i) {
-            const int flags=aiBattle.GetSeaForceFlags(i);
+            const int flags=SeaOperations::contactSnapshot[i].flags;
             if ((flags&(1|8|128))!=0) continue;
-            const int defId=aiBattle.GetSeaForceDefId(i);
+            const int defId=SeaOperations::contactSnapshot[i].definitionId;
             CCircuitDef@ definition=defId>=0 ? ai.GetCircuitDef(defId) : null;
             if (!IgnoredNavalAirDrone(definition)) continue;
-            ignoredDroneAir+=aiBattle.GetSeaForceCost(i);
+            ignoredDroneAir+=SeaOperations::contactSnapshot[i].cost;
         }
         const float nextAir=SeaMath::NavalAirResponseCost(
             aiBattle.GetNavalThreatCost(2),ignoredDroneAir);
         for (int i=0;i<contacts;++i) {
-            const int flags=aiBattle.GetSeaForceFlags(i);
+            const int flags=SeaOperations::contactSnapshot[i].flags;
             if ((flags&(1|8|128))==0) {
-                const int defId=aiBattle.GetSeaForceDefId(i);
+                const int defId=SeaOperations::contactSnapshot[i].definitionId;
                 const CCircuitDef@ d=defId>=0 ? ai.GetCircuitDef(defId) : null;
                 const bool armed=d !is null && SeaMath::NavalEnemyCombatHull(
                     SeaOperations::FleetAA(d),d.HasSurfToLand(),d.HasSurfToWater(),
                     d.HasSubToLand(),d.HasSubToWater());
                 if (armed || (flags&(2|512))!=0) {
-                    const string id=""+aiBattle.GetSeaForceId(i);
+                    const string id=""+SeaOperations::contactSnapshot[i].id;
                     EnemyContact@ contact;
                     if (!enemyContacts.get(id,@contact) || contact is null) {
                         @contact=EnemyContact();
                         enemyContacts.set(id,@contact);
                     }
-                    contact.metal=armed ? aiBattle.GetSeaForceCost(i)
+                    contact.metal=armed ? SeaOperations::contactSnapshot[i].cost
                         : (flags&2)!=0 ? Global::RoleSettings::Sea::UnknownSubContactMetal : 0.0f;
                     contact.seen=ai.frame;
                     contact.identified=d !is null;
-                    contact.owner=aiBattle.GetSeaForceTeam(i);
+                    contact.owner=SeaOperations::contactSnapshot[i].owner;
                     contact.submarine=(flags&2)!=0;
                     // The native snapshot selects the attacker's current
                     // surface/submerged water-weapon mode. Combining both
@@ -2066,11 +2067,10 @@ namespace SeaCombat {
                     contact.antiSub=(flags&4)!=0;
                     contact.antiSubRange=contact.antiSub && d !is null
                         ? d.GetMaxRange(2) : 0;
-                    contact.body=aiBattle.GetSeaForceBody(i);
-                    const AIFloat3 p=aiBattle.GetSeaForcePos(i);
+                    contact.body=SeaOperations::contactSnapshot[i].body;
+                    const AIFloat3 p=SeaOperations::contactSnapshot[i].position;
                     contact.position=p;
                     contact.urgent=false;
-                    array<Team::Roster::Entry@>@ allies=Team::Roster::WithRole(AiRole::SEA);
                     for (uint ally=0;ally<allies.length();++ally) {
                         Team::Roster::Entry@ entry=allies[ally];
                         if (entry !is null && aiEconomyMgr.IsTeamAlive(entry.teamId)
@@ -2084,9 +2084,9 @@ namespace SeaCombat {
                         <=1600.0f*1600.0f) contact.urgent=true;
                 }
             }
-            if ((flags&16)==0 || (basin>=0 && aiBattle.GetSeaForceBody(i)!=basin)) continue;
+            if ((flags&16)==0 || (basin>=0 && SeaOperations::contactSnapshot[i].body!=basin)) continue;
             const float radius=Global::RoleSettings::Sea::ThreatResponseRadius;
-            if (MapHelpers::SqDist(origin,aiBattle.GetSeaForcePos(i))<=radius*radius)
+            if (MapHelpers::SqDist(origin,SeaOperations::contactSnapshot[i].position)<=radius*radius)
                 nextSub+=Global::RoleSettings::Sea::UnknownSubContactMetal;
         }
         // One second, O(R) over remembered naval IDs. Expired records are
@@ -2276,11 +2276,11 @@ namespace SeaCombat {
         const bool advanced=UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName());
         if (urgentOnly && advanced && Global::RoleSettings::Sea::AssaultSubResponse) {
             int enemySubmarines=0;
-            const int contacts=aiBattle.GetSeaForceCount();
+            const int contacts=SeaOperations::CaptureContacts();
             for (int i=0;i<contacts;++i) {
-                const int flags=aiBattle.GetSeaForceFlags(i);
+                const int flags=SeaOperations::contactSnapshot[i].flags;
                 if ((flags&(1|8|128))==0 && (flags&2)!=0
-                    && aiBattle.GetSeaForceBody(i)==body) ++enemySubmarines;
+                    && SeaOperations::contactSnapshot[i].body==body) ++enemySubmarines;
             }
             const int target=SeaMath::AssaultSubResponseTarget(true,enemySubmarines,
                 Global::RoleSettings::Sea::AssaultSubResponseMinimum,

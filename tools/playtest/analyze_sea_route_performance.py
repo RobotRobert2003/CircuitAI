@@ -16,8 +16,8 @@ from analyze_full_match_performance import fields
 
 
 def analyze(log, teams):
-    routes, joint, labels, orders = [], [], [], {}
-    tag = re.compile(r'\[(PerfSeaRoute|CommandJoint|PerfLabel|AirOrders)\] (.*)')
+    routes, inputs, joint, labels, orders = [], [], [], [], {}
+    tag = re.compile(r'\[(PerfSeaRoute|SeaPerfInput|CommandJoint|PerfLabel|AirOrders)\] (.*)')
     with log.open(encoding='utf-8', errors='replace') as stream:
         for line in stream:
             match = tag.search(line)
@@ -28,6 +28,8 @@ def analyze(log, teams):
                 continue
             if match[1] == 'PerfSeaRoute':
                 routes.append(row)
+            elif match[1] == 'SeaPerfInput':
+                inputs.append(row)
             elif match[1] == 'CommandJoint':
                 joint.append(row)
             elif match[1] == 'PerfLabel':
@@ -46,6 +48,7 @@ def analyze(log, teams):
     windows = []
     for frame, values in sorted(by_frame.items()):
         route_rows = [r for r in routes if frame - 1800 < r['frame'] <= frame]
+        input_rows = [r for r in inputs if frame - 1800 < r['frame'] <= frame]
         lengths = sorted(r['points'] for r in route_rows)
         costs, calls, maxima = Counter(), Counter(), Counter()
         for row in values:
@@ -60,6 +63,16 @@ def analyze(log, teams):
             route_requests=len(lengths),
             route_points_median=statistics.median(lengths) if lengths else None,
             route_points_max=max(lengths, default=None),
+            sea_inputs_median={
+                key: statistics.median(row[key] for row in input_rows)
+                for key in ('contacts', 'cohorts', 'owned', 'squads', 'ally_waves', 'help_requests')
+                if input_rows and all(key in row for row in input_rows)
+            },
+            sea_inputs_max={
+                key: max(row[key] for row in input_rows)
+                for key in ('contacts', 'cohorts', 'owned', 'squads', 'ally_waves', 'help_requests')
+                if input_rows and all(key in row for row in input_rows)
+            },
             unit_orders=sum(orders.get((frame, t), 0) for t in teams),
             move_orders=sum(r['orders'] for r in window_joint if r['cmd'] == 10),
             nonlua_move_orders=sum(r['orders'] for r in window_joint if r['cmd'] == 10 and r['origin'] == 'nonlua'),

@@ -15,10 +15,11 @@ def fields(text):
 
 def analyze(directory):
     log=directory/'infolog.txt'
-    result={key:[] for key in ('minutes','scopes','phases','labels','gc','orders','order_details','origins','command_joint','command_units','command_unit','command_traffic','wait_removals','roster','teams','game_over','deaths','errors')}
+    result={key:[] for key in ('minutes','scopes','phases','labels','gc','orders','order_details','origins','command_joint','command_units','command_unit','command_duplicates','command_traffic','wait_removals','roster','teams','game_over','deaths','errors')}
     tags={'SkirmishPerf':'minutes','PerfPhase':'phases','PerfLabel':'labels','PerfGC':'gc',
           'AirOrders':'orders','AirOrdersDetail':'order_details','CommandOrigin':'origins',
           'CommandJoint':'command_joint','CommandUnits':'command_units','CommandUnit':'command_unit',
+          'CommandDuplicates':'command_duplicates',
           'CommandTraffic':'command_traffic',
           'CommandWaitRemoval':'wait_removals',
           'FullMatchRoster':'roster','FullMatchTeam':'teams','FullMatchEnd':'game_over','SkirmishPerfTeamDied':'deaths'}
@@ -58,6 +59,8 @@ def summary(result):
         worst_ai=max(valid,key=lambda x:x['ai_mean_ms'],default=None),
         phase_exclusive_ms=phases.most_common(8),label_exclusive_ms=labels.most_common(8),
         max_team_orders=max((r for r in result['orders'] if 'all_apm' in r),key=lambda x:x['all_apm'],default=None),
+        max_same_frame_duplicates=max((r for r in result['command_duplicates']),
+            key=lambda x:x['same_frame'],default=None),
         reservation_lines=sum(result['reservation_lines'].values()),invariants=result['invariants'],errors=result['errors'][:4])
 
 

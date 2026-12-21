@@ -23,7 +23,10 @@ namespace GenericHelpers {
         "[RezRep] stat", "[RezRep] trigger", "[MexUpT2] status",
         "[CommanderEnergy] transfer dispatched", "[CommanderEnergy] sent=", "[Rule] ", "[SpamJoin]", "[ScoutRaid] route",
         "[IdleReclaim] site", "[FrontRadar] ghosts", "[FrontRadar] census", "[FrontRadar] forward why",
-        "[GameDetails:ModOptions]", "Registered MapConfig", "getMapConfig() mapConfigs[i]:"
+        "[GameDetails:ModOptions]", "Registered MapConfig", "getMapConfig() mapConfigs[i]:",
+        "[SEA][SubTarget]", "[SEA][LaneOpponent]", "[SEA][Squad] team=",
+        "[SEA][SquadStage]", "[SEA][Wave6]", "[SEA][State]", "[SEA][StateIdle]",
+        "[SEA][PacketWave]", "[SEA][Packet] forward-rally", "[SEA][Packet] gathering"
     };
 
     int EffectiveLevel(const string &in message, int level) {

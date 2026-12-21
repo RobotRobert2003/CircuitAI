@@ -117,6 +117,7 @@ CCircuitUnit::~CCircuitUnit()
 
 void CCircuitUnit::SetTask(IUnitTask* task)
 {
+	IUnitTask* previous=GetTask();
 	// Acquire before releasing: assignment to the same task is legal. Task
 	// assignee sets borrow units, so this strong edge introduces no cycle.
 	if (!SetOwnedTask(task)) {
@@ -125,6 +126,7 @@ void CCircuitUnit::SetTask(IUnitTask* task)
 	}
 	SetTaskFrame(manager->GetCircuit()->GetLastFrame());
 	taskState = ETaskState::NONE;
+	if (task != previous) builderRecoveryFrame=-100000;
 	// Retreat, player control, idle or a script task: the assault micro lets go
 	// so the new owner's first orders go through (it re-takes fighters only).
 	if (task == nullptr || task->GetType() != IUnitTask::Type::FIGHTER) microUntil = -1;
@@ -309,6 +311,11 @@ float CCircuitUnit::GetHealthPercent()
  */
 void CCircuitUnit::CmdRemove(std::vector<float>&& params, short options)
 {
+	if (params.size()==1 && params[0]==float(CMD_WAIT) && manager != nullptr) {
+		const int frame=manager->GetCircuit()->GetLastFrame();
+		if (frame==waitRemovalFrame) return;
+		waitRemovalFrame=frame;
+	}
 	SendCustomCommand(unit->GetSkirmishAIId(), id, CMD_REMOVE, params, options);
 }
 
@@ -378,6 +385,14 @@ void CCircuitUnit::NoteMoveOrder(short options)
 	} else if (now == moveReplaceFrame) {
 		++movesSinceReplace;
 	}
+}
+
+bool CCircuitUnit::TryBuilderRecoveryMove(int cooldown)
+{
+    const int frame=manager != nullptr ? manager->GetCircuit()->GetLastFrame() : -1;
+    if (frame<0 || frame-builderRecoveryFrame<cooldown) return false;
+    builderRecoveryFrame=frame;
+    return true;
 }
 
 void CCircuitUnit::CmdMoveTo(const AIFloat3& pos, short options, int timeout)
@@ -533,7 +548,8 @@ void CCircuitUnit::CmdSetTarget(CEnemyInfo* enemy)
     // choosing their own targets. Never enable the old global stub for all units.
     SendTaskTarget(next);
     priorityTarget = next;
-    if (IsNavalCombatUnit(circuitDef) && manager != nullptr) {
+    static const bool trace=std::getenv("CIRCUIT_TRACE_SEA_TARGET")!=nullptr;
+    if (trace && IsNavalCombatUnit(circuitDef) && manager != nullptr) {
         manager->GetCircuit()->LOG("[SEA][Target] unit=%i def=%s target=%i range=%.0f standoff=%.2f",
             id, circuitDef->GetDef()->GetName(), next, circuitDef->GetMaxRange(),
             circuitDef->GetStandoff());
@@ -708,14 +724,24 @@ void CCircuitUnit::CmdSelfD(bool state)
 
 void CCircuitUnit::CmdWait(bool state)
 {
+	// WAIT is a toggle. The engine command echo can arrive after the next AI
+	// caller in this frame, so consult the last intent only within that frame.
+	// Later frames continue to reconcile against the live command queue.
+	const int frame=manager != nullptr ? manager->GetCircuit()->GetLastFrame() : -1;
+	if (frame>=0 && frame==waitCommandFrame && state==waitCommandState) return;
+	waitCommandFrame=frame;
+	waitCommandState=state;
 	if (state != (command->GetId() == CMD_WAIT)) {
+		if (state) waitRemovalFrame=-100000;
 		unit->Wait();
 	}
 }
 
 void CCircuitUnit::RemoveWait()
 {
-    if (manager->GetCircuit()->GetUnitAPI()->HasQueuedCommand(id, CMD_WAIT))
+    CCircuitAI* circuit=manager != nullptr ? manager->GetCircuit() : nullptr;
+    if (circuit==nullptr) return;
+    if (circuit->GetUnitAPI()->HasQueuedCommand(id, CMD_WAIT))
         CmdRemove({CMD_WAIT}, UNIT_COMMAND_OPTION_ALT_KEY | UNIT_COMMAND_OPTION_CONTROL_KEY);
 }
 

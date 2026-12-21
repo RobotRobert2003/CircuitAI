@@ -1563,6 +1563,20 @@ This tests decisions in supplied conditions, not natural production. The
 cohort-only shore snapshot remains incomplete for other consumers when native
 submarines are active.
 
+SEA fleet diagnostics use one immutable post-sample naval-contact snapshot per
+combat frame. `SeaCombat` refreshes it after the native naval sample, then
+combat, squad, cohort and shore-control policy read the same ordered values; a
+helper called before that refresh reads the live pre-sample snapshot exactly
+as before.
+Squad-ready power/metal/ship values are census scratch keyed by cohort serial
+and reused only inside the same frame. Shore control preclassifies each allied
+asset's land component once per five-second publication and keeps station and
+asset buckets separate, so a sector cannot infer coastline occupancy from a
+different connected body. The full-match runner's `--detail-sea
+--native-phases` mode exposes these populations and phases only in staged
+attribution runs; it is not production policy and does not establish end-to-end
+performance clearance by itself.
+
 **Open verification:** scout and guard handover under casualties, player
 control, role changes and disconnected seas; submarine combat; Cortex combat;
 the remaining RR04 heavy-threat, late-game and extra-unit production choices;

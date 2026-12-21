@@ -42,9 +42,13 @@ def summarise(replay):
     packets, moves = Counter(), Counter()
     kinds = defaultdict(Counter)
     minutes = defaultdict(Counter)
+    duplicate_minutes = defaultdict(Counter)
+    duplicate_kinds = defaultdict(Counter)
+    duplicate_wait_removals = Counter()
+    duplicate_packets = Counter()
     lengths = defaultdict(list)
     long_points, long_needed = Counter(), Counter()
-    frame, open_queues = None, {}
+    frame, open_queues, signatures = None, {}, {}
 
     def close():
         for (team, _), points in open_queues.items():
@@ -58,10 +62,19 @@ def summarise(replay):
         if row.get('undecoded') or 'team' not in row:
             continue
         if row['frame'] != frame:
-            close(); frame = row['frame']
+            close(); frame = row['frame']; signatures.clear()
         team = row['team']
         packets[team] += 1; kinds[team][row['command']] += 1
         minutes[team][row['frame'] // 1800] += 1
+        unit_key = (team, row['unit'])
+        signature = (row['command'], row.get('options', 0), tuple(row['parameters']))
+        if signatures.get(unit_key) == signature:
+            duplicate_packets[team] += 1
+            duplicate_minutes[team][row['frame'] // 1800] += 1
+            duplicate_kinds[team][row['command']] += 1
+            if row['command'] == 2 and tuple(row['parameters']) == (5.0,):
+                duplicate_wait_removals[team] += 1
+        signatures[unit_key] = signature
         if row['command'] == CMD_MOVE and len(row['parameters']) >= 3:
             moves[team] += 1
             p = row['parameters']
@@ -73,13 +86,17 @@ def summarise(replay):
         q = sorted(lengths[team])
         teams[str(team)] = dict(
             packets=packets[team], move=moves[team], move_queues=len(q),
+            same_frame_duplicates=duplicate_packets[team],
+            duplicate_commands={str(k): v for k, v in duplicate_kinds[team].most_common()},
+            duplicate_wait_removals=duplicate_wait_removals[team],
             mean_queue=round(sum(q) / len(q), 2) if q else 0,
             p95_queue=q[int(len(q) * .95)] if q else 0, max_queue=q[-1] if q else 0,
             queues_ge10=sum(1 for n in q if n >= LONG), long_waypoints=long_points[team],
             long_collinear_share=round(1 - long_needed[team] / long_points[team], 3) if long_points[team] else 0,
             commands={str(k): v for k, v in kinds[team].most_common()},
-            per_minute=[minutes[team][m] for m in range(last + 1)])
-    return {'schema': 1, 'source': 'replay AI command packets (type 14); Lua orders absent',
+            per_minute=[minutes[team][m] for m in range(last + 1)],
+            duplicate_per_minute=[duplicate_minutes[team][m] for m in range(last + 1)])
+    return {'schema': 2, 'source': 'replay AI command packets (type 14); Lua orders absent',
             'replay': Path(replay).name, 'total_packets': sum(packets.values()), 'teams': teams}
 
 

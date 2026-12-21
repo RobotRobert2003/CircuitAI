@@ -151,6 +151,10 @@ void IUnitTask::OnUnitMoveFailed(CCircuitUnit* unit)
 		travel->ForceEnginePath();
 		return;
 	}
+	// Experimental build recovery may receive the same move-failure event on
+	// consecutive engine callbacks. Keep the first task-local radial escape;
+	// a changed task resets the lease so genuine new work is never delayed.
+	if (type == Type::BUILDER && !unit->TryBuilderRecoveryMove(FRAMES_PER_SEC * 3)) return;
 	AIFloat3 pos = geom::get_radial_pos(unit->GetPos(frame), SQUARE_SIZE * 32);
 	CTerrainManager::CorrectPosition(pos);
 	TRY_UNIT(circuit, unit,

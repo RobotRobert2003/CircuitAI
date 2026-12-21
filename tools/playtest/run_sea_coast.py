@@ -13,6 +13,8 @@ from run_sea import MAPS
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--dll',type=Path,required=True)
+    p.add_argument('--data',type=Path,default=playtest.REPO/'data',
+        help='Matching pinned data tree; defaults to the working checkout')
     p.add_argument('--map',choices=MAPS,default='supreme')
     p.add_argument('--side',choices=['armada','cortex','legion'],default='armada')
     p.add_argument('--mode',choices=['lost','held','retake'],default='lost')
@@ -26,6 +28,7 @@ def main():
     (RAW_ROOT / 'coast-current.txt').write_text(str(d))
     cli=[sys.executable,str(playtest.HERE/'playtest.py')]
     cmd=cli+['stage','--dir',str(d),'--dll',str(a.dll),'--map',MAPS[a.map],
+        '--data',str(a.data),
         *(['--game',a.game] if a.game else []),'--engine','recoil_2026.07.04',
         '--role','SEA','--roles','SEA','--side',a.side,'--bonus','0','--speed','15',
         '--minutes',str(a.minutes),'--shots','3,6,10,13','--width','1280','--height','720',

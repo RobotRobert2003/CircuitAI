@@ -1,7 +1,10 @@
 // Shared provisional basin/shore snapshot. Five-second publication, no orders.
 // O(A + G + S*localAssets + C) for allied assets, cohorts, shore sectors and
-// legal contacts. Spatial buckets bound ordinary shore queries; dense buckets
-// still cost their actual occupancy. Values/IDs only; rebuilt on publication.
+// legal contacts. Land ownership is classified once per allied asset on each
+// publication, then queried through land-keyed spatial buckets instead of
+// repeating the native classification for every sector/asset candidate.
+// Dense buckets still cost their actual occupancy. Values only; rebuilt on
+// publication.
 namespace SeaControl {
     class Basin {
         int body=-1, state=0, lastThreat=-1, shores=0, surveyed=0, uncovered=0, total=0;
@@ -14,21 +17,45 @@ namespace SeaControl {
     int frame=-100000;
     const float BucketSize=640.0f;
     string Key(int body,int x,int z) { return ""+body+":"+x+":"+z; }
+    string LandKey(int land,int x,int z) { return "l"+land+":"+x+":"+z; }
     void Add(dictionary &inout buckets,const AIFloat3 &in p,int body=-1) {
         const string key=Key(body,int(p.x/BucketSize),int(p.z/BucketSize));
         array<AIFloat3>@ points;
         if (!buckets.get(key,@points) || points is null) { @points=array<AIFloat3>(); buckets.set(key,@points); }
         points.insertLast(p);
     }
-    bool Near(dictionary &inout buckets,const AIFloat3 &in p,float radius,bool sameLand=false,int body=-1) {
+    void AddLandAsset(const AIFloat3 &in p) {
+        const int land=StrategicSites::LandAt(p);
+        if (land<0) return;
+        const string key=LandKey(land,int(p.x/BucketSize),int(p.z/BucketSize));
+        array<AIFloat3>@ points;
+        if (!assets.get(key,@points) || points is null) {
+            @points=array<AIFloat3>();
+            assets.set(key,@points);
+        }
+        points.insertLast(p);
+    }
+    bool Near(dictionary &inout buckets,const AIFloat3 &in p,float radius,int body=-1) {
         const int x=int(p.x/BucketSize), z=int(p.z/BucketSize);
         int n=int(radius/BucketSize); if (float(n)*BucketSize<radius) ++n;
-        const int land=sameLand ? StrategicSites::LandAt(p) : -1;
         for (int dz=-n;dz<=n;++dz) for (int dx=-n;dx<=n;++dx) {
             array<AIFloat3>@ points;
             if (!buckets.get(Key(body,x+dx,z+dz),@points) || points is null) continue;
-            for (uint i=0;i<points.length();++i) if (MapHelpers::SqDist(p,points[i])<=radius*radius
-                && (!sameLand || (land>=0 && StrategicSites::LandAt(points[i])==land))) return true;
+            for (uint i=0;i<points.length();++i)
+                if (MapHelpers::SqDist(p,points[i])<=radius*radius) return true;
+        }
+        return false;
+    }
+    bool NearLandAsset(const AIFloat3 &in p,float radius) {
+        const int land=StrategicSites::LandAt(p);
+        if (land<0) return false;
+        const int x=int(p.x/BucketSize), z=int(p.z/BucketSize);
+        int n=int(radius/BucketSize); if (float(n)*BucketSize<radius) ++n;
+        for (int dz=-n;dz<=n;++dz) for (int dx=-n;dx<=n;++dx) {
+            array<AIFloat3>@ points;
+            if (!assets.get(LandKey(land,x+dx,z+dz),@points) || points is null) continue;
+            for (uint i=0;i<points.length();++i)
+                if (MapHelpers::SqDist(p,points[i])<=radius*radius) return true;
         }
         return false;
     }
@@ -51,7 +78,7 @@ namespace SeaControl {
         if (!SeaShorelines::ready) return;
         assets.deleteAll(); stations.deleteAll();
         const int count=aiBattle.GetAllyAssetCount();
-        for (int i=0;i<count;++i) Add(assets,aiBattle.GetAllyAssetPos(i));
+        for (int i=0;i<count;++i) AddLandAsset(aiBattle.GetAllyAssetPos(i));
         // Station coverage requires physical arrival, not merely a leased goal.
         for (uint i=0;i<SeaOperations::groups.length();++i) {
             SeaOperations::Cohort@ g=SeaOperations::groups[i];
@@ -74,27 +101,29 @@ namespace SeaControl {
             const bool visible=aiBattle.InLos(s.landAnchor);
             // A passing scout is not ownership. Only visible occupied coastline
             // is released, never an entire connected continent from one mex.
-            held[i]=visible && Near(assets,s.landAnchor,Global::RoleSettings::Sea::ShoreAlliedAssetRadius,true);
+            held[i]=visible && NearLandAsset(s.landAnchor,Global::RoleSettings::Sea::ShoreAlliedAssetRadius);
             if (visible || s.visited>seen[i]) seen[i]=visible ? ai.frame : s.visited;
             if (held[i]) continue;
             ++b.shores;
             if (Surveyed(int(i))) ++b.surveyed;
-            if (!Near(stations,s.pos,Global::RoleSettings::Sea::ShoreStationCoverageRadius,false,s.body)) ++b.uncovered;
+            if (!Near(stations,s.pos,Global::RoleSettings::Sea::ShoreStationCoverageRadius,s.body)) ++b.uncovered;
         }
-        const int contacts=aiBattle.GetSeaForceCount();
+        const int contacts=SeaOperations::CaptureContacts();
         for (int i=0;i<contacts;++i) {
-            const int body=aiBattle.GetSeaForceBody(i), flags=aiBattle.GetSeaForceFlags(i);
+            const int body=SeaOperations::contactSnapshot[i].body;
+            const int flags=SeaOperations::contactSnapshot[i].flags;
             if (body<0) continue;
             Basin@ b=Get(body);
-            const int id=aiBattle.GetSeaForceDefId(i);
+            const int id=SeaOperations::contactSnapshot[i].definitionId;
             const CCircuitDef@ d=id>=0 ? ai.GetCircuitDef(id) : null;
             const bool armed=d !is null && SeaMath::NavalEnemyCombatHull(SeaOperations::FleetAA(d),
                 d.HasSurfToLand(),d.HasSurfToWater(),d.HasSubToLand(),d.HasSubToWater());
             if ((flags&1)!=0) {
-                if (armed && (flags&8)==0) b.friendly+=aiBattle.GetSeaForceCost(i);
+                if (armed && (flags&8)==0) b.friendly+=SeaOperations::contactSnapshot[i].cost;
             } else if (armed || (flags&(16|32))!=0) {
                 // Remembered contacts remain uncertainty, not fresh sightings.
-                b.enemy+=(flags&16)!=0 ? Global::RoleSettings::Sea::UnknownSubContactMetal : AiMax(1.0f,aiBattle.GetSeaForceCost(i));
+                b.enemy+=(flags&16)!=0 ? Global::RoleSettings::Sea::UnknownSubContactMetal
+                    : AiMax(1.0f,SeaOperations::contactSnapshot[i].cost);
                 if ((flags&128)==0) b.lastThreat=ai.frame;
             }
         }
