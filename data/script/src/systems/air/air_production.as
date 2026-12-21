@@ -112,6 +112,12 @@ namespace AirProduction {
         }
         // owner 2026-12-06 (Forge: no air constructor until 2:15, the plant made 7 scouts first): the first
         // EarlyAirConstructors come right after the opening scout, ahead of the edge scouts
+        // owner 2026-12-19 (Stronghold: commander set down at 2:57, first fighter 2:47): the drop intercept
+        // squad's early fighters after the first constructor is ordered; under the drop alert the squad first
+        if (basic) {
+            @t = AirDropIntercept::ProduceFirst(u);
+            if (t !is null) return t;
+        }
         if (basic) {
             @t = Recruit(u, cons, Global::RoleSettings::Air::EarlyAirConstructors, "constructor.early", Task::Priority::HIGH, true);
             if (t !is null) return t;

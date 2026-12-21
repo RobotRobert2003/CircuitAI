@@ -272,6 +272,45 @@ int FusionsBeforeAfus = 2;
             float DropInterceptAheadSeconds = 4.0f;
             float DropInterceptEngageRange = 2500.0f;   // 1500 left the squad on lead routes at 1,500 while the escorts picked it off (d5 12-10)
             int DropInterceptUpdateSeconds = 2;
+            // Drop alert (owner 2026-12-19, Stronghold: an Osprey armhvytrans left at 2:20 and set the human
+            // commander down at mid-map at 2:57; our first Valiant was finished at 2:47, the transport was first
+            // seen at 2:51 by an edge scout, and the squad held with 1 of 8). Three changes:
+            //  1. DropInterceptEarlyFighters of the squad are built right after the opening scout, ahead of the
+            //     first constructors (per side: Legion's Noctua does 36 a shot against 125).
+            //  2. The alert: before DropAlertUntilSeconds a scouted enemy T1 aircraft plant, or a heavy transport
+            //     seen anywhere (in flight, or standing = an unarmed aircraft that costs what a heavy transport
+            //     costs), raises it. Under the alert the plant builds the squad ahead of everything else up to
+            //     DropAlertFightersFirst, the squad grows to DropAlertFighters, and it waits at a forward post:
+            //     DropAlertPostFraction of the way from the allied start nearest the sighting to the sighting.
+            //  3. A seen heavy transport is tracked wherever it is (standing at its plant too: the squad flies to
+            //     its last seen place), and under the alert the squad flies with DropAlertLaunchMin planes plus
+            //     DropAlertPerEscort for each armed aircraft seen within DropAlertEscortRadius of the transport.
+            bool DropAlertEnabled = true;
+            int DropAlertUntilSeconds = 420;
+            dictionary DropInterceptEarlyFighters = {{"armada", 2}, {"cortex", 2}, {"legion", 4}};
+            // Stronghold scripted drop 12-19: with the first fighter after the first constructor Cortex shot the transport
+            // down 400 elmos short (first Valiant 2:25) and Armada missed it by 5 s (plant 14 s later, first Falcon 2:47).
+            // So this many of the early fighters come right after the opening scout, before the first constructor.
+            dictionary DropInterceptFightersBeforeConstructor = {{"armada", 1}, {"cortex", 1}, {"legion", 2}};
+            dictionary DropAlertFightersFirst = {{"armada", 4}, {"cortex", 4}, {"legion", 8}};
+            dictionary DropAlertFighters = {{"armada", 10}, {"cortex", 10}, {"legion", 16}};
+            int DropAlertLaunchMin = 1;
+            int DropAlertPerEscort = 2;             // 12-09 fixture: 3 escorts needed 6, 5 escorts 8-10
+            float DropAlertEscortRadius = 900.0f;
+            // quejour's drops 12-06..12-19 landed 0 to 0.36 of the way from our nearest start to his plant
+            float DropAlertPostFraction = 0.3f;
+            float DropAlertPostHalfWidth = 600.0f;  // the forward post is a patrol line this far to each side
+            // Whole-game check 12-20 (full arenas of the Hades Ponds and Stronghold games, human armies replayed):
+            // the forward post sat in the human push on Hades Ponds (13 Falcons lost 4:46-5:30 with no transport
+            // ever seen) and single Valiants trickled into a dropped commander's fort on Stronghold (9 lost by
+            // 4:07); the AIR barb's energy income at 8:00 was about half of live's. So the forward post is used
+            // only while nothing that shoots aircraft is seen or remembered within DropAlertPostClearRadius of
+            // it (0 = no check), and DropAlertLossBudget planes lost under the alert end it for the game
+            // (0 = no budget): the squad is then back on its own rules at our starts' centroid.
+            float DropAlertPostClearRadius = 1600.0f;
+            dictionary DropAlertLossBudget = {{"armada", 4}, {"cortex", 4}, {"legion", 6}};
+            array<string> DropAlertPlantDefs = {"armap", "corap", "legap"};
+            array<string> DropAlertTransportDefs = {"armhvytrans", "corhvytrans", "legatrans"};
             // Edge infiltration scouts (owner 2026-12-05, AirEdgeInfiltrate): this many extra T1 scouts,
             // built while TECH's first silo is built, sent at its half-stockpile call, half along each
             // side edge (EdgeInfiltrateInset from the border, the pair's second EdgeInfiltratePairStep
