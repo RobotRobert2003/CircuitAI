@@ -279,6 +279,7 @@ namespace Main {
         StealthScout::Tick(); // owner 2026-11-16: stealth land scouts + the ally last-seen map
         GremlinEcoFire::Tick(); // Gremlins scout, firing only at enemy economy in reach
         ThugFireAtWill::Tick(); // preserve the working-copy fire-state fallback after task changes
+        CommanderKeepOut::Tick(); // 2026-12-20: army units stay out of an enemy commander's bubble (off by default)
 		Commands::DrawTick();   // the widget's map drawing, paced under the server's flood guard
 		// Update cached enemy threat information roughly every 10 seconds (300 frames).
 		//if ((ai.frame % (10 * SECOND)) == 0) {

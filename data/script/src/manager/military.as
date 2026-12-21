@@ -8,6 +8,7 @@
 #include "../systems/combat/t3_unstick.as"
 #include "../systems/combat/gremlin_eco_fire.as"
 #include "../systems/combat/thug_fire_at_will.as"
+#include "../systems/combat/commander_keepout.as"   // 2026-12-20: army units stay out of an enemy commander's bubble (off by default)
 #include "../systems/team/ferry.as"
 #include "../systems/amphibious/amphibious_ops.as"
 #include "../systems/world/coverage_lanes.as"
@@ -235,6 +236,7 @@ namespace Military {
 
 	void AiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
+        CommanderKeepOut::UnitAdded(unit);   // 2026-12-20: index only, before any group takes the unit
         if (HeavyLaneGroup::UnitAdded(unit)) return;   // owner 2026-12-18: announced TECH heavy gift, before any other owner
         if (DefensiveGroups::RecruitTask(unit) !is null) return;
         // an artillery group's own radar/jammer recruit stays with that group (owner 2026-12-07)
