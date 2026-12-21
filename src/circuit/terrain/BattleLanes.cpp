@@ -504,17 +504,24 @@ std::vector<AIFloat3> CBattleAnalysis::GetTerrainRoute(const AIFloat3& from, con
 
 std::vector<AIFloat3> CBattleAnalysis::GetDistributedRoute(const AIFloat3& from,const AIFloat3& to,
         const AIFloat3& axisFrom,const AIFloat3& axisTo,int cls,float share,int seats,
-        float tolerance,float spacingWeight,float resourceWeight) {
+        float tolerance,float spacingWeight,float resourceWeight,float depthWeight) {
     EnsureGrid();
     if(!laneTerrain) CaptureLaneRequest(1,0.f,0.f,1.f,0.f,1.f,0);
     const auto started=LaneClock::now();
     std::vector<lane::Point> resources;
-    for(const auto& cluster:circuit->GetMetalManager()->GetClusters())
+    constexpr int minimumSpots=2;
+    resources.reserve(circuit->GetMetalManager()->GetClusters().size());
+    for (const auto& cluster: circuit->GetMetalManager()->GetClusters()) {
+        // A lone mex is too weak an objective to bend every strategic SEA lane.
+        // The solver receives actual cluster centroids so multi-mex chains still
+        // spread lanes through valuable parts of the map.
+        if (int(cluster.idxSpots.size())<minimumSpots) continue;
         resources.emplace_back(cluster.weightCentr.x,cluster.weightCentr.y,cluster.weightCentr.z);
+    }
     lane::Solver solver(*laneTerrain,laneSettings);
     const auto cells=solver.DistributedRoute({from.x,from.y,from.z},{to.x,to.y,to.z},
         {axisFrom.x,axisFrom.y,axisFrom.z},{axisTo.x,axisTo.y,axisTo.z},cls,share,seats,
-        tolerance,spacingWeight,resourceWeight,resources);
+        tolerance,spacingWeight,resourceWeight,resources,depthWeight);
     std::vector<AIFloat3> result;result.reserve(cells.size());
     for(int c:cells)result.push_back(CellPos(c));
     circuit->LOG("[CoverageLane] team=%i class=%i share=%.4f seats=%i points=%i solve_ms=%.3f expanded=%llu",

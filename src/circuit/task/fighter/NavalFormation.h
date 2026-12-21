@@ -35,6 +35,11 @@ inline float AdvanceFraction(float distance, float maximumLeg)
 		? maximumLeg/distance : 1.f;
 }
 
+inline bool ScriptOwnsCohesion(int columns, bool homeValid, float localRadius)
+{
+	return columns>0 || (homeValid && std::isfinite(localRadius) && localRadius>0.f);
+}
+
 } // namespace circuit::naval_formation
 
 #endif // SRC_CIRCUIT_TASK_FIGHTER_NAVALFORMATION_H_

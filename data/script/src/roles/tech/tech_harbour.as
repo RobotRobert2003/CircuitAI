@@ -112,12 +112,23 @@ namespace TechHarbour {
         array<string> a = { UnitHelpers::GetNavalDestroyerNameForSide(side) };
         return a;
     }
-    // the advanced yard's cycle: cruisers, a missile ship, an AA ship
+    string FlagshipName(const string &in side) {
+        return side=="armada" ? "armepoch"
+            : side=="cortex" ? "corblackhy" : "leganavyflagship";
+    }
+    string LongRangeSubName(const string &in side) {
+        return side=="armada" ? "armserp"
+            : side=="cortex" ? "corssub" : "leganavyheavysub";
+    }
+    // TECH's water branch is a capital package, not a general naval economy:
+    // one capital, then its fixed escort/submarine screen, then the next capital.
     array<string> CombatT2(const string &in side)
     {
-        array<string> a = { UnitHelpers::GetNavalT2DestroyerNameForSide(side), UnitHelpers::GetNavalT2DestroyerNameForSide(side),
-            UnitHelpers::GetNavalMissileShipNameForSide(side), UnitHelpers::GetNavalT2DestroyerNameForSide(side),
-            UnitHelpers::GetNavalAAShipNameForSide(side) };
+        array<string> a = { FlagshipName(side),
+            UnitHelpers::GetNavalJammerShipNameForSide(side),
+            UnitHelpers::GetNavalAntiNukeShipNameForSide(side),
+            UnitHelpers::GetNavalAAShipNameForSide(side),
+            LongRangeSubName(side) };
         return a;
     }
 
@@ -163,6 +174,84 @@ namespace TechHarbour {
         if (zone > 0) aiTerrainMgr.ReleaseZone(zone);
         aiTerrainMgr.SetLayoutInt(key + ".support_group", 0);
     }
+    void ReleaseNavalSupport(const string &in key,int count) {
+        for(int i=0;i<count;++i) {
+            const int slot=aiTerrainMgr.GetLayoutInt(key+".slot."+i,-1);
+            if(slot>=0) aiTerrainMgr.ReleasePersistentBuilding(slot);
+            aiTerrainMgr.SetLayoutInt(key+".slot."+i,-1);
+        }
+        aiTerrainMgr.SetLayoutInt(key+".count",0);
+    }
+    int HarbourYardSite(CCircuitDef@ yard,CCircuitUnit@ builder) {
+        if(yard is null || builder is null || !SeaConstructor::IsT1(builder.circuitDef))
+            return -1;
+        CCircuitDef@ nano=Def(UnitHelpers::GetT1NavalNanoNameForSide(Side()));
+        if(nano is null || !builder.circuitDef.CanBuild(nano)) return -1;
+        const AIFloat3 anchor=Anchor();
+        const float step=64.0f, radius=Global::RoleSettings::Tech::HarbourYardSearch;
+        const int firstRing=AiMax(1,int(radius*.15f/step));
+        const int rings=AiMax(firstRing,int(radius/step));
+        const int wanted=AiMax(1,Global::RoleSettings::Tech::HarbourSupportNanos);
+        const string key="tech.harbour.yard.naval";
+        for(int r=firstRing;r<=rings;++r) {
+            const int samples=AiMax(8,8*r);
+            for(int k=0;k<samples;++k) {
+                const float angle=6.2831853f*float(k)/float(samples);
+                const AIFloat3 point(anchor.x+cos(angle)*float(r)*step,0,
+                    anchor.z+sin(angle)*float(r)*step);
+                if(point.x<64 || point.z<64
+                    || point.x>=AiTerrainWidth()-64
+                    || point.z>=AiTerrainHeight()-64
+                    || !aiTerrainMgr.CanReachAt(builder,point,
+                        Global::RoleSettings::Tech::CrampedReachElmos)) continue;
+                const int preferred=Layout::LabFacing();
+                const array<int> facings={preferred,(preferred+1)%4,
+                    (preferred+3)%4,(preferred+2)%4};
+                for(uint f=0;f<facings.length();++f) {
+                    const int facing=facings[f];
+                    if(!aiTerrainMgr.CanReserveBuilding(yard,point,facing)
+                        || !aiTerrainMgr.IsExitClear(yard,point,facing,320.0f,32.0f))
+                        continue;
+                    const int reservation=aiTerrainMgr.ReserveBuilding(yard,point,facing,0);
+                    if(reservation<0) continue;
+                    const int reserved=aiTerrainMgr.PlanNavalSupport(
+                        key,nano,yard,point,facing,wanted,4,
+                        Global::RoleSettings::Sea::ExitMargin);
+                    if(reserved>=wanted) {
+                        aiTerrainMgr.SetLayoutInt(key+".count",reserved);
+                        GenericHelpers::LogUtil("[TECH][Harbour] reserved T2 yard and "
+                            +reserved+" naval nano slots at "
+                            +int(point.x)+","+int(point.z),1);
+                        return reservation;
+                    }
+                    ReleaseNavalSupport(key,reserved);
+                    aiTerrainMgr.ReleaseReservation(reservation);
+                }
+            }
+        }
+        return -1;
+    }
+    IUnitTask@ HarbourNavalSupportTask(CCircuitUnit@ builder) {
+        if(builder is null || !SeaConstructor::IsT1(builder.circuitDef)) return null;
+        CCircuitDef@ nano=Def(UnitHelpers::GetT1NavalNanoNameForSide(Side()));
+        if(nano is null || !builder.circuitDef.CanBuild(nano)) return null;
+        const string key="tech.harbour.yard.naval";
+        const int count=aiTerrainMgr.GetLayoutInt(key+".count",0);
+        for(int i=0;i<count;++i) {
+            const int slot=aiTerrainMgr.GetLayoutInt(key+".slot."+i,-1);
+            if(slot<0 || aiTerrainMgr.GetReservationState(slot)!=0
+                || !aiTerrainMgr.IsReservationBuildable(slot)
+                || !aiTerrainMgr.CanReachAt(builder,
+                    aiTerrainMgr.GetReservationPos(slot),
+                    builder.circuitDef.GetBuildDistance())) continue;
+            IUnitTask@ task=aiBuilderMgr.Enqueue(TaskB::Common(
+                Task::BuildType::NANO,Task::Priority::HIGH,nano,
+                aiTerrainMgr.GetReservationPos(slot),0.0f,true,120*SECOND));
+            if(task !is null && AiPinReservation(task,slot)) return task;
+            if(task !is null) aiBuilderMgr.AbortTask(task);
+        }
+        return null;
+    }
 
     // ---------------------------------------------------------------- land constructors
 
@@ -200,7 +289,8 @@ namespace TechHarbour {
     // gate never opened). The land stays for the labs and the fusions
     IUnitTask@ CommanderFloat(CCircuitUnit@ u)
     {
-        if (!Enabled() || u is null || !UnitHelpers::IsCommander(u.circuitDef)) return null;
+        if (!Global::RoleSettings::Tech::HarbourSeaEconomy || !Enabled()
+            || u is null || !UnitHelpers::IsCommander(u.circuitDef)) return null;
         if (!TechEconomyMath::OffshoreConversionAllowed(aiEconomyMgr.isEnergyFull, aiEconomyMgr.isEnergyStalling,
             aiEconomyMgr.isMetalFull, aiEconomyMgr.energy.income, aiEconomyMgr.energy.pull,
             Global::RoleSettings::Tech::HarbourCommanderSurplus)) return null;
@@ -217,7 +307,7 @@ namespace TechHarbour {
 
     IUnitTask@ SeaTask(CCircuitUnit@ u)
     {
-        if (u is null || u.circuitDef is null) return null;
+        if (!Active() || u is null || u.circuitDef is null) return null;
         const string side = UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
         const float ei = aiEconomyMgr.energy.income;
         const bool energyFull = aiEconomyMgr.isEnergyFull;
@@ -255,9 +345,16 @@ namespace TechHarbour {
             && ayard.count + Queued(ayard, Task::BuildType::FACTORY) < Global::RoleSettings::Tech::HarbourMaxT2Shipyards) {
             // the site is picked here (played: native's search started from the
             // island's middle and found no water 30 deep within its radius)
-            const int id = (ai.frame - yardTry >= 10 * SECOND) ? Layout::CrampedLabSite(ayard, Anchor(),
-                Global::RoleSettings::Tech::HarbourYardSearch, u, 64.0f, true,
-                Def(UnitHelpers::GetT1NavalNanoNameForSide(side)), "tech.harbour.yard") : -2;
+            const bool strictCapitalHarbour=!Global::RoleSettings::Tech::HarbourSeaEconomy;
+            if(strictCapitalHarbour && !SeaConstructor::IsT1(u.circuitDef))
+                return null;
+            const int id=(ai.frame-yardTry>=10*SECOND)
+                ? (strictCapitalHarbour ? HarbourYardSite(ayard,u)
+                    : Layout::CrampedLabSite(ayard,Anchor(),
+                        Global::RoleSettings::Tech::HarbourYardSearch,u,64.0f,true,
+                        Def(UnitHelpers::GetT1NavalNanoNameForSide(side)),
+                        "tech.harbour.yard"))
+                : -2;
             if (id != -2) yardTry = ai.frame;
             if (id >= 0) {
                 const AIFloat3 p = aiTerrainMgr.GetReservationPos(id);
@@ -279,12 +376,35 @@ namespace TechHarbour {
         }
         // 2. floating turrets at the yards
         CCircuitDef@ fnano = Def(UnitHelpers::GetT1NavalNanoNameForSide(side));
+        IUnitTask@ navalSupport=HarbourNavalSupportTask(u);
+        if(navalSupport !is null) return navalSupport;
         IUnitTask@ supportTask = SupportTask(u, "tech.harbour.yard", fnano);
         if (supportTask !is null) return supportTask;
         if (fnano !is null && u.circuitDef.CanBuild(fnano) && !Layout::TurretsCapped()
             && fnano.count + Queued(fnano, Task::BuildType::NANO) < Global::RoleSettings::Tech::HarbourTurrets) {
             IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::NANO, Task::Priority::HIGH, fnano, at, Global::RoleSettings::Tech::HarbourTurretRadius, true, 120 * SECOND));
             if (t !is null) return t;
+        }
+        if (!Global::RoleSettings::Tech::HarbourSeaEconomy) {
+            CCircuitUnit@ assist=null;
+            if(t2) {
+                @assist=Builder::primaryT1SeaConstructor;
+                if(assist is null) @assist=Builder::secondaryT1SeaConstructor;
+            }
+            if(assist is null) {
+                @assist=Factory::primaryT2Shipyard;
+                if(assist is null) @assist=Factory::primaryT1Shipyard;
+            }
+            if(assist !is null) {
+                IUnitTask@ clear=GuardHelpers::AssignWorkerGuard(
+                    u,assist,Task::Priority::HIGH,false,300*SECOND);
+                if(clear !is null) {
+                    GenericHelpers::LogUtil("[TECH][Harbour] "+u.circuitDef.GetName()
+                        +" "+u.id+" clears the yard and assists "+assist.id,2);
+                    return clear;
+                }
+            }
+            return aiBuilderMgr.Enqueue(TaskB::Wait(5*SECOND));
         }
         if (t2) {
             // 3. T2: floating advanced converters while energy is over
@@ -322,7 +442,6 @@ namespace TechHarbour {
 
     // ---------------------------------------------------------------- the yards
 
-    int t2Cycle = 0;
     string SeaCon(const string &in side, bool t2)
     {
         array<string> a = t2 ? UnitHelpers::GetAllT2SeaConstructors() : UnitHelpers::GetAllT1SeaConstructors();
@@ -343,6 +462,38 @@ namespace TechHarbour {
         }
         return aiFactoryMgr.Enqueue(TaskS::Recruit(type, prio, d, yard.GetPos(ai.frame), 64.f));
     }
+    int Projected(CCircuitDef@ definition) {
+        return definition is null ? 0
+            : definition.count+aiFactoryMgr.GetPendingRecruitCount(definition);
+    }
+    IUnitTask@ RecruitRatio(CCircuitUnit@ yard,const string &in name,int wanted) {
+        CCircuitDef@ definition=Def(name);
+        if(definition is null || Projected(definition)>=wanted) return null;
+        return Recruit(yard,name,Task::RecruitType::FIREPOWER,Task::Priority::HIGH);
+    }
+    IUnitTask@ CapitalTask(CCircuitUnit@ yard,const string &in side) {
+        const array<string> package=CombatT2(side);
+        CCircuitDef@ flagship=Def(package[0]);
+        const int flagships=Projected(flagship);
+        if(flagships==0) return Recruit(yard,package[0],
+            Task::RecruitType::FIREPOWER,Task::Priority::HIGH);
+        IUnitTask@ task=RecruitRatio(yard,package[1],
+            flagships*Global::RoleSettings::Tech::HarbourFlagshipJammers);
+        if(task !is null) return task;
+        @task=RecruitRatio(yard,package[2],
+            flagships*Global::RoleSettings::Tech::HarbourFlagshipAntiNukes);
+        if(task !is null) return task;
+        @task=RecruitRatio(yard,package[3],
+            flagships*Global::RoleSettings::Tech::HarbourFlagshipAA);
+        if(task !is null) return task;
+        @task=RecruitRatio(yard,package[4],
+            flagships*Global::RoleSettings::Tech::HarbourFlagshipBattleSubs);
+        if(task !is null) return task;
+        if(flagships<Global::RoleSettings::Tech::HarbourMaxFlagships)
+            return Recruit(yard,package[0],
+                Task::RecruitType::FIREPOWER,Task::Priority::HIGH);
+        return null;
+    }
 
     IUnitTask@ YardTask(CCircuitUnit@ yard)
     {
@@ -362,11 +513,6 @@ namespace TechHarbour {
                 IUnitTask@ t = Recruit(yard, SeaCon(side, false), Task::RecruitType::BUILDPOWER, Task::Priority::HIGH);
                 if (t !is null) return t;
             }
-            // destroyers only once the advanced yard stands: until then the metal goes to it
-            if (Factory::primaryT2Shipyard !is null) {
-                IUnitTask@ t = Recruit(yard, UnitHelpers::GetNavalDestroyerNameForSide(side), Task::RecruitType::FIREPOWER, Task::Priority::NORMAL);
-                if (t !is null) return t;
-            }
             return aiFactoryMgr.Enqueue(TaskS::Wait(false, 5 * SECOND));
         }
         if (UnitHelpers::IsT2Shipyard(name)) {
@@ -374,12 +520,8 @@ namespace TechHarbour {
                 IUnitTask@ t = Recruit(yard, SeaCon(side, true), Task::RecruitType::BUILDPOWER, Task::Priority::HIGH);
                 if (t !is null) return t;
             }
-            array<string> cycle = CombatT2(side);
-            for (uint k = 0; k < cycle.length(); ++k) {
-                const string unit = cycle[(t2Cycle + k) % cycle.length()];
-                IUnitTask@ t = Recruit(yard, unit, Task::RecruitType::FIREPOWER, Task::Priority::HIGH);
-                if (t !is null) { t2Cycle = (t2Cycle + k + 1) % cycle.length(); return t; }
-            }
+            IUnitTask@ capital=CapitalTask(yard,side);
+            if(capital !is null) return capital;
             return aiFactoryMgr.Enqueue(TaskS::Wait(false, 5 * SECOND));
         }
         return null;

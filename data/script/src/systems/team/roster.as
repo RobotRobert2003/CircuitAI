@@ -5,6 +5,7 @@
 #include "../../helpers/common/generic_helpers.as"
 #include "../../helpers/spatial/map_helpers.as"
 #include "../presentation/widget_link.as"
+#include "../sea/sea_layout.as"
 #include "mex_claim.as"
 
 /******************************************************************************
@@ -151,10 +152,12 @@ namespace Roster {
     string Encode()
     {
         const AIFloat3 pos = Global::Map::StartPos;
+        const AiRole advertisedRole=Global::AISettings::Role==AiRole::TACTICAL
+            && SeaLayout::PolicyActive() ? AiRole::SEA : Global::AISettings::Role;
         return Prefix + Version
             + "|" + ai.teamId
             + "|" + ai.skirmishAIId
-            + "|" + RoleName(Global::AISettings::Role)
+            + "|" + RoleName(advertisedRole)
             + "|" + Global::AISettings::Side
             + "|" + Global::AISettings::StartFactory
             + "|" + int(pos.x)

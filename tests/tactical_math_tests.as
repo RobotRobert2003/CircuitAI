@@ -32,4 +32,20 @@ void test_hover_opening_and_constructor_ladder() {
     Check(TacticalMath::T3HoverBatchTurn(2,2));
     Check(TacticalMath::T3BatchSize(0,2,10)==10);
     Check(TacticalMath::T3BatchSize(1,2,10)==1);
+    Check(TacticalMath::BoatPathRoll(0,.5f));
+    Check(TacticalMath::BoatPathRoll(499,.5f));
+    Check(!TacticalMath::BoatPathRoll(500,.5f));
+    Check(!TacticalMath::BoatPathRoll(999,0.0f));
+    Check(TacticalMath::BoatPathRoll(999,1.0f));
+    Check(TacticalMath::RetireBoatT2Lab(true,3,3,false));
+    Check(!TacticalMath::RetireBoatT2Lab(false,3,3,false));
+    Check(!TacticalMath::RetireBoatT2Lab(true,2,3,false));
+    Check(!TacticalMath::RetireBoatT2Lab(true,3,3,true));
+    Check(!TacticalMath::T3SignatureDue(19,0,20));
+    Check(TacticalMath::T3SignatureDue(20,0,20));
+    Check(!TacticalMath::T3SignatureDue(39,1,20));
+    Check(TacticalMath::T3SignatureDue(40,1,20));
+    Check(TacticalMath::T3HoverBatchSize(0,0,20,5,10,7)==7);
+    Check(TacticalMath::T3HoverBatchSize(18,0,20,5,10,10)==2);
+    Check(TacticalMath::T3HoverBatchSize(20,1,20,5,10,3)==5);
 }

@@ -84,7 +84,11 @@ namespace SeaRetreat {
             CCircuitUnit@ ship=ai.GetTeamUnit(SeaCombat::owned[i]);
             if (ship is null || !ship.circuitDef.IsMobile() || ship.circuitDef.IsAbleToFly() || ship.circuitDef.GetBuildSpeed()>0) continue;
             const bool retreating=ship.task !is null && ship.task.GetType()==int(Task::Type::RETREAT);
-            if (!retreating && ship.GetHealthPercent()>=Global::RoleSettings::Sea::ForwardRepairHealth) continue;
+            if (!retreating && ship.GetHealthPercent()>=Global::RoleSettings::Sea::ForwardRepairHealth) {
+                ship.ClearRetreatHold();
+                holds.delete(""+ship.id);
+                continue;
+            }
             const AIFloat3 position=ship.GetPos(ai.frame);
             const int body=aiBattle.WaterBody(position,false);
             SeaDebug::Decision@ debug;
@@ -123,6 +127,23 @@ namespace SeaRetreat {
                     }
                     if (gap<worst) { worst=gap; from=AIFloat3(bucket[k],0,bucket[k+1]); }
                 }
+            }
+            AIFloat3 rally;
+            if(SeaCombat::PacketRepairPoint(body,rally)
+                && Clear(rally,local,buffer)
+                && aiBattle.WaterBody(rally,false)==body
+                && aiTerrainMgr.CanReachAt(ship,rally,128)
+                && aiBattle.SurfThreat(rally)<=aiBattle.SurfThreat(position)) {
+                const string id=""+ship.id;
+                holds.set(id,rally);
+                ship.SetRetreatHold(
+                    rally,ai.frame+Global::RoleSettings::Sea::ForwardRepairSeconds*SECOND);
+                Note(ship,rally,retreating);
+                if (debug !is null) {
+                    debug.reason="fleet repair retreat to rally";
+                    debug.position=rally;
+                }
+                continue;
             }
             const string id=""+ship.id;
             if (from.x<0) {

@@ -191,6 +191,7 @@ namespace Tech {
             // D-121: the harbour (an island TECH, Global::Map::LandLocked): after this many advanced
             // fusions the economy moves to the water and the shipyards come; see roles/tech_harbour.as
             bool HarbourEnabled = true;
+            bool HarbourSeaEconomy = true;
             int HarbourAfterAdvancedFusions = 2;
             int HarbourLatestSeconds = 900;                 // ... or this far in once an advanced lab has stood (the island's ground runs out first; played: raids from 17 minutes)
             // D-123: an air constructor with nothing else to do builds defences: the mex clusters' AA,
@@ -283,8 +284,14 @@ namespace Tech {
             int HarbourYardSeconds = 480;                   // INV-051: the advanced shipyard framed this soon after the harbour begins
             int HarbourHoverConstructors = 3;               // the hover plant's constructors: they float out and build the advanced shipyard
             float HarbourYardSearch = 1200.0f;              // the advanced shipyard's site search around the hover plant (deep water)
-            int HarbourT1SeaConstructors = 3;
-            int HarbourT2SeaConstructors = 4;
+            int HarbourT1SeaConstructors = 1;
+            int HarbourT2SeaConstructors = 1;
+            int HarbourSupportNanos = 24;
+            int HarbourMaxFlagships = 10;
+            int HarbourFlagshipJammers = 1;
+            int HarbourFlagshipAntiNukes = 1;
+            int HarbourFlagshipAA = 4;
+            int HarbourFlagshipBattleSubs = 5;
             int HarbourTurrets = 10;                        // floating construction turrets at the yards
             float HarbourTurretRadius = 320.0f;
             float HarbourRadius = 900.0f;                   // the sea economy is packed this far from the yards

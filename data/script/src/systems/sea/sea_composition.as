@@ -165,14 +165,18 @@ namespace SeaComposition {
             const int completedBattleships=AiMax(0,
                 battleship is null ? 0
                     : battleship.count-aiBuilderMgr.GetUnfinishedCount(battleship));
+            const int completedFusions=SeaEconomy::CompletedNavalFusions(side);
             if (flagship !is null && flagship.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(flagship)
-                && SeaMath::FlagshipReady(SeaCombat::fleet,completedCruisers,completedBattleships,flagships,
+                && SeaMath::FlagshipReady(SeaCombat::fleet,completedCruisers,completedBattleships,
+                    completedFusions,flagships,
                     Global::RoleSettings::Sea::MaxFlagships*(side=="legion" ? 2 : 1),
                     Global::RoleSettings::Sea::FlagshipRequiredCruisers,
                     Global::RoleSettings::Sea::FlagshipRequiredBattleships,
+                    Global::RoleSettings::Sea::FlagshipRequiredFusions,
                     Global::RoleSettings::Sea::FlagshipFleetMetal,SeaEconomy::HoldingWater(),subSafe)) {
                 GenericHelpers::LogUtil("[SEA][Capital] flagship "+flagship.GetName()+" fleet="+SeaCombat::fleet
                     +" cruisers="+completedCruisers+" battleships="+completedBattleships
+                    +" fusions="+completedFusions
                     +" antiSub="+int(antiSub)+" enemySub="+int(enemySub),1);
                 return flagship;
             }

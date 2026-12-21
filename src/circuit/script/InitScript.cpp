@@ -191,9 +191,10 @@ static CScriptArray* CBattleAnalysis_GetUnitTerrainRoute(CBattleAnalysis* battle
 
 static CScriptArray* CBattleAnalysis_GetDistributedRoute(CBattleAnalysis* battle,const AIFloat3& from,
         const AIFloat3& to,const AIFloat3& axisFrom,const AIFloat3& axisTo,int cls,float share,int seats,
-        float tolerance,float spacingWeight,float resourceWeight) {
+        float tolerance,float spacingWeight,float resourceWeight,float depthWeight) {
     auto* cache=static_cast<CScriptManager::STypeInfoCache*>(asGetActiveContext()->GetEngine()->GetUserData());
-    const auto points=battle->GetDistributedRoute(from,to,axisFrom,axisTo,cls,share,seats,tolerance,spacingWeight,resourceWeight);
+    const auto points=battle->GetDistributedRoute(from,to,axisFrom,axisTo,cls,share,seats,
+        tolerance,spacingWeight,resourceWeight,depthWeight);
     auto* array=CScriptArray::Create(cache->vec3Array,static_cast<asUINT>(points.size()));
     for(asUINT i=0;i<array->GetSize();++i)*static_cast<AIFloat3*>(array->At(i))=points[i];
     return array;
@@ -1846,7 +1847,7 @@ void CInitScript::RegisterMgr()
     r = engine->RegisterObjectMethod("CBattleAnalysis", "float GetAllyAssetCost(int) const", asMETHOD(CBattleAnalysis, GetAllyAssetCost), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "float AmphThreat(const AIFloat3& in) const", asMETHOD(CBattleAnalysis, AmphThreat), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CBattleAnalysis", "array<AIFloat3>@ GetTerrainRoute(const AIFloat3& in, const AIFloat3& in, int, float, float, float, float)", asFUNCTION(CBattleAnalysis_GetTerrainRoute), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-    r=engine->RegisterObjectMethod("CBattleAnalysis","array<AIFloat3>@ GetDistributedRoute(const AIFloat3& in, const AIFloat3& in, const AIFloat3& in, const AIFloat3& in, int, float, int, float, float, float)",asFUNCTION(CBattleAnalysis_GetDistributedRoute),asCALL_CDECL_OBJFIRST);ASSERT(r>=0);
+    r=engine->RegisterObjectMethod("CBattleAnalysis","array<AIFloat3>@ GetDistributedRoute(const AIFloat3& in, const AIFloat3& in, const AIFloat3& in, const AIFloat3& in, int, float, int, float, float, float, float)",asFUNCTION(CBattleAnalysis_GetDistributedRoute),asCALL_CDECL_OBJFIRST);ASSERT(r>=0);
     r=engine->RegisterObjectMethod("CBattleAnalysis","bool SetFrontLane(const array<AIFloat3>@, float)",asFUNCTION(CBattleAnalysis_SetFrontLane),asCALL_CDECL_OBJFIRST);ASSERT(r>=0);
     // D-358 corridor table (read-only; the field job publishes it a few seconds into the game)
     r=engine->RegisterObjectMethod("CBattleAnalysis","int CorridorRevision() const",asMETHOD(CBattleAnalysis,CorridorRevision),asCALL_THISCALL);ASSERT(r>=0);

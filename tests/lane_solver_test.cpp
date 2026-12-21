@@ -193,6 +193,22 @@ static void TestDistributedCoverage() {
     t.pass[L_NAVAL].assign(t.height.size(),1);t.height.assign(t.height.size(),-100);
     const auto sea=Solver(t).DistributedRoute(start,end,start,end,L_NAVAL,1.f/6,3,.15f,32.f,0.f,{});
     Require(!sea.empty() && at(sea,32)<10,"same coverage geometry generates naval lanes");
+    t.height.assign(t.height.size(),-160.f);
+    for(int x=20;x<=44;++x)t.height[20*t.gw+x]=-8.f;
+    std::vector<Point> shallowMex;
+    for(int x=8;x<56;x+=4)shallowMex.push_back({float(x*64+32),0,1312});
+    const auto shallow=Solver(t).DistributedRoute(start,end,start,end,L_NAVAL,.5f,3,.15f,0.f,4.f,shallowMex,0.f);
+    const auto deep=Solver(t).DistributedRoute(start,end,start,end,L_NAVAL,.5f,3,.15f,0.f,4.f,shallowMex,4.f);
+    const int shallowCells=int(std::count_if(shallow.begin(),shallow.end(),
+        [&](int c){return c/t.gw==20;}));
+    const int deepCells=int(std::count_if(deep.begin(),deep.end(),
+        [&](int c){return c/t.gw==20;}));
+    Require(deepCells<shallowCells,"deep water preference resists a shallow mex detour");
+    for(int c=0;c<int(t.height.size());++c)t.height[c]=-160.f;
+    std::vector<Point> deepMex={{1056,0,800},{1696,0,800},{2336,0,800}};
+    const auto noMex=Solver(t).DistributedRoute(start,end,start,end,L_NAVAL,.5f,3,.15f,0.f,0.f,{},4.f);
+    const auto followsDeepMex=Solver(t).DistributedRoute(start,end,start,end,L_NAVAL,.5f,3,.15f,0.f,1.5f,deepMex,4.f);
+    Require(at(followsDeepMex,20)<at(noMex,20)-2,"deep mex chain smooths the route into its corridor");
     for(int z=0;z<t.gh;++z)t.pass[L_NAVAL][z*t.gw+30]=0;
     Require(Solver(t).DistributedRoute(start,end,start,end,L_NAVAL,.5f,3,.15f,32.f,0.f,{}).empty(),"disconnected water has no invented route");
 }

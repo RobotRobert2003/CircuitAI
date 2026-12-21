@@ -59,10 +59,15 @@ namespace MexClaim {
     string widgetLast;
 
     bool Enabled() { return Global::RoleSettings::MexClaim::TheatresEnabled && Global::RoleSettings::MexOwnershipEnabled; }
+    AiRole ClaimRole() {
+        return Global::AISettings::Role==AiRole::TACTICAL
+            && SeaLayout::PolicyActive() ? AiRole::SEA
+            : Global::AISettings::Role;
+    }
 
     float HomeRadius()
     {
-        if (Global::AISettings::Role == AiRole::SEA && Global::RoleSettings::Sea::HomeMexRadius > 0.0f)
+        if (ClaimRole() == AiRole::SEA && Global::RoleSettings::Sea::HomeMexRadius > 0.0f)
             return Global::RoleSettings::Sea::HomeMexRadius;
         return Global::RoleSettings::MexClaim::HomeRadius;
     }
@@ -264,7 +269,7 @@ namespace MexClaim {
     {
         MexClaimData c;
         if (!Global::Map::MapResolved || !Global::Map::HasStart) return c;
-        const AiRole role = Global::AISettings::Role;
+        const AiRole role = ClaimRole();
         const string side = Global::AISettings::Side;
         c.groundDef = GroundDef(side);
         c.classDef = ClassDef(role, side);

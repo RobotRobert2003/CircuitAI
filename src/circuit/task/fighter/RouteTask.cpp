@@ -456,30 +456,7 @@ bool CRouteTask::SetSeaTarget(int id) { return SetPriorityTarget(id, false); }
 bool CRouteTask::SetNavalTarget(int id) { return SetPriorityTarget(id, true); }
 bool CRouteTask::SetNavalAttack(int id)
 {
-    if (!seaControl || id < 0) return false;
-    CCircuitAI* circuit = manager->GetCircuit();
-    CEnemyInfo* enemy = circuit->GetEnemyInfo(id);
-    if (enemy == nullptr || enemy->GetCircuitDef() == nullptr || !enemy->IsInRadarOrLOS()
-        || enemy->GetCircuitDef()->IsAbleToFly() || enemy->GetUnit() == nullptr) return false;
-    const auto data = enemy->GetData()->GetData();
-    if (data.losStatus & (SEnemyData::LosMask::HIDDEN | SEnemyData::LosMask::NEUTRAL
-        | SEnemyData::LosMask::DYING | SEnemyData::LosMask::DEAD)) return false;
-
-    if (seaTarget >= 0) {
-        for (CCircuitUnit* unit : units) IssuePriorityTarget(unit, -1, navalTarget, landTarget);
-        seaTarget = -1;
-        landTarget = false;
-    }
-    const int timeout = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
-    for (CCircuitUnit* unit : units) {
-        if (!unit->GetCircuitDef()->HasSubToWater() && !unit->GetCircuitDef()->HasSurfToWater()
-            && !unit->GetCircuitDef()->HasSurfToLand() && !unit->GetCircuitDef()->HasSubToLand()) continue;
-        TRY_UNIT(circuit, unit,
-            unit->GetUnit()->Attack(enemy->GetUnit(),
-                UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);
-        )
-    }
-    return true;
+    return SetPriorityTarget(id, true);
 }
 
 void CRouteTask::IssuePriorityTarget(CCircuitUnit* unit, int id, bool naval, bool land)

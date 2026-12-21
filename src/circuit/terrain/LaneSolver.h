@@ -101,7 +101,7 @@ public:
     std::vector<int> DistributedRoute(const Point& from, const Point& to,
         const Point& axisFrom, const Point& axisTo, int cls, float share, int seats,
         float tolerance, float spacingWeight, float resourceWeight,
-        const std::vector<Point>& resources) const;
+        const std::vector<Point>& resources, float depthWeight = 0.f) const;
     // Point-to-point terrain route, with policy-supplied travel costs and threat ceiling.
     // Empty means unreachable; never snap either end across an impassable cell.
     std::vector<int> PointRoute(const Point& from, const Point& to, int cls, const Grid& threat,

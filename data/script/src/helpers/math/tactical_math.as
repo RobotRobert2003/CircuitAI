@@ -3,6 +3,11 @@ namespace TacticalMath {
     const int ProductConstructor = 1;
     const int ProductFastAssault = 2;
 
+    bool BoatPathRoll(int draw,float chance) {
+        const float bounded=chance<0.0f ? 0.0f : chance>1.0f ? 1.0f : chance;
+        return draw>=0 && draw<1000 && draw<int(bounded*1000.0f);
+    }
+
     int ConstructorTarget(int combatUnits, int openingCombat, int openingConstructors,
         int combatPerConstructor, int maximumConstructors) {
         if (maximumConstructors<=0) return 0;
@@ -39,6 +44,33 @@ namespace TacticalMath {
 
     bool StartLandGantry(bool economicGate,int standingGantries,int unfinishedGantries) {
         return economicGate && standingGantries<=0 && unfinishedGantries<=0;
+    }
+
+    bool RetireBoatT2Lab(bool boatPath,int completedConstructors,int target,
+        bool alreadyRetired) {
+        return boatPath && !alreadyRetired && target>0
+            && completedConstructors>=target;
+    }
+
+    bool T3SignatureDue(int hovers,int signatures,int hoversPerSignature) {
+        const int ratio=hoversPerSignature>0 ? hoversPerSignature : 1;
+        const int committedSignatures=signatures>0 ? signatures : 0;
+        const int inBlock=hovers-committedSignatures*ratio;
+        return inBlock>=ratio;
+    }
+
+    int T3HoverBatchSize(int hovers,int signatures,int hoversPerSignature,
+        int minimum,int maximum,int randomValue) {
+        const int ratio=hoversPerSignature>0 ? hoversPerSignature : 1;
+        const int committedSignatures=signatures>0 ? signatures : 0;
+        const int inBlock=hovers-committedSignatures*ratio;
+        const int remaining=inBlock<0 ? ratio : ratio-inBlock;
+        const int lower=minimum>0 ? minimum : 1;
+        const int upper=maximum>=lower ? maximum : lower;
+        const int selected=randomValue<lower ? lower
+            : randomValue>upper ? upper : randomValue;
+        if(remaining<=0) return 0;
+        return selected<remaining ? selected : remaining;
     }
 
     int AmphibiousWaveSize(float metalIncome,int minimum,int maximum,

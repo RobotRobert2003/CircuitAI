@@ -20,19 +20,21 @@ static constexpr int NB[8][2] = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{
 std::vector<int> Solver::DistributedRoute(const Point& from, const Point& to,
         const Point& axisFrom, const Point& axisTo, int cls, float share, int seats,
         float tolerance, float spacingWeight, float resourceWeight,
-        const std::vector<Point>& resources) const {
+        const std::vector<Point>& resources, float depthWeight) const {
     const auto inside=[&](const Point& p) { return std::isfinite(p.x) && std::isfinite(p.z)
         && p.x>=0 && p.z>=0 && p.x<gw*cellSize && p.z<gh*cellSize; };
     const float length=axisFrom.distance2D(axisTo);
     if(!inside(from) || !inside(to) || !std::isfinite(length) || length<cellSize
         || cls<0 || cls>=_LANE_CLASSES_ || seats<1 || seats>64
         || !std::isfinite(share) || share<0 || share>1 || !std::isfinite(tolerance)
-        || !std::isfinite(spacingWeight) || !std::isfinite(resourceWeight)) return {};
+        || !std::isfinite(spacingWeight) || !std::isfinite(resourceWeight)
+        || !std::isfinite(depthWeight)) return {};
     const int origin=Cell(from), goal=Cell(to), n=gw*gh;
     if(!pass[cls][origin] || !pass[cls][goal]) return {};
     tolerance=std::clamp(tolerance,0.f,.45f);
     spacingWeight=std::clamp(spacingWeight,0.f,64.f);
     resourceWeight=std::clamp(resourceWeight,0.f,4.f);
+    depthWeight=std::clamp(depthWeight,0.f,4.f);
     const float ax=(axisTo.x-axisFrom.x)/length, az=(axisTo.z-axisFrom.z)/length;
     const auto forward=[&](int c) { const auto p=CellPos(c); return (p.x-axisFrom.x)*ax+(p.z-axisFrom.z)*az; };
     const auto sideways=[&](int c) { const auto p=CellPos(c); return -(p.x-axisFrom.x)*az+(p.z-axisFrom.z)*ax; };
@@ -88,8 +90,15 @@ std::vector<int> Solver::DistributedRoute(const Point& from, const Point& to,
         const float progress=std::clamp(forward(c)/length,0.f,1.f);
         const float fade=std::min(1.f,std::min(progress,1.f-progress)*8.f);
         const float deviation=std::max(0.f,std::abs(sideways(c)-ideal[b])/width[b]-tolerance);
-        const float resource=float(std::max(0,6-resourceDistance[c]))/6.f;
-        penalty[c]=(1.f+spacingWeight*fade*deviation*deviation)/(1.f+resourceWeight*resource);
+        const float shallow=cls==L_NAVAL
+            ? std::clamp(1.f-std::max(0.f,-height[c])/128.f,0.f,1.f) : 0.f;
+        float resource=float(std::max(0,6-resourceDistance[c]))/6.f;
+        // Strategic NAVAL lanes may follow deep-water mex chains, but shallow
+        // shelf mexes must not pull a lane into the long shore detours.
+        if(cls==L_NAVAL && depthWeight>0.f) resource*=1.f-shallow;
+        const float depth=1.f+depthWeight*shallow*shallow;
+        penalty[c]=(1.f+spacingWeight*fade*deviation*deviation)*depth
+            /(1.f+resourceWeight*resource);
     }
     Grid distance;std::vector<int> previous;SearchWorkspace search;
     DijkstraMulti({goal},penalty,cls,nullptr,distance,previous,true,0.f,nullptr,0.f,true,nullptr,origin,&search);

@@ -31,6 +31,9 @@
 #include "angelscript/add_on/scripthelper/scripthelper.h"
 #include <cstdlib>
 #include "angelscript/add_on/aatc/aatc.hpp"
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -45,6 +48,30 @@
 namespace circuit {
 
 using namespace springai;
+
+namespace {
+class ByteCodeStream final : public asIBinaryStream {
+public:
+	explicit ByteCodeStream(std::vector<unsigned char>& bytes) : data(bytes) {}
+	int Read(void* ptr,asUINT size) override {
+		if (offset+size>data.size()) return -1;
+		std::memcpy(ptr,data.data()+offset,size);
+		offset+=size;
+		return 0;
+	}
+	int Write(const void* ptr,asUINT size) override {
+		const auto old=data.size();
+		data.resize(old+size);
+		std::memcpy(data.data()+old,ptr,size);
+		return 0;
+	}
+private:
+	std::vector<unsigned char>& data;
+	std::size_t offset=0;
+};
+std::mutex byteCodeMutex;
+std::unordered_map<std::string,std::vector<unsigned char>> byteCodeCache;
+}
 
 /*
  * D-114 (the owner's game crashed in the script engine, build98: asBC_FREE
@@ -272,6 +299,19 @@ bool CScriptManager::Load(const char* modname, const std::string& subdir, const 
 	}
 
 	circuit->LOG("Load script: %s", (dirname + filename).c_str());
+	const std::string cacheKey=dirname+filename+"|"+modname;
+	{
+		std::lock_guard lock(byteCodeMutex);
+		const auto cached=byteCodeCache.find(cacheKey);
+		if(cached!=byteCodeCache.end()) {
+			ByteCodeStream input(cached->second);
+			auto* module=engine->GetModule(modname,asGM_ONLY_IF_EXISTS);
+			if(module!=nullptr && module->LoadByteCode(&input)==0) {
+				circuit->LOG("Load cached script bytecode: %s", cacheKey.c_str());
+				return true;
+			}
+		}
+	}
 	r = builder.AddSectionFromFile((dirname + filename).c_str());
 	if (r < 0) {
 		// The builder wasn't able to load the string. Maybe some
@@ -285,6 +325,15 @@ bool CScriptManager::Load(const char* modname, const std::string& subdir, const 
 		// compilation errors that were listed in the output stream.
 		circuit->LOG("Script: Fix compilation errors!");
 		return false;
+	}
+	auto* module=engine->GetModule(modname,asGM_ONLY_IF_EXISTS);
+	if(module!=nullptr) {
+		std::vector<unsigned char> bytes;
+		ByteCodeStream output(bytes);
+		if(module->SaveByteCode(&output,false)==0) {
+			std::lock_guard lock(byteCodeMutex);
+			byteCodeCache.emplace(cacheKey,std::move(bytes));
+		}
 	}
 	return true;
 }

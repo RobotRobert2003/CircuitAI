@@ -122,8 +122,8 @@ void CDefendTask::Start(CCircuitUnit* unit)
 		// Standoff hulls acquire fire targets only through SET_TARGET. FIGHT
 		// is retained for legacy/land squads, but would independently target
 		// nearby ships and override naval kite decisions.
-		if (unit->GetCircuitDef()->GetStandoff() > 0.f
-				&& (unit->GetCircuitDef()->IsFloater() || unit->GetCircuitDef()->IsSurfer())) {
+		if (unit->GetCircuitDef()->IsFloater() || unit->GetCircuitDef()->IsSurfer()
+				|| unit->GetCircuitDef()->IsSubmarine()) {
 			unit->CmdMoveTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
 					circuit->GetLastFrame() + FRAMES_PER_SEC * 60);
 		} else {

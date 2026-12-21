@@ -104,6 +104,10 @@ int main()
 	assert(circuit::naval_formation::Columns(1,5)==1);
 	assert(circuit::naval_formation::Columns(7,5)==5);
 	assert(circuit::naval_formation::Columns(30,0)==1);
+	assert(circuit::naval_formation::ScriptOwnsCohesion(2,false,0.f));
+	assert(circuit::naval_formation::ScriptOwnsCohesion(0,true,1200.f));
+	assert(!circuit::naval_formation::ScriptOwnsCohesion(0,false,1200.f));
+	assert(!circuit::naval_formation::ScriptOwnsCohesion(0,true,0.f));
 	assert(circuit::naval_formation::AdvanceFraction(0.f,500.f)==1.f);
 	assert(circuit::naval_formation::AdvanceFraction(400.f,500.f)==1.f);
 	assert(circuit::naval_formation::AdvanceFraction(1000.f,500.f)==.5f);

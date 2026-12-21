@@ -126,6 +126,10 @@ namespace Military {
 
 	IUnitTask@ AiMakeTask(CCircuitUnit@ u)
 	{
+        if(Global::AISettings::Role==AiRole::TACTICAL) {
+            IUnitTask@ tacticalMuster=TacticalMuster::MilitaryTask(u);
+            if(tacticalMuster !is null) return tacticalMuster;
+        }
         IUnitTask@ reservedDefense=DefensiveGroups::RecruitTask(u);
         if (reservedDefense !is null) return reservedDefense;
         if(u !is null && CommanderGroup::Owns(u.id)) return CommanderGroup::Work(u);

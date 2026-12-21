@@ -6,6 +6,10 @@ namespace RoleSettings {
 namespace Tactical {
             bool FactoryLayoutsEnabled = true;
             int FactorySupportRows = 3;
+            float MusterRadius = 384.0f;
+            float BoatPathChance = 0.5f;
+            int BoatT1Shipyards = 1;
+            int BoatT2Shipyards = 1;
             bool EcoPad = true;                 // reuse FRONT's compact 16-turret / 4-AFUS native blueprint
             // Local recovery is used only when native opening selection waits
             // without a factory task. Keep normal productive openings intact.
@@ -51,6 +55,9 @@ namespace Tactical {
             int MaxLandGantries = 1;
             int T3HoverGroupSize = 10;
             int T3SignatureEvery = 2; // one 10-hover batch, then one signature
+            int T3HoversPerSignature = 20;
+            int T3HoverBatchMinimum = 5;
+            int T3HoverBatchMaximum = 10;
             // T2 amphibious combat leaves in complete production waves. These
             // are the only T2 vehicle products TACTICAL recruits.
             int AmphibiousWaveMinimum = 5;

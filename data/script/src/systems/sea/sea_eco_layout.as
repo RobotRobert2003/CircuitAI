@@ -17,6 +17,7 @@ namespace SeaEcoLayout {
     array<Block@> blocks;
     dictionary exits;
     int direction=0, cursor=0, nextSearch=0;
+    int failedCompactSweeps=0;
     bool ready=false;
     void Save(uint i) {
         Block@ b=blocks[i]; const string key="sea.eco."+i;
@@ -40,7 +41,7 @@ namespace SeaEcoLayout {
     }
     void Reset() {
         ready=false; blocks.resize(0); exits.deleteAll(); cursor=0; nextSearch=0; backoff=10; dynamic=false; dynamicCursor=0;
-        templateCursor=0; nextTemplate=0; failedSweeps=0; SeaEcoPad::Reset();
+        templateCursor=0; nextTemplate=0; failedSweeps=0; failedCompactSweeps=0; SeaEcoPad::Reset();
     }
     void Init() {
         if (ready) return;
@@ -78,6 +79,28 @@ namespace SeaEcoLayout {
         return name==UnitHelpers::GetNavalFusionNameForSide(side)
             || name==UnitHelpers::GetNavalEnergyConverterNameForSide(side)
             || name==UnitHelpers::GetAdvNavalEnergyConverterNameForSide(side);
+    }
+    int StandingReservations(int zone,int group,CCircuitDef@ definition) {
+        if(zone<=0 || definition is null)return 0;
+        array<int> ids;
+        aiTerrainMgr.GetScopedReservationIds(zone,group,definition,ids);
+        int standing=0;
+        for(uint i=0;i<ids.length();++i)
+            if(aiTerrainMgr.GetReservationState(ids[i])==3)++standing;
+        return standing;
+    }
+    bool CompactComplete(Block@ b) {
+        if(b is null || b.zone<=0 || b.fusionBand>0 || b.fusion<0
+            || aiTerrainMgr.GetReservationState(b.fusion)!=3)return false;
+        CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(
+            Global::AISettings::Side));
+        if(StandingReservations(b.zone,b.group,nano)!=aiTerrainMgr.GetGroupCount(b.group,false))return false;
+        CCircuitDef@ converter=ai.GetCircuitDef(UnitHelpers::GetAdvNavalEnergyConverterNameForSide(
+            Global::AISettings::Side));
+        int standing=StandingReservations(b.zone,0,converter);
+        for(uint i=0;i<b.annex.length();++i)
+            standing+=StandingReservations(b.annex[i],0,converter);
+        return standing>=2;
     }
     float Project(const AIFloat3 &in p, const AIFloat3 &in origin, int facing) {
         if (facing==1) return p.x-origin.x;
@@ -138,24 +161,39 @@ namespace SeaEcoLayout {
     bool TryBlock(const AIFloat3 &in p, const AIFloat3 &in harbor, CCircuitDef@ nano, CCircuitDef@ fusion, int n, bool shrunk) {
         if (aiBattle.Height(p)>=0) { ++failures[0]; return false; }
         if (aiBattle.SurfThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat) { ++failures[1]; return false; }
-        const float depth=float(nano.GetFootprintZ()*n)*16.0f;
-        const float half=AiMax(shrunk ? 240.0f : 320.0f,depth*.5f+192.0f);
+        const bool horizontal=direction%2==1;
+        const float nanoWidth=float(horizontal ? nano.GetFootprintZ()*n : nano.GetFootprintX()*n)*16.0f;
+        const float depth=float(horizontal ? nano.GetFootprintX()*n : nano.GetFootprintZ()*n)*16.0f;
+        const float fusionWidth=float(horizontal ? fusion.GetFootprintZ() : fusion.GetFootprintX())*16.0f;
+        const float fusionDepth=float(horizontal ? fusion.GetFootprintX() : fusion.GetFootprintZ())*16.0f;
+        const float halfAcross=SeaMath::CompactPadHalfAcross(
+            nanoWidth,fusionWidth,Global::RoleSettings::Sea::CompactPadClearance);
+        const float halfAlong=SeaMath::CompactPadHalfAlong(
+            depth,fusionDepth,Global::RoleSettings::Sea::CompactPadFusionGap,
+            Global::RoleSettings::Sea::CompactPadClearance);
+        const float half=AiMax(halfAcross,halfAlong);
         // KI-658: the n x n turret band must stand on wholly free ground, so
         // test that rectangle read-only first (O(band cells), no reservation,
         // no log). Most failing candidates used to reserve a zone, lay a band
         // and release both.
-        if (!aiTerrainMgr.CanReserveArea(p,direction,float(nano.GetFootprintX()*n)*8.0f,depth*.5f)) { ++failures[4]; return false; }
+        if (!aiTerrainMgr.CanReserveArea(p,direction,nanoWidth*.5f,depth*.5f)) { ++failures[4]; return false; }
         SeaLayout::PathState@ paths=SeaLayout::Baseline(harbor); // D-343: before this candidate reserves
         Block b; b.centre=p; b.harbor=harbor; b.half=half;
+        b.halfAcross=halfAcross; b.halfAlong=halfAlong;
         // D-343: a zone touching a teammate's reservation shrinks until it no
         // longer does, instead of being refused; it never covers allied ground.
-        b.zone=Global::RoleSettings::Sea::ZoneAroundAllies ? aiTerrainMgr.ReserveZoneAroundAllies(p,direction,half,half)
-            : aiTerrainMgr.ReserveZone(p,direction,half,half,false);
+        const AIFloat3 zoneCentre=LayoutHelpers::Offset(p,direction,0,
+            -SeaMath::CompactPadCentreBack(fusionDepth,Global::RoleSettings::Sea::CompactPadFusionGap));
+        b.zone=Global::RoleSettings::Sea::ZoneAroundAllies
+            ? aiTerrainMgr.ReserveZoneAroundAllies(zoneCentre,direction,halfAcross,halfAlong)
+            : aiTerrainMgr.ReserveZone(zoneCentre,direction,halfAcross,halfAlong,false);
         if (b.zone<=0) { ++failures[3]; return false; }
         b.group=aiTerrainMgr.LayBand(b.zone,nano,LayoutHelpers::Offset(p,direction,0,depth*.5f),direction,n,n,0,false,true,false,0);
         if (b.group>0 && aiTerrainMgr.GetGroupCount(b.group,false)==n*n)
             b.fusion=aiTerrainMgr.PackNearGroup(b.zone,fusion,b.group,direction,
-                LayoutHelpers::Offset(p,direction,0,-half*.7f),nano.GetBuildDistance()*.8f,0,0);
+                LayoutHelpers::Offset(p,direction,0,-SeaMath::CompactPadFusionOffset(
+                    depth,fusionDepth,Global::RoleSettings::Sea::CompactPadFusionGap)),
+                nano.GetBuildDistance()*.8f,0,0);
         int reason=-1;
         if (b.group<=0 || aiTerrainMgr.GetGroupCount(b.group,false)!=n*n) reason=4;
         else if (b.fusion<0) reason=5;
@@ -164,8 +202,10 @@ namespace SeaEcoLayout {
         else if (SeaLayout::NewlyBlocked(paths,harbor)) reason=8;
         if (reason>=0) { ++failures[reason]; aiTerrainMgr.ReleaseZone(b.zone); return false; }
         blocks.insertLast(b); SeaLayout::geometryFrame=-1; SeaLayout::Invalidate(); Save(blocks.length()-1);
+        failedCompactSweeps=0;
         GenericHelpers::LogUtil("[SEA][EcoBlock] planned"+(shrunk || dynamic ? " dynamic" : "")+" centre="+int(p.x)+","+int(p.z)+" harbor="+int(harbor.x)+","+int(harbor.z)
-            +" facing="+direction+" turrets="+(n*n)+" fusion="+b.fusion,1);
+            +" facing="+direction+" turrets="+(n*n)+" fusion="+b.fusion
+            +" envelope="+int(halfAcross*2)+"x"+int(halfAlong*2),1);
         dynamic=false; dynamicCursor=0; backoff=10;
         return true;
     }
@@ -368,6 +408,7 @@ namespace SeaEcoLayout {
                 if (size<2) {
                     // KI-658: a full failed sweep backs off 10, 20, 40, then 80 s;
                     // a planned block resets it.
+                    ++failedCompactSweeps;
                     dynamic=false; dynamicCursor=0; cursor=0; nextSearch=ai.frame+backoff*SECOND;
                     backoff=AiMin(80,backoff*2);
                     if (ai.frame-exhaustedLog>60*SECOND) {
@@ -384,7 +425,7 @@ namespace SeaEcoLayout {
             }
             return false;
         }
-        const float depth=float(nano.GetFootprintZ()*n)*16.0f;
+        const float depth=float(direction%2==1 ? nano.GetFootprintX()*n : nano.GetFootprintZ()*n)*16.0f;
         const float half=AiMax(320.0f,depth*.5f+192.0f);
         for (int k=0;k<8;++k) {
             const int c=cursor++;
@@ -398,6 +439,7 @@ namespace SeaEcoLayout {
                     cursor=0;
                     if (Global::RoleSettings::Sea::DynamicTurrets) { dynamic=true; dynamicCursor=0; nextSearch=ai.frame+SECOND; }
                     else {
+                        ++failedCompactSweeps;
                         nextSearch=ai.frame+backoff*SECOND; backoff=AiMin(80,backoff*2);
                         // KI-657: say when the whole grid failed. Once a minute at most.
                         if (ai.frame-exhaustedLog>60*SECOND) {
@@ -425,6 +467,7 @@ namespace SeaEcoLayout {
             if (zone>0) { exits.set(""+factory.id,zone); aiTerrainMgr.SetLayoutInt(key,zone); }
         }
         bool any=false, templateReserved=false;
+        int compactBlocks=0, compactComplete=0;
         for (uint i=0;i<blocks.length();++i) {
             Block@ b=blocks[i]; if (b.zone==0) continue;
             if (!b.active && (b.fusionBand>0 ? aiTerrainMgr.GetZoneActivationState(b.zone)==1
@@ -435,11 +478,20 @@ namespace SeaEcoLayout {
             }
             any=true;
             templateReserved=templateReserved || b.fusionBand>0;
+            if(b.fusionBand==0) {
+                ++compactBlocks;
+                if(CompactComplete(b)) ++compactComplete;
+            }
         }
-        if (Harbor().x>=0 && !templateReserved) Preplan();
-        // owner 2026-12-13: the FRONT-style pad once the template has failed (sea_eco_pad.as)
-        SeaEcoPad::Tick(failedSweeps,templateReserved);
-        if (!any && !Global::RoleSettings::Sea::T2EconomyTemplate) Plan();
+        if (Harbor().x>=0 && !templateReserved && Preplan()) any=true;
+        // The compact 2x2 block is the second geometry owner. The FRONT-style
+        // 2x8/4x4 pad is admissible only after both searches have failed.
+        SeaEcoPad::Tick(failedSweeps,failedCompactSweeps,any);
+        const bool compactDue=failedSweeps>=Global::RoleSettings::Sea::EcoPadAfterSweeps;
+        const bool compactClosed=compactBlocks>0 && compactComplete==compactBlocks;
+        if ((!any || compactClosed) && compactBlocks<Global::RoleSettings::Sea::CompactPadMaxBlocks
+            && !SeaEcoPad::Active()
+            && (!Global::RoleSettings::Sea::T2EconomyTemplate || compactDue)) Plan();
     }
     IUnitTask@ Nano(CCircuitUnit@ u, Block@ b, CCircuitDef@ work, bool preparing=false, int minimum=0) {
         CCircuitDef@ nano=ai.GetCircuitDef(UnitHelpers::GetT1NavalNanoNameForSide(Global::AISettings::Side));
@@ -513,6 +565,13 @@ namespace SeaEcoLayout {
         return -1;
     }
     int nextAnnex=0, annexCursor=0;
+    bool CompactReserved() {
+        for (uint i=0;i<blocks.length();++i) {
+            Block@ b=blocks[i];
+            if (b.zone>0 && b.fusionBand==0 && b.fusion>=0) return true;
+        }
+        return false;
+    }
     IUnitTask@ PlaceTemplate(CCircuitUnit@ u, CCircuitDef@ d, Task::BuildType kind, bool reactor, bool& out held) {
         held=false;
         // A live but temporarily blocked pin (-2) is not evidence that we
@@ -566,11 +625,10 @@ namespace SeaEcoLayout {
             bool held=false;
             IUnitTask@ task=PlaceTemplate(u,d,kind,reactor,held);
             if (task !is null || held) return task;
-            // With the fallback pad planned, the pad is the geometry owner (sea_eco_pad.as).
-            if (SeaEcoPad::Active()) return SeaEcoPad::Place(u,d,kind);
-            if (PlanTemplate(u)) return PlaceTemplate(u,d,kind,reactor,held);
-            // T2 conversion and reactors have one exact geometry owner.
-            return null;
+            if (!SeaEcoPad::Active() && !CompactReserved() && PlanTemplate(u)) {
+                @task=PlaceTemplate(u,d,kind,reactor,held);
+                if (task !is null || held) return task;
+            }
         }
         for (uint i=0;i<blocks.length();++i) {
             Block@ b=blocks[i]; if (b.zone==0 || (t2 && b.fusionBand>0)) continue;
@@ -612,6 +670,8 @@ namespace SeaEcoLayout {
                 return task;
             }
         }
+        if (t2 && Global::RoleSettings::Sea::T2EconomyTemplate && SeaEcoPad::Active())
+            return SeaEcoPad::Place(u,d,kind);
         Plan(); return null;
     }
 }

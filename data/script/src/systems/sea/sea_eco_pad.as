@@ -3,8 +3,9 @@
 //   energy converters."
 // Supreme Isthmus 12-12 (Cortex SEA): every sweep of the T2 eco template (sea_eco_layout.as PlanTemplate) failed
 // for the whole game, and T2EconomyTemplate makes naval fusions and advanced naval converters template-only, so
-// the AI built no fusion and no T2 converter. Once EcoPadAfterSweeps template sweeps have failed and no template
-// block stands, this pad is planned instead with the same native blueprint FRONT uses
+// the AI built no fusion and no T2 converter. After EcoPadAfterSweeps template sweeps fail, SEA first attempts
+// its compact 2x2 turret / one fusion / converter blocks. Only after those compact searches also fail and no
+// economy block stands is this pad planned with the same native blueprint FRONT uses
 // (aiTerrainMgr.PlanEconomyPad, src/circuit/terrain/EconomyPad.h): a 16-turret block of Naval Construction
 // Turrets, 4 x 4 or 2 x 8 (whichever fits, every facing and side), a 2 x 2 reactor block of naval fusions flush
 // against it, and the requisite advanced naval converter bays (EcoPadConverterShare of four fusions' energy) flush
@@ -424,17 +425,19 @@ namespace SeaEcoPad {
 
     // ---- tick (SeaEcoLayout::Tick, every second) ------------------------------------------------------------
     int statusLog = -100000, printAfter = -1;
-    void Tick(int failedSweeps, bool templateStands)
+    void Tick(int failedSweeps, int failedCompactSweeps, bool geometryReserved)
     {
         if (!On()) return;
         Load();
         if (zone <= 0) {
-            if (givenUp || templateStands) return;
+            if (givenUp || geometryReserved) return;
+            if (!SeaMath::EconomyPadFallbackReady(failedSweeps,Global::RoleSettings::Sea::EcoPadAfterSweeps,
+                failedCompactSweeps,Global::RoleSettings::Sea::EcoPadAfterCompactSweeps,false)) return;
             if (!fired) {
-                if (failedSweeps < Global::RoleSettings::Sea::EcoPadAfterSweeps) return;
                 fired = true; firedFrame = ai.frame; aiTerrainMgr.SetLayoutInt(PAD + ".fired", 1);
                 GenericHelpers::LogUtil("[SEA][Pad] FALLBACK FIRED at " + Clock(ai.frame) + ": the T2 eco template failed "
-                    + failedSweeps + " sweeps (" + SeaEcoLayout::TemplateFailureSummary() + " )", 1);
+                    + failedSweeps + " sweeps and the compact pad failed " + failedCompactSweeps
+                    + " sweeps (" + SeaEcoLayout::TemplateFailureSummary() + " )", 1);
             }
             Plan();
             return;

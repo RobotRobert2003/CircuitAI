@@ -177,6 +177,11 @@ namespace SeaEconomy {
         return side=="armada" ? "armcs" : side=="cortex" ? "corcs" : "legnavyconship";
     }
     bool Yard(const CCircuitDef@ d) { return d !is null && (UnitHelpers::IsT1Shipyard(d.GetName()) || UnitHelpers::IsT2Shipyard(d.GetName())); }
+    int CompletedNavalFusions(const string &in side) {
+        CCircuitDef@ fusion=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(side));
+        return fusion is null ? 0
+            : AiMax(0,fusion.count-aiBuilderMgr.GetUnfinishedCount(fusion));
+    }
     // Support eligibility is broader than shipyard tech and relocation policy.
     bool SupportedFactory(const CCircuitDef@ d) {
         if (d is null) return false;

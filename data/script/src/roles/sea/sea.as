@@ -22,26 +22,45 @@ namespace RoleSea {
         bool DonatedThird = false;
 
         // Return true if the def represents a T2 sea constructor submarine
-        bool IsT2SeaConstructor(const CCircuitDef@ d) {
-            if (d is null) return false;
-            const string n = d.GetName();
-            // T2 sea constructors (BAR): armacsub/coracsub; Legion reuses Cortex variant
-            return (n == "armacsub" || n == "coracsub");
-        }
+        bool IsT2SeaConstructor(const CCircuitDef@ d) { return SeaConstructor::IsT2(d); }
 
         // Attempt to donate a unit to the lead team; logs and guards
-        void TryDonate(CCircuitUnit@ u) {
-            if (u is null) return;
+        bool TryDonate(CCircuitUnit@ u) {
+            if (u is null) return false;
             const int leader = ai.GetLeadTeamId();
             if (ai.teamId == leader) {
                 GenericHelpers::LogUtil("[SEA][Donate] We are the leader team; skip donation for unit id=" + u.id, 3);
-                return; // no-op when this AI is the leader
+                return true; // no-op when this AI is the leader
+            }
+            Team::Roster::Entry@ recipient=Team::Roster::Get(leader);
+            if(recipient is null || recipient.role!=AiRole::TECH) {
+                GenericHelpers::LogUtil("[SEA][Donate] lead team "+leader
+                    +" is not TECH; skip paired naval gift",2);
+                return true;
             }
 
-            array<CCircuitUnit@> give(1);
-            @give[0] = u; // valid handle this frame
+            CCircuitUnit@ support=Builder::secondaryT1SeaConstructor;
+            if (support is null) {
+                array<Id>@ owned=ai.GetOwnedUnitIds();
+                for (uint i=0;i<owned.length() && support is null;++i) {
+                    CCircuitUnit@ candidate=ai.GetTeamUnit(owned[i]);
+                    if(candidate !is null && SeaConstructor::IsT1(candidate.circuitDef)
+                        && candidate !is Builder::primaryT1SeaConstructor
+                        && candidate !is u) @support=candidate;
+                }
+            }
+            if(support is null) {
+                GenericHelpers::LogUtil("[SEA][Donate] defer T2 constructor "+u.id
+                    +": no spare T1 sea constructor for the paired gift",1);
+                return false;
+            }
+            array<CCircuitUnit@> give(2);
+            @give[0] = u;
+            @give[1] = support;
             ai.GiveUnits(give, leader);
-            GenericHelpers::LogUtil("[SEA][Donate] Transferred unit id=" + u.id + " to team " + leader, 2);
+            GenericHelpers::LogUtil("[SEA][Donate] Transferred T2 id=" + u.id
+                +" and support T1 id="+support.id+" to team "+leader,2);
+            return true;
         }
     }
 
@@ -51,29 +70,21 @@ namespace RoleSea {
 
     ******************************************************************************/
 
-    void Sea_Init() {
+    void Sea_ApplyCombatSettings() {
+        aiTerrainMgr.SetAllyZoneRange(Global::RoleSettings::Sea::AllyRange);
+        aiMilitaryMgr.quota.scout = Global::RoleSettings::Sea::MilitaryScoutCap;
+        aiMilitaryMgr.quota.attack = Global::RoleSettings::Sea::MilitaryAttackThreshold;
+        aiMilitaryMgr.quota.attackWait = Global::RoleSettings::Sea::MilitaryAttackWaitSeconds;
+        aiMilitaryMgr.quota.attackScale = Global::RoleSettings::Sea::MilitaryAttackScale;
+        aiMilitaryMgr.quota.raid.min = Global::RoleSettings::Sea::MilitaryRaidMinPower;
+        aiMilitaryMgr.quota.raid.avg = Global::RoleSettings::Sea::MilitaryRaidAvgPower;
+    }
+
+    void Sea_ActivatePolicy() {
         aiBuilderMgr.recoverConstruction = true;
         SeaInvasion::Init();
         SeaRecovery::Reset();
-        GenericHelpers::LogUtil("Sea role initialization logic executed", 2);
-
-        // Apply SEA role settings
-        aiTerrainMgr.SetAllyZoneRange(Global::RoleSettings::Sea::AllyRange);
-        // Change scout cap (unit count)
-        aiMilitaryMgr.quota.scout = Global::RoleSettings::Sea::MilitaryScoutCap;
-
-        // Change attack gate (power threshold, not a headcount)
-        aiMilitaryMgr.quota.attack = Global::RoleSettings::Sea::MilitaryAttackThreshold;
-
-        // Waves: reachable-threat bar and a wait cap (see Global::Military)
-        aiMilitaryMgr.quota.attackWait = Global::RoleSettings::Sea::MilitaryAttackWaitSeconds;
-        aiMilitaryMgr.quota.attackScale = Global::RoleSettings::Sea::MilitaryAttackScale;
-
-        // Change raid thresholds (power)
-        aiMilitaryMgr.quota.raid.min = Global::RoleSettings::Sea::MilitaryRaidMinPower; 
-        aiMilitaryMgr.quota.raid.avg = Global::RoleSettings::Sea::MilitaryRaidAvgPower; 
-
-        Sea_ApplyStartLimits();
+        SeaCombat::Init();
 
         // Missing factory metadata must be registered on this SEA instance,
         // not by changing shared profiles used by other roles.
@@ -105,6 +116,14 @@ namespace RoleSea {
             }
             GenericHelpers::LogUtil("[SEA] Applied default fire state=3 to T1 naval combat units", 3);
         }
+    }
+
+    void Sea_Init() {
+        GenericHelpers::LogUtil("Sea role initialization logic executed", 2);
+        Sea_ActivatePolicy();
+        Sea_ApplyCombatSettings();
+
+        Sea_ApplyStartLimits();
 
         // Log all strategic objectives with distance from start
         ObjectiveHelpers::LogAllObjectivesFromStart(AiRole::SEA, "SEA");
@@ -300,9 +319,10 @@ namespace RoleSea {
         }
 
         if (isT1Shipyard) {
-            // Ensure at least two T1 construction ships exist before producing other units
+            // Keep a reserve T1 ship for the T1+T2 paired lead-team donation.
             int have = UnitDefHelpers::GetUnitDefCount(t1Ctor);
-            if (have < 2) {
+            const int minimumT1=AiMax(2,Global::RoleSettings::Sea::T1ConstructionShips);
+            if (have < minimumT1) {
                 CCircuitDef@ d = ai.GetCircuitDef(t1Ctor);
                 if (d !is null && d.IsAvailable(ai.frame)) {
                     return aiFactoryMgr.Enqueue(
@@ -311,9 +331,9 @@ namespace RoleSea {
                 }
             }
 
-            // Constructor guarantee logic continues below
+            // Constructor guarantee logic continues below.
             have = UnitDefHelpers::GetUnitDefCount(t1Ctor);
-            if (have < 2) {
+            if (have < minimumT1) {
                 CCircuitDef@ d = ai.GetCircuitDef(t1Ctor);
                 if (d !is null && d.IsAvailable(ai.frame)) {
                     return aiFactoryMgr.Enqueue(
@@ -618,10 +638,9 @@ namespace RoleSea {
         if (Donate::IsT2SeaConstructor(cdef)) {
             Donate::T2SeaCtorEverBuilt += 1;
             GenericHelpers::LogUtil("[SEA][Donate] T2 sea constructor observed (" + cdef.GetName() + ") count=" + Donate::T2SeaCtorEverBuilt + " id=" + unit.id, 3);
-            if (!Donate::DonatedThird && Donate::T2SeaCtorEverBuilt == 3) {
-                Donate::DonatedThird = true; // lock before attempt to avoid re-entry
-                GenericHelpers::LogUtil("[SEA][Donate] Triggering donation of 3rd T2 sea constructor (id=" + unit.id + ")", 2);
-                Donate::TryDonate(unit);
+            if (!Donate::DonatedThird && Donate::T2SeaCtorEverBuilt >= 3) {
+                GenericHelpers::LogUtil("[SEA][Donate] Triggering paired donation of T2 sea constructor (id=" + unit.id + ")", 2);
+                if(Donate::TryDonate(unit)) Donate::DonatedThird=true;
             }
         }
         if (SeaConstructor::IsT2(cdef)) {

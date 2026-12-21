@@ -561,11 +561,12 @@ void ISquadTask::ReleaseStragglers(const std::vector<CCircuitUnit*>& stragglers,
 
 bool ISquadTask::IsMustRegroup()
 {
-	// SEA packet policy admits a compact fleet before ATTACK and joins
-	// reinforcements to the live task. Combat-time cohesion is decided there
-	// against local enemy metal; the generic naval formation must not park a
-	// winning fleet just because its members are pursuing different contacts.
-	if (navalFormationColumns > 0) {
+	// SEA packet policy already owns the rally, cohesion and incoming-fire
+	// retreat through SNavalCombat. Generic regroup would replace that rally
+	// with a member's old position and later drop live hulls at its timeout.
+	// Formations and script-owned naval tasks retain their normal move path.
+	if (naval_formation::ScriptOwnsCohesion(navalFormationColumns,
+			geom::is_valid(navalCombat.home), navalCombat.localRadius)) {
 		state = State::ROAM;
 		return false;
 	}

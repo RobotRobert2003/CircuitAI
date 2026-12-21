@@ -20,7 +20,7 @@ namespace SeaExpansion {
     bool seeded=false;
     int tickFrame=-100000;
     bool Active() {
-        return Global::AISettings::Role==AiRole::SEA && Global::RoleSettings::Sea::ExpandMexClusters
+        return SeaLayout::PolicyActive() && Global::RoleSettings::Sea::ExpandMexClusters
             && !aiEconomyMgr.IsMetalMap();
     }
     // Stable jobs are owned by the constructor lifecycle, not unit-ID order.

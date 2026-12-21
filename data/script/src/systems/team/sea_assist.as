@@ -8,6 +8,7 @@
 #include "../../types/ai_role.as"
 #include "roster.as"
 #include "../presentation/widget_link.as"
+#include "../sea/sea_layout.as"
 
 /******************************************************************************
 
@@ -96,14 +97,18 @@ namespace SeaAssist {
      **************************************************************************/
     void UnlockNaval(CCircuitUnit@ ship, const string &in why)
     {
+        if (!SeaLayout::PolicyActive()) return;
         if (navalUnlocked) return;
         navalUnlocked = true;
+        SeaLayout::ActivateHybrid();
+        RoleSea::Sea_ActivatePolicy();
         UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT1Shipyards(),
                 Global::SeaAssist::UnlockedT1Shipyards);
         UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT2Shipyards(),
                 Global::SeaAssist::UnlockedT2Shipyards);
         GenericHelpers::LogUtil("[SeaAssist] TACTICAL: naval unlocked (" + why + "); shipyard caps now "
             + Global::SeaAssist::UnlockedT1Shipyards + "/" + Global::SeaAssist::UnlockedT2Shipyards, 1);
+        Team::Roster::Reannounce();
         WidgetLink::Send("seaassist", "unlocked|" + Global::SeaAssist::UnlockedT1Shipyards);
         SeedShipyard(ship);
     }
@@ -125,11 +130,46 @@ namespace SeaAssist {
             return;
         }
         const AIFloat3 at = ship.GetPos(ai.frame);
-        aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::NOW, yardDef, at, reprDef,
+        IUnitTask@ seeded=SeaLayout::Enabled()
+            ? SeaLayout::Factory(ship,yard,-1,at)
+            : aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::NOW, yardDef, at, reprDef,
                 Global::SeaAssist::SeedShake));
+        if (seeded is null) {
+            GenericHelpers::LogUtil("[SeaAssist] TACTICAL: SEA placement could not reserve "
+                + yard + " near (" + int(at.x) + "," + int(at.z) + ")", 2);
+            return;
+        }
         GenericHelpers::LogUtil("[SeaAssist] TACTICAL: seeded " + yard + " near ("
             + int(at.x) + "," + int(at.z) + ") for ship " + ship.id, 1);
         WidgetLink::Send("seaassist", "seed|" + yard + "|" + int(at.x) + "|" + int(at.z));
+    }
+
+    void RestoreNaval()
+    {
+        if (!IsEnabled() || navalUnlocked || Global::AISettings::Role != AiRole::TACTICAL
+            || !SeaLayout::PolicyActive()) return;
+        navalUnlocked=true;
+        RoleSea::Sea_ActivatePolicy();
+        UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT1Shipyards(),
+            Global::SeaAssist::UnlockedT1Shipyards);
+        UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT2Shipyards(),
+            Global::SeaAssist::UnlockedT2Shipyards);
+        Team::Roster::Reannounce();
+
+        const string yardName=UnitHelpers::GetT1ShipyardForSide(Global::AISettings::Side);
+        CCircuitDef@ yard=ai.GetCircuitDef(yardName);
+        if (yard !is null && yard.count==0
+            && aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),yard)==0) {
+            array<Id>@ owned=ai.GetOwnedUnitIds();
+            for (uint i=0;i<owned.length();++i) {
+                CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
+                if (unit !is null && IsAnySeaConstructor(unit.circuitDef)) {
+                    SeedShipyard(unit);
+                    break;
+                }
+            }
+        }
+        GenericHelpers::LogUtil("[SeaAssist] TACTICAL: restored committed SEA policy after load",1);
     }
 
     /**************************************************************************
@@ -189,7 +229,7 @@ namespace SeaAssist {
      **************************************************************************/
     void Update()
     {
-        if (!IsEnabled() || donated) return;
+        if (!IsEnabled() || !Global::SeaAssist::DonateToTactical || donated) return;
         if (Global::AISettings::Role != AiRole::SEA) return;
         if (Economy::GetMinMetalIncomeLast10s() < Global::SeaAssist::MinMetalIncome) return;
         // Keep our own. A construction ship is 200 metal and SEA needs its own

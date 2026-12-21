@@ -2,6 +2,7 @@
 namespace Global {
 namespace SeaAssist {
         bool Enabled = true;
+        bool DonateToTactical = false; // unlock-on-ownership stays active; unsolicited T1 gifts are opt-in
         // SEA's sliding-minimum metal income before it can spare one.
         float MinMetalIncome = 50.0f;
         // Construction ships SEA keeps for itself before donating the surplus.

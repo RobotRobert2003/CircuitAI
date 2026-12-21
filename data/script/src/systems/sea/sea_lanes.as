@@ -152,7 +152,7 @@ namespace SeaLanes {
             return;
         }
         array<AIFloat3>@ approach=aiBattle.GetTerrainRoute(local,sharedMouth,5,10,1,3,1000000);
-        if (approach !is null) CoverageLanes::NavalOffshoreRoute(approach,body);
+        if (approach !is null) CoverageLanes::NavalOffshoreRoute(approach,body,true);
         Append(points,approach);
         if (points.length()==1) points.insertLast(sharedMouth);
     }
@@ -206,12 +206,12 @@ namespace SeaLanes {
                 AIFloat3 from=sharedMouth;
                 if(contact.x>=0) {
                     array<AIFloat3>@ contactRoute=aiBattle.GetTerrainRoute(from,contact,5,10,1,3,1000000);
-                    if(contactRoute !is null) CoverageLanes::NavalOffshoreRoute(contactRoute,body);
+                    if(contactRoute !is null) CoverageLanes::NavalOffshoreRoute(contactRoute,body,true);
                     Append(lane.points,contactRoute);
                     if(contactRoute !is null && contactRoute.length()>0) from=contact;
                 }
                 array<AIFloat3>@ finalRoute=aiBattle.GetTerrainRoute(from,water,5,10,1,3,1000000);
-                if(finalRoute !is null) CoverageLanes::NavalOffshoreRoute(finalRoute,body);
+                if(finalRoute !is null) CoverageLanes::NavalOffshoreRoute(finalRoute,body,true);
                 Append(lane.points,finalRoute);
             }
             lane.contactPos=contact;lane.kind=kind;lane.contact=-1;
@@ -260,7 +260,7 @@ namespace SeaLanes {
         AIFloat3 from = sharedMouth;
         if (contact.x >= 0) {
             array<AIFloat3>@ contactRoute=aiBattle.GetTerrainRoute(from,contact,5,10,1,3,1000000);
-            if (contactRoute !is null) CoverageLanes::NavalOffshoreRoute(contactRoute,body);
+            if (contactRoute !is null) CoverageLanes::NavalOffshoreRoute(contactRoute,body,true);
             Append(lane.points,contactRoute);
             lane.contact = int(lane.points.length()) - 1;
             from = contact;
@@ -268,7 +268,7 @@ namespace SeaLanes {
         lane.contactPos = contact;
         if (kind >= 0) {
             array<AIFloat3>@ finalRoute=aiBattle.GetTerrainRoute(from,water,5,10,1,3,1000000);
-            if (finalRoute !is null) CoverageLanes::NavalOffshoreRoute(finalRoute,body);
+            if (finalRoute !is null) CoverageLanes::NavalOffshoreRoute(finalRoute,body,true);
             Append(lane.points,finalRoute);
             if (kind == 1) lane.points.insertLast(land);
         }

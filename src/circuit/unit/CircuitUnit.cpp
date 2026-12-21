@@ -514,11 +514,16 @@ void CCircuitUnit::CmdPriorityTarget(int enemyId)
     priorityTarget = enemyId;
 }
 
+namespace {
+bool IsNavalCombatUnit(const CCircuitDef* def);
+}
+
 void CCircuitUnit::CmdSetTarget(CEnemyInfo* enemy)
 {
     // Standoff-capable units opt into BAR SET_TARGET as their firing order.
     // Their movement remains independently steerable, unlike a queued ATTACK.
-    if (circuitDef->GetTargetMinCost() <= 0.f && circuitDef->GetStandoff() <= 0.f) return;
+    if (circuitDef->GetTargetMinCost() <= 0.f && circuitDef->GetStandoff() <= 0.f
+            && !IsNavalCombatUnit(circuitDef)) return;
     const int next = enemy != nullptr && !enemy->IsHidden() && enemy->IsInRadarOrLOS() ? enemy->GetId() : -1;
     if (next == priorityTarget) return;
     ClearPriorityTarget();
@@ -528,9 +533,7 @@ void CCircuitUnit::CmdSetTarget(CEnemyInfo* enemy)
     // choosing their own targets. Never enable the old global stub for all units.
     SendTaskTarget(next);
     priorityTarget = next;
-    if (circuitDef->GetStandoff() > 0.f
-            && (circuitDef->IsFloater() || circuitDef->IsSurfer())
-            && manager != nullptr) {
+    if (IsNavalCombatUnit(circuitDef) && manager != nullptr) {
         manager->GetCircuit()->LOG("[SEA][Target] unit=%i def=%s target=%i range=%.0f standoff=%.2f",
             id, circuitDef->GetDef()->GetName(), next, circuitDef->GetMaxRange(),
             circuitDef->GetStandoff());
@@ -853,6 +856,11 @@ void CCircuitUnit::TrySetMoveState(CCircuitDef::MoveT state)
 
 namespace {
 
+bool IsNavalCombatUnit(const CCircuitDef* def)
+{
+	return def != nullptr && (def->IsFloater() || def->IsSurfer() || def->IsSubmarine());
+}
+
 bool IsNavalStandoffUnit(const CCircuitDef* def)
 {
 	return def != nullptr && def->GetStandoff() > 0.f
@@ -1103,9 +1111,12 @@ void CCircuitUnit::Attack(CEnemyInfo* enemy, bool isGround, int timeout, bool qu
 	if (IsMicroBlocked()) return;
 	if (KeepWeaponRange(enemy, timeout)) return;
 	target = enemy;
+	const bool naval = IsNavalCombatUnit(circuitDef);
 	TRY_UNIT(manager->GetCircuit(), this,
 		const AIFloat3& pos = enemy->GetPos();
-		if (circuitDef->IsAttrMelee()) {
+		if (naval) {
+			CmdMoveTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
+		} else if (circuitDef->IsAttrMelee()) {
 			if (IsJumpReady()) {
 				CmdJumpTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
 				if (isGround) {  // los-cheat related
@@ -1134,7 +1145,7 @@ void CCircuitUnit::Attack(CEnemyInfo* enemy, bool isGround, int timeout, bool qu
 		}
 		// Route/operation owners can handle contact loss themselves. Avoid a
 		// redundant follow-up order when they request a persistent target only.
-		if (queueFight) CmdFightTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);
+		if (queueFight && !naval) CmdFightTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);
 		CmdWantedSpeed(NO_SPEED_LIMIT);
 		CmdSetTarget(enemy);
 	)
@@ -1144,8 +1155,11 @@ void CCircuitUnit::Attack(const AIFloat3& pos, CEnemyInfo* enemy, bool isGround,
 {
 	if (IsMicroBlocked()) return;
 	if (KeepWeaponRange(enemy, timeout)) return;
+	const bool naval = IsNavalCombatUnit(circuitDef);
 	TRY_UNIT(manager->GetCircuit(), this,
-		if (circuitDef->IsAttrMelee()) {
+		if (naval) {
+			CmdMoveTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
+		} else if (circuitDef->IsAttrMelee()) {
 			if (IsJumpReady()) {
 				CmdJumpTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
 				CmdFightTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);
@@ -1155,14 +1169,16 @@ void CCircuitUnit::Attack(const AIFloat3& pos, CEnemyInfo* enemy, bool isGround,
 		} else {
 			CmdMoveTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
 		}
-		if (IsCommanderLocked(enemy)) {
+		if (naval) {
+			// A naval target is persistent firing intent, not a queued ATTACK.
+		} else if (IsCommanderLocked(enemy)) {
 			// D-352: keep the move and fight legs, leave the shot to SET_TARGET
 		} else if (isGround) {  // los-cheat related
 			CmdAttackGround(enemy->GetPos(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);
 		} else {
 			unit->Attack(enemy->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);
 		}
-		CmdFightTo(enemy->GetPos(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);  // los-cheat related
+		if (!naval) CmdFightTo(enemy->GetPos(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout);  // los-cheat related
 		CmdWantedSpeed(NO_SPEED_LIMIT);
 		CmdSetTarget(enemy);
 		if (circuitDef->IsAttrOnOff()) {

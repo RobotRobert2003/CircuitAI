@@ -581,7 +581,7 @@ namespace SeaOperations {
             && !SeaSubmarines::Handles(lead.circuitDef))
             CapSharedAttackRoute(g.defId,points);
         if (!withdrawing && !SeaSubmarines::Handles(lead.circuitDef))
-            CoverageLanes::NavalOffshoreRoute(points,g.body);
+            CoverageLanes::NavalOffshoreRoute(points,g.body,true);
         if (points.length()<2) {
             if (!withdrawing) return false;
             // Failed escape must still cancel the old advance. A zero-length
@@ -691,17 +691,28 @@ namespace SeaOperations {
     // allowed, no engine chase). Re-issued only when the code or the point
     // changes by more than 256 elmos, within the census route budget.
     // code -12 gather, -13 fall back to the rally (a MOVE withdrawal),
-    // -14 regroup at the squad's group point, -16 tactical pressure hold.
+    // -14 regroup at the safe stage rally, -16 tactical pressure hold.
+    bool SquadRouteMoving(Cohort@ g) {
+        if (g is null || g.route is null || g.route.IsDead()) return false;
+        for (uint i=0;i<g.ids.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(g.ids[i]);
+            if (unit !is null && unit.task is g.route && !g.route.IsAtEnd(unit)) return true;
+        }
+        return false;
+    }
     void SquadHold(Cohort@ g,const AIFloat3 &in point,int code) {
         // An arrived fall back becomes an ordinary gathering cohort.
         if (g.target==-13 && code==-12 && MapHelpers::SqDist(g.centre,point)<=384.0f*384.0f) g.target=-12;
-        const float arrival=Global::RoleSettings::Sea::SquadGatherRadius;
+        const float arrival=(code==-14 || code==-16)
+            ? Global::RoleSettings::Sea::SquadRegroupArrivalRadius
+            : Global::RoleSettings::Sea::SquadGatherRadius;
         const bool outside=MapHelpers::SqDist(g.centre,point)>arrival*arrival;
         const bool stale=(code==-12 || code==-13)
             && outside
             && ai.frame-g.ordered>=Global::RoleSettings::Sea::SquadGatherRouteRefreshSeconds*SECOND;
         const bool sameHold=!stale && (g.target==code || (code==-12 && g.target==-13))
-            && g.route !is null && !g.route.IsDead() && MapHelpers::SqDist(g.goal,point)<=256.0f*256.0f;
+            && g.route !is null && !g.route.IsDead() && MapHelpers::SqDist(g.goal,point)<=256.0f*256.0f
+            && !SeaMath::SquadHoldReissue(outside,code,SquadRouteMoving(g));
         if (sameHold || ai.frame<g.retry || routeBudget<=0) return;
         if (stale && ai.frame-g.ordered>=Global::RoleSettings::Sea::SquadGatherRouteRefreshSeconds*SECOND)
             GenericHelpers::LogUtil("[SEA][SquadRoute] refresh cohort="+g.serial+" n="+g.ids.length()
@@ -1122,12 +1133,13 @@ namespace SeaOperations {
             copy.flags=aiBattle.GetSeaForceFlags(i);
             copy.cost=aiBattle.GetSeaForceCost(i);
             copy.position=aiBattle.GetSeaForcePos(i);
-            if (SeaDebug::Active()) copy.owner=aiBattle.GetSeaForceTeam(i);
+            copy.owner=aiBattle.GetSeaForceTeam(i);
             contactSnapshot[i]=copy;
         }
         if (int(contactSnapshot.length())>contacts) contactSnapshot.resize(contacts);
         SeaSubmarines::BuildSquads(contacts);
         SeaSquads::Build(contacts);
+        SeaCombat::ObserveActiveNativeFleets();
         // D-348: at most FleetRoutesPerTick combat re-routes per census, and the
         // loop starts at a rotating offset so the budget never starves the same
         // groups. Skipped groups are reconsidered on the next census (1 s).
@@ -1195,6 +1207,11 @@ namespace SeaOperations {
             AIFloat3 goal=g.centre, targetPosition=g.centre;
             const float radius=Global::RoleSettings::Sea::FleetScreenRadius;
             const bool hoverBlind=Global::RoleSettings::Sea::HoverBlindHulls.find(def.GetName())>=0;
+            const bool committedSubmarineTarget=submarine && g.target>=0
+                && (ai.frame-g.targetSince
+                    <Global::RoleSettings::Sea::SubmarineTargetCommitSeconds*SECOND
+                    || ai.frame-g.targetSeen
+                    <Global::RoleSettings::Sea::SubmarineTargetSignalGraceSeconds*SECOND);
             // KI-611: hulls that cannot out-trade a hover step away from one;
             // gun hulls that outrange it kite instead (HoverKite below).
             const bool hoverEvade=Global::RoleSettings::Sea::HoverEvade && !scout && !submarine;
@@ -1251,6 +1268,10 @@ namespace SeaOperations {
                             if (!outTrades && dist<reach*reach) hoverExposed=true;
                         }
                     }
+                }
+                if (committedSubmarineTarget && contactSnapshot[i].id!=g.target) {
+                    SeaDebug::Reject(row,"committed submarine target");
+                    continue;
                 }
                 if ((flags&2)!=0 && !subWeapon) { SeaDebug::Reject(row,"no anti-sub weapon"); continue; }
                 // D-301: torpedoes cannot hit hovers; only surface guns engage them.
@@ -1312,6 +1333,15 @@ namespace SeaOperations {
                 }
                 float score=SeaMath::ObjectiveScore(flags,candidate !is null && candidate.GetBuildSpeed()>0,
                     contactSnapshot[i].cost,sqrt(dist),urgent,id==g.target);
+                score=SeaMath::HoverObjectiveScore(score,(flags&512)!=0,
+                    Global::RoleSettings::Sea::HoverTargetMultiplier);
+                if(squad && !urgent)
+                    score=SeaMath::LaneObjectiveScore(score,SeaSquads::LaneDistance(g.body,p),
+                        Global::RoleSettings::Sea::FleetOwnLaneTargetMultiplier);
+                if(squad && !urgent)
+                    score=SeaMath::OpponentObjectiveScore(score,contactSnapshot[i].owner,
+                        SeaSquads::OpponentTeamAt(g.body,p),
+                        Global::RoleSettings::Sea::FleetOtherOpponentMultiplier);
                 if (mobile && candidate.GetBuildSpeed()<=0) {
                     // D-301: an armed warship inside either side's reach is the
                     // fight in front of us; it outranks a distant yard.

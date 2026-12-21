@@ -54,7 +54,7 @@ public:
     }
     bool SetSeaTarget(int id); // Existing aircraft-only contract.
     bool SetNavalTarget(int id); // Opt-in water target, priority fire without pursuit.
-    bool SetNavalAttack(int id); // Direct ATTACK for torpedo-cone submarines.
+    bool SetNavalAttack(int id); // Compatibility name; emits naval SET_TARGET.
     // D-296: opt-in ground priority target (BAR SET_TARGET, OPEN fire) for a
     // land route raider; not gated on SEA control. -1 cancels. Validated
     // against a live, legally observed, non-flying contact.

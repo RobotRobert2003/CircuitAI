@@ -119,7 +119,8 @@ namespace LayoutHelpers {
     void ApplyFactoryCorridors()
     {
         const AiRole role = Global::AISettings::Role;
-        aiTerrainMgr.SetFactoryCorridorPolicy(CorridorsForRole(role), role == AiRole::FRONT);
+        const bool ownLane=role==AiRole::FRONT || role==AiRole::TACTICAL;
+        aiTerrainMgr.SetFactoryCorridorPolicy(CorridorsForRole(role),ownLane);
         CCircuitDef@ requiredGantry = role == AiRole::TECH
             && aiSetupMgr.ConfigBool("factory_corridors/tech_gantry", false)
             ? ai.GetCircuitDef(UnitHelpers::GetLandGantryForSide(Global::AISettings::Side)) : null;
@@ -130,7 +131,8 @@ namespace LayoutHelpers {
             aiSetupMgr.ConfigInt("factory_corridors/probes", 4),
             aiSetupMgr.ConfigInt("factory_corridors/background_probes", 1),
             aiSetupMgr.ConfigInt("factory_corridors/visits", 32768),
-            aiSetupMgr.ConfigFloat("factory_corridors/goal_start", 768.f),
+            aiSetupMgr.ConfigFloat("factory_corridors/goal_start",
+                role==AiRole::TACTICAL ? 0.f : 768.f),
             aiSetupMgr.ConfigFloat("factory_corridors/goal_end", 2048.f),
             aiSetupMgr.ConfigFloat("factory_corridors/lane_wait_seconds", 30.f));
     }

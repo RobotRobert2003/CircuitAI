@@ -916,7 +916,7 @@ namespace SeaNativeWaves {
         }
     }
     void Destroyed(CCircuitUnit@ unit) {
-        if (unit is null || Global::AISettings::Role!=AiRole::SEA || !StrengthRetry()) return;
+        if (unit is null || !SeaLayout::PolicyActive() || !StrengthRetry()) return;
         array<string>@ keys=battles.getKeys();
         for (uint i=0;i<keys.length();++i) {
             Battle@ battle;

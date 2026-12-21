@@ -16,7 +16,7 @@ namespace SeaInvasion {
     bool secured=false, restored=false;
     float coverage=0;
     AIFloat3 site(-1,0,-1), landing(-1,0,-1), seaward;
-    bool Active() { return Global::AISettings::Role==AiRole::SEA && Global::RoleSettings::Sea::AmphibiousInvasion && SeaCombat::Active() && SeaLayout::Enabled() && !SeaCoast::Active(); }
+    bool Active() { return SeaLayout::PolicyActive() && Global::RoleSettings::Sea::AmphibiousInvasion && SeaCombat::Active() && SeaLayout::Enabled() && !SeaCoast::Active(); }
     void SuspendWaves() {
         // D-219: losing the sea yields surviving land units to coastal defense.
         // Keep factory reservations/frames intact for a later naval recovery.

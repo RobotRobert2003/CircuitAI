@@ -225,8 +225,12 @@ namespace SeaBuild {
         if (supportRetry.get(owner,retry) && ai.frame<retry) return false;
         supportRetry.set(owner,int64(ai.frame+10*SECOND));
         const int ceiling=minimum>0 ? minimum
-            : AiMin(Global::RoleSettings::Sea::MaxSupportPerBerth,
-                Global::RoleSettings::Sea::ReservedSupportPerFactory);
+            : UnitHelpers::IsT2Shipyard(factory.GetName())
+                ? AiMin(Global::RoleSettings::Sea::MaxSupportPerBerth,
+                    AiMin(Global::RoleSettings::Sea::ReservedSupportPerFactory,
+                        Global::RoleSettings::Sea::T2MaxSupportPerBerth))
+                : AiMin(Global::RoleSettings::Sea::MaxSupportPerBerth,
+                    Global::RoleSettings::Sea::ReservedSupportPerFactory);
         const int count=AiMax(0,AiMin(128,ceiling));
         const string key="sea.support."+owner;
         const int n=aiTerrainMgr.PlanNavalSupport(key,nano,factory,centre,facing,count,4,Global::RoleSettings::Sea::ExitMargin);
@@ -1446,6 +1450,7 @@ namespace SeaBuild {
     // orders the first advanced yard where the legacy ladder would (beside the
     // primary T1 yard). One order: a queued yard task blocks a second.
     int techYardLog=-100000;
+    int techSupportLog=-100000;
     // The one live T2 yard order (D-300). Held across frames like the economy
     // project ledger; an assigned order that is not yet a frame is neither
     // "queued" nor counted, so without this handle a second order went out.
@@ -1487,22 +1492,25 @@ namespace SeaBuild {
                     && aiTerrainMgr.CanReachAt(u,at,u.circuitDef.GetBuildDistance())) available=slot;
             }
         }
-        if (complete<wanted) {
-            if (complete+pending<wanted && available>=0 && u.circuitDef.CanBuild(nano)
-                && SeaEconomy::Fund(nano,u.circuitDef.GetBuildSpeed())) {
-                IUnitTask@ task=SeaLayout::Pinned(nano,available,Task::BuildType::NANO,Task::Priority::HIGH);
-                if (task !is null) {
-                    SeaEconomy::Admit(nano,false,true);
-                    for (uint p=0;p<SeaLayout::patches.length();++p) {
-                        if (SeaLayout::patches[p].owner==berth.key) {
-                            SeaLayout::patches[p].active=true; SeaLayout::SavePatch(p);
-                        }
+        if (SeaMath::TechSupportFirst(complete,pending,wanted,available>=0,u.circuitDef.CanBuild(nano))
+            && SeaEconomy::Fund(nano,u.circuitDef.GetBuildSpeed())) {
+            IUnitTask@ task=SeaLayout::Pinned(nano,available,Task::BuildType::NANO,Task::Priority::HIGH);
+            if (task !is null) {
+                SeaEconomy::Admit(nano,false,true);
+                for (uint p=0;p<SeaLayout::patches.length();++p) {
+                    if (SeaLayout::patches[p].owner==berth.key) {
+                        SeaLayout::patches[p].active=true; SeaLayout::SavePatch(p);
                     }
-                    GenericHelpers::LogUtil("[SEA][TechPrepare] turret completed="+complete+" required="+wanted,1);
                 }
-                return task;
+                GenericHelpers::LogUtil("[SEA][TechPrepare] turret completed="+complete+" required="+wanted,1);
             }
-            TechYardRefused("waiting for completed support "+complete+"/"+wanted); return null;
+            return task;
+        }
+        if (complete<wanted && ai.frame-techSupportLog>=30*SECOND) {
+            techSupportLog=ai.frame;
+            GenericHelpers::LogUtil("[SEA][TechPrepare] support constrained: completed="+complete
+                +" pending="+pending+" desired="+wanted+" available="+available
+                +" -> proceeding with yard reservation",1);
         }
         CCircuitDef@ constructor=ai.GetCircuitDef(SeaEconomy::Constructor(UnitHelpers::GetSideForUnitName(yard.GetName()),true));
         if (constructor is null) return null;

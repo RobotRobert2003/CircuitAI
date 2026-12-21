@@ -29,7 +29,7 @@ namespace SeaCoast {
     int economyWorker=-1, workers=0;
     int energyCursor=0;
     AIFloat3 depot(-1,0,-1);
-    bool Enabled() { return Global::AISettings::Role==AiRole::SEA && Global::RoleSettings::Sea::CoastalFallback; }
+    bool Enabled() { return SeaLayout::PolicyActive() && Global::RoleSettings::Sea::CoastalFallback; }
     bool Active() { return Enabled() && fallback; }
     bool ProtectedTask(CCircuitUnit@ u) {
         return u.task !is null && (u.task.IsEnemyReclaim() || u.task.IsExternalControlled()

@@ -51,6 +51,11 @@ namespace SeaMath {
         return across>=0 && along>=0 && halfAcross>0 && halfAlong>0 && otherAcross>0 && otherAlong>0
             && across<halfAcross+otherAcross && along<halfAlong+otherAlong;
     }
+    bool EconomyPadFallbackReady(int mainFailed,int mainRequired,int compactFailed,
+        int compactRequired,bool geometryReserved) {
+        return !geometryReserved && mainRequired>0 && compactRequired>0
+            && mainFailed>=mainRequired && compactFailed>=compactRequired;
+    }
     bool GantryHoverTurn(int signatureCount,int hoverCount,int hoverPerSignature) {
         return hoverPerSignature>0 && signatureCount>=0 && hoverCount>=0
             && hoverCount<(signatureCount+1)*hoverPerSignature;
@@ -197,6 +202,9 @@ namespace SeaMath {
         return ownMetal>0 && enemyMetal>0 && advantageRatio>0
             && ownMetal>=enemyMetal*advantageRatio;
     }
+    float RememberedEnemyMetal(float local,float remembered) {
+        return AiMax(0.0f,AiMax(local,remembered));
+    }
     bool TechSaveHold(bool saving, bool contested, float screenMetal,
         float requiredScreenMetal, int ask, int trickle) {
         if (!saving || (contested && screenMetal<requiredScreenMetal)) return false;
@@ -242,6 +250,10 @@ namespace SeaMath {
         int needed=missing>0 ? int(missing/turretPower) : 0;
         if (missing>float(needed)*turretPower) ++needed;
         return needed>minimum ? needed : minimum;
+    }
+    bool TechSupportFirst(int complete,int pending,int wanted,bool slotAvailable,bool canBuild) {
+        return canBuild && slotAvailable && complete>=0 && pending>=0 && wanted>complete
+            && complete+pending<wanted;
     }
 
     bool ReplacementReady(int count,float readyMetal,float enemyMetal,int minimum,float ratio) {
@@ -435,6 +447,33 @@ namespace SeaMath {
         const int distance=own>=candidate ? own-candidate : candidate-own;
         return distance<=adjacent;
     }
+    float LaneObjectiveScore(float score,int laneDistance,float ownLaneMultiplier) {
+        return laneDistance==0 && ownLaneMultiplier>One ? score*ownLaneMultiplier : score;
+    }
+    float OpponentObjectiveScore(float score,int targetTeam,int opponentTeam,float multiplier) {
+        if (targetTeam<0 || opponentTeam<0 || targetTeam==opponentTeam || multiplier<=0.0f) return score;
+        return score*multiplier;
+    }
+    bool JointLaneAttack(float donorPower,float donorEnemy,float recipientPower,float recipientEnemy,
+        float donorShare,float reserveRatio,float attackRatio) {
+        if (donorPower<=0.0f || donorShare<=0.0f || donorShare>1.0f
+            || recipientEnemy<=0.0f || reserveRatio<=0.0f || attackRatio<=0.0f) return false;
+        const float donated=donorPower*donorShare;
+        const bool reserve=(donorEnemy<=0.0f) || donorPower-donated>=donorEnemy*reserveRatio;
+        return reserve && recipientPower+donated>=recipientEnemy*attackRatio;
+    }
+    float CompactPadHalfAcross(float nanoWidth,float fusionWidth,float clearance) {
+        return AiMax(0.0f,AiMax(nanoWidth,fusionWidth)*0.5f+AiMax(0.0f,clearance));
+    }
+    float CompactPadHalfAlong(float nanoDepth,float fusionDepth,float gap,float clearance) {
+        return AiMax(0.0f,nanoDepth*0.5f+AiMax(0.0f,fusionDepth+gap)*0.5f+AiMax(0.0f,clearance));
+    }
+    float CompactPadFusionOffset(float nanoDepth,float fusionDepth,float gap) {
+        return AiMax(0.0f,nanoDepth*0.5f+fusionDepth*0.5f+AiMax(0.0f,gap));
+    }
+    float CompactPadCentreBack(float fusionDepth,float gap) {
+        return AiMax(0.0f,fusionDepth+gap)*0.5f;
+    }
     bool RetireT1Combat(int completedT2,int threshold) {
         return threshold>Zero && completedT2>=threshold;
     }
@@ -443,11 +482,18 @@ namespace SeaMath {
         return (fleetNearHome || defenseAssigned) && homeRadius>Zero
             && targetDistanceSquared<=homeRadius*homeRadius;
     }
-    bool FlagshipReady(float fleetMetal,int cruisers,int battleships,int flagships,
-        int maximum,int cruisersRequired,int battleshipsRequired,float minimumFleet,
+    bool FlagshipCapitalReady(int cruisers,int battleships,int completedFusions,
+        int cruisersRequired,int battleshipsRequired,int fusionsRequired) {
+        return (cruisers>=cruisersRequired && battleships>=battleshipsRequired)
+            || (completedFusions>=fusionsRequired && fusionsRequired>0);
+    }
+    bool FlagshipReady(float fleetMetal,int cruisers,int battleships,int completedFusions,int flagships,
+        int maximum,int cruisersRequired,int battleshipsRequired,int fusionsRequired,float minimumFleet,
         bool holdingWater,bool subsSafe) {
-        return maximum>0 && fleetMetal>=minimumFleet && cruisers>=cruisersRequired
-            && battleships>=battleshipsRequired && flagships<maximum
+        return maximum>0 && fleetMetal>=minimumFleet
+            && FlagshipCapitalReady(cruisers,battleships,completedFusions,
+                cruisersRequired,battleshipsRequired,fusionsRequired)
+            && flagships<maximum
             && holdingWater && subsSafe;
     }
     bool FlagshipCycleReady(int existing,int phaseQueued,int phaseAtLastFlagship,
@@ -618,6 +664,9 @@ namespace SeaMath {
     bool HoverSuperior(bool canHitHovers, float ownPower, float enemyPower, float hoverPower, float ratio) {
         return canHitHovers && hoverPower>Zero && ratio>Zero && ownPower>=enemyPower*ratio;
     }
+    float HoverObjectiveScore(float score,bool hover,float multiplier) {
+        return hover && multiplier>One ? score*multiplier : score;
+    }
     bool NeedsScreen(float enemySubmarineMetal, float readyCover, float ratio) {
         return enemySubmarineMetal>Zero && readyCover<enemySubmarineMetal*ratio;
     }
@@ -726,6 +775,12 @@ namespace SeaMath {
         const float spread = 64.0f * float(ships > 1 ? ships : 1);
         return spread > range ? spread : range;
     }
+    bool SquadRegroupDone(bool compact,bool pointSafe,int elapsedSeconds,int maximumSeconds) {
+        return compact || !pointSafe || maximumSeconds>0 && elapsedSeconds>=maximumSeconds;
+    }
+    bool SquadHoldReissue(bool outside,int code,bool routeMoving) {
+        return outside && (code==-14 || code==-16) && !routeMoving;
+    }
     // Keep the current lead unless another member is clearly stronger, so a
     // lone forward cohort cannot pull the squad and leads do not flip.
     bool SquadKeepLead(bool currentAlive, float currentPower, float bestPower, float switchRatio) {
@@ -752,6 +807,15 @@ namespace SeaMath {
     int NativeSurfaceWaveReleaseSize(int readyShips,int maximum) {
         if (readyShips<=0 || maximum<=0) return 0;
         return readyShips<maximum ? readyShips : maximum;
+    }
+    int FleetPacketGatherRequired(int assignedShips,float requiredShare) {
+        if(assignedShips<=0) return 0;
+        const float share=AiMax(0.0f,AiMin(1.0f,requiredShare));
+        return AiMax(1,int(ceil(float(assignedShips)*share)));
+    }
+    bool FleetPacketGatherReady(int arrivedShips,int assignedShips,float requiredShare) {
+        return assignedShips>0
+            && arrivedShips>=FleetPacketGatherRequired(assignedShips,requiredShare);
     }
     int NativeSurfaceStagingHold(float ownMetal,float requiredMetal,
         float ownPower,float requiredPower,int minimumSeconds,int maximumSeconds) {

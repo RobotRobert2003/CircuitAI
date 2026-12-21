@@ -269,7 +269,8 @@ public:
         float threatWeight, float maxWaterThreat);
     std::vector<springai::AIFloat3> GetDistributedRoute(const springai::AIFloat3& from,
         const springai::AIFloat3& to,const springai::AIFloat3& axisFrom,const springai::AIFloat3& axisTo,
-        int cls,float share,int seats,float tolerance,float spacingWeight,float resourceWeight);
+        int cls,float share,int seats,float tolerance,float spacingWeight,float resourceWeight,
+        float depthWeight);
     // D-358: the field's corridor table for the front corridors (coverage_lanes.as).
     // CorridorRevision is 0 until the table exists and changes when it arrives;
     // CorridorsForClass lists a lane class's corridors at least minWidth wide in

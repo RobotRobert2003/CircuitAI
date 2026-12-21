@@ -606,7 +606,7 @@ namespace SeaRecovery {
         rejectedPicks=0;
     }
     void Tick() {
-        if (Global::AISettings::Role!=AiRole::SEA || ai.frame<nextUpdate) return;
+        if (!SeaLayout::PolicyActive() || ai.frame<nextUpdate) return;
         nextUpdate=ai.frame+SECOND;
         lowMetal=SeaMath::RecoveryLowMetal(lowMetal,aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage,
             Global::RoleSettings::Sea::RecoveryMetalLowFraction,Global::RoleSettings::Sea::RecoveryMetalResumeFraction);

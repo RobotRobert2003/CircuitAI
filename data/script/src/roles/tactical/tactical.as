@@ -11,8 +11,11 @@
 #include "../../systems/construction/tactical_layout.as"
 #include "../../helpers/math/production_math.as"
 #include "../../helpers/math/tactical_math.as"
+#include "../../systems/combat/tactical_muster.as"
 
 namespace RoleTactical {
+	const int PathUnset = 0, PathBoats = 1, PathLand = 2;
+	int tacticalPath = PathUnset;
 	bool tacticalT2CrewReadyLogged = false;
 	int tacticalT2TraceFrame = -30*SECOND;
 	int tacticalT2TickFrame = -SECOND;
@@ -26,6 +29,24 @@ namespace RoleTactical {
 	int tacticalLandGantryRetryFrame = -1000000;
 	const int TacticalLandGantryRetryFrames = 300*SECOND;
 
+	bool BoatPath() { return tacticalPath==PathBoats; }
+	bool LandPath() { return tacticalPath==PathLand; }
+	void InitPath() {
+		const int saved=aiTerrainMgr.GetLayoutInt("tactical.path",PathUnset);
+		if(saved==PathBoats || saved==PathLand) {
+			tacticalPath=saved;
+		} else {
+			const float chance=AiMax(0.0f,AiMin(1.0f,
+				Global::RoleSettings::Tactical::BoatPathChance));
+			tacticalPath=TacticalMath::BoatPathRoll(AiRandom(0,999),chance)
+				? PathBoats : PathLand;
+			aiTerrainMgr.SetLayoutInt("tactical.path",tacticalPath);
+		}
+		GenericHelpers::LogUtil("[TACTICAL][Path] "
+			+(BoatPath() ? "BOAT_T3" : "LAND_T3")
+			+" persisted="+tacticalPath,1);
+	}
+
 	/******************************************************************************
 
 	INITIALIZATION
@@ -34,6 +55,7 @@ namespace RoleTactical {
 
 	void Tactical_Init() {
 		GenericHelpers::LogUtil("Tactical role initialization logic executed", 2);
+		InitPath();
 
 		// Apply TACTICAL role settings
 		aiTerrainMgr.SetAllyZoneRange(Global::RoleSettings::Tactical::AllyRange);
@@ -48,6 +70,13 @@ namespace RoleTactical {
 		aiMilitaryMgr.quota.raid.avg = Global::RoleSettings::Tactical::MilitaryRaidAvgPower; 
 
 		Tactical_ApplyStartLimits();
+		if(BoatPath()) {
+			Global::RoleSettings::Sea::CoordinateTech=false;
+			SeaLayout::ActivateHybrid();
+			aiTerrainMgr.SetLayoutInt("sea.tech.branch",
+				SeaFactories::TechBranchGantry);
+			RoleSea::Sea_ActivatePolicy();
+		}
 		// Reserve the T2 vehicle cluster before the eco pad and other allied
 		// layout owners populate the start. Later builder tasks consume this
 		// footprint instead of competing for a leftover patch.
@@ -96,15 +125,21 @@ namespace RoleTactical {
 
 		UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT1VehicleLabs(), Global::RoleSettings::Tactical::StartCapT1VehiclePlants);
 		UnitHelpers::BatchApplyUnitCaps(
-			UnitHelpers::GetT2VehicleLabs(Global::AISettings::Side),1);
+			UnitHelpers::GetT2VehicleLabs(Global::AISettings::Side),
+			BoatPath() && aiTerrainMgr.GetLayoutInt("tactical.boat.t2.retired",0)!=0
+				? 0 : 1);
 
 		// ****************** Aircraft Plant LIMITS ****************** //
 		UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT1AircraftPlants(), Global::RoleSettings::Tactical::StartCapT1AircraftPlants);
 		UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT2AircraftPlants(), Global::RoleSettings::Tactical::StartCapT2AircraftPlants);
 
 		// ****************** Shipyard LIMITS ****************** //
-		UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT1Shipyards(), Global::RoleSettings::Tactical::StartCapT1Shipyards);
-		UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT2Shipyards(), Global::RoleSettings::Tactical::StartCapT2Shipyards);
+		UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT1Shipyards(),
+			BoatPath() ? Global::RoleSettings::Tactical::BoatT1Shipyards
+				: Global::RoleSettings::Tactical::StartCapT1Shipyards);
+		UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT2Shipyards(),
+			BoatPath() ? Global::RoleSettings::Tactical::BoatT2Shipyards
+				: Global::RoleSettings::Tactical::StartCapT2Shipyards);
 
 		GenericHelpers::LogUtil("Tactical start limits applied", 3);
 	}
@@ -116,11 +151,14 @@ namespace RoleTactical {
 	******************************************************************************/
  
 	void Tactical_MainUpdate() {
+		if (SeaLayout::PolicyActive()) RoleSea::Sea_MainUpdate();
 		// MainUpdate: no periodic objective scanning (performance). Selection occurs at Init.
 		FrontEcoPad::Tick();
 		Lanes::Tick();
+		TacticalMuster::Tick();
 		if(ai.frame-tacticalT2TickFrame<SECOND) return;
 		tacticalT2TickFrame=ai.frame;
+		Tactical_RetireBoatT2Plant();
 		CCircuitUnit@ worker=Builder::primaryT1HoverConstructor;
 		if(worker is null) @worker=Builder::tacticalHoverConstructor;
 		if(worker is null) @worker=Builder::secondaryT1HoverConstructor;
@@ -130,7 +168,7 @@ namespace RoleTactical {
 			CCircuitUnit@ t2=Builder::primaryT2VehConstructor;
 			if(t2 is null) @t2=Builder::freelanceT2VehConstructor;
 			if(t2 is null) @t2=Builder::secondaryT2VehConstructor;
-			if(t2 !is null) Tactical_TryLandGantry(t2);
+			if(LandPath() && t2 !is null) Tactical_TryLandGantry(t2);
 		}
 	}
 
@@ -141,6 +179,7 @@ namespace RoleTactical {
 	******************************************************************************/
 
 	void Tactical_EconomyUpdate() {
+		if (SeaLayout::PolicyActive()) RoleSea::Sea_EconomyUpdate();
 		const float metalIncome=Economy::GetMinMetalIncomeLast10s();
 		const float energyIncome=Economy::GetMinEnergyIncomeLast10s();
 		const int combat=ProjectedT1HoverCombat();
@@ -154,9 +193,12 @@ namespace RoleTactical {
 		UnitHelpers::BatchApplyUnitCaps(
 			UnitHelpers::GetT2VehicleConstructors(Global::AISettings::Side),
 			Global::RoleSettings::Tactical::T2VehicleConstructorTarget);
+		if(BoatPath() && aiTerrainMgr.GetLayoutInt("tactical.boat.t2.retired",0)!=0)
+			UnitHelpers::BatchApplyUnitCaps(
+				UnitHelpers::GetT2VehicleLabs(Global::AISettings::Side),0);
 		CCircuitDef@ gantry=ai.GetCircuitDef(
 			UnitHelpers::GetLandGantryForSide(Global::AISettings::Side));
-		if (gantry !is null && ProductionMath::GantryReady(
+		if (LandPath() && gantry !is null && ProductionMath::GantryReady(
 			metalIncome,energyIncome,aiEconomyMgr.metal.current,aiEconomyMgr.energy.current,
 			aiEconomyMgr.energy.storage,gantry.costM,
 			Global::RoleSettings::Front::MetalIncomeForGantry,
@@ -200,6 +242,11 @@ namespace RoleTactical {
 		return pending;
 	}
 
+	int Tactical_Projected(CCircuitDef@ definition) {
+		return definition is null ? 0
+			: definition.count+aiFactoryMgr.GetPendingRecruitCount(definition);
+	}
+
 	IUnitTask@ Tactical_QueueAmphibiousWave(CCircuitUnit@ factory,
 		const string& in side) {
 		if (factory is null || factory.circuitDef is null) return null;
@@ -222,6 +269,8 @@ namespace RoleTactical {
 		IUnitTask@ first=null;
 		int queued=0;
 		string products="";
+		array<string> waveUnits;
+		array<IUnitTask@> waveTasks;
 		for (int n=0;n<wave;++n) {
 			int best=-1;
 			for (uint i=0;i<candidates.length();++i) {
@@ -235,6 +284,8 @@ namespace RoleTactical {
 				product,factory.GetPos(ai.frame),64.0f));
 			if (task is null) break;
 			if (first is null) @first=task;
+			waveUnits.insertLast(product.GetName());
+			waveTasks.insertLast(task);
 			++queued;
 			++projected[uint(best)];
 			products+=(products.length()==0 ? "" : ",")+product.GetName();
@@ -244,40 +295,58 @@ namespace RoleTactical {
 			GenericHelpers::LogUtil("[TACTICAL][Amph] wave="
 				+tacticalAmphibiousWaveCount+" queued "+queued+"/"
 				+wave+" at "+factory.circuitDef.GetName()+" "+products,1);
+			TacticalMuster::Add("amphibious",waveUnits,waveTasks,
+				factory.GetPos(ai.frame));
 		}
 		return first;
 	}
 
 	IUnitTask@ Tactical_QueueT3Batch(CCircuitUnit@ gantry,const string &in side) {
-		if(gantry is null || gantry.circuitDef is null) return null;
+		if(!LandPath() || gantry is null || gantry.circuitDef is null) return null;
 		IUnitTask@ pending=aiFactoryMgr.GetPendingFactoryTask(gantry);
 		if(pending !is null) return pending;
-		const bool hover=TacticalMath::T3HoverBatchTurn(
-			tacticalT3BatchCount,Global::RoleSettings::Tactical::T3SignatureEvery);
-		const int count=TacticalMath::T3BatchSize(
-			tacticalT3BatchCount,Global::RoleSettings::Tactical::T3SignatureEvery,
-			Global::RoleSettings::Tactical::T3HoverGroupSize);
 		const string hoverName=UnitHelpers::GetTacticalT3HoverForSide(side);
 		const string signature=UnitHelpers::GetGantrySignatureUnitForSide(side);
-		string selected=hover ? hoverName : signature;
-		int selectedCount=count;
+		CCircuitDef@ hoverDefinition=ai.GetCircuitDef(hoverName);
+		CCircuitDef@ signatureDefinition=ai.GetCircuitDef(signature);
+		const int hovers=Tactical_Projected(hoverDefinition);
+		const int signatures=Tactical_Projected(signatureDefinition);
+		const int perSignature=AiMax(1,
+			Global::RoleSettings::Tactical::T3HoversPerSignature);
+		const bool signatureDue=TacticalMath::T3SignatureDue(
+			hovers,signatures,perSignature);
+		const bool hover=!signatureDue;
+		const string selected=hover ? hoverName : signature;
+		const int minimum=AiMax(1,
+			Global::RoleSettings::Tactical::T3HoverBatchMinimum);
+		const int maximum=AiMax(minimum,
+			Global::RoleSettings::Tactical::T3HoverBatchMaximum);
+		const int selectedCount=hover
+			? TacticalMath::T3HoverBatchSize(hovers,signatures,perSignature,
+				minimum,maximum,AiRandom(minimum,maximum)) : 1;
 		CCircuitDef@ selectedDef=ai.GetCircuitDef(selected);
 		if(selectedDef is null || !gantry.circuitDef.CanBuild(selectedDef)
-			|| !selectedDef.IsAvailable(ai.frame)) {
-			selected=hover ? signature : hoverName;
-			selectedCount=1;
-			@selectedDef=ai.GetCircuitDef(selected);
-			if(selectedDef is null || !gantry.circuitDef.CanBuild(selectedDef)
-				|| !selectedDef.IsAvailable(ai.frame)) return null;
+			|| !selectedDef.IsAvailable(ai.frame)) return null;
+		array<string> waveUnits;
+		array<IUnitTask@> waveTasks;
+		IUnitTask@ task=null;
+		for(int i=0;i<selectedCount;++i) {
+			@task=aiFactoryMgr.Enqueue(TaskS::Recruit(
+				Task::RecruitType::FIREPOWER,Task::Priority::HIGH,
+				selectedDef,gantry.GetPos(ai.frame),64.0f));
+			if(task is null) break;
+			waveUnits.insertLast(selectedDef.GetName());
+			waveTasks.insertLast(task);
 		}
-		array<string> candidates={selected};
-		IUnitTask@ task=Factory::EnqueueGantryBatchFrom(
-			gantry,candidates,selectedCount,Task::Priority::HIGH);
-		if(task is null) return null;
+		if(waveTasks.length()==0) return null;
+		Factory::lastGantryBatchUnit=selectedDef.GetName();
+		Factory::lastGantryBatchIndex=0;
+		TacticalMuster::Add(hover ? "land-t3" : "land-t3-signature",
+			waveUnits,waveTasks,gantry.GetPos(ai.frame));
 		++tacticalT3BatchCount;
 		GenericHelpers::LogUtil("[TACTICAL][T3] wave="
 			+tacticalT3BatchCount+" product="+Factory::lastGantryBatchUnit
-			+" count="+selectedCount+" hover="+
+			+" count="+waveTasks.length()+" hover="+
 			(selected==hoverName),1);
 		return task;
 	}
@@ -294,6 +363,8 @@ namespace RoleTactical {
 
 		const string facName = facDef.GetName();
 		const string side = UnitHelpers::GetSideForUnitName(facName);
+		if (SeaLayout::PolicyActive() && SeaEconomy::SupportedFactory(facDef))
+			return RoleSea::Sea_FactoryAiMakeTask(u);
 
 		// First: ensure a baseline of T2 vehicle construction capability.
 		// Keep the plant and build the three constructors used by the island
@@ -326,7 +397,9 @@ namespace RoleTactical {
 			if (need==0 && ctorDef !is null
 				&& ctorDef.count<Global::RoleSettings::Tactical::T2VehicleConstructorTarget)
 				return null;
-			if (need==0
+			if(BoatPath() && need==0)
+				return aiFactoryMgr.Enqueue(TaskS::Wait(false,SECOND));
+			if (LandPath() && need==0
 				&& ctorDef !is null
 				&& ctorDef.count>=Global::RoleSettings::Tactical::T2VehicleConstructorTarget) {
 				const array<string> amphibious=Tactical_AmphibiousUnits(side);
@@ -336,8 +409,10 @@ namespace RoleTactical {
 			}
 		}
 		if (UnitHelpers::IsLandGantry(facName)) {
-			IUnitTask@ experimental=Tactical_QueueT3Batch(u,side);
-			if (experimental !is null) return experimental;
+			if(LandPath()) {
+				IUnitTask@ experimental=Tactical_QueueT3Batch(u,side);
+				if (experimental !is null) return experimental;
+			}
 		}
 
 		// Hover opening: first constructor, five fast assault hovers, two more
@@ -416,6 +491,9 @@ namespace RoleTactical {
 	}
 
 	bool Tactical_AiIsSwitchAllowed(const CCircuitDef@ facDef, float armyCost, int factoryCount, float metalCurrent, bool &out assistRequired) {
+		if (SeaLayout::PolicyActive() && SeaEconomy::SupportedFactory(facDef))
+			return RoleSea::Sea_AiIsSwitchAllowed(
+				facDef,armyCost,factoryCount,metalCurrent,assistRequired);
 		// TACTICAL owns its T2 vehicle-plant transition. Native switching uses a
 		// roaming constructor's anchor and stamps the shared cooldown before
 		// the start-based FRONT placement can run.
@@ -446,12 +524,22 @@ namespace RoleTactical {
 
 	void Tactical_BuilderAiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
-
+		if (unit !is null && SeaLayout::PolicyActive()
+			&& (SeaConstructor::IsT1(unit.circuitDef)
+				|| SeaConstructor::IsT2(unit.circuitDef)))
+			RoleSea::Sea_BuilderAiUnitAdded(unit,usage);
 	}
 
 	void Tactical_BuilderAiUnitRemoved(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
+		if (unit !is null && SeaLayout::PolicyActive()
+			&& (SeaConstructor::IsT1(unit.circuitDef)
+				|| SeaConstructor::IsT2(unit.circuitDef)))
+			RoleSea::Sea_BuilderAiUnitRemoved(unit,usage);
+	}
 
+	void Tactical_FactoryAiUnitRemoved(CCircuitUnit@ unit, Unit::UseAs usage) {
+		Lifecycle::Forget(unit);
 	}
 
 	// A construction ship - the one SEA donates (manager/sea_assist.as) or any
@@ -461,6 +549,7 @@ namespace RoleTactical {
 	// built the yard and idled (D-042).
 	IUnitTask@ Tactical_SeaConstructor_AiMakeTask(CCircuitUnit@ builder, IUnitTask@ defaultTask)
 	{
+		if (!BoatPath()) return defaultTask;
 		if (!Global::RoleSettings::Tactical::SeaConstructorMimicsSea) return defaultTask;
 		const CCircuitDef@ udef = builder.circuitDef;
 		SeaConstructor::Settings@ s = SeaConstructor::FromSea();
@@ -529,6 +618,56 @@ namespace RoleTactical {
 			if (d !is null) count+=d.count;
 		}
 		return count;
+	}
+
+	void Tactical_RetireBoatT2Plant() {
+		const bool retired=aiTerrainMgr.GetLayoutInt(
+			"tactical.boat.t2.retired",0)!=0;
+		if(!TacticalMath::RetireBoatT2Lab(BoatPath(),
+			Tactical_T2VehicleConstructorCount(),
+			Global::RoleSettings::Tactical::T2VehicleConstructorTarget,
+			retired)) return;
+		CCircuitUnit@ plant=Factory::primaryT2VehPlant;
+		if(plant is null || plant.GetBuildProgress()<1
+			|| Lifecycle::IsRetiring(plant)) return;
+		aiTerrainMgr.SetLayoutInt("tactical.boat.t2.retired",1);
+		UnitHelpers::BatchApplyUnitCaps(
+			UnitHelpers::GetT2VehicleLabs(Global::AISettings::Side),0);
+		Lifecycle::Retire(plant,
+			"TACTICAL boat path completed three T2 vehicle constructors");
+	}
+
+	IUnitTask@ Tactical_TryReclaimBoatT2Plant(CCircuitUnit@ builder) {
+		if(!BoatPath() || builder is null || builder.circuitDef is null
+			|| UnitHelpers::GetT2VehicleConstructors(Global::AISettings::Side)
+				.find(builder.circuitDef.GetName())<0
+			|| aiTerrainMgr.GetLayoutInt("tactical.boat.t2.retired",0)==0)
+			return null;
+		CCircuitUnit@ plant=Factory::primaryT2VehPlant;
+		if(plant is null || !Lifecycle::IsRetiring(plant)
+			|| plant is builder) return null;
+		return aiBuilderMgr.Enqueue(TaskB::Reclaim(
+			Task::Priority::HIGH,plant,180*SECOND));
+	}
+
+	IUnitTask@ Tactical_TryBoatShipyard(CCircuitUnit@ builder) {
+		if(!BoatPath() || builder is null || builder.circuitDef is null) return null;
+		const string side=Global::AISettings::Side;
+		CCircuitDef@ yard=ai.GetCircuitDef(UnitHelpers::GetT1ShipyardForSide(side));
+		if(yard is null || !builder.circuitDef.CanBuild(yard)
+			|| !yard.IsAvailable(ai.frame)
+			|| yard.count+aiBuilderMgr.GetQueuedBuildCount(
+				int(Task::BuildType::FACTORY),yard)>0) return null;
+		if(ProjectedT1HoverCombat()<Global::RoleSettings::Tactical::OpeningFastAssaultCount)
+			return null;
+		IUnitTask@ task=SeaLayout::Factory(builder,yard.GetName(),
+			-1,builder.GetPos(ai.frame));
+		if(task !is null) {
+			GenericHelpers::LogUtil("[TACTICAL][BoatPath] "
+				+yard.GetName()+" seeded by "+builder.circuitDef.GetName()
+				+" "+builder.id,1);
+		}
+		return task;
 	}
 
 	bool Tactical_ValidFactoryAnchor(const AIFloat3& in point) {
@@ -616,6 +755,9 @@ namespace RoleTactical {
 	}
 
 	IUnitTask@ Tactical_TryT2VehiclePlant(CCircuitUnit@ builder) {
+		if(BoatPath()
+			&& aiTerrainMgr.GetLayoutInt("tactical.boat.t2.retired",0)!=0)
+			return null;
 		if (builder is null || builder.circuitDef is null) return null;
 		if (tacticalT2FactoryTask !is null) {
 			if (!tacticalT2FactoryTask.IsDead()) return tacticalT2FactoryTask;
@@ -711,6 +853,7 @@ namespace RoleTactical {
 	}
 
 	IUnitTask@ Tactical_TryLandGantry(CCircuitUnit@ builder) {
+		if(!LandPath()) return null;
 		if (builder is null || builder.circuitDef is null) return null;
 		if (ai.frame<tacticalLandGantryRetryFrame) return null;
 		if (tacticalLandGantryTask !is null) {
@@ -781,6 +924,13 @@ namespace RoleTactical {
 		GenericHelpers::LogUtil("[Tactical_BuilderAiMakeTask] called for builder", 3);
 		const CCircuitDef@ udef = builder.circuitDef;
 		if (udef is null) return null;
+		if (SeaLayout::PolicyActive()
+			&& (SeaConstructor::IsT1(udef) || SeaConstructor::IsT2(udef)))
+			return RoleSea::Sea_BuilderAiMakeTask(builder);
+		IUnitTask@ boatYard=Tactical_TryBoatShipyard(builder);
+		if(boatYard !is null) return boatYard;
+		IUnitTask@ boatReclaim=Tactical_TryReclaimBoatT2Plant(builder);
+		if(boatReclaim !is null) return boatReclaim;
 		IUnitTask@ t2Plant=Tactical_TryT2VehiclePlant(builder);
 		if (t2Plant !is null) return t2Plant;
 		IUnitTask@ gantry=Tactical_TryLandGantry(builder);
@@ -929,6 +1079,7 @@ namespace RoleTactical {
 	}
 
 	void Tactical_BuilderAiTaskAdded(IUnitTask@ task) {
+		if (SeaLayout::PolicyActive()) RoleSea::Sea_BuilderAiTaskAdded(task);
 		TacticalLayout::Prepare(task);
 		FrontEcoPad::NoteNative(task);
 		GenericHelpers::LogUtil("[Tactical_BuilderAiTaskAdded] called for task", 3);
@@ -949,6 +1100,21 @@ namespace RoleTactical {
 				tacticalT2FailedSites.insertLast(failed);
 		}
 		FrontEcoPad::TaskRemoved(task,done);
+		if (SeaLayout::PolicyActive()) RoleSea::Sea_BuilderAiTaskRemoved(task,done);
+	}
+
+	IUnitTask@ Tactical_MilitaryAiMakeTask(CCircuitUnit@ unit) {
+		IUnitTask@ task=null;
+		if (SeaLayout::PolicyActive()) @task=SeaCombat::MilitaryTask(unit);
+		return task !is null ? task : aiMilitaryMgr.DefaultMakeTask(unit);
+	}
+
+	void Tactical_MilitaryAiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage) {
+		if (SeaLayout::PolicyActive()) SeaCombat::MilitaryAdded(unit,usage);
+	}
+
+	void Tactical_MilitaryAiUnitRemoved(CCircuitUnit@ unit, Unit::UseAs usage) {
+		if (SeaLayout::PolicyActive()) SeaCombat::MilitaryRemoved(unit,usage);
 	}
 
 	/******************************************************************************
@@ -1157,6 +1323,7 @@ namespace RoleTactical {
 		@cfg.InitHandler = cast<InitDelegate@>(@Tactical_Init);
 		@cfg.LayoutPlanHandler = cast<LayoutPlanDelegate@>(@TacticalLayout::Init);
 		@cfg.FactoryAiUnitAdded = cast<AiUnitAddedDelegate@>(@TacticalLayout::FactoryAdded);
+		@cfg.FactoryAiUnitRemoved = cast<AiUnitRemovedDelegate@>(@Tactical_FactoryAiUnitRemoved);
 
 		@cfg.AiIsSwitchTimeHandler = cast<AiIsSwitchTimeDelegate@>(@Tactical_AiIsSwitchTime);
 		@cfg.AiIsSwitchAllowedHandler = cast<AiIsSwitchAllowedDelegate@>(@Tactical_AiIsSwitchAllowed);
@@ -1167,6 +1334,10 @@ namespace RoleTactical {
 
 		@cfg.BuilderAiMakeTaskHandler = cast<AiMakeTaskDelegate@>(@Tactical_BuilderAiMakeTask);
 		@cfg.FactoryAiMakeTaskHandler = cast<AiMakeTaskDelegate@>(@Tactical_FactoryAiMakeTask);
+		@cfg.FactoryAiTaskRemovedHandler = cast<AiTaskRemovedDelegate@>(@TacticalMuster::TaskRemoved);
+		@cfg.MilitaryAiMakeTaskHandler = cast<AiMakeTaskDelegate@>(@Tactical_MilitaryAiMakeTask);
+		@cfg.MilitaryAiUnitAdded = cast<AiUnitAddedDelegate@>(@Tactical_MilitaryAiUnitAdded);
+		@cfg.MilitaryAiUnitRemoved = cast<AiUnitRemovedDelegate@>(@Tactical_MilitaryAiUnitRemoved);
 
 		@cfg.BuilderAiTaskAddedHandler = cast<AiTaskAddedDelegate@>(@Tactical_BuilderAiTaskAdded);
 		@cfg.BuilderAiTaskRemovedHandler = cast<AiTaskRemovedDelegate@>(@Tactical_BuilderAiTaskRemoved);

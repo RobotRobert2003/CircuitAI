@@ -85,6 +85,7 @@ namespace SeaFleetPlan {
             : AiMax(0,cruiser.count-aiBuilderMgr.GetUnfinishedCount(cruiser));
         const int completedBattleships=battleship is null ? 0
             : AiMax(0,battleship.count-aiBuilderMgr.GetUnfinishedCount(battleship));
+        const int completedFusions=SeaEconomy::CompletedNavalFusions(side);
         const int maximum=Global::RoleSettings::Sea::MaxFlagships*int(names.length());
         const int cycleUnits=AiMax(1,Global::RoleSettings::Sea::FleetPhaseTwoCruisers
             +Global::RoleSettings::Sea::FleetPhaseTwoMissileShips
@@ -108,9 +109,10 @@ namespace SeaFleetPlan {
             && yard.circuitDef.CanBuild(flagship)
             && cycleReady
             && SeaMath::FlagshipReady(SeaCombat::fleet,completedCruisers,
-                completedBattleships,flagships,maximum,
+                completedBattleships,completedFusions,flagships,maximum,
                 Global::RoleSettings::Sea::FlagshipRequiredCruisers,
                 Global::RoleSettings::Sea::FlagshipRequiredBattleships,
+                Global::RoleSettings::Sea::FlagshipRequiredFusions,
                 Global::RoleSettings::Sea::FlagshipFleetMetal,holding,subSafe);
         if (!ready) {
             if (ai.frame-flagshipLogFrame>=30*SECOND) {
@@ -119,6 +121,7 @@ namespace SeaFleetPlan {
                     +" fleet="+int(SeaCombat::fleet)
                     +" cruisers="+completedCruisers
                     +" battleships="+completedBattleships
+                    +" fusions="+completedFusions
                     +" existing="+flagships
                     +" cycles="+(phaseQueued-phaseAtLast)+"/"+cycleUnits
                         *AiMax(1,AiMin(2,Global::RoleSettings::Sea::FlagshipFleetCycles))
@@ -133,6 +136,7 @@ namespace SeaFleetPlan {
             GenericHelpers::LogUtil("[SEA][Capital] flagship recruit="
                 +flagship.GetName()+" fleet="+int(SeaCombat::fleet)
                 +" cruisers="+completedCruisers+" battleships="+completedBattleships
+                +" fusions="+completedFusions
                 +" antiSub="+int(antiSub)+" enemySub="+int(enemySub),1);
         }
         return task;

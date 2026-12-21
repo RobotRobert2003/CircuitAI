@@ -323,6 +323,19 @@ namespace Main {
 	{
         // Advanced/T2 metal storage is not the normal T1 metal-store quota.
         UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllAdvancedMetalStorages(),3);
+        Global::RoleSettings::Tactical::T3HoversPerSignature = 20;
+        Global::RoleSettings::Tactical::T3HoverBatchMinimum = 5;
+        Global::RoleSettings::Tactical::T3HoverBatchMaximum = 10;
+        Global::RoleSettings::Tech::HarbourSeaEconomy = false;
+        Global::RoleSettings::Tech::HarbourT1SeaConstructors = 1;
+        Global::RoleSettings::Tech::HarbourT2SeaConstructors = 1;
+        Global::RoleSettings::Tech::HarbourSupportNanos = 24;
+        Global::RoleSettings::Tech::HarbourMaxFlagships = 10;
+        Global::RoleSettings::Tech::HarbourFlagshipJammers = 1;
+        Global::RoleSettings::Tech::HarbourFlagshipAntiNukes = 1;
+        Global::RoleSettings::Tech::HarbourFlagshipAA = 4;
+        Global::RoleSettings::Tech::HarbourFlagshipBattleSubs = 5;
+        Global::SeaAssist::DonateToTactical = false;
         // Native RR04 owns surface combat; scripted operations retain the
         // submarine cohorts that native surface tasks cannot represent.
         Global::RoleSettings::Sea::NativeSurfaceCombat = true;
@@ -351,6 +364,7 @@ namespace Main {
         Global::RoleSettings::Sea::NativeSurfaceRallyFraction = 0.25f;
         Global::RoleSettings::Sea::NativeSurfaceWaveMinShips = 5;
         Global::RoleSettings::Sea::NativeSurfaceWaveMaximumShips = 30;
+        Global::RoleSettings::Sea::PacketGatherReadyShare = 0.90f;
         Global::RoleSettings::Sea::NativeSurfaceWaveStagingMinimumSeconds = 30;
         Global::RoleSettings::Sea::NativeSurfaceWaveStagingMaximumSeconds = 45;
         Global::RoleSettings::Sea::NativeSurfaceWaveMinPower = 150.0f;
@@ -421,6 +435,8 @@ namespace Main {
         Global::RoleSettings::Sea::SquadFightWorthShare = 1.05f;
         Global::RoleSettings::Sea::FleetStrafeStep = 384.0f;
         Global::RoleSettings::Sea::SeaLaneShoreClearance = 300.0f;
+        Global::RoleSettings::Sea::SeaLaneSpacingWeight = 32.0f;
+        Global::RoleSettings::Sea::SeaLaneResourceWeight = 1.5f;
         Global::RoleSettings::Sea::SquadRallyMinimum = 0.05f;
         Global::RoleSettings::Sea::SquadRallyThreatStep = 0.05f;
         Global::RoleSettings::Sea::SquadGatherFallbackStep = 0.10f;
@@ -452,16 +468,18 @@ namespace Main {
         Global::RoleSettings::Sea::FleetPhaseTwoCruisers = 3;
         Global::RoleSettings::Sea::FleetPhaseTwoBattleships = 1;
         Global::RoleSettings::Sea::FleetPhaseTwoMissileShips = 1;
-        // A flagship supports the push after a T2 screen, not a complete capital fleet:
-        // 10 cruisers and 2 battleships, with the normal AA/sub/home-water gates.
+        // A flagship supports the push after either the 10-cruiser/2-battleship
+        // screen or three completed naval fusions, retaining AA/sub/home-water gates.
         Global::RoleSettings::Sea::FlagshipRequiredCruisers = 10;
         Global::RoleSettings::Sea::FlagshipRequiredBattleships = 2;
+        Global::RoleSettings::Sea::FlagshipRequiredFusions = 3;
         Global::RoleSettings::Sea::FlagshipFleetMetal = 8000.0f;
         Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
         Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 2;
         Global::RoleSettings::Sea::MissileShipMinimumFrontlineT2 = 0;  // owner 12-13 fleet plan: 3 cruisers per missile ship from the first packet (PR #93 had 10)
         Global::RoleSettings::Sea::FrigateDestroyerScreen = true;
         Global::RoleSettings::Sea::LegionFrigateHoverScoutsPerShip = 2;
+        Global::RoleSettings::Sea::HoverHoldAdvantage = 1.25f; // gun hulls stand at local parity plus a modest margin
         Global::RoleSettings::Sea::PreferStrongestInRange = true;
         Global::RoleSettings::Sea::T1SubmarinesAfterT2Fusions = 2;
         Global::RoleSettings::Sea::AssaultSubResponse = true;
@@ -484,14 +502,17 @@ namespace Main {
         Global::RoleSettings::Sea::RR04MaximumAA = 5;
         Global::RoleSettings::Sea::FrigatesPerAntiAirShip = 3;
         Global::RoleSettings::Sea::T2ConstructionShips = 3;
+        Global::RoleSettings::Sea::T1ConstructionShips = 3;
         Global::RoleSettings::Sea::SeaplaneBranchChance = .45f;
         Global::RoleSettings::Sea::T2EconomyTemplate = true;
-        Global::RoleSettings::Sea::EcoPad = true;   // owner 2026-12-13: FRONT-style fallback pad
-        // Keep the 2x2 grid for compact fallback sites.
+        Global::RoleSettings::Sea::EcoPad = true;   // FRONT-style final fallback after the main and compact SEA pads fail
+        // Keep the compact 2x2 / one fusion / converter pad between the main template and the final fallback.
         Global::RoleSettings::Sea::EconomyTurretSide = 2;
         Global::RoleSettings::Sea::T2EconomyCaretakerTarget = 9;
         Global::RoleSettings::Sea::T2EconomyArmadaFusionTarget = 4;
         Global::RoleSettings::Sea::T2EconomyOtherFusionTarget = 6;
+        Global::RoleSettings::Sea::T2HomeSearchQueries = 16;
+        Global::RoleSettings::Sea::T2MaxSupportPerBerth = 24; // cap T2 shipyard-local naval nanos
         Global::RoleSettings::Sea::T1CaretakerTarget = 10;
         Global::RoleSettings::Sea::MaxFlagships = 10;
         Global::RoleSettings::Sea::FlagshipJammerEscort = 1;

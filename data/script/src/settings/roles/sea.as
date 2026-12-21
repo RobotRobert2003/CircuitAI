@@ -6,7 +6,7 @@ namespace RoleSettings {
 namespace Sea {
             bool CoordinateTech = true;
             float TechYardTargetSeconds = 90.0f;
-            int TechMinimumTurrets = 2;
+            int TechMinimumTurrets = 2; // preferred caretaker target, never a T2 yard admission requirement
             float TechContestedYardTargetSeconds = 180.0f;
             int TechContestedMinimumTurrets = 1;
             float TechHomeHarborRadius = 1200.0f;
@@ -96,6 +96,7 @@ namespace Sea {
             int MaxBattleships = 5;
             int FlagshipRequiredCruisers = 10;
             int FlagshipRequiredBattleships = 2;
+            int FlagshipRequiredFusions = 3;
             int T2PacketInitialFrontline = 0;
             int T2PacketFrontlineGrowth = 0;
             int MissileShipMinimumFrontlineT2 = 0;
@@ -172,6 +173,7 @@ namespace Sea {
             float HoverResponseMetal = 1200.0f;
             float HoverResponseShare = 0.75f;
             float HoverKiteMargin = 60.0f;
+            float HoverTargetMultiplier = 1.25f; // match ordinary ships for priority without making blind hulls engage
             // D-341: a gun cohort whose local surface power is at least this many
             // times the local enemy (armed hovers included) stands against hovers:
             // no HoverEvade step-away, no HoverKite back-off, and an uncatchable
@@ -236,6 +238,8 @@ namespace Sea {
             // D-351: a cohort keeps its current objective unless another of the
             // same rank scores this many times higher. 1 = no hold.
             float TargetHoldRatio = 1.5f;
+            int FleetReunionSeconds = 10;
+            int FleetReunionUnitCooldownSeconds = 30;
             bool PreferStrongestInRange = false;
             float ForwardRepairBuffer = 250.0f;
             float ForwardRepairLeadDistance = 512.0f; // extra headroom so a closing enemy does not pin the hold
@@ -274,6 +278,9 @@ namespace Sea {
             float OpeningMexRadius = 2400.0f;
             int EconomyTurretSide = 4;
             bool T2EconomyTemplate = false;
+            float CompactPadClearance = 32.0f;   // exact mini-pad reservation margin; keeps adjacent pads tileable
+            float CompactPadFusionGap = 16.0f;    // gap between the nano band and rear fusion envelope
+            int CompactPadMaxBlocks = 4;          // compact 2x2/fusion modules may tile after the prior block is complete
             int TidalClusterSites = 48;
             float FactoryEconomyClearance = 128.0f;
             int FusionMinimumTurrets = 2;
@@ -283,6 +290,7 @@ namespace Sea {
             // Owner 2026-12-13: FRONT-style eco pad when the T2 template never fits (systems/sea/sea_eco_pad.as).
             bool EcoPad = false;
             int EcoPadAfterSweeps = 2;           // failed 84-probe template sweeps (~40 s each) before the fallback
+            int EcoPadAfterCompactSweeps = 1;    // complete compact-pad sweeps after the main template before FRONT-style fallback
             int EcoPadShapes = 3;                // 1 = 4x4 turrets, 2 = 2x8, 3 = both
             int EcoPadConverterLayers = 2;
             float EcoPadConverterShare = 0.8f;   // of four naval fusions' energy
@@ -403,8 +411,14 @@ namespace Sea {
             float CheckpointLaneRadius = 1200.0f;
             float CheckpointSpacing = 600.0f;
             float CheckpointThreatRadius = 600.0f;
+            float LaneMexLaneRadius = 1200.0f;
+            float LaneMexArrivalRadius = 384.0f;
             float FleetEnemyBaseHelpRadius = 1000.0f;
             int FleetHelpAdjacentLanes = 1; // own lane plus this many neighboring SEA seats
+            float FleetOwnLaneTargetMultiplier = 1.5f; // own lane wins normal target ties without ignoring urgent neighbor defense
+            float FleetOtherOpponentMultiplier = 0.7f; // visible intruder in this lane is discounted, but urgent threats remain usable
+            float FleetJointReserveRatio = 1.25f; // donor keeps this much force relative to its own lane enemy
+            float FleetJointAttackRatio = 1.15f;  // combined recipient + donor force required against the target lane
             float FleetCohortRadius = 720.0f;
             int FleetCohortMaximum = 24;
             float FleetPursuitLeash = 1000.0f;
@@ -454,6 +468,7 @@ namespace Sea {
             float SquadFightWorthShare = 1.0f;   // required own/enemy metal share for launch
             float SquadRetreatRatio = 0.7f;      // own/enemy metal that enters bounded pressure
             float SquadGatherRadius = 900.0f;    // cohort centre to rally to count as gathered
+            float PacketGatherReadyShare = 0.90f; // offensive packet members within SquadGatherRadius before release
             float SquadJoinDistance = 2400.0f;   // a launched cohort may reach an attacking squad within this
             int SquadRegroupSeconds = 16;        // native IsMustRegroup cadence
             int SquadRegroupMaxSeconds = 60;     // native regroup timeout
@@ -478,7 +493,13 @@ namespace Sea {
             float SquadLeadSwitchRatio = 1.5f;
             float SquadSafeThreat = 0.1f;        // aiBattle.SurfThreat at or below this counts as safe
             int SquadEnemyMemorySeconds = 15;    // retain last-seen naval strength without blocking dead fleets for a full wave
-            float SeaLaneShoreClearance = 300.0f; // interior naval lanes stay this far from dry land
+            float SeaLaneShoreClearance = 128.0f; // only clear the hull from land; do not pull open-water lanes
+            // Keep assigned seats laterally distinct; resource attraction uses
+            // multi-spot mex cluster centroids, never every individual spot.
+            float SeaLaneResourceWeight = 1.5f;
+            float SeaLaneSpacingWeight = 32.0f;
+            float SeaLaneDepthWeight = 4.0f;
+            int SeaLaneSimplifyLookahead = 48;
             // Joint allied fleet (SeaFleet): allied SEA squads on one water body
             // share summaries, plan together which enemy fleet to fight, meet
             // between their rallies and launch together. Each AI computes the
@@ -496,6 +517,7 @@ namespace Sea {
             float JointReadyShare = 0.75f;       // share of available metal gathered at the meet point to report ready
             int FleetSummarySeconds = 2;
             int FleetSummaryExpirySeconds = 6;
+            int FleetJointLeaseSeconds = 60;
             float SquadAllyFightRadius = 2200.0f; // credit an ally only near the same local target on the same body
             float AlliedHarborDefenseRadius = 2400.0f; // protect allied SEA starts before the enemy reaches the yard
             float AlliedHarborDefenseShare = 0.5f;     // ceil half of ready local hulls; stable cohort detachments
@@ -615,6 +637,9 @@ namespace Sea {
             int CapitalAssistWorkers = 3;
             float HarborSearchRadius = 1200.0f;
             float ForwardHarborSearchRadius = 2400.0f; // crowded allied coasts can exhaust the opening-radius search
+            int T2HomeSearchQueries = 8; // bounded expensive geometry probes per home T2 search call
+            float TechHomeCompactSearchRadius = 2400.0f; // second-pass home T2 radius; same-water path and threat checks still apply
+            float TechHomeCompactExitLength = 128.0f; // full 800-elmo exit is tried first; compact fallback keeps T2 on tight coasts
             float FirstPlannedHarborAdvance = 768.0f; // leave rear economy room when the native opening yard hugs shore/map edge
             float EnergyPerMetal = 25.0f;
             float ExitLength = 800.0f; // protected departure lane beyond densely packed support
@@ -643,6 +668,7 @@ namespace Sea {
             int ForwardRecheckSeconds = 120;
             int MaxSupportPerBerth = 64; // finite useful local footprint, not a construction quota
             int ReservedSupportPerFactory = 64; // dense rear/sides; terrain can yield a smaller footprint
+            int T2MaxSupportPerBerth = 64; // profile lever; experimental_balanced limits a T2 shipyard to 24
             bool SeaplanesAfterT2 = true;
             float SeaplaneBranchChance = .45f;
             float SeaplaneMinimumMetalIncome = 80.0f; // minimum over the shared last-ten-second window
@@ -772,6 +798,7 @@ namespace Sea {
             // MinT2DestroyerCount / T2DestroyerBatchSize removed 2026-12-13:
             // the cruiser count is the fleet plan's (doc/sea-production.md).
             int T2ConstructionShips = 2;
+            int T1ConstructionShips = 3;
             bool ReclaimTidalsForT2 = false;
             bool ReclaimT1ConvertersForT2 = false;
             float TidalReclaimEnergyMargin = 1.15f;

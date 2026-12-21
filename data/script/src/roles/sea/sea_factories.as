@@ -185,12 +185,32 @@ namespace SeaFactories {
             || (side=="legion" && name=="leganavyartyship");
     }
     bool RR04Flagship(const string &in side,const string &in name) {
-        return name==(side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship");
+        return name==(side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship")
+            || side=="legion" && name=="leganavyartyship";
     }
     bool RR04HeavyAllowed(CCircuitUnit@ yard, const CCircuitDef@ d) {
-        if (!SeaCombat::Active() || !Global::RoleSettings::Sea::RR04Combat || yard is null
-            || d is null || !RR04Heavy(d.GetName()) || !UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName())) return true;
+        if (yard is null || d is null) return true;
         const string side=UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName());
+        const bool flagship=RR04Flagship(side,d.GetName());
+        CCircuitDef@ cruiserDefinition=ai.GetCircuitDef(
+            UnitHelpers::GetNavalT2DestroyerNameForSide(side));
+        CCircuitDef@ battleshipDefinition=ai.GetCircuitDef(
+            side=="armada" ? "armbats"
+                : side=="cortex" ? "corbats" : "leganavybattleship");
+        const int completedCruisers=cruiserDefinition is null ? 0 : AiMax(0,
+            cruiserDefinition.count-aiBuilderMgr.GetUnfinishedCount(cruiserDefinition));
+        const int completedBattleships=battleshipDefinition is null ? 0 : AiMax(0,
+            battleshipDefinition.count-aiBuilderMgr.GetUnfinishedCount(battleshipDefinition));
+        const bool capitalGate=!flagship || SeaMath::FlagshipCapitalReady(
+            completedCruisers,completedBattleships,
+            SeaEconomy::CompletedNavalFusions(side),
+            Global::RoleSettings::Sea::FlagshipRequiredCruisers,
+            Global::RoleSettings::Sea::FlagshipRequiredBattleships,
+            Global::RoleSettings::Sea::FlagshipRequiredFusions);
+        if (Global::RoleSettings::Sea::CapitalShips && !capitalGate) return false;
+        if (!SeaCombat::Active() || !Global::RoleSettings::Sea::RR04Combat
+            || !RR04Heavy(d.GetName())
+            || !UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName())) return true;
         array<string> conventional={
             UnitHelpers::GetNavalT2DestroyerNameForSide(side),UnitHelpers::GetNavalAAShipNameForSide(side),
             UnitHelpers::GetNavalJammerShipNameForSide(side),UnitHelpers::GetNavalMissileShipNameForSide(side),
@@ -215,6 +235,8 @@ namespace SeaFactories {
         const bool planBattleship=SeaFleetPlan::Battleship(side,d.GetName())
             && SeaFleetPlan::PhaseTwo(side);
         if (fleet<Global::RoleSettings::Sea::RR04SuperFleetUnits && !firstCapital
+            && !(flagship && SeaEconomy::CompletedNavalFusions(side)
+                >=Global::RoleSettings::Sea::FlagshipRequiredFusions)
             && !planBattleship) return false;
         // Per heavy candidate: O(C+H+U), over conventional/heavy definitions
         // and owned heavy hulls. The def index is updated on ownership changes;
@@ -442,7 +464,9 @@ namespace SeaFactories {
         CCircuitDef@ con=ai.GetCircuitDef(SeaEconomy::Constructor(side,advanced));
         if (con is null || !yard.circuitDef.CanBuild(con)) return null;
         const int pending=aiFactoryMgr.GetPendingRecruitCount(con), have=con.count+pending;
-        const int minimum=advanced ? AiMax(2,Global::RoleSettings::Sea::T2ConstructionShips) : 2;
+        const int minimum=advanced
+            ? AiMax(2,Global::RoleSettings::Sea::T2ConstructionShips)
+            : AiMax(2,Global::RoleSettings::Sea::T1ConstructionShips);
         if (have<minimum) return Recruit(yard,con,Task::RecruitType::BUILDPOWER);
         if (!advanced && have<3 && pending==0) {
             CCircuitDef@ opening=ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(side));
