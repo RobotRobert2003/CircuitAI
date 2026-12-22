@@ -24,7 +24,7 @@ namespace TacticalLayout {
     bool Supported(const string& in name) {
         return UnitHelpers::IsT1HoverPlant(name) || UnitHelpers::IsT1BotLab(name)
             || UnitHelpers::IsT2BotLab(name) || UnitHelpers::IsT1VehicleLab(name)
-            || UnitHelpers::IsT2VehicleLab(name);
+            || UnitHelpers::IsT2VehicleLab(name) || UnitHelpers::IsLandGantry(name);
     }
 
     void Arm(const string& in key) {
@@ -51,7 +51,8 @@ namespace TacticalLayout {
         // anchor, not the combat direction.
         const AIFloat3 goal = Lanes::NearestEnemyStart(anchor), centre = LayoutHelpers::TerrainCentre();
         const int primary = LayoutHelpers::FacingToward(anchor, goal);
-        const bool t2=UnitHelpers::IsT2BotLab(name) || UnitHelpers::IsT2VehicleLab(name);
+        const bool t2=UnitHelpers::IsT2BotLab(name) || UnitHelpers::IsT2VehicleLab(name)
+            || UnitHelpers::IsLandGantry(name);
         array<AIFloat3> sites;
         if(t2) {
             const array<float> ahead={256.f,512.f,768.f,1024.f};

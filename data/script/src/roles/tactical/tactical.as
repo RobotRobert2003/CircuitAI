@@ -83,6 +83,11 @@ namespace RoleTactical {
 		const string initialT2VehiclePlant=Global::AISettings::Side=="armada"
 			? "armavp" : Global::AISettings::Side=="cortex" ? "coravp" : "legavp";
 		TacticalLayout::Plan(initialT2VehiclePlant,Global::Map::StartPos);
+		if(LandPath()) {
+			const string initialLandGantry=UnitHelpers::GetLandGantryForSide(
+				Global::AISettings::Side);
+			TacticalLayout::Plan(initialLandGantry,Global::Map::StartPos);
+		}
 
 		// TACTICAL-only: Set default fire state for T1 HOVER combat units to 3 (fire at everything),
 		// mirroring FRONT role behavior but scoped to hover units so they aggressively shoot walls/obstacles.
@@ -802,6 +807,11 @@ namespace RoleTactical {
 			validLayout=false;
 			layoutSlot=-1;
 		}
+		if(!validLayout) {
+			GenericHelpers::LogUtil("[TACTICAL][T2] "+plant.GetName()
+				+" reserved exit unavailable; waiting for the preplanned slot",1);
+			return null;
+		}
 		if (layoutPlanned && !validLayout)
 			tacticalT2UseReservedFallback=true;
 		if (validLayout)
@@ -848,7 +858,8 @@ namespace RoleTactical {
 			+(layoutPlanned ? " layout-planned" : "")
 			+(layoutSlot>=0 ? " pinned-slot="+layoutSlot : "")
 			+(tacticalT2UseReservedFallback
-				? (reserved ? " reserved-fallback" : " FRONT-fallback") : " FRONT-style"),1);
+				? (reserved ? " reserved-fallback" : " FRONT-fallback")
+				: layoutSlot>=0 ? " protected-exit" : " ordinary-placement"),1);
 		return task;
 	}
 
@@ -886,12 +897,14 @@ namespace RoleTactical {
 		if (!gantry.IsAvailable(ai.frame)) return null;
 		const AIFloat3 preferred=Tactical_FactoryAnchor(builder);
 		AIFloat3 site=preferred;
-		const int reservation=Tactical_ReserveFactorySite(gantry,preferred,site);
-		if (reservation<0) {
+		int reservation=-1;
+		const bool planned=TacticalLayout::Plan(gantry.GetName(),Global::Map::StartPos)
+			&& TacticalLayout::FactoryReservation(gantry.GetName(),site,reservation);
+		if (!planned) {
 			tacticalLandGantryRetryFrame=ai.frame+30*SECOND;
 			GenericHelpers::LogUtil("[TACTICAL][T3] "+gantry.GetName()
-				+" no reservable site near "+int(preferred.x)+","+int(preferred.z)
-				+"; retry in 30 s",1);
+				+" no preplanned site near "+int(preferred.x)+","+int(preferred.z)
+				+" with a clear exit; retry in 30 s",1);
 			return null;
 		}
 		IUnitTask@ task=aiBuilderMgr.Enqueue(TaskB::Factory(
@@ -909,6 +922,7 @@ namespace RoleTactical {
 				+" reservation "+reservation+" could not be pinned; retry in 30 s",1);
 			return null;
 		}
+		AiPreferFactoryFacing(task,aiTerrainMgr.GetReservationFacing(reservation));
 		IBuilderTask@ build=cast<IBuilderTask>(task);
 		if (build !is null) build.canAutoAbort=false;
 		@tacticalLandGantryTask=task;

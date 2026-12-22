@@ -44,6 +44,13 @@ factory corridor only when a land-class route proves both starts share the
 same connected land body. If TACTICAL starts on a detached island, its
 factory lane stops at the nearest reachable hover-water approach instead of
 reserving a straight line across open sea to a remote FRONT lane.
+On the land path, TACTICAL reserves both the T2 vehicle plant and land T3
+gantry at startup, including their native factory exit zones, and later pins
+each construction order to its reserved slot and facing. A failed land
+reservation is held for retry rather than falling through to ordinary
+placement beside an allied AIR blueprint. Floating hover plants do not create
+strategic factory corridors: native still reserves their physical footprint,
+but hover-only units leave by water or shore without a ground-lane claim.
 
 TECH's landlocked harbour does not run a second sea economy. SEA transfers a
 T2 construction sub with one spare T1 construction ship: the T1 ship fills
@@ -58,6 +65,11 @@ safe packet rally for mobile repair, and re-enter that packet after casualty
 recovery and health return. The fleet therefore cannot claim a ship still
 moving to repair as present strength, and a repaired straggler receives the
 same gather again instead of being stranded on an old retreat hold.
+Independent native ATTACK tasks are reunited with the canonical main fleet on
+the same water body every ten frames. Open reinforcement packets still own
+their recruits, and DEFEND/repair/defense tasks remain admission-controlled,
+but an already-attacking two- or three-ship fragment cannot continue feeding
+outside the main fleet while a replacement packet is mustering.
 
 ### SEA fleet recovery and opening attacks
 
@@ -1576,6 +1588,20 @@ different connected body. The full-match runner's `--detail-sea
 --native-phases` mode exposes these populations and phases only in staged
 attribution runs; it is not production policy and does not establish end-to-end
 performance clearance by itself.
+
+Naval gather tasks keep rally ownership separate from combat standoff. Native
+defence starts packet hulls within a compact 64-elmo ring, retargets an
+updated gather position for all current assignees, and keeps `SET_TARGET`
+permission without replacing the rally MOVE with a 90%-range orbit. Phase-zero
+packet admission closes at the committed wave target once its T2/frontline
+and capital requirements are satisfied; later production waits for the next
+packet. A phase-one reinforcement packet takes one interception point from
+the main task and transfers the complete packet only after rally connectivity
+succeeds, so a moving target cannot leave late members repeatedly changing
+their endpoint. Released light-assault packets carry an independent naval
+transit policy: each evaluation selects a contact, issues its persistent
+`SET_TARGET`, then reissues the strategic MOVE as the final command. This keeps
+fire intent while preventing target range from replacing the enemy-base route.
 
 **Open verification:** scout and guard handover under casualties, player
 control, role changes and disconnected seas; submarine combat; Cortex combat;

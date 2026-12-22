@@ -13,6 +13,12 @@ namespace circuit::factory_corridor {
 // Largest planning raster side, in blocking cells (the 4096-elmo window).
 constexpr int kMaxRasterSide = 512;
 
+[[nodiscard]] constexpr bool FloatingHoverFactoryExempt(
+        bool factoryFloats, bool hasProducts, bool allProductsHover)
+{
+    return factoryFloats && hasProducts && allProductsHover;
+}
+
 struct Route {
     std::vector<int> cells;
     int visited = 0;

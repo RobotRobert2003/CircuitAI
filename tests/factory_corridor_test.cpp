@@ -10,6 +10,14 @@ int main()
         if (!value) { ++failures; std::cerr << message << '\n'; }
     };
     using circuit::factory_corridor::Connect;
+    check(circuit::factory_corridor::FloatingHoverFactoryExempt(true, true, true),
+        "floating hover factory needs no strategic corridor");
+    check(!circuit::factory_corridor::FloatingHoverFactoryExempt(false, true, true),
+        "land hover factory retains its corridor");
+    check(!circuit::factory_corridor::FloatingHoverFactoryExempt(true, true, false),
+        "mixed-output floating factory retains its corridor");
+    check(!circuit::factory_corridor::FloatingHoverFactoryExempt(true, false, true),
+        "unknown output does not gain a corridor exemption");
     std::vector<std::uint8_t> open(35, 1), shared(35, 0), goals(35, 0);
     goals[20] = 1;
     const auto direct = Connect(7, 5, 14, open, shared, goals, 35);

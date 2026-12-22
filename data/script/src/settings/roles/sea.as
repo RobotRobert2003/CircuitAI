@@ -238,8 +238,7 @@ namespace Sea {
             // D-351: a cohort keeps its current objective unless another of the
             // same rank scores this many times higher. 1 = no hold.
             float TargetHoldRatio = 1.5f;
-            int FleetReunionSeconds = 10;
-            int FleetReunionUnitCooldownSeconds = 30;
+            int FleetReunionFrames = 10; // independent attack tasks rejoin the main fleet within one third of a second
             bool PreferStrongestInRange = false;
             float ForwardRepairBuffer = 250.0f;
             float ForwardRepairLeadDistance = 512.0f; // extra headroom so a closing enemy does not pin the hold

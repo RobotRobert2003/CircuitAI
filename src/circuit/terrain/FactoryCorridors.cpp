@@ -356,6 +356,11 @@ bool CFactoryCorridors::EnsureImpl(CCircuitDef* def, const AIFloat3& position, i
 		|| !circuit->GetFactoryManager()->GetFactoryDef(def)) return true;
 	const auto& facts = terrain.FactoryMovementFacts(def);
 	if (facts.empty()) return true;  // aircraft-only and ship-only factories keep their exits
+	if (factory_corridor::FloatingHoverFactoryExempt(
+			def->GetDef()->IsFloater(), !facts.empty(),
+			std::all_of(facts.begin(), facts.end(), [](const auto& fact) { return fact.hover; }))) {
+		return true;
+	}
 	if (facing < 0 || facing > 3 || !std::isfinite(position.x) || !std::isfinite(position.z)) return false;
 	performance::Scope timing(circuit, performance::FACTORY_CORRIDOR);
 	const int frame = circuit->GetLastFrame();
