@@ -1281,6 +1281,23 @@ namespace SeaSquads {
         for (uint i=0;i<assigned.length();++i) route.insertLast(assigned[i]);
         return route.length()>1;
     }
+    bool LaneAdvanceFocus(int body,const AIFloat3 &in fleetPoint,AIFloat3 &out focus) {
+        focus=AIFloat3(-1,0,-1);
+        array<AIFloat3> route;
+        if (!AssignedLaneRoute(body,fleetPoint,route) || route.length()<2) return false;
+        const float length=RouteLength(route);
+        if (length<=0) return false;
+        float step=Global::RoleSettings::Sea::FleetLegLength;
+        if (step<=0) step=Global::RoleSettings::Sea::FleetLaneCorridor;
+        const float target=AiMin(length,RouteProgress(route,fleetPoint)*length+AiMax(64.0f,step));
+        float travelled=0;
+        for (uint i=1;i<route.length();++i) {
+            travelled+=sqrt(MapHelpers::SqDist(route[i-1],route[i]));
+            if (travelled>=target) { focus=route[i]; return focus.x>=0; }
+        }
+        focus=route[route.length()-1];
+        return focus.x>=0;
+    }
     void ConfigureStages(Squad@ s,const AIFloat3 &in fallback) {
         const AIFloat3 anchor=HarborAnchor(s,fallback);
         if (ai.frame<s.stageRetry) return;

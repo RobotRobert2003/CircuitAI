@@ -888,8 +888,10 @@ namespace SeaCombat {
             gather.Abort();
             return null;
         }
+        AIFloat3 laneFocus=laneGoal;
+        SeaSquads::LaneAdvanceFocus(packet.body,point,laneFocus);
         if (!aiMilitaryMgr.SetGatherFocus(
-                gather,laneGoal,Global::RoleSettings::Sea::TaskForceRadius)) {
+                gather,laneFocus,Global::RoleSettings::Sea::FleetLaneCorridor)) {
             gather.Abort();
             return null;
         }
@@ -900,7 +902,7 @@ namespace SeaCombat {
             gather.Abort(); return null;
         }
         const bool naval=aiMilitaryMgr.SetNavalCombat(gather,point,
-            Global::RoleSettings::Sea::TaskForceRadius,
+            Global::RoleSettings::Sea::FleetLaneCorridor,
             Global::RoleSettings::Sea::AlliedHarborDefenseRadius,true);
         const bool transit=!packet.lightAssault
             || aiMilitaryMgr.SetSquadNavalTransit(gather,true);
@@ -1713,8 +1715,11 @@ namespace SeaCombat {
             AIFloat3 jointGoal(-1,0,-1); int jointTeam=-1;
             const bool joint=coordinated
                 && SeaSquads::NativeJointGoal(body,jointGoal,jointTeam);
-            if (joint) aiMilitaryMgr.SetGatherFocus(
-                unit.task,jointGoal,Global::RoleSettings::Sea::TaskForceRadius);
+            AIFloat3 laneFocus=goal;
+            if (!joint) SeaSquads::LaneAdvanceFocus(body,group.centre,laneFocus);
+            aiMilitaryMgr.SetGatherFocus(unit.task,joint ? jointGoal : laneFocus,
+                joint ? Global::RoleSettings::Sea::TaskForceRadius
+                    : Global::RoleSettings::Sea::FleetLaneCorridor);
             bool homeThreat=false;
             const bool harborThreat=HarborThreat(group,body,homeThreat);
             const bool emergencyRally=LightAssaultUnit(unit.id)
@@ -1763,7 +1768,8 @@ namespace SeaCombat {
             if ((mainRearm || unsupportedHover) && !homeThreat)
                 combatHome=FleetLaneRally(body,combatCentre,combatHome);
             aiMilitaryMgr.SetNavalCombat(unit.task,combatHome,
-                Global::RoleSettings::Sea::TaskForceRadius,
+                joint ? Global::RoleSettings::Sea::TaskForceRadius
+                    : Global::RoleSettings::Sea::FleetLaneCorridor,
                 Global::RoleSettings::Sea::AlliedHarborDefenseRadius,
                 homeThreat || emergencyRally || mainRearm || unsupportedHover);
             aiMilitaryMgr.SetSquadAttackPermission(unit.task,attack);
@@ -1927,7 +1933,8 @@ namespace SeaCombat {
         CCircuitUnit@ anchor=packet.ids.length()>0 ? ai.GetTeamUnit(packet.ids[0]) : null;
         if (!aiMilitaryMgr.SetNavalCombat(gather,
             anchor is null ? packet.point : SeaRR04Combat::RecoveryHome(anchor),
-            Global::RoleSettings::Sea::TaskForceRadius,
+            joint ? Global::RoleSettings::Sea::TaskForceRadius
+                : Global::RoleSettings::Sea::FleetLaneCorridor,
             Global::RoleSettings::Sea::AlliedHarborDefenseRadius,homeDefense)) return false;
         if (homeDefense) {
             for (uint i=0;i<ids.length();++i) {
@@ -1997,8 +2004,10 @@ namespace SeaCombat {
             for (uint r=0;r<retargeted.length();++r)
                 if (retargeted[r] is unit.task) { duplicate=true; break; }
             if (duplicate) continue;
+            AIFloat3 laneFocus=goal;
+            SeaSquads::LaneAdvanceFocus(body,unit.GetPos(ai.frame),laneFocus);
             if (aiMilitaryMgr.SetGatherFocus(
-                    unit.task,goal,Global::RoleSettings::Sea::TaskForceRadius)) {
+                    unit.task,laneFocus,Global::RoleSettings::Sea::FleetLaneCorridor)) {
                 changedBody=body; oldGoalX=oldX; oldGoalZ=oldZ; newGoal=goal;
                 retargeted.insertLast(unit.task); ++changedTasks;
                 continue;

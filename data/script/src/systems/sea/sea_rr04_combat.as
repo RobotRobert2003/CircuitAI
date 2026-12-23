@@ -267,7 +267,7 @@ namespace SeaRR04Combat {
                     return null;
                 }
                 if (!aiMilitaryMgr.SetNavalCombat(task,RecoveryHome(unit),
-                    Global::RoleSettings::Sea::TaskForceRadius,
+                    Global::RoleSettings::Sea::FleetLaneCorridor,
                     Global::RoleSettings::Sea::AlliedHarborDefenseRadius,true)) {
                     if (!task.IsDead()) task.Abort();
                     return null;
