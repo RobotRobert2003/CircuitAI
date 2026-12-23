@@ -1050,6 +1050,50 @@ namespace CoverageLanes {
             }
         }
     }
+    bool TacticalOffshoreRoute(const AIFloat3 &in from,const AIFloat3 &in to,
+        int cls,array<AIFloat3> &out route) {
+        route.resize(0);
+        const float dx=to.x-from.x,dz=to.z-from.z,length=sqrt(dx*dx+dz*dz);
+        if (length<=1.0f) return false;
+        const float nx=-dz/length,nz=dx/length;
+        array<AIFloat3> candidates;
+        array<float> scores;
+        const array<float> fractions={.35f,.50f,.65f};
+        const array<float> offsets={-1600.0f,-1200.0f,-800.0f,-400.0f,0.0f,
+            400.0f,800.0f,1200.0f,1600.0f};
+        for (uint f=0;f<fractions.length();++f) for (uint o=0;o<offsets.length();++o) {
+            AIFloat3 point(from.x+dx*fractions[f]+nx*offsets[o],0,
+                from.z+dz*fractions[f]+nz*offsets[o]);
+            if (point.x<0 || point.z<0 || point.x>=AiTerrainWidth()
+                || point.z>=AiTerrainHeight() || aiBattle.Height(point)>=-64.0f
+                || !aiBattle.IsPassable(point,cls)) continue;
+            const float score=-aiBattle.Height(point)-abs(offsets[o])*.01f;
+            int insert=int(candidates.length());
+            while (insert>0 && scores[uint(insert-1)]<score) --insert;
+            if (candidates.length()<3) {
+                candidates.insertAt(insert,point); scores.insertAt(insert,score);
+            } else if (insert<3) {
+                candidates.insertAt(insert,point); scores.insertAt(insert,score);
+                candidates.resize(3); scores.resize(3);
+            }
+        }
+        for (uint i=0;i<candidates.length();++i) {
+            array<AIFloat3>@ first=aiBattle.GetTerrainRoute(
+                from,candidates[i],cls,1.f,1.f,0.f,1.0e9f);
+            array<AIFloat3>@ second=aiBattle.GetTerrainRoute(
+                candidates[i],to,cls,1.f,1.f,0.f,1.0e9f);
+            if (first is null || second is null || first.length()<2 || second.length()<2)
+                continue;
+            array<AIFloat3> combined;
+            for (uint p=0;p<first.length();++p) combined.insertLast(first[p]);
+            for (uint p=1;p<second.length();++p) combined.insertLast(second[p]);
+            if (!PathPassable(combined,cls)) continue;
+            for (uint p=0;p<combined.length();++p)
+                route.insertLast(combined[p]);
+            return true;
+        }
+        return false;
+    }
     bool TacticalWaterRoute(const AIFloat3 &in from,int cls,
         array<AIFloat3> &out route) {
         route.resize(0);
@@ -1080,38 +1124,15 @@ namespace CoverageLanes {
         const float share=(float(rank)+.5f)/float(AiMax(1,count));
         array<AIFloat3>@ naval=null;
         AIFloat3 enemyWater(-1,0,-1);
-        const int fieldLane=Lanes::BestLaneTo(cls,enemy);
-        if (fieldLane>=0 && aiBattle.GetLaneLength(fieldLane)>0) {
-            for (uint candidate=0;candidate<enemyWaterCandidates.length();++candidate) {
-                AIFloat3 laneStart=aiBattle.GetLanePoint(fieldLane,0.0f);
-                AIFloat3 laneEnd=aiBattle.GetLanePoint(fieldLane,1.0f);
-                const float startNear=MapHelpers::SqDist(water,laneStart);
-                const float endNear=MapHelpers::SqDist(water,laneEnd);
-                const float first=endNear<startNear ? 1.0f : 0.0f;
-                const float last=1.0f-first;
-                array<AIFloat3> fieldRoute;
-                array<AIFloat3>@ firstLeg=aiBattle.GetTerrainRoute(
-                    water,first<.5f ? laneStart : laneEnd,cls,1.f,1.f,0.f,1.0e9f);
-                if (firstLeg is null || firstLeg.length()<2) continue;
-                for (uint i=0;i<firstLeg.length();++i) fieldRoute.insertLast(firstLeg[i]);
-                for (int sample=1;sample<=40;++sample) {
-                    const float t=first+(last-first)*float(sample)/40.0f;
-                    fieldRoute.insertLast(aiBattle.GetLanePoint(fieldLane,t));
-                }
-                array<AIFloat3>@ lastLeg=aiBattle.GetTerrainRoute(
-                    fieldRoute[fieldRoute.length()-1],enemyWaterCandidates[candidate],
-                    cls,1.f,1.f,0.f,1.0e9f);
-                if (lastLeg is null || lastLeg.length()<2) continue;
-                for (uint i=1;i<lastLeg.length();++i) fieldRoute.insertLast(lastLeg[i]);
-                if (!PathPassable(fieldRoute,cls)) continue;
-                @naval=array<AIFloat3>();
-                for (uint i=0;i<fieldRoute.length();++i)
-                    naval.insertLast(fieldRoute[i]);
-                enemyWater=enemyWaterCandidates[candidate]; break;
-            }
-        }
         for (uint candidate=0;naval is null
             && candidate<enemyWaterCandidates.length();++candidate) {
+            array<AIFloat3> offshore;
+            if (TacticalOffshoreRoute(water,enemyWaterCandidates[candidate],cls,offshore)) {
+                @naval=array<AIFloat3>();
+                for (uint i=0;i<offshore.length();++i) naval.insertLast(offshore[i]);
+                enemyWater=enemyWaterCandidates[candidate];
+                break;
+            }
             array<AIFloat3>@ test=Route(
                 water,enemyWaterCandidates[candidate],axisStart,axisEnd,cls,share,count);
             if (test is null || !PathPassable(test,cls)) {

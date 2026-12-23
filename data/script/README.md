@@ -62,7 +62,9 @@ only a fallback when the land-path Tactical hover route cannot be found. The rou
 sampled every 32 elmos for HOVER passability; an impassable cliff corridor is
 replaced by the native HOVER path and is never published if that path also
 crosses closed terrain or a near-vertical land step greater than 1.5 elmos per
-horizontal elmo. Up to sixteen separated shoreline approaches are considered.
+horizontal elmo. Up to sixteen separated shoreline approaches are considered,
+and the preferred route passes through a deep open-water waypoint before its
+final shore approach instead of hugging the surrounding cliffs.
 
 TECH's landlocked harbour does not run a second sea economy. SEA transfers a
 T2 construction sub with one spare T1 construction ship: the T1 ship fills
