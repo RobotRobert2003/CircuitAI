@@ -97,7 +97,7 @@ namespace Military {
         }
         const bool tactical=Global::AISettings::Role==AiRole::TACTICAL;
         const AIFloat3 tacticalTarget=tactical
-            ? Lanes::EnemyStartForRole(AiRole::TACTICAL)
+            ? Lanes::TacticalEnemyStart()
             : AIFloat3(-1.0f,0.0f,-1.0f);
         if (tactical && UnitHelpers::IsTacticalHoverUnit(u.circuitDef.GetName())) {
             AIFloat3 waterGoal(-1,0,-1);

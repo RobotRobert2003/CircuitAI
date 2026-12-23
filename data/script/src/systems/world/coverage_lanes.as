@@ -959,6 +959,17 @@ namespace CoverageLanes {
     }
     int factoryFallbackRevision=-1, factoryFallbackNext=0, factoryFallbackClass=-1;
     bool factoryFallbackPublished=false;
+    string tacticalLanePublished;
+    void PublishTacticalLane(const array<AIFloat3>& in points) {
+        if (points.length()<2) return;
+        string payload="1;"+ai.frame+";0,1,-1";
+        array<AIFloat3>@ thin=Thin(points);
+        for (uint i=0;i<thin.length();++i)
+            payload+=","+int(thin[i].x)+","+int(thin[i].z);
+        if (payload==tacticalLanePublished) return;
+        tacticalLanePublished=payload;
+        WidgetLink::SetState("sealanes",WidgetLink::Line("sealanes",payload));
+    }
     AIFloat3 TacticalWaterApproach(const AIFloat3 &in start,int cls,int requiredBody=-1) {
         AIFloat3 best(-1,0,-1);
         float bestDistance=1e30f;
@@ -991,23 +1002,42 @@ namespace CoverageLanes {
         array<AIFloat3> &out route) {
         route.resize(0);
         AIFloat3 start=Nearby(Global::Map::StartPos,cls);
-        if(start.x<0) return false;
+        if(start.x<0) {
+            GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] no hover start projection",1);
+            return false;
+        }
         const int fromBody=aiBattle.WaterBody(from,false);
         AIFloat3 water=fromBody>=0 ? from : TacticalWaterApproach(start,cls);
         const int body=aiBattle.WaterBody(water,false);
-        if (water.x<0 || body<0) return false;
-        const AIFloat3 enemy=Lanes::EnemyStartForRole(AiRole::TACTICAL);
+        if (water.x<0 || body<0) {
+            GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] no reachable home water from "
+                +int(start.x)+","+int(start.z),1);
+            return false;
+        }
+        const AIFloat3 enemy=Lanes::TacticalEnemyStart();
         AIFloat3 enemyWater=TacticalWaterApproach(
-            Nearby(enemy,cls),cls,body);
-        if (enemyWater.x<0) return false;
+            Nearby(enemy,cls),cls);
+        if (enemyWater.x<0) {
+            GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] no enemy water on body="
+                +body+" from "+int(enemy.x)+","+int(enemy.z),1);
+            return false;
+        }
         AIFloat3 axisStart,axisEnd;
         int rank=0,count=1;
-        if (!Axis(axisStart,axisEnd)) return false;
+        if (!Axis(axisStart,axisEnd)) {
+            GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] no team axis for water route",1);
+            return false;
+        }
         Seat(AiRole::TACTICAL,axisStart,axisEnd,rank,count);
         const float share=(float(rank)+.5f)/float(AiMax(1,count));
         array<AIFloat3>@ naval=Route(
             water,enemyWater,axisStart,axisEnd,cls,share,count);
-        if (naval is null || naval.length()<2) return false;
+        if (naval is null || naval.length()<2) {
+            GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] water route failed body="+body
+                +" from="+int(water.x)+","+int(water.z)
+                +" to="+int(enemyWater.x)+","+int(enemyWater.z),1);
+            return false;
+        }
         if (fromBody<0) {
             array<AIFloat3>@ approach=aiBattle.GetTerrainRoute(
                 from,water,cls,1.f,1.f,0.f,1.0e9f);
@@ -1046,6 +1076,7 @@ namespace CoverageLanes {
         if (TacticalWaterRoute(start,cls,tacticalWater)) {
             aiTerrainMgr.SetFactoryLane(ai.teamId,tacticalWater);
             factoryFallbackPublished=true;
+            PublishTacticalLane(tacticalWater);
             GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] assigned water lane start="
                 +int(start.x)+","+int(start.z)
                 +" end="+int(tacticalWater[tacticalWater.length()-1].x)+","
@@ -1095,6 +1126,7 @@ namespace CoverageLanes {
         }
         aiTerrainMgr.SetFactoryLane(ai.teamId,points);
         factoryFallbackPublished=true;
+        PublishTacticalLane(points);
         GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] "
             +(connected ? "connected to FRONT land" : "terminated at water")
             +" start="+int(start.x)+","+int(start.z)

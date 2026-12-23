@@ -281,7 +281,7 @@ namespace Lanes {
         }
         LogAttackPlan();
         if(Global::AISettings::Role==AiRole::TACTICAL) {
-            const AIFloat3 target=EnemyStartForRole(AiRole::TACTICAL);
+            AIFloat3 target=TacticalEnemyStart();
             GenericHelpers::LogUtil("[TACTICAL][Lane] target="
                 +int(target.x)+","+int(target.z)
                 +" hover="+BestLaneTo(HOVER,target)
@@ -338,6 +338,12 @@ namespace Lanes {
             }
         }
         return best;
+    }
+    AIFloat3 TacticalEnemyStart()
+    {
+        AIFloat3 target=EnemyStartForRole(AiRole::SEA);
+        if (target.x<0) target=EnemyStartForRole(AiRole::TACTICAL);
+        return target;
     }
 
     int BestLaneTo(int cls,const AIFloat3& in destination)
