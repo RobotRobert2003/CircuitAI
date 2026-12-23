@@ -58,7 +58,9 @@ naval construction-turret reservations, while the T2 sub clears the yard and
 assists it. After each flagship, the advanced shipyard completes one new
 jammer, one additional anti-nuke ship and four T2 AA ships. It then builds one
 weighted phase-two capital round (cruisers, battleships and a missile ship)
-before another flagship is eligible. Long-range battle submarines continue on
+before another flagship is eligible. Each post-flagship support unit is bound
+to that just-started flagship and keeps its persistent guard assignment after
+construction. Long-range battle submarines continue on
 their separate cruiser ratio rather than delaying that package.
 
 Armada Skater and Cortex Herring are dual-role hulls, but only the first

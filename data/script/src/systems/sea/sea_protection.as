@@ -16,6 +16,8 @@ namespace SeaProtection {
     array<AirEscort@> airEscorts;
     array<int> flagships;
     dictionary index, airIndex;
+    dictionary packageVip;
+    int latestPackageFlagship=-1;
     int baseShip=-1, baseYard=-1;
     AIFloat3 baseHome(-1,0,-1);
     bool Handles(const CCircuitDef@ d) {
@@ -42,6 +44,35 @@ namespace SeaProtection {
             && (u.task is null || (u.task.GetType()!=int(Task::Type::PLAYER)
                 && u.task.GetType()!=int(Task::Type::RETREAT) && !u.task.IsExternalControlled()));
     }
+    int NewestFlagship() {
+        int newest=-1;
+        array<Id>@ owned=ai.GetOwnedUnitIds();
+        for (uint i=0;i<owned.length();++i) {
+            CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
+            if (unit !is null && unit.GetBuildProgress()>=1 && Flagship(unit.circuitDef)
+                && unit.id>newest) newest=unit.id;
+        }
+        return newest;
+    }
+    void UnitAdded(CCircuitUnit@ unit) {
+        if (unit is null) return;
+        if (Flagship(unit.circuitDef)) {
+            latestPackageFlagship=unit.id;
+            return;
+        }
+        if (!Handles(unit.circuitDef) && !SeaOperations::FlagshipAA(unit.circuitDef)
+            && !SeaOperations::Jammer(unit.circuitDef)) return;
+        if (latestPackageFlagship<0) latestPackageFlagship=NewestFlagship();
+        if (latestPackageFlagship<0) return;
+        packageVip.set(""+unit.id,latestPackageFlagship);
+        if (SeaOperations::Jammer(unit.circuitDef))
+            SeaOperations::persistentEscortVips.set(""+unit.id,latestPackageFlagship);
+    }
+    void Removed(CCircuitUnit@ unit) {
+        if (unit is null) return;
+        packageVip.delete(""+unit.id);
+        if (unit.id==latestPackageFlagship) latestPackageFlagship=NewestFlagship();
+    }
     void Leave() {
         for (uint i=0;i<ships.length();++i) {
             if (ships[i].route !is null && !ships[i].route.IsDead()) ships[i].route.Abort();
@@ -50,7 +81,8 @@ namespace SeaProtection {
         for (uint i=0;i<airEscorts.length();++i)
             if (airEscorts[i].guard !is null && !airEscorts[i].guard.IsDead()) airEscorts[i].guard.Abort();
         ships.resize(0); airEscorts.resize(0); flagships.resize(0);
-        index.deleteAll(); airIndex.deleteAll(); baseShip=-1; baseYard=-1; baseHome=AIFloat3(-1,0,-1);
+        index.deleteAll(); airIndex.deleteAll(); packageVip.deleteAll();
+        latestPackageFlagship=-1; baseShip=-1; baseYard=-1; baseHome=AIFloat3(-1,0,-1);
     }
     int Demand() { return 1+int(flagships.length()); }
     void Tick() {
@@ -67,6 +99,7 @@ namespace SeaProtection {
                 int at=-1;
                 if (!airIndex.get(""+u.id,at)) {
                     AirEscort@ escort=AirEscort(); escort.id=u.id;
+                    packageVip.get(""+u.id,escort.flagship);
                     at=int(airEscorts.length()); airEscorts.insertLast(escort); airIndex.set(""+u.id,at);
                 }
                 airEscorts[at].seen=ai.frame;
@@ -74,7 +107,8 @@ namespace SeaProtection {
             if (!Available(u)) continue;
             int at=-1;
             if (!index.get(""+u.id,at)) {
-                Ship@ s=Ship(); s.id=u.id; at=int(ships.length()); ships.insertLast(s); index.set(""+u.id,at);
+                Ship@ s=Ship(); s.id=u.id; packageVip.get(""+u.id,s.flagship);
+                at=int(ships.length()); ships.insertLast(s); index.set(""+u.id,at);
             }
             ships[at].seen=ai.frame;
         }

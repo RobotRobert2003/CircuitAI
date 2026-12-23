@@ -173,6 +173,7 @@ namespace SeaCombat {
     void MilitaryAdded(CCircuitUnit@ u, Unit::UseAs usage) {
         AssignSmallBoatRole(u);
         TrackAAUnit(u);
+        SeaProtection::UnitAdded(u);
     }
     void MilitaryRemoved(CCircuitUnit@ u, Unit::UseAs usage) {
         if (u !is null) {
@@ -188,6 +189,7 @@ namespace SeaCombat {
         }
         SeaNativeWaves::Removed(u);
         SeaRR04Combat::Removed(u);
+        SeaProtection::Removed(u);
         SeaExpansion::Removed(u);
     }
     class FleetPacket {
