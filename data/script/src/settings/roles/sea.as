@@ -108,13 +108,13 @@ namespace Sea {
             // Owner 2026-12-13 SEA fleet plan (doc/sea-production.md). After
             // the advanced constructors the T2 yard builds cruisers and
             // missile ships FleetCruisersPerMissileShip:1 over the standing
-            // inventory. Once cruisers + missile ships (built and queued)
+            // inventory. Once cruisers (built and queued; owner 2026-12-14: 3)
             // reach FleetBattleshipPhaseShips it builds battleships, cruisers
             // and missile ships FleetPhaseTwo* (2:2:1) from then on. There is
             // no cap on any of the three. FleetOpeningShips fleet hulls come
             // before the anti-nuke ship, jammer, radar and the submarine steps.
             int FleetCruisersPerMissileShip = 3;
-            int FleetBattleshipPhaseShips = 15;
+            int FleetBattleshipPhaseShips = 3;
             int FleetPhaseTwoBattleships = 2;
             int FleetPhaseTwoCruisers = 2;
             int FleetPhaseTwoMissileShips = 1;
@@ -203,6 +203,20 @@ namespace Sea {
             // D-343: finished yards (own and teammates') within this distance of a
             // new SEA reservation are path-checked; farther yards cannot be affected.
             float YardPathRadius = 2500.0f;
+            // Owner 2026-12-15 (narrow sea spawns: 8 Horses, Rock Jungle, Erebos
+            // Lakes): size each shipyard berth's exit by the biggest hull it
+            // builds, not by the yard: hull half-width (68 for a flagship's
+            // 136-elmo move footprint) + FlagshipLaneClearance each side, for
+            // FlagshipLaneLength straight past the yard front (the flagship turns
+            // after ~140 elmos at full speed). Then the flagship must still sail
+            // from the lane end to FlagshipEscapeRadius from the yard past every
+            // structure and reservation, at planning and for every later
+            // reservation (FlagshipPathCheck). Off: the old ExitLength x
+            // (yard width + 2*ExitMargin) lane and the 800-elmo straight probe.
+            bool FlagshipLane = false;
+            float FlagshipLaneLength = 300.0f;
+            float FlagshipLaneClearance = 12.0f;
+            float FlagshipEscapeRadius = 1800.0f;
             // D-343: when the planned turret block cannot fit behind the harbor,
             // search rings around the shipyard and shrink the block (4x4 to 2x2).
             bool DynamicTurrets = true;
@@ -275,6 +289,14 @@ namespace Sea {
             int OpeningTidals = 0;
             int OpeningMexes = 4;
             float OpeningMexRadius = 2400.0f;
+            // Owner 2026-12-18: the opening marches to water enemy territory touches
+            // (then a sea), never a pond with no enemy start; see sea_opening_water.as.
+            bool OpeningSeaTarget = true;
+            float OpeningSeaMaxMarch = 4000.0f;        // elmos from the start
+            float OpeningSeaFriendlyPenalty = 2000.0f; // a sea no enemy touches scores this much farther
+            float OpeningSeaLocalRadius = 640.0f;      // shallow water this close to the target counts as there
+            float OpeningSeaArrive = 96.0f;            // walk until within build distance + this of the target
+            int OpeningSeaWalkSeconds = 240;           // then give up and build where the commander stands
             int EconomyTurretSide = 4;
             bool T2EconomyTemplate = false;
             float CompactPadClearance = 32.0f;   // exact mini-pad reservation margin; keeps adjacent pads tileable
@@ -286,6 +308,35 @@ namespace Sea {
             int T2EconomyCaretakerTarget = 2;
             int T2EconomyArmadaFusionTarget = 4;
             int T2EconomyOtherFusionTarget = 6;
+            // Owner 2026-12-15: the T2 template is one of two compact blueprints,
+            // each 4 naval fusions + 8 advanced naval converters + 8 (strip,
+            // 592x304) or 9 (square, 432x416) naval turrets, laid so at least
+            // CompactReachShare of the turrets reach every fusion and converter.
+            // Sites are searched in rings round the harbour (rear first, then
+            // the sides, then forward), CompactTemplateRingStep apart out to
+            // EconomyBlockRadius; the flagship's escape vetoes a site. The plan
+            // waits for the first T2 berth (at most CompactBerthWaitSeconds) so
+            // the yard and its lane are reserved first.
+            bool CompactTemplate = false;
+            float CompactReachShare = 0.8f;
+            float CompactTemplateInner = 256.0f;
+            float CompactTemplateRingStep = 64.0f;
+            int CompactBerthWaitSeconds = 90;
+            // Owner 2026-12-15: compact search reach from the harbour (8 Horses:
+            // the channel near the yard holds its exits, tidals and defences).
+            float CompactTemplateRadius = 2200.0f;
+            // Owner 2026-12-15: the free cluster's reach for fusions and
+            // converters from its turret grid centre (turrets within 113).
+            float CompactClusterRadius = 287.0f;
+            // Owner 2026-12-18: elmos between neighbouring turrets of the compact 3x3
+            // grid (square and cluster). 0 = footprints touch; the old grid left 32.
+            float CompactTurretGap = 0.0f;
+            // Owner 2026-12-18: elmos between the turret block and the naval fusions and
+            // advanced naval converters, and between those pieces. 0 = flush (was 16).
+            float CompactPieceGap = 0.0f;
+            // Owner 2026-12-15: length of a standing yard's straight exit zone;
+            // 0 keeps ExitLength (test lever for narrow channels).
+            float YardExitCone = 0.0f;
             // Owner 2026-12-13: FRONT-style eco pad when the T2 template never fits (systems/sea/sea_eco_pad.as).
             bool EcoPad = false;
             int EcoPadAfterSweeps = 2;           // failed 84-probe template sweeps (~40 s each) before the fallback
@@ -324,7 +375,33 @@ namespace Sea {
             int RR04ScoutMusterSeconds = 120;
             bool RR04ScoutAvoidStaticDefences = true;
             float ScoutStaticDefenceMargin = 256.0f;
-            int StaticDefenceMinimumShips = 7;
+            // owner 2026-12-16: 5 ships attacking one static together may take on a
+            // static that outranges them (was 7).
+            int StaticDefenceMinimumShips = 5;
+            // owner 2026-12-16 (Deeploria AI 11 Argonauts vs Urchins): a ship never targets
+            // or enters the reach of a sea static that outranges it unless a pack of
+            // NavalStaticPackShips attacks it with one command; ships that outrange a static
+            // engage from NavalStaticStandoff of their true (height-aware) range and give
+            // NavalStaticGhostVolleys volleys at ghost images. Native: SetNavalStaticPolicy.
+            bool NavalStaticRule = true;
+            bool NavalStaticSeaOnly = true;
+            float NavalStaticStandoff = 0.98f;
+            float NavalStaticKeepOut = 32.0f;
+            int NavalStaticPackShips = 5;
+            int NavalStaticGhostVolleys = 2;
+            // Owner 2026-12-17: outranged ships form a pack on a static within their true range +
+            // this, and ships that outrange it sail to a ghost image within their true range + this.
+            float NavalStaticEngageBand = 400.0f;
+            // Owner 2026-12-17: the pack attacks like rocket artillery on a heavy: gather at a ring
+            // NavalPackHoldBand outside the static's reach, wait for ships within NavalPackWaveBand of
+            // it (at most NavalPackWaitSeconds once NavalStaticPackShips are there, or until one is
+            // hit), then every ship at the ring gets one attack command in the same frame. A ship
+            // arriving later joins when NavalPackJoinEngaged are fighting. Native: SetNavalPackWave.
+            float NavalPackHoldBand = 150.0f;
+            float NavalPackWaveBand = 500.0f;
+            int NavalPackWaitSeconds = 20;
+            int NavalPackJoinEngaged = 2;
+            int NavalPackAttackSeconds = 30;
             int MinimumAttackShips = 3;
             float DefendAttackRatio = 1.15f;
             int DefendVictorySeconds = 5;
@@ -405,6 +482,17 @@ namespace Sea {
             float FleetFormationLeash = 0.0f;
             float FleetRallyLaneFraction = .20f;
             int FleetRallyWaitSeconds = 60;
+            // Owner 2026-12-16: a main-fleet packet assembles at the furthest-forward water mex cluster
+            // on our half of its water body (replaces the lane-fraction rally; that stays the fallback).
+            // A spot is on our half while its share of (ally start + enemy start) distance from the
+            // nearest allied start is at most FleetRallyForwardShare.
+            bool FleetRallyForwardMex = false;
+            float FleetRallyForwardShare = 0.50f;
+            // Owner 2026-12-16: only when an allied SEA seat shares this water body, the strength gate
+            // counts every allied armed ship on the body, and a packet counts allied armed ships at its
+            // rally toward its minimum, so the two SEA seats assemble and launch as one group.
+            bool JointSeaPacket = false;
+            float JointSeaPacketRadius = 900.0f;
             int CheckpointRefreshSeconds = 5;
             float CheckpointMinimumProgress = .20f;
             float CheckpointLaneRadius = 1200.0f;
@@ -435,6 +523,9 @@ namespace Sea {
             float ActiveFleetRegroupRatio = 1.5f;
             float FleetAverageHealthFallback = 0.0f;
             float FleetAverageHealthResume = 0.0f;
+            // Owner 2026-12-14: hold a wave while the last enemy fleet that engaged ours on this
+            // water body exceeds this share of our living ships' and subs' metal there (0 = off).
+            float FleetStrengthAttackShare = 0.0f;
             int FleetReleaseCount = 7;
             int FleetReleaseSeconds = 60;
             int FleetHarborReleaseSeconds = 1;
@@ -612,6 +703,21 @@ namespace Sea {
             float SubCounterRatio = 1.2f;
             int FleetThreatMemorySeconds = 30; // retain a lost contact's cost, never its live hidden position
             int SubThreatMemorySeconds = 120;  // D-347: submarines vanish between sonar pings; keep their cost longer
+            // Owner 2026-12-14: unidentified surface radar blips closing on the
+            // harbour count as urgent home threats (SeaCombat inbound blips).
+            bool InboundBlips = true;
+            float InboundBlipRadius = 4500.0f;        // from the harbour
+            float InboundBlipMinClosing = 12.0f;      // elmos per second toward the harbour
+            float UnknownSurfaceContactMetal = 300.0f; // per blip; its UnitDef is not known yet
+            // Owner 2026-12-14: low-priority picket radars (SeaPicket).
+            bool PicketRadarsEnabled = true;
+            int PicketRadars = 1;                     // map config SeaPicketRadars overrides
+            float PicketRadarDistance = 2400.0f;      // along the route from the harbour, at most 45% of it
+            float PicketRadarSpacing = 1500.0f;       // a second picket at least this far from the first
+            int PicketRadarStartSeconds = 240;
+            float PicketRadarMinMetalIncome = 8.0f;
+            float PicketRadarEnemyClearance = 900.0f;
+            int PicketRadarRetrySeconds = 120;
             float UnknownSubContactMetal = 500.0f; // conservative sonar uncertainty, not a revealed UnitDef cost
             float FleetAirCoverShare = 0.06f;
             float FleetSubCoverShare = 0.3f;
@@ -685,6 +791,34 @@ namespace Sea {
             int ExpansionEscortUnits = 2;        // fast assault hulls guarding each expanding T1 con
             int ExpansionRetrySeconds = 10;
             float ExpansionSurfaceIncome = 30.0f; // torpedoes first; funded surface towers later
+            // Owner 2026-12-16 (Glacial Gap 12-15): SEA keeps the mexes it builds (almost all water mexes).
+            // With D-387 capture on, a forward water mex past the ownership window went to the AIR seat
+            // nearest to it, which has no navy to hold it. true turns capture off for this SEA seat only.
+            bool KeepOwnMexes = false;
+            // Owner 2026-12-16: the first N T1 construction ships all take the expansion job
+            // (1 = the even three-way split), then the split resumes.
+            int ExpansionFirstWorkers = 1;
+            // Owner 2026-12-16: until ExpansionWorkforceSeconds, recruit one more expansion ship per
+            // this many water mex spots on our half of the home water we have no mex on (0 = off),
+            // up to ExpansionWorkerCap expansion ships in all.
+            int ExpansionSpotsPerWorker = 0;
+            int ExpansionWorkforceSeconds = 0;
+            int ExpansionWorkerCap = 5;
+            // Owner 2026-12-16: before the T2 shipyard stands, the home energy target uses these
+            // (0 = EnergyPerMetal / TidalEnergyIncomeMinimum as before).
+            float EnergyPerMetalT1 = 0.0f;
+            float TidalEnergyIncomeMinimumT1 = 0.0f;
+            // Owner 2026-12-16: before the T2 shipyard stands, no new tidal while the metal bank is under
+            // MetalStarvedBankShare and the energy bank over EnergyFloatBankShare; converters go first instead
+            // (Rock Jungle AI 10: blocking converters too deadlocked T1 metal at 21.5 with energy full).
+            bool T1MetalStarvedEnergyGate = false;
+            float MetalStarvedBankShare = 0.10f;
+            float EnergyFloatBankShare = 0.50f;
+            // Converters in flight while starved+floating: 0 = one per live T1 construction ship (every idle
+            // T1 ship converts); never below ConverterParallelProjects.
+            int StarvedConverterParallelProjects = 0;
+            // A starved converter needs this share of its own draw in unspent energy income (ConversionGap).
+            float StarvedConverterSurplusShare = 0.5f;
             // Role switch cadence (seconds)
             int MinAiSwitchTime = 20;
             int MaxAiSwitchTime = 60;

@@ -576,7 +576,7 @@ namespace Invariants {
             CCircuitDef@ af = ai.GetCircuitDef(UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side));
             const float mS = aiEconomyMgr.metal.storage;
             const bool watch = af !is null && TechBuild::airAfusId >= 0 && ai.GetTeamUnit(TechBuild::airAfusId) !is null
-                && mS > 0.0f && aiEconomyMgr.metal.current > 0.5f * mS;
+                && mS > 0.0f && aiEconomyMgr.metal.current > 0.5f * mS && !TechHeavyRush::HoldsAfus();
             if (!watch || af.count > afusSeenCount) { afusSeenCount = (af is null) ? -1 : af.count; afusSeenFrame = ai.frame; }
             else if (ai.frame - afusSeenFrame >= 180 * SECOND) {
                 Violation("INV-037", "afus", "no new advanced fusion for 180 s (" + af.count + " stand or build) with the fusion role held and the metal bank over half");

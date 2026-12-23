@@ -41,10 +41,29 @@ namespace TechHeavyRush {
         return targetCount;
     }
     bool Pending() { return Selected() && completed < TargetCount(); }
+    // Owner 2026-12-15: the T2 heavy rush suspends advanced fusion production, the way the nuke rush
+    // does, until its full batch has finished building. Read by TechBuild::CanStartAfus (every
+    // layout AFUS placement), TechBuild::EnergyAllowed (the planner offers a fusion instead) and the
+    // AFUS seat / D-108 air role (ordinary builders meanwhile). O(1): cached target, one compare.
+    bool afusHoldReleased = false;
+    bool HoldsAfus() {
+        if (afusHoldReleased || !Pending()) return false;
+        const float cap = Global::RoleSettings::Tech::HeavyRushAfusHoldMaxSeconds;
+        if (cap > 0.0f && ai.frame >= int(cap * float(SECOND))) {
+            afusHoldReleased = true;
+            GenericHelpers::LogUtil("[TECH][HeavyRush] AFUS hold lifted at the " + int(cap) + " s safety limit with "
+                + completed + "/" + TargetCount() + " heavies built", 1);
+            return false;
+        }
+        return true;
+    }
     void Init() {
         completed = aiTerrainMgr.GetLayoutInt(StateKey + "completed", 0);
         targetCount = aiTerrainMgr.GetLayoutInt(StateKey + "target-count", -1);
         if (Selected()) TargetCount();
+        afusHoldReleased = false;
+        if (Pending()) GenericHelpers::LogUtil("[TECH][HeavyRush] advanced fusions held until " + TargetCount()
+            + " heavies are built (" + completed + " so far)", 1);
         labId = aiTerrainMgr.GetLayoutInt(StateKey + "lab", -1);
         orderedFrame = aiTerrainMgr.GetLayoutInt(StateKey + "ordered", -1);
         nextGift = aiTerrainMgr.GetLayoutInt(StateKey + "next-gift", 0);
@@ -205,6 +224,8 @@ namespace TechHeavyRush {
             CCircuitDef@ definition = ai.GetCircuitDef(UnitName());
             if (definition !is null) definition.maxThisUnit = priorProductionLimit;
         }
+        if (!Pending() && !afusHoldReleased)
+            GenericHelpers::LogUtil("[TECH][HeavyRush] batch complete: advanced fusion production resumes", 1);
         orderedFrame = -1;
         aiTerrainMgr.SetLayoutInt(StateKey + "ordered", -1);
         @recruit = null;

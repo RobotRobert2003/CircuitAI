@@ -1,5 +1,6 @@
 #include "../../helpers/spatial/layout_helpers.as"
 #include "../construction/lifecycle.as"
+#include "sea_opening_water.as"
 
 namespace SeaLayout {
     class Berth {
@@ -273,7 +274,9 @@ namespace SeaLayout {
     void Blocked(Berth@ b,const string &in reason) {
         if (ai.frame<b.reasonNext) return;
         b.reasonNext=ai.frame+30*SECOND;
-        GenericHelpers::LogUtil("[SEA][HarborBlocked] berth="+b.key+" reason="+reason+" site="+int(b.centre.x)+","+int(b.centre.z),1);
+        GenericHelpers::LogUtil("[SEA][HarborBlocked] berth="+b.key+" reason="+reason+" site="+int(b.centre.x)+","+int(b.centre.z)
+            +" tried: homeRadius="+siteWhy[0]+" forward="+siteWhy[1]+" land="+siteWhy[2]+" threat="+siteWhy[3]+" unsafe="+siteWhy[4]+" planFail="+siteWhy[5],1);
+        for (uint w=0;w<siteWhy.length();++w) siteWhy[w]=0;
         CCircuitDef@ d=ai.GetCircuitDef(b.name);
         if (d !is null && UnitHelpers::IsT2Shipyard(b.name)) {
             const AIFloat3 home=Factory::GetT1ShipyardPos();
@@ -315,6 +318,27 @@ namespace SeaLayout {
         if (side=="legion") return ai.GetCircuitDef("leganavyflagship");
         return ai.GetCircuitDef(side=="armada" ? "armepoch" : side=="cortex" ? "corblackhy" : "leganavyflagship");
     }
+    // Owner 2026-12-15: the protected straight exit beyond a yard front.
+    float LaneLength() {
+        return Global::RoleSettings::Sea::FlagshipLane ? Global::RoleSettings::Sea::FlagshipLaneLength
+            : Global::RoleSettings::Sea::ExitLength;
+    }
+    // Owner 2026-12-15: the first T2 berth has a site, or has searched long
+    // enough; the compact T2 template waits for it so the yard and its lane
+    // are reserved first. O(berths).
+    int firstTechBerthFrame=-1;
+    bool TechBerthSettled() {
+        bool any=false;
+        for (uint i=0;i<berths.length();++i) {
+            Berth@ b=berths[i];
+            if (b.retired || !UnitHelpers::IsT2Shipyard(b.name)) continue;
+            if (b.slot>=0 || b.active) return true;
+            any=true;
+        }
+        if (!any) return false;
+        if (firstTechBerthFrame<0) firstTechBerthFrame=ai.frame;
+        return ai.frame-firstTechBerthFrame>=Global::RoleSettings::Sea::CompactBerthWaitSeconds*SECOND;
+    }
     // Nearest water point at most `along` from p in direction f, stepping back.
     AIFloat3 WaterAlong(const AIFloat3 &in p, int f, float along) {
         for (float d=along; d>=128.0f; d-=128.0f) {
@@ -340,10 +364,18 @@ namespace SeaLayout {
             if (b.slot<0 || b.retired) continue;
             CCircuitDef@ yard=ai.GetCircuitDef(b.name); if (yard is null) continue;
             const float halfDepth=float(yard.GetFootprintZ())*4.0f;
-            const AIFloat3 mouth=LayoutHelpers::Offset(b.centre,b.facing,0,halfDepth+Global::RoleSettings::Sea::ExitLength);
+            const AIFloat3 mouth=LayoutHelpers::Offset(b.centre,b.facing,0,halfDepth+LaneLength());
             if (aiBattle.Height(mouth)>=0) continue;
-            const AIFloat3 lane=WaterAlong(mouth,b.facing,Global::RoleSettings::Sea::LanePathDistance);
-            if (lane.x>=0 && aiTerrainMgr.IsNavalPathReservationBlocked(hull,mouth,lane)) mask|=1<<(2*i);
+            const float escape=Global::RoleSettings::Sea::FlagshipEscapeRadius;
+            if (Global::RoleSettings::Sea::FlagshipLane && escape>0 && UnitHelpers::IsT2Shipyard(b.name)) {
+                // Owner 2026-12-15: the flagship's way out of the base, not
+                // only 800 elmos straight ahead. Terrain part cached per berth.
+                if (b.escapeTerrain<0) b.escapeTerrain=aiTerrainMgr.NavalEscape(hull,mouth,b.centre,escape,false) ? 1 : 0;
+                if (b.escapeTerrain==1 && !aiTerrainMgr.NavalEscape(hull,mouth,b.centre,escape,true)) mask|=1<<(2*i);
+            } else {
+                const AIFloat3 lane=WaterAlong(mouth,b.facing,Global::RoleSettings::Sea::LanePathDistance);
+                if (lane.x>=0 && aiTerrainMgr.IsNavalPathReservationBlocked(hull,mouth,lane)) mask|=1<<(2*i);
+            }
             for (int k=0;k<3;++k) {
                 const AIFloat3 q=LayoutHelpers::Offset(b.centre,b.facing,k==0 ? 0.0f : (k==1 ? 400.0f : -400.0f),-Global::RoleSettings::Sea::RearPathDistance);
                 if (aiBattle.Height(q)>=-8.0f) continue;
@@ -359,7 +391,7 @@ namespace SeaLayout {
         CCircuitDef@ hull=PathHull(); if (hull is null) return state;
         state.berths=BerthBlockMask(hull);
         state.yards=aiTerrainMgr.NavalYardBlockMask(hull,near,Global::RoleSettings::Sea::YardPathRadius,
-            Global::RoleSettings::Sea::ExitLength,Global::RoleSettings::Sea::LanePathDistance,Global::RoleSettings::Sea::RearPathDistance);
+            LaneLength(),Global::RoleSettings::Sea::LanePathDistance,Global::RoleSettings::Sea::RearPathDistance);
         return state;
     }
     // The baseline for this frame, measured on first use. Failed candidates
@@ -390,6 +422,7 @@ namespace SeaLayout {
         Berth b; b.key="sea.berth."+berths.length(); b.name=name; b.anchor=anchor; b.oldUnit=oldUnit;
         berths.insertLast(b); Save(b); return b;
     }
+    array<int> siteWhy(6,0);  // diagnostic: why berth site candidates were skipped
     bool Search(Berth@ b) {
         if (b.retired) return false;
         if (b.slot>=0 || ai.frame<b.nextSearch) return b.slot>=0;
@@ -426,12 +459,12 @@ namespace SeaLayout {
             }
             if (homeTech && MapHelpers::SqDist(p,homeTechAnchor)>homeRadius*homeRadius) continue;
             const int f=(opening || homeTech) ? (facing+c%4)%4 : facing;
-            if (!opening && !homeTech && (c%4!=0 || !ForwardSite(d,p,f))) continue;
+            if (!opening && !homeTech && (c%4!=0 || !ForwardSite(d,p,f))) { ++siteWhy[1]; continue; }
             // Coastal starts are often on land. Skip its other facings without
             // spending a full hull/route query or delaying the first factory.
-            if (aiBattle.Height(p)>=0) { b.cursor=(c/4+1)*4; continue; }
-            if (aiBattle.SurfThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat || aiBattle.AirThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat) continue;
-            if (b.oldUnit>=0 && !SeaFactories::Safe(p)) continue;
+            if (aiBattle.Height(p)>=0) { b.cursor=(c/4+1)*4; ++siteWhy[2]; continue; }
+            if (aiBattle.SurfThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat || aiBattle.AirThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat) { ++siteWhy[3]; continue; }
+            if (b.oldUnit>=0 && !SeaFactories::Safe(p)) { ++siteWhy[4]; continue; }
             ++geometryQueries;
             if (UnitHelpers::IsWaterGantry(b.name)) {
                 CCircuitDef@ product=ai.GetCircuitDef(SeaInvasion::Product(UnitHelpers::GetSideForUnitName(b.name),true));
@@ -464,8 +497,14 @@ namespace SeaLayout {
                 aiTerrainMgr.ReleasePersistentBuilding(b.slot); aiTerrainMgr.ReleaseZone(b.exitZone);
                 b.slot=-1; b.exitZone=0; continue;
             }
-            Save(b);
-            GenericHelpers::LogUtil("[SEA][Layout] berth "+b.key+" "+b.name+" at="+int(b.centre.x)+","+int(b.centre.z)+" facing="+f,1);
+            Save(b); b.escapeTerrain=-1;
+            GenericHelpers::LogUtil("[SEA][Layout] berth "+b.key+" "+b.name+" at="+int(b.centre.x)+","+int(b.centre.z)+" facing="+f
+                +" lane="+int(LaneLength()),1);
+            // Owner 2026-12-15: hold the flagship's escape route in the same step,
+            // before any other plan (a seaplane berth, a fort) can take the channel.
+            if (Global::RoleSettings::Sea::FlagshipLane && UnitHelpers::IsT2Shipyard(b.name))
+                GenericHelpers::LogUtil("[SEA][EscapeRoute] "+b.key+" zones="+aiTerrainMgr.HoldNavalEscapeRoute(b.key,
+                    Global::RoleSettings::Sea::FlagshipLaneClearance,Global::RoleSettings::Sea::FlagshipEscapeRadius)+" at plan",1);
             return true;
         }
         return false;
@@ -502,19 +541,41 @@ namespace SeaLayout {
     }
     AIFloat3 OpeningAnchor(CCircuitUnit@ u, const string &in name) {
         AIFloat3 anchor=u.GetPos(ai.frame);
-        if (Global::RoleSettings::Sea::OpeningTidals>0 && aiBattle.Height(anchor)<0) return anchor;
+        // Owner 2026-12-18: never open on a pond no enemy start shares. With a
+        // target sea known, stay local only in that kind of water (or shallows
+        // beside the target); otherwise march there.
+        int targetBody=-1;
+        const AIFloat3 target=Global::RoleSettings::Sea::OpeningSeaTarget && !SeaOpeningWater::gaveUp
+            ? SeaOpeningWater::Target(Global::Map::StartPos,targetBody) : AIFloat3(-1,0,-1);
+        const bool targeted=target.x>=0 && aiTerrainMgr.CanReachAt(u,target,u.circuitDef.GetBuildDistance());
+        if (Global::RoleSettings::Sea::OpeningTidals>0 && aiBattle.Height(anchor)<0) {
+            if (!targeted) return anchor;
+            const int here=aiBattle.WaterBody(anchor,false);
+            if (SeaOpeningWater::Allowed(here)
+                || (here<0 && anchor.distance2D(target)<=Global::RoleSettings::Sea::OpeningSeaLocalRadius)) return anchor;
+        }
         // Shore starts may be farther from buildable water than native's
         // local search. Keep the existing reachable-berth fallback there.
-        float nearest=1.0e20f;
+        float nearest=1.0e20f; bool berth=false;
         for (uint i=0;i<berths.length();++i) {
             Berth@ first=berths[i];
             if (first.name!=name || first.slot<0 || first.retired || first.oldUnit>=0
                 || !aiTerrainMgr.CanReachAt(u,first.centre,u.circuitDef.GetBuildDistance())) continue;
+            if (targeted && !SeaOpeningWater::Allowed(aiBattle.WaterBody(first.centre,false))) continue;
             const float distance=MapHelpers::SqDist(u.GetPos(ai.frame),first.centre);
-            if (distance<nearest) { nearest=distance; anchor=first.centre; }
+            if (distance<nearest) { nearest=distance; anchor=first.centre; berth=true; }
+        }
+        if (!berth && targeted) {
+            if (ai.frame-openingTargetLog>=30*SECOND) {
+                openingTargetLog=ai.frame;
+                GenericHelpers::LogUtil("[SEA][OpeningWater] march builder="+u.id+" body="+targetBody
+                    +" to="+int(target.x)+","+int(target.z)+" from="+int(anchor.x)+","+int(anchor.z),1);
+            }
+            return target;
         }
         return anchor;
     }
+    int openingTargetLog=-100000;
     IUnitTask@ Factory(CCircuitUnit@ u, const string &in name, int oldUnit=-1, const AIFloat3 &in anchor=AIFloat3(-1,0,-1), bool capacityExpansion=false) {
         CCircuitDef@ d=ai.GetCircuitDef(name);
         if (d is null || !d.IsAvailable(ai.frame) || !u.circuitDef.CanBuild(d)) return null;
@@ -526,7 +587,15 @@ namespace SeaLayout {
         // RefreshGeometry. Later factories keep the strict berth rules below.
         if (UnitHelpers::IsT1Shipyard(name) && !hadFactory && oldUnit<0) {
             if (aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),d)>0) return null;
-            const AIFloat3 openingAnchor=OpeningAnchor(u,name);
+            AIFloat3 openingAnchor=OpeningAnchor(u,name);
+            // Owner 2026-12-19: the opening target is a cell where this yard fits.
+            // Once the commander is beside it, site the yard there, not where it stands.
+            if (Global::RoleSettings::Sea::OpeningSeaTarget && !SeaOpeningWater::gaveUp) {
+                int targetBody=-1;
+                const AIFloat3 target=SeaOpeningWater::Target(Global::Map::StartPos,targetBody);
+                if (target.x>=0 && u.GetPos(ai.frame).distance2D(target)<=Global::RoleSettings::Sea::OpeningSeaLocalRadius)
+                    openingAnchor=target;
+            }
             IUnitTask@ opening=aiBuilderMgr.Enqueue(TaskB::Factory(Task::Priority::NOW,d,openingAnchor,null,0.0f,false,true,180*SECOND));
             if (opening !is null) AiPreferFactoryFacing(opening,facing);
             return opening;

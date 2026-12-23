@@ -38,6 +38,13 @@ class MapConfig {
     int TechOpeningMexCap = 0;           // 0 = every spot inside the radius
     int TechLayoutNanoRows = 0;          // turret rows in the box
     bool TechCompactEconomy = false;     // independent small clusters on constrained terrain
+    int SeaPicketRadars = 0;             // SEA picket radars out from the harbour; 0 = role default (owner 2026-12-14)
+    // Sea-lane islands on an archipelago (owner 2026-12-17, Serene Caldera): the island mexes on the
+    // way, beside each SEA's lane to its mirror (thin lanes, the usual lane distance), go to that SEA;
+    // the archipelago guard is off. AIR builds them and capture hands them over.
+    bool SeaLaneArchipelago = false;
+    int SeaLaneMirror = -1;              // a SEA's mirror: -1 = auto, 0 = z flip, 1 = x flip, 2 = through the centre
+    float SeaLaneAirKeep = 0.0f;         // island spots this close to an AIR start stay AIR's (0 = none)
 
     MapConfig(string mapNameMatch, dictionary unitLimits) {
         _mapNameMatch = mapNameMatch;

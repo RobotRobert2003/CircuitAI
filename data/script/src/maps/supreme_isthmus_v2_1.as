@@ -46,6 +46,7 @@ namespace SupremeIsthmus {
 		// TECH opens on every mex within the default 2000 elmos (D-063); the
 		// tech starts here have room for four turret rows in the box.
 		result.TechLayoutNanoRows = 4;
+		result.SeaPicketRadars = 2; // owner 2026-12-14: big lake, two SEA picket radars
 		return result;
 	}
 

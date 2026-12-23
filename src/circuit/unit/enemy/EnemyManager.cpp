@@ -365,6 +365,7 @@ bool CEnemyManager::UnitInLOS(CEnemyUnit* data, CCircuitDef::Id unitDefId)
 {
 	CCircuitDef* cdef = circuit->GetCircuitDef(unitDefId);
 	data->SetCircuitDef(cdef);
+	NoteArtyFresh(data->GetId());  // artyfield: identified since the snapshot
 	data->SetCost(data->GetUnit()->GetRulesParamFloat("comm_cost", data->GetCost()));
 	(cdef->IsIgnore() || (data->GetUnit()->GetRulesParamFloat("ignoredByAI", 0.f) > 0.f)) ? data->SetIgnore() : data->ClearIgnore();
 	return !data->IsIgnore();
@@ -401,6 +402,8 @@ std::pair<CEnemyUnit*, bool> CEnemyManager::RegisterEnemyUnit(ICoreUnit::Id unit
 	data = new CEnemyUnit(unitId, e, cdef);  // TODO: Use std::shared_ptr
 
 	enemyUnits[unitId] = data;
+	NoteArtyFresh(unitId);  // artyfield
+	data->SetArtyMoved(artyMovedSq);
 	enemyUpdates.push_back(data);
 
 	if (isIgnore) {
@@ -421,6 +424,7 @@ CEnemyUnit* CEnemyManager::RegisterEnemyUnit(Unit* e)
 		if ((data->GetCircuitDef() == nullptr) || data->GetCircuitDef()->GetId() != unitDefId) {
 			CCircuitDef* cdef = circuit->GetCircuitDef(unitDefId);
 			data->SetCircuitDef(cdef);
+			NoteArtyFresh(unitId);  // artyfield
 			data->SetCost(data->GetUnit()->GetRulesParamFloat("comm_cost", data->GetCost()));
 			isIgnore |= cdef->IsIgnore();
 		}
@@ -438,6 +442,8 @@ CEnemyUnit* CEnemyManager::RegisterEnemyUnit(Unit* e)
 	data = new CEnemyUnit(unitId, e, cdef);
 
 	enemyUnits[unitId] = data;
+	NoteArtyFresh(unitId);  // artyfield
+	data->SetArtyMoved(artyMovedSq);
 	enemyUpdates.push_back(data);
 
 	if (isIgnore) {

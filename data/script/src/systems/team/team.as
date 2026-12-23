@@ -26,6 +26,7 @@
 #include "../combat/mobile_antinuke.as"
 #include "../construction/silo_antinukes.as"
 #include "air_artillery.as"   // owner 2026-12-01: AIR air constructors build a FRONT's high-ground artillery
+#include "../air/air_anti_aa_artillery.as"   // owner 2026-12-16: AIR's own guns against enemy anti-air near home
 #include "air_build_request.as"   // owner 2026-12-02: the FRONT side, shared by every FRONT artillery placement
 
 namespace Team {
@@ -66,6 +67,7 @@ namespace Team {
             GenericHelpers::LogUtil("[Team] Ignored message from non-allied team " + fromTeamId + ": " + msg, 2);
             return;
         }
+        if (HeavyLaneGroup::HandleMessage(msg, fromTeamId)) return;   // owner 2026-12-18: TECH heavy gift -> our lane group
         if (DefensiveGroups::Handle(msg, fromTeamId)) return;
         if (SeaTech::Handle(msg, fromTeamId)) return;
         if (NukeRecon::Handle(msg, fromTeamId)) return;

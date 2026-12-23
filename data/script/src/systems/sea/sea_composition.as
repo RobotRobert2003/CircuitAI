@@ -153,11 +153,7 @@ namespace SeaComposition {
                 flagships+=count;
                 if (count<smallestCapital) { smallestCapital=count; @flagship=candidate; }
             }
-            const float enemySub=EnemySubMetal();
-            const float antiSub=AntiSubMetal(localCounts);
-            const bool subSafe=SeaMath::CapitalSubSafe(enemySub,antiSub,
-                Global::RoleSettings::Sea::SiegeMaxEnemySubMetal,
-                Global::RoleSettings::Sea::FlagshipSubCoverRatio);
+            const bool subSafe=EnemySubMetal()<Global::RoleSettings::Sea::SiegeMaxEnemySubMetal;
             CCircuitDef@ cruiserDefinition=ai.GetCircuitDef(
                 side=="armada" ? "armcrus" : side=="cortex" ? "corcrus" : "leganavycruiser");
             const int completedCruisers=cruiserDefinition is null ? 0

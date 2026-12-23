@@ -23,8 +23,13 @@
 #include "unit/action/SupportAction.h"
 #include "unit/enemy/EnemyUnit.h"
 #include "unit/CircuitUnit.h"
+#include "control/kernel/NavalStaticRule.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
+
+#include <algorithm>
+#include <utility>
+#include <vector>
 
 #include "spring/SpringMap.h"
 
@@ -382,6 +387,48 @@ bool CDefendTask::FindTarget()
 	enemyPositions.clear();
 	threatMap->SetThreatType(leader);
 	const CCircuitAI::EnemyInfos& enemies = circuit->GetEnemyInfos();
+	// Owner 2026-12-16 naval static rule (as CAttackTask::FindTarget): a sea static that no member
+	// outranges, with fewer than packShips outranged members able to hit it, is not a defend target,
+	// and nothing inside its reach is either. Distinct member defs O(members); circles O(enemies x defs).
+	const naval_static::SPolicy& staticPolicy = circuit->GetMilitaryManager()->GetNavalStaticPolicy();
+	std::vector<std::pair<CCircuitDef*, int>> memberDefs;
+	if (staticPolicy.enabled) {
+		for (CCircuitUnit* unit : units) {
+			CCircuitDef* def = unit->GetCircuitDef();
+			if (!IsNavalStandoffDef(def)) continue;
+			auto it = std::find_if(memberDefs.begin(), memberDefs.end(),
+				[def](const std::pair<CCircuitDef*, int>& entry) { return entry.first == def; });
+			if (it == memberDefs.end()) memberDefs.emplace_back(def, 1);
+			else ++it->second;
+		}
+	}
+	struct SBlocker {
+		AIFloat3 pos;
+		float radius;
+	};
+	std::vector<SBlocker> blockers;
+	std::vector<ICoreUnit::Id> blockedStatics;
+	for (auto& kv : enemies) {
+		if (memberDefs.empty()) break;
+		const CEnemyInfo* enemy = kv.second;
+		if ((enemy == nullptr) || (enemy->GetCircuitDef() == nullptr) || enemy->GetCircuitDef()->IsMobile()) continue;
+		int outranging = 0, outranged = 0;
+		float reach = 0.f;
+		bool qualifies = false;
+		for (const auto& entry : memberDefs) {
+			float own = 0.f, its = 0.f;
+			if (!NavalStaticReaches(circuit, entry.first, pos, enemy, staticPolicy.seaOnly, own, its)) break;
+			qualifies = true;
+			reach = std::max(reach, its);
+			if (!(own > 0.f)) continue;
+			if (naval_static::Outranges(own, its, staticPolicy)) outranging += entry.second;
+			else outranged += entry.second;
+		}
+		if (qualifies && !naval_static::TaskMayTarget(outranging, outranged, staticPolicy)) {
+			blockers.push_back({enemy->GetPos(), reach + staticPolicy.keepOutMargin});
+			blockedStatics.push_back(enemy->GetId());
+		}
+	}
 	for (auto& kv : enemies) {
 		CEnemyInfo* enemy = kv.second;
 		SSeaCandidate* trace = nullptr;
@@ -457,6 +504,17 @@ bool CDefendTask::FindTarget()
 		} else {
 			if (!(IsInWater ? cdef->HasSubToWater() : cdef->HasSurfToWater()) && (ePos.y < -SQUARE_SIZE * 5)) {  // notAW
 				if (trace != nullptr) trace->reason = "unknown deep target; no water weapon";
+				continue;
+			}
+		}
+		if (!blockers.empty()) {
+			bool guarded = std::find(blockedStatics.begin(), blockedStatics.end(), enemy->GetId()) != blockedStatics.end();
+			for (const SBlocker& b : blockers) {
+				if (guarded) break;
+				guarded = ePos.SqDistance2D(b.pos) < SQUARE(b.radius);
+			}
+			if (guarded) {
+				if (trace != nullptr) trace->reason = "a static that outranges this squad guards it";
 				continue;
 			}
 		}

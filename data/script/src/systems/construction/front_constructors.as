@@ -35,6 +35,13 @@ namespace FrontConstructors {
     int openingTurret = -1;
     bool loaded = false;
     IUnitTask@ recruit = null;
+    int recruitSeat = -1;   // the seat `recruit` was ordered for
+    bool commanderNext = false;   // the next new constructor fills the commander seat (ordered for it under the cap)
+    // Owner 2026-12-18: the T1 factory lock's T1 constructor cap lets the commander-group T1 constructor's
+    // replacement through on top of its budget (t1_factory_lock.as GateConstructor).
+    bool IsCommanderSeatRecruit(IUnitTask@ t) {
+        return t !is null && recruit !is null && t is recruit && recruitSeat == COMMANDER;
+    }
     void Load() {
         if (loaded) return;
         loaded = true;
@@ -70,7 +77,9 @@ namespace FrontConstructors {
         // borrowed handles, or random-ID ordering. At most four comparisons.
         int seat = Seat(unit.id);
         if (seat < 0) {
-            seat = Missing();
+            // owner 2026-12-18: the commander seat's replacement ordered under the spent T1 constructor cap takes that seat
+            seat = commanderNext && seats[COMMANDER] < 0 ? COMMANDER : Missing();
+            commanderNext = false;
             if (seat >= 0) { seats[seat] = unit.id; filled[seat] = true; Save(seat); }
             if (seat == ENERGY) RecordEnergyHome(unit);
             GenericHelpers::LogUtil("[FrontConstructors] assigned unit=" + unit.id + " seat=" + seat, 1);
@@ -86,8 +95,16 @@ namespace FrontConstructors {
         GenericHelpers::LogUtil("[FrontConstructors] vacant seat=" + seat + " unit=" + unit.id, 1);
     }
     IUnitTask@ Recruit(CCircuitUnit@ factory, bool commanderEnabled) {
-        const int seat = Missing();
+        int seat = Missing();
         if (seat < 0) return null;
+        // Owner 2026-12-18: with the T1 factory lock's T1 constructor budget spent only the commander seat is
+        // replaced; other vacant seats wait (no order, so no order-then-abort churn every ask).
+        // owner 2026-12-18: the same while the lane is pushed in or losses mount (DefensiveGroups curtail)
+        const bool capped = !T1FactoryLock::ConstructorRoom() || DefensiveGroups::Curtailed();
+        if (capped) {
+            if (seats[COMMANDER] >= 0) return null;
+            seat = COMMANDER;
+        }
         // Preserve two constructors/scout/raiders/expansion opening order. Once
         // a seat has existed, replacing it precedes all optional production.
         if (!FrontConstructorMath::RecruitAllowed(seat,filled[seat],RoleFront::g_frontPostRaidConstructorQueued,
@@ -106,7 +123,8 @@ namespace FrontConstructors {
             if (def is null || !factory.circuitDef.CanBuild(def) || !def.IsAvailable(ai.frame)) continue;
             IUnitTask@ task = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::BUILDPOWER,
                 Task::Priority::HIGH, def, factory.GetPos(ai.frame), 64.f));
-            @recruit = task;
+            @recruit = task; recruitSeat = seat;
+            commanderNext = capped && task !is null;
             if (task !is null) GenericHelpers::LogUtil("[FrontConstructors] recruit seat=" + seat + " def=" + def.GetName(), 1);
             return task;
         }
@@ -327,7 +345,7 @@ namespace FrontConstructors {
         IBuilderTask@ queued = cast<IBuilderTask>(aiBuilderMgr.FindQueuedTask(unit, int(Task::BuildType::GEO)));
         if (queued !is null && MapHelpers::SqDist(queued.GetBuildPos(), home) <= radius * radius) return queued;
         IUnitTask@ task = aiEconomyMgr.EnqueueLocalGeo(unit, geo, home, radius);
-        if (task is null) return null;
+        if (task is null) { FrontGeothermal::LogRefusal("seat", unit, geo, home, radius); return null; }
         const AIFloat3 site = cast<IBuilderTask>(task).GetBuildPos();
         if (int(site.x) == geoSiteX && int(site.z) == geoSiteZ) {
             // Played (Supreme Isthmus team 6): one vent re-ordered ten times
@@ -375,6 +393,17 @@ namespace FrontConstructors {
         }
         IBuilderTask@ current=cast<IBuilderTask>(unit.task);
         if (Started(current)) return current;
+        // Played (All That Simmers 12-17, team 2): a vent ordered while the base
+        // mexes were skipped was swapped to the next base mex by the very next
+        // re-ask, and the abandoned vent order then counted as a failure when the
+        // seat came back to it (three swaps: geothermal given up, none built).
+        // Our own live vent order is kept; AbortStaleGeo still ends one that has
+        // not started in EnergySeatGeoOrderSeconds. O(1).
+        Load();
+        if (current !is null && !current.IsDead() && current.GetBuildType() == int(Task::BuildType::GEO)) {
+            const AIFloat3 at = current.GetBuildPos();
+            if (int(at.x) == geoSiteX && int(at.z) == geoSiteZ && !AbortStaleGeo(current)) return current;
+        }
         IUnitTask@ mex = EnergyMex(unit, current);
         if (mex !is null) return mex;
         if (!FrontConstructorMath::EnergyHeld(Economy::GetMinEnergyIncomeLast10s(),

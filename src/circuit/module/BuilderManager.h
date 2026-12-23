@@ -390,6 +390,17 @@ public:
 	void SetDefenceChainNanoCap(int max, float radius) { defenceChainNanoMax = std::max(0, max); defenceChainNanoRadius = std::max(0.f, radius); }
 	int GetDefenceChainNanoMax() const { return defenceChainNanoMax; }
 	float GetDefenceChainNanoRadius() const { return defenceChainNanoRadius; }
+	// Owner 2026-12-19 (frame finish): a started frame is completed by default. While on, native
+	// re-evaluation never hands a builder on an unfinished frame back to policy unless an enemy is
+	// near (negative influence); the obstruct step-away spares a builder in reach of its frame.
+	// Script lever (default on).
+	void SetFrameKeep(bool value) { frameKeep = value; }
+	bool IsFrameKeep() const { return frameKeep; }
+	// A builder that left an unfinished frame for a pause (retreat, enemy near) returns to it:
+	// RememberPausedFrame records it; TakePausedFrame returns the frame once it is safe and
+	// unfinished (null otherwise; the record goes when the frame is finished, gone or 5 min old).
+	void RememberPausedFrame(CCircuitUnit* builder, CCircuitUnit* frame);
+	CCircuitUnit* TakePausedFrame(CCircuitUnit* builder);
 	bool IsExperimentalAirDirect() const { return experimentalAirDirect; }
 	float GetExperimentalDirectRange() const { return experimentalDirectRange; }
 	float GetExperimentalSearchRadius() const { return experimentalSearchRadius; }
@@ -446,7 +457,49 @@ public:
     float GetSweepValue(const springai::AIFloat3& pos, float radius, bool energy);
     // 1 metal, 2 energy: the phase of the last task FindSweepTask returned.
     int GetSweepPhase() const { return sweepPhase; }
+    // Owner 2026-12-16: the salvage crew that follows the defend battlegroups (Commander Intercept,
+    // Brush Guard; script DefendSalvage). The best wreck within `radius` of `centre` (not of the bot)
+    // for this rez bot: value / (distance from the bot + 300), value = the unit's metal cost for a
+    // resurrection, else the metal left to reclaim. mode 0 reclaims only; 1 resurrects a wreck whose
+    // unit costs at least rezMinMetal (else reclaims it); 2 resurrects only (such wrecks). Skipped: a
+    // wreck an ally or another task of ours already works, one inside the rez keep-out
+    // (IsPorcPickBlocked: porc, enemy sight discs, path) and one within reachMargin of the true
+    // (height-aware) ground reach of any known armed enemy, unit or structure (SalvageClearance).
+    // One recovery-controlled area task of 8 elmos round the wreck. Null: nothing to salvage.
+    // Cost: O(F) over the 1 s feature snapshot + O(T) threats once, O(C x T') for the C wrecks in
+    // the circle against the T' threats near it, a reach test for the best few.
+    IBuilderTask* FindSalvageTask(CCircuitUnit* unit, const springai::AIFloat3& centre, float radius,
+                                  float rezMinMetal, float reachMargin, int mode, int timeoutSeconds);
+    // Distance from pos to the nearest enemy reach for this rez bot: the rez keep-out
+    // (EnemyPorcClearance) and every known armed enemy's true ground reach + reachMargin.
+    // Negative: inside. +inf: nothing known. O(T).
+    float SalvageClearance(CCircuitUnit* unit, const springai::AIFloat3& pos, float reachMargin);
+    // FindBulkRecoveryTask orders (keys for membership tests only): the pool and every bot given the order.
+    // A bot that was given an order and is no longer on it (its part is done) is not sent back to it.
+    struct SBulkOrder { int pool = 0; std::unordered_set<int> given; };
+    std::unordered_map<IBuilderTask*, SBulkOrder> bulkTasks;
+    // Owner 2026-12-17: bulk rez bot orders (script systems/construction/rez_bulk.as). One area order
+    // (resurrect or reclaim, radius area) on the richest safe wreck cluster within searchRadius of the
+    // bot, which 3-10 bots share. A bulk task near the bot with room (assignees < groupLimit) is joined
+    // first. Same safety as FindSalvageTask. O(F + P log P + 32 x P) for F wrecks, P picks (<= 256).
+    // pool 0: the general bulk orders (search and join round the bot, join within 4 x area); a crew
+    // passes its own pool and centre (owner 2026-12-17: "respect the special rezbots ... They should get
+    // their own special bulk orders"), so a crew only joins its own orders and nobody joins a crew's.
+    IBuilderTask* FindBulkRecoveryTask(CCircuitUnit* unit, const springai::AIFloat3& centre, float searchRadius,
+                                       float area, float rezMinMetal, float reachMargin, int mode, int timeoutSeconds,
+                                       int groupLimit, int pool);
 private:
+    // Armed enemies for the salvage crew: structures seen or ghost, mobile units in LOS or radar
+    // (type known), no aircraft, ground range <= 1800. Rebuilt at most once a second.
+    struct SSalvageThreat { springai::AIFloat3 pos; CCircuitDef* def; float range; };
+    std::vector<SSalvageThreat> salvageThreats;
+    int salvageThreatFrame = -100000;
+    void RefreshSalvageThreats();
+    // The true ground reach of `threat` at `to` + margin, or -1 when unarmed for ground.
+    float SalvageReach(const SSalvageThreat& threat, const springai::AIFloat3& to) const;
+    // Wrecks other friendly resurrection workers (allies, other binaries) hold now.
+    void CollectAlliedResurrections(CCircuitUnit* unit, std::unordered_set<int>& features,
+                                    std::vector<ResurrectionClaim>& areas);
     struct SSweepFeature { int id; springai::AIFloat3 pos; float metal; float energy; };
     struct SSweepDef { bool reclaimable; float metal; float energy; };
     struct SSweepSite { springai::AIFloat3 pos; float area; int frame; };
@@ -543,6 +596,7 @@ public:
 	void MarkReclaimUnit(CAllyUnit* target, CBReclaimTask* task);
 
 	bool IsBuilderInArea(CCircuitDef* buildDef, const springai::AIFloat3& position) const;  // Check if build-area has proper builder
+	bool KeepsGeoBuilder(IBuilderTask* task) const;  // geo vent beside lava: an own builder fine-reaches it
 	bool HasFreeAssists(CCircuitUnit* builder) const;
 	SBuildChain* GetBuildChain(IBuilderTask::BuildType buildType, CCircuitDef* cdef) const;
 
@@ -692,6 +746,9 @@ private:
 	std::unordered_map<IBuilderTask::BT, std::unordered_map<CCircuitDef*, SBuildChain*>> buildChains;
 	int defenceChainNanoMax = 0;  // owner 2026-11-30, SetDefenceChainNanoCap
 	float defenceChainNanoRadius = 500.f;  // owner
+	bool frameKeep = true;  // owner 2026-12-19, SetFrameKeep
+	struct SPausedFrame { int frameId; int since; };
+	std::unordered_map<int, SPausedFrame> pausedFrames;  // builder unit id -> the frame it paused (bounded: 256)
 	struct SSuper {
 		float minIncome;  // metal per second
 		float maxTime;  // seconds

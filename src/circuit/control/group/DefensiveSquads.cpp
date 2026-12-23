@@ -100,11 +100,21 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
     };
     std::ostringstream result;
     int emitted=0;
+    // intercept_contact_radius (owner 2026-12-19): a commander that stands back from its push still escorts it.
+    const int interceptTemplate=TemplateIndex("commander_intercept");
+    const float commanderRadius=interceptTemplate>=0
+        ? std::max(radius,templates[interceptTemplate].interceptContactRadius) : radius;
+    const bool commanderLog=frame%(30*FRAMES_PER_SEC)<3*FRAMES_PER_SEC;
+    int commanderRows=0;
     for(const auto& c:contacts) {
         const auto* commander=c.def ? c.def : c.seenDef;
-        if(c.ghost || !c.mobile || !commander || !commander->IsEnemyRoleAny(CCircuitDef::COMM) || Underwater(c)
-            || InSea(c.pos,seaDepth) || defensive::Progress(P(c.pos),P(home),P(enemy))>boundary) continue;
-        world->Nearby(c.pos,radius,nearby);
+        if(c.ghost || !c.mobile || !commander || !commander->IsEnemyRoleAny(CCircuitDef::COMM)) continue;
+        // Owner 2026-12-19 diagnostic (once per 30 s window): why a commander in sight is not an intercept target.
+        if(commanderLog) ai->LOG("DEFENSE: commander %i at %.0f,%.0f progress=%.3f los=%i underwater=%i sea=%i frame=%i",
+            c.id,c.pos.x,c.pos.z,defensive::Progress(P(c.pos),P(home),P(enemy)),int(c.los),int(Underwater(c)),
+            int(InSea(c.pos,seaDepth)),frame);
+        if(Underwater(c) || InSea(c.pos,seaDepth) || defensive::Progress(P(c.pos),P(home),P(enemy))>boundary) continue;
+        world->Nearby(c.pos,commanderRadius,nearby);
         int escorts=0,kills=0; float metal=0.f;
         // Probe only this commander and its local escorts, rather than
         // scanning every recent hit and searching the escort vector for each.
@@ -120,11 +130,13 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
             const auto& e=contacts[i];
             const auto* escort=e.def ? e.def : e.seenDef;
             // Owner 2026-12-11: "ignore sea threats": an escort out in the sea is not part of the land fight.
-            if(e.id==c.id || !escort || !e.mobile || !escort->IsAttacker() || escort->IsAbleToFly() || e.pos.SqDistance2D(c.pos)>radius*radius
+            if(e.id==c.id || !escort || !e.mobile || !escort->IsAttacker() || escort->IsAbleToFly() || e.pos.SqDistance2D(c.pos)>commanderRadius*commanderRadius
                 || InSea(e.pos,seaDepth)) continue;
             ++escorts; metal+=escort->GetCostM(); lostTo(e.id);
         }
+        if(commanderLog) ai->LOG("DEFENSE: commander %i escorts=%i kills=%i radius=%.0f frame=%i",c.id,escorts,kills,commanderRadius,frame);
         if(escorts>0 && kills>0) {
+            ++commanderRows;
             if(emitted++) result<<';';
             result<<"1|"<<c.id<<'|'<<c.pos.x<<'|'<<c.pos.z<<'|'<<metal<<'|'<<escorts;
         }
@@ -135,6 +147,8 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
     // brush_guard brush_any_tier: a no-commander push of any tier is a brush push (owner 2026-12-06).
     const int brushTemplate=TemplateIndex("brush_guard");
     const bool anyTier=brushTemplate>=0 && templates[brushTemplate].brushAnyTier>.5f;
+    const float minMetal=brushTemplate>=0 ? templates[brushTemplate].brushMinMetal : 0.f;
+    const int minMetalCount=brushTemplate>=0 ? std::max(1,int(templates[brushTemplate].brushMinMetalCount+.5f)) : 3;
     const bool diagnostic=frame%(30*FRAMES_PER_SEC)<3*FRAMES_PER_SEC;
     int logged=0;
     for(const auto& [key,h]:history.hits) {
@@ -189,7 +203,9 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
             // unknown tier merely because it moved from LOS into radar.
             // This classifies composition only; firing still uses live LOS.
             const auto* def=c.def ? c.def : c.seenDef;
-            if(!def) { pure=false; continue; }
+            // Owner 2026-12-18 (White Fire Remake): with any tier admitted, an unidentified radar dot in the push
+            // no longer blocks it (it is not counted); only a commander makes the force not a brush push.
+            if(!def) { if(!anyTier) pure=false; continue; }
             if(!def->IsMobile() || !def->IsAttacker()) continue;
             if((def->GetTechLevel()>1.f && !anyTier) || def->IsEnemyRoleAny(CCircuitDef::COMM)) pure=false;
             knownForce=knownForce || brushForce.Contains(c.id,frame,memory);
@@ -205,11 +221,14 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
                 && frame-g.sample<sustain*FRAMES_PER_SEC) { initial=g; break; }
             found=growing.emplace(key,initial).first;
         }
-        if(diagnostic) ai->LOG("DEFENSE: growth pure=%i count=%i initial=%i first=%i frame=%i",int(pure),count,found->second.initial,found->second.first,frame);
+        // Owner 2026-12-18: big enough = minimum units, or (brush_min_metal) a few heavy units of that much metal.
+        const bool enough=count>=minimum || (minMetal>0.f && count>=minMetalCount && metal>=minMetal);
+        if(diagnostic) ai->LOG("DEFENSE: growth pure=%i count=%i metal=%.0f enough=%i initial=%i first=%i frame=%i",
+            int(pure),count,metal,int(enough),found->second.initial,found->second.first,frame);
         // Mixed T1/T2 may sustain a positively identified admitted force;
-        // fresh admission still requires the growing pure-T1 assault.
-        if((pure && count>=minimum) || knownForce) {
-            const bool admitted=pure && count>=minimum && found->second.Observe(count,frame,sustain*FRAMES_PER_SEC,true);
+        // fresh admission needs a pure (no commander) force held for the sustain window.
+        if((pure && enough) || knownForce) {
+            const bool admitted=pure && enough && found->second.Observe(count,frame,sustain*FRAMES_PER_SEC,true);
             if(admitted || knownForce) {
                 found->second.active=true;
                 found->second.sample=frame;
@@ -225,6 +244,27 @@ std::string CBattleSquads::Pressure(const AIFloat3& home,const AIFloat3& enemy,
                 }
                 if(emitted++) result<<';';
                 result<<"2|-1|"<<at.x<<'|'<<at.z<<'|'<<metal<<'|'<<count;
+                // Owner 2026-12-19 (Moonshine replay-copy arena: the commander stood ~1,200 behind its Centurions as
+                // an unidentified radar dot, so no intercept opened until our units happened to see it at 8:45):
+                // with no commander row, report the nearest unidentified ground dot (or one last seen as a
+                // commander) deeper than the push and within intercept_contact_radius of it, as
+                // "4|id|x|z|distance|0", so script can send a probe to identify it. One Nearby query per brush
+                // row (every 3 s). Script decides whether to act.
+                if(commanderRows==0 && interceptTemplate>=0 && templates[interceptTemplate].interceptContactRadius>0.f) {
+                    const float reach=templates[interceptTemplate].interceptContactRadius;
+                    const float atProgress=defensive::Progress(P(at),P(home),P(enemy));
+                    world->Nearby(at,reach,nearby);
+                    const CRangedWorld::Contact* dot=nullptr; float best=std::numeric_limits<float>::max();
+                    for(int i:nearby) {
+                        const auto& c=contacts[i];
+                        if(c.def || c.ghost || !c.mobile || c.airDot || !onLand(c.pos)) continue;
+                        if(c.seenDef && !c.seenDef->IsEnemyRoleAny(CCircuitDef::COMM)) continue;
+                        const float d2=c.pos.SqDistance2D(at);
+                        if(d2>reach*reach || d2<400.f*400.f || defensive::Progress(P(c.pos),P(home),P(enemy))<=atProgress) continue;
+                        if(d2<best) { best=d2; dot=&c; }
+                    }
+                    if(dot) result<<";4|"<<dot->id<<'|'<<dot->pos.x<<'|'<<dot->pos.z<<'|'<<std::sqrt(best)<<"|0";
+                }
             }
         }
     }
@@ -270,6 +310,11 @@ bool CBattleSquads::Defense(int id,int mode,int target,const AIFloat3& site) {
     // Once launched, the native observer owns this commander's last sighting.
     if(mode==1 && s.launched && s.defense==1 && s.focus==target) return true;
     if(!s.launched && s.goal.x>=0.f) {
+        // Owner 2026-12-19: log a large drift (the Moonshine replay-copy arena lost Brush Guard members far
+        // forward of where the rally was created). Script re-pins the rally with BattleSquadRally.
+        if(site.SqDistance2D(s.goal)>SQUARE(150.f))
+            ai->LOG("DEFENSE: rally drift squad=%i by %.0f,%.0f to %.0f,%.0f frame=%i",
+                id,site.x-s.goal.x,site.z-s.goal.z,s.rally.x+site.x-s.goal.x,s.rally.z+site.z-s.goal.z,ai->GetLastFrame());
         s.rally.x+=site.x-s.goal.x; s.rally.z+=site.z-s.goal.z;
         CTerrainManager::CorrectPosition(s.rally);
     }
@@ -508,7 +553,24 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
     // would pull every destination backwards, then forwards on the next tick,
     // making the ball brake/turn precisely while it should fire in passing.
     if(!brushPass) s.travelDirection={0.f,0.f};
-    if(!s.launched) { s.anchor=s.rally; PlaceDefense(s,t,frame,nullptr,false); return; }
+    if(!s.launched) {
+        // Owner 2026-12-14 (Rock Jungle AI 14: the Commander Intercept stood 3+ min at its rally under Sheldons it
+        // could not reach): shelled for shelled_pull_seconds, the rally moves outside every shooter's shown reach,
+        // at most once per shelled_step_seconds. Script launches earlier when the strength allows. O(H x 8).
+        int shooter=-1; AIFloat3 shooterPos; float reach=0.f;
+        if(ShelledFor(s,t,t.shelledPullSeconds,centre,frame,shooter,shooterPos,reach)
+            && frame-s.shellFrame>=int(t.shelledStepSeconds*FRAMES_PER_SEC)) {
+            const AIFloat3 out=OutOfShelling(s,t,s.rally);
+            s.shellFrame=frame;
+            if(out.x>=0.f) {
+                ai->LOG("SQUAD: shelled squad=%i team=%i label=%s rally %.0f,%.0f -> %.0f,%.0f shooter=%i at=%.0f,%.0f reach=%.0f shells=%u for=%is frame=%i",
+                    s.id,ai->GetTeamId(),s.label.c_str(),s.rally.x,s.rally.z,out.x,out.z,shooter,shooterPos.x,shooterPos.z,reach,
+                    unsigned(s.shells.size()),(frame-s.shelledSince)/FRAMES_PER_SEC,frame);
+                s.rally=out;
+            }
+        }
+        s.anchor=s.rally; PlaceDefense(s,t,frame,nullptr,false); return;
+    }
     auto w=military->GetRangedWorld(); w->Refresh();
     const auto& contacts=w->Contacts();
     const CRangedWorld::Contact* target=nullptr;
@@ -555,7 +617,12 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         const auto& c=contacts[i];
         if(c.pos.SqDistance2D(search)>SQUARE(t.engageRadius)) continue;
         if(s.defense==1 && c.id==s.focus) {
-            if(GroundReachable(s,c.pos) || Underwater(c) || InSea(c.pos,t.seaDepth)) target=&c;
+            // Owner 2026-12-18 (Commander Dive trial, Moonshine): a commander on a ledge or among its own buildings
+            // sat in a sector the squad's area lacks, so the intercept and the dive ended "patrol over" one second
+            // after launch while their guns could hit it from the next sector. Reachable within the squad's
+            // median armed reach (standoff) counts as reachable; the per-hull CanEverHit patrol check below still
+            // decides whether the squad can actually shoot it.
+            if(GroundReachable(s,c.pos,std::max(standoff,t.interceptReachRadius)) || Underwater(c) || InSea(c.pos,t.seaDepth)) target=&c;
             else unreachableTarget=true;
             break;
         }
@@ -666,7 +733,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
             // even if a downhill gun could reach it from a distant shelf.
             // Patrol placement below retains in-range preferred fire. Using
             // weapon range here confused a possible shot with a chase route.
-            if(!ai->GetTerrainManager()->CanReachAt(u,s.goal,0.f)) continue;
+            if(!ai->GetTerrainManager()->CanReachAt(u,s.goal,std::max(standoff,t.interceptReachRadius))) continue;   // same tolerance as the focus check above
             const auto reach=ai->GetBattle()->CanEverHit(u->GetCircuitDef(),u->GetArea(),u->GetPos(frame),s.goal,aim,t.rangeFraction);
             if(reach==CBattleAnalysis::ShotReach::OK) { accessible=true; break; }
             if(reach==CBattleAnalysis::ShotReach::UNKNOWN) unknown=true;
@@ -681,13 +748,15 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         } else if(s.unreachableSince>=0) s.defenseState=6;
         s.forward=squad_formation::Toward(P(centre),P(s.goal),s.forward);
         bool covered=false;
-        // Only retreat behind substantial static cover stops pursuit. LLTs
-        // built by the commander never provide that exception.
+        // Only retreat behind substantial static cover stops pursuit. Owner 2026-12-15 (All That Simmers:
+        // the commander sat at 534 hp beside a Twin Guard while three intercepts held 1,000+ back): cover
+        // is a heavy defence only, the templates' heavy_porc lists (IsHeavy); light turrets never stop it.
+        // ignored_cover still exempts a def even if it is listed heavy. Same O(contacts+ghosts) scan.
         const auto towardsHome=squad_formation::Toward(P(s.goal),P(base),{-s.forward.x,-s.forward.z});
         const bool retreating=target && target->velocity.x*towardsHome.x+target->velocity.z*towardsHome.z<-.05f;
         bool staticCover=false;
         auto cover=[&](const CRangedWorld::Contact& c) {
-            if(c.def && !c.mobile && c.armed && !std::binary_search(t.ignoredCover.begin(),t.ignoredCover.end(),c.def->GetId())
+            if(IsHeavy(c,templates) && !std::binary_search(t.ignoredCover.begin(),t.ignoredCover.end(),c.def->GetId())
                 && c.pos.SqDistance2D(s.goal)<SQUARE(c.groundRange+c.radius)) staticCover=true;
         };
         for(const auto& c:contacts) cover(c);
@@ -896,9 +965,16 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         }
     };
     if(s.phase==Phase::GATHER) phase(Phase::REPAIR,"launch");
+    // Owner 2026-12-18 (cut_hold_ratio / repair_skip_ratio, BattleSquads.h): a squad far heavier than the armed
+    // ground near its site fights through losses and returns from repair without walking home. O(1): own and
+    // defenders are this decision's sums.
+    // defenders 0 with losses = unseen shooters: keep the old loss rule there.
+    const bool overwhelming=t.cutHoldRatio>0.f && defenders>0.f && s.own>=defenders*t.cutHoldRatio;
+    const bool pressOn=t.repairSkipRatio>0.f && s.own>=defenders*t.repairSkipRatio && groupHealth>=t.repairSkipHealth;
     if(s.phase==Phase::SWEEP || s.phase==Phase::APPROACH) {
         // Reinforcements must not conceal casualties taken during this pass.
-        if(defensive::CutPass(s.passSize,s.passSize-s.passLost,groupHealth,t.brushLoss,t.brushHurt)) phase(Phase::PEEL,"losses");
+        if(overwhelming) { if(groupHealth<t.brushHurt) phase(Phase::PEEL,"hurt"); }
+        else if(defensive::CutPass(s.passSize,s.passSize-s.passLost,groupHealth,t.brushLoss,t.brushHurt)) phase(Phase::PEEL,"losses");
     }
     const bool guardThreat=s.defense==3 && target;
     bool blocked=false;
@@ -979,13 +1055,13 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         if(s.phase==Phase::REPAIR) {
             s.defenseState=2;
             const auto home=squad_formation::Toward(P(centre),P(base),{-s.forward.x,-s.forward.z});
-            for(int n=0;n<8 && repairThreat(s.rally);++n) {
+            for(int n=0;!pressOn && n<8 && repairThreat(s.rally);++n) {
                 s.rally.x+=home.x*t.repairBehind*.5f; s.rally.z+=home.z*t.repairBehind*.5f;
                 CTerrainManager::CorrectPosition(s.rally);
             }
             clampRally(s.rally);  // owner: never more than retreat_porc_behind behind our lane's porc front
             s.anchor=s.rally;
-            const bool healthy=groupHealth>=t.repairDone;
+            const bool healthy=groupHealth>=t.repairDone || pressOn;
             if(healthy && target && (s.defense==3 || s.own>=hostile*t.advantageEnter)) phase(Phase::APPROACH,"engage");
             else if(healthy && !target && s.defense==3) phase(Phase::GUARD,"repaired_guard");
             else if(healthy && !target && s.defense==2 && s.goal.x>=0.f) {
@@ -1045,7 +1121,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         const auto home=squad_formation::Toward(P(centre),P(base),{-s.forward.x,-s.forward.z});
         // Bounded O(8*K) local checks. This also handles a fresh damaged
         // muster or an enemy that follows the completed outward arc.
-        for(int n=0;n<8 && repairThreat(s.rally);++n) {
+        for(int n=0;!pressOn && n<8 && repairThreat(s.rally);++n) {
             s.rally.x+=home.x*t.repairBehind*.5f;
             s.rally.z+=home.z*t.repairBehind*.5f;
             CTerrainManager::CorrectPosition(s.rally);
@@ -1055,7 +1131,7 @@ void CBattleSquads::DecideDefense(Squad& s,const BattleSquadTemplate& t,const AI
         // from ever receiving the actual rally. Arrival/full-health gates
         // still precede the next paced combat pass.
         s.anchor=s.rally;
-        if(groupHealth>=t.repairDone && Dist(centre,s.rally)<t.paceTolerance && (target || s.defense==2)
+        if((groupHealth>=t.repairDone || pressOn) && Dist(centre,s.rally)<t.paceTolerance && (target || s.defense==2)
             && (s.defense==3 || s.own>=hostile*t.advantageEnter)) {
             const auto back=squad_formation::Toward(P(target ? target->pos : s.goal),P(centre),{1.f,0.f});
             s.arcBack=back;
@@ -1255,10 +1331,36 @@ void CBattleSquads::PlaceDefense(Squad& s,const BattleSquadTemplate& t,int frame
             if(reach==CBattleAnalysis::ShotReach::OK || reach==CBattleAnalysis::ShotReach::UNKNOWN) { firing[i]=1; ++fanSize; }
         }
     }
+    // Owner 2026-12-15 (All That Simmers): while the intercept's commander is out of our LOS, up to
+    // intercept_spotters scout/raider members nearest his last known position walk into their own sight of it.
+    // Only while launched and not holding behind heavy cover. O(M) plus a partial sort of at most M pairs,
+    // only on decisions where he is unseen; no allocation otherwise.
+    std::vector<char> spotter;
+    AIFloat3 spotAt=target ? *target : s.goal;
+    if(s.defense==1 && s.launched && s.order!=battle_group::Order::HOLD && t.interceptSpotters>=1.f && !s.focusUnderwater) {
+        const auto seen=ai->GetEnemyManager()->GetEnemyUnit(s.focus);
+        if(!seen || !seen->IsInLOS()) {
+            std::vector<std::pair<float,size_t>> closest;
+            for(size_t i=0;i<s.members.size();++i) {
+                const auto& m=s.members[i]; auto u=ai->GetTeamUnit(m.id);
+                if(!u || u->GetTask()!=route || m.rank==Rank::UTILITY) continue;
+                const auto* d=u->GetCircuitDef();
+                if(!(d->IsRoleScout() || d->IsRoleRaider()) || d->GetLosRadius()<=0.f) continue;
+                closest.emplace_back(u->GetPos(frame).SqDistance2D(spotAt),i);
+            }
+            const size_t take=std::min(closest.size(),size_t(t.interceptSpotters));
+            if(take>0) {
+                std::partial_sort(closest.begin(),closest.begin()+take,closest.end());
+                spotter.assign(s.members.size(),0);
+                for(size_t k=0;k<take;++k) spotter[closest[k].second]=1;
+            }
+        }
+    }
     int index=0,fanIndex=0,incoming=0;
     size_t memberIndex=0;
     for(auto& m:s.members) {
         const bool canFire=firing.empty() || firing[memberIndex]!=0;
+        const bool spot=!spotter.empty() && spotter[memberIndex]!=0;
         ++memberIndex;
         auto u=ai->GetTeamUnit(m.id); if(!u || u->GetTask()!=route) continue;
         // Fixed slots survive casualty holes and new factory completions.
@@ -1318,6 +1420,16 @@ void CBattleSquads::PlaceDefense(Squad& s,const BattleSquadTemplate& t,int frame
             } else if(!terrain->CanMoveToPos(u->GetArea(),point)) {
                 point=terrain->GetMovePosition(u->GetArea(),point);
             }
+        }
+        if(spot) {
+            // Spotter: stand intercept_spotter_sight x own sight radius from his last known position, on our side.
+            const auto here=u->GetPos(frame);
+            const auto toward=squad_formation::Toward(P(spotAt),P(here),{-s.forward.x,-s.forward.z});
+            const float sight=u->GetCircuitDef()->GetLosRadius()*t.interceptSpotterSight;
+            point=AIFloat3(spotAt.x+toward.x*sight,0.f,spotAt.z+toward.z*sight);
+            CTerrainManager::CorrectPosition(point);
+            auto terrain=ai->GetTerrainManager();
+            if(!terrain->CanMoveToPos(u->GetArea(),point)) point=terrain->GetMovePosition(u->GetArea(),point);
         }
         auto terrain=ai->GetTerrainManager();
         bool movable=terrain->CanMoveToPos(u->GetArea(),point);
@@ -1395,7 +1507,11 @@ void CBattleSquads::PlaceDefense(Squad& s,const BattleSquadTemplate& t,int frame
                 send=(m.sent.x<0.f || m.sentEngage || moved || displaced)
                     && frame-m.lastIdleMove>=int(moveCap*FRAMES_PER_SEC);
             }
+            // A spotter goes at once: the move cap must not leave the commander unseen for 10 s.
+            if(spot) send=m.sent.x<0.f || moved || displaced;
             if(!attacking && send && route->SetUnitRoute(u,{point},engage ? 32.f : 48.f)) {
+                if(spot) ai->LOG("DEFENSE: intercept spotter squad=%i id=%i target=%i at=%.0f,%.0f to=%.0f,%.0f frame=%i",
+                    s.id,m.id,s.focus,spotAt.x,spotAt.z,point.x,point.z,frame);
                 m.sent=point; m.sentNext=AIFloat3(-1.f,0.f,-1.f); m.sentFrame=frame;
                 m.sentEngage=engage; m.sentTarget=engage ? s.target : -1;
                 if(engage) { m.lastEngageMove=frame; ++s.ordersEngage; }

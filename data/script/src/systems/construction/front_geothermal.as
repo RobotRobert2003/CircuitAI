@@ -7,6 +7,31 @@
 namespace FrontGeothermal {
     IBuilderTask@ project;
     void Reset() { @project=null; }
+    // Played (All That Simmers 12-16): once the vents were known, most FRONT
+    // AIs still built none and nothing said why. When an ask within radius
+    // finds no vent, name each vent's first refusing check, at most once per
+    // RefusalLogSeconds per caller: O(vents), a handful per map.
+    int refusalLogFrame=-1000000, refusalSeatFrame=-1000000;
+    void LogRefusal(const string &in caller, CCircuitUnit@ worker, CCircuitDef@ definition,
+        const AIFloat3 &in center, float radius) {
+        const bool seat = caller=="seat";
+        if (ai.frame-(seat ? refusalSeatFrame : refusalLogFrame) < 30*SECOND) return;
+        if (seat) refusalSeatFrame=ai.frame; else refusalLogFrame=ai.frame;
+        string line="";
+        for (int i=0;i<ai.GetGeoSpotCount();++i) {
+            const AIFloat3 vent=ai.GetGeoSpot(i);
+            const float distance=sqrt(MapHelpers::SqDist(vent,center));
+            if (distance>radius) continue;
+            const string why = aiTerrainMgr.IsZoneAlly(vent) ? "ally-zone"
+                : !aiEconomyMgr.IsMexSpotSafe(worker,vent) ? "unsafe"
+                : !aiEconomyMgr.CanReachGeoSpot(worker,vent) ? "no-reach"
+                : aiTerrainMgr.IsAllyLayoutBlocked(definition,vent,-1) ? "ally-layout"
+                : "taken-or-blocked";
+            line+=" "+int(vent.x)+","+int(vent.z)+" d="+int(distance)+" "+why;
+        }
+        if (line.isEmpty()) line=" none within "+int(radius);
+        GenericHelpers::LogUtil("[FRONT][Geo] "+caller+" no vent for "+definition.GetName()+" worker="+worker.id+":"+line,1);
+    }
     IUnitTask@ Work(CCircuitUnit@ worker) {
         if (!Global::RoleSettings::Front::GeothermalEnabled || worker is null
             || !worker.circuitDef.IsMobile() || aiFactoryMgr.GetFactoryCount()<1) return null;
@@ -21,7 +46,7 @@ namespace FrontGeothermal {
             // worker census. Native path safety and abort remain authoritative.
             if (project.GetUnits().length()<Global::RoleSettings::Front::GeothermalBuilders
                 && project.buildDef !is null && worker.circuitDef.CanBuild(project.buildDef)
-                && aiTerrainMgr.CanReachAtSafe(worker,project.GetBuildPos(),worker.circuitDef.GetBuildDistance()))
+                && aiEconomyMgr.CanReachGeoSpot(worker,project.GetBuildPos()))
                 return project;
             return null;
         }
@@ -52,6 +77,7 @@ namespace FrontGeothermal {
                     +" site="+int(site.x)+","+int(site.z),1);
                 return task;
             }
+            LogRefusal("crew",worker,definition,Global::Map::StartPos,Global::RoleSettings::Front::GeothermalRadius);
         }
         return null;
     }

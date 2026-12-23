@@ -13,6 +13,9 @@
 #include "terrain/path/MicroPather.h"
 
 #include <memory>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace circuit {
 
@@ -118,6 +121,22 @@ protected:
 	std::shared_ptr<squad_recovery::SState> casualtyRecovery;
 	int staticDefenceMinimumShips = 0;
 	float staticDefenceRangeMargin = 0.f;
+	int navalPackStatic = -1;  // owner 2026-12-16: the static this task attacks as an outranged pack (log on change)
+	// Owner 2026-12-17: the pack's synced wave on navalPackStatic (ArtySnipeStep stage 2): gather at the
+	// ring, release all at the ring in one frame, later arrivals join a fight under way. Reset when the
+	// pack target changes. fired/lastHp hold member ids only (pruned with the member list).
+	struct SNavalWave {
+		int threat = -1;
+		int firstHold = -1;  // first frame a hull stood at the ring
+		bool hit = false;    // a hull at the ring lost health while the wave gathered
+		int released = -1;   // frame of the release (or of the last renewed order); -1 gathering
+		std::unordered_set<int> fired;           // hulls given the wave's attack command
+		std::unordered_map<int, float> lastHp;   // hull health at the last call
+	};
+	SNavalWave navalWave;
+	struct SPackHull { CCircuitUnit* unit; float own; float reach; };
+	// The outranged hulls this call (filled by Attack, reused). True: the wave owns them this call.
+	bool NavalPackWave(int frame, const std::vector<SPackHull>& hulls, CEnemyInfo* threat);
 	int minimumAttackShips = 0;
 	int navalFormationColumns = 0;
 	float navalFormationLaneSpacing = 0.f;

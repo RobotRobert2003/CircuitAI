@@ -10,6 +10,7 @@
 #include "../systems/production/gantry_fallback.as"
 #include "../systems/production/rez_replenish.as"
 #include "../systems/production/heavy_wave.as"
+#include "../systems/production/lane_porc_arty.as"
 #include "../systems/production/t1_factory_lock.as"
 
 namespace Factory {
@@ -129,11 +130,25 @@ namespace Factory {
 
 	IUnitTask@ AiMakeTask(CCircuitUnit@ u)
 	{
+		IUnitTask@ t = _AiMakeTaskChain(u);
+		// owner, 2026-12-18: the T1 constructor cap covers every provider and every T1 ground lab (spam, edge lane
+		// and rez labs too) while the T1 factory lock holds; a capped T1 constructor order waits 3 s instead
+		if (t is null) return t;
+		IUnitTask@ gated = T1FactoryLock::GateConstructor(u, t, "chain");
+		// owner, 2026-12-18: and none while the lane is pushed in or losses mount (DefensiveGroups curtail)
+		if (gated !is null) @gated = DefensiveGroups::CurtailConstructor(u, gated, "chain");
+		return gated !is null ? gated : aiFactoryMgr.Enqueue(TaskS::Wait(false, 3 * SECOND));
+	}
+
+	IUnitTask@ _AiMakeTaskChain(CCircuitUnit@ u)
+	{
 		// Retirement owns the factory before every production provider, including
 		// constructor donations/recovery and spam. Checking only in the TECH
 		// delegate allowed these earlier providers to restart a retired lab.
 		if (Lifecycle::IsRetiring(u)) return null;
-        IUnitTask@ constructor = DefensiveGroups::ConstructorTask(u);
+        // owner, 2026-12-18: the T1 factory lock's T1 constructor cap; a capped answer falls through
+        IUnitTask@ constructor = DefensiveGroups::CurtailConstructor(u,
+            T1FactoryLock::GateConstructor(u, DefensiveGroups::ConstructorTask(u), "defgroups"), "defgroups");
         if (constructor !is null) return constructor;
         IUnitTask@ defensive = DefensiveGroups::FactoryTask(u);
         if (defensive !is null) return defensive;
@@ -184,6 +199,10 @@ namespace Factory {
 		// builds one escort per launcher (2 per Tremor) plus a flak, radar and jammer (rocket_arty_escort.as)
 		IUnitTask@ rocketEscort = RocketArtyEscort::FactoryMakeTask(u);
 		if (rocketEscort !is null) return rocketEscort;
+		// owner, 2026-12-14: an enemy's porc in this FRONT's lane (2 heavy laser towers or their metal) -> one T2
+		// artillery squad from a T2 lab that already turned out its first T2 constructor (lane_porc_arty.as)
+		IUnitTask@ lanePorc = LanePorcArty::Produce(u);
+		if (lanePorc !is null) return lanePorc;
 		// owner, 2026-12-07: 2+ free Fatboys together -> this Armada T2 bot lab builds 4 Sharpshooters, 1 radar, 2 jammers, 2 flak (fatboy_group.as)
 		IUnitTask@ fatboyGroup = FatboyGroup::FactoryMakeTask(u);
 		if (fatboyGroup !is null) return fatboyGroup;
@@ -274,6 +293,7 @@ namespace Factory {
 	void AiTaskRemoved(IUnitTask@ task, bool done)
 	{
 		HeavyWave::RecruitRemoved(task, done);
+		T1FactoryLock::TaskRemoved(task, done);   // owner, 2026-12-18: a T1 constructor that ended unbuilt is refunded
 		RoleConfig@ cfg = (Global::profileController is null) ? null : Global::profileController.RoleCfg;
 		if(cfg !is null && cfg.FactoryAiTaskRemovedHandler !is null)
 			cfg.FactoryAiTaskRemovedHandler(task, done);

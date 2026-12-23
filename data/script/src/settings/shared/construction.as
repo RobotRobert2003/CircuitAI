@@ -35,6 +35,21 @@ namespace RoleSettings {
             int ReannounceSeconds = 30;         // a readiness change smaller than this is not rebroadcast (a slow factory moves the estimate every tick)
             int ReannounceAnchor = 64;          // elmos an anchor must move to rebroadcast
             int WidgetSeconds = 10;             // territory overlay refresh check
+            // Owner 2026-12-16 (The Rock Jungle M42/M50/M51/M59): a land spot on an island no
+            // walking unit reaches (water deeper than 20 all round), within SeaLaneDistance of the
+            // sea lane between an allied SEA seat's harbour and an enemy SEA spot, belongs to that
+            // SEA seat all game (MexTerritory.h rule SEA_LANE); capture gives it to SEA when another
+            // AI builds it. The lane holds every route within (1 + SeaLaneSlack) of the shortest.
+            bool SeaLaneIslands = false;        // experimental_balanced switches it on
+            float SeaLaneDistance = 500.0f;     // calibrated on The Rock Jungle (371-419 elmos)
+            float SeaLaneSlack = 0.15f;
+            // Islands larger than this (elmos squared, 0 = no cap) keep the other rules. 6.0M takes
+            // Erebos Lakes' 4.9M centre island (owner 2026-12-17: it goes to SEA, all of it) and
+            // leaves Tundra Continents' 11.7M one out. A lane spot gives its whole island to SEA.
+            float SeaLaneMaxIsland = 6000000.0f;
+            // More lane islands than this = an archipelago (Serene Caldera: ~20), the rule stays off.
+            // The Rock Jungle has 4; the other surveyed river maps 1-2.
+            int SeaLaneMaxSpots = 6;
         }
         /******************** MEX UPGRADE PRIORITY ********************/
         // A mex upgrade is the best metal-per-metal available and spots are

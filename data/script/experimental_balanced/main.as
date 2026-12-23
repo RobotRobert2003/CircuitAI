@@ -145,6 +145,7 @@ namespace Main {
 		// D-352: mex ownership by theatre (home, sea, lanes, the race); the claim
 		// numbers go out with the roster once the role and start are known.
 		Global::RoleSettings::MexClaim::TheatresEnabled = true;
+		Global::RoleSettings::MexClaim::SeaLaneIslands = true;  // owner 2026-12-16: sea-lane island mexes go to SEA
 		Team::MexClaim::Setup();
 		Global::RoleSettings::Air::FundFirstLab = true;
 		// AIR Armada (owner, 2026-10-17): Liches from 150 metal/s (10 s minimum), launched with each bomber wave,
@@ -234,6 +235,22 @@ namespace Main {
 		}
 
 		ApplyProfileSettings();
+        // owner 2026-12-16: naval static rule (settings/roles/sea.as NavalStatic*).
+        if (!aiMilitaryMgr.SetNavalStaticPolicy(Global::RoleSettings::Sea::NavalStaticRule,
+            Global::RoleSettings::Sea::NavalStaticSeaOnly,
+            Global::RoleSettings::Sea::NavalStaticStandoff,
+            Global::RoleSettings::Sea::NavalStaticKeepOut,
+            Global::RoleSettings::Sea::NavalStaticPackShips,
+            Global::RoleSettings::Sea::NavalStaticGhostVolleys,
+            Global::RoleSettings::Sea::NavalStaticEngageBand))
+            GenericHelpers::LogUtil("[SEA][StaticRule] policy rejected",1);
+        // owner 2026-12-17: the pack's synced attack (settings/roles/sea.as NavalPack*).
+        if (!aiMilitaryMgr.SetNavalPackWave(Global::RoleSettings::Sea::NavalPackHoldBand,
+            Global::RoleSettings::Sea::NavalPackWaveBand,
+            Global::RoleSettings::Sea::NavalPackWaitSeconds,
+            Global::RoleSettings::Sea::NavalPackJoinEngaged,
+            Global::RoleSettings::Sea::NavalPackAttackSeconds))
+            GenericHelpers::LogUtil("[SEA][StaticRule] pack wave rejected",1);
         SeaDebug::supported=true;
 	}
 
@@ -249,6 +266,7 @@ namespace Main {
         LolCannon::Destroyed(unit);   // owner 2026-11-15: losses round a lolcannon site abandon it
         Economy::MexTracker::UnitDestroyed(unit);   // owner 2026-12-07: lost mexes leave the upgrade list
         EcoRecovery::Destroyed(unit);   // owner 2026-12-10: base wipe recovery (eco_recovery.as), off by default
+        DefensiveGroups::UnitLost(unit);   // owner 2026-12-18: losses mounting curtail T1 constructors
     }
 
 	void AiUpdate()  // SlowUpdate, every 30 frames with initial offset of skirmishAIId
@@ -261,6 +279,7 @@ namespace Main {
         StealthScout::Tick(); // owner 2026-11-16: stealth land scouts + the ally last-seen map
         GremlinEcoFire::Tick(); // Gremlins scout, firing only at enemy economy in reach
         ThugFireAtWill::Tick(); // preserve the working-copy fire-state fallback after task changes
+        CommanderKeepOut::Tick(); // 2026-12-20: army units stay out of an enemy commander's bubble (off by default)
 		Commands::DrawTick();   // the widget's map drawing, paced under the server's flood guard
 		// Update cached enemy threat information roughly every 10 seconds (300 frames).
 		//if ((ai.frame % (10 * SECOND)) == 0) {
@@ -277,9 +296,11 @@ namespace Main {
         TechRushSquad::Update();    // owner 2026-11-24: the t3rush opening's squad moves out once full
         BattleSquads::Update();     // owner 2026-11-24: lane goals of the launched battle squads
         DefensiveGroups::Tick();
+        HeavyLaneGroup::Tick();     // owner 2026-12-18: delivered TECH heavies attack-move down the nearest lane
         LaneReserve::Tick();        // owner 2026-12-06: lane reserve behind the furthest front porc (systems/combat/lane_reserve.as)
         T3Shift::Tick();            // owner 2026-12-06: stocked Brush Guard / lane reserve -> cheap T2 + gantry at +100 (systems/production/t3_shift.as)
         SquadUtility::Update();     // owner 2026-11-29: T3 squad radar / jammer / flak orders and ally gifts
+        LaneAir::Update();          // owner 2026-12-18: recent enemy air per lane; T2/T3 squad flak top-ups (systems/combat/lane_air.as)
         PorcFrontLine::Tick();  // owner 2026-11-18: our porc front line for site clearing (systems/world/porc_front_line.as)
         Team::AllyPaths::Tick(); // owner 2026-11-27: publish our T2 lab / gantry exit paths to the allies (systems/team/ally_paths.as)
         T3Unstick::Tick();      // free T3 units penned in by our T1 porc, eco and construction turrets
@@ -342,7 +363,7 @@ namespace Main {
         Global::RoleSettings::Sea::RR04Combat = true;
         Global::RoleSettings::Sea::RR04ScoutAvoidStaticDefences = true;
         Global::RoleSettings::Sea::ScoutStaticDefenceMargin = 256.0f;
-        Global::RoleSettings::Sea::StaticDefenceMinimumShips = 7;
+        Global::RoleSettings::Sea::StaticDefenceMinimumShips = 5;
         Global::RoleSettings::Sea::MinimumAttackShips = 3;
         Global::RoleSettings::Sea::DefendAttackRatio = 1.15f;
         Global::RoleSettings::Sea::DefendVictorySeconds = 5;
@@ -398,15 +419,18 @@ namespace Main {
         Global::RoleSettings::Sea::SquadOpposingStarts = true;
         Global::RoleSettings::Sea::SquadMinShips = 5;
         Global::RoleSettings::Sea::ActiveFleetRegroupRatio = 1.5f;
-        Global::RoleSettings::Sea::FleetAverageHealthFallback = 0.60f;
-        Global::RoleSettings::Sea::FleetAverageHealthResume = 0.70f;
+        // Owner 2026-12-14: no fleet-health fallback (it parked fleets at the rally); waves are
+        // held only by the fleet-strength rule below.
+        Global::RoleSettings::Sea::FleetAverageHealthFallback = 0.0f;
+        Global::RoleSettings::Sea::FleetAverageHealthResume = 0.0f;
+        Global::RoleSettings::Sea::FleetStrengthAttackShare = 0.90f;
         Global::RoleSettings::Sea::FleetHarborReleaseSeconds = 1;
         Global::RoleSettings::Sea::LightAssaultNoRetreat = true;
         Global::RoleSettings::Sea::SquadBreakoutShips = 20;
         Global::RoleSettings::Sea::SquadBreakoutStartSeconds = 900;
         Global::RoleSettings::Sea::SquadBreakoutStep = 5;
         Global::RoleSettings::Sea::SquadBreakoutSeconds = 30;
-        Global::RoleSettings::Sea::SquadWaveGrowth = 2;
+        Global::RoleSettings::Sea::SquadWaveGrowth = 0;   // owner 2026-12-14: no growing waves
         Global::RoleSettings::Sea::SquadSharedWaypoint = true;
         Global::RoleSettings::Sea::SquadAttackWaypointMaximum = 4;
         Global::RoleSettings::Sea::SquadLossShare = 0.4f;
@@ -475,7 +499,7 @@ namespace Main {
         Global::RoleSettings::Sea::FlagshipRequiredFusions = 3;
         Global::RoleSettings::Sea::FlagshipFleetMetal = 8000.0f;
         Global::RoleSettings::Sea::T2PacketInitialFrontline = 2;
-        Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 2;
+        Global::RoleSettings::Sea::T2PacketFrontlineGrowth = 0;   // owner 2026-12-14: fixed 2, no ratchet
         Global::RoleSettings::Sea::MissileShipMinimumFrontlineT2 = 0;  // owner 12-13 fleet plan: 3 cruisers per missile ship from the first packet (PR #93 had 10)
         Global::RoleSettings::Sea::FrigateDestroyerScreen = true;
         Global::RoleSettings::Sea::LegionFrigateHoverScoutsPerShip = 2;
@@ -533,6 +557,18 @@ namespace Main {
         Global::RoleSettings::Sea::RecoveryMetalLowFraction = 0.25f;
         Global::RoleSettings::Sea::RecoveryMetalResumeFraction = 0.25f;
         Global::RoleSettings::Sea::TidalEnergyIncomeMinimum = 2400.0f;
+        // Owner 2026-12-16 (Glacial Gap 12-15 replay): SEA grabs and holds water mexes early with T1
+        // construction ships and pushes with its fleet (src/settings/roles/sea.as explains each).
+        Global::RoleSettings::Sea::KeepOwnMexes = true;            // A
+        Global::RoleSettings::Sea::ExpansionFirstWorkers = 2;        // B
+        Global::RoleSettings::Sea::ExpansionSpotsPerWorker = 3;
+        Global::RoleSettings::Sea::ExpansionWorkforceSeconds = 540;
+        Global::RoleSettings::Sea::ExpansionWorkerCap = 5;
+        Global::RoleSettings::Sea::EnergyPerMetalT1 = 10.0f;         // C
+        Global::RoleSettings::Sea::TidalEnergyIncomeMinimumT1 = 600.0f;
+        Global::RoleSettings::Sea::T1MetalStarvedEnergyGate = true;
+        Global::RoleSettings::Sea::FleetRallyForwardMex = true;      // D
+        Global::RoleSettings::Sea::JointSeaPacket = true;            // E
         // Ally clear message protocol (owner, 2026-10-17; src/systems/team/ally_clear.as), used here by T3 unstick
         Global::Team::AllyClearEnabled = true;
         // T3 unstick (owner, 2026-10-20): a T3 that stops moving while ordered out is freed by reclaiming the T1 porc,

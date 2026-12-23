@@ -337,6 +337,18 @@ bool CBattleAnalysis::LineOfFire(const AIFloat3& from, const AIFloat3& to, float
 float CBattleAnalysis::CannonArcBlock(const CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& to,
 	float muzzle, float step) const
 {
+	return CannonArcBlockClear(cdef, from, to, muzzle, step, 0.f);
+}
+
+// Owner 2026-12-14 (All That Glitters, AI 8's Calamity: arcs that cleared a hill crest by 1-6 elmos lost 40-80%
+// of their shells to it, accuracy 750 spreads a shell about +-16 elmos there): the shell must pass at least
+// `clearance` elmos over the ground along its whole flight, rising and falling half. The last ARC_LANDING elmos
+// before the target are where the shell comes down onto the target's own ground, so only the plain test
+// (ground above the shell) applies there. CannonArcBlock (clearance 0) is this test too.
+float CBattleAnalysis::CannonArcBlockClear(const CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& to,
+	float muzzle, float step, float clearance) const
+{
+	constexpr float ARC_LANDING = 96.f;
 	const weapon_reach::Ballistics& b = MainBallistics(cdef);
 	if (b.kind != weapon_reach::Kind::CANNON || b.speed <= 0.f || b.gravity <= 0.f) return -2.f;
 	const float dx = to.x - from.x, dz = to.z - from.z;
@@ -352,13 +364,17 @@ float CBattleAnalysis::CannonArcBlock(const CCircuitDef* cdef, const AIFloat3& f
 	if (disc < 0.f) return -1.f;
 	const float tanA = (v2 - std::sqrt(disc)) / (g * dist);
 	const float k = g * (1.f + tanA * tanA) / (2.f * v2);   // y(x) = y0 + x tanA - k x^2
-	// the apex: dy/dx = 0 at x = tanA / (2k); a shell fired downwards has no rising half
-	const float apex = (tanA > 0.f) ? std::min(dist, tanA / (2.f * k)) : 0.f;
 	const float s = std::max(8.f, step);
 	const float ux = dx / dist, uz = dz / dist;
-	for (float x = s; x <= apex; x += s) {
+	const float clear = std::max(0.f, clearance);
+	// Owner 2026-12-14 (Glitters tests: with the rising half clear by 16, every shell still lost to terrain hit a
+	// ridge past the apex): the whole flight is tested, gun to target, not only the rising half. The last
+	// ARC_TOUCH elmos are where the shell meets the target's own ground (the aim point), so they are not tested.
+	constexpr float ARC_TOUCH = 32.f;
+	for (float x = s; x <= dist - ARC_TOUCH; x += s) {
 		const float ground = Height(AIFloat3(from.x + ux * x, 0.f, from.z + uz * x));
-		if (ground > y0 + x * (tanA - k * x)) return x;
+		const float need = (x <= dist - ARC_LANDING) ? clear : 0.f;
+		if (ground + need > y0 + x * (tanA - k * x)) return x;
 	}
 	return 0.f;
 }
@@ -439,6 +455,10 @@ const CBattleAnalysis::ShotModel& CBattleAnalysis::MainShotModel(CCircuitDef* cd
 			m.mode = ShotMode::LINE;
 		} else if ((bestType == "MissileLauncher") && (m.p.height > 0.f)) {
 			m.mode = ShotMode::PURSUIT;   // owner 2026-12-05: Catapult, Janus, Banisher, Recluse, ...
+		} else if (bestType == "MissileLauncher") {
+			// owner 2026-12-16 (every flat-trajectory gun): a missile with no trajectory height gets the engine's
+			// straight-ray line-of-fire test, so the AI tests it as a line too
+			m.mode = ShotMode::LINE;
 		}
 	}
 	// the aim point (aimfrom piece) of a ground hull: about half its model height
@@ -496,6 +516,78 @@ bool CBattleAnalysis::CanHitFrom(CCircuitDef* cdef, const AIFloat3& from, const 
 	const float aimY = std::max(0.f, Height(target)) + std::max(0.f, targetAim);
 	if (from.SqDistance2D(target) > SQUARE(weapon_reach::Reach2D(m.b, fromY, aimY) * fraction)) return false;
 	return ShotClear(cdef, from, fromY, target, aimY);
+}
+
+bool CBattleAnalysis::ShotClearFrom(CCircuitDef* cdef, const AIFloat3& from, const AIFloat3& target, float targetAim)
+{
+	const ShotModel& m = MainShotModel(cdef);
+	if (m.mode == ShotMode::RANGE_ONLY) return true;
+	const float fromY = std::max(0.f, Height(from)) + m.aimFrom;
+	const float aimY = std::max(0.f, Height(target)) + std::max(0.f, targetAim);
+	return ShotClear(cdef, from, fromY, target, aimY);
+}
+
+bool CBattleAnalysis::FindShotStand(CCircuitDef* cdef, terrain::SArea* area, const AIFloat3& from,
+	const AIFloat3& target, float targetAim, float fraction, float maxMove, AIFloat3& out)
+{
+	if ((cdef == nullptr) || !std::isfinite(target.x) || !std::isfinite(target.z)) return false;
+	const ShotModel& m = MainShotModel(cdef);
+	if (m.mode == ShotMode::RANGE_ONLY || m.b.range <= 0.f) return false;
+	const int frame = circuit->GetLastFrame();
+	const int cx = std::max(0, int(target.x) / 32), cz = std::max(0, int(target.z) / 32);
+	const std::uint64_t key = (std::uint64_t(std::uint32_t(cdef->GetId())) << 44)
+		^ (std::uint64_t(cz & 0xFFF) << 12) ^ std::uint64_t(cx & 0xFFF)
+		^ (std::uint64_t((int(std::max(0.f, from.x)) / 128) & 0xFF) << 24) ^ (std::uint64_t((int(std::max(0.f, from.z)) / 128) & 0xFF) << 32);
+	auto it = shotStandCache.find(key);
+	if ((it != shotStandCache.end()) && (it->second.until > frame)) {
+		if (it->second.found) out = it->second.pos;
+		return it->second.found;
+	}
+	if (frame != shotStandFrame) { shotStandFrame = frame; shotStandFresh = 0; }
+	if (++shotStandFresh > 4) return false;
+	if (frame - shotStandPurge > FRAMES_PER_SEC * 30) {
+		shotStandPurge = frame;
+		for (auto i = shotStandCache.begin(); i != shotStandCache.end(); ) i = (i->second.until <= frame) ? shotStandCache.erase(i) : std::next(i);
+	}
+
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	const terrain::SMobileType* mt = terrainMgr->GetMobileTypeById(cdef->GetMobileId());
+	const bool surface = (mt != nullptr) && (mt->canHover || mt->canFloat);
+	const float aimY = std::max(0.f, Height(target)) + std::max(0.f, targetAim);
+	const float W = float(CTerrainManager::GetTerrainWidth() - 1), H = float(CTerrainManager::GetTerrainHeight() - 1);
+	static constexpr float rings[] = {1.f, .92f, .84f, .75f, .65f, .55f, .4f};
+	struct Cand { float move2; AIFloat3 pos; float fromY; };
+	std::vector<Cand> cands;
+	cands.reserve(160);
+	const float maxMove2 = maxMove * maxMove;
+	for (int ri = 0; ri < int(sizeof(rings) / sizeof(rings[0])); ++ri) {
+		const float r = m.b.range * fraction * rings[ri];
+		if (r < 48.f) continue;
+		const int bearings = std::clamp(int(2.f * float(M_PI) * r / 96.f), 16, 48);
+		for (int i = 0; i < bearings; ++i) {
+			const float a = (float(i) + ((ri & 1) ? .5f : 0.f)) * 2.f * float(M_PI) / bearings;
+			const AIFloat3 stand(std::clamp(target.x + std::cos(a) * r, 0.f, W), 0.f, std::clamp(target.z + std::sin(a) * r, 0.f, H));
+			const float move2 = stand.SqDistance2D(from);
+			if (move2 > maxMove2) continue;
+			float ground = Height(stand);
+			if (surface) ground = std::max(0.f, ground);
+			const float fromY = ground + m.aimFrom;
+			// owner rule: stand within 98% (fraction) of the TRUE, height-aware reach from that stand
+			if (stand.SqDistance2D(target) > SQUARE(weapon_reach::Reach2D(m.b, fromY, aimY) * fraction)) continue;
+			cands.push_back({move2, stand, fromY});
+		}
+	}
+	std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.move2 < b.move2; });
+	bool found = false;
+	int tests = 0;
+	for (const Cand& c : cands) {
+		if (!terrainMgr->CanStandAt(cdef, c.pos) || ((area != nullptr) && !terrainMgr->CanMoveToPos(area, c.pos))) continue;
+		if (++tests > 40) break;
+		if (ShotClear(cdef, c.pos, c.fromY, target, aimY)) { out = c.pos; found = true; break; }
+	}
+	ShotStand& s = shotStandCache[key];
+	s.until = frame + FRAMES_PER_SEC * 10; s.found = found; s.pos = out;
+	return found;
 }
 
 CBattleAnalysis::ShotReach CBattleAnalysis::CanEverHit(CCircuitDef* cdef, terrain::SArea* area, const AIFloat3& from,
@@ -1477,6 +1569,7 @@ int CBattleAnalysis::GetSeaForceCount() {
     // AIR's five-second membership snapshot untouched. One O(F+E) pass with
     // retained vector capacity; no per-ship scans or hidden-position callbacks.
     seaForces.clear();
+    seaBlips.clear();
     for (const auto& force : navalForces) {
         if (!(force.flags & 1)) continue;
         auto it = circuit->GetFriendlyUnits().find(force.id);
@@ -1504,6 +1597,7 @@ int CBattleAnalysis::GetSeaForceCount() {
         if (body<0) continue;
         if (d==nullptr) {
             if (p.y < -1.f) seaForces.push_back({p,0.f,e->GetId(),-1,2|16,body});
+            else if (e->IsInRadar() && !e->IsInLOS()) seaBlips.push_back({p,e->GetVel(),e->GetId(),body});
             continue;
         }
         const bool submerged=d->IsInWater(Height(p),p.y);

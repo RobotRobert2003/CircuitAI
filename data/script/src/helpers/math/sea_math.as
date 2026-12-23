@@ -112,8 +112,10 @@ namespace SeaMath {
     int SquadNextWaveShips(int gathered, int growth) {
         return gathered>0 && growth>0 ? gathered+growth : 0;
     }
+    // Owner 2026-12-14: growth 0 means a fixed minimum, not "the last wave's size again"
+    // (PR #93 ratchet held 30-90 ships at the rally for waves of 97-162).
     int FleetWaveMinimum(int previousWave,int initial,int growth) {
-        return previousWave>0 ? previousWave+AiMax(0,growth) : AiMax(1,initial);
+        return previousWave>0 && growth>0 ? previousWave+growth : AiMax(1,initial);
     }
     int FleetWaveRequirement(int previousWave,int initial,int growth,int available) {
         const int required=FleetWaveMinimum(previousWave,initial,growth);
@@ -122,7 +124,15 @@ namespace SeaMath {
     }
     int TierTwoWaveMinimum(bool tierTwoActive,int previousWave,int initial,int growth) {
         if (!tierTwoActive || initial<=0) return 0;
-        return previousWave>0 ? previousWave+AiMax(0,growth) : initial;
+        return previousWave>0 && growth>0 ? previousWave+growth : initial;
+    }
+    // Owner 2026-12-14: a wave launches only while the last enemy fleet that engaged ours on
+    // this water body is at most `share` (0.9) of our living ships' and subs' metal there.
+    // share<=0 turns the rule off.
+    bool FleetStrengthAllowsAttack(float lastEnemyFleet,float ownFleet,float share) {
+        // NaN-safe: anything that is not a real positive enemy metal never holds a wave.
+        if (share<=0.0f || !(lastEnemyFleet>0.0f) || !(lastEnemyFleet<1.0e9f)) return true;
+        return ownFleet>0.0f && lastEnemyFleet<=ownFleet*share;
     }
     int TierTwoWaveRequirement(bool tierTwoActive,int previousWave,int initial,int growth,int available) {
         const int required=TierTwoWaveMinimum(tierTwoActive,previousWave,initial,growth);
@@ -243,6 +253,25 @@ namespace SeaMath {
     int WorkerGroup(int expansion,int energy,int conversion) {
         if (expansion<=energy && expansion<=conversion) return 0;
         return energy<=conversion ? 1 : 2;
+    }
+    // Owner 2026-12-16: the first `first` T1 construction ships expand, then one energy and one
+    // conversion ship, then expansion up to `wanted`, then the even split again. first=wanted=1
+    // is exactly WorkerGroup (tests/sea_math_tests.as).
+    int ExpansionWorkerGroup(int expansion,int energy,int conversion,int first,int wanted) {
+        if (first<1) first=1;
+        if (wanted<first) wanted=first;
+        if (expansion<first) return 0;
+        if (energy==0) return 1;
+        if (conversion==0) return 2;
+        if (expansion<wanted) return 0;
+        return WorkerGroup(expansion-wanted+1,energy,conversion);
+    }
+    // Owner 2026-12-16: a point is on our half of the water while its distance to the nearest
+    // allied start is at most `share` of (that distance + distance to the nearest enemy start).
+    bool OnOurHalf(float allyDistanceSquared,float enemyDistanceSquared,float share) {
+        if (!(allyDistanceSquared>=0.0f) || !(enemyDistanceSquared>=0.0f) || !(share>0.0f)) return false;
+        const float ally=sqrt(allyDistanceSquared), enemy=sqrt(enemyDistanceSquared);
+        return ally+enemy>0.0f && ally<=(ally+enemy)*share;
     }
     int TechSupportCount(float buildTime,float seconds,float workerPower,float turretPower,int minimum) {
         if (seconds<=0 || turretPower<=0) return minimum;
@@ -521,8 +550,9 @@ namespace SeaMath {
         return battleships>=battleshipsRequired
             || missilesRequired>0 && missiles>=missilesRequired;
     }
-    // Battleships start once cruisers plus missile ships, built and queued,
-    // reach the profile's phaseShips threshold.
+    // Owner 2026-12-13 SEA fleet plan (doc/sea-production.md). Battleships
+    // start once the cruiser count passed in (callers pass missiles 0),
+    // built and queued, reaches phaseShips (3, owner 2026-12-14).
     bool FleetPhaseTwo(int cruisers,int missiles,int phaseShips) {
         return phaseShips>0 && cruisers+missiles>=phaseShips;
     }

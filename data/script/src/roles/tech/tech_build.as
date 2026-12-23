@@ -151,6 +151,7 @@ namespace TechBuild {
         // headless: the AFUS seat waited "energy not allowed" for 12 min
         // with metal 90-100 %; same spirit as the chain's D-105)
         const bool afusName = name == UnitHelpers::GetAdvFusionNameForSide(side);
+        if (afusName && TechHeavyRush::HoldsAfus()) return false;   // owner 2026-12-15: the heavy batch first
         if (TechChain::EnergyFloats() && !(afusName
             && TechEconomyMath::MetalBankFull(aiEconomyMgr.metal.current, aiEconomyMgr.metal.storage))) return false;
         if (big) return true;
@@ -645,6 +646,7 @@ namespace TechBuild {
     bool CanStartAfus(CCircuitDef@ def) {
         if(Global::AISettings::Role!=AiRole::TECH || def is null
             || def.GetName()!=UnitHelpers::GetAdvFusionNameForSide(Global::AISettings::Side)) return true;
+        if(TechHeavyRush::HoldsAfus()) return false;   // owner 2026-12-15: the heavy batch first
         // Queue covers travel; indexed count covers managed frames; removal
         // callbacks preserve physical frames after task cancellation.
         return OrphanAfus() is null && TechEconomyMath::SingleProjectAvailable(
@@ -752,6 +754,8 @@ namespace TechBuild {
         const string side = Global::AISettings::Side;
         const int role = AirConRole(u);
         if (role == 0) return null;
+        // Owner 2026-12-15: while the heavy rush holds the AFUS, its air builder takes ordinary work
+        if (role == 2 && TechHeavyRush::HoldsAfus()) return null;
         // A new reactor cannot bypass converter admission. KeepCurrent retains
         // productive construction; an idle reactor worker can restore/assist
         // conversion while surplus energy can support it. Failed placement

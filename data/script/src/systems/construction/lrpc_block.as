@@ -5,6 +5,8 @@
 #include "../../helpers/spatial/map_helpers.as"
 #include "../../helpers/units/unit_helpers.as"
 #include "../../helpers/math/lolcannon_math.as"
+#include "site_safety.as"
+#include "lolcannon_clear.as"
 
 /******************************************************************************
 
@@ -54,6 +56,31 @@ builds the block (no roll) once its first gantry stands and MetalIncomeGate (500
 holds, before the lolcannon program's 600 gate; heavy-defence anchor as above.
 AfterLolCannons is now 0 (was 2: the block almost never came).
 
+Owner 2026-12-14: a further block between the first and the second lolcannon
+(BeforeLolCannon 2). Once lolcannon 1's program (cannon, storages, cover) has
+ended, TECH builds another block with the same gate, anchor, layout and crew,
+SiteAvoidRadius (500) from every block that stands; a block still going up
+finishes first. LolCannon Advance holds cannon 2's planning (HoldsLolCannon)
+until that block stands, gives up once, or BeforeLolCannonHoldSeconds (2400)
+pass. A give-up with a block already standing ends the program (no retry).
+
+Owner 2026-12-17: a second block once the first stands, while at least one of our
+gantries stands (SecondWhileGantry; checked before it begins). Same gate, anchor
+rules, layout, safety and crew, but its site keeps at least max(SecondMinElmos
+2000, half the map's wide side) from the first block, else at least the smaller
+of the two (the wide side: the map dimension each team's starts spread across
+most, by variance round that team's own mean, so the gap between teams does not
+count). One anchor rarely allows a site that
+far (the band round it is 0.5-0.8 of the cannon's range), so PlanDistant tries
+the usual anchors in their usual order, enemy heavy defences nearest home first,
+then other armed structures and enemy starts, at most SecondAnchors (8), skipping
+any whose band cannot reach the distance. When lolcannon 1's program ends before
+the second block begins, that block is also the one lolcannon 2 waits for; a
+block after the second (the 12-14 rule) keeps the same distance from the first.
+Cost: the gantry count every 30 s while block 2 waits; PlanDistant at most every
+30 s while no site is found: one pass over ground contacts and ghosts kept to the
+2 x SecondAnchors nearest home, then up to 2 x SecondAnchors PlanBack searches.
+
 Owner 2026-12-07 (Tartar Steppe, TECH team 8, 33-34 min): 54 air constructors
 idled while slow T2 bots walked to the block and a T2 air constructor (coraca)
 stood by. Three causes, three changes:
@@ -101,7 +128,7 @@ crew scan walks our units every CrewOrderSeconds while the program runs.
 ******************************************************************************/
 namespace LrpcBlock {
 
-    const int IDLE = 0, BUILD = 1, COVER = 2, DONE = 3;
+    const int IDLE = 0, BUILD = 1, COVER = 2, DONE = 3, CLEAR = 4;
     const array<string> SHIELDS = { "armgate", "corgate", "legdeflector" };
     const array<string> HEAVY_PORC = { "armanni", "cordoom", "legbastion" };
     const array<string> T2_FLAK = { "armflak", "corflak", "legflak" };
@@ -124,6 +151,14 @@ namespace LrpcBlock {
     int facing = 0;
     AIFloat3 blockCentre(-1.0f, 0.0f, -1.0f);
     array<AIFloat3> failedSites;
+    // owner 2026-12-15: step back, never forward; crews held home until a moved or fought-over site is safe
+    float stepCap = -1.0f;           // no site further from home than this (-1 none); reset per block
+    int stepCapFrame = -1;           // frame stepCap was last set (lifted StepCapResetSeconds later)
+    int backLevel = 0;               // rings SiteBackStep further from the anchor per level
+    int siteMoves = 0;               // moves of this block's site (MaxSiteMoves)
+    int clearRounds = 0;             // clearing rounds for this block (ClearMaxRounds)
+    SiteSafety::Hold hold;
+    dictionary holdMoved;            // crew id -> frame of its last move home
 
     // slot groups: 0 cannons, 1 turrets, 2 shields, 3 heavy porc, 4 flak, 5 jammer
     const int GUN = 0, NANO = 1, SHIELD = 2, PORC = 3, FLAK = 4, JAM = 5, GROUPS = 6;
@@ -144,7 +179,113 @@ namespace LrpcBlock {
     // Owner 2026-12-06: with the lolcannons on, every TECH builds the block after its AfterGantries-th
     // gantry, at MetalIncomeGate - before the lolcannon program's own gate
     bool FollowsGantry() { return Global::LolCannon::Enabled && Global::LrpcBlock::AfterGantries > 0 && !FollowsLolCannons(); }
-    bool On() { return (Global::LrpcBlock::Enabled || FollowsLolCannons() || FollowsGantry()) && Global::AISettings::Role == AiRole::TECH; }
+    bool BaseOn() { return (Global::LrpcBlock::Enabled || FollowsLolCannons() || FollowsGantry()) && Global::AISettings::Role == AiRole::TECH; }
+    // Owner 2026-12-14: a further block between lolcannon BeforeLolCannon-1 and lolcannon BeforeLolCannon
+    bool ExtraOn() { return Global::LolCannon::Enabled && Global::LrpcBlock::BeforeLolCannon >= 2 && Global::AISettings::Role == AiRole::TECH; }
+    bool On() { return BaseOn() || ExtraOn(); }
+
+    // the further block (owner 2026-12-14)
+    int blocksDone = 0;
+    array<AIFloat3> doneSites;       // every block that stood (the next keeps SiteAvoidRadius away)
+    int extraFrom = -1;              // the frame lolcannon BeforeLolCannon-1's program was seen ended, -1 not yet
+    bool extraRunning = false;       // the program now running is the further block
+    bool extraDone = false, extraGaveUp = false, extraExpired = false;
+    bool ExtraPending() { return extraFrom >= 0 && !extraDone && !extraGaveUp; }
+
+    // the second block while a gantry stands (owner 2026-12-17)
+    bool SecondOn() { return Global::LrpcBlock::SecondWhileGantry && BaseOn(); }
+    bool secondBegun = false;        // block 2 was started by the gantry rule
+    int gantriesAlive = 0, nextGantryCheck = 0, nextSecondLog = 0;
+    // every block after the first keeps minSep from sepFrom (the first block's site); 0 none
+    float minSep = 0.0f;
+    AIFloat3 sepFrom(-1.0f, 0.0f, -1.0f);
+    string sepNote = "";
+    bool quiet = false;              // PlanDistant: Plan logs no failure of its own
+    bool Distant() { return blocksDone >= 1 && doneSites.length() > 0 && Global::LrpcBlock::SecondMinElmos > 0.0f; }
+
+    // Our finished gantries, counted at most every 30 s (O(our units)).
+    int Gantries()
+    {
+        if (ai.frame >= nextGantryCheck) {
+            nextGantryCheck = ai.frame + 30 * SECOND;
+            gantriesAlive = OwnGantries();
+        }
+        return gantriesAlive;
+    }
+
+    // Once a second while the first block stands and nothing else runs: block 2 begins once a gantry stands.
+    bool SecondDue()
+    {
+        if (!SecondOn() || blocksDone != 1 || secondBegun) return false;
+        const int g = Gantries();
+        if (g < 1) {
+            if (ai.frame >= nextSecondLog) {
+                nextSecondLog = ai.frame + 120 * SECOND;
+                GenericHelpers::LogUtil("[LrpcBlock] block 2 waits: no gantry of ours stands", 1);
+            }
+            return false;
+        }
+        secondBegun = true;
+        GenericHelpers::LogUtil("[LrpcBlock] block 1 stands and " + g + " gantr" + (g == 1 ? "y stands" : "ies stand") + " at="
+            + (ai.frame / SECOND) + "s: block 2 goes up, distant from block 1", 1);
+        return true;
+    }
+
+    // Once a second (and from the lolcannon's hold): lolcannon BeforeLolCannon-1's program has ended.
+    void CheckExtra()
+    {
+        if (extraFrom >= 0 || !ExtraOn() || !LolCannon::ProgramOverAfter(Global::LrpcBlock::BeforeLolCannon - 1)) return;
+        extraFrom = ai.frame;
+        GenericHelpers::LogUtil("[LrpcBlock] lolcannon " + (Global::LrpcBlock::BeforeLolCannon - 1) + "'s program ended at=" + (ai.frame / SECOND)
+            + "s: a further block goes up before lolcannon " + Global::LrpcBlock::BeforeLolCannon + " (block phase "
+            + (phase == IDLE ? "idle" : (phase == DONE ? "done" : "busy: it finishes first")) + ", " + blocksDone + " stand)", 1);
+        if (phase == IDLE) nextPlan = AiMin(nextPlan, ai.frame);
+    }
+
+    // Public (owner 2026-12-14, LolCannon Advance before it plans cannon n): hold it while the further
+    // block is wanted and neither stands nor gave up, for at most BeforeLolCannonHoldSeconds.
+    bool HoldsLolCannon(int n, string &out why)
+    {
+        if (!ExtraOn() || n != Global::LrpcBlock::BeforeLolCannon) return false;
+        CheckExtra();
+        if (!ExtraPending()) return false;
+        const int held = (ai.frame - extraFrom) / SECOND;
+        if (held >= Global::LrpcBlock::BeforeLolCannonHoldSeconds) {
+            if (!extraExpired) {
+                extraExpired = true;
+                GenericHelpers::LogUtil("[LrpcBlock] REPORT lolcannon " + n + " no longer held after " + held + " s (block "
+                    + (extraRunning ? (phase == COVER ? "in cover: " : "building: ") + Tally() : "not started") + ")", 1);
+            }
+            return false;
+        }
+        why = (extraRunning ? (phase == COVER ? "cover " : "building ") + Tally()
+            : ((phase == BUILD || phase == COVER) ? "block " + (blocksDone + 1) + " still going up first (" + Tally() + ")" : "waiting for its gate/site"))
+            + ", " + held + "/"
+            + Global::LrpcBlock::BeforeLolCannonHoldSeconds + " s";
+        return true;
+    }
+
+    // The program begins (phase BUILD): the further block once lolcannon BeforeLolCannon-1's program ended.
+    void Began()
+    {
+        if (ExtraPending() && !extraRunning) extraRunning = true;
+    }
+
+    // The further block after one already stood: the slots and site start over.
+    void NewBlock(const string &in why)
+    {
+        ClearSlots();
+        site = AIFloat3(-1.0f, 0.0f, -1.0f);
+        anchor = AIFloat3(-1.0f, 0.0f, -1.0f);
+        anchorWhat = "";
+        started = -1; coverStarted = -1;
+        nextPlan = ai.frame; nextAnchor = 0; nextCrew = 0; nextLog = 0;
+        ResetStepBack();
+        minSep = 0.0f; sepNote = "";
+        phase = IDLE;
+        GenericHelpers::LogUtil("[LrpcBlock] block " + (blocksDone + 1) + " (" + why + "): a new site, " + int(Global::LrpcBlock::SiteAvoidRadius)
+            + "+ from the " + blocksDone + " that stand" + (Distant() ? ", distant from block 1" : ""), 1);
+    }
 
     // Our finished gantries (land and water). O(our units); called at most every 30 s while waiting.
     int OwnGantries()
@@ -194,7 +335,7 @@ namespace LrpcBlock {
     int SideIndex() { const string s = Side(); return (s == "legion") ? 2 : (s == "cortex" ? 1 : 0); }
 
     // Public: a block crew member (other programs leave these alone).
-    bool IsCrew(int id) { return (phase == BUILD || phase == COVER) && crew.exists(Key(id)); }
+    bool IsCrew(int id) { return (phase == BUILD || phase == COVER || phase == CLEAR) && crew.exists(Key(id)); }
 
     CCircuitDef@ Def(int g)
     {
@@ -409,11 +550,18 @@ namespace LrpcBlock {
     {
         const float r = Global::LrpcBlock::SiteAvoidRadius;
         for (uint i = 0; i < failedSites.length(); ++i) if (MapHelpers::SqDist(failedSites[i], p) < r * r) return true;
+        for (uint i = 0; i < doneSites.length(); ++i) if (MapHelpers::SqDist(doneSites[i], p) < r * r) return true;
         return false;
     }
 
     bool Plan()
     {
+        // owner 2026-12-15: the step-back limit lasts StepCapResetSeconds; then the search starts at the front again
+        if (SiteSafety::CapExpired(stepCap, stepCapFrame)) {
+            GenericHelpers::LogUtil("[LrpcBlock] the step-back cap " + int(stepCap) + " from home is lifted after "
+                + Global::SiteSafety::StepCapResetSeconds + " s (back level " + backLevel + " -> 0): our forces may have moved forward", 1);
+            stepCap = -1.0f; stepCapFrame = -1; backLevel = 0;
+        }
         CCircuitDef@ gun = Def(GUN);
         CCircuitDef@ nano = Def(NANO);
         if (gun is null || nano is null || anchor.x < 0.0f) return false;
@@ -424,7 +572,9 @@ namespace LrpcBlock {
         float hA0, hL0;
         GridHalf(gun, 0, hA0, hL0);
         const float depth = AiMax(hA0, hL0);
-        const float rMax = range * Global::LrpcBlock::RangeFar - depth, rMin = range * Global::LrpcBlock::RangeNear + depth;
+        // owner 2026-12-15: back levels push the outer ring SiteBackStep further from the anchor each
+        const float back = float(AiMax(0, backLevel)) * Global::LrpcBlock::SiteBackStep;
+        const float rMax = range * Global::LrpcBlock::RangeFar - depth + back, rMin = range * Global::LrpcBlock::RangeNear + depth;
         const float w = float(AiTerrainWidth()), h = float(AiTerrainHeight()), margin = 160.0f;
         const int probes = AiMax(1, Global::LrpcBlock::SiteProbes);
         array<AIFloat3> best; array<float> bestD; array<int> bestF;
@@ -434,6 +584,8 @@ namespace LrpcBlock {
                 const float ang = float(a) * 6.2831853f / float(AiMax(1, Global::LrpcBlock::SiteAngles));
                 const AIFloat3 p(anchor.x + cos(ang) * r, 0.0f, anchor.z + sin(ang) * r);
                 if (p.x < margin || p.z < margin || p.x > w - margin || p.z > h - margin) continue;
+                // owner 2026-12-17: a later block keeps minSep from the first (before the nearest-home cut)
+                if (minSep > 0.0f && MapHelpers::SqDist(p, sepFrom) < minSep * minSep) continue;
                 const float d = MapHelpers::SqDist(p, home);
                 if (int(best.length()) >= probes * 2 && d >= bestD[best.length() - 1]) continue;
                 uint at = best.length();
@@ -448,29 +600,459 @@ namespace LrpcBlock {
             GenericHelpers::LogUtil("[LrpcBlock] the profile's layout gate is closed; no site can be measured", 1);
             return false;
         }
-        int tried = 0, scored = 0, avoided = 0;
-        bool found = false;
-        for (uint i = 0; i < best.length() && !found && tried < probes; ++i) {
+        int tried = 0, scored = 0, avoided = 0, forward = 0, unsafeN = 0;
+        string firstUnsafe = "";
+        // owner 2026-12-15: candidates blocked only by what stands on them, nearest home first, for clearing
+        const bool mayClear = MayClear();
+        array<AIFloat3> clr; array<int> clrF; array<float> clrD;
+        bool found = false, clearing = false, clearTried = false;   // one clearing pick per search (as the lolcannon)
+        for (uint i = 0; i < best.length() && !found && !clearing && tried < probes; ++i) {
             if (NearFailed(best[i])) { ++avoided; continue; }
             if (aiTerrainMgr.IsZoneAlly(best[i])) continue;
+            if (stepCap >= 0.0f && bestD[i] > stepCap * stepCap) { ++forward; continue; }
+            {
+                const string unsafe = SiteSafety::Refuse(best[i], home);
+                if (unsafe.length() > 0) {
+                    if (unsafeN++ == 0) firstUnsafe = "(" + int(best[i].x) + ", " + int(best[i].z) + ") " + unsafe;
+                    continue;
+                }
+            }
+            const bool keep = mayClear && int(clr.length()) < Global::LrpcBlock::ClearProbes && !LolCannonClear::Failed(best[i]);
             ++scored;
             const float score = GroundScore(gun, nano, best[i], bestF[i]);
-            if (score < Global::LrpcBlock::SiteMinScore) continue;
+            if (score < Global::LrpcBlock::SiteMinScore) {
+                if (keep && FlatEnough(gun, nano, best[i], bestF[i])) { clr.insertLast(best[i]); clrF.insertLast(bestF[i]); clrD.insertLast(bestD[i]); }
+                continue;
+            }
+            // a clearable candidate ClearPreferElmos nearer home than this free-looking one is cleared instead
+            if (!clearTried && clr.length() > 0 && sqrt(bestD[i]) > sqrt(clrD[0]) + Global::LrpcBlock::ClearPreferElmos) {
+                clearTried = true;
+                const float within = sqrt(bestD[i]) - Global::LrpcBlock::ClearPreferElmos;
+                clearing = PickClear(gun, nano, clr, clrF, clrD, within * within);
+                if (clearing) break;
+                if (yieldFound) { yieldFound = false; found = true; break; }   // freed by a gantry plan's yield, reserved
+            }
             ++tried;
             found = TrySite(gun, nano, best[i], bestF[i]);
+            if (!found && keep) { clr.insertLast(best[i]); clrF.insertLast(bestF[i]); clrD.insertLast(bestD[i]); }
             if (found)
                 GenericHelpers::LogUtil("[LrpcBlock] site for " + pos[GUN].length() + " " + gun.GetName() + " (range " + int(range) + ") at ("
                     + int(site.x) + ", " + int(site.z) + "), facing " + facing + ", " + int(site.distance2D(anchor)) + " from the anchor ("
                     + int(range * Global::LrpcBlock::RangeNear) + ".." + int(range * Global::LrpcBlock::RangeFar) + "), "
                     + int(sqrt(bestD[i])) + " from home, ground " + int(score * 100.0f) + "%, " + pos[NANO].length() + " turret slots; anchor "
-                    + anchorWhat + " at (" + int(anchor.x) + ", " + int(anchor.z) + ")", 1);
+                    + anchorWhat + " at (" + int(anchor.x) + ", " + int(anchor.z) + ")" + StepWhy(unsafeN, firstUnsafe, forward) + SepWhy(), 1);
+        }
+        if (!found && !clearing && clr.length() > 0) {
+            clearing = PickClear(gun, nano, clr, clrF, clrD, 1.0e30f);
+            if (yieldFound) { yieldFound = false; found = true; }   // freed by a gantry plan's yield, reserved
         }
         if (!layoutOn) aiTerrainMgr.SetLayoutEnabled(false);
-        if (!found)
-            GenericHelpers::LogUtil("[LrpcBlock] no site " + int(rMin) + ".." + int(rMax) + " from the anchor " + anchorWhat + " at (" + int(anchor.x)
+        if (!found && (!quiet || clearing))
+            GenericHelpers::LogUtil("[LrpcBlock] no " + (clearing ? "free " : "") + "site " + int(rMin) + ".." + int(rMax) + " from the anchor " + anchorWhat + " at (" + int(anchor.x)
                 + ", " + int(anchor.z) + "): " + best.length() + " candidates, " + scored + " scored, " + tried + " tried, " + avoided
-                + " near a failed site; retry in 30 s", 1);
+                + " near a failed site" + StepWhy(unsafeN, firstUnsafe, forward) + (clr.length() > 0 ? "; " + clr.length() + " blocked kept for clearing" : "")
+                + (clearing ? "; clearing " + LolCannonClear::At(LolCannonClear::site) : "; retry in 30 s"), 1);
         return found;
+    }
+
+    string StepWhy(int unsafeN, const string &in firstUnsafe, int forward)
+    {
+        return (backLevel > 0 ? "; back level " + backLevel + " (" + int(float(backLevel) * Global::LrpcBlock::SiteBackStep) + " further out)" : "")
+            + (unsafeN > 0 ? "; " + unsafeN + " nearer candidate(s) unsafe (first " + firstUnsafe + ")" : "")
+            + (stepCap >= 0.0f ? "; step-back cap " + int(stepCap) + " from home (" + forward + " further skipped)" : "");
+    }
+
+    string SepWhy()
+    {
+        if (minSep <= 0.0f || site.x < 0.0f || sepFrom.x < 0.0f) return "";
+        return "; " + int(site.distance2D(sepFrom)) + " from block 1 (at least " + int(minSep) + ": " + sepNote + ")";
+    }
+
+    // Half the map's wide side: the dimension the start positions spread across most, measured within each
+    // team (our allies' starts round their mean, the enemy's round theirs) so the gap between the two teams
+    // does not count: on a north-south map the players line up across x. O(starts).
+    void Spread(const array<AIFloat3> &in s, float &out vx, float &out vz)
+    {
+        vx = 0.0f; vz = 0.0f;
+        if (s.length() < 2) return;
+        float mx = 0.0f, mz = 0.0f;
+        for (uint i = 0; i < s.length(); ++i) { mx += s[i].x; mz += s[i].z; }
+        mx /= float(s.length()); mz /= float(s.length());
+        for (uint i = 0; i < s.length(); ++i) { vx += (s[i].x - mx) * (s[i].x - mx); vz += (s[i].z - mz) * (s[i].z - mz); }
+    }
+    float WideHalf(string &out axis)
+    {
+        const float w = float(AiTerrainWidth()), h = float(AiTerrainHeight());
+        float ax, az, ex, ez;
+        Spread(Lanes::AllyStarts(), ax, az);
+        Spread(Lanes::EnemyStarts(), ex, ez);
+        float vx = ax + ex, vz = az + ez;
+        if (vx <= 0.0f && vz <= 0.0f) { vx = w; vz = h; }   // no spread known (1v1): the longer side
+        axis = (vx >= vz) ? "x" : "z";
+        return ((vx >= vz) ? w : h) * 0.5f;
+    }
+
+    // Anchor candidates for a distant block, in the usual order: enemy heavy defences, then (once the
+    // fallback time has passed) other armed structures, then enemy starts; within each kind the nearest
+    // our base first, each kept to the keep nearest. O(ground contacts + ghosts) x keep.
+    void Nearest(bool heavy, int keep, array<AIFloat3>@ at, array<string>@ what)
+    {
+        const AIFloat3 home = Home();
+        array<AIFloat3> p; array<float> d; array<string> wh;
+        for (int pass = 0; pass < 2; ++pass) {
+            const int n = (pass == 0) ? aiBattle.GetGroundContactCount() : aiBattle.GetGhostCount();
+            for (int i = 0; i < n; ++i) {
+                CCircuitDef@ def = DefOf(pass == 0 ? aiBattle.GetGroundContactDefId(i) : aiBattle.GetGhostDefId(i));
+                if (heavy ? !IsHeavy(def) : !IsArmedStatic(def)) continue;
+                const AIFloat3 q = (pass == 0) ? aiBattle.GetGroundContactPos(i) : aiBattle.GetGhostPos(i);
+                if (q.x < 0.0f) continue;
+                const float sq = MapHelpers::SqDist(q, home);
+                if (int(p.length()) >= keep && sq >= d[p.length() - 1]) continue;
+                uint k = p.length();
+                while (k > 0 && d[k - 1] > sq) --k;
+                p.insertAt(k, q); d.insertAt(k, sq);
+                wh.insertAt(k, (heavy ? "heavy defence " : "armed structure ") + def.GetName() + (pass == 0 ? " in sight" : " last seen"));
+                if (int(p.length()) > keep) { p.removeLast(); d.removeLast(); wh.removeLast(); }
+            }
+        }
+        for (uint i = 0; i < p.length(); ++i) { at.insertLast(p[i]); what.insertLast(wh[i]); }
+    }
+
+    // Owner 2026-12-17: a block after the first goes at least max(SecondMinElmos, half the wide side) from
+    // the first block, else at least the smaller. Each anchor (up to SecondAnchors whose band can reach that
+    // far, a nearer duplicate within 600 skipped) gets the usual search (PlanBack: rings, safety, ground,
+    // step-back levels, clearing). A clearing round started on the way ends the search (phase CLEAR).
+    bool PlanDistant()
+    {
+        CCircuitDef@ gun = Def(GUN);
+        if (gun is null || doneSites.length() == 0) return PlanBack();
+        sepFrom = doneSites[0];
+        string axis;
+        const float half = WideHalf(axis);
+        const float a = Global::LrpcBlock::SecondMinElmos;
+        const float far = AiMax(a, half), near = AiMin(a, half);
+        const float reach = gun.GetMaxRange() * Global::LrpcBlock::RangeFar
+            + float(AiMax(0, Global::LrpcBlock::SiteBackLevels)) * Global::LrpcBlock::SiteBackStep;
+        const int keep = AiMax(1, Global::LrpcBlock::SecondAnchors) * 2;
+        array<AIFloat3> at; array<string> what;
+        Nearest(true, keep, @at, @what);
+        const bool fallback = gateOpenAt >= 0 && ai.frame - gateOpenAt >= Global::LrpcBlock::FallbackSeconds * SECOND;
+        if (fallback) {
+            Nearest(false, keep, @at, @what);
+            const array<AIFloat3> starts = Lanes::EnemyStarts();
+            const AIFloat3 home = Home();
+            array<float> sd; array<AIFloat3> sp;
+            for (uint i = 0; i < starts.length(); ++i) {
+                const float sq = MapHelpers::SqDist(starts[i], home);
+                uint k = sp.length();
+                while (k > 0 && sd[k - 1] > sq) --k;
+                sp.insertAt(k, starts[i]); sd.insertAt(k, sq);
+            }
+            for (uint i = 0; i < sp.length(); ++i) { at.insertLast(sp[i]); what.insertLast("enemy start " + (i + 1) + " of " + sp.length()); }
+        }
+        const int level0 = backLevel;
+        const string halfNote = "half the map's " + axis + " side " + int(half);
+        int tried = 0, outOfReach = 0;
+        bool ok = false;
+        quiet = true;
+        for (int pass = 0; pass < 2 && !ok && !ClearStarted(); ++pass) {
+            if (pass == 1 && near >= far) break;
+            minSep = (pass == 0) ? far : near;
+            sepNote = (pass == 0 ? "the larger of " : "the smaller of (no site at " + int(far) + ") ") + int(a) + " and " + halfNote;
+            array<AIFloat3> done;
+            int n = 0;
+            for (uint i = 0; i < at.length() && n < Global::LrpcBlock::SecondAnchors && !ok && !ClearStarted(); ++i) {
+                if (at[i].distance2D(sepFrom) + reach < minSep) { ++outOfReach; continue; }
+                bool dup = false;
+                for (uint j = 0; j < done.length() && !dup; ++j) dup = MapHelpers::SqDist(done[j], at[i]) < 600.0f * 600.0f;
+                if (dup) continue;
+                done.insertLast(at[i]);
+                ++n; ++tried;
+                anchor = at[i]; anchorWhat = what[i];
+                backLevel = level0;
+                ok = PlanBack();
+            }
+        }
+        quiet = false;
+        if (!ok && !ClearStarted()) {
+            if (ai.frame >= nextLog) {
+                nextLog = ai.frame + 60 * SECOND;
+                GenericHelpers::LogUtil("[LrpcBlock] block " + (blocksDone + 1) + ": no site " + int(far) + (near < far ? " (or " + int(near) + ")" : "")
+                    + "+ from block 1 at (" + int(sepFrom.x) + ", " + int(sepFrom.z) + ") (" + int(a) + " vs " + halfNote + "): " + at.length()
+                    + " anchor candidates, " + tried + " searched, " + outOfReach + " too near block 1 to reach; retry in 30 s", 1);
+            }
+            minSep = 0.0f;
+        }
+        return ok;
+    }
+
+    void ResetStepBack()
+    {
+        stepCap = -1.0f; stepCapFrame = -1; backLevel = 0; siteMoves = 0; clearRounds = 0;
+        hold.End(); holdMoved.deleteAll();
+    }
+
+    // owner 2026-12-15: under a step-back cap (or after a failed search) the rings step back level by level at once
+    // A clearing round is running for this block (a search that started one stops there)
+    bool ClearStarted() { return phase == CLEAR && LolCannonClear::Active(); }
+
+    // owner 2026-12-17: every re-plan of a later block keeps the distance rule (all usual anchors)
+    bool Replan() { return Distant() ? PlanDistant() : PlanBack(); }
+
+    bool PlanBack()
+    {
+        if (Plan()) return true;
+        while (phase != CLEAR && backLevel < Global::LrpcBlock::SiteBackLevels) {
+            ++backLevel;
+            if (Plan()) return true;
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- clearing (owner 2026-12-15)
+
+    // The rectangle GroundScore measures (the cannon grid and the turret block on either hand), axis-aligned.
+    void SiteRect(CCircuitDef@ gun, CCircuitDef@ nano, int f, float &out hAcross, float &out hAlong, float &out hx, float &out hz)
+    {
+        float hA, hL;
+        GridHalf(gun, f, hA, hL);
+        const float blockW = float(Global::LrpcBlock::TurretCols) * LolCannonMath::Pitch(Layout::Across(nano, f));
+        const float blockL = float(TurretRowsAll()) * LolCannonMath::Pitch(Layout::Along(nano, f));
+        hAcross = hA + 16.0f + blockW;
+        hAlong = AiMax(hL, blockL * 0.5f);
+        const bool acrossX = (f % 2) == 0;   // SOUTH/NORTH face along z: across is x
+        hx = acrossX ? hAcross : hAlong;
+        hz = acrossX ? hAlong : hAcross;
+    }
+    // Refused for its ground score: worth clearing only when the ground itself is flat enough
+    bool FlatEnough(CCircuitDef@ gun, CCircuitDef@ nano, const AIFloat3 &in p, int f)
+    {
+        float hAcross, hAlong, hx, hz;
+        SiteRect(gun, nano, f, hAcross, hAlong, hx, hz);
+        return aiTerrainMgr.FlatFraction(p, f, hAcross, hAlong, Global::RoleSettings::Tech::LayoutBoxMaxSlope) >= Global::LrpcBlock::SiteMinScore;
+    }
+    bool MayClear()
+    {
+        return Global::LrpcBlock::ClearSites && LolCannonClear::On() && !LolCannonClear::Active() && !LolCannon::Clearing()
+            && clearRounds < Global::LrpcBlock::ClearMaxRounds;
+    }
+
+    // The nearest kept candidate within maxSqD of home whose blockers are all ours and of the kinds the
+    // lolcannon clears (LolCannonClear::Assess: behind the front, T1 eco and porc behind the porc line,
+    // at most ClearMaxBlockers / ClearMaxMetal) starts a round. O(our units) once + O(cells) per candidate.
+    // owner 2026-12-18 (SitePriority): a candidate freed by a gantry plan's yield with nothing of ours on it was
+    // reserved by TrySite at once (no round): Plan takes it as found
+    bool yieldFound = false;
+    bool PickClear(CCircuitDef@ gun, CCircuitDef@ nano, const array<AIFloat3> &in cand, const array<int> &in candF,
+        const array<float> &in candD, float maxSqD)
+    {
+        yieldFound = false;
+        if (!MayClear()) return false;
+        LolCannonClear::SetKeepAround();   // our finished lolcannons and LRPC blocks keep their turret blocks
+        LolCannonClear::judgeRound = clearRounds + 1;   // T3 unstick's list for the round to run
+        LolCannonClear::Index();
+        SitePriority::NewSearch();
+        LolCannonClear::pFirstKept = "";
+        LolCannonClear::pKeptShown = 0;
+        int front = 0, kept = 0, many = 0, none = 0;
+        array<int> hit;
+        for (uint i = 0; i < cand.length() && candD[i] < maxSqD; ++i) {
+            float hAcross, hAlong, hx, hz;
+            SiteRect(gun, nano, candF[i], hAcross, hAlong, hx, hz);
+            float metal = 0.0f;
+            const int n = LolCannonClear::Assess(cand[i], anchor, cand[i], hx, hz, hit, metal);
+            if (n == -2) { ++front; continue; }
+            if (n == -1) { ++kept; continue; }
+            if (n == -3) { ++many; continue; }
+            if (n == 0) {
+                // owner 2026-12-18: nothing of ours on it, refused for reserved ground: past 2 gantries and 600 M/s our
+                // unstarted gantry plans on it give it up and the site is tried at once (no round, no task dispatch between)
+                if (SitePriority::Yield(SitePriority::LRPC, cand[i], hx, hz) > 0) {
+                    const bool ok = TrySite(gun, nano, cand[i], candF[i]);
+                    SitePriority::Log("LRPC block 2 site " + LolCannonClear::At(cand[i]) + (ok ? " passes after the yield" : " still refused after the yield"));
+                    if (ok) {
+                        GenericHelpers::LogUtil("[LrpcBlock] site for " + pos[GUN].length() + " " + gun.GetName() + " at (" + int(site.x) + ", " + int(site.z)
+                            + ") after a gantry plan's yield, " + int(sqrt(candD[i])) + " from home, " + pos[NANO].length() + " turret slots" + SepWhy(), 1);
+                        yieldFound = true;
+                        return false;
+                    }
+                    LolCannonClear::failed.insertLast(cand[i]);
+                }
+                ++none;
+                continue;
+            }
+            // gun null: no early cannon reservation (the grid's centre is not a cannon spot)
+            const string why = "LRPC block " + (blocksDone + 1) + ", candidate " + (i + 1) + " of " + cand.length() + ", " + int(sqrt(candD[i]))
+                + " from home, " + n + " blocker(s), " + int(metal) + " M";
+            if (!LolCannonClear::Start(cand[i], candF[i], -1, anchor, cand[i], hx, hz, hit, why, null)) {
+                // owner 2026-12-18: the lease refused for our unstarted gantry plans: they yield, and Start once more
+                if (!LolCannonClear::leaseRefused || SitePriority::Yield(SitePriority::LRPC, cand[i], hx, hz) == 0) continue;
+                const bool ok = LolCannonClear::Start(cand[i], candF[i], -1, anchor, cand[i], hx, hz, hit, why + "; after a gantry plan's yield", null);
+                SitePriority::Log("LRPC block 2 site " + LolCannonClear::At(cand[i]) + (ok ? ": the clearing lease holds after the yield" : ": still refused after the yield"));
+                if (!ok) { LolCannonClear::failed.insertLast(cand[i]); continue; }
+            }
+            LolCannonClear::lrpc = true;
+            if (LolCannonClear::roundsThisCannon > 0) --LolCannonClear::roundsThisCannon;   // not the lolcannon's budget
+            ++clearRounds;
+            site = cand[i]; facing = candF[i];
+            if (phase == IDLE) started = ai.frame;
+            phase = CLEAR;
+            nextCrew = 0;
+            GenericHelpers::LogUtil("[LrpcBlock] clearing a site first at (" + int(site.x) + ", " + int(site.z) + ") (round " + clearRounds + " of "
+                + Global::LrpcBlock::ClearMaxRounds + "): the crew reclaims its blockers, then the block goes up there", 1);
+            return true;
+        }
+        if (!quiet) LolCannonClear::Log("LRPC block: no clearable site among " + cand.length() + " blocked candidates: " + front + " in front, " + kept
+            + " with a structure we keep" + (LolCannonClear::pFirstKept.length() > 0 ? " (first: " + LolCannonClear::pFirstKept + ")" : "")
+            + ", " + many + " with too many or too dear blockers, " + none + " with nothing of ours");
+        return false;
+    }
+
+    // Once a second in CLEAR: the crew reclaims; then the cleared site is tried, else the search runs again.
+    void AdvanceClear()
+    {
+        if (!LolCannonClear::Active()) { GiveUp("no clearing round"); return; }
+        ClaimCrew();
+        LolCannonClear::Tick(crewCount);
+        const int porc = aiBattle.EnemyStaticCovering(LolCannonClear::site, Global::LolCannon::SitePorcMargin, Global::LolCannon::SitePorcMaxRange);
+        const string unsafe = SiteSafety::Unsafe(LolCannonClear::site, Home());
+        if (porc < 0 && unsafe.length() == 0 && LolCannonClear::Busy()) return;
+        LolCannonClear::End(porc >= 0 ? "enemy porc reaches it: " + aiBattle.DescribeEnemy(porc) : (unsafe.length() > 0 ? unsafe : "blockers gone or time up"));
+        LolCannonClear::ReleaseProtection();
+        bool ok = false;
+        CCircuitDef@ gun = Def(GUN);
+        CCircuitDef@ nano = Def(NANO);
+        if (porc < 0 && unsafe.length() == 0 && gun !is null && nano !is null) {
+            const bool layoutOn = aiTerrainMgr.IsLayoutEnabled();
+            if (layoutOn || aiTerrainMgr.SetLayoutEnabled(true)) {
+                ok = TrySite(gun, nano, LolCannonClear::site, LolCannonClear::facing);
+                if (!layoutOn) aiTerrainMgr.SetLayoutEnabled(false);
+            }
+        }
+        LolCannonClear::Result(ok);
+        if (!ok) {
+            site = AIFloat3(-1.0f, 0.0f, -1.0f);
+            if (!Replan()) {
+                if (phase == CLEAR && LolCannonClear::Active()) return;   // another round started: the crew stays
+                GiveUp("no LRPC block site after clearing");
+                return;
+            }
+            if (phase == CLEAR && LolCannonClear::Active()) return;
+        } else {
+            GenericHelpers::LogUtil("[LrpcBlock] site for " + pos[GUN].length() + " " + gun.GetName() + " at (" + int(site.x) + ", " + int(site.z)
+                + ") after clearing, " + int(sqrt(MapHelpers::SqDist(site, Home()))) + " from home, " + pos[NANO].length() + " turret slots" + SepWhy(), 1);
+        }
+        phase = BUILD;
+        started = ai.frame;
+        Began();
+        GenericHelpers::LogUtil("[LrpcBlock] program starts: block " + (blocksDone + 1) + " at=" + (ai.frame / SECOND) + "s on a cleared or new site, "
+            + pos[GUN].length() + " " + gun.GetName() + ", " + pos[NANO].length() + " turrets, crew " + crewCount + " kept", 1);
+    }
+
+    // ---------------------------------------------------------------- the hold and the move (owner 2026-12-15)
+
+    // No cannon of the block stands or is framed yet (the site may still move; turrets near it may be our
+    // older ones, and losing a few turrets beats losing the crew)
+    bool NothingStands()
+    {
+        int done, all;
+        Count(GUN, done, all);
+        return all == 0;
+    }
+
+    // Once a second in BUILD: a fight or air threat on the flight holds the crew at home before anything
+    // stands; HoldMaxSeconds unsafe moves the site one step back. While held, the crew's waiting members
+    // fly home (at most every 10 s each).
+    void HoldTick()
+    {
+        if (site.x < 0.0f) return;
+        const string unsafe = SiteSafety::Unsafe(site, Home());
+        if (!hold.Active()) {
+            if (unsafe.length() == 0 || !NothingStands()) return;
+            hold.Begin(unsafe);
+            DropUnframedOrders();
+            GenericHelpers::LogUtil("[LrpcBlock] site (" + int(site.x) + ", " + int(site.z) + "): " + unsafe + "; the crew waits at home until it is safe", 1);
+            return;
+        }
+        const int r = hold.Tick(unsafe);
+        if (r > 0) {
+            holdMoved.deleteAll();
+            GenericHelpers::LogUtil("[LrpcBlock] site (" + int(site.x) + ", " + int(site.z) + ") safe for " + Global::SiteSafety::HoldQuietSeconds
+                + " s: the crew goes to work", 1);
+            return;
+        }
+        if (r < 0) {
+            const string why = hold.why;
+            hold.End();
+            MoveSite("still unsafe after " + Global::SiteSafety::HoldMaxSeconds + " s (" + why + ")");
+            return;
+        }
+        // the waiting crew home
+        const AIFloat3 home = Home();
+        array<string>@ keys = crew.getKeys();
+        for (uint i = 0; i < keys.length(); ++i) {
+            CCircuitUnit@ u = ai.GetTeamUnit(parseInt(keys[i]));
+            if (u is null || u.circuitDef is null || u.task is null) continue;
+            IBuilderTask@ b = cast<IBuilderTask>(u.task);
+            if (b is null || Task::BuildType(b.GetBuildType()) != Task::BuildType::WAIT) continue;
+            if (MapHelpers::SqDist(u.GetPos(ai.frame), home) < 600.0f * 600.0f) continue;
+            int64 last = 0;
+            if (holdMoved.get(keys[i], last) && ai.frame - int(last) < 10 * SECOND) continue;
+            u.CmdMoveTo(home);
+            holdMoved.set(keys[i], int64(ai.frame));
+        }
+    }
+
+    // A hold begins: the orders no frame stands for yet are dropped (no miss counted), so no crew flies in
+    void DropUnframedOrders()
+    {
+        for (int g = 0; g < GROUPS; ++g) {
+            CCircuitDef@ d = Def(g);
+            for (uint k = 0; k < tasks[g].length(); ++k) {
+                IUnitTask@ t = tasks[g][k];
+                if (t is null || t.IsDead()) continue;
+                if (d !is null && k < pos[g].length() && aiBuilderMgr.FindUnfinishedNear(pos[g][k], 64.0f, d) !is null) continue;
+                aiBuilderMgr.AbortTask(t);
+                @tasks[g][k] = null;
+                if (k < orderedAt[g].length()) orderedAt[g][k] = -1;
+            }
+        }
+    }
+
+    // The site is left before anything stands: one step back (no further from home than it), the crew kept and
+    // held at home until the new site is safe; with no such site, or MaxSiteMoves used, the block gives up.
+    void MoveSite(const string &in why)
+    {
+        const AIFloat3 old = site;
+        const float oldHome = sqrt(MapHelpers::SqDist(old, Home()));
+        if (siteMoves >= Global::LrpcBlock::MaxSiteMoves || !NothingStands()) {
+            GiveUp(why + (siteMoves >= Global::LrpcBlock::MaxSiteMoves ? "; " + siteMoves + " site moves used" : "; part of the block stands"));
+            return;
+        }
+        for (int g = 0; g < GROUPS; ++g)
+            for (uint k = 0; k < tasks[g].length(); ++k)
+                if (tasks[g][k] !is null && !tasks[g][k].IsDead()) aiBuilderMgr.AbortTask(tasks[g][k]);
+        ClearSlots();
+        failedSites.insertLast(old);
+        const float cap = AiMax(0.0f, oldHome - Global::SiteSafety::StepBackElmos);
+        stepCap = (stepCap < 0.0f) ? cap : AiMin(stepCap, cap);
+        stepCapFrame = ai.frame;
+        ++siteMoves;
+        site = AIFloat3(-1.0f, 0.0f, -1.0f);
+        if (!Replan()) {
+            if (phase == CLEAR) return;   // a clearing round on a site further back: the crew stays
+            GiveUp(why + "; no site further back (cap " + int(stepCap) + " from home)");
+            return;
+        }
+        if (phase == CLEAR) return;
+        started = ai.frame;
+        hold.End();
+        hold.Begin("moved");
+        holdMoved.deleteAll();
+        GenericHelpers::LogUtil("[LrpcBlock] site moved back (" + why + ") from (" + int(old.x) + ", " + int(old.z) + ") " + int(oldHome)
+            + " from home to (" + int(site.x) + ", " + int(site.z) + ") " + int(sqrt(MapHelpers::SqDist(site, Home()))) + " from home (move "
+            + siteMoves + " of " + Global::LrpcBlock::MaxSiteMoves + "); the crew stays and waits at home until it has been safe "
+            + Global::SiteSafety::HoldQuietSeconds + " s", 1);
     }
 
     // ---------------------------------------------------------------- the crew
@@ -798,7 +1380,7 @@ namespace LrpcBlock {
     int nextDispatchLog = 0;
     void DispatchGuns()
     {
-        if (phase != BUILD || !GunsMayStart()) return;
+        if (phase != BUILD || !GunsMayStart() || hold.Active()) return;
         CCircuitDef@ d = Def(GUN);
         if (d is null || site.x < 0.0f) return;
         int done, all;
@@ -861,7 +1443,14 @@ namespace LrpcBlock {
     // Builder AiMakeTask (after the lolcannon): a crew member's next piece of work.
     IUnitTask@ BuilderTask(CCircuitUnit@ u)
     {
-        if (!On() || (phase != BUILD && phase != COVER) || u is null || u.circuitDef is null || !crew.exists(Key(u.id))) return null;
+        if (!On() || (phase != BUILD && phase != COVER && phase != CLEAR) || u is null || u.circuitDef is null || !crew.exists(Key(u.id))) return null;
+        if (phase == CLEAR) {
+            // owner 2026-12-15: the site's blockers first, as the lolcannon crews clear theirs
+            IUnitTask@ c = LolCannonClear::CrewTask(u);
+            return (c is null) ? Wait(3) : c;
+        }
+        // owner 2026-12-15: the site is not safe yet - wait (HoldTick flies the crew home)
+        if (phase == BUILD && hold.Active()) return Wait(3);
         // owner 2026-12-07: a member on one of the block's live orders keeps it. Native re-asks a
         // builder every few seconds and keeps its task when the answer has the same build type, so
         // an Order here placed a fresh order nobody took (Tartar Steppe: one coraca, 3 cannon orders in 0.1 s)
@@ -995,13 +1584,25 @@ namespace LrpcBlock {
             for (uint k = 0; k < tasks[g].length(); ++k)
                 if (tasks[g][k] !is null && !tasks[g][k].IsDead()) aiBuilderMgr.AbortTask(tasks[g][k]);
         ClearSlots();
+        if (phase == CLEAR && LolCannonClear::Active()) { LolCannonClear::End("the LRPC block gave up"); LolCannonClear::ReleaseProtection(); }
         if (site.x >= 0.0f) failedSites.insertLast(site);
+        hold.End(); holdMoved.deleteAll();
         ++startTries;   // lolcannon mode: the next try is against the next untargeted start
         ReleaseCrew(why);
         phase = IDLE;
         nextPlan = ai.frame + Global::LrpcBlock::RetrySeconds * SECOND;
-        GenericHelpers::LogUtil("[LrpcBlock] REPORT given up at=" + (ai.frame / SECOND) + "s: " + why + "; a new site in "
-            + Global::LrpcBlock::RetrySeconds + " s", 1);
+        if (extraRunning) {
+            // owner 2026-12-14: the further block gave up - the held lolcannon goes ahead; with a block
+            // already standing no further try (the one-block retry stays for a TECH with none)
+            extraRunning = false; extraGaveUp = true;
+            if (blocksDone > 0) phase = DONE;
+        } else if (ExtraPending()) {
+            // owner 2026-12-14: the block that was still going up when lolcannon 1's program ended gave up
+            // (Isthmus T9 12-14): the further block is tried 30 s later, not RetrySeconds, while cannon 2 waits
+            nextPlan = ai.frame + 30 * SECOND;
+        }
+        GenericHelpers::LogUtil("[LrpcBlock] REPORT given up at=" + (ai.frame / SECOND) + "s: " + why + (phase == DONE ? "; no further try"
+            : "; a new site in " + ((nextPlan - ai.frame) / SECOND) + " s"), 1);
     }
 
     string Tally()
@@ -1021,7 +1622,18 @@ namespace LrpcBlock {
         if (phase == DONE) return;
         if (phase == IDLE) {
             if (ai.frame < nextPlan) return;
-            if (FollowsLolCannons()) {
+            // owner 2026-12-14: no block before the further one unless the base program wants one
+            if (!BaseOn() && !ExtraPending()) return;
+            // owner 2026-12-17: the second block begins only while a gantry of ours stands
+            if (secondBegun && blocksDone == 1 && !ExtraPending() && Gantries() < 1) {
+                nextPlan = ai.frame + 30 * SECOND;
+                if (ai.frame >= nextSecondLog) {
+                    nextSecondLog = ai.frame + 120 * SECOND;
+                    GenericHelpers::LogUtil("[LrpcBlock] block 2 waits: no gantry of ours stands", 1);
+                }
+                return;
+            }
+            if (FollowsLolCannons() && !ExtraPending()) {
                 // owner 2026-11-11: once the second lolcannon stands, the block goes up in
                 // range of a third enemy start (not the two the lolcannons were sited against)
                 const int have = LolCannon::Built(), want = Global::LrpcBlock::AfterLolCannons;
@@ -1038,10 +1650,11 @@ namespace LrpcBlock {
                 }
                 nextPlan = ai.frame + 30 * SECOND;
                 if (!ThirdStartAnchor()) return;
-                if (!Plan()) { ++startTries; return; }
+                if (!PlanBack()) { if (phase != CLEAR) ++startTries; return; }
                 started = ai.frame;
                 nextCrew = 0;
                 phase = BUILD;
+                Began();
                 GenericHelpers::LogUtil("[LrpcBlock] program starts: " + pos[GUN].length() + " " + Def(GUN).GetName() + ", " + pos[NANO].length()
                     + " turrets, crew " + int(Global::LrpcBlock::CrewShare * 100.0f) + "% of our T1/T2 constructors; anchor " + anchorWhat, 1);
                 ClaimCrew();
@@ -1082,26 +1695,41 @@ namespace LrpcBlock {
                 return;
             }
             nextPlan = ai.frame + 30 * SECOND;
-            if (!Plan()) return;
+            // owner 2026-12-17: a block after the first goes distant from it (any usual anchor)
+            if (!Replan()) {
+                if (phase == CLEAR) ClaimCrew();
+                return;
+            }
             started = ai.frame;
             nextCrew = 0;
             phase = BUILD;
-            GenericHelpers::LogUtil("[LrpcBlock] program starts: " + pos[GUN].length() + " " + Def(GUN).GetName() + ", " + pos[NANO].length()
-                + " turrets, crew " + int(Global::LrpcBlock::CrewShare * 100.0f) + "% of our T1/T2 constructors", 1);
+            Began();
+            GenericHelpers::LogUtil("[LrpcBlock] program starts: block " + (blocksDone + 1) + (extraRunning ? " (before lolcannon "
+                + Global::LrpcBlock::BeforeLolCannon + ")" : (secondBegun && blocksDone == 1 ? " (while a gantry stands)" : ""))
+                + " at=" + (ai.frame / SECOND) + "s, " + pos[GUN].length() + " " + Def(GUN).GetName() + ", " + pos[NANO].length()
+                + " turrets, crew " + int(Global::LrpcBlock::CrewShare * 100.0f) + "% of our T1/T2 constructors; anchor " + anchorWhat, 1);
             ClaimCrew();
             return;
         }
+        if (phase == CLEAR) { AdvanceClear(); return; }
         ClaimCrew();
         if (ai.frame - started >= Global::LrpcBlock::GiveUpSeconds * SECOND) {
             GiveUp(Tally() + " after " + Global::LrpcBlock::GiveUpSeconds + " s");
             return;
         }
         if (phase == BUILD) {
-            if (GunsMayStart()) { SlotTimeouts(); Resite(); }
+            HoldTick();
+            if (phase != BUILD) return;
+            if (GunsMayStart() && !hold.Active()) { SlotTimeouts(); Resite(); }
             DispatchGuns();
             int done;
             const bool gunsDone = GroupDone(GUN, done);
-            if (gunsDone && done == 0) { GiveUp("no cannon could be ordered (" + Tally() + ")"); return; }
+            if (gunsDone && done == 0) {
+                // owner 2026-12-15: one step back first (Glitters 12-15: the first site's cannons were never ordered)
+                if (NothingStands() && siteMoves < Global::LrpcBlock::MaxSiteMoves) { MoveSite("no cannon could be ordered (" + Tally() + ")"); return; }
+                GiveUp("no cannon could be ordered (" + Tally() + ")");
+                return;
+            }
             if (gunsDone) {
                 int nanos, all;
                 Count(NANO, nanos, all);
@@ -1123,6 +1751,14 @@ namespace LrpcBlock {
                 for (int g = 0; g < GROUPS; ++g) ReleaseAll(res[g]);
                 ReleaseCrew("the block stands");
                 phase = DONE;
+                ++blocksDone;
+                if (site.x >= 0.0f) doneSites.insertLast(site);
+                if (extraRunning) {
+                    extraRunning = false; extraDone = true;
+                    GenericHelpers::LogUtil("[LrpcBlock] REPORT block " + blocksDone + " before lolcannon " + Global::LrpcBlock::BeforeLolCannon
+                        + " stands at=" + (ai.frame / SECOND) + "s, " + ((ai.frame - extraFrom) / SECOND) + " s after lolcannon "
+                        + (Global::LrpcBlock::BeforeLolCannon - 1) + "'s program ended", 1);
+                }
                 return;
             }
         }
@@ -1136,8 +1772,17 @@ namespace LrpcBlock {
     // Economy AiUpdateEconomy: once a second
     void Tick()
     {
-        if (!On() || phase == DONE || ai.frame < nextTick) return;
+        if (!On() || ai.frame < nextTick) return;
         nextTick = ai.frame + SECOND;
+        LolCannonClear::IdleTick();   // owner 2026-12-18: a round's helpers back on a task
+        CheckExtra();
+        if (phase == DONE) {
+            // owner 2026-12-14: the further block once lolcannon BeforeLolCannon-1's program ended
+            if (ExtraPending() && !extraRunning) NewBlock("before lolcannon " + Global::LrpcBlock::BeforeLolCannon);
+            // owner 2026-12-17: the second block once the first stands, while a gantry stands
+            else if (SecondDue()) NewBlock("while a gantry stands");
+            else return;
+        }
         Advance();
     }
 }

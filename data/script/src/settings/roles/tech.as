@@ -85,6 +85,10 @@ namespace Tech {
             float HeavyRushIncomeShare = 0.70f;
             float HeavyRushEnergyMargin = 200.0f;
             float HeavyRushStableEnergy = 1000.0f;
+            // Owner 2026-12-15: like the nuke rush, no advanced fusion is started until the whole heavy
+            // batch (HeavyRushCountMin-Max) has finished building. Safety: the hold lifts at this game
+            // time even if the batch is stuck (no lab, no FRONT ally to receive it); 0 = no limit.
+            float HeavyRushAfusHoldMaxSeconds = 1500.0f;
             dictionary HeavyRushUnits = {{"armada", "armfboy"}, {"cortex", "corsumo"}, {"legion", "leginc"}};
             bool HeavyTransportPoolEnabled = true;
             float HeavyTransportAdditionalIncomeStart = 40.0f;
@@ -1121,6 +1125,16 @@ namespace Tech {
             bool DefenceCrewConverters = true;          // owner 2026-11-23: between jobs, advanced converters while energy floats
             float DefenceCrewAssistRadius = 900.0f;     // idle: assist what goes up this near the antinuke pad
             int DefenceCrewAssistSeconds = 20;          // ... for this long, then ask again
+            // Owner 2026-12-19: a Juno as the crew's last job, after the first antinuke stands and once
+            // the extra antinukes and Pinpointers have nothing to do (tech_defence_crew.as JunoWork). The
+            // crew is a T2 constructor and no T2 constructor can build a Juno, so a free T1 constructor of
+            // ours (land or air) is given the order and the crew helps its frame.
+            bool DefenceCrewJuno = true;
+            int DefenceCrewJunoTarget = 1;              // TECH's own Junos: ordered, framed or standing
+            float DefenceCrewJunoMetalIncome = 30.0f;   // minimum of the last 10 s (Juno: 640 M, 17000 E)
+            float DefenceCrewJunoEnergyIncome = 1200.0f;
+            float DefenceCrewJunoAssistRadius = 4000.0f; // the crew helps a Juno frame of ours this near it
+            int DefenceCrewJunoRetrySeconds = 15;       // between orders when no T1 constructor or no site was found
             // Owner 2026-11-23 (Smolders headless: bank full from ~18:00, 50-70% of TECH's energy sent to allies,
             // 0-4 converters, up to 61 T1 air constructors idle): tech_converter_assist.as
             bool AirConverterAssist = true;             // air constructors without a dedicated role help advanced converter frames while energy floats

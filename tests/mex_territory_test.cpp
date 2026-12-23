@@ -47,6 +47,28 @@ static void TestMaskAndHome() {
     Require(s.rule == Rule::HOME && s.owner == 2, "SEA keeps the land spots inside its home radius");
 }
 
+// Serene Caldera 2026-12-15: a TECH start on land too small for a terrain area,
+// so no ground field reaches its own spots (an AIR-only mask); the dry spots
+// in its home radius stay its own, in and after the land window.
+static void TestUnmappedHome() {
+    Inputs in;
+    Entrant tech = Ground(3, Unreachable, 160.f); tech.groundWalker = true;
+    Entrant sea = Ground(1, Unreachable, 4200.f); sea.groundWalker = true;
+    in.entrants = { sea, Air(2, 2200.f), tech };
+    in.dryLand = true;
+    auto r = Resolve(in);
+    Require(r.rule == Rule::HOME && r.owner == 3 && (r.mask & LAND), "an unmapped walking start keeps its dry home spots");
+    in.window = false;
+    r = Resolve(in);
+    Require(r.rule == Rule::OPEN_LAND && r.owner == 3, "after the land window too");
+    in.window = true; in.dryLand = false;
+    r = Resolve(in);
+    Require(r.rule != Rule::HOME && r.owner == 2, "a spot under water stays the air race");
+    in.dryLand = true; in.entrants[2].startDistance2D = 1300.f;
+    r = Resolve(in);
+    Require(r.rule != Rule::HOME && r.owner == 2, "past the home radius the air race decides");
+}
+
 static void TestSeaAndFord() {
     Inputs in;
     in.entrants = { Ground(0, 300.f, 1500.f), Ship(1, 1200.f), Ship(3, 800.f) };
@@ -259,7 +281,7 @@ static void TestCapture() {
 
 int main() {
     try {
-        TestMaskAndHome(); TestSeaAndFord(); TestLanes(); TestCorridor(); TestRace(); TestWindowOpenings(); TestBalance(); TestValue(); TestPartition();
+        TestMaskAndHome(); TestUnmappedHome(); TestSeaAndFord(); TestLanes(); TestCorridor(); TestRace(); TestWindowOpenings(); TestBalance(); TestValue(); TestPartition();
         TestCapture();
     } catch (const std::exception& e) {
         std::cerr << "mex_territory_test: FAIL " << e.what() << "\n";

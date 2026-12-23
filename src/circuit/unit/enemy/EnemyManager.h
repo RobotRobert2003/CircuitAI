@@ -80,7 +80,26 @@ public:
 
 	void UnregisterEnemyUnit(CEnemyUnit* data);
 	void DyingEnemy(CEnemyUnit* enemy, int frame);
+
+	// Owner 2026-12-19 (artyfield): ids registered or identified since the last CArtyField rebuild; every
+	// field query adds them, so the snapshot never hides a new arrival. Append-only between rebuilds, capped
+	// (the overflow flag forces the next query to rebuild). O(1) per event.
+	void NoteArtyFresh(ICoreUnit::Id unitId) {
+		if (artyFresh.size() >= 2048) { artyFreshOverflow = true; return; }
+		artyFresh.push_back(unitId);
+	}
+	const std::vector<int>& GetArtyFresh() const { return artyFresh; }
+	bool ArtyFreshOverflow() const { return artyFreshOverflow; }
+	void ClearArtyFresh() { artyFresh.clear(); artyFreshOverflow = false; }
+	// artyfield: per layer (0 static, 1 ground, 2 air) the largest squared distance any enemy unit's stored position
+	// has moved from its place in the artillery snapshot (CEnemyUnit::UpdateInRadarData writes it; the snapshot's
+	// rebuild clears it). O(1) per position update, no loop.
+	float GetArtyMovedSq(int layer) const { return artyMovedSq[layer]; }
+	void ClearArtyMoved() { artyMovedSq[0] = artyMovedSq[1] = artyMovedSq[2] = 0.f; }
 private:
+	std::vector<int> artyFresh;
+	bool artyFreshOverflow = false;
+	float artyMovedSq[3] = {0.f, 0.f, 0.f};
 	void DyingEnemy(CEnemyUnit* enemy);
 	void DeleteEnemyUnit(CEnemyUnit* data);
 	// Owner 2026-11-04 18:32Z: a ghost structure whose own wreck now lies at its

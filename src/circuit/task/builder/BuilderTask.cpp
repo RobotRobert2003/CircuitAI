@@ -557,9 +557,63 @@ void IBuilderTask::RecoverConstruction(CCircuitUnit* unit, int retryFrames, int 
     }
 }
 
+bool IBuilderTask::IsFramed() const
+{
+	return (target != nullptr) && !target->IsFinished();
+}
+
+bool IBuilderTask::InFrameReach(CCircuitUnit* unit, const AIFloat3& pos)
+{
+	if (!IsFramed()) return false;
+	const float range = EngineBuildRange(unit);
+	return pos.SqDistance(target->GetPos(manager->GetCircuit()->GetLastFrame())) <= SQUARE(range);
+}
+
+// Owner 2026-12-19 (Swirly Rock, AI 13 and AI 15): constructors left fusion frames for no visible
+// reason. The obstruct step-away (Reevaluate) and the move-failed jiggle replace the command queue,
+// so the builder idles; each idle counted as a build failure, shared by every builder of the task
+// and never reset, and the third removed whoever idled next (a REPAIR on a frame: the first).
+// A step the AI took itself is not a failure, and progress on the frame clears the count.
+// Cost: a set lookup per idle; one engine call (build progress) per idle on a frame.
+bool IBuilderTask::ResumeFrameOnIdle(CCircuitUnit* unit)
+{
+	if (steppedAway.erase(unit) > 0) {
+		approaching.erase(unit);
+		if (Execute(unit) && IsExperimental()) {
+			engaged.insert(unit);
+		}
+		return true;
+	}
+	if (IsFramed() && (target->GetUnit() != nullptr)) {
+		const float progress = target->GetUnit()->GetBuildProgress();
+		if (progress > idleProgress + 1e-3f) {
+			buildFails = 0;
+		}
+		idleProgress = progress;
+	}
+	return false;
+}
+
+void IBuilderTask::OnUnitMoveFailed(CCircuitUnit* unit)
+{
+	// Owner 2026-12-19: a builder in reach of its frame needs no step to build it; the radial
+	// 256-elmo move (IUnitTask) would replace its build command and walk it off the frame.
+	CCircuitAI* circuit = manager->GetCircuit();
+	if (circuit->GetBuilderManager()->IsFrameKeep() && InFrameReach(unit, unit->GetPos(circuit->GetLastFrame()))) {
+		if (Execute(unit) && IsExperimental()) {
+			engaged.insert(unit);
+		}
+		return;
+	}
+	IUnitTask::OnUnitMoveFailed(unit);
+}
+
 void IBuilderTask::OnUnitIdle(CCircuitUnit* unit)
 {
 	engaged.erase(unit);  // D-064: the engine finished or dropped the command; a new one is due
+	if (ResumeFrameOnIdle(unit)) {
+		return;
+	}
 	if (IsExperimental() && (buildDef != nullptr)) {
 		CCircuitAI* circuit = manager->GetCircuit();
 		const AIFloat3& upos = unit->GetPos(circuit->GetLastFrame());
@@ -588,6 +642,12 @@ void IBuilderTask::OnUnitIdle(CCircuitUnit* unit)
 			}
 			return;
 		}
+	}
+	if ((buildDef != nullptr) && buildDef->GetDef()->IsNeedGeo()) {  // geo vents beside lava (12-16): why orders drop
+		CCircuitAI* circuit = manager->GetCircuit();
+		const AIFloat3& upos = unit->GetPos(circuit->GetLastFrame());
+		circuit->LOG("[GeoDrop] idle builder=%i at %.0f,%.0f site=%.0f,%.0f d=%.0f fails=%i target=%i", unit->GetId(), upos.x, upos.z,
+				buildPos.x, buildPos.z, std::sqrt(upos.SqDistance2D(buildPos)), buildFails + 1, (target != nullptr) ? 1 : 0);
 	}
 	if (++buildFails <= 2) {  // Workaround due to engine's ability randomly disregard orders
 		if (Execute(unit) && IsExperimental()) {
@@ -627,10 +687,15 @@ void IBuilderTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 	// under drones; the next free builder takes it (UpdateDroneAA re-staffs it).
 	CMilitaryManager* militaryMgr = circuit->GetMilitaryManager();
 	const bool droneAA = (militaryMgr != nullptr) && militaryMgr->IsDroneAATask(this);
+	// Owner 2026-12-19: a retreat pauses work on a frame; the builder returns to it (TakePausedFrame).
+	if (IsFramed()) {
+		circuit->GetBuilderManager()->RememberPausedFrame(unit, target);
+	}
 	CRetreatTask* task = manager->EnqueueRetreat();
 	manager->AssignTask(unit, task);
 
 	if (canAutoAbort && (target == nullptr) && !committed && !droneAA) {
+		if ((buildDef != nullptr) && buildDef->GetDef()->IsNeedGeo()) circuit->LOG("[GeoDrop] damaged builder=%i hp=%.2f", unit->GetId(), healthPerc);
 		manager->AbortTask(this);  // Doesn't call RemoveAssignee
 	}
 }
@@ -1111,7 +1176,13 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
 
 		// NOTE: helps with obstructed factory, but not with blocked building plan.
 		//       @see CTerrainManager::CheckObstruct and its issues.
-		if ((cdef->GetMobileId() >= 0) && circuit->GetTerrainManager()->IsObstruct(pos)) {
+		// Owner 2026-12-19 (Swirly Rock AI 13): a builder in reach of its own frame stands where it
+		// builds; the step-away below replaced its build command (UNIT_CMD_OPTION) 5 times in 16 s
+		// and the idles threw it off a fusion. It is spared; a stepped unit's idle is not a failure.
+		const bool frameKeep = circuit->GetBuilderManager()->IsFrameKeep();
+		if ((cdef->GetMobileId() >= 0) && circuit->GetTerrainManager()->IsObstruct(pos)
+			&& !(frameKeep && InFrameReach(unit, pos)))
+		{
 			if ((unit->GetTaskFrame() + FRAMES_PER_SEC * 5 < frame) && (unit->GetUnit()->GetVel().SqLength2D() < 1e-3f)) {
 				unit->SetTaskFrame(frame);  // re-use taskFrame
 				TRY_UNIT(circuit, unit,
@@ -1119,6 +1190,7 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
 					CTerrainManager::CorrectPosition(awayPos);
 					unit->CmdMoveTo(awayPos, UNIT_CMD_OPTION, frame + FRAMES_PER_SEC * 60);
 				)
+				steppedAway.insert(unit);
 			}
 			return true;
 		}
@@ -1172,6 +1244,17 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
 			unit->CmdWait(false);
 		)
 	}
+	// Owner 2026-12-19 (frame finish): a started frame is completed by default. A builder on an
+	// unfinished frame is not handed back to policy for other work; only an enemy near (negative
+	// influence, the branch above) or a retreat (OnUnitDamaged) pauses it, and it returns after
+	// (TakePausedFrame). Guard and reclaim jobs keep their old re-evaluation. Cost: one flag read.
+	const bool framed = IsFramed();
+	if (circuit->GetBuilderManager()->IsFrameKeep() && framed
+		&& (buildType != BuildType::GUARD) && (buildType != BuildType::RECLAIM)
+		&& (circuit->GetInflMap()->GetInfluenceAt(pos) > -INFL_EPS))
+	{
+		return true;
+	}
 	if (unit->IsAttrNoDisrupt()) {
 		return true;
 	}
@@ -1224,6 +1307,8 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
 		&& ((task->GetType() != IUnitTask::Type::BUILDER)
 			|| (static_cast<IBuilderTask*>(task)->GetBuildType() != buildType)))
 	{
+		if (buildType == BuildType::GEO) circuit->LOG("[GeoDrop] reevaluate swap builder=%i site=%.0f,%.0f to type=%i build=%i", unit->GetId(),
+				buildPos.x, buildPos.z, int(task->GetType()), (task->GetType() == IUnitTask::Type::BUILDER) ? int(static_cast<IBuilderTask*>(task)->GetBuildType()) : -1);
 		if (reevaluateSwapDepth >= MAX_REEVALUATE_SWAP_DEPTH) {
 			// Keep this task; the made one is dropped if nobody else holds it.
 			// The next ordinary update re-evaluates from depth zero.
@@ -1241,6 +1326,10 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
 			SSwap() { ++reevaluateSwapDepth; }
 			~SSwap() { --reevaluateSwapDepth; }
 		} swap;
+		// Owner 2026-12-19: off an unfinished frame only for a pause (enemy near); it comes back.
+		if (framed && IsFramed()) {
+			circuit->GetBuilderManager()->RememberPausedFrame(unit, target);
+		}
 		manager->AssignTask(unit, task);
 		return false;
 	}
@@ -1267,9 +1356,15 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
 	// ground enemies are checked by CMilitaryManager::UpdateDroneAA instead.
 	CMilitaryManager* militaryMgr = circuit->GetMilitaryManager();
 	const bool droneAA = (militaryMgr != nullptr) && militaryMgr->IsDroneAATask(this);
+	// Played (All That Simmers 12-16): a geo vent beside lava fails the coarse
+	// 128-elmo test that EnqueueLocalGeo passed on the fine one, and every order
+	// was aborted within a second; a vent gets the same fine test here.
 	if (canAutoAbort && (target == nullptr) && !droneAA
-		&& !circuit->GetTerrainManager()->CanReachAtSafe(unit, endPos, range, cdef->GetPower()))
+		&& !circuit->GetTerrainManager()->CanReachAtSafe(unit, endPos, range, cdef->GetPower())
+		&& !((buildDef != nullptr) && buildDef->GetDef()->IsNeedGeo()
+			&& circuit->GetTerrainManager()->CanReachBuildSpotFineSafe(unit, endPos, range, cdef->GetPower())))
 	{
+		if ((buildDef != nullptr) && buildDef->GetDef()->IsNeedGeo()) circuit->LOG("[GeoDrop] path abort builder=%i site=%.0f,%.0f", unit->GetId(), endPos.x, endPos.z);
 		manager->AbortTask(this);
 		return;
 	}

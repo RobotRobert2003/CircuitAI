@@ -75,6 +75,26 @@ float EcoPadReclaimEnergyShare = 0.25f;   // T1 energy output retired up to this
 float EcoPadConverterEnergyShare = 0.8f; // advanced converters' draw up to this share of the reactors' energy
 float EcoPadReactorFundSeconds = 240.0f; // next pad reactor once bank + this many seconds of income covers it (Glitters v1: 120 s left 2.4 min gaps between AFUS)
 float EcoPadReactorIncomeShare = 0.85f;
+// Owner 2026-12-16 (Rock Jungle live, AI 8): the third pad fusion's bay could not be served
+// (native "out of the builder's reach"), and its unstarted order sat with no builder for its
+// 180 s timeout, then went back to the same bay, for about 11 minutes. While it stood,
+// ReactorPending held every reactor, the pad crew and the shared chooser.
+// An unframed reactor order with no builder this long is cancelled, with a builder three
+// times this long (0 = never).
+int EcoPadOrphanReactorSeconds = 30;
+// A pad bay whose reactor order dies unstarted this many times in a row is skipped for
+// EcoPadBaySkipSeconds; the pad takes its next bay or its spare ground meanwhile.
+int EcoPadBayFailLimit = 1;   // headless 12-16: a failing bay failed again on the next order
+int EcoPadBaySkipSeconds = 300;
+// T1 energy reclaim while the energy bank floats: converters' draw is surplus use and is
+// left out of the pull the remaining income must cover (Rock Jungle 12-16: income 3,780,
+// pull 3,710 with converters on a full bank; no T1 energy reclaimed after minute 21).
+bool ReclaimIgnoresConverterDraw = true;
+// Owner 2026-12-16: another advanced fusion beside the one under way once the pad's fusion
+// step is done, when the metal bank holds this share of its cost and the 10 s minimum metal
+// income earns that share within EcoPadParallelAfusSeconds (0 share = off).
+float EcoPadParallelAfusBankShare = 0.5f;
+float EcoPadParallelAfusSeconds = 120.0f;
 // Owner 2026-12-02 (Glitters P10): the pad took the first origin the native plan accepted,
 // a strip under high cliffs (3436,9563) while open ground lay at 2908,9108. The site search
 // now scores a grid of origins over the home disc (flat x buildable x relief x distance)
@@ -252,6 +272,45 @@ int FusionsBeforeAfus = 2;
             float DropInterceptAheadSeconds = 4.0f;
             float DropInterceptEngageRange = 2500.0f;   // 1500 left the squad on lead routes at 1,500 while the escorts picked it off (d5 12-10)
             int DropInterceptUpdateSeconds = 2;
+            // Drop alert (owner 2026-12-19, Stronghold: an Osprey armhvytrans left at 2:20 and set the human
+            // commander down at mid-map at 2:57; our first Valiant was finished at 2:47, the transport was first
+            // seen at 2:51 by an edge scout, and the squad held with 1 of 8). Three changes:
+            //  1. DropInterceptEarlyFighters of the squad are built right after the opening scout, ahead of the
+            //     first constructors (per side: Legion's Noctua does 36 a shot against 125).
+            //  2. The alert: before DropAlertUntilSeconds a scouted enemy T1 aircraft plant, or a heavy transport
+            //     seen anywhere (in flight, or standing = an unarmed aircraft that costs what a heavy transport
+            //     costs), raises it. Under the alert the plant builds the squad ahead of everything else up to
+            //     DropAlertFightersFirst, the squad grows to DropAlertFighters, and it waits at a forward post:
+            //     DropAlertPostFraction of the way from the allied start nearest the sighting to the sighting.
+            //  3. A seen heavy transport is tracked wherever it is (standing at its plant too: the squad flies to
+            //     its last seen place), and under the alert the squad flies with DropAlertLaunchMin planes plus
+            //     DropAlertPerEscort for each armed aircraft seen within DropAlertEscortRadius of the transport.
+            bool DropAlertEnabled = true;
+            int DropAlertUntilSeconds = 420;
+            dictionary DropInterceptEarlyFighters = {{"armada", 2}, {"cortex", 2}, {"legion", 4}};
+            // Stronghold scripted drop 12-19: with the first fighter after the first constructor Cortex shot the transport
+            // down 400 elmos short (first Valiant 2:25) and Armada missed it by 5 s (plant 14 s later, first Falcon 2:47).
+            // So this many of the early fighters come right after the opening scout, before the first constructor.
+            dictionary DropInterceptFightersBeforeConstructor = {{"armada", 1}, {"cortex", 1}, {"legion", 2}};
+            dictionary DropAlertFightersFirst = {{"armada", 4}, {"cortex", 4}, {"legion", 8}};
+            dictionary DropAlertFighters = {{"armada", 10}, {"cortex", 10}, {"legion", 16}};
+            int DropAlertLaunchMin = 1;
+            int DropAlertPerEscort = 2;             // 12-09 fixture: 3 escorts needed 6, 5 escorts 8-10
+            float DropAlertEscortRadius = 900.0f;
+            // quejour's drops 12-06..12-19 landed 0 to 0.36 of the way from our nearest start to his plant
+            float DropAlertPostFraction = 0.3f;
+            float DropAlertPostHalfWidth = 600.0f;  // the forward post is a patrol line this far to each side
+            // Whole-game check 12-20 (full arenas of the Hades Ponds and Stronghold games, human armies replayed):
+            // the forward post sat in the human push on Hades Ponds (13 Falcons lost 4:46-5:30 with no transport
+            // ever seen) and single Valiants trickled into a dropped commander's fort on Stronghold (9 lost by
+            // 4:07); the AIR barb's energy income at 8:00 was about half of live's. So the forward post is used
+            // only while nothing that shoots aircraft is seen or remembered within DropAlertPostClearRadius of
+            // it (0 = no check), and DropAlertLossBudget planes lost under the alert end it for the game
+            // (0 = no budget): the squad is then back on its own rules at our starts' centroid.
+            float DropAlertPostClearRadius = 1600.0f;
+            dictionary DropAlertLossBudget = {{"armada", 4}, {"cortex", 4}, {"legion", 6}};
+            array<string> DropAlertPlantDefs = {"armap", "corap", "legap"};
+            array<string> DropAlertTransportDefs = {"armhvytrans", "corhvytrans", "legatrans"};
             // Edge infiltration scouts (owner 2026-12-05, AirEdgeInfiltrate): this many extra T1 scouts,
             // built while TECH's first silo is built, sent at its half-stockpile call, half along each
             // side edge (EdgeInfiltrateInset from the border, the pair's second EdgeInfiltratePairStep
@@ -328,6 +387,10 @@ int FusionsBeforeAfus = 2;
             float GrowthReserveMetal = 1500.0f;
             float LateGrowthReserveMetal = 500.0f; // owner 2026-12-02: base reserve at LateBomberMetal income and above
             int PlantHoldSeconds = 1;              // owner 2026-12-02: discretionary plant holds (was 3 s)
+            // owner 2026-12-16: a growth-reserve hold that has not raised the bank this much in this
+            // many seconds releases the T2 plant for one order (AirProduction::ReserveStalled)
+            int ReserveStallSeconds = 20;
+            float ReserveStallRise = 100.0f;
             float TransitionProductionShare = 0.2f;
             int ProductionReserveSeconds = 4 * 60;
             // D-368: advanced plants follow the income, as SUPPORT's T2 bot labs do (D-361):
@@ -408,6 +471,10 @@ int FusionsBeforeAfus = 2;
             bool StrikeEarlyAttack = true; // ATTACK before the final approach MOVE
             float StrikeImmediatePriority = 4.0f; // visible local AFUS interrupts a committed raid; 0 disables
             float StrikeImmediateRadius = 1800.0f;
+            // Owner 2026-12-16: a ghost AFUS (out of LOS, last seen finished, not under construction) within
+            // this many elmos of the wave's nearest T2 bomber overrides the chain exactly like an AFUS in
+            // sight (same priority, kill and excluded-region gates); each ghost once per wave. 0 disables.
+            float StrikeGhostAfusRadius = 1800.0f;
             // T1 bomber raids only (owner 2026-11-02; T2 waves rank winds below every tier
             // target). Tight wind grids chain-react under bombs (owner 2026-11-01). A grid is
             // WindGridMinimum winds linked within WindGridLink elmos (winds touch at
@@ -544,9 +611,14 @@ int FusionsBeforeAfus = 2;
             // capped by HomeFighterCeiling), a bigger enemy air force no longer zeroes the
             // bomber share (played: 272 home fighters vs target 60, 495 fallback fighters
             // and 19 bombers). Above LateBomberMetal income each T2 air plant then orders
-            // its bombers LateBomberBatch at a time, and its fallback order is a bomber.
+            // its fallback order is a bomber.
             float LateBomberMetal = 100.0f;   // metal/s
-            int LateBomberBatch = 5;          // consecutive bomber orders per plant
+            // owner 2026-12-16: a T2 air plant builds fighters, wave bombers and radar scouts
+            // this many of the same type in a row (AirProduction::ContinueBatch); 1 = off
+            int T2PlantBatch = 5;
+            // owner 2026-12-16: fighters this young stay on the home screen; offensive waves and raids take
+            // built fighters only, their escort share (AirOperations::Fresh)
+            int FreshFighterSeconds = 120;
             int LateBomberOrders = 8;         // bomber orders per ten once the screen is full
             float LateFighterOverfill = 1.25f; // fallback fighters stop above HomeTarget x this
             float StrikeReserveSeconds = 120.0f;
@@ -954,6 +1026,26 @@ int FusionsBeforeAfus = 2;
             float T1BlockRetrySeconds = 15.0f;   // after a failed block search
             float T1BlockFallbackSeconds = 60.0f; // no block fits this long: the old field search
             float T1BlockSlotHoldSeconds = 4.0f;  // one order per slot per this many seconds
+
+            /******************** ANTI-AA ARTILLERY ********************/
+            // Owner 2026-12-16: enemy anti-air (bots, vehicles, static) within AntiAAArtyBaseRadius of our start gets a
+            // static gun in its reach, built by our own air constructors (systems/air/air_anti_aa_artillery.as): T1 gun
+            // (Gauntlet / Agitator / Amputator) by T1 air constructors, or with a finished T2 aircraft plant the T2 gun
+            // (Rattlesnake / Persecutor / Eviscerator) by T2 air constructors. Gates: 10 s minimum metal income and the
+            // current energy income. Site: 98% of the gun's height-aware reach, the one nearest our start, outside
+            // every known enemy anti-air reach + AntiAAArtyCrewMargin. Log [AIR][AntiAAArty].
+            bool AntiAAArty = true;
+            float AntiAAArtyBaseRadius = 1800.0f;
+            float AntiAAArtyMinMetalIncome = 25.0f;     // Economy::GetMinMetalIncomeLast10s
+            float AntiAAArtyMinEnergyIncome = 500.0f;   // current energy income, both tiers
+            float AntiAAArtyRangeFraction = 0.98f;      // owner 12-06 rule: 98% of true (height-aware) reach
+            float AntiAAArtyCrewMargin = 150.0f;        // air constructors hover within build distance (136) of the site
+            int AntiAAArtyCons = 2;                     // air constructors per gun (one T1 takes ~6 min for a Gauntlet)
+            int AntiAAArtyMaxT1 = 1;                    // our guns of the T1 list (Gauntlet / Agitator / Amputator), owner 12-16
+            int AntiAAArtyMaxT2 = 1;                    // our guns of the T2 list (Rattlesnake / Persecutor / Eviscerator), owner 12-16
+            int AntiAAArtyScanSeconds = 5;
+            int AntiAAArtyHoldSeconds = 60;             // a target whose gun failed or found no site waits this long
+            int AntiAAArtyTargetsPerScan = 3;           // site searches per scan
 
         }
 }

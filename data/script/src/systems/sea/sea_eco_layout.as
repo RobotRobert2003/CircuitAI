@@ -11,6 +11,9 @@ namespace SeaEcoLayout {
         // block's nano reach. Bounded by ConverterAnnexes.
         array<int> annex;
         bool active=false, wantsFusion=false;
+        // Owner 2026-12-15: 0 = the D-343 template behind the harbor, 1 = the
+        // compact strip, 2 = the compact square (CompactTemplate); nanos = its turrets.
+        int shape=0, nanos=9;
         AIFloat3 centre, harbor;
         float half=320.0f;
     }
@@ -32,6 +35,8 @@ namespace SeaEcoLayout {
         aiTerrainMgr.SetLayoutInt(key+".halfAlong",int(b.halfAlong));
         aiTerrainMgr.SetLayoutInt(key+".active",b.active ? 1 : 0);
         aiTerrainMgr.SetLayoutInt(key+".wantsFusion",b.wantsFusion ? 1 : 0);
+        aiTerrainMgr.SetLayoutInt(key+".shape",b.shape);
+        aiTerrainMgr.SetLayoutInt(key+".nanos",b.nanos);
         aiTerrainMgr.SetLayoutInt(key+".annex",int(b.annex.length()));
         for (uint a=0;a<b.annex.length();++a) aiTerrainMgr.SetLayoutInt(key+".annex."+a,b.annex[a]);
         aiTerrainMgr.SetLayoutInt(key+".x",int(b.centre.x)); aiTerrainMgr.SetLayoutInt(key+".z",int(b.centre.z));
@@ -65,6 +70,8 @@ namespace SeaEcoLayout {
             b.halfAcross=float(aiTerrainMgr.GetLayoutInt(key+".halfAcross",0));
             b.halfAlong=float(aiTerrainMgr.GetLayoutInt(key+".halfAlong",0));
             b.wantsFusion=aiTerrainMgr.GetLayoutInt(key+".wantsFusion",0)!=0;
+            b.shape=aiTerrainMgr.GetLayoutInt(key+".shape",0);
+            b.nanos=aiTerrainMgr.GetLayoutInt(key+".nanos",9);
             for (int a=0;a<aiTerrainMgr.GetLayoutInt(key+".annex",0);++a) {
                 const int z=aiTerrainMgr.GetLayoutInt(key+".annex."+a,0); if (z>0) b.annex.insertLast(z);
             }
@@ -308,11 +315,357 @@ namespace SeaEcoLayout {
             +" nanos=9 converters=4 fusions="+(2*shape.fusionRows)+" zone="+b.zone,1);
         return true;
     }
-    int templateCursor=0, nextTemplate=0;
+    int templateCursor=0, nextTemplate=0, compactDiag=0;
+    dictionary compactWhy;  // first refusal reason of each refused footprint test, per sweep
     // Full template sweeps that found no site (SeaEcoPad fires its fallback after Sea::EcoPadAfterSweeps).
     int failedSweeps=0;
     AIFloat3 clearingTemplate(-1,0,-1);
     int clearingFacing=-1, clearingBody=-1;
+    // Owner 2026-12-15 (narrow sea spawns): the compact T2 blueprints. Every
+    // one holds 4 naval fusions, 8 advanced naval converters and 8 (strip) or
+    // 9 (square) naval turrets, 16 elmos apart, and at least
+    // Sea::CompactReachShare of its turrets reach every fusion and converter.
+    // Measured offline on the real maps: strip 592x304 (8/8 turrets reach all,
+    // worst 381 elmos), square 432x416 (9/9, worst 351).
+    // Footprints are in 16-elmo units (TemplateShape's half-cell rule).
+    float AcrossOf(CCircuitDef@ d, int facing) { return float(facing%2==0 ? d.GetFootprintX() : d.GetFootprintZ())*16.0f; }
+    float AlongOf(CCircuitDef@ d, int facing) { return float(facing%2==0 ? d.GetFootprintZ() : d.GetFootprintX())*16.0f; }
+    class CompactItem {
+        int kind; float across, along; // kind 0 converter, 1 fusion, 2 turret
+        CompactItem(int k, float a, float l) { kind=k; across=a; along=l; }
+    }
+    class CompactShape {
+        int kind=0, nanos=0;
+        float halfAcross=0, halfAlong=0;
+        // Residue (0 or 8) of every piece edge, mod 16, in the shape's own
+        // across/along frame. The centre p is snapped to the same residue so
+        // every footprint edge lands on the 16-elmo lattice (ReservationCells
+        // refuses unaligned footprints; a snap per piece would open gaps).
+        float edgeAcross=0, edgeAlong=0;
+        array<CompactItem@> items;
+    }
+    float Mod16(float x) { const float m=x-floor(x/16.0f)*16.0f; return m<.5f || m>15.5f ? 0.0f : m; }
+    // Nearest value to x whose residue mod 16 is r.
+    float OnGrid(float x, float r) { return floor((x-r)/16.0f+.5f)*16.0f+r; }
+    float GapOf(float g) { return floor(AiMax(0.0f,g)/16.0f)*16.0f; }
+    void Envelope(CompactShape@ s, CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion, int facing) {
+        s.halfAcross=0; s.halfAlong=0;
+        for (uint i=0;i<s.items.length();++i) {
+            CompactItem@ it=s.items[i];
+            CCircuitDef@ d=it.kind==0 ? converter : it.kind==1 ? fusion : nano;
+            s.halfAcross=AiMax(s.halfAcross,abs(it.across)+AcrossOf(d,facing)*.5f);
+            s.halfAlong=AiMax(s.halfAlong,abs(it.along)+AlongOf(d,facing)*.5f);
+            if (it.kind==2) {
+                s.edgeAcross=Mod16(it.across-AcrossOf(d,facing)*.5f);
+                s.edgeAlong=Mod16(it.along-AlongOf(d,facing)*.5f);
+            }
+        }
+    }
+    // Owner 2026-12-18: four rows of pieces flush round the turret block, a
+    // pinwheel: row k starts at one corner of the block face and runs past the
+    // next corner, so no two rows overlap and every gap is CompactPieceGap
+    // (0 = touching). kinds = the row's pieces in order from its start corner.
+    // h = half side of the turret block. Writes (across, along) centres.
+    void PinwheelRow(int row, const array<int>& in kinds, float h, float pg, int facing,
+        CCircuitDef@ converter, CCircuitDef@ fusion, array<int>@ k, array<float>@ a, array<float>@ l) {
+        float u=-h;
+        for (uint i=0;i<kinds.length();++i) {
+            CCircuitDef@ d=kinds[i]==1 ? fusion : converter;
+            const float w=row%2==0 ? AcrossOf(d,facing) : AlongOf(d,facing);
+            const float depth=row%2==0 ? AlongOf(d,facing) : AcrossOf(d,facing);
+            const float cu=u+w*.5f, cv=h+pg+depth*.5f;
+            u+=w+pg;
+            k.insertLast(kinds[i]);
+            if (row==0) { a.insertLast(cu); l.insertLast(cv); }
+            else if (row==1) { a.insertLast(cv); l.insertLast(-cu); }
+            else if (row==2) { a.insertLast(-cu); l.insertLast(-cv); }
+            else { a.insertLast(-cv); l.insertLast(cu); }
+        }
+    }
+    // The 12 pinwheel slots (each row: fusion against the block, then two
+    // converters) round a 3x3 turret block of pitch q.
+    void Pinwheel(float q, float nanoSide, float pg, int facing, CCircuitDef@ converter, CCircuitDef@ fusion,
+        array<int>@ k, array<float>@ a, array<float>@ l) {
+        const array<int> kinds={1,0,0};
+        const float h=q+nanoSide*.5f;
+        for (int row=0;row<4;++row) PinwheelRow(row,kinds,h,pg,facing,converter,fusion,k,a,l);
+    }
+    CompactShape@ Compact(int kind, CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion, int facing) {
+        CompactShape s; s.kind=kind;
+        // Owner 2026-12-18: turrets touch each other (CompactTurretGap) and the
+        // fusions and converters touch the turrets and each other (CompactPieceGap).
+        const float tg=GapOf(Global::RoleSettings::Sea::CompactTurretGap);
+        const float pg=GapOf(Global::RoleSettings::Sea::CompactPieceGap);
+        const float nA=AcrossOf(nano,facing), nL=AlongOf(nano,facing);
+        if (kind==1) {
+            // Strip: C C F F C C / 4x2 turrets / C C F F C C, each piece row flush
+            // against its side of the turret rows.
+            for (int r=0;r<2;++r) for (int c=0;c<4;++c)
+                s.items.insertLast(CompactItem(2,(float(c)-1.5f)*(nA+tg),(float(r)-.5f)*(nL+tg)));
+            const float turretEdgeAcross=Mod16(-1.5f*(nA+tg)-nA*.5f);
+            const float face=nL+tg*.5f;
+            const array<int> row={0,0,1,1,0,0};
+            float width=pg*5.0f;
+            for (uint i=0;i<row.length();++i) width+=row[i]==1 ? AcrossOf(fusion,facing) : AcrossOf(converter,facing);
+            for (int sign=-1;sign<=1;sign+=2) {
+                float x=OnGrid(-width*.5f,turretEdgeAcross);
+                for (uint i=0;i<row.length();++i) {
+                    CCircuitDef@ d=row[i]==1 ? fusion : converter;
+                    const float w=AcrossOf(d,facing);
+                    s.items.insertLast(CompactItem(row[i],x+w*.5f,float(sign)*(face+pg+AlongOf(d,facing)*.5f))); x+=w+pg;
+                }
+            }
+            s.nanos=8;
+        } else {
+            // Square: a 3x3 turret block with the 12 pieces pinwheeled round it.
+            const float q=AiMax(nA,nL)+tg;
+            for (int r=-1;r<=1;++r) for (int c=-1;c<=1;++c) s.items.insertLast(CompactItem(2,float(c)*q,float(r)*q));
+            array<int> k; array<float> a, l;
+            Pinwheel(q,AiMax(nA,nL),pg,facing,converter,fusion,@k,@a,@l);
+            for (uint i=0;i<k.length();++i) s.items.insertLast(CompactItem(k[i],a[i],l[i]));
+            s.nanos=9;
+        }
+        Envelope(s,nano,converter,fusion,facing);
+        return s;
+    }
+    // Owner 2026-12-15 (8 Horses: the rigid strip and square found no flat,
+    // free seabed): any arrangement of 4 fusions, 8 converters and 8-9 turrets
+    // with 80% of the turrets reaching every fusion and converter. Turrets on
+    // a tight 3x3 grid (pitch = turret + CompactTurretGap) round p. Owner
+    // 2026-12-18: each piece first tries its pinwheel slot flush against the
+    // turret block (as the square); a slot the seabed refuses falls back to
+    // the nearest free 16-elmo lattice spot touching nothing it overlaps,
+    // out to CompactClusterRadius. p must sit on the turret block's lattice
+    // residue (PlanCompactSearch snaps it). Each spot: depth for its def, then
+    // CanReserveBuilding. At most 160 footprint tests. Null when short.
+    string ShapeName(int kind) { return kind==1 ? "strip" : kind==2 ? "square" : "cluster"; }
+    bool ClusterClear(float a, float l, float hA, float hL, float pg,
+        const array<float>& in ta, const array<float>& in tl, const array<float>& in ha, const array<float>& in hl) {
+        for (uint k=0;k<ta.length();++k)
+            if (abs(a-ta[k])<hA+ha[k]+pg-.5f && abs(l-tl[k])<hL+hl[k]+pg-.5f) return false;
+        return true;
+    }
+    CompactShape@ Cluster(const AIFloat3 &in p, int facing, CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
+        CompactShape s; s.kind=3;
+        array<float> ta, tl, ha, hl;
+        int tests=0;
+        const float tg=GapOf(Global::RoleSettings::Sea::CompactTurretGap);
+        const float pg=GapOf(Global::RoleSettings::Sea::CompactPieceGap);
+        const float side=AiMax(AlongOf(nano,facing),AcrossOf(nano,facing));
+        const float q=side+tg;
+        for (int r=-1;r<=1;++r) for (int c=-1;c<=1;++c) {
+            const float a=float(c)*q, l=float(r)*q;
+            const AIFloat3 x=LayoutHelpers::Offset(p,facing,a,l);
+            if (aiBattle.Height(x)>=-12.0f) continue;
+            ++tests; if (!aiTerrainMgr.CanReserveBuilding(nano,x,facing)) continue;
+            s.items.insertLast(CompactItem(2,a,l));
+            ta.insertLast(a); tl.insertLast(l); ha.insertLast(AcrossOf(nano,facing)*.5f); hl.insertLast(AlongOf(nano,facing)*.5f);
+        }
+        if (s.items.length()<8) return null;
+        s.nanos=int(s.items.length());
+        const float reach=Global::RoleSettings::Sea::CompactClusterRadius;
+        array<int> pk; array<float> pa, pl;
+        Pinwheel(q,side,pg,facing,converter,fusion,@pk,@pa,@pl);
+        const float edge=Mod16(side*.5f);  // turret block edge residue; every piece edge shares it
+        for (int kind=1;kind>=0;--kind) {
+            CCircuitDef@ d=kind==1 ? fusion : converter;
+            const int want=kind==1 ? 4 : 8;
+            const float hA=AcrossOf(d,facing)*.5f, hL=AlongOf(d,facing)*.5f, deep=kind==1 ? -26.0f : -16.0f;
+            int got=0;
+            // 1. Its pinwheel slots, flush against the turrets or the pieces beside them.
+            for (uint i=0;i<pk.length() && got<want && tests<160;++i) {
+                if (pk[i]!=kind || !ClusterClear(pa[i],pl[i],hA,hL,pg,ta,tl,ha,hl)) continue;
+                const AIFloat3 x=LayoutHelpers::Offset(p,facing,pa[i],pl[i]);
+                if (aiBattle.Height(x)>=deep) continue;
+                ++tests; if (!aiTerrainMgr.CanReserveBuilding(d,x,facing)) continue;
+                s.items.insertLast(CompactItem(kind,pa[i],pl[i]));
+                ta.insertLast(pa[i]); tl.insertLast(pl[i]); ha.insertLast(hA); hl.insertLast(hL);
+                ++got;
+            }
+            // 2. The rest: square rings of the 16-elmo lattice, nearest first.
+            const float ra=OnGrid(0.0f,Mod16(edge+hA)), rl=OnGrid(0.0f,Mod16(edge+hL));
+            for (int ring=0;got<want && tests<160 && float(ring)*16.0f<=reach;++ring) {
+                for (int i=-ring;i<=ring && got<want && tests<160;++i) for (int j=-ring;j<=ring && got<want && tests<160;++j) {
+                    if (abs(i)!=ring && abs(j)!=ring) continue;
+                    const float a=ra+float(i)*16.0f, l=rl+float(j)*16.0f;
+                    if (a*a+l*l>reach*reach || !ClusterClear(a,l,hA,hL,pg,ta,tl,ha,hl)) continue;
+                    const AIFloat3 x=LayoutHelpers::Offset(p,facing,a,l);
+                    if (aiBattle.Height(x)>=deep) continue;
+                    ++tests; if (!aiTerrainMgr.CanReserveBuilding(d,x,facing)) continue;
+                    s.items.insertLast(CompactItem(kind,a,l));
+                    ta.insertLast(a); tl.insertLast(l); ha.insertLast(hA); hl.insertLast(hL);
+                    ++got;
+                }
+            }
+            if (got<want) return null;
+        }
+        Envelope(s,nano,converter,fusion,facing);
+        return s;
+    }
+    bool TryCompact(const AIFloat3 &in p, const AIFloat3 &in harbor, int facing, int body, CCircuitUnit@ builder,
+        CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion, CompactShape@ s) {
+        if (aiBattle.Height(p)>=0 || (body>=0 && aiBattle.WaterBody(p,false)!=body)
+            || aiBattle.SurfThreat(p)>Global::RoleSettings::Sea::HarborMaxThreat) {
+            TemplateFailure(0); return false;
+        }
+        // Played 2026-12-15 (8 Horses): a wet centre still left pieces on the
+        // shore, and the whole-envelope free test refused nearly every site of
+        // the narrow channels. Every piece 12+ deep first (cheap; floating
+        // converters refused 6-9 deep water), then every footprint alone
+        // (terrain, free cells and zones, factory exit lanes, the engine's own
+        // ground test), at most 12 such shapes a call; the zone then claims
+        // only the free cells between them (ReserveZone).
+        // (unit defs: naval fusions need 25 deep, advanced naval converters 15.)
+        for (uint i=0;i<s.items.length();++i)
+            if (aiBattle.Height(LayoutHelpers::Offset(p,facing,s.items[i].across,s.items[i].along))
+                >=(s.items[i].kind==1 ? -26.0f : s.items[i].kind==0 ? -16.0f : -12.0f)) { TemplateFailure(0); return false; }
+        ++compactMedium;
+        for (uint i=0;i<s.items.length();++i) {
+            CompactItem@ it=s.items[i];
+            CCircuitDef@ d=it.kind==0 ? converter : it.kind==1 ? fusion : nano;
+            const AIFloat3 q=LayoutHelpers::Offset(p,facing,it.across,it.along);
+            if (!aiTerrainMgr.CanReserveBuilding(d,q,facing)) {
+                TemplateFailure(1);
+                // What refuses it (CanReserveBuilding's order; empty = the engine's ground test).
+                array<int> none; string allies;
+                string why=aiTerrainMgr.ClearedReserveBlock(d,q,facing,none,false,allies);
+                if (why.isEmpty()) why="engine-ground";
+                const int cut=why.findFirst(" ");
+                const string key=cut>0 ? why.substr(0,cut) : why;
+                int64 n=0; compactWhy.get(key,n); compactWhy.set(key,n+1);
+                if (compactDiag<10) {
+                    ++compactDiag;
+                    GenericHelpers::LogUtil("[SEA][EcoBlock] compact piece refused "+(it.kind==0 ? "C" : it.kind==1 ? "F" : "N")
+                        +"@"+int(q.x)+","+int(q.z)+" h="+int(aiBattle.Height(q))+" shape="+ShapeName(s.kind)
+                        +" centre="+int(p.x)+","+int(p.z)+" why="+why+(allies.isEmpty() ? "" : " allies="+allies),1);
+                }
+                return false;
+            }
+        }
+        ++compactHeavy;
+        SeaLayout::PathState@ paths=SeaLayout::Baseline(harbor);
+        Block b; b.centre=p; b.harbor=harbor; b.facing=facing; b.shape=s.kind; b.nanos=s.nanos;
+        b.halfAcross=s.halfAcross; b.halfAlong=s.halfAlong;
+        b.half=direction%2==facing%2 ? s.halfAlong : s.halfAcross;
+        b.zone=aiTerrainMgr.ReserveZone(p,facing,s.halfAcross,s.halfAlong,false);
+        if (b.zone<=0) { TemplateFailure(2); return false; }
+        for (uint i=0;i<s.items.length();++i) {
+            CompactItem@ it=s.items[i];
+            CCircuitDef@ d=it.kind==0 ? converter : it.kind==1 ? fusion : nano;
+            const AIFloat3 q=LayoutHelpers::Offset(p,facing,it.across,it.along);
+            const AIFloat3 front=LayoutHelpers::Offset(q,facing,0,AlongOf(d,facing)*.5f);
+            if (it.kind==0) b.converterBand=aiTerrainMgr.LayBand(b.zone,d,front,facing,1,1,0,true,true,false,b.converterBand);
+            else if (it.kind==1) b.fusionBand=aiTerrainMgr.LayBand(b.zone,d,front,facing,1,1,0,true,true,false,b.fusionBand);
+            else b.group=aiTerrainMgr.LayBand(b.zone,d,front,facing,1,1,0,true,true,false,b.group);
+        }
+        const int reach=aiTerrainMgr.CountGroupSlotsReachingGroups(b.group,b.converterBand,b.fusionBand,nano.GetBuildDistance());
+        const int needed=int(ceil(float(s.nanos)*Global::RoleSettings::Sea::CompactReachShare-.001f));
+        int reason=-1;
+        if (b.converterBand<=0 || aiTerrainMgr.GetGroupCount(b.converterBand,false)!=8) reason=3;
+        else if (b.group<=0 || aiTerrainMgr.GetGroupCount(b.group,false)!=s.nanos) reason=4;
+        else if (b.fusionBand<=0 || aiTerrainMgr.GetGroupCount(b.fusionBand,false)!=4) reason=5;
+        else if (aiTerrainMgr.GetZoneActivationState(b.zone)!=0) reason=6;
+        else if (reach<needed) reason=7;
+        else if (builder !is null && (aiTerrainMgr.NextReachableSlot(builder,fusion,b.zone,b.fusionBand,4)<0
+            || aiTerrainMgr.NextReachableSlot(builder,converter,b.zone,b.converterBand,8)<0)) reason=8;
+        else if (SeaLayout::NewlyBlocked(paths,harbor)) reason=9;
+        if (reason>=0) {
+            TemplateFailure(reason); aiTerrainMgr.ReleaseZone(b.zone);
+            if (reason<=5 && compactDiag<8) {
+                // Which item would not lay: each footprint tested alone once the zone is gone
+                // (terrain, free cells, factory exit lanes, engine ground test).
+                ++compactDiag;
+                string row="";
+                for (uint i=0;i<s.items.length();++i) {
+                    CompactItem@ it=s.items[i];
+                    CCircuitDef@ d=it.kind==0 ? converter : it.kind==1 ? fusion : nano;
+                    const AIFloat3 q=LayoutHelpers::Offset(p,facing,it.across,it.along);
+                    if (!aiTerrainMgr.CanReserveBuilding(d,q,facing))
+                        row+=" "+(it.kind==0 ? "C" : it.kind==1 ? "F" : "N")+"@"+int(q.x)+","+int(q.z)+"h"+int(aiBattle.Height(q));
+                }
+                GenericHelpers::LogUtil("[SEA][EcoBlock] compact probe "+ShapeName(s.kind)+" centre="+int(p.x)+","+int(p.z)
+                    +" facing="+facing+" reason="+reason+" conv="+aiTerrainMgr.GetGroupCount(b.converterBand,false)
+                    +" refused:"+(row.isEmpty() ? " none alone" : row),1);
+            }
+            return false;
+        }
+        blocks.insertLast(b); SeaLayout::geometryFrame=-1; SeaLayout::Invalidate(); Save(blocks.length()-1);
+        GenericHelpers::LogUtil("[SEA][EcoBlock] compact "+ShapeName(s.kind)+" centre="+int(p.x)+","+int(p.z)
+            +" team="+ai.teamId+" facing="+facing+" nanos="+s.nanos+" converters=8 fusions=4 reachAll="+reach
+            +" along="+int(Along(p,harbor))+" zone="+b.zone,1);
+        return true;
+    }
+    int compactCursor=0, compactHeavy=0, compactMedium=0;
+    // Rings round the harbor, CompactTemplateRingStep apart from
+    // CompactTemplateInner to CompactTemplateRadius; on each ring the bearing
+    // straight behind the harbor first, then alternately either side, so the
+    // rear wins ties and forward water is the last resort. Four variants per
+    // site (square/strip x two facings). At most 48 cheap probes (height,
+    // water body, threat, free envelope, every piece wet), 12 footprint
+    // tests and 4 full reservations per second; a sweep that fails waits 30 s.
+    // Owner 2026-12-15: the flagship escape route zones (SeaBuild::HoldEscapeRoutes)
+    // stop native placers; this search keeps the escape itself (NewlyBlocked), so
+    // it sees through them and the route is re-routed round what it reserved.
+    bool PlanCompact(CCircuitUnit@ builder, const AIFloat3 &in harbor, int body,
+        CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
+        const bool opened=SeaBuild::OpenEscapeRoutes()>0;
+        const bool planned=PlanCompactSearch(builder,harbor,body,nano,converter,fusion);
+        if (opened) SeaBuild::HoldEscapeRoutes(true);
+        return planned;
+    }
+    bool PlanCompactSearch(CCircuitUnit@ builder, const AIFloat3 &in harbor, int body,
+        CCircuitDef@ nano, CCircuitDef@ converter, CCircuitDef@ fusion) {
+        const float inner=Global::RoleSettings::Sea::CompactTemplateInner;
+        const float step=AiMax(32.0f,Global::RoleSettings::Sea::CompactTemplateRingStep);
+        const float radius=AiMax(Global::RoleSettings::Sea::EconomyBlockRadius,Global::RoleSettings::Sea::CompactTemplateRadius);
+        const AIFloat3 ahead=LayoutHelpers::Offset(AIFloat3(0,0,0),direction,0,1.0f);
+        const float rear=atan2(-ahead.z,-ahead.x);
+        if (compactCursor==0) ResetTemplateFailures();
+        compactHeavy=0; compactMedium=0;
+        for (int k=0;k<48 && compactHeavy<4 && compactMedium<12;++k) {
+            // Decode the cursor: ring, bearing on that ring, variant.
+            int c=compactCursor, ring=0;
+            float r=inner; int perRing=0;
+            while (true) {
+                if (r>radius) {
+                    compactCursor=0; nextTemplate=ai.frame+30*SECOND; ++failedSweeps;
+                    string whys="";
+                    const array<string>@ keys=compactWhy.getKeys();
+                    for (uint w=0;w<keys.length();++w) { int64 n=0; compactWhy.get(keys[w],n); whys+=" "+keys[w]+"="+n; }
+                    compactWhy.deleteAll();
+                    GenericHelpers::LogUtil("[SEA][EcoBlock] compact T2 blueprint did not fit; retrying later"+TemplateFailureSummary()
+                        +(whys.isEmpty() ? "" : " refusedBy:"+whys),1);
+                    return false;
+                }
+                perRing=5*AiMax(8,int(6.2831853f*r/128.0f));
+                if (c<perRing) break;
+                c-=perRing; ++ring; r+=step;
+            }
+            ++compactCursor;
+            const int variant=c%5, bearing=c/5, bearings=perRing/5;
+            const float slice=6.2831853f/float(bearings);
+            const float a=rear+float((bearing+1)/2)*slice*(bearing%2==0 ? 1.0f : -1.0f);
+            const int facing=(direction+(variant%2))%4;
+            AIFloat3 p(harbor.x+cos(a)*r,0,harbor.z+sin(a)*r);
+            CompactShape@ s=null;
+            if (variant==4) {
+                // The free cluster: pieces wherever the seabed takes them (below).
+                // On the turret block's lattice residue (Cluster tests every piece at this p).
+                { const float e=Mod16(float(nano.GetFootprintX()>nano.GetFootprintZ() ? nano.GetFootprintX() : nano.GetFootprintZ())*8.0f); p.x=OnGrid(p.x,e); p.z=OnGrid(p.z,e); }
+                if (aiBattle.Height(p)>=-26.0f || (body>=0 && aiBattle.WaterBody(p,false)!=body)) { TemplateFailure(0); continue; }
+                compactMedium+=3;
+                @s=Cluster(p,facing,nano,converter,fusion);
+                if (s is null) { TemplateFailure(1); continue; }
+            } else @s=Compact(variant<2 ? 2 : 1,nano,converter,fusion,facing);
+            // Every piece edge onto the 16-elmo reservation lattice (a no-op for the
+            // cluster, whose p was snapped before its pieces were tested).
+            const float hx=facing%2==0 ? s.halfAcross : s.halfAlong, hz=facing%2==0 ? s.halfAlong : s.halfAcross;
+            p.x=OnGrid(p.x,facing%2==0 ? s.edgeAcross : s.edgeAlong); p.z=OnGrid(p.z,facing%2==0 ? s.edgeAlong : s.edgeAcross);
+            if (p.x<hx || p.z<hz || p.x>AiTerrainWidth()-hx || p.z>AiTerrainHeight()-hz) { TemplateFailure(0); continue; }
+            if (TryCompact(p,harbor,facing,body,builder,nano,converter,fusion,s)) { compactCursor=0; return true; }
+        }
+        return false;
+    }
     bool PlanTemplate(CCircuitUnit@ builder) {
         if (ai.frame<nextTemplate) return false;
         const AIFloat3 harbor=Harbor(); if (harbor.x<0) return false;
@@ -328,6 +681,7 @@ namespace SeaEcoLayout {
             : Global::RoleSettings::Sea::T2EconomyOtherFusionTarget;
         const int fusionRows=AiMax(1,(fusionTarget+1)/2);
         const float radius=Global::RoleSettings::Sea::EconomyBlockRadius;
+        if (Global::RoleSettings::Sea::CompactTemplate) return PlanCompact(builder,harbor,body,nano,converter,fusion);
         if (clearingTemplate.x>=0) {
             if (SeaLayout::RetiringTidalCount(ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(side)))>0) {
                 nextTemplate=ai.frame+SECOND; return false;
@@ -380,6 +734,8 @@ namespace SeaEcoLayout {
     }
     bool Preplan() {
         if (!Global::RoleSettings::Sea::T2EconomyTemplate || SeaEcoPad::Active()) return false;
+        // Owner 2026-12-15: the first T2 yard and its flagship lane first.
+        if (Global::RoleSettings::Sea::CompactTemplate && !SeaLayout::TechBerthSettled()) return false;
         for (uint i=0;i<blocks.length();++i)
             if (blocks[i].zone>0
                 && (blocks[i].fusionBand>0 || blocks[i].fusion>=0)) return false;
@@ -463,7 +819,11 @@ namespace SeaEcoLayout {
             if (factory is null || exits.exists(""+factory.id)) continue;
             const string key="sea.eco.exit."+factory.id;
             int zone=aiTerrainMgr.GetLayoutInt(key,0);
-            if (zone==0) zone=aiTerrainMgr.ReserveExitCone(factory,Global::RoleSettings::Sea::ExitLength,Global::RoleSettings::Sea::ExitMargin);
+            // Owner 2026-12-15 (narrow channels): YardExitCone > 0 shortens the standing
+            // yard's straight exit zone (the old 800 covered 8 Horses' whole channel).
+            const float cone=Global::RoleSettings::Sea::YardExitCone>0 ? Global::RoleSettings::Sea::YardExitCone
+                : Global::RoleSettings::Sea::ExitLength;
+            if (zone==0) zone=aiTerrainMgr.ReserveExitCone(factory,cone,Global::RoleSettings::Sea::ExitMargin);
             if (zone>0) { exits.set(""+factory.id,zone); aiTerrainMgr.SetLayoutInt(key,zone); }
         }
         bool any=false, templateReserved=false;
@@ -530,7 +890,7 @@ namespace SeaEcoLayout {
             if (!preparing && !building && !(completed && Global::RoleSettings::Sea::T2EconomyCaretakerTarget>0)) continue;
             CCircuitDef@ work=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(Global::AISettings::Side));
             IUnitTask@ task=Nano(u,b,work,preparing,
-                completed ? (b.fusionBand>0 ? 9 : Global::RoleSettings::Sea::T2EconomyCaretakerTarget)
+                completed ? (b.fusionBand>0 ? b.nanos : Global::RoleSettings::Sea::T2EconomyCaretakerTarget)
                     : Global::RoleSettings::Sea::FusionMinimumTurrets);
             if (task !is null) { Save(i); return task; }
         }
@@ -578,7 +938,7 @@ namespace SeaEcoLayout {
         // should reserve another module. Try other live modules first.
         for (uint i=0;i<blocks.length();++i) {
             Block@ b=blocks[i]; if (b.zone==0 || b.fusionBand==0) continue;
-            const int slot=aiTerrainMgr.NextReachableSlot(u,d,b.zone,reactor ? b.fusionBand : b.converterBand,4);
+            const int slot=aiTerrainMgr.NextReachableSlot(u,d,b.zone,reactor ? b.fusionBand : b.converterBand,b.shape>0 && !reactor ? 8 : 4);
             if (slot==-2) held=true;
             if (slot<0) continue;
             held=true;
@@ -588,7 +948,9 @@ namespace SeaEcoLayout {
                 if (power !is null) { Save(i); return power; }
                 if (aiTerrainMgr.GetGroupCount(b.group,false)-aiTerrainMgr.GetGroupCount(b.group,true)
                     <Global::RoleSettings::Sea::FusionMinimumTurrets) continue;
-                if (!Rear(b,d,slot)) { Invariants::Violation("INV-137",d.GetName(),"SEA fusion footprint is forward of harbor"); continue; }
+                // Owner 2026-12-15: compact blueprints are sited all round the
+                // harbor on narrow water; the flagship escape test guards them.
+                if (b.shape==0 && !Rear(b,d,slot)) { Invariants::Violation("INV-137",d.GetName(),"SEA fusion footprint is forward of harbor"); continue; }
             }
             IUnitTask@ task=SeaLayout::Pinned(d,slot,kind,Task::Priority::NORMAL);
             if (task is null) continue;

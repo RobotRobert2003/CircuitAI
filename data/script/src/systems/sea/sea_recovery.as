@@ -202,6 +202,15 @@ namespace SeaRecovery {
         if (body<0 || aiBattle.WaterBody(target,false)!=body) return false;
         if (Global::RoleSettings::Sea::RecoveryOwnedSectorOnly
             && !SeaSquads::OwnsPosition(body,target)) return false;
+        // Owner 2026-12-14: the native picker no longer applies the influence
+        // map to subs (it counted surface guns such as a Syracusia heatray), so
+        // this is the only gate: mobile anti-sub contacts below, plus static
+        // torpedo/depth-charge weapons (sea contacts skip statics).
+        if (!aiBattle.OutsideStaticWaterWeapons(target,128.0f,0.0f)) {
+            GenericHelpers::LogUtil("[SEA][RecoveryAvoid] sub="+worker.id
+                +" target="+int(target.x)+","+int(target.z)+" threat=static destination=reject",2);
+            return false;
+        }
         if (build.GetBuildType()==int(Task::BuildType::RESURRECT)) {
             const int laneSide=SeaSquads::RecoveryLaneSide(body,target);
             if (laneSide==0 || laneSide==1) {

@@ -9,6 +9,8 @@
 #include "task/fighter/AirWaveTask.h"
 #include "task/fighter/EscortStrikeTask.h"
 #include "CircuitAI.h"
+#include "unit/enemy/ArtyField.h"
+#include "util/ArtySampler.h"
 #include "scheduler/Scheduler.h"
 #include "script/ScriptManager.h"
 #include "script/InitScript.h"
@@ -906,10 +908,40 @@ int CCircuitAI::Release(int reason)
 	return 0;  // signaling: OK
 }
 
+void CCircuitAI::LogLine(const char* line) const
+{
+	const uint64_t c0 = artyprof::ThreadCycles();
+	const auto t0 = std::chrono::steady_clock::now();
+	log->DoLog(line);
+	const uint64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+	artyprof::LogCostAdd(artyprof::ThreadCycles() - c0, ns);
+}
+
 int CCircuitAI::Update(int frame)
 {
 	destroyed.clear();
 	lastFrame = frame;
+	// artyfield sampling profiler (util/ArtySampler.h): off unless CIRCUIT_ARTY_SAMPLE names a file; the first AI
+	// to update starts it for this thread. One static flag test per call otherwise.
+	artyprof::samplerMinute = frame / (FRAMES_PER_SEC * 60);
+	if (artyprof::SamplerStart() != 0) {
+		LOG("[ArtySampler] started at frame %i, output %s", frame, artyprof::SamplerPath());
+	}
+	// [LogCost] (util/ArtySampler.h): what the AIs' log lines cost inside the engine, all AIs of this process together.
+	// One line every ten game minutes from whichever AI updates first in the new period; every minute while profiling.
+	{
+		static const double calib = artyprof::CyclesPerMs();  // first call starts the cycle counter's calibration
+		(void)calib;
+		const int periodMin = artyprof::Profiling() ? 1 : 10;
+		artyprof::SLogCost lc;
+		if (artyprof::LogCostTake(frame / (FRAMES_PER_SEC * 60 * periodMin), lc) && (lc.lines > 0)) {
+			const double cpm = artyprof::CyclesPerMs();
+			const double cpuMs = (cpm > 0.0) ? double(lc.cycles) / cpm : 0.0;
+			LOG("[LogCost] min=%i lines=%llu cpuMs=%.1f wallMs=%.1f cpuUsPerLine=%.1f wallUsPerLine=%.1f maxMs=%.2f",
+					frame / (FRAMES_PER_SEC * 60), (unsigned long long)lc.lines, cpuMs, lc.ns * 1e-6,
+					cpuMs * 1000.0 / lc.lines, lc.ns * 1e-3 / lc.lines, lc.maxNs * 1e-6);
+		}
+	}
 	if (isResigned) {
 		Release(RELEASE_RESIGN);
 		NotifyResign();
@@ -1360,6 +1392,16 @@ int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int we
 	CEnemyInfo* attacker = GetEnemyInfo(attackerId);
     if (militaryManager && militaryManager->GetBattleSquads()) {
         militaryManager->GetBattleSquads()->PressureHit(unit, attacker, false);
+        // Owner 2026-12-14 shelled_*: where the shot came from (the attacker, else its weapon range back along the
+        // damage direction), for squads that must not sit under outranging fire.
+        AIFloat3 from(-1.f, 0.f, -1.f);
+        if (attacker != nullptr) {
+            from = attacker->GetPos();
+        } else if (IsValidWeaponDefId(weaponId) && (dir != ZeroVector) && (GetFriendlyUnit(attackerId) == nullptr)) {
+            float range = weaponDefs[weaponId].GetRange();
+            from = CTerrainManager::CorrectPosition(unit->GetPos(lastFrame), dir, range);
+        }
+        militaryManager->GetBattleSquads()->ShellHit(unit, attacker != nullptr ? attacker->GetId() : -1, from);
     }
 	if (battle != nullptr) {
 		battle->OnOwnDamaged(unit->GetPos(lastFrame));  // D-126: combat heat

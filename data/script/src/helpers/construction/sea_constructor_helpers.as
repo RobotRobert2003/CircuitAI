@@ -80,6 +80,9 @@ namespace SeaConstructor {
         s.NanoMaxCount = Global::RoleSettings::Sea::NanoMaxCount;
         s.NanoBuildWhenOverMetal = Global::RoleSettings::Sea::NanoBuildWhenOverMetal;
         s.TidalEnergyIncomeMinimum = Global::RoleSettings::Sea::TidalEnergyIncomeMinimum;
+        // Owner 2026-12-16: a SEA seat uses its pre-T2 tidal target and the starved-metal gate.
+        if (Global::AISettings::Role == AiRole::SEA)
+            s.TidalEnergyIncomeMinimum = SeaEconomy::HoldTidals() ? 0.0f : SeaEconomy::TidalIncomeMinimum();
         s.EnergyStorageLowPercent = Global::RoleSettings::Sea::EnergyStorageLowPercent;
         s.MinimumMetalIncomeForAdvConverter = Global::RoleSettings::Sea::MinimumMetalIncomeForAdvConverter;
         s.MinimumEnergyIncomeForAdvConverter = Global::RoleSettings::Sea::MinimumEnergyIncomeForAdvConverter;
@@ -176,7 +179,8 @@ namespace SeaConstructor {
             if (t !is null) return t;
         }
         // Naval energy converter.
-        if (EconomyHelpers::ShouldBuildT1EnergyConverter(mi, ei, aiEconomyMgr.energy.current, aiEconomyMgr.energy.storage,
+        if (!(Global::AISettings::Role == AiRole::SEA && SeaEconomy::MetalStarvedEnergyFloat())
+            && EconomyHelpers::ShouldBuildT1EnergyConverter(mi, ei, aiEconomyMgr.energy.current, aiEconomyMgr.energy.storage,
                 s.BuildT1ConvertersUntilMetalIncome, s.BuildT1ConvertersMinimumEnergyIncome,
                 s.BuildT1ConvertersMinimumEnergyCurrentPercent)) {
             CCircuitDef@ converter=ai.GetCircuitDef(UnitHelpers::GetNavalEnergyConverterNameForSide(unitSide));

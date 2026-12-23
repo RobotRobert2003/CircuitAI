@@ -3,7 +3,7 @@
   "unit": "armstump",
   "side": "armada",
   "role": "FRONT",
-  "description": "The admitted commander retreats behind an HLT while remaining inside the40% boundary before the distant vehicle reserve finishes mustering. The launched Intercept must hold behind that cover and retain its squad.",
+  "description": "The admitted commander retreats behind a Persecutor (a heavy_porc defence) while remaining inside the40% boundary before the distant vehicle reserve finishes mustering. The launched Intercept must hold behind that heavy cover and retain its squad. Owner 2026-12-15: only heavy defences are cover (was an HLT; light turrets are covered by defensive-intercept-cover-light).",
   "map": "Comet Catcher Remake 1.8",
   "map_key": "comet",
   "starts": [
@@ -135,7 +135,7 @@
       "after_seconds": 10
     },
     {
-      "unit": "corhlt",
+      "unit": "cortoast",
       "team": 1,
       "count": 1,
       "position": [

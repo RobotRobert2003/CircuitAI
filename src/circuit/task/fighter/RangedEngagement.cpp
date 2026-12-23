@@ -16,6 +16,8 @@
 #include "unit/RouteLimit.h"
 #include "unit/enemy/EnemyUnit.h"
 #include "unit/enemy/EnemyManager.h"
+#include "unit/enemy/ArtyField.h"
+#include "unit/ally/AllyTeam.h"
 #include "spring/CustomCommand.h"
 #include "spring/SpringUnit.h"
 #include "util/Utils.h"
@@ -120,7 +122,7 @@ CRangedEngagement::CRangedEngagement(CCircuitAI* ai,IUnitTask* owner,CCircuitUni
     // firing range clears liveWeapon; treating that as ready made poke phases
     // alternate every decision while the gun was actually still reloading.
     // One wrapper per controller lifetime, one fresh callback per decision.
-    if(((policy.coordinated && policy.pokeIn>0.f) || (policy.screenPoke && !policy.coordinated)) && !caps.weapons.empty()) {   // owner 2026-11-24: screen_poke reads the reload too
+    if(((policy.coordinated && policy.pokeIn>0.f) || ((policy.screenPoke || policy.pressShot) && !policy.coordinated)) && !caps.weapons.empty()) {   // 12-19: press_shot reads the reload too   // owner 2026-11-24: screen_poke reads the reload too
         pokeWeapon.reset(unit->GetUnit()->GetWeapon(caps.weapons.front().mount.get()));
         pokeReload=pokeWeapon->GetReloadFrame();
     }
@@ -526,18 +528,49 @@ bool CRangedEngagement::MarchGoal(const AIFloat3& pos,AIFloat3& goal)
         if(d<best) { best=d; goal=g.pos; }
     }
     if(best<std::numeric_limits<float>::max()) return true;
-    // 2. any known enemy ground unit or structure, last known position
-    for(const auto& kv:ai->GetEnemyInfos()) {
-        const CEnemyInfo* e=kv.second;
-        if(e==nullptr || e->IsHidden()) continue;
-        const CCircuitDef* d=e->GetCircuitDef();
-        if(d!=nullptr && d->IsAbleToFly()) continue;
-        const AIFloat3& p=e->GetPos();
-        if(!std::isfinite(p.x) || !std::isfinite(p.z) || p.x<0.f || p.z<0.f) continue;
-        const float dist=pos.SqDistance2D(p);
-        if(dist<best) { best=dist; goal=p; }
+    // 2. any known enemy ground unit or structure, last known position (nearest; ties: lower id)
+    {
+        // Owner 2026-12-19 (artyfield): was a loop over every enemy; now nearest-first rings of the ally team's
+        // shared enemy grid (unit/enemy/ArtyField.h), stopping once no farther ring can hold a nearer one.
+        auto take=[&](const CEnemyInfo* e,int eid,float& b,int& bid,AIFloat3& g) {
+            if(e==nullptr || e->IsHidden()) return;
+            const CCircuitDef* d=e->GetCircuitDef();
+            if(d!=nullptr && d->IsAbleToFly()) return;
+            const AIFloat3& p=e->GetPos();
+            if(!std::isfinite(p.x) || !std::isfinite(p.z) || p.x<0.f || p.z<0.f) return;
+            const float dist=pos.SqDistance2D(p);
+            if(dist<b || (dist==b && eid<bid)) { b=dist; bid=eid; g=p; }
+        };
+        auto legacy=[&](AIFloat3& g) {
+            float b=std::numeric_limits<float>::max(); int bid=std::numeric_limits<int>::max();
+            for(const auto& kv:ai->GetEnemyInfos()) take(kv.second,kv.first,b,bid,g);
+            return b<std::numeric_limits<float>::max();
+        };
+        auto fielded=[&](AIFloat3& g) {
+            CArtyField& f=ai->GetAllyTeam()->GetArtyField();
+            f.Refresh(ai,ai->GetLastFrame(),ai->GetMilitaryManager()->GetArtySnipeInfo().fieldFrames);
+            float b=std::numeric_limits<float>::max(); int bid=std::numeric_limits<int>::max();
+            f.Rings(pos.x,pos.z,CArtyField::ALL,[&](const std::vector<int>& ring,float lb) {
+                if(b<std::numeric_limits<float>::max() && lb*lb>b) return false;
+                for(int eid:ring) take(ai->GetEnemyInfo(eid),eid,b,bid,g);
+                return true;
+            });
+            return b<std::numeric_limits<float>::max();
+        };
+        bool found;
+        if(!artyprof::UseField()) {
+            artyprof::Scope s(artyprof::RANGED_MARCH);
+            found=legacy(goal);
+        } else {
+            { artyprof::Scope s(artyprof::RANGED_MARCH); found=fielded(goal); }
+            if(artyprof::Verify()) {
+                AIFloat3 o=goal; bool of;
+                { artyprof::Scope s(artyprof::RANGED_MARCH,true); of=legacy(o); }
+                artyprof::Compare(artyprof::RANGED_MARCH,(of==found) && (!found || (o.x==goal.x && o.z==goal.z)));
+            }
+        }
+        if(found) return true;
     }
-    if(best<std::numeric_limits<float>::max()) return true;
     // 3. the nearest enemy start in the start script
     auto* setup=ai->GetSetupManager();
     const int starts=setup->GetScriptStartCount();
@@ -677,27 +710,70 @@ void CRangedEngagement::UpdateScreenPoke(CCircuitUnit* unit,const AIFloat3& pos,
 }
 bool CRangedEngagement::GhostStructure(const AIFloat3& pos,AIFloat3& goal,const std::unordered_set<int>* topDefs,bool onlyTop,const std::unordered_set<int>* alsoDefs) const
 {
-    float best=std::numeric_limits<float>::max();
     const std::unordered_map<int,int>* doneLedger=(alsoDefs!=nullptr && !alsoDefs->empty())
         ? &ai->GetMilitaryManager()->GetArtySnipeState(id,ai->GetLastFrame()).ghostDone : nullptr;
-    for(const auto& kv:ai->GetEnemyManager()->GetEnemyUnits()) {
-        const CEnemyUnit* e=kv.second;
-        if(e==nullptr || e->IsHidden() || e->IsInRadarOrLOS() || e->IsBeingBuilt()) continue;
+    // Its value (top targets at 1e-4 of their squared distance), or < 0 when it is no candidate.
+    auto value=[&](const CEnemyUnit* e) {
+        if(e==nullptr || e->IsHidden() || e->IsInRadarOrLOS() || e->IsBeingBuilt()) return -1.f;
         const CCircuitDef* d=e->GetCircuitDef();
-        if(d==nullptr || d->IsMobile() || d->IsAbleToFly()) continue;
+        if(d==nullptr || d->IsMobile() || d->IsAbleToFly()) return -1.f;
         // owner 2026-11-23: other artillery: top targets only; owner 2026-11-24: plus the hull's ghost_heavy defs (Lance: Sentinel/Warden)
-        if(onlyTop && (topDefs==nullptr || topDefs->count(d->GetId())==0) && (alsoDefs==nullptr || alsoDefs->count(d->GetId())==0)) continue;
-        if(e->GetData().losStatus & (SEnemyData::DEAD|SEnemyData::DYING)) continue;
+        if(onlyTop && (topDefs==nullptr || topDefs->count(d->GetId())==0) && (alsoDefs==nullptr || alsoDefs->count(d->GetId())==0)) return -1.f;
+        if(e->GetData().losStatus & (SEnemyData::DEAD|SEnemyData::DYING)) return -1.f;
         // owner 2026-11-24 (Lance): a ghost_heavy hull leaves a ghost once its volleys for this dark period are spent
         // (GhostFireStep ledger: 3 heavy / 1 other); it becomes an objective again when seen and lost again.
-        if(doneLedger!=nullptr) { auto it=doneLedger->find(e->GetId()); if(it!=doneLedger->end() && it->second==e->GetDarkSince()) continue; }
+        if(doneLedger!=nullptr) { auto it=doneLedger->find(e->GetId()); if(it!=doneLedger->end() && it->second==e->GetDarkSince()) return -1.f; }
         const AIFloat3& p=e->GetPos();
-        if(!std::isfinite(p.x) || !std::isfinite(p.z) || p.x<0.f || p.z<0.f) continue;
+        if(!std::isfinite(p.x) || !std::isfinite(p.z) || p.x<0.f || p.z<0.f) return -1.f;
         float dist=pos.SqDistance2D(p);
         if(topDefs!=nullptr && topDefs->count(d->GetId())) dist*=1e-4f;   // owner 2026-11-23: top targets first
-        if(dist<best) { best=dist; goal=p; }
+        return dist;
+    };
+    CEnemyManager* mgr=ai->GetEnemyManager();
+    // best value; ties: lower id (the old loop's tie went by hash order)
+    auto take=[&](const CEnemyUnit* e,int eid,float& b,int& bid,AIFloat3& g) {
+        const float v=value(e);
+        if(v<0.f) return;
+        if(v<b || (v==b && eid<bid)) { b=v; bid=eid; g=e->GetPos(); }
+    };
+    auto legacy=[&](AIFloat3& g) {
+        float b=std::numeric_limits<float>::max(); int bid=std::numeric_limits<int>::max();
+        for(const auto& kv:mgr->GetEnemyUnits()) take(kv.second,kv.first,b,bid,g);
+        return b<std::numeric_limits<float>::max();
+    };
+    // Owner 2026-12-19 (artyfield): was a loop over every enemy unit. Now the ally team's shared enemy grid: the top
+    // (and also) defs from its per-def lists, then (unless onlyTop) the other structures nearest-first by rings
+    // until no farther ring can beat the best value.
+    auto fielded=[&](AIFloat3& g) {
+        CArtyField& f=ai->GetAllyTeam()->GetArtyField();
+        f.Refresh(ai,ai->GetLastFrame(),ai->GetMilitaryManager()->GetArtySnipeInfo().fieldFrames);
+        float b=std::numeric_limits<float>::max(); int bid=std::numeric_limits<int>::max();
+        static std::vector<int> ids;
+        static const std::unordered_set<int> none;
+        f.ByDefSets((topDefs!=nullptr) ? *topDefs : none,alsoDefs,ids);
+        for(int eid:ids) take(mgr->GetEnemyUnit(eid),eid,b,bid,g);
+        if(!onlyTop) {
+            f.Rings(pos.x,pos.z,CArtyField::STATIC,[&](const std::vector<int>& ring,float lb) {
+                if(b<std::numeric_limits<float>::max() && lb*lb>b) return false;
+                for(int eid:ring) take(mgr->GetEnemyUnit(eid),eid,b,bid,g);
+                return true;
+            });
+        }
+        return b<std::numeric_limits<float>::max();
+    };
+    bool found;
+    if(!artyprof::UseField()) {
+        artyprof::Scope s(artyprof::RANGED_GHOST);
+        found=legacy(goal);
+    } else {
+        { artyprof::Scope s(artyprof::RANGED_GHOST); found=fielded(goal); }
+        if(artyprof::Verify()) {
+            AIFloat3 o=goal; bool of;
+            { artyprof::Scope s(artyprof::RANGED_GHOST,true); of=legacy(o); }
+            artyprof::Compare(artyprof::RANGED_GHOST,(of==found) && (!found || (o.x==goal.x && o.z==goal.z)));
+        }
     }
-    return best<std::numeric_limits<float>::max();
+    return found;
 }
 float CRangedEngagement::TrueReach(const AIFloat3& from,const AIFloat3& to) const
 {
@@ -709,6 +785,13 @@ float CRangedEngagement::TrueReach(const AIFloat3& from,const AIFloat3& to) cons
     for(const auto& w:caps.weapons) if(!w.fake && w.range>=maxRange*0.9f) real=std::max(real,world.Range(w,from,ground));
     return real>0.f ? real : maxRange;
 }
+// Owner 2026-12-19 (Fatboy): press_shot stands and walks inside mobile reach; static and
+// ghost porc still veto. Otherwise the old DangerSign with mobiles.
+bool CRangedEngagement::SiteDanger(const RangedPolicy& p,const AIFloat3& at) const
+{
+    return p.pressShot && pressLoaded ? world.StaticDangerSign(at,StaticMargin(p),p.pressStatic,GhostRange(p))>0
+        : world.DangerSign(at,p.safetyMargin,p.pressStatic,GhostRange(p),StaticDanger(p))>0;
+}
 bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFloat3* objective,float maxRange)
 {
     if(noMarch) return false;
@@ -717,6 +800,9 @@ bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFlo
     if(frame<marchRetryFrame) return marching && moving;   // halted at the front, or a failed path: wait
     AIFloat3 goal;
     if(objective) goal=*objective; else if(!MarchGoal(pos,goal)) return false;
+    // 12-19 arena crash (frame 333, live DLL too): an off-map ghost/assault goal read the height map out of bounds.
+    if(!std::isfinite(goal.x) || !std::isfinite(goal.z)) return false;
+    { const AIFloat3 raw=goal; CTerrainManager::CorrectPosition(goal); if(raw.SqDistance2D(goal)>64.f*64.f) return false; }   // off the map: no march
     goal.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(goal.x,goal.z);
     // Owner 2026-12-06: the stop is range_fraction of the true (height-aware) reach from here to the goal.
     if(objective) maxRange=TrueReach(pos,goal);
@@ -762,7 +848,7 @@ bool CRangedEngagement::March(CCircuitUnit* unit,const AIFloat3& pos,const AIFlo
                 return false;
             }
             if(p.marchHeavyArmy>0.f) return !HeavyArmyAt(b,p,&refused);   // owner 2026-11-24 (Centurion)
-            if(world.DangerSign(b,p.safetyMargin,p.pressStatic,GhostRange(p),StaticDanger(p))>0) { refused="danger"; return false; }
+            if(SiteDanger(p,b)) { refused="danger"; return false; }
             return true;
         };
         std::string why;   // trace only (2026-11-21 Daedalus idle): which check cut the leg
@@ -1942,6 +2028,7 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             if(s>fullScore) { fullScore=s; fullTarget=i; }
         } else if(c.mobile && d<=reach+c.radius+300.f && d<stepDist) { stepDist=d; stepTarget=i; }
     }
+    pressLoaded=!pokeWeapon || pokeReload<=frame+int(policy.pressLead*FRAMES_PER_SEC);
     const CRangedWorld::Contact* closing=nullptr;
     float urgency=0.f;
     const bool forward=std::any_of(caps.weapons.begin(),caps.weapons.end(),[](const auto& w){return w.forward;});
@@ -1955,12 +2042,25 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
         // D-294: escaping a much faster avoided contact (Tick) is futile and
         // only spends MOVEs. It remains a hazard for Safe/DangerSign below.
         if(c.def && (c.def->GetCategory()&policy.avoidCategory)) continue;
+        // Owner 2026-12-19 (Fatboy): press_shot fights a mobile that matches our reach (stepping
+        // back only leaves our own range); only one we outrange is kited.
+        // 12-19 Tzar arena: pressing through the reload lost 3 of 4 Fatboys; the press holds only
+        // while the gun is loaded (or within press_lead s of it), and the reload steps back.
+        // Owner 2026-12-19: "outrange" uses our elevation-adjusted reach to it (uphill shorter, hilltop longer).
+        if(policy.pressShot && pressLoaded && c.mobile && !c.ghost && c.groundRange>=policy.kiteBelow*TrueReach(pos,c.pos)) continue;
+        // White Fire 12-19 replay (AI 11 Fatboy 14236): Legion Hive drones (air, 280 elmo/s) kept it
+        // stepping back and forth; it cannot shoot them or outrun them. press_shot never escapes air
+        // or a contact more than twice our speed.
+        if(policy.pressShot && c.def && (c.def->IsAbleToFly() || c.def->GetSpeed()>2.f*caps.speed)) continue;
         const float d=std::sqrt(pos.SqDistance2D(c.pos));
         // Owner 2026-11-24 (Centurion D-gunned walking at a charging commander): with commander_reach_margin a
         // commander's closing speed counts our own approach too (relative velocity), so the hull turns away in time.
         const bool cmdRel=world.CommanderReach() && CRangedWorld::CommanderContact(c);
         const float closingSpeed=ranged::ClosingSpeed(P(pos),P(c.pos),cmdRel ? P(AIFloat3(c.velocity.x-ownVelocity.x,0.f,c.velocity.z-ownVelocity.z)) : P(c.velocity));
-        const float reach=hazard+(c.mobile?policy.safetyMargin:StaticMargin(policy))+closingSpeed*escapeSeconds;
+        // Owner 2026-12-18 (Fatboy): threat_in_reach. A mobile threat counts only once
+        // we stand inside its own reach: no safety margin, no closing-speed lead.
+        const float reach=(policy.threatInReach && c.mobile && !c.ghost) ? hazard
+            : hazard+(c.mobile?policy.safetyMargin:StaticMargin(policy))+closingSpeed*escapeSeconds;
         if(d<reach && reach-d>urgency) { closing=&c; urgency=reach-d; }
     }
     // Owner 2026-11-02: inside a ghost porc's reach, leave it like observed
@@ -2002,8 +2102,9 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             // outside), not a 160+ retreat out of our own range. Mobiles keep
             // the full escape.
             const bool staticStep=policy.staticMargin>=0.f && (!closing->mobile || closing->ghost);
-            const float separation=staticStep?urgency+16.f:std::max(160.f,urgency+policy.hysteresis);
-            AIFloat3 escape=pos+away*std::min(600.f,separation);
+            // Owner 2026-12-18 (Fatboy): escape_min/escape_max bound the step (default 160..600).
+            const float separation=staticStep?urgency+16.f:std::max(policy.escapeMin,urgency+policy.hysteresis);
+            AIFloat3 escape=pos+away*std::min(policy.escapeMax,separation);
             CTerrainManager::CorrectPosition(escape);
             escape.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(escape.x,escape.z);
             if(world.Safe(pos,escape,StaticMargin(policy),true,policy.pressStatic,GhostRange(policy))) {
@@ -2378,6 +2479,8 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             if (assaultGhost || GhostStructure(pos,ghostPos,&policy.topTargetDefs,policy.heavyPorcDefs.empty(),&policy.ghostHeavyDefs)) {
                 // Owner 2026-11-23: 98% of the real reach from here to the ground under the image:
                 // shorter uphill, longer from a hilltop (engine reach, same as firing sites).
+                if(!std::isfinite(ghostPos.x) || !std::isfinite(ghostPos.z)) ghostPos=pos;
+                CTerrainManager::CorrectPosition(ghostPos);   // 12-19: never read the height map off the map
                 ghostPos.y=ai->GetTerrainManager()->GetAreaData()->GetElevationAt(ghostPos.x,ghostPos.z);
                 float realReach=0.f;
                 for(const auto& w:caps.weapons) if(w.range>=maxRange*0.9f) realReach=std::max(realReach,world.Range(w,pos,ghostPos));
@@ -2447,7 +2550,7 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             if(!world.FreeSlot(id,point,spacing)) { ++slotRejected; continue; }
             if(UnknownStaticBlocks(unit,pos,point)) { ++coverageRejected; continue; }   // owner 2026-11-21
             if(!world.Safe(pos,point,StaticMargin(policy),true,policy.pressStatic,GhostRange(policy))
-                || world.DangerSign(point,policy.safetyMargin,policy.pressStatic,GhostRange(policy),StaticDanger(policy))>0.f) {
+                || SiteDanger(policy,point)) {
                 if(report && k==0) {
                     world.Nearby(point,900.f,coverageProbe);
                     for(int ci:coverageProbe) {
@@ -2492,7 +2595,7 @@ void CRangedEngagement::Update(CCircuitUnit* unit)
             // Advance, never replace an already closer position with rearward
             // staging. Slot reservations preserve spacing between the hulls.
             if (point.SqDistance2D(c.pos) >= pos.SqDistance2D(c.pos)
-                || !world.FreeSlot(id, point, spacing) || world.DangerSign(point, policy.safetyMargin, policy.pressStatic, GhostRange(policy), StaticDanger(policy)) > 0.f
+                || !world.FreeSlot(id, point, spacing) || SiteDanger(policy, point)
                 || !world.Safe(pos, point, StaticMargin(policy), true, policy.pressStatic, GhostRange(policy))
                 || UnknownStaticBlocks(unit, pos, point)
                 || !ai->GetTerrainManager()->CanMoveToPos(unit->GetArea(), point)) continue;

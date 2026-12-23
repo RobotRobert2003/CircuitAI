@@ -1,0 +1,333 @@
+{
+  "name": "defensive-intercept-centurions-comet",
+  "unit": "armstump",
+  "units": [
+    "armstump",
+    "armpw"
+  ],
+  "side": "armada",
+  "role": "FRONT",
+  "description": "Owner 2026-12-18 (Thermal Shock live): player id 0's Centurions with his commander push into two allied FRONTs; each owns a vehicle plant and a bot lab (20k metal, free energy) that only the real Commander Intercept may use. Measures how the intercept groups gather, launch and trade against 9 Centurions.",
+  "map": "Comet Catcher Remake 1.8",
+  "map_key": "comet",
+  "starts": [
+    [
+      1000,
+      1000
+    ],
+    [
+      1000,
+      2600
+    ],
+    [
+      7200,
+      1000
+    ]
+  ],
+  "camera": [
+    1950,
+    1400,
+    1050
+  ],
+  "photos": [],
+  "enemy_destination": [
+    1950,
+    1050
+  ],
+  "hold_friendly": false,
+  "command_breakdown": true,
+  "batch_spawn": true,
+  "min_spawn_spacing": 38,
+  "groups": [
+    {
+      "unit": "armvp",
+      "team": 0,
+      "count": 1,
+      "position": [
+        1350,
+        1018
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armlab",
+      "team": 0,
+      "count": 1,
+      "position": [
+        1000,
+        1300
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armlab",
+      "team": 1,
+      "count": 1,
+      "position": [
+        1183,
+        2302
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armvp",
+      "team": 1,
+      "count": 1,
+      "position": [
+        1000,
+        2300
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 4,
+      "position": [
+        1699,
+        1037
+      ],
+      "after_seconds": 10,
+      "spacing": 70,
+      "columns": 4
+    },
+    {
+      "unit": "armpw",
+      "team": 1,
+      "count": 4,
+      "position": [
+        1366,
+        2003
+      ],
+      "after_seconds": 10,
+      "spacing": 60,
+      "columns": 4
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 4,
+      "position": [
+        1950,
+        1050
+      ],
+      "after_seconds": 10,
+      "spacing": 140,
+      "columns": 4
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 3,
+      "position": [
+        1832,
+        1143
+      ],
+      "after_seconds": 10,
+      "spacing": 120,
+      "columns": 3
+    },
+    {
+      "unit": "armrad",
+      "team": 0,
+      "count": 1,
+      "position": [
+        1597,
+        1329
+      ],
+      "after_seconds": 12
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        1950,
+        1050
+      ],
+      "after_seconds": 12
+    },
+    {
+      "unit": "armcom",
+      "team": 2,
+      "count": 1,
+      "position": [
+        3450,
+        1000
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "armwar",
+      "team": 2,
+      "count": 9,
+      "position": [
+        3200,
+        1000
+      ],
+      "after_seconds": 18,
+      "spacing": 60,
+      "columns": 4
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        1848,
+        1131
+      ],
+      "after_seconds": 70,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        1895,
+        1093
+      ],
+      "after_seconds": 130,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        1848,
+        1131
+      ],
+      "after_seconds": 190,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        1895,
+        1093
+      ],
+      "after_seconds": 250,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        1848,
+        1131
+      ],
+      "after_seconds": 310,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        1895,
+        1093
+      ],
+      "after_seconds": 370,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        1848,
+        1131
+      ],
+      "after_seconds": 430,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        1895,
+        1093
+      ],
+      "after_seconds": 490,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        1848,
+        1131
+      ],
+      "after_seconds": 550,
+      "spacing": 140,
+      "columns": 2
+    }
+  ],
+  "completion_after_seconds": 720,
+  "checks": "defensive-intercept-centurions",
+  "commander_all_teams": true,
+  "commander_override_all_teams": true,
+  "commander_observation": true,
+  "height_probe": [],
+  "commander_overrides": {
+    "cloak_posture": 0,
+    "front_cloak_income": 1000000,
+    "fallback_metal": 20000,
+    "health_retreat": 0
+  },
+  "assertions": {
+    "min_kills": 0,
+    "min_shooters": 0,
+    "min_damage": 0,
+    "max_losses": 999
+  },
+  "ally_spots": "1,2",
+  "enemy_team": 2,
+  "hold_teams": [
+    2
+  ],
+  "defensive_hold_free": true,
+  "defensive_hold_teams": [
+    0,
+    1
+  ],
+  "production": true,
+  "production_teams": [
+    0,
+    1
+  ],
+  "start_metal": 20000,
+  "defensive_vehicle_seat": true,
+  "defensive_vehicle_factory": "armvp",
+  "defensive_bot_factory": "armlab",
+  "storage_scenario": "dg-intercept-centurions",
+  "fixture_coordinates": "eastward",
+  "enemy_commander_route": {
+    "approach": [
+      2250,
+      1047
+    ],
+    "retreat": [
+      2250,
+      1047
+    ],
+    "retreat_seconds": 9999
+  },
+  "defensive_motion_observation": true,
+  "defensive_priority_observation": true
+}

@@ -522,6 +522,18 @@ namespace Front {
             // for one faction bot squad (heavy, or artillery on T2BotSquadArtyShare) with a radar, two jammer and a flak
             // bot, held at the lab until complete, then moved as the artillery squad above. Off here.
             float T2BotSquadChance = 0.0f;
+            // Owner 2026-12-19: every FRONT's T2 bot lab / T2 vehicle plant queues one heavy battlegroup (heavy bot squad, or
+            // Bull/Tiger/Prometheus with jammer/radar/flak) once its artillery battlegroup is complete (departed and every
+            // order at that factory out), or at once without one (FrontArtySquad::HeavyFollow). The wait ends after
+            // T2HeavyFollowMaxWaitSeconds anyway (a stuck order).
+            bool T2HeavyFollowSquad = true;
+            int T2HeavyFollowMaxWaitSeconds = 900;
+            // Owner 2026-12-19: "have this early battlegroup set off with 2 of its heavies and 1 each of its
+            // flak-radar-jammer and have the rest catch up on the way". Those are built first; the battlegroup departs
+            // once they are out and the rest join the launched battle squad from the same factory (t2_heavy
+            // join_radius keeps walkers from pulling it back). false: it gathers whole as before.
+            bool T2HeavyFollowEarlyDeparture = true;
+            int T2HeavyFollowEarlyHeavies = 2;
             int T2BotSquadIntervalSeconds = 180;
             float T2BotSquadArtyShare = 0.5f;
             float T2BotSquadLightShare = 0.5f;    // Armada artillery rolls that make the light squad (owner, 2026-11-01)
@@ -885,6 +897,16 @@ namespace Front {
             float PorcClusterReach = 3000.0f;             // the builder must be this near the forward turret
             int PorcClusterMax = 6;                       // covered clusters at most
             int PorcClusterScanSeconds = 5;
+            // owner 2026-12-18 (Moonshine Run, AI 14: an Amputator behind two Cacophonies with the nearest enemy start
+            // 7,048 away and no enemy gun known, rebuilt after it died): a cluster gun (new, rebuilt, or T2 upgrade) is
+            // ordered only while its site faces a threat: at least PorcClusterThreatContacts armed enemy ground units
+            // (seen or radar, identified) seen within the last PorcClusterThreatRecentSeconds, or one known enemy static
+            // ground gun (seen, radar or ghost), within PorcClusterThreatRangeFraction of the gun's true (height-aware)
+            // reach from that site (owner 12-06 rule: 98%, no margin)
+            bool PorcClusterThreatGate = true;
+            int PorcClusterThreatContacts = 2;
+            int PorcClusterThreatRecentSeconds = 60;
+            float PorcClusterThreatRangeFraction = 0.98f;
             // vehicle constructors: native drops their builds inside a scouted enemy gun's reach, so they only
             // take a site outside every known enemy static ground gun's reach (+ margin)
             array<string> PorcClusterVehicleUnits = { "armcv", "corcv", "legcv", "armacv", "coracv", "legacv" };
@@ -974,7 +996,7 @@ int TacticalTradeDonorKeep = 1;            // a donor gives an idle T2 construct
             // Grunt, Pawn, Blitz, Incisor, Phobos, Alaris, Fiend, Tiger, Bull, Gunslinger, Sprinter, Banisher,
             // Welder, Hoplite, Gladiator, Mammoth (owner 2026-12-05). Each lab makes the ones it can build, in turn.
             array<string> AirEmergencyDefenseUnits = { "corak", "armpw", "armflash", "corgator", "legcen", "leghades",
-                "corpyro", "correap", "armbull", "armmav", "armfast", "corban", "armzeus", "legstr", "legaskirmtank",
+                "corpyro", "correap", "armbull", "armlatnk", "armmav", "armfast", "corban", "armzeus", "legstr", "legaskirmtank",
                 "corsumo" };
             // T3 response (owner, 2026-11-24). While an emergency this AI answers is on, its finished T3 gantries
             // (FRONT and TECH) build AirEmergencyDefenseT3Units (Razorback, Demon, Praetorian: each gantry the one

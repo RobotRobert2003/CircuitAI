@@ -426,6 +426,16 @@ namespace AirWaves {
                 AirOperations::Configure(wt, true, 5, Global::RoleSettings::Air::BomberCommanderTier);
                 // Tiered economy targets, picked the way the Liches pick theirs (AirBomberTargets).
                 AirBomberTargets::Apply(wt);
+                // Owner 2026-12-16: a ghost AFUS last seen finished, within StrikeGhostAfusRadius of the
+                // nearest bomber, is the same override as an AFUS in sight.
+                if (Global::RoleSettings::Air::StrikeGhostAfusRadius > 0.0f) {
+                    const array<string> afus = UnitHelpers::GetAllAdvancedFusionReactors();
+                    for (uint i = 0; i < afus.length(); ++i) {
+                        CCircuitDef@ d = ai.GetCircuitDef(afus[i]);
+                        if (d !is null) wt.AllowGhostImmediateDef(d);
+                    }
+                    wt.SetGhostImmediateRadius(Global::RoleSettings::Air::StrikeGhostAfusRadius);
+                }
                 // Owner 2026-12-02: after the first attack, attack the next strike-weight target in range
                 // instead of the regroup box; the AFUS handoff (StrikeImmediatePriority) stays the override.
                 if (Global::RoleSettings::Air::T2StrikeChain) {
@@ -488,7 +498,7 @@ namespace AirWaves {
                     Invariants::Violation("INV-105", "failed.raid", "AIR selected a target in an unexpired failed raid region");
             plannedCount = AirMath::OperationSize(bombers, targetMinimum, OpeningDone(), OpeningSize(),
                 plannedFront, plannedDefensive, Global::RoleSettings::Air::StrikeFirstSize);
-            if (plannedCount == 0 || FightersFor(plannedCount) > int(AirOperations::AvailableFighters())) {
+            if (plannedCount == 0 || FightersFor(plannedCount) > int(AirOperations::AvailableFighters(false, !plannedDefensive))) {
                 HoldReason(plannedCount == 0 ? "target/opening budget" : "escort budget", bombers, targetMinimum);
                 raw.Abort(); return null;
             }
@@ -654,7 +664,7 @@ namespace AirWaves {
         // D-227: base response already owns aircraft assigned to a real
         // defense target. An incompatible contact cannot veto spare bombers.
         const int bombers = int(heldBombers.getSize());
-        const int fighters = Global::RoleSettings::Air::ExperimentalBuild ? int(AirOperations::AvailableFighters()) : int(heldFighters.getSize());
+        const int fighters = Global::RoleSettings::Air::ExperimentalBuild ? int(AirOperations::AvailableFighters(false, true)) : int(heldFighters.getSize());
         if (bombers == 0) { holdSinceFrame = -1; return; }
         if (holdSinceFrame < 0) holdSinceFrame = frame;
         if (Global::RoleSettings::Air::ExperimentalBuild) {
@@ -722,10 +732,13 @@ namespace AirWaves {
             // wave's district (AirLiches), escorted only by fighters beyond this wave's own escort.
             if (!plannedDefensive && waveBombers.getSize() > 0) {
                 AirBomberTargets::Launched(cast<CAirWaveTask>(planned));
-                launchedLiches = AirLiches::LaunchWith(int(AirOperations::AvailableFighters())
+                launchedLiches = AirLiches::LaunchWith(int(AirOperations::AvailableFighters(false, true))
                     - FightersFor(int(waveBombers.getSize())), cast<CAirWaveTask>(planned));
             }
-            attached = AirOperations::AttachFighters(cast<CAirWaveTask>(planned), !plannedDefensive);
+            // owner 2026-12-16: an offensive wave takes its escort share of built fighters; the rest and every
+            // fresh fighter stay on the home screen against gunship raids (a defensive operation takes all)
+            attached = plannedDefensive ? AirOperations::AttachFighters(cast<CAirWaveTask>(planned), false)
+                : AirOperations::AttachFighters(cast<CAirWaveTask>(planned), true, FightersFor(int(waveBombers.getSize())), true);
             AirOperations::TrackBombers(planned, waveBombers);
         } else {
             _ReleaseHeld(@heldBombers, @waveBombers, @aborted, limit);

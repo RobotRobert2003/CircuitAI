@@ -36,11 +36,28 @@ The timer: Factory::AiUnitAdded / AiUnitRemoved keep the finish frame of every
 standing T2 factory; the lock holds while one of them has stood AfterT2Seconds.
 A lost T2 factory releases the lock if no other has stood that long.
 
+T1 constructor cap (owner 2026-12-18, CapT1Constructors): while the lock holds,
+every T1 bot lab and T1 vehicle plant (exempt labs too) makes only FRONT's
+commander-group T1 constructor replacement (FrontConstructors' COMMANDER seat)
+plus T1Constructors (5) more T1 constructors, from any provider. GateConstructor
+is applied to each provider's answer in the locked chain, to
+DefensiveGroups::ConstructorTask and to Factory::AiMakeTask's final answer; an
+over-budget recruit nobody holds yet is aborted. A recruit is charged once
+(deduplicated by handle) and refunded by Factory::AiTaskRemoved when it ends
+unbuilt. A new lock (a T2 factory stands again after every one fell) starts a
+new budget. While the metal bank is at CapReleaseMetalShare (90%) of storage
+(owner 2026-12-18 17:37) the cap is released: the normal routine makes T1
+constructors for build power again, uncharged; below it the cap is back.
+
 Cost: one dictionary lookup per factory ask while unlocked; locked asks run a
 handful of providers that already ran for these labs. No scans, no commands.
+The cap adds a cached def lookup per T1 constructor recruit and a scan of the
+charged list (5 + commander replacements, pruned on removal).
 
 Log (level 1): "[T1Lock] on/off ...", "[T1Lock] blocked <def> lab=<id> from <src>"
-(first time per def and lab), "[T1Lock] stat ..." every LogSeconds while on.
+(first time per def and lab), "[T1Lock] stat ..." every LogSeconds while on,
+"[T1Lock] con ..." per charged, refunded or capped T1 constructor recruit (the
+cap line first time per lab and def).
 
 ******************************************************************************/
 namespace T1FactoryLock {
@@ -53,6 +70,13 @@ namespace T1FactoryLock {
     dictionary blockedSeen;    // "lab|def" already logged
     dictionary builtByDef;     // def -> int recruits handed to locked labs
     dictionary allowedCache;   // def name -> bool
+    // T1 constructor cap (owner 2026-12-18): recruits charged this lock, with whether each is the commander seat's
+    array<IUnitTask@> charged;
+    array<bool> chargedCommander;
+    int conUsed = 0;           // non-commander T1 constructor recruits charged (refunded when they end unbuilt)
+    int conCommander = 0;      // commander-group T1 replacements let through
+    int conCapped = 0;         // T1 constructor recruits refused over the budget
+    dictionary t1ConCache;     // def name -> bool (tier 1 constructor)
 
     bool IsT2Factory(const string &in n)
     {
@@ -99,12 +123,99 @@ namespace T1FactoryLock {
         on = now;
         if (now) {
             onFrame = ai.frame;
+            charged.resize(0); chargedCommander.resize(0);   // a new lock: a new T1 constructor budget
+            conUsed = 0; conCommander = 0; conCapped = 0; conReleased = 0;
             CCircuitUnit@ f = ai.GetTeamUnit(int(parseInt(key)));
             GenericHelpers::LogUtil("[T1Lock] on min=" + (float(ai.frame) / MINUTE) + " t2="
                 + (f is null || f.circuitDef is null ? key : f.circuitDef.GetName() + " " + key), 1);
         } else {
             GenericHelpers::LogUtil("[T1Lock] off min=" + (float(ai.frame) / MINUTE) + " (no T2 factory stood "
-                + Global::T1FactoryLock::AfterT2Seconds + " s)", 1);
+                + Global::T1FactoryLock::AfterT2Seconds + " s; T1 constructor cap lifted after " + conUsed + "/"
+                + Global::T1FactoryLock::T1Constructors + " + " + conCommander + " commander replacement(s), "
+                + conCapped + " capped)", 1);
+        }
+    }
+
+    bool IsT1Constructor(const CCircuitDef@ d)
+    {
+        if (d is null) return false;
+        const string n = d.GetName();
+        bool ok = false;
+        if (t1ConCache.get(n, ok)) return ok;
+        ok = UnitHelpers::GetConstructorTier(d) == 1;
+        t1ConCache.set(n, ok);
+        return ok;
+    }
+
+    // Owner 2026-12-18 17:37: the metal bank at CapReleaseMetalShare (90%) of storage releases the cap.
+    int conReleased = 0;       // T1 constructor recruits let through uncharged by a full metal bank
+    bool releaseLogged = false;
+    bool MetalReleases()
+    {
+        const float storage = aiEconomyMgr.metal.storage;
+        const bool full = storage > 0.f && aiEconomyMgr.metal.current >= storage * Global::T1FactoryLock::CapReleaseMetalShare;
+        if (full != releaseLogged) {
+            releaseLogged = full;
+            GenericHelpers::LogUtil("[T1Lock] con cap " + (full ? "released" : "back") + ": metal " + int(aiEconomyMgr.metal.current)
+                + "/" + int(storage) + " (release at " + int(Global::T1FactoryLock::CapReleaseMetalShare * 100.f) + "%) min="
+                + (float(ai.frame) / MINUTE), 1);
+        }
+        return full;
+    }
+
+    // Room for one more non-commander T1 constructor under the cap (or no cap now).
+    bool ConstructorRoom()
+    {
+        return !Global::T1FactoryLock::CapT1Constructors || !Active() || MetalReleases()
+            || conUsed < Global::T1FactoryLock::T1Constructors;
+    }
+
+    // Owner 2026-12-18: the T1 constructor cap. t unchanged unless it is a T1 constructor recruit for a T1 ground
+    // lab while the lock holds and the budget is spent: then it is aborted (when nobody holds it yet) and null
+    // comes back. The commander seat's replacement always passes. O(charged) per T1 constructor recruit.
+    IUnitTask@ GateConstructor(CCircuitUnit@ u, IUnitTask@ t, const string &in src)
+    {
+        if (t is null || !Global::T1FactoryLock::CapT1Constructors || t2Since.getSize() == 0) return t;
+        if (u is null || u.circuitDef is null || !IsT1GroundLab(u.circuitDef.GetName())) return t;
+        const CCircuitDef@ d = _RecruitDef(t);
+        if (!IsT1Constructor(d) || t.IsDead() || !Active()) return t;
+        for (uint i = 0; i < charged.length(); ++i) if (charged[i] is t) return t;   // charged already
+        if (t.GetUnits().length() > 0) return t;   // a recruit already under way finishes
+        const bool commander = Global::AISettings::Role == AiRole::FRONT && FrontConstructors::IsCommanderSeatRecruit(t);
+        if (!commander && MetalReleases()) { ++conReleased; return t; }   // a 90% full metal bank: normal routine, uncharged
+        if (!commander && conUsed >= Global::T1FactoryLock::T1Constructors) {
+            ++conCapped;
+            const string seen = "cap|" + u.id + "|" + d.GetName();
+            if (!blockedSeen.exists(seen)) {
+                blockedSeen.set(seen, true);
+                GenericHelpers::LogUtil("[T1Lock] con capped " + d.GetName() + " lab=" + u.circuitDef.GetName() + " " + u.id
+                    + " from " + src + " used=" + conUsed + "/" + Global::T1FactoryLock::T1Constructors
+                    + " min=" + (float(ai.frame) / MINUTE), 1);
+            }
+            aiFactoryMgr.AbortTask(t);
+            return null;
+        }
+        charged.insertLast(t); chargedCommander.insertLast(commander);
+        if (commander) ++conCommander; else ++conUsed;
+        GenericHelpers::LogUtil("[T1Lock] con " + (commander ? "commander replacement " : "charged ") + d.GetName()
+            + " lab=" + u.circuitDef.GetName() + " " + u.id + " from " + src + " used=" + conUsed + "/"
+            + Global::T1FactoryLock::T1Constructors + " cmdr=" + conCommander + " min=" + (float(ai.frame) / MINUTE), 1);
+        return t;
+    }
+
+    // Factory::AiTaskRemoved: a charged recruit that ended unbuilt gives its place back. O(charged).
+    void TaskRemoved(IUnitTask@ t, bool done)
+    {
+        if (t is null || charged.length() == 0) return;
+        for (uint i = 0; i < charged.length(); ++i) {
+            if (charged[i] !is t) continue;
+            if (!done) {
+                if (chargedCommander[i]) --conCommander; else --conUsed;
+                GenericHelpers::LogUtil("[T1Lock] con refunded (ended unbuilt) used=" + conUsed + "/"
+                    + Global::T1FactoryLock::T1Constructors + " cmdr=" + conCommander, 1);
+            }
+            charged.removeAt(i); chargedCommander.removeAt(i);
+            return;
         }
     }
 
@@ -156,7 +267,11 @@ namespace T1FactoryLock {
         if (t is null || t.IsDead()) return null;
         const CCircuitDef@ d = _RecruitDef(t);
         if (d is null) return t;
-        if (AllowedDef(d)) { _Count(d); return t; }
+        if (AllowedDef(d)) {
+            @t = GateConstructor(u, t, src);   // owner 2026-12-18: the T1 constructor cap
+            if (t !is null) _Count(d);
+            return t;
+        }
         ++blockedTotal;
         const string seen = "" + u.id + "|" + d.GetName();
         if (!blockedSeen.exists(seen)) {
@@ -193,8 +308,8 @@ namespace T1FactoryLock {
         @t = Spam::FactoryMakeTask(u);
         if (t !is null) {
             const CCircuitDef@ sd = _RecruitDef(t);
-            if (sd is null || Spam::IsSpamDef(sd) || AllowedDef(sd)) return t;
-            @t = _Filter(u, t, "spam");
+            if (sd is null || Spam::IsSpamDef(sd)) return t;
+            @t = _Filter(u, t, "spam");   // constructors and rez bots kept (constructors under the cap)
             if (t !is null) return t;
         }
         @t = _Filter(u, Team::Donation::FactoryMakeTask(u), "donation");
@@ -203,11 +318,12 @@ namespace T1FactoryLock {
         if (Global::AISettings::Role == AiRole::FRONT) {
             array<string> ctors = UnitHelpers::IsT1BotLab(fname) ? UnitHelpers::GetT1BotConstructors(side)
                 : UnitHelpers::GetT1VehicleConstructors(side);
-            if (ctors.length() > 0 && UnitDefHelpers::GetUnitDefCount(ctors[0]) < FrontRecovery::MinT1Constructors()) {
+            if (ctors.length() > 0 && ConstructorRoom()
+                && UnitDefHelpers::GetUnitDefCount(ctors[0]) < FrontRecovery::MinT1Constructors()) {
                 CCircuitDef@ c = ai.GetCircuitDef(ctors[0]);
                 if (c !is null && c.IsAvailable(ai.frame)) {
-                    @t = aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::BUILDPOWER, Task::Priority::HIGH,
-                        c, u.GetPos(ai.frame), 64.f));
+                    @t = GateConstructor(u, aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::BUILDPOWER,
+                        Task::Priority::HIGH, c, u.GetPos(ai.frame), 64.f)), "recovery-min");
                     if (t !is null) { _Count(c); return t; }
                 }
             }
@@ -232,6 +348,8 @@ namespace T1FactoryLock {
             built += " " + keys[i] + "=" + c;
         }
         GenericHelpers::LogUtil("[T1Lock] stat min=" + (float(ai.frame) / MINUTE) + " sinceMin="
-            + (float(ai.frame - onFrame) / MINUTE) + " blocked=" + blockedTotal + " orders:" + (built.length() == 0 ? " none" : built), 1);
+            + (float(ai.frame - onFrame) / MINUTE) + " blocked=" + blockedTotal + " orders:" + (built.length() == 0 ? " none" : built)
+            + " | T1 cons " + conUsed + "/" + Global::T1FactoryLock::T1Constructors + " cmdr=" + conCommander
+            + " capped=" + conCapped + " metal-released=" + conReleased, 1);
     }
 }

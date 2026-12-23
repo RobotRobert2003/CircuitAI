@@ -33,6 +33,8 @@ bool GhostFireStep(CCircuitAI* circuit, CCircuitUnit* unit, const springai::AIFl
 		SGhostApproach* approach = nullptr);
 // The unit leaves this ghost until it is seen again (GhostDone for its dark period).
 void GhostFireGiveUp(CCircuitAI* circuit, CCircuitUnit* unit, int enemyId, const char* why);
+// Why a ghost image is no target any more ("dead", "seen empty", "wreck"), else nullptr (GhostGoneWhy).
+const char* GhostTargetGone(CCircuitAI* circuit, int enemyId);
 // Owner 2026-12-04: call allies (ally-team snipe registry) on the porc blocking a firing stand.
 void GhostRallyCall(CCircuitAI* circuit, const CCircuitUnit* unit, int threat, const springai::AIFloat3& pos, int frame);
 // True (and the ghost given up) once the unit has been closing on enemyId for 30 s.
@@ -87,6 +89,21 @@ public:
 private:
 	void Execute(CCircuitUnit* unit);
 	CEnemyInfo* FindTarget(CCircuitUnit* unit, const springai::AIFloat3& pos);
+	CEnemyInfo* FindTargetImpl(CCircuitUnit* unit, const springai::AIFloat3& pos, bool field);
+	// Owner 2026-12-19 (artyfield): FindTarget's map-wide list of enemies to walk to (enemyPositions) is used only
+	// by the path query in Execute, after every other step declined. The field FindTarget scans only the
+	// enemies within 1.5 x range and leaves the rest of that list to BuildPathTargets, run only when the path
+	// query is reached: the statics and priority mobiles of the shared enemy grid, judged by the same rules.
+	struct SPathTargets {
+		struct Push { int pass; int id; springai::AIFloat3 pos; };
+		bool pending = false;     // the field FindTarget left the list to BuildPathTargets
+		bool safe = true;         // FindTarget's isPosSafe branch (else: known structures out of reach)
+		bool pass1 = false;       // its ghost pass ran
+		std::vector<int> called;  // the called snipe threats it saw
+		std::vector<int> nearIds; // the candidates it judged itself (ascending)
+		std::vector<Push> nearPush;
+	} pathTargets;
+	void BuildPathTargets(CCircuitUnit* unit, const springai::AIFloat3& pos, F3Vec& out);
 	void ApplyTargetPath(const CQueryPathMulti* query);
 	void FallbackSafePos(CCircuitUnit* unit);
 	void ApplySafePos(const CQueryPathMulti* query);

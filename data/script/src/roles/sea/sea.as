@@ -11,6 +11,7 @@
 #include "../../systems/sea/sea_recovery.as"
 #include "../../systems/sea/sea_invasion.as"
 #include "../../systems/sea/sea_coast.as"
+#include "../../systems/sea/sea_picket.as"
 
 namespace RoleSea {
 
@@ -505,6 +506,13 @@ namespace RoleSea {
                 IUnitTask@ invasion=SeaInvasion::Build(builder); if (invasion !is null) return invasion;
             }
         }
+        if (builder !is null && (builder.task is null || (!builder.task.IsEnemyReclaim()
+            && builder.task.GetType()!=int(Task::Type::PLAYER) && builder.task.GetType()!=int(Task::Type::RETREAT)))) {
+            IBuilderTask@ current=cast<IBuilderTask>(builder.task);
+            if (current is null || current.IsDead() || current.GetBuildType()>=int(Task::BuildType::REPAIR)) {
+                IUnitTask@ picket=SeaPicket::Make(builder); if (picket !is null) return picket;
+            }
+        }
         if (SeaLayout::Active()) return SeaBuild::MakeTask(builder);
         if (SeaLayout::Enabled()) return SeaBuild::LegacyTask(builder);
         if (builder !is null && (builder.task is null || (!builder.task.IsEnemyReclaim()
@@ -825,7 +833,7 @@ namespace RoleSea {
         }
 
         // After seaplane (or if not required), if energy below threshold and tidal desired, enqueue tidal
-        if (wantsTidal && ei < Global::RoleSettings::Sea::TidalEnergyIncomeMinimum) {
+        if (wantsTidal && ei < SeaEconomy::TidalIncomeMinimum() && !SeaEconomy::HoldTidals()) {
             CCircuitDef@ tidal=ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(unitSide));
             if (SeaEconomy::InFlight(tidal)>=AiMax(1,Global::RoleSettings::Sea::TidalParallelProjects)) return null;
             AIFloat3 pos2 = Sea_GetObjectiveBuildPos(currentObjective, conLocation);

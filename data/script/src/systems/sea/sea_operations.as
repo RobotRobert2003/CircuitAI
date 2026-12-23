@@ -122,6 +122,9 @@ namespace SeaOperations {
                 : side=="cortex" ? "coresupp" : "legnavyscout";
             if (name==lightAssault) return false;
         }
+        // Owner 2026-12-16 (E): with an allied SEA seat on our water body, the missile/AA corvettes
+        // (armpt, corpt) muster with the fleet packet as one group instead of scouting one by one.
+        if ((name=="armpt" || name=="corpt") && SeaCombat::JointSeaActive()) return false;
         return name=="armpt" || name=="corpt" || name=="coresupp" || name=="legnavyscout";
     }
     bool NativeSurfaceDef(const CCircuitDef@ d) {

@@ -14,6 +14,7 @@
 #include "task/fighter/SquadRecovery.h"
 #include "task/static/DebugStrike.h"
 #include "task/static/StrategicTargeting.h"
+#include "control/kernel/NavalStaticRule.h"
 #include "unit/CircuitDef.h"
 #include "unit/CoreUnit.h"
 #include "util/AvailList.h"
@@ -154,6 +155,13 @@ public:
 	bool GroupSquadStaticDefence(ISquadTask* caller);
 	int CountSquadStaticDefenceShips(const ISquadTask* caller) const;
 	bool SetSquadStaticDefencePolicy(IUnitTask* task, int minimumShips, float rangeMargin);
+	// Owner 2026-12-16 (Deeploria AI 11 Argonauts vs Urchins): every naval stand-off hull of this AI
+	// against enemy armed statics (control/kernel/NavalStaticRule.h). Off until a profile sets it.
+	bool SetNavalStaticPolicy(bool enabled, bool seaOnly, float standoff, float keepOutMargin,
+		int packShips, int ghostVolleys, float engageBand);
+	const naval_static::SPolicy& GetNavalStaticPolicy() const { return navalStaticPolicy; }
+	// Owner 2026-12-17: the outranged pack gathers at a ring, then attacks with one command each.
+	bool SetNavalPackWave(float holdBand, float waveBand, int waitSeconds, int joinEngaged, int attackSeconds);
 	bool SetSquadMinimumAttackShips(IUnitTask* task, int minimumShips);
 	bool SetSquadAttackPermission(IUnitTask* task, bool enabled);
 	bool SetSquadNavalFormation(IUnitTask* task, int columns,
@@ -686,6 +694,8 @@ public:
 		// picked target is kept radar_keep_seconds after it drops out, with no stop order.
 		bool radarDriftPad = true;
 		int radarKeepFrames = 3 * 30;
+		// Owner 2026-12-19 (artyfield): the shared enemy grid is rebuilt at most this often (frames).
+		int fieldFrames = 15;
 		std::vector<int> targetingFacilityDefs;
 		mutable float radarError = 96.f;     // cached OwnRadarError (ArtilleryTask.cpp)
 		mutable int radarErrorFrame = -100000;
@@ -809,6 +819,7 @@ public:
 		// A re-sighting (radar or LOS) starts a new period: a fresh 3 (heavy) or 1.
 		std::unordered_map<int, int> ghostDone;
 		std::unordered_map<int, std::pair<int, int>> ghostCount;
+		int ghostPruneFrame = -1;  // artyfield: the ghost ledgers' live/gone entries are pruned every 10 s (was on each full scan)
 		springai::AIFloat3 spot;
 		std::unordered_map<int, int> skipUntil;  // enemy id -> frame (done prep targets, sniped threats)
 	};
@@ -1127,6 +1138,7 @@ private:
 	SCommSnipeInfo commSnipeInfo;
 	std::unordered_map<int, std::pair<int, bool>> wreckCache;
 	SArtyCommInfo artyCommInfo;
+	naval_static::SPolicy navalStaticPolicy;  // SetNavalStaticPolicy
 	SLauncherPrioInfo launcherPrioInfo;
 	std::vector<SSyncOrder> syncOrders;
 	int syncVolleySerial = 0;

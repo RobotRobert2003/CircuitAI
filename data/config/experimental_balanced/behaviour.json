@@ -24,24 +24,36 @@
 "squad_formations": {
 	// Owner 2026-11-30: the T2 squads (FRONT artillery / bot lab squads -> t2_artillery or t2_heavy,
 	// the FRONT T2 tank wave -> t2_heavy) as battle squads, triggers as coded in front_arty_squad.as / front_wave_escort.as.
+	// owner 2026-12-14: every artillery battlegroup (t1_vehicle_artillery, t2_artillery, artillery_screen,
+	// t3_artillery) fires from 98% of the true, height-aware reach (range_fraction 0.98 + true_reach 1)
+	// Owner 2026-12-16 later: artillery battlegroups (t2/t3 artillery, artillery_screen, t1_vehicle_artillery, t2_fatboy, t3_rush*) retreat only while a gun is being hit: "no_retreat": 1 turns any withdraw (outnumbered, momentum, losses) into attack/advance, except "guns_hurt_seconds": 3 = a gun damaged in the last 3 s starts a 300-500 elmo pull-back leg (also the shelled pull), except tanky guns of 5000+ max health ("guns_hurt_tanky_health": Daedalus 16500, Myrmidon 9200, Vanguard 8500, Fatboy 7800, Catapult 6100), which never pull back; break_size 0 keeps them on until the guns are dead. Owner 2026-12-18: only when the light guns lose 5% of their combined health within 3 s ("guns_hurt_fraction": 0.05; lost guns count at their last health), and then only a short 200-elmo step ("guns_hurt_leg"), no shelled pull-out.
 	"t2_artillery": {
 		"screen": ["armbull", "armzeus", "armfboy", "armmav", "corcan", "corsumo", "correap", "leginc", "legaheattank", "legstr"],
 		"utility": ["armjam", "armseer", "armyork", "armmark", "armaser", "armaak", "coreter", "corvrad", "corsent", "corvoyr", "corspec", "coraak",
 			"legavjam", "legavrad", "legvflak", "legaradk", "legajamk", "legadvaabot"],
 		"artillery": ["armmanni", "armmart", "armmerl", "armsnipe", "armsptk", "cormart", "corban", "corvroc", "cormort",
 			"legamcluster", "legmed", "legavroc", "legsrail", "leghrk"],
-		"utility_ahead": 110, "screen_ahead": 130, "spacing": 80, "row_width": 480, "row_depth": 72,
+		// owner 2026-12-19: the screen stands closer in front of the guns, as t3_rush_close (each lead about 2/3: stack 240 -> 160,
+		// guns trail 160 -> 105, utility 100 -> 65, pace_tolerance 220 -> 145 so the screen does not run ahead of slow guns)
+		"utility_ahead": 75, "screen_ahead": 85, "spacing": 80, "row_width": 480, "row_depth": 72,
 		// owner 2026-12-06 (Delta Siege Dry: "artillery fires from range and retreats only on real danger"): hold and
 		// fire on anything in reach, walk the last elmos to an enemy we outrange (fire_first/fire_approach, see t1_vehicle_artillery)
 		"fire_first": 1, "fire_approach": 250, "fire_hold_seconds": 16,
-		"utility_trail": 100, "artillery_trail": 160,   // owner 2026-11-30: utility and guns trail the heavies where they stand
-		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"utility_trail": 65, "artillery_trail": 105,   // owner 2026-11-30: utility and guns trail the heavies where they stand
+		"range_fraction": 0.98, "screen_range_fraction": 0.9, "min_screen_distance": 96, "true_reach": 1,
 		"threat_radius": 1600, "engage_radius": 2200, "static_weight": 1.5,
 		"advantage_enter": 1.2, "advantage_exit": 0.7,
-		"pace_step": 300, "pace_tolerance": 220, "wait_seconds": 20, "repath": 64, "withdraw_step": 500,
+		"pace_step": 300, "pace_tolerance": 145, "wait_seconds": 20, "repath": 64, "withdraw_step": 500,
 		"withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
-		"momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0.4,
-		"break_size": 3, "size_max": 32, "merge_radius": 1500, "home_radius": 1200,
+		"momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0,
+		// owner 2026-12-16 (Tartar Steppe AI 12: the Artillery Screen walked ~2,450 elmos home at 21:29 with no enemy near, on a
+		// losing trade ledger): no momentum fall-back; it presses on down its lane and pulls back 300-500 elmos only from an
+		// armed force of 2.5 x its own value (BattleSquads.h overwhelm_ratio, as t1_vehicle_artillery / t2_fatboy)
+		"no_retreat": 1, "guns_hurt_seconds": 3, "guns_hurt_tanky_health": 5000, "guns_hurt_fraction": 0.05, "guns_hurt_leg": 200, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		// owner 2026-12-19: the lane porc squad sets off early and its later members walk in from the lab: recruits farther
+		// than 1,200 from the squad do not pull its centre or rows back (BattleSquads.h join_radius, as artillery_screen)
+		"join_radius": 1200,
+		"break_size": 0, "size_max": 32, "merge_radius": 1500, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1500, "period": 1, "log": 1
 	},
 	"t2_heavy": {
@@ -56,6 +68,9 @@
 		"pace_step": 300, "pace_tolerance": 220, "wait_seconds": 20, "repath": 64, "withdraw_step": 500,
 		"withdraw_screen_delay": 2, "order_min_seconds": 4,
 		"momentum_prior": 600, "momentum_half_life": 120,
+		// owner 2026-12-19: the FRONT heavy battlegroup sets off with 2 heavies, radar, jammer and flak; the rest walk in
+		// from the factory: recruits farther than 1,200 from the squad do not pull it back (BattleSquads.h join_radius)
+		"join_radius": 1200,
 		"break_size": 2, "size_max": 32, "merge_radius": 1500, "home_radius": 1200, "period": 1, "log": 1,
 		// owner 2026-11-25: half the heavy squads dive through the front for the enemy backline, eco first
 		"dive_chance": 0.5,
@@ -67,24 +82,47 @@
         "range_fraction": 0.98, "spacing": 64, "row_depth": 64,
         "pace_tolerance": 200, "repath": 24, "period": 0.5,
         "intercept_patrol_seconds": 600, "intercept_patrol_radius": 120,
+        // owner 2026-12-18 (Moonshine arena): keep the commander as the target while a member reaches within 200 of
+        // it (Stout shoots 350), not only its exact spot: a vehicle FRONT dropped the intercept on a hill top
+        "intercept_reach_radius": 200,
+        // owner 2026-12-19 (Moonshine replay-copy arena): a commander standing up to 1500 behind its push (the
+        // human's held its hill ~950-1200 behind 12-22 Centurions) still has those attackers as escorts, so it
+        // becomes an intercept target. The script's ContactRadius (1000) stays for everything else.
+        "intercept_contact_radius": 1500,
         // owner 2026-12-06 (Forge): a wider fan round the commander, sideways D-gun dodges and real ATTACK windows
         "intercept_fan": 2.2, "intercept_dodge": 90, "intercept_dodge_seconds": 3,
         "intercept_attack_cycle": 6, "intercept_attack_seconds": 2.5,
+        "intercept_spotters": 5, "intercept_spotter_sight": 0.8,
         // owner 2026-12-11: spacing moves at most once per 10 s per hull; attack moves at the normal rate
         "intercept_move_cap_seconds": 10,
         "sea_depth": 10,
+        // owner 2026-12-14 (Rock Jungle AI 14): never sit under outranging fire (BattleSquads.h shelled_*): held at
+        // the rally the group pulls out of reach after 12 s (script launches at 8 s when strong enough); launched, it
+        // charges the shooter when the metal round it is under 1.5 x ours, else stands 150 outside its reach;
+        // each charge/pull holds 15 s
+        "shelled_seconds": 8, "shelled_window": 10, "shelled_pull_seconds": 12, "shelled_step_seconds": 15,
+        "shelled_charge_ratio": 1.5, "shelled_margin": 150,
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "ignored_cover": ["armllt", "corllt", "leglht"]
     },
     "brush_guard": {
         "range_fraction": 0.98, "spacing": 56, "row_depth": 56,
         "sea_depth": 10,
+        // owner 2026-12-14 (Rock Jungle AI 14): never sit under outranging fire (BattleSquads.h shelled_*): held at
+        // the rally the group pulls out of reach after 12 s (script launches at 8 s when strong enough); launched, it
+        // charges the shooter when the metal round it is under 1.5 x ours, else stands 150 outside its reach;
+        // each charge/pull holds 15 s
+        "shelled_seconds": 8, "shelled_window": 10, "shelled_pull_seconds": 12, "shelled_step_seconds": 15,
+        "shelled_charge_ratio": 1.5, "shelled_margin": 150,
         "pace_tolerance": 140, "repath": 24, "period": 0.5,
         "merge_radius": 0, "break_size": 0, "size_max": 64,
         "engage_radius": 2200, "brush_angle": 0.65, "brush_seconds": 14,
         "breakthrough_ratio": 1.8, "commander_priority": 0.25,
         // owner 2026-12-06: brush guard answers any no-commander push, any tier
         "brush_any_tier": 1,
+        // owner 2026-12-18 (White Fire Remake AI 15, T2 push): 3+ units worth 2000+ metal (e.g. 3 Bulls) are a push
+        // too, before there are BrushMinEnemies of them (DefensiveSquads.cpp Pressure)
+        "brush_min_metal": 2000, "brush_min_metal_count": 3,
         // owner 2026-12-07 (Tartar Steppe order flood): seek enemies within seek_radius; every hull gets one block
         // engagement MOVE into its reach of the target (re-sent at most every engage_move_seconds), every other
         // move at most once per move_cap_seconds (DefensiveSquads.cpp, BattleSquads.h move_cap_seconds)
@@ -97,6 +135,10 @@
         "advantage_enter": 0.5,
         // owner 2026-12-06: several trading passes; the next pass starts once every hull is back to 90%
         "brush_loss": 0.2, "brush_hurt": 0.65, "repair_done": 0.9,
+        // owner 2026-12-18 (All That Simmers, 9 Demons ran from 10k then 2.6k metal): at 2.5 x the armed ground
+        // metal near the site a pass fights through losses (peels only under brush_hurt); at 3 x and median health
+        // 0.75 repair ends at once and the rally is not pushed home (BattleSquads.h cut_hold_ratio)
+        "cut_hold_ratio": 2.5, "repair_skip_ratio": 3, "repair_skip_health": 0.75,
         "repair_behind": 500, "heavy_margin": 100, "guard_radius": 500,
         "heavy_porc": ["armanni", "cordoom", "legbastion", "armamb", "cortoast", "legacluster"],
             "artillery": ["armsam", "cormist", "legrail", "legbar", "armjanus", "corlevlr", "leghelios", "armlatnk", "corsala", "legaskirmtank", "armmart", "corgol", "legmed", "legamcluster"],
@@ -123,22 +165,52 @@
     // priorities from its reach; everything else screens in front and fires at what is in range. Its factories add
     // the owner's artillery/ranged list (DefensiveGroups::ScreenArtillery). Unlisted types rank by role.
     "artillery_screen": {
+        // owner 2026-12-14 (Rock Jungle AI 14): never sit under outranging fire (BattleSquads.h shelled_*): held at
+        // the rally the group pulls out of reach after 12 s (script launches at 8 s when strong enough); launched, it
+        // charges the shooter when the metal round it is under 1.5 x ours, else stands 150 outside its reach;
+        // each charge/pull holds 15 s
+        "shelled_seconds": 8, "shelled_window": 10, "shelled_pull_seconds": 12, "shelled_step_seconds": 15,
+        "shelled_charge_ratio": 1.5, "shelled_margin": 150,
         "screen": ["armfboy", "corgol", "corsumo", "leginc", "legaheattank", "legbart", "armbull", "armzeus", "armmav",
             "corcan", "correap", "legstr", "legshot"],
         "utility": ["armjam", "armseer", "armyork", "armmark", "armaser", "armaak", "coreter", "corvrad", "corsent", "corvoyr", "corspec", "coraak",
             "legavjam", "legavrad", "legvflak", "legaradk", "legajamk", "legadvaabot"],
         "artillery": ["armmart", "armmanni", "armmerl", "armsnipe", "corvroc", "cormart", "corban", "cortrem", "cormort", "corhrk",
             "leginf", "leghrk", "legsrail", "legamcluster", "legavroc", "legmed", "legbar", "legrail", "armsptk"],
-        "utility_ahead": 110, "screen_ahead": 130, "spacing": 72, "row_width": 520, "row_depth": 72,
+        // owner 2026-12-19: the screen stands closer in front of the guns, as t3_rush_close (each lead about 2/3: stack 240 -> 160,
+        // guns trail 160 -> 105, utility 100 -> 65, pace_tolerance 220 -> 145 so the screen does not run ahead of slow guns)
+        "utility_ahead": 75, "screen_ahead": 85, "spacing": 72, "row_width": 520, "row_depth": 72,
         "fire_first": 1, "fire_approach": 250, "fire_hold_seconds": 16,
-        "utility_trail": 100, "artillery_trail": 160,
-        "range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96, "true_reach": 1,
+        "utility_trail": 65, "artillery_trail": 105,
+        "range_fraction": 0.98, "screen_range_fraction": 0.9, "min_screen_distance": 96, "true_reach": 1,
         "threat_radius": 1600, "engage_radius": 2200, "seek_radius": 2200, "static_weight": 1.5,
         "advantage_enter": 1.2, "advantage_exit": 0.7,
-        "pace_step": 300, "pace_tolerance": 220, "wait_seconds": 20, "repath": 64, "withdraw_step": 500,
+        "pace_step": 300, "pace_tolerance": 145, "wait_seconds": 20, "repath": 64, "withdraw_step": 500,
         "withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
-        "momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0.4,
+        "momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0,
+        // owner 2026-12-16 (Tartar Steppe AI 12: the Artillery Screen walked ~2,450 elmos home at 21:29 with no enemy near, on a
+        // losing trade ledger): no momentum fall-back; it presses on down its lane and pulls back 300-500 elmos only from an
+        // armed force of 2.5 x its own value (BattleSquads.h overwhelm_ratio, as t1_vehicle_artillery / t2_fatboy)
+        "no_retreat": 1, "guns_hurt_seconds": 3, "guns_hurt_tanky_health": 5000, "guns_hurt_fraction": 0.05, "guns_hurt_leg": 200, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
         "sea_depth": 10,
+        // owner 2026-12-16 (Salt Reef AI 14: guns got a MOVE every 2-3 s from three movers, drove ~10 km for <1.1 km
+        // gained): the squad alone moves its guns, keeps its aim 15 s, turns only past 25 degrees, keeps each gun's
+        // target in reach (priority fire without STOP, no walk-ins after mobiles), fire-at-will once, and sends
+        // only slots the member's own move type can reach; corrections at most every 15 s (BattleSquads.h)
+        "squad_guns": 1, "aim_lock_seconds": 15, "facing_deadband": 25, "fire_lock": 1, "fire_state_seconds": 0,
+        "reachable_slots": 1, "correction_seconds": 15,
+        // owner 2026-12-16 (Rock Jungle AI 13: aimed 9 minutes at targets across a lake): no aim whose land route
+        // is over 1.75 x the straight line beyond 600 elmos (BattleSquads.h max_detour; the default of every template)
+        "max_detour": 1.75, "detour_min_distance": 600,
+        // owner 2026-12-18 (Forge AI 15: 4 Starlight + 4 Ambassador dithered ~6 min; "advantages are not seized quickly"):
+        // with no_retreat above: an enemy is a threat only once a gun stands inside its true reach, a lost aim is kept
+        // 10 s, a stalled squad is re-sent. Shelling is judged by our longest gun, strategic shooters (reach over 2,500) and unseen spots
+        // past seek_radius are ignored, the gun line holds while the aim is in reach (moves forward at once, sideways or
+        // back at most every correction_seconds), and recruits farther than 1,200 from the squad walk in without
+        // pulling it back (BattleSquads.h)
+        "static_reach_margin": 0, "mobile_reach_margin": 0, "target_memory_seconds": 10, "stall_seconds": 30,
+        // owner 2026-12-18: a gun with a seen enemy inside its full true reach is not moved; it stops and fires (fire_hold_ground)
+        "fire_hold_ground": 1, "shelled_by_guns": 1, "shelled_max_reach": 2500, "gun_line_hold": 1, "join_radius": 1200,
         "break_size": 0, "size_max": 96, "merge_radius": 0, "home_radius": 1200,
         "ghost_margin": 50, "ghost_max_range": 1500, "period": 1, "log": 1
     },
@@ -146,21 +218,24 @@
 	// Shellshocker/Wolverine/Barrage/Lance stand, the T1 vehicle plant adds 5 Blitz/Incisor/Helios as the screen and
 	// 1 Whistler/Lasher (AA, middle) or, for Legion, 1 Lance (AA and long range, with the artillery).
 	"t1_vehicle_artillery": {
-		"screen": ["armflash", "corgator", "leghades", "leghelios"],
+		// owner 2026-12-18: the second wave's medium tanks (Stout, Brute, Decurion) screen too
+		"screen": ["armflash", "corgator", "leghades", "leghelios", "armstump", "corraid", "leggat"],
 		"utility": ["armsam", "cormist"],
 		"artillery": ["armart", "corwolv", "legbar", "legrail"],
-		"utility_ahead": 80, "screen_ahead": 80, "spacing": 64, "row_width": 400, "row_depth": 64,
-		"utility_trail": 90, "artillery_trail": 140,
+		// owner 2026-12-19: the screen stands closer in front of the guns, as t3_rush_close (each lead about 2/3: stack 160 -> 110,
+		// guns trail 140 -> 95, utility 90 -> 60, pace_tolerance 200 -> 135, screen_leash 200 -> 135)
+		"utility_ahead": 55, "screen_ahead": 55, "spacing": 64, "row_width": 400, "row_depth": 64,
+		"utility_trail": 60, "artillery_trail": 95,
 		"range_fraction": 0.98, "screen_range_fraction": 0.9, "min_screen_distance": 80,
 		"threat_radius": 1400, "engage_radius": 1900, "static_weight": 1.5,
 		"advantage_enter": 1.2, "advantage_exit": 0.7,
-		"pace_step": 300, "pace_tolerance": 200, "wait_seconds": 20, "repath": 64, "withdraw_step": 450,
+		"pace_step": 300, "pace_tolerance": 135, "wait_seconds": 20, "repath": 64, "withdraw_step": 450,
 		"withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
 		"momentum_prior": 300, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0,
 		// owner 2026-12-05: bombard from 98% of the terrain-adjusted reach (range_fraction), the screen within
 		// screen_leash of the guns, withdraw only from 2.5 x our value (overwhelm_ratio), porc counted only
 		// while it reaches the guns (static_reach_margin, set below)
-		"overwhelm_ratio": 2.5, "screen_leash": 200,
+		"no_retreat": 1, "guns_hurt_seconds": 3, "guns_hurt_tanky_health": 5000, "guns_hurt_fraction": 0.05, "guns_hurt_leg": 200, "overwhelm_ratio": 2.5, "screen_leash": 135,
 		// owner 2026-12-06: close to range, fire, and pull back only 300-500 elmos from where the guns stood
 		"withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
 		// owner 2026-12-06 (live 12-05: 50-81% of squad time advancing with nothing in engage radius, attack and
@@ -180,7 +255,7 @@
 		// is the true, height-aware one between the two positions (true_reach: longer downhill, shorter uphill), and an
 		// enemy counts as a threat only once a gun stands exactly inside its reach (both margins 0)
 		"true_reach": 1, "static_reach_margin": 0, "mobile_reach_margin": 0,
-		"break_size": 3, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
+		"break_size": 0, "size_max": 24, "merge_radius": 1200, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},
 	// Owner 2026-12-05: heavy rocket artillery escort (systems/production/rocket_arty_escort.as). Once 3 of our
@@ -233,22 +308,24 @@
 		"screen": ["armfboy"],
 		"utility": ["armmark", "armaser", "armaak"],
 		"artillery": ["armsnipe"],
-		"utility_ahead": 90, "screen_ahead": 100, "spacing": 80, "row_width": 400, "row_depth": 72,
-		"utility_trail": 100, "artillery_trail": 160,
+		// owner 2026-12-19: the screen stands closer in front of the guns, as t3_rush_close (each lead about 2/3: stack 190 -> 125,
+		// guns trail 160 -> 105, utility 100 -> 65, pace_tolerance 220 -> 145, screen_leash 250 -> 165)
+		"utility_ahead": 60, "screen_ahead": 65, "spacing": 80, "row_width": 400, "row_depth": 72,
+		"utility_trail": 65, "artillery_trail": 105,
 		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 90,
 		"threat_radius": 1600, "engage_radius": 2200, "static_weight": 1.5,
 		"advantage_enter": 1.2, "advantage_exit": 0.7,
-		"pace_step": 300, "pace_tolerance": 220, "wait_seconds": 20, "repath": 64, "withdraw_step": 450,
+		"pace_step": 300, "pace_tolerance": 145, "wait_seconds": 20, "repath": 64, "withdraw_step": 450,
 		"withdraw_screen_delay": 2, "withdraw_rear_delay": 0, "advance_rear_delay": 0, "attack_rear_delay": 0, "order_min_seconds": 4,
 		"momentum_prior": 600, "momentum_half_life": 120, "momentum_press": 0.5, "momentum_caution": 0.5, "momentum_fall_back": 0,
 		// the T1 artillery group levers (owner 2026-12-05/06): overwhelm-only withdrawal, 300-500 pull-back, seek and fire first
-		"overwhelm_ratio": 2.5, "screen_leash": 250,
+		"no_retreat": 1, "guns_hurt_seconds": 3, "guns_hurt_tanky_health": 5000, "guns_hurt_fraction": 0.05, "guns_hurt_leg": 200, "overwhelm_ratio": 2.5, "screen_leash": 165,
 		"withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
 		"seek_radius": 2600, "target_memory_seconds": 10, "ghost_target_seconds": 40, "ghost_ignore_seconds": 120,
 		"ghost_fire": 1, "stall_seconds": 30,
 		"fire_first": 1, "fire_approach": 300, "fire_hold_seconds": 20,
 		"true_reach": 1, "static_reach_margin": 0, "mobile_reach_margin": 0,
-		"break_size": 2, "size_max": 24, "merge_radius": 1500, "home_radius": 1200,
+		"break_size": 0, "size_max": 24, "merge_radius": 1500, "home_radius": 1200,
 		"ghost_margin": 50, "ghost_max_range": 1200, "period": 1, "log": 1
 	},
 	"t3_rush": {
@@ -265,7 +342,16 @@
 		"pace_step": 300, "pace_tolerance": 240, "wait_seconds": 25, "repath": 72, "withdraw_step": 600,
 		"withdraw_screen_delay": 2, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
-		"break_size": 3, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
+		// owner 2026-12-16 (Tartar Steppe: no momentum fall-back, same as the lane artillery groups; overwhelm-only pull-back)
+		"momentum_fall_back": 0, "no_retreat": 1, "guns_hurt_seconds": 3, "guns_hurt_tanky_health": 5000, "guns_hurt_fraction": 0.05, "guns_hurt_leg": 200, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		// owner 2026-12-16 (Tartar Steppe AI 8: 5 Daedalus + 5 Myrmidons "attacked" contacts up to 2,800 away, twice the
+		// Myrmidons' reach, re-picked the target every second, got a MOVE every 2-3 s and crept ~100 elmos per 30 s): no lane,
+		// it marches on the nearest valid enemy (not air, sea, or a mobile of 150 metal or less), held 60 s; attacks only
+		// within the guns' reach x range_fraction + 250; keeps its aim 15 s, turns past 25 degrees only, fire-at-will once
+		"hunt": 1, "hunt_spam_cost": 150, "hunt_hold_seconds": 60, "engage_reach": 250,
+		"aim_lock_seconds": 15, "facing_deadband": 25, "fire_state_seconds": 0,
+		// owner 2026-12-16: on until the guns are dead (break_size 0: never walks home broken)
+		"break_size": 0, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
 		"ghost_margin": 50, "ghost_max_range": 1800, "period": 1, "log": 1
 	},
 	// Owner 2026-12-12: "the razorback/vanguard and shiva/catapult t3 battlegroups have the razorbacks and shivas
@@ -288,7 +374,16 @@
 		"pace_step": 300, "pace_tolerance": 160, "wait_seconds": 25, "repath": 72, "withdraw_step": 600,
 		"withdraw_screen_delay": 2, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
-		"break_size": 3, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
+		// owner 2026-12-16 (Tartar Steppe: no momentum fall-back, same as the lane artillery groups; overwhelm-only pull-back)
+		"momentum_fall_back": 0, "no_retreat": 1, "guns_hurt_seconds": 3, "guns_hurt_tanky_health": 5000, "guns_hurt_fraction": 0.05, "guns_hurt_leg": 200, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		// owner 2026-12-16 (Tartar Steppe AI 8: 5 Daedalus + 5 Myrmidons "attacked" contacts up to 2,800 away, twice the
+		// Myrmidons' reach, re-picked the target every second, got a MOVE every 2-3 s and crept ~100 elmos per 30 s): no lane,
+		// it marches on the nearest valid enemy (not air, sea, or a mobile of 150 metal or less), held 60 s; attacks only
+		// within the guns' reach x range_fraction + 250; keeps its aim 15 s, turns past 25 degrees only, fire-at-will once
+		"hunt": 1, "hunt_spam_cost": 150, "hunt_hold_seconds": 60, "engage_reach": 250,
+		"aim_lock_seconds": 15, "facing_deadband": 25, "fire_state_seconds": 0,
+		// owner 2026-12-16: on until the guns are dead (break_size 0: never walks home broken)
+		"break_size": 0, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
 		"ghost_margin": 50, "ghost_max_range": 1800, "period": 1, "log": 1
 	},
 	// Owner 2026-12-12 later: "make it so daedalus don't get so far ahead of the myrmidons they screen for". Legion's
@@ -310,7 +405,16 @@
 		"pace_step": 300, "pace_tolerance": 160, "wait_seconds": 25, "repath": 72, "withdraw_step": 600,
 		"withdraw_screen_delay": 2, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
-		"break_size": 3, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
+		// owner 2026-12-16 (Tartar Steppe: no momentum fall-back, same as the lane artillery groups; overwhelm-only pull-back)
+		"momentum_fall_back": 0, "no_retreat": 1, "guns_hurt_seconds": 3, "guns_hurt_tanky_health": 5000, "guns_hurt_fraction": 0.05, "guns_hurt_leg": 200, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		// owner 2026-12-16 (Tartar Steppe AI 8: 5 Daedalus + 5 Myrmidons "attacked" contacts up to 2,800 away, twice the
+		// Myrmidons' reach, re-picked the target every second, got a MOVE every 2-3 s and crept ~100 elmos per 30 s): no lane,
+		// it marches on the nearest valid enemy (not air, sea, or a mobile of 150 metal or less), held 60 s; attacks only
+		// within the guns' reach x range_fraction + 250; keeps its aim 15 s, turns past 25 degrees only, fire-at-will once
+		"hunt": 1, "hunt_spam_cost": 150, "hunt_hold_seconds": 60, "engage_reach": 250,
+		"aim_lock_seconds": 15, "facing_deadband": 25, "fire_state_seconds": 0,
+		// owner 2026-12-16: on until the guns are dead (break_size 0: never walks home broken)
+		"break_size": 0, "size_max": 24, "merge_radius": 2000, "home_radius": 1500,
 		"ghost_margin": 50, "ghost_max_range": 1800, "period": 1, "log": 1
 	},
 	// pure heavy: Titan / Juggernaut / Sol Invictus in front, radar, jammer and flak trailing them
@@ -340,13 +444,15 @@
 		// fire on anything in reach, walk the last elmos to an enemy we outrange (fire_first/fire_approach, see t1_vehicle_artillery)
 		"fire_first": 1, "fire_approach": 250, "fire_hold_seconds": 16,
 		"utility_trail": 120, "artillery_trail": 220,
-		"range_fraction": 0.95, "screen_range_fraction": 0.9, "min_screen_distance": 96,
+		"range_fraction": 0.98, "screen_range_fraction": 0.9, "min_screen_distance": 96, "true_reach": 1,
 		"threat_radius": 2400, "engage_radius": 3000, "static_weight": 1.5,
 		"advantage_enter": 1.1, "advantage_exit": 0.6,
 		"pace_step": 300, "pace_tolerance": 260, "wait_seconds": 25, "repath": 80, "withdraw_step": 600,
 		"withdraw_screen_delay": 2, "order_min_seconds": 5,
 		"momentum_prior": 2000, "momentum_half_life": 180,
-		"break_size": 2, "size_max": 16, "merge_radius": 2000, "home_radius": 1500,
+		// owner 2026-12-16 (Tartar Steppe AI 12: artillery groups press on): no momentum fall-back, overwhelm-only pull-back
+		"momentum_fall_back": 0, "no_retreat": 1, "guns_hurt_seconds": 3, "guns_hurt_tanky_health": 5000, "guns_hurt_fraction": 0.05, "guns_hurt_leg": 200, "overwhelm_ratio": 2.5, "withdraw_min": 300, "withdraw_max": 500, "withdraw_hold_seconds": 16,
+		"break_size": 0, "size_max": 16, "merge_radius": 2000, "home_radius": 1500,
 		"ghost_margin": 50, "ghost_max_range": 2000, "period": 1, "log": 1
 	},
 	// superheavy (owner 2026-11-29): a 6-10 heavy T3 wave, Titan (+ Thor) / Juggernaut / Sol Invictus, utility trailing
@@ -2365,7 +2471,7 @@
 				"fire_state": 2,   // owner 2026-12-01: Fatboys fire at will always (always_fire_at_will keeps the ranged controller open)
 				"role": ["assault", "heavy"],
 				"attribute": ["ranged"],
-				"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.94, "spacing": 144, "safety_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "stage_when_blocked": true, "avoid_categories": "GROUNDSCOUT", "evasion_limit": 1.5, "press_static": 1, "commander_priority": 8},
+				"ranged": {"always_fire_at_will": true, "ghost_porc_range": 3000, "target_mode": "skirmish", "range_fraction": 0.98, "spacing": 144, "safety_margin": 0, "static_margin": 48, "reaction_seconds": 1.0, "move_min_seconds": 1, "target_min_seconds": 1, "prefer_heavy": false, "stage_when_blocked": true, "avoid_categories": "GROUNDSCOUT", "evasion_limit": 1.5, "press_static": 1, "commander_priority": 8, "threat_in_reach": true, "escape_min": 64, "escape_max": 200, "press_shot": true, "kite_below": 0.85, "press_lead": 1.5},   // owner 2026-12-18: 98% true reach; a mobile threat counts only inside its own reach; escape steps 64-200 (one reload walk); 12-19 press_shot: mobiles never veto a firing site, only one we outrange (<85%) is kited; press_lead 1.5: the press holds only with the gun loaded (or 1.5 s from it), the reload steps back
 				"threat": {"air": 0.0, "surf": 0.0, "water": 0.0, "default": 0.0},
 				"power": 1.0
 			},

@@ -90,8 +90,12 @@ namespace TechGrowth {
         return u !is null && ((SeatsOn() && (u.id==afusId || u.id==converterId)) || TechBuild::IsDedicatedAirCon(u));
     }
     bool Exclusive(CCircuitUnit@ u) {
-        return Global::AISettings::Role==AiRole::TECH && Global::RoleSettings::Tech::EcoSeatsExclusive
-            && Global::RoleSettings::Tech::ExperimentalBuild && EcoSeat(u);
+        if(Global::AISettings::Role!=AiRole::TECH || !Global::RoleSettings::Tech::EcoSeatsExclusive
+            || !Global::RoleSettings::Tech::ExperimentalBuild || !EcoSeat(u)) return false;
+        // Owner 2026-12-15: while the T2 heavy rush holds the AFUS, the AFUS seat and the D-108 air AFUS
+        // builder are ordinary builders (no AFUS to build or help); the converter seat stays its own.
+        if(TechHeavyRush::HoldsAfus() && (u.id==afusId || u.id==TechBuild::airAfusId)) return false;
+        return true;
     }
     // Rows a seat holder may take: its own construction, its seat, the support turret for its site,
     // and the rush's chain while the nuke rush runs (eco.growth/air.dedicated are skipped then).
@@ -260,6 +264,7 @@ namespace TechGrowth {
         if(floats && afusIdleSince<0) afusIdleSince=ai.frame;
         string why;
         if(fusionOwed) why="first fusion owed";
+        else if(TechHeavyRush::HoldsAfus()) why="heavy rush holds the AFUS";
         else if(!TechBuild::CanStartAfus(afus)) why="AFUS commitment";
         else if(floats && !funded && !stalled) why="not funded, floating "+((ai.frame-afusIdleSince)/SECOND)+" of "
             +Global::RoleSettings::Tech::EcoSeatFloatStallSeconds+" s";
@@ -348,7 +353,7 @@ namespace TechGrowth {
         if(Builder::EnergyBuildTask !is null && !Builder::EnergyBuildTask.IsDead())
             return Note(seat,u,"helps the energy project"+flags,
                 Builder::EnqueueAssistEnergy(Task::Priority::HIGH,30*SECOND,Global::RoleSettings::Tech::EnergyFocusMaxAssists));
-        string afusWhy=afus is null?"no def":(!TechBuild::CanStartAfus(afus)?"AFUS commitment":(!TechBuild::EnergyAllowed(afusName)?"energy not allowed":"no AFUS site"));
+        string afusWhy=afus is null?"no def":TechHeavyRush::HoldsAfus()?"heavy rush holds the AFUS":(!TechBuild::CanStartAfus(afus)?"AFUS commitment":(!TechBuild::EnergyAllowed(afusName)?"energy not allowed":"no AFUS site"));
         return Note(seat,u,"waits ("+afusWhy+")"+flags,null);
     }
     IUnitTask@ Work(CCircuitUnit@ u, const EcoPlanner::State@ state, CCircuitUnit@ project) {

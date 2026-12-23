@@ -17,15 +17,18 @@ int main() {
     assert(!Advancing(stopped,{0,0},{1000,0},.4f,100,2700)); // outside our boundary
     stopped.victimPos={350,0}; stopped.firstPos={500,0};
     assert(Advancing(stopped,{0,0},{1000,0},.4f,100,2700));
-    // A sustained force of unchanged size is not a growing push. Growth must
-    // persist and advance, and loss of the force invalidates its old strength.
+    // Owner 2026-12-18: a force that keeps its strength for the sustain window is admitted, growing or not.
+    // It must advance, and loss of over half the force (or no sample for 2 x sustain) restarts the clock.
     Growth g;
     assert(!g.Observe(8,0,900,true));
-    assert(!g.Observe(8,900,900,true));
-    assert(!g.Observe(9,901,900,false));
-    assert(g.Observe(10,930,900,true));
-    assert(!g.Observe(2,960,900,true));
-    assert(!g.Observe(12,5000,900,true));
+    assert(!g.Observe(8,899,900,true));
+    assert(g.Observe(8,900,900,true));       // unchanged size, held 900 frames: admitted
+    assert(!g.Observe(2,960,900,true));      // lost over half: restarts
+    assert(!g.Observe(12,5000,900,true));    // stale: restarts
+    Growth g2;
+    assert(!g2.Observe(9,0,900,false));
+    assert(!g2.Observe(9,901,900,false));     // not advancing: never admitted
+    assert(g2.Observe(9,930,900,true));
     ForceMemory force;
     force.members[42]=100;
     assert(force.Contains(42,200,2700)); // same force after a coarse rebin
@@ -57,6 +60,12 @@ int main() {
     assert(CutPass(10,8,.99f,.2f,.65f));
     assert(CutPass(10,10,.64f,.2f,.65f));
     assert(!CutPass(0,0,1.f,.2f,.65f));
+    // 12-18: small passes are not cut with nothing lost; one loss still cuts them.
+    assert(!CutPass(2,2,1.f,.2f,.65f));
+    assert(!CutPass(4,4,1.f,.2f,.65f));
+    assert(CutPass(2,1,1.f,.2f,.65f));
+    assert(CutPass(5,4,1.f,.2f,.65f));
+    assert(CutPass(9,8,1.f,.2f,.65f));   // unchanged: 9 x 0.2 = 1.8 allows one loss
     assert(WaitForCohesion(500.f,300.f,180.f,56.f));
     assert(!WaitForCohesion(500.f,300.f,20.f,56.f)); // projected crater slot reached
     assert(!WaitForCohesion(200.f,300.f,180.f,56.f)); // ordinary compact formation

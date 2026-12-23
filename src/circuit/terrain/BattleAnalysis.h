@@ -98,13 +98,18 @@ public:
 	// Owner 2026-11-19 (lolcannon terrain blockers): the main weapon's low cannon arc from a
 	// muzzle `muzzle` elmos over the ground at `from` to the ground at `to` (the engine's
 	// low-trajectory solution from the def's projectile speed and gravity, map gravity when
-	// it has none). Only the rising half (muzzle to apex, or the target if it comes first)
-	// is tested, every `step` elmos (>= 8, the heightmap's own square). Returns 0 clear,
+	// it has none). The whole flight is tested since 2026-12-14 (before: only the rising half,
+	// muzzle to apex), every `step` elmos (>= 8, the heightmap's own square). Returns 0 clear,
 	// > 0 the 2-D distance from `from` of the first sample whose ground stands above the
 	// shell, -1 no low solution (out of reach for that height), -2 not a cannon.
-	// O(apex / step) heightmap reads, early exit on the first block.
 	float CannonArcBlock(const CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to,
 		float muzzle, float step) const;
+	// Owner 2026-12-14: the whole flight, rising and falling half (gun to 32 elmos before the target), with
+	// `clearance` elmos kept between the shell and the ground (16), except on the last 96 elmos before the
+	// target, where the shell comes down onto the target's ground. CannonArcBlock calls it with clearance 0.
+	// O(dist / step) heightmap reads, early exit on the first block.
+	float CannonArcBlockClear(const CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to,
+		float muzzle, float step, float clearance) const;
 	float HeightAbove(const springai::AIFloat3& pos, float radius) const;  // height minus the ring's mean at radius
 	// Owner 2026-11-24 (Swirly Rock: AI 8 Tzars and Daedalus kept going for a Persecutor on a
 	// high cliff their shots can't reach): predictive reachability, asked BEFORE a target is
@@ -139,6 +144,20 @@ public:
 	// The same test from one stand on the ground (its height-aware reach x fraction, then the shot).
 	bool CanHitFrom(CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& target,
 		float targetAim, float fraction = 1.f);
+	// Owner 2026-12-16 (Rock Jungle, AI 11 Arquebus 2810 at 21-22 min: held on a Nano Turret and an LLT
+	// 814-835 elmos out, range 850, with no terrain test): flat-trajectory main weapons (railguns,
+	// lasers, beams, lightning, rifles; ShotMode LINE) get the engine's straight-ray test before a
+	// battlegroup or a range-keeping route holds them on a target.
+	bool IsFlatShot(CCircuitDef* cdef) { return MainShotModel(cdef).mode == ShotMode::LINE; }
+	// Only the shot (no range test): the ray from the shooter's aim point at `from` to the target's aim point.
+	bool ShotClearFrom(CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& target, float targetAim);
+	// A ground stand from which `cdef` hits `target`: rings at fraction x its height-aware reach and
+	// in to 40% of it, the stand nearest `from` within maxMove that the hull can stand on and get to
+	// (CanStandAt + CanMoveToPos of `area`) with a clear shot. False: none, or this frame's budget
+	// (4 fresh searches) is spent. Cached per def, 32-elmo target cell and 128-elmo shooter cell for 10 s.
+	// O(rings x bearings) candidates, at most 40 shot tests of distance/8 heightmap reads each.
+	bool FindShotStand(CCircuitDef* cdef, terrain::SArea* area, const springai::AIFloat3& from,
+		const springai::AIFloat3& target, float targetAim, float fraction, float maxMove, springai::AIFloat3& out);
 
 	// --- routes and chokes
 	void ClearSources() { sources.clear(); }
@@ -195,6 +214,14 @@ public:
     // Owning team of an enemy contact while it is in LOS, else -1 (allied
     // contacts and radar-only blips). Read once per snapshot; no extra scan.
     int GetSeaForceTeam(int i) const { return i>=0 && i<int(seaForces.size()) ? seaForces[i].team : -1; }
+    // Unidentified surface radar blips on water (no UnitDef known yet), filled by
+    // GetSeaForceCount() on the same frame. Kept apart from seaForces so no
+    // existing consumer changes. Velocity in elmos per frame (engine units).
+    int GetSeaBlipCount() const { return int(seaBlips.size()); }
+    int GetSeaBlipId(int i) const { return i>=0 && i<int(seaBlips.size()) ? seaBlips[i].id : -1; }
+    int GetSeaBlipBody(int i) const { return i>=0 && i<int(seaBlips.size()) ? seaBlips[i].body : -1; }
+    springai::AIFloat3 GetSeaBlipPos(int i) const { return i>=0 && i<int(seaBlips.size()) ? seaBlips[i].pos : springai::AIFloat3(-1.f,0.f,-1.f); }
+    springai::AIFloat3 GetSeaBlipVel(int i) const { return i>=0 && i<int(seaBlips.size()) ? seaBlips[i].vel : springai::AIFloat3(0.f,0.f,0.f); }
 	int GetAirContactCount() const { return static_cast<int>(airContacts.size()); }
     int GetAirContactId(int index) const { return index >= 0 && static_cast<size_t>(index) < airContacts.size() ? airContacts[index].id : -1; }
 	springai::AIFloat3 GetAirContactPos(int index) const;
@@ -390,6 +417,18 @@ public:
 	float GetLaneFront(int i) const;    // share where enemy threat begins, -1 when none
 	int GetLaneHeat(int i) const;       // paths merged into it
 	bool IsPassable(const springai::AIFloat3& pos, int cls) const;
+	// Owner 2026-12-16 (Rock Jungle AI 13: a battlegroup aimed across a lake reachable only by a long bypass):
+	// land travel distance in elmos on the lane grid from the nearest of `from`, for lane class cls (8 neighbours,
+	// no diagonal corner slip, flat cost per elmo; a start on a closed cell is moved to the nearest open cell
+	// within 2 cells). Unreached cells hold FLT_MAX; empty when the grid or class is missing. O(N log N), N cells.
+	void LandDistance(const std::vector<springai::AIFloat3>& from, int cls, std::vector<float>& dist) const;
+	// The distance field's value at `pos`: its own cell, else the nearest open reached cell within 2 cells plus the
+	// step to it. -1 when nothing near it was reached. O(25).
+	float LandDistanceAt(const std::vector<float>& dist, const springai::AIFloat3& pos) const;
+	// Owner 2026-12-16 (retreat by land): from `from`, `length` elmos down the field (each step to the neighbour
+	// nearest its source, no diagonal corner slip), the centre of the cell reached; at the source when it is
+	// nearer than `length`. Invalid (x -1) when nothing near `from` was reached. O(length / cell).
+	springai::AIFloat3 LandDescend(const std::vector<float>& dist, const springai::AIFloat3& from, float length) const;
 	std::vector<springai::AIFloat3> GetLaneRoute(int lane, const springai::AIFloat3& from, int cls) const;
 
 private:
@@ -397,6 +436,8 @@ private:
     struct NavalForce { springai::AIFloat3 pos; float cost; int id, defId, flags, body; int team = -1; };
     std::vector<NavalForce> navalForces;
     std::vector<NavalForce> seaForces;
+    struct SeaBlip { springai::AIFloat3 pos, vel; int id, body; };
+    std::vector<SeaBlip> seaBlips;
     int seaForceFrame = -100000;
     unsigned int groundPublication = 0, waterWeaponPublication = ~0u;
     int waterWeaponFrame = -100000;
@@ -519,6 +560,9 @@ private:
 	std::unordered_map<int, ShotModel> shotModels;
 	std::unordered_map<std::uint64_t, std::pair<int, ShotReach>> shotReachCache;   // key -> (until frame, result)
 	int shotReachFrame = -1, shotReachFresh = 0, shotReachPurge = 0;
+	struct ShotStand { int until = 0; bool found = false; springai::AIFloat3 pos; };
+	std::unordered_map<std::uint64_t, ShotStand> shotStandCache;   // owner 2026-12-16 FindShotStand
+	int shotStandFrame = -1, shotStandFresh = 0, shotStandPurge = 0;
 	mutable std::unordered_map<int, weapon_reach::Ballistics> mainBallistics;   // def id -> its main weapon's range constants (immutable defs)
 
 	void EnsureGrid();

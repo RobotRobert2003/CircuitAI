@@ -24,6 +24,20 @@ namespace BattleSquads {
     // LaneSampleStep elmos.
     float LaneAhead = 700.0f;
     float LaneSampleStep = 400.0f;
+    // Owner 2026-12-18 (live Tartar, AI 15's artillery squad parked at a lane spike on the top edge): the
+    // squad's place on its lane is searched from LaneTrackBack behind its last place to LaneTrackAhead
+    // ahead (read every second), so it never jumps back across a lane that folds (0: it only moves on);
+    // more than LaneTrackSlack farther from that stretch than from the lane's nearest point (withdrawn,
+    // sent home, a new lead member), it takes the nearest point again. LaneTrackAhead 0 = off.
+    float LaneTrackBack = 0.0f;
+    float LaneTrackAhead = 1500.0f;
+    float LaneTrackSlack = 400.0f;
+    // Owner 2026-12-18: log a squad whose goal stayed put this long (lead member, lane place, order); 0 = off.
+    int GoalHeldLogSeconds = 60;
+    // Owner 2026-12-18: a squad's lane place is its native anchor's when that lies on the lane ahead of the
+    // lead member's place (at most LaneAhead + LaneAnchorLead ahead of it, within LaneTrackSlack of the lane).
+    bool LaneFromAnchor = true;
+    float LaneAnchorLead = 300.0f;
     // Owner 2026-12-03: lane chaining. A squad whose leading member comes within ChainArriveRadius
     // of the end of the lane it attacks (its own lane, a lane it switched to, or a chained lane)
     // then attacks, one after another, the other ground lanes near it: nearest first (distance from
@@ -41,6 +55,16 @@ namespace BattleSquads {
     float ChainCorridorMinWidth = 64.0f;
     int ChainRetrySeconds = 15;
     int ChainRevisitSeconds = 180;
+    // Owner 2026-12-16 circuitous routes (Rock Jungle AI 13: an Artillery Screen of 9 Blitz and 13 more took
+    // the allied lane nearest it in a straight line, across a lake, and stood on its own shore for 9 minutes):
+    // a lane, lane entry or chained lane the squad reaches only by a land route (its least capable ground move
+    // type on the lane grid) over LaneMaxDetour x the straight line, the line floored at LaneDetourMinDistance,
+    // is not assisted. TrackNearestLane takes the lane nearest by land among the others, else our own lane, else
+    // none (the objective fallback); the lane switch and the chain skip such lanes; a squad whose place on its
+    // lane is across water joins the lane where it reaches it by land; press-on picks the enemy start nearest by
+    // land. 0 = off. The native squads skip circuitous aims too (behaviour.json max_detour).
+    float LaneMaxDetour = 1.5f;
+    float LaneDetourMinDistance = 800.0f;
     // Owner 2026-11-29: squad utility (systems/production/squad_utility.as). Every T3 squad gets
     // UtilityEach radar, UtilityEach jammer and UtilityEach flak from a T2 ground lab (bot lab: bot
     // ones, vehicle plant: vehicle ones; ours first, else an allied BARb's, asked by message and

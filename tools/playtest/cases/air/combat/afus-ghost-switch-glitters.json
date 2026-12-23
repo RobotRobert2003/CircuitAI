@@ -1,0 +1,15 @@
+{
+  "name":"afus-ghost-switch-glitters",
+  "description":"Owner 2026-12-16: a near AFUS ringed by advanced converters and storages; a second AFUS about 1600 away is seen once by a Beholder (a Guard kills it) and then stays a ghost. After the near AFUS the wave should bomb the far AFUS, not the ring.",
+  "map":"All That Glitters v2.2.3", "checks":"air_afus_handoff", "visibility":"radar", "bomber_only":true, "priority_targets":{"armafus":true,"corafus":true,"legafus":true}, "priority_radius":1800, "aircraft":[{"unit":"$t2","count":24,"team":0,"once":true}], "refill_seconds":30,
+  "targets":[
+    {"unit":"armafus","count":1,"position":[3000,8000],"once":true},
+    {"unit":"armmmkr","count":4,"position":[2600,7700],"once":true},
+    {"unit":"armmmkr","count":4,"position":[2600,8300],"once":true},
+    {"unit":"armestor","count":4,"position":[3300,7700],"once":true},
+    {"unit":"armestor","count":4,"position":[3300,8300],"once":true},
+    {"unit":"armafus","count":1,"position":[4450,8750],"once":true,"recon":false}
+  ],
+  "defenses":[{"unit":"corllt","count":1,"position":[4450,8350],"once":true}],
+  "sensors":[{"unit":"armeyes","count":1,"team":0,"position":[4450,8500],"once":true}]
+}

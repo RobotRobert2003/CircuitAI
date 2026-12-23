@@ -1,0 +1,333 @@
+{
+  "name": "defensive-intercept-centurions-glitters",
+  "unit": "corraid",
+  "units": [
+    "corraid",
+    "corak"
+  ],
+  "side": "cortex",
+  "role": "FRONT",
+  "description": "Owner 2026-12-18 (Thermal Shock live): player id 0's Centurions with his commander push into two allied FRONTs; each owns a vehicle plant and a bot lab (20k metal, free energy) that only the real Commander Intercept may use. Measures how the intercept groups gather, launch and trade against 9 Centurions.",
+  "map": "All That Glitters v2.2.3",
+  "map_key": "glitters",
+  "starts": [
+    [
+      4000,
+      2400
+    ],
+    [
+      3061,
+      1967
+    ],
+    [
+      4000,
+      9800
+    ]
+  ],
+  "camera": [
+    3800,
+    1400,
+    4000
+  ],
+  "photos": [],
+  "enemy_destination": [
+    3800,
+    4000
+  ],
+  "hold_friendly": false,
+  "command_breakdown": true,
+  "batch_spawn": true,
+  "min_spawn_spacing": 38,
+  "groups": [
+    {
+      "unit": "corvp",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3957,
+        2747
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "corlab",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3728,
+        2274
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "corlab",
+      "team": 1,
+      "count": 1,
+      "position": [
+        3181,
+        2296
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "corvp",
+      "team": 1,
+      "count": 1,
+      "position": [
+        3333,
+        2093
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "corraid",
+      "team": 0,
+      "count": 4,
+      "position": [
+        3913,
+        3095
+      ],
+      "after_seconds": 10,
+      "spacing": 70,
+      "columns": 4
+    },
+    {
+      "unit": "corak",
+      "team": 1,
+      "count": 4,
+      "position": [
+        3300,
+        2625
+      ],
+      "after_seconds": 10,
+      "spacing": 60,
+      "columns": 4
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 4,
+      "position": [
+        3800,
+        4000
+      ],
+      "after_seconds": 10,
+      "spacing": 140,
+      "columns": 4
+    },
+    {
+      "unit": "corwin",
+      "team": 0,
+      "count": 3,
+      "position": [
+        3778,
+        3852
+      ],
+      "after_seconds": 10,
+      "spacing": 120,
+      "columns": 3
+    },
+    {
+      "unit": "armrad",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3734,
+        3555
+      ],
+      "after_seconds": 12
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        3800,
+        4000
+      ],
+      "after_seconds": 12
+    },
+    {
+      "unit": "armcom",
+      "team": 2,
+      "count": 1,
+      "position": [
+        3579,
+        6248
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "armwar",
+      "team": 2,
+      "count": 9,
+      "position": [
+        3550,
+        6000
+      ],
+      "after_seconds": 18,
+      "spacing": 60,
+      "columns": 4
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        3781,
+        3871
+      ],
+      "after_seconds": 70,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        3790,
+        3931
+      ],
+      "after_seconds": 130,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        3781,
+        3871
+      ],
+      "after_seconds": 190,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        3790,
+        3931
+      ],
+      "after_seconds": 250,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        3781,
+        3871
+      ],
+      "after_seconds": 310,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        3790,
+        3931
+      ],
+      "after_seconds": 370,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        3781,
+        3871
+      ],
+      "after_seconds": 430,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        3790,
+        3931
+      ],
+      "after_seconds": 490,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "cormex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        3781,
+        3871
+      ],
+      "after_seconds": 550,
+      "spacing": 140,
+      "columns": 2
+    }
+  ],
+  "completion_after_seconds": 720,
+  "checks": "defensive-intercept-centurions",
+  "commander_all_teams": true,
+  "commander_override_all_teams": true,
+  "commander_observation": true,
+  "height_probe": [],
+  "commander_overrides": {
+    "cloak_posture": 0,
+    "front_cloak_income": 1000000,
+    "fallback_metal": 20000,
+    "health_retreat": 0
+  },
+  "assertions": {
+    "min_kills": 0,
+    "min_shooters": 0,
+    "min_damage": 0,
+    "max_losses": 999
+  },
+  "ally_spots": "1,2",
+  "enemy_team": 2,
+  "hold_teams": [
+    2
+  ],
+  "defensive_hold_free": true,
+  "defensive_hold_teams": [
+    0,
+    1
+  ],
+  "production": true,
+  "production_teams": [
+    0,
+    1
+  ],
+  "start_metal": 20000,
+  "defensive_vehicle_seat": true,
+  "defensive_vehicle_factory": "corvp",
+  "defensive_bot_factory": "corlab",
+  "storage_scenario": "dg-intercept-centurions",
+  "fixture_coordinates": "eastward",
+  "enemy_commander_route": {
+    "approach": [
+      3810,
+      4300
+    ],
+    "retreat": [
+      3810,
+      4300
+    ],
+    "retreat_seconds": 9999
+  },
+  "defensive_motion_observation": true,
+  "defensive_priority_observation": true
+}

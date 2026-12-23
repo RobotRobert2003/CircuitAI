@@ -16,6 +16,9 @@
 
 #include "Feature.h"
 #include "FeatureDef.h"
+#include "Log.h"
+
+#include <algorithm>
 
 namespace circuit {
 
@@ -37,6 +40,7 @@ CEnergyManager::~CEnergyManager()
 void CEnergyManager::ParseGeoSpots()
 {
 	std::vector<AIFloat3> spots;
+	int geoCount = 0, outside = 0, terrain = 0, twins = 0;
 
 	CCircuitDef* geoDef = circuit->GetEconomyManager()->GetSideInfo().geoDef;
 	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
@@ -52,19 +56,32 @@ void CEnergyManager::ParseGeoSpots()
 		if (!isGeo) {
 			continue;
 		}
+		++geoCount;
 		// TODO: if( !TM->waterIsHarmful || cb->GetElevation(position.x,position.z) >= 0 ) ?
 		AIFloat3 pos = feature->GetPosition();
 //		CTerrainManager::SnapPosition(pos);  // IBuilderTask::SetBuildPos uses CTerrainManager::Pos2BuildPos(cdef, position)
 		const unsigned x1 = int(pos.x) / SQUARE_SIZE - (xsize / 2), x2 = x1 + xsize;
 		const unsigned z1 = int(pos.z) / SQUARE_SIZE - (zsize / 2), z2 = z1 + zsize;
-		if ((x1 < x2) && (x2 < width) && (z1 < z2) && (z2 < height) &&
-			terrainMgr->CanBeBuiltAt(geoDef, pos))
-		{
+		if (!((x1 < x2) && (x2 < width) && (z1 < z2) && (z2 < height))) {
+			++outside;
+			circuit->LOG("[GeoScan] vent %i,%i outside the map", int(pos.x), int(pos.z));
+		} else if (!terrainMgr->CanBeBuiltAt(geoDef, pos)) {
+			++terrain;
+			circuit->LOG("[GeoScan] vent %i,%i refused by terrain", int(pos.x), int(pos.z));
+		} else if (std::any_of(spots.begin(), spots.end(), [&pos](const AIFloat3& s) { return s.SqDistance2D(pos) < SQUARE(SQUARE_SIZE * 2); })) {
+			// Some maps place each vent twice (map file and LuaGaia featureplacer:
+			// All That Simmers, Delta Siege Dry); keep one spot per vent.
+			++twins;
+		} else {
 			spots.push_back(pos);
 		}
 	}
+	const int featureCount = static_cast<int>(features.size());
 	utils::free_clear(features);
 
+	// One line per process (the vents are read once, at the first AI's init).
+	circuit->LOG("[GeoScan] %i features, %i geo vents, %i outside, %i refused by terrain, %i twins, %i spots",
+			featureCount, geoCount, outside, terrain, twins, static_cast<int>(spots.size()));
 	energyData->Init(std::move(spots));
 }
 

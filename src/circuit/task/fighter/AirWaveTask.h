@@ -135,6 +135,10 @@ public:
     // Owner 2026-12-04: when any are given, the in-flight handoff (TryImmediateStrike) considers only
     // these defs, at these priorities, instead of the AllowStrikeDef weights; the wind block goes first.
     void AllowImmediateDef(CCircuitDef* def, float priority);
+    // Owner 2026-12-16: a ghost (out of LOS) of one of these defs, last seen finished, within the radius of
+    // the nearest bomber counts as in sight for the in-flight handoff; every other gate is unchanged. 0 = off.
+    void SetGhostImmediateRadius(float radius);
+    void AllowGhostImmediateDef(CCircuitDef* def);
     void AddSearchPoint(const springai::AIFloat3& point);
     int GetBomberCount() const;
     int GetTargetsDestroyed() const { return targetsDestroyed; }
@@ -270,6 +274,7 @@ private:
     float immediateStrikePriority = 0.f;
     float immediateStrikeRadius = 0.f;
     float immediateKillPasses = 0.f;
+    float ghostImmediateRadius = 0.f;
     float repickMaxPasses = 0.f;
     float repickPassPenalty = 0.f;
     float repickOverScale = 1.f;
@@ -313,6 +318,10 @@ private:
     springai::AIFloat3 assemblyPos;
     std::map<int, float> allowedStrikeDefs;
     std::map<int, float> immediateDefs;
+    std::set<int> ghostImmediateDefs;
+    std::set<int> ghostHandedOff;  // ghosts the handoff took once; never again this wave
+    int ghostTargetId = -1;        // the ghost handoff victim, while it stays unseen
+    int ghostHandoffFrame = -1;
     std::set<int> operationBomberDefs;
     std::vector<springai::AIFloat3> operationRoute;
     std::set<int> completedTargets;

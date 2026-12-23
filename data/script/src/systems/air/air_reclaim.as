@@ -88,13 +88,32 @@ namespace AirReclaim {
         if(AirThinHome::IsT1Converter(unit.circuitDef)) return 0.0f; // a converter makes no energy; retiring it frees its draw
         return aiEconomyMgr.GetEnergyMake(unit.circuitDef);
     }
+    // Owner 2026-12-16 (Rock Jungle, AI 8): from 21 to 23 min the energy bank sat full
+    // (~13.2k of 13.6k) while converters ate the surplus, so pull ran at income (3,840 vs
+    // 3,777 E/s) and every wind and solar failed the margin test; no T1 energy was reclaimed
+    // from 20:49 to 33:29. Converters only run on surplus and throttle when energy falls,
+    // so while the bank floats their draw is not counted against a retirement.
+    // O(1): two def counts.
+    float ReclaimPull()
+    {
+        const float pull = aiEconomyMgr.energy.pull;
+        if (!Global::RoleSettings::Air::ReclaimIgnoresConverterDraw || aiEconomyMgr.energy.storage <= 0.0f
+            || AirEconomy::bankE < aiEconomyMgr.energy.storage * Global::RoleSettings::Air::FloatingEnergyFraction) return pull;
+        const string side = Global::AISettings::Side;
+        CCircuitDef@ t1 = ai.GetCircuitDef(UnitHelpers::GetEnergyConverterNameForSide(side));
+        CCircuitDef@ adv = ai.GetCircuitDef(UnitHelpers::GetAdvEnergyConverterNameForSide(side));
+        float draw = 0.0f;
+        if (t1 !is null) draw += float(t1.count) * aiEconomyMgr.GetEnergyUse(t1);
+        if (adv !is null) draw += float(adv.count) * aiEconomyMgr.GetEnergyUse(adv);
+        return AiMax(0.0f, pull - draw);
+    }
     bool CandidateFits(CCircuitUnit@ unit, float pendingOutput, float pendingRefund) {
         // A T1 converter makes no energy and frees its draw when retired, so the energy
         // margin never applies (Glitters 2026-11-13: pull ran at income and every T1
         // converter failed the margin test); only the refund must fit the metal storage.
         if (AirThinHome::IsT1Converter(unit.circuitDef))
             return aiEconomyMgr.metal.storage - aiEconomyMgr.metal.current >= pendingRefund + unit.circuitDef.costM;
-        return AirMath::EnergyRetirementFits(AirEconomy::energy,aiEconomyMgr.energy.pull,
+        return AirMath::EnergyRetirementFits(AirEconomy::energy,ReclaimPull(),
             Output(unit),pendingOutput,AirThinHome::ReclaimMargin(),
             aiEconomyMgr.metal.current,aiEconomyMgr.metal.storage,unit.circuitDef.costM,pendingRefund);
     }

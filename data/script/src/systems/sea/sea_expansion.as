@@ -192,11 +192,57 @@ namespace SeaExpansion {
         const string key="sea.worker."+u.id;
         int job=aiTerrainMgr.GetLayoutInt(key,-1);
         if (job<0 || job>2) {
-            job=SeaMath::WorkerGroup(jobCounts[0],jobCounts[1],jobCounts[2]);
+            job=SeaMath::ExpansionWorkerGroup(jobCounts[0],jobCounts[1],jobCounts[2],
+                Global::RoleSettings::Sea::ExpansionFirstWorkers,WantedWorkers());
         }
         jobs.set(""+u.id,job); ++jobCounts[job];
         aiTerrainMgr.SetLayoutInt(key,job);
         GenericHelpers::LogUtil("[SEA][Worker] ship="+u.id+" job="+job,1);
+    }
+    // Owner 2026-12-16: our half of the water, shared by the expansion workforce and the
+    // forward-mex fleet rally. Starts never move, so callers pass the two lists once.
+    bool OnOurHalf(const AIFloat3 &in p,const array<AIFloat3>@ allies,const array<AIFloat3>@ enemies,float share) {
+        if (allies is null || enemies is null || allies.length()==0 || enemies.length()==0) return false;
+        float allySq=1e30f, enemySq=1e30f;
+        for (uint i=0;i<allies.length();++i) allySq=AiMin(allySq,MapHelpers::SqDist(p,allies[i]));
+        for (uint i=0;i<enemies.length();++i) enemySq=AiMin(enemySq,MapHelpers::SqDist(p,enemies[i]));
+        return SeaMath::OnOurHalf(allySq,enemySq,share);
+    }
+    // Water mex spots on our half of the home water without a mex of ours: refreshed every
+    // 10 s, O(S x starts) for S map metal spots; read on constructor adds and yard asks.
+    int openSpots=0;
+    int openSpotsFrame=-100000;
+    int OpenWaterSpots() {
+        if (ai.frame-openSpotsFrame<10*SECOND) return openSpots;
+        openSpotsFrame=ai.frame; openSpots=0;
+        const AIFloat3 home=Factory::primaryT1Shipyard is null ? Global::Map::StartPos
+            : Factory::primaryT1Shipyard.GetPos(ai.frame);
+        const int body=aiBattle.WaterBody(home,false);
+        if (body<0) return 0;
+        array<AIFloat3> allies=Lanes::AllyStarts();
+        array<AIFloat3> enemies=Lanes::EnemyStarts();
+        const int spotCount=ai.GetMetalSpotCount();
+        for (int i=0;i<spotCount;++i) {
+            const AIFloat3 p=ai.GetMetalSpot(i);
+            if (p.x<0 || aiBattle.WaterBody(p,false)!=body || aiEconomyMgr.IsOwnMex(p)) continue;
+            if (OnOurHalf(p,allies,enemies,Global::RoleSettings::Sea::FleetRallyForwardShare)) ++openSpots;
+        }
+        return openSpots;
+    }
+    // Expansion ships wanted now: the first ExpansionFirstWorkers always, then until
+    // ExpansionWorkforceSeconds one per ExpansionSpotsPerWorker open spots, capped.
+    int WantedWorkers() {
+        const int first=AiMax(1,Global::RoleSettings::Sea::ExpansionFirstWorkers);
+        const int per=Global::RoleSettings::Sea::ExpansionSpotsPerWorker;
+        if (per<=0 || ai.frame>=Global::RoleSettings::Sea::ExpansionWorkforceSeconds*SECOND) return first;
+        const int open=OpenWaterSpots();
+        return AiMin(AiMax(first,Global::RoleSettings::Sea::ExpansionWorkerCap),AiMax(first,(open+per-1)/per));
+    }
+    int ExpansionWorkers() { return jobCounts[0]; }
+    // The workforce wants one more T1 construction ship for expansion (one at a time).
+    bool WantsWorker() {
+        if (!Active() || Global::RoleSettings::Sea::ExpansionSpotsPerWorker<=0) return false;
+        return jobCounts[0]<WantedWorkers();
     }
     bool SafeApproach(const AIFloat3 &in from, const AIFloat3 &in to) {
         if (!ClearOfEnemies(to)) return false;
@@ -410,7 +456,7 @@ namespace SeaExpansion {
             const int spotCount=ai.GetMetalSpotCount();
             for (int i=0;i<spotCount;++i) {
                 const AIFloat3 p=ai.GetMetalSpot(i);
-                if (p.x<0 || aiEconomyMgr.MexSpotOwner(p)!=ai.teamId || (aiEconomyMgr.MexTheatre(p)&2)==0) continue;
+                if (p.x<0 || aiEconomyMgr.MexSpotOwner(p)!=ai.teamId || ((aiEconomyMgr.MexTheatre(p)&2)==0 && aiEconomyMgr.MexSpotRule(p)!=11)) continue;  // 11: sea-lane island (owner 2026-12-16)
                 owned.insertLast(p); distance.insertLast(MapHelpers::SqDist(from,p));
             }
             // Insertion sort, nearest first; a few dozen owned spots at most.

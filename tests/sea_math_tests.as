@@ -139,6 +139,14 @@ void test_main_fleet_wave_grows_from_actual_committed_ship_count() {
     Check(SeaMath::FleetWaveMinimum(0,5,2)==5);
     Check(SeaMath::FleetWaveMinimum(3,5,2)==5);
     Check(SeaMath::FleetWaveMinimum(11,5,2)==13);
+    Check(SeaMath::FleetWaveMinimum(68,5,0)==5);   // growth 0: fixed minimum, no ratchet
+    Check(SeaMath::TierTwoWaveMinimum(true,7,2,0)==2);
+    Check(SeaMath::FleetStrengthAllowsAttack(0.0f,1000.0f,.9f));
+    Check(SeaMath::FleetStrengthAllowsAttack(900.0f,1000.0f,.9f));
+    Check(!SeaMath::FleetStrengthAllowsAttack(901.0f,1000.0f,.9f));
+    Check(!SeaMath::FleetStrengthAllowsAttack(10.0f,0.0f,.9f));
+    Check(SeaMath::FleetStrengthAllowsAttack(5000.0f,1000.0f,0.0f));
+    Check(SeaMath::FleetStrengthAllowsAttack(-2147483648.0f,1000.0f,.9f));
 }
 void test_missile_ship_waits_for_ten_completed_frontline_t2() {
     Check(SeaMath::MissileShipProductionReady(0,0));
@@ -730,6 +738,29 @@ void test_worker_groups_rotate_and_replace_missing_lead() {
     Check(SeaMath::WorkerGroup(2,1,1)==1);
     Check(SeaMath::WorkerGroup(2,2,1)==2);
     Check(SeaMath::WorkerGroup(0,2,2)==0);
+}
+void test_expansion_worker_group_leads_with_expansion() {
+    // first=wanted=1 matches the even split
+    for (int e=0;e<4;++e) for (int n=0;n<4;++n) for (int c=0;c<4;++c)
+        Check(SeaMath::ExpansionWorkerGroup(e,n,c,1,1)==SeaMath::WorkerGroup(e,n,c));
+    // two expansion ships, then one energy and one conversion ship
+    Check(SeaMath::ExpansionWorkerGroup(0,0,0,2,2)==0);
+    Check(SeaMath::ExpansionWorkerGroup(1,0,0,2,2)==0);
+    Check(SeaMath::ExpansionWorkerGroup(2,0,0,2,2)==1);
+    Check(SeaMath::ExpansionWorkerGroup(2,1,0,2,2)==2);
+    Check(SeaMath::ExpansionWorkerGroup(2,1,1,2,2)==0);
+    // open spots want more expansion ships before the split resumes
+    Check(SeaMath::ExpansionWorkerGroup(2,1,1,2,4)==0);
+    Check(SeaMath::ExpansionWorkerGroup(3,1,1,2,4)==0);
+    Check(SeaMath::ExpansionWorkerGroup(4,1,1,2,4)==1);
+    Check(SeaMath::ExpansionWorkerGroup(4,2,1,2,4)==2);
+}
+void test_on_our_half_splits_by_distance_share() {
+    Check(SeaMath::OnOurHalf(100.0f*100.0f,300.0f*300.0f,.5f));
+    Check(SeaMath::OnOurHalf(200.0f*200.0f,200.0f*200.0f,.5f));
+    Check(!SeaMath::OnOurHalf(300.0f*300.0f,100.0f*100.0f,.5f));
+    Check(!SeaMath::OnOurHalf(0.0f,0.0f,.5f));
+    Check(!SeaMath::OnOurHalf(100.0f,100.0f,0.0f));
 }
 void test_tech_support_uses_work_and_completion_time() {
     Check(SeaMath::TechSupportCount(18000,90,100,100,2)==2);

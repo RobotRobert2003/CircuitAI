@@ -31,6 +31,11 @@ Legion Daedalus/Myrmidon), taking turns. A gantry that can build neither of
 them right now (a water gantry, a map cap) falls through to the heavies
 without using up the opening. Log tag [FRONT][Gantry] ... rush k/n.
 
+Battle group rolls (owner, 2026-12-19): HeavyWave runs before the rush. A
+FRONT earns its first roll with its 4th gantry unit out
+(HeavyWave::FirstRollUnitFront), then every 3; a hit's group is built back to
+back, then the rush resumes where it was.
+
 ******************************************************************************/
 namespace FrontGantry {
     dictionary lastPos;      // gantry id -> list position its last order built (a unit may repeat, owner 2026-11-07)
@@ -108,12 +113,14 @@ namespace FrontGantry {
         if (!UnitHelpers::IsGantryLab(g.circuitDef.GetName()) || g.GetBuildProgress() < 1.0f) return null;
         IUnitTask@ pending = aiFactoryMgr.GetPendingFactoryTask(g);
         if (pending !is null) return pending;
+        // owner 2026-11-16: a heavy wave roll's units back to back, outside the rotation. Owner 2026-12-19: FRONT's
+        // first roll comes with its 4th gantry unit (Global::HeavyWave::FirstRollUnitFront), so a hit's group goes
+        // ahead of the rest of the rush; with no roll waiting and no wave to build here this returns null. O(1).
+        IUnitTask@ wave = HeavyWave::Produce(g, side);
+        if (wave !is null) return wave;
         // owner 2026-11-18: the first GantryRushUnits units are TECH's T3 rush list
         IUnitTask@ rush = Rush(g, side);
         if (rush !is null) return rush;
-        // owner 2026-11-16: a heavy wave roll's units back to back, outside the rotation
-        IUnitTask@ wave = HeavyWave::Produce(g, side);
-        if (wave !is null) return wave;
         IUnitTask@ task = Factory::EnqueueGantryBatchFrom(g, Order(g, side), 1, Task::Priority::HIGH);
         if (task is null) return null;
         if (orderRotated && Factory::lastGantryBatchIndex >= 0)

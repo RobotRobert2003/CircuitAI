@@ -1904,6 +1904,11 @@ void CSuperTask::UpdateTiered(CCircuitUnit* unit)
 			if (it == tierByDef.end()) {
 				continue;
 			}
+			// owner 2026-12-14: a metal extractor under water is no target (the splash barely reaches it)
+			if ((tierUwMexDepth >= 0.f) && (e.cdef->GetExtractsM() > 0.f)
+				&& (circuit->GetMap()->GetElevationAt(e.pos.x, e.pos.z) < -tierUwMexDepth)) {
+				continue;
+			}
 			const bool likelyKilled = IsMarked(e);
 			const int tierOf = it->second + (likelyKilled ? std::max(0, tierBlastPenalty) : 0);
 			if (!collect && (bestData != nullptr) && (tierOf > best.tier)) {
@@ -1970,10 +1975,11 @@ void CSuperTask::UpdateTiered(CCircuitUnit* unit)
 			}
 		}
 	}
+	tierArcBase.assign(candidates.size(), -1);
 	if (arcOn) {
 		ArcScan(unit, candidates, candidateDatas);
 	}
-	if (shieldsOn) {
+	if (shieldsOn || (arcOn && tierChain)) {
 		ShieldScan(unit, candidates, candidateDatas);
 	}
 	if (byArea) {
@@ -2088,10 +2094,11 @@ void CSuperTask::SetTierArc(int penalty, float muzzle, float step)
  * tested: a Calamity on Baryon Tar Lake opened on an AFUS cluster behind a
  * ridge 650-850 elmos in front of it and spent its first 40 s on the hill.
  * Each candidate now gets the same CBattleAnalysis::CannonArcBlock test (the
- * engine's low root, rising half, every tierArcStep): blocked, it falls
+ * engine's low root, whole flight since 2026-12-14, ArcClearance elmos over the
+ * ground, every tierArcStep): blocked, it falls
  * tierArcPenalty tiers and adds no metal to its area; out of reach for its
  * height (< 0) it is left as it is, as in the site vote. Cost per scan:
- * candidates x (apex / step) height reads, every tierRetargetFrames.
+ * candidates x (distance / step) height reads, every tierRetargetFrames.
  */
 void CSuperTask::ArcScan(CCircuitUnit* unit, std::vector<tier::Candidate>& cands, const std::vector<const SEnemyData*>& datas)
 {
@@ -2101,12 +2108,13 @@ void CSuperTask::ArcScan(CCircuitUnit* unit, std::vector<tier::Candidate>& cands
 	CCircuitDef* cdef = unit->GetCircuitDef();
 	for (size_t i = 0; i < cands.size(); ++i) {
 		const SEnemyData& e = *datas[i];
-		const float r = battle->CannonArcBlock(cdef, position, e.pos, tierArcMuzzle, tierArcStep);
+		const float r = battle->CannonArcBlockClear(cdef, position, e.pos, tierArcMuzzle, tierArcStep, tierArcClearance);
 		if (r == -2.f) return;   // not a cannon: nothing to test
 		const int at = (r > 0.f) ? std::max(1, int(r)) : 0;
 		const auto logged = tierArcLogged.find(e.id);
 		if (at > 0) {
 			const int before = cands[i].tier;
+			if (i < tierArcBase.size()) tierArcBase[i] = before;
 			cands[i].tier += tierArcPenalty;
 			cands[i].cost = 0.f;
 			if ((logged == tierArcLogged.end()) || (logged->second == 0)) {
@@ -2149,7 +2157,8 @@ int CSuperTask::AreaDwell(int index, bool shots) const
  * Each candidate counts the spheres its shot's arc enters (ArcSpheres): behind
  * tierShieldMax or more it falls tierShieldPenalty tiers, adds no metal to its
  * area, and its shield count sets the dwell of the area it aims (AreaDwell).
- * Chains: a downranked candidate that a lesser-protected candidate's death
+ * Chains: a downranked candidate (behind shields, or since 2026-12-14 with its arc
+ * blocked by terrain: ArcScan) that a lesser-protected candidate's death
  * blasts would kill (its blast and every blast after: ChainFrom, the nuke
  * ChainKill rule; blasts are not stopped by shields) hands that one its tier.
  * Cost per scan (every tierRetargetFrames, one or two cannons an AI): enemies
@@ -2206,7 +2215,11 @@ void CSuperTask::ShieldScan(CCircuitUnit* unit, std::vector<tier::Candidate>& ca
 			if (n < 0) n = tier::CoveringSpheres(e.pos.x, ty, e.pos.z, tierSpheres);
 		}
 		tierShieldsOf[cands[i].id] = n;
-		baseTier[i] = cands[i].tier;
+		// owner 2026-12-14: a target whose arc is blocked by terrain is downranked like one behind shields, so
+		// a hittable neighbour whose death blasts would kill it takes its tier and metal (the chain below)
+		const bool arcBlocked = (i < tierArcBase.size()) && (tierArcBase[i] >= 0);
+		baseTier[i] = arcBlocked ? tierArcBase[i] : cands[i].tier;
+		if (arcBlocked) protectedHi[i] = anyProtected = true;
 		const bool down = (tierShieldMax > 0) && (n >= tierShieldMax);
 		if (down) {
 			cands[i].tier += tierShieldPenalty;
@@ -2224,43 +2237,63 @@ void CSuperTask::ShieldScan(CCircuitUnit* unit, std::vector<tier::Candidate>& ca
 	}
 	if (!tierChain || !anyProtected) return;
 
-	// Chains: X (downranked) through Y (not), by Y's death blast and the blasts after it.
+	// Chains: X (downranked) through Y (not), by Y's death blast and the blasts after it. Every Y whose chain kills X
+	// and ranks below X's own tier takes that tier. Owner 2026-12-14 (chain damage counts): X's metal is added once,
+	// to the best such Y (best tier, then most metal), even when Y already ranks as high, so a blocked or shielded
+	// target still counts in the area of the hittable neighbour that would chain it (once, not per neighbour).
+	// The chain from one Y does not depend on X: worked out once per Y this scan (the roster deaths it causes).
 	std::vector<SChainUnit> chainUnits;
 	std::vector<size_t> nearIdx;
+	std::vector<char> chainDone(cands.size(), 0);
+	std::vector<std::vector<size_t>> chainDead(cands.size());
 	for (size_t x = 0; x < cands.size(); ++x) {
 		if (!protectedHi[x]) continue;
 		const SEnemyData& ex = *datas[x];
 		const float reachX = DeathBlastOf(ex.cdef).volume * 2.f;
+		const bool xArc = (x < tierArcBase.size()) && (tierArcBase[x] >= 0);
+		size_t bestY = cands.size();
 		for (size_t y = 0; y < cands.size(); ++y) {
-			if (protectedHi[y] || (cands[y].tier <= baseTier[x])) continue;
+			if (protectedHi[y]) continue;
 			const SEnemyData& ey = *datas[y];
 			const SDeathBlast by = DeathBlastOf(ey.cdef);
 			if ((by.damage <= 0.f) || (ey.pos.SqDistance2D(ex.pos) > SQUARE(by.radius + reachX + 600.f))) continue;
-			// the roster structures round Y that its chain could pass through
-			chainUnits.clear();
-			nearIdx.clear();
-			for (size_t j = 0; (j < cands.size()) && (chainUnits.size() < 48); ++j) {
-				const SEnemyData& ej = *datas[j];
-				if (ej.cdef->IsMobile() || (ej.pos.SqDistance2D(ey.pos) > SQUARE(1500.f))) continue;
-				const float hp = (ej.IsInLOS() && (ej.health > 0.f)) ? ej.health : ej.cdef->GetHealth();
-				nearIdx.push_back(j);
-				chainUnits.push_back({ej.pos, cands[j].cost, hp, ej.cdef, FacingOf(ej.id, DeathBlastOf(ej.cdef))});
+			if (!chainDone[y]) {
+				chainDone[y] = 1;
+				// the roster structures round Y that its chain could pass through
+				chainUnits.clear();
+				nearIdx.clear();
+				for (size_t j = 0; (j < cands.size()) && (chainUnits.size() < 48); ++j) {
+					const SEnemyData& ej = *datas[j];
+					if (ej.cdef->IsMobile() || (ej.pos.SqDistance2D(ey.pos) > SQUARE(1500.f))) continue;
+					const float hp = (ej.IsInLOS() && (ej.health > 0.f)) ? ej.health : ej.cdef->GetHealth();
+					nearIdx.push_back(j);
+					chainUnits.push_back({ej.pos, cands[j].cost, hp, ej.cdef, FacingOf(ej.id, DeathBlastOf(ej.cdef))});
+				}
+				for (unsigned k = 0; k < nearIdx.size(); ++k) {
+					if (nearIdx[k] != y) continue;
+					const std::vector<bool> dead = ChainFrom(k, chainUnits);
+					for (unsigned d = 0; d < nearIdx.size(); ++d) {
+						if (dead[d] && (d != k)) chainDead[y].push_back(nearIdx[d]);
+					}
+					break;
+				}
 			}
-			unsigned seed = 0, target = 0;
-			bool haveSeed = false, haveTarget = false;
-			for (unsigned k = 0; k < nearIdx.size(); ++k) {
-				if (nearIdx[k] == y) { seed = k; haveSeed = true; }
-				if (nearIdx[k] == x) { target = k; haveTarget = true; }
+			if (std::find(chainDead[y].begin(), chainDead[y].end(), x) == chainDead[y].end()) continue;
+			const int before = cands[y].tier;
+			// a blocked target is logged once per chain seed (they last); a shielded one when it raises the seed's tier
+			if ((!xArc && (before > baseTier[x])) || (xArc && tierArcChainLogged.insert((static_cast<long long>(ex.id) << 32) | static_cast<unsigned>(ey.id)).second)) {
+				circuit->LOG("TIER: team=%i %s(%i): %s(%i) behind %i shields%s dies in the chain from %s(%i) (%i shields): tier %i -> %i",
+						circuit->GetTeamId(), cdef->GetDef()->GetName(), unit->GetId(), ex.cdef->GetDef()->GetName(), ex.id,
+						tierShieldsOf[ex.id], xArc ? ", arc blocked," : "", ey.cdef->GetDef()->GetName(), ey.id, tierShieldsOf[ey.id],
+						before, std::min(before, baseTier[x]));
 			}
-			if (!haveSeed || !haveTarget) continue;
-			const std::vector<bool> dead = ChainFrom(seed, chainUnits);
-			if (!dead[target]) continue;
-			circuit->LOG("TIER: team=%i %s(%i): %s(%i) behind %i shields dies in the chain from %s(%i) (%i shields): tier %i -> %i",
-					circuit->GetTeamId(), cdef->GetDef()->GetName(), unit->GetId(), ex.cdef->GetDef()->GetName(), ex.id,
-					tierShieldsOf[ex.id], ey.cdef->GetDef()->GetName(), ey.id, tierShieldsOf[ey.id], cands[y].tier, baseTier[x]);
-			cands[y].tier = baseTier[x];
-			cands[y].cost += ex.cost;
+			if (before > baseTier[x]) cands[y].tier = baseTier[x];
+			if ((bestY == cands.size()) || (cands[y].tier < cands[bestY].tier)
+				|| ((cands[y].tier == cands[bestY].tier) && (cands[y].cost > cands[bestY].cost))) {
+				bestY = y;
+			}
 		}
+		if (bestY < cands.size()) cands[bestY].cost += ex.cost;
 	}
 }
 

@@ -778,7 +778,7 @@ IUnitTask* CCommanderController::GroupConstruction(CCircuitUnit* unit,CCircuitUn
         auto* jammer2=ai->GetCircuitDefSafe(groupJammer2);
         // Owner 2026-11-02: sensors earn no nano; only weapons do.
         if(OnMap(probe) && !ai->GetMapManager()->IsInRadar(probe))
-            if(auto* task=GroupBuild(unit,GroupCanBuild(radar2,anchor)?radar2:ai->GetCircuitDefSafe(groupRadar),center)) return TrackGroupJob(task,false);
+            if(auto* task=GroupRadar(unit,GroupCanBuild(radar2,anchor)?radar2:ai->GetCircuitDefSafe(groupRadar),center,probe,frame)) return TrackGroupJob(task,false);
         if(auto* task=GroupBuild(unit,GroupCanBuild(jammer2,anchor)?jammer2:ai->GetCircuitDefSafe(groupJammer),center)) return TrackGroupJob(task,false);
         return nullptr;
     }
@@ -805,7 +805,7 @@ IUnitTask* CCommanderController::GroupConstruction(CCircuitUnit* unit,CCircuitUn
             IUnitTask* task=nullptr;
             if(entry.second==0) task=MexDefenceWork(unit,groupState,defence,frame);
             else if(entry.second==1) {
-                if(!radarPresent) task=GroupBuild(unit,radar,center);
+                if(!radarPresent) task=GroupRadar(unit,radar,center,probe,frame);
                 if(!task) task=GroupBuild(unit,jammer,center);
             } else task=TerritoryLineWork(unit,groupState,defence,frame);
             if(dynamic_cast<IBuilderTask*>(task)) return TrackGroupJob(task);
@@ -815,6 +815,103 @@ IUnitTask* CCommanderController::GroupConstruction(CCircuitUnit* unit,CCircuitUn
         }
     }
     return nullptr;
+}
+// Owner 2026-12-16 (All That Glitters, AI 10): the lane probe 1000 ahead stayed
+// dark behind a ridge, so every group tick ordered one more radar beside the last
+// (13 Radar Towers in a 250x700 patch in 4 minutes); the old duplicate check only
+// looked 160 round the commander. Now the group radar is capped and spread:
+//  - at most radarCap radars, own or allied, finished, frames or queued orders,
+//    within radarCapRadius of the anchor (one friendly query + the radar task list);
+//  - no new order while one of those is unfinished (it may light the probe), and
+//    at most one order per radarSeconds;
+//  - the first stands at the anchor as before; the 2nd and 3rd go radarSpread to
+//    either side, perpendicular to the lane to the enemy, at whichever of four
+//    candidate points has the clearest terrain line to the probe (24 heightmap
+//    samples each), then farthest from the radars already there.
+// Cost: runs only while the probe is out of radar; census and the sight test at
+// most once per 5 s per group (skips are throttled), orders once per radarSeconds.
+float CCommanderController::RadarSightMargin(const AIFloat3& from,const AIFloat3& to) const {
+    auto* map=ai->GetMap();
+    const float h0=map->GetElevationAt(from.x,from.z)+cfg->group.radarEmitHeight;
+    const float h1=map->GetElevationAt(to.x,to.z)+16.f;
+    constexpr int samples=24;
+    float margin=std::numeric_limits<float>::infinity();
+    for(int i=1;i<samples;++i) {
+        const float t=float(i)/samples;
+        const float x=from.x+(to.x-from.x)*t,z=from.z+(to.z-from.z)*t;
+        margin=std::min(margin,h0+(h1-h0)*t-std::max(0.f,map->GetElevationAt(x,z)));
+    }
+    return margin; // >0: the line clears the terrain; <0: the deepest blocking ridge
+}
+IUnitTask* CCommanderController::GroupRadar(CCircuitUnit* unit,CCircuitDef* radar,const AIFloat3& center,
+    const AIFloat3& probe,int frame)
+{
+    if(!radar) return nullptr;
+    if(cfg->group.radarCap<=0) return GroupBuild(unit,radar,center);
+    if(frame<groupRadarNext) return nullptr;
+    const auto skip=[&](const char* why,int count,int seconds) -> IUnitTask* {
+        groupRadarNext=std::max(groupRadarNext,frame+seconds*FRAMES_PER_SEC);
+        if(frame>=groupRadarLogNext) {
+            groupRadarLogNext=frame+30*FRAMES_PER_SEC;
+            ai->LOG("[CommanderGroup] radar_skip why=%s radars=%i cap=%.0f team=%i at=%.0f,%.0f probe=%.0f,%.0f",
+                why,count,cfg->group.radarCap,ai->GetTeamId(),center.x,center.z,probe.x,probe.z);
+        }
+        return nullptr;
+    };
+    // Census: static radars within the cap radius (finished or frames, any allied
+    // team), plus our radar orders that have no frame yet.
+    const float capRadius=std::max(cfg->group.radarCapRadius,cfg->group.radius);
+    std::vector<AIFloat3> radars;
+    bool pending=false;
+    for(int id:ai->GetCallback()->GetFriendlyUnitIdsIn(center,capRadius,false)) {
+        auto* def=ai->GetCircuitDef(ai->GetCallback()->Unit_GetDefId(id));
+        if(!def || !def->IsRadar() || def->IsMobile()) continue;
+        auto* ally=ai->GetFriendlyUnit(id);
+        if(!ally) continue;
+        radars.push_back(ally->GetPos(frame));
+        if(ally->GetUnit()->IsBeingBuilt()) pending=true;
+    }
+    for(auto* task:ai->GetBuilderManager()->GetTasks(IBuilderTask::BuildType::RADAR)) {
+        if(task->IsDead() || task->GetTarget() || !task->GetBuildDef() || !task->GetBuildDef()->IsRadar()) continue;
+        const auto at=task->GetPosition();
+        if(at.SqDistance2D(center)>SQUARE(capRadius)) continue;
+        radars.push_back(at);pending=true;
+    }
+    const int count=int(radars.size());
+    if(count>=int(cfg->group.radarCap)) return skip("cap",count,5);
+    if(pending) return skip("pending",count,5);
+    AIFloat3 site=center;
+    float sight=0.f;
+    if(count>0) {
+        // Across the line to the enemy: the lane toward the probe, else the enemy start.
+        AIFloat3 dir=probe-center;dir.y=0;
+        if(dir.SqLength2D()<1.f) {dir=ai->GetEnemyManager()->GetEnemyPos()-center;dir.y=0;}
+        const float len=std::sqrt(dir.SqLength2D());
+        if(len<1.f) return skip("no_direction",count,5);
+        const AIFloat3 side(-dir.z/len,0,dir.x/len);
+        // FindBuildSite searches 160 round the point, inside the group radius.
+        const float spread=std::max(0.f,std::min(cfg->group.radarSpread,cfg->group.radius-160.f));
+        float best=-std::numeric_limits<float>::infinity();
+        bool found=false;
+        for(float sign:{1.f,-1.f}) for(float frac:{1.f,.6f}) {
+            AIFloat3 p(center.x+side.x*spread*sign*frac,0,center.z+side.z*spread*sign*frac);
+            if(!OnMap(p)) continue;
+            float nearest=std::numeric_limits<float>::infinity();
+            for(const auto& r:radars) nearest=std::min(nearest,std::sqrt(r.SqDistance2D(p)));
+            const float margin=RadarSightMargin(p,probe);
+            // A clear line first, then the shallowest ridge, then spacing from the others.
+            const float score=(margin>0.f?10000.f:std::max(-5000.f,margin))+std::min(nearest,spread);
+            if(score>best) {best=score;site=p;sight=margin;found=true;}
+        }
+        if(!found) return skip("no_side",count,5);
+    } else sight=RadarSightMargin(center,probe);
+    site.y=ai->GetMap()->GetElevationAt(site.x,site.z);
+    auto* task=GroupBuild(unit,radar,site);
+    if(!task) return skip("no_site",count,5);
+    groupRadarNext=frame+int(cfg->group.radarSeconds*FRAMES_PER_SEC);
+    ai->LOG("[CommanderGroup] radar_order n=%i cap=%.0f def=%s team=%i site=%.0f,%.0f anchor=%.0f,%.0f probe=%.0f,%.0f sight=%.0f",
+        count+1,cfg->group.radarCap,radar->GetDef()->GetName(),ai->GetTeamId(),site.x,site.z,center.x,center.z,probe.x,probe.z,sight);
+    return task;
 }
 // Owner 2026-11-02: the group keeps at least cfg->group.lightFloor light towers
 // (LLT, the planner's light row Beamer/Twin Guard/LHT, or its HLT row) within

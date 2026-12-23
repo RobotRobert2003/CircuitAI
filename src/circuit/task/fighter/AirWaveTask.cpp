@@ -1022,6 +1022,16 @@ void CAirWaveTask::SetImmediateKillPasses(float passes)
     immediateKillPasses = std::isfinite(passes) ? std::clamp(passes, 0.f, 100.f) : 0.f;
 }
 
+void CAirWaveTask::SetGhostImmediateRadius(float radius)
+{
+    ghostImmediateRadius = std::isfinite(radius) ? std::clamp(radius, 0.f, 10000.f) : 0.f;
+}
+
+void CAirWaveTask::AllowGhostImmediateDef(CCircuitDef* def)
+{
+    if (def != nullptr) ghostImmediateDefs.insert(def->GetId());
+}
+
 void CAirWaveTask::SetRepickPolicy(float maxPasses, float passPenalty, float overScale)
 {
     if (!std::isfinite(maxPasses) || !std::isfinite(passPenalty) || !std::isfinite(overScale)) return;
@@ -1426,6 +1436,11 @@ bool CAirWaveTask::TryImmediateStrike()
         }
         if (TryWindGridStrike(current)) return true;
     }
+    // Owner 2026-12-16: a ghost handoff victim is kept while it stays unseen, the way a seen priority
+    // victim is kept below (nearby AFUS must not swap). Once seen, the ordinary rules take it over.
+    if (ghostTargetId >= 0 && (current == nullptr || current->GetId() != ghostTargetId || current->IsInLOS()))
+        ghostTargetId = -1;
+    if (ghostTargetId >= 0 && operationPhase == 2 && current->GetUnit() != nullptr && !current->IsHidden()) return false;
     bool finishedOnly = false;
     float finishedFloor = 0.f;
     if (operationPhase == 2 && current != nullptr && current->IsInLOS() && !current->IsHidden()) {
@@ -1449,6 +1464,23 @@ bool CAirWaveTask::TryImmediateStrike()
     float bestPriority = 0.f, bestDistance = 0.f;
     // Kill gate: the whole pack's pass damage, computed once per scan.
     const float packDamage = immediateKillPasses > 0.f ? passDamage * float(GetBomberCount()) * immediateKillPasses : 0.f;
+    // Owner 2026-12-16: a ghost of a listed def (the AFUS), last seen finished, counts as seen when it is
+    // within ghostImmediateRadius of the nearest bomber. Bomber positions are read once, and only when
+    // such a ghost is met (a handful of AFUS a game): O(ghosts * bombers) on top of the one contact scan.
+    std::vector<AIFloat3> bomberPositions;
+    const auto ghostInReach = [&](CEnemyInfo* enemy, CCircuitDef* def, bool stationary, const AIFloat3& pos) {
+        // The ghost the wave already flies at (mission or chain pick) is not re-picked: no repeat order.
+        if (ghostImmediateRadius <= 0.f || enemy == current || enemy->IsInLOS() || !stationary || enemy->IsBeingBuilt()
+            || !ghostImmediateDefs.count(def->GetId()) || ghostHandedOff.count(enemy->GetId())) return false;
+        if (bomberPositions.empty()) {
+            const int frame = circuit->GetLastFrame();
+            for (auto* unit : units) if (IsOperationBomber(unit)) bomberPositions.push_back(unit->GetPos(frame));
+        }
+        const float reachSq = SQUARE(ghostImmediateRadius);
+        return std::any_of(bomberPositions.begin(), bomberPositions.end(), [&pos, reachSq](const AIFloat3& p) {
+            return p.SqDistance2D(pos) <= reachSq;
+        });
+    };
     // The live per-AI contact set includes peaceful economy, without the
     // asynchronous threat snapshot's visibility delay. One scan; no route/AA
     // planner or aircraft-by-enemy loop on this reactive path.
@@ -1468,12 +1500,15 @@ bool CAirWaveTask::TryImmediateStrike()
         const auto* priority = &scaled;
         const auto& pos = enemy->GetPos();
         const float distance = centre.SqDistance2D(pos);
+        // A ghost in reach passes the sight and range tests (its range is to the nearest bomber);
+        // the priority, kill, depth and excluded-region gates stay those of a seen target.
+        const bool ghost = ghostInReach(enemy, def, stationary, pos);
         // Off an unfinished victim, any finished structure whose tier value
         // beats the victim's scaled one takes over (a finished fusion leads
         // an unfinished AFUS; converters do not).
         if (!air_geometry::ImmediateStrikeCandidate(priority->second,
             finishedOnly ? std::min(immediateStrikePriority, priority->second) : immediateStrikePriority,
-            enemy->IsInLOS(), stationary, distance, immediateStrikeRadius)
+            enemy->IsInLOS() || ghost, stationary, ghost ? 0.f : distance, immediateStrikeRadius)
             || (finishedOnly && priority->second * def->GetCostM() < finishedFloor)
             || pos.y < -SQUARE_SIZE * 5) continue;
         if (immediateKillPasses > 0.f && (data->GetHealth() <= 0.f || packDamage < data->GetHealth() * damageMargin)) continue;
@@ -1494,10 +1529,12 @@ bool CAirWaveTask::TryImmediateStrike()
         && completedTargets.insert(previous).second) ++targetsDestroyed;
     strikeTargetId = best->GetId(); aim = best->GetPos();
     operationTargetHealth = 0.f;
-    if (!BeginOperationAttack("visible-priority")) return false;
-    circuit->LOG("WAVE: immediate strike target=%s(%i) previous=%i distance=%.0f priority=%.1f unfinished=%i",
+    const bool ghost = !best->IsInLOS();  // only a ghost in reach gets this far unseen
+    if (!BeginOperationAttack(ghost ? "ghost-priority" : "visible-priority")) return false;
+    if (ghost) { ghostHandedOff.insert(best->GetId()); ghostTargetId = best->GetId(); ghostHandoffFrame = circuit->GetLastFrame(); }
+    circuit->LOG("WAVE: immediate strike target=%s(%i) previous=%i distance=%.0f priority=%.1f unfinished=%i ghost=%i",
         best->GetCircuitDef()->GetDef()->GetName(), strikeTargetId, previous, std::sqrt(bestDistance), bestPriority,
-        int(best->IsBeingBuilt()));
+        int(best->IsBeingBuilt()), int(ghost));
     return true;
 }
 
@@ -1828,7 +1865,23 @@ void CAirWaveTask::UpdateOperation()
     }
     if (operationPhase != 2) return;
     CEnemyInfo* target = GetStrikeTarget();
-    if (target != nullptr && target->GetUnit() != nullptr && !target->IsHidden()) {
+    // Owner 2026-12-16: a ghost handoff victim that died unseen refuses the attack order. Once every
+    // bomber's queue is empty (after a grace for the order to arrive) it is dropped like a lost target
+    // (chain, then regroup). While unseen: one engine queue read, more only while queues are empty.
+    if (target != nullptr && ghostTargetId == target->GetId() && !target->IsInLOS()
+        && frame - ghostHandoffFrame >= FRAMES_PER_SEC * 2) {
+        bool stalled = false;
+        for (auto* unit : units) if (IsOperationBomber(unit)) {
+            stalled = !circuit->GetCallback()->Unit_HasCommands(unit->GetId());
+            if (!stalled) break;
+        }
+        if (stalled) {
+            completedTargets.insert(ghostTargetId);
+            circuit->LOG("WAVE: ghost target=%i dropped: every bomber idle", ghostTargetId);
+            ghostTargetId = -1;
+        }
+    }
+    if (target != nullptr && target->GetUnit() != nullptr && !target->IsHidden() && !completedTargets.count(target->GetId())) {
         const float health = target->GetUnit()->GetHealth();
         if (operationTargetHealth > health) operationDamage += operationTargetHealth-health;
         operationTargetHealth = health;

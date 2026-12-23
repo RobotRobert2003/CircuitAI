@@ -71,18 +71,66 @@ namespace LolCannon {
     // highest-rated roster targets in its range (best tier, then metal; seen or ghost enemy
     // structures, the second at least AreaRadius from the first). Each arc is the engine's
     // low-trajectory solution from the muzzle (the model's flare piece over the ground) with
-    // the weapon's projectile speed and gravity (aiBattle.CannonArcBlock); only its rising
-    // half, cannon to apex, is checked, every ArcStep elmos, and ground above the shell
-    // blocks it. The site needs ArcNeed of the aim points clear (fewer when fewer are known;
+    // the weapon's projectile speed and gravity (aiBattle.CannonArcBlockClear); the whole
+    // flight, rising and falling half (owner 2026-12-14; before: rising half only), is checked
+    // every ArcStep elmos, and ground within ArcClearance of the shell blocks it. The site needs ArcNeed of the aim points clear (fewer when fewer are known;
     // an aim point out of reach for its height is left out of the vote). Results are cached
     // per site and aim point (32 / 64 elmo cells) for ArcCacheSeconds. false = off.
     bool ArcCheck = true;
     int ArcNeed = 2;
     float ArcStep = 48.0f;
+    // owner 2026-12-14 (All That Glitters, AI 8's Calamity: fire arcs that cleared a hill crest by 1-6 elmos lost
+    // 40-80% of their shells to it): the shell must pass at least ArcClearance elmos over the ground, on the rising
+    // and the falling half of its flight, in the site search and in fire-target choice alike (aiBattle.CannonArcBlockClear; the last 96 elmos before the target,
+    // where the shell comes down onto the target's ground, keep the plain test). 0 = the old test.
+    float ArcClearance = 16.0f;
+    // owner 2026-12-14 (RobotRobert: lolcannons targeted underwater metal extractors, T1 and T2; the splash
+    // barely touches them and they are very bad targets): the naval T2 extractors below are off the fire roster,
+    // and any metal extractor standing in water deeper than UnderwaterMexDepth elmos (a T1 one built on the
+    // sea floor) is skipped, as a fire target and as a site-search aim point. UnderwaterMexDepth < 0: off.
+    array<string> UnderwaterMexDefs = { "armuwmme", "coruwmme", "leganavalmex" };
+    float UnderwaterMexDepth = 0.0f;
     float ArcMuzzleRagnarok = 133.0f;   // armvulc.s3o flare piece
     float ArcMuzzleCalamity = 118.0f;   // corbuzz.s3o spindle (its six flares turn round it, 59..177)
     int ArcCacheSeconds = 120;
     int ArcTargetsKept = 128;           // roster targets ranked per site search
+    // owner 2026-12-16 (Swirly Rock, team 8: a Starfall sited 8,335 from its target with a reach of
+    // 6,282): the coverage gate. Every candidate site, for all three cannons, must be able to hit
+    // CoverageStarts (2) enemy player starts, or CoverageStartsWithCluster (1) start plus
+    // CoverageClusters (1) scouted enemy advanced-fusion cluster (seen or ghost CoverageClusterDefs
+    // grouped within AreaRadius; one standing within AreaRadius of a start that counts does not
+    // count again). "Hit" = within the gun's height-aware reach (ReachTo) and, for the Ragnarok
+    // and the Calamity, a clear low arc (ArcAt, ArcClearance); for the Starfall, its high arc
+    // (StarfallArcCheck, a script test of the high root from StarfallMuzzle: conservative, the
+    // gun's flat range taken as its ballistic range, so the arc tested is never above the real
+    // one). A start or cluster out of reach is a miss. Replaces ArcOk's 2-of-3 vote while on.
+    // Candidates are also laid on rings round the midpoint of every pair of enemy starts no
+    // further apart than twice the range (PairCandidates), so 2-start sites exist to be found.
+    // With nothing passing, no cannon is ordered and the search is retried in 30 s.
+    bool CoverageGate = true;
+    int CoverageStarts = 2;             // capped at the number of enemy starts (an enemy team of one)
+    int CoverageStartsWithCluster = 1;
+    int CoverageClusters = 1;
+    array<string> CoverageClusterDefs = { "armafus", "corafus", "legafus", "armafust3", "corafust3", "legafust3" };
+    bool PairCandidates = true;
+    bool StarfallArcCheck = true;
+    // owner 2026-12-16: hazardous open sites are refused before the ground tests (and never kept
+    // for clearing): within HazardHeavyMargin of the height-aware reach of a seen or ghost enemy
+    // heavy porc (Pulsar tier armanni / cordoom / legbastion, Rattlesnake tier armamb / cortoast /
+    // legacluster), within HazardBombardMargin of an enemy long-range plasma cannon's reach
+    // (armbrtha / corint / leglrpc), or where HazardStructureLosses of our structures died within
+    // HazardLossRadius in the last HazardLossSeconds (bombardment). Enemy units: SiteSafety's fight test.
+    bool HazardCheck = true;
+    array<string> HazardHeavyPorc = { "armanni", "cordoom", "legbastion", "armamb", "cortoast", "legacluster" };
+    float HazardHeavyMargin = 400.0f;
+    array<string> HazardBombard = { "armbrtha", "corint", "leglrpc" };
+    float HazardBombardMargin = 200.0f;
+    // 0 = off. Headless Glitters 12-16: with 2 losses in 1200 / 120 s, raids on our base flagged 223 and
+    // 282 of the candidates (no site at all); the loss carries no attacker, so it cannot tell shelling
+    // from a bomber pass. Long-range shelling is HazardBombard's reach, live fights SiteSafety's.
+    int HazardStructureLosses = 0;
+    float HazardLossRadius = 1200.0f;
+    int HazardLossSeconds = 120;
     // owner 2026-11-23 (Baryon Tar Lake: a Calamity opened on an AFUS behind a ridge): the
     // same arc test rates every fire target too (CSuperTask::SetTierArc); a target whose
     // arc is blocked falls ArcFireTierPenalty tiers (below every live tier, above likely
@@ -136,6 +184,21 @@ namespace LolCannon {
     // spare rows round the block, tried after the middle ones (centre out): a
     // site holds when any MinTurrets of the (rows + spare) x cols slots reserve
     int TurretSpareRows = 2;
+    // owner 2026-12-18 (systems/construction/lolcannon.as, alternate turret blocks): after
+    // AltBlockAfterDenies searches in a row with turrets short and no site, a candidate whose
+    // 4 x 6 block does not fit may take two full 2 x 4 blocks, else three full 2 x 3, anywhere
+    // every turret can assist the cannon from (build distance less AltBlockReachMargin, not
+    // behind the cannon), at most AltBlockTries blocks tried per shape; the storages then go
+    // behind the cannon, AltStorageBackGap or more back, in a 2-wide strip of
+    // Rows(storages, 2) + AltStorageSpareRows (2 x 5 for 7, 2 x 6 for Legion's 9), moved back
+    // up to AltStorageBackSteps times. The first standard site found turns it off again.
+    bool AltBlocks = true;
+    int AltBlockAfterDenies = 3;
+    float AltBlockReachMargin = 16.0f;
+    int AltBlockTries = 40;
+    int AltStorageSpareRows = 1;
+    float AltStorageBackGap = 96.0f;
+    int AltStorageBackSteps = 4;
     int TurretsAtOnce = 8;          // turret orders in flight at once (the crew helps the rest)
     // turrets first (owner 2026-10-28: two FRONT cannons went up with none): the
     // cannon is ordered only once TurretsBeforeCannon turrets stand, or every slot
@@ -145,6 +208,11 @@ namespace LolCannon {
     int TurretsBeforeCannon = 16;
     int TurretWaitSeconds = 300;
     int TurretMaxWaitSeconds = 900;  // the cannon is ordered after this long however few stand
+    // owner 2026-12-16 (Swirly Rock: a Starfall went up with 0 of 9 storages): with a layout (TECH;
+    // FRONT orders no storage before the frame, see StoreWork) the cannon is also ordered only once
+    // FrameStores of its storages stand (StoresNeeded() if fewer), or FrameStoreMaxWaitSeconds pass.
+    int FrameStores = 3;
+    int FrameStoreMaxWaitSeconds = 900;
     // a turret slot given up after three orders came to nothing is tried again this often
     int TurretRetrySeconds = 120;
     // the block and the cannon's own footprint are held on FRONT sites too: each
@@ -181,6 +249,25 @@ namespace LolCannon {
     // our advanced storages within this of the cannon count toward its storages,
     // wherever they went up (an unpinned FRONT order goes where native finds room)
     float StoreCountRadius = 900.0f;
+    // owner 2026-11-13: the storage top-up. Once a cannon stands and its strip crew is
+    // done or gave up, up to TopUpAtOnce of our T2 constructors keep ordering the
+    // missing storages until StoresNeeded stand (counted within StoreCountRadius,
+    // or the reach when further), however long it takes. Spots: a grid of storage
+    // pitch round the cannon within the reach; score = distance + TopUpAheadPenalty x
+    // elmos towards the enemy - TopUpPackBonus x pitch per storage beside it (a tidy
+    // block behind and beside the cannon). The reach starts at TopUpFirstReach and
+    // grows TopUpReachStep (to TopUpMaxReach) each time nothing reserves in it or an
+    // order there puts no frame down in TopUpNoFrameSeconds or ends with nothing.
+    bool StoreTopUp = true;
+    int TopUpCheckSeconds = 5;
+    int TopUpAtOnce = 2;
+    float TopUpFirstReach = 600.0f;
+    float TopUpReachStep = 160.0f;
+    float TopUpMaxReach = 2400.0f;
+    float TopUpAheadPenalty = 3.0f;
+    float TopUpPackBonus = 0.6f;
+    int TopUpNoFrameSeconds = 60;
+    int TopUpProbes = 40;
     // the crews. One T2 air constructor orders the cannon; AirCrew air
     // constructors (T1 or T2) are taken off every other task, build the
     // turret block and then assist the cannon; StoreCrew T2 air constructors
@@ -196,6 +283,11 @@ namespace LolCannon {
     int CrewRecruitBatch = 10;
     int CrewOrderSeconds = 20;      // claims and recruit orders this often
     int StarterGraceSeconds = 60;   // no T2 air constructor by then: our own T2 ground constructors may start the cannon
+    // owner 2026-12-16 (Swirly Rock: the storage crew stayed 0/5 with no Legion Advanced Aircraft Plant
+    // until 28:00): with no finished plant of ours that makes a T2 air constructor, our own T2 ground
+    // constructors (Advanced Construction Bots and Vehicles) fill the storage crew too, whatever the starter
+    // seat holds (before: only while the starter seat was empty past StarterGraceSeconds).
+    bool GroundStoreCrew = true;
     // owner 2026-12-05 (Swirly Rock 11-27): once the turrets are ready, any crew member able to
     // build the cannon orders it when the starter has not after StarterTakeoverSeconds, is more
     // than StarterFarElmos from the site, or is a ground stand-in and that member flies
@@ -257,7 +349,9 @@ namespace LolCannon {
     // killed). The top ShieldDwellAreas areas dwell by their aim's shields (the
     // lines below). ShieldChain: a downranked target that a lesser-protected roster
     // target's death blasts would kill makes that one worth its tier (blasts are not
-    // stopped by shields). ShieldMax 0: off.
+    // stopped by shields). Owner 2026-12-14: a target whose arc is blocked by terrain is
+    // in the chain too: a hittable neighbour whose death blasts would kill it takes its
+    // tier and adds its metal (needs ShieldChain). ShieldMax 0: off.
     int ShieldMax = 7;
     int ShieldTierPenalty = 8;      // owner 2026-11-30: 8 tiers now (was 7)
     int ShieldDwellAreas = 3;
@@ -362,34 +456,32 @@ namespace LolCannon {
     int ExtraRepickRings = 8;
     float ExtraShieldReach = 420.0f;
     // site clearing (owner, 2026-11-18; systems/construction/lolcannon_clear.as): with no free
-    // site, a candidate blocked only by our own T1 eco and T1/T1.5 porc and AA (TECH's weapon
-    // clusters too; never fusions, AFUS, antinukes, long-range AA, launchers, nukes, LRPC,
-    // lolcannons, factories, energy storage, T2 porc) is cleared by the crews, the allied
-    // SMRTBARbs asked for theirs, and tried again. Only while fewer than ClearMaxCannons
+    // site, a candidate blocked only by structures of ours the crews may reclaim is cleared, the
+    // allied SMRTBARbs asked for theirs, and tried again. Only while fewer than ClearMaxCannons
     // lolcannons stand on our ally team, and only for a site behind the front line: at least
     // ClearFrontMargin further from the enemy start it is sited against than the line drawn
     // ClearFrontShare of the way from that start to the allied start nearest it.
+    // owner 2026-12-18: what may be reclaimed is exactly T3 unstick's list for the round
+    // (T3Unstick::Clearable(name, round), settings/shared/t3_unstick.as), cleared T3-unstick style
+    // (T3Unstick::EnqueueReclaim) for every cannon (ClearMaxCannons 99). The LRPC block uses the same.
     bool ClearSites = true;
-    int ClearMaxCannons = 2;
+    int ClearMaxCannons = 99;
     float ClearFrontShare = 0.5f;
     float ClearFrontMargin = 0.0f;
     int ClearProbes = 24;           // blocked candidates kept per search, nearest home first
     float ClearPreferElmos = 500.0f;   // a clearable site this much nearer home than the first free one is cleared and used instead
-    int ClearMaxBlockers = 16;      // structures of ours a site may be cleared of
-    float ClearMaxMetal = 4000.0f;  // ... and their metal at most
+    bool ClearPreferOpen = true;    // owner 2026-12-16: an open site that passes is always preferred (ClearPreferElmos off)
+    int ClearMaxBlockers = 40;      // structures of ours a site may be cleared of (owner 2026-12-16: 16 -> 40, walls and mexes)
+    float ClearMaxMetal = 6000.0f;  // ... and their metal at most (4000 -> 6000)
     int ClearRoundSeconds = 120;    // a round's reclaims are given up after this
     int ClearMaxRounds = 4;         // rounds per cannon
     int ClearCrewPerBlocker = 3;    // crew members on one blocker's reclaim
-    // cleared on top of Global::Team::AllyClearPorc and AllyClearEco (owner 2026-11-18: "good spots taken up by
-    // LLTs, hives, amputators"): the T1 plasma batteries Gauntlet, Agitator, Amputator
-    array<string> ClearExtraKinds = { "armguard", "corpun", "legcluster" };
-    // well behind our porc front line, at least ClearDeepMargin behind it (owner 2026-11-18): also the commander
-    // group's construction turrets, T2 pop-up porc (Pit Bull, Viper, Chimera) and heavy pop-up artillery
-    // (Rattlesnake, Persecutor, Eviscerator). T1/T1.5 porc, AA and plasma batteries need
-    // Global::PorcFrontLine::BehindMargin (500) behind it (systems/world/porc_front_line.as); none on the line
-    // itself (the furthest-forward defences alive 2+ min) is ever cleared
+    // Position rule (where, not what; owner 2026-11-18): T2 pop-up porc (Pit Bull, Scorpion, Chimera)
+    // and heavy pop-up artillery (Rattlesnake, Persecutor, Eviscerator) go only ClearDeepMargin behind
+    // our porc front line; the other porc and AA (T1 / T1.5 porc and AA, T2 flak, plasma batteries) need
+    // Global::PorcFrontLine::BehindMargin (500) behind it (systems/world/porc_front_line.as); none on the
+    // line itself (the furthest-forward defences alive 2+ min) is ever cleared
     float ClearDeepMargin = 1500.0f;
-    array<string> ClearDeepKinds = { "armnanotc", "cornanotc", "legnanotc", "armpb", "corvipe", "legapopupdef",
-        "armamb", "cortoast", "legacluster" };
+    array<string> ClearDeepKinds = { "armpb", "corvipe", "legapopupdef", "armamb", "cortoast", "legacluster" };
 }
 }

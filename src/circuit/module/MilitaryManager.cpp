@@ -968,6 +968,7 @@ void CMilitaryManager::ReadConfig()
 		artySnipeInfo.holdBeforeMove = snipeArtyCfg.get("hold_before_move", true).asBool();
 		artySnipeInfo.radarDriftPad = snipeArtyCfg.get("radar_drift_pad", true).asBool();
 		artySnipeInfo.radarKeepFrames = int(std::max(0.f, snipeArtyCfg.get("radar_keep_seconds", 3.f).asFloat()) * FRAMES_PER_SEC);
+		artySnipeInfo.fieldFrames = std::max(1, snipeArtyCfg.get("field_rebuild_frames", 15).asInt());
 		artySnipeInfo.targetingFacilityDefs.clear();
 		for (CCircuitDef& tdef : circuit->GetCircuitDefs()) {
 			if (tdef.GetDef()->IsTargetingFacility()) artySnipeInfo.targetingFacilityDefs.push_back(tdef.GetId());
@@ -1699,6 +1700,43 @@ bool CMilitaryManager::SetSquadStaticDefencePolicy(IUnitTask* task,
 		|| !squad->GetAssignees().empty() || minimumShips<=0
 		|| !std::isfinite(rangeMargin) || rangeMargin<0.f) return false;
 	squad->SetStaticDefencePolicy(minimumShips,rangeMargin);
+	return true;
+}
+
+bool CMilitaryManager::SetNavalStaticPolicy(bool enabled, bool seaOnly, float standoff,
+	float keepOutMargin, int packShips, int ghostVolleys, float engageBand)
+{
+	// Owner 2026-12-16: one policy for every naval stand-off hull of this AI. Rejects values
+	// that would make the rule meaningless rather than clamping them silently.
+	if (!std::isfinite(standoff) || standoff <= 0.f || standoff > 1.f
+		|| !std::isfinite(keepOutMargin) || keepOutMargin < 0.f
+		|| !std::isfinite(engageBand) || engageBand < 0.f
+		|| packShips < 0 || ghostVolleys < 0) return false;
+	navalStaticPolicy.enabled = enabled;
+	navalStaticPolicy.seaOnly = seaOnly;
+	navalStaticPolicy.standoff = standoff;
+	navalStaticPolicy.keepOutMargin = keepOutMargin;
+	navalStaticPolicy.packShips = packShips;
+	navalStaticPolicy.ghostVolleys = ghostVolleys;
+	navalStaticPolicy.engageBand = engageBand;
+	circuit->LOG("[SEA][StaticRule] policy enabled=%i seaOnly=%i standoff=%.2f keepOut=%.0f pack=%i ghostVolleys=%i engageBand=%.0f",
+		int(enabled), int(seaOnly), standoff, keepOutMargin, packShips, ghostVolleys, engageBand);
+	return true;
+}
+
+bool CMilitaryManager::SetNavalPackWave(float holdBand, float waveBand, int waitSeconds, int joinEngaged, int attackSeconds)
+{
+	// Owner 2026-12-17: the outranged pack's synced attack (control/kernel/NavalStaticRule.h,
+	// ISquadTask::NavalPackWave), like the rocket artillery's synced volley on a heavy.
+	if (!std::isfinite(holdBand) || holdBand < 0.f || !std::isfinite(waveBand) || waveBand < 0.f
+		|| waitSeconds < 0 || joinEngaged < 0 || attackSeconds <= 0) return false;
+	navalStaticPolicy.packHoldBand = holdBand;
+	navalStaticPolicy.packWaveBand = waveBand;
+	navalStaticPolicy.packWaitSeconds = waitSeconds;
+	navalStaticPolicy.packJoinEngaged = joinEngaged;
+	navalStaticPolicy.packAttackSeconds = attackSeconds;
+	circuit->LOG("[SEA][StaticRule] pack wave hold=%.0f band=%.0f wait=%i join=%i attack=%i",
+		holdBand, waveBand, waitSeconds, joinEngaged, attackSeconds);
 	return true;
 }
 

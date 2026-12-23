@@ -45,6 +45,15 @@ namespace Global { namespace FrontRadar {
     int ForwardTurns = 3;               // steps each way (2 until fwd5)
     float ForwardTravel = 3500.0f;      // a builder walks at most this far to the forward site (5000: long cross-map walks died; 2500 until fwd5)
     float ForwardCommanderTravel = 1500.0f; // ...and the FRONT commander this far (2500 starved its own ghost rung)
+    // Owner 2026-12-16 (cap radars at 3, All That Glitters: one Legion AI's forward T2 radars stacked 8 in one patch,
+    // each placed a radar range back from a slightly different image): a site with this many of our radars
+    // (finished or not, T1 or long range) within ForwardSiteCapRadius is skipped and the site turns round the image. 0: off
+    int ForwardSiteCap = 3;
+    float ForwardSiteCapRadius = 1000.0f;
+    // Owner 2026-12-16: no forward site within this of one of our radars (finished or not) or of a forward site
+    // ordered in the last ForwardRecentSeconds (its frame may not be in the last scan). 0: off
+    float ForwardMinSpacing = 300.0f;
+    int ForwardRecentSeconds = 180;
     float ForwardFromFront = 2500.0f;   // the site must lie this close to one of our front structures (FrontRadar anchors); at 1500 it was behind all 3,981 no-site scans (fwd4)
     float ForwardMaxThreat = 4.0f;      // enemy surface threat above this at a forward site or on the walk to it: skipped (1.0 in fwd4 lost more builders)
     bool ForwardT2 = true;              // T2 builders put a long-range radar GhostT2RadarRange back from the forward image (fwd4: ~half of T1 orders died with no radar)

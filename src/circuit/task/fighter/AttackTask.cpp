@@ -7,6 +7,7 @@
 
 #include "task/fighter/AttackTask.h"
 #include "control/kernel/NavalLane.h"
+#include "control/kernel/NavalStaticRule.h"
 #include "task/fighter/TargetPreference.h"
 #include "map/InfluenceMap.h"
 #include "map/ThreatMap.h"
@@ -28,6 +29,10 @@
 #include "spring/SpringMap.h"
 
 #include "AISCommands.h"
+
+#include <algorithm>
+#include <utility>
+#include <vector>
 
 namespace circuit {
 
@@ -403,6 +408,74 @@ void CAttackTask::FindTarget()
 	const bool corridor=!cdef->IsAbleToFly() && battle->ArmyFrontLanesEnabled() && battle->GetFrontLaneLength()>0.f;
 	const float rangeSlackSq=SQUARE(highestRange+battle->GetFrontLaneRangeSlack());
 	const float baseRadiusSq=SQUARE(battle->GetFrontLaneBaseRadius());
+	// Owner 2026-12-16 (Deeploria AI 11 Argonauts vs Urchins): an armed static is this task's target only
+	// when a member outranges it (it engages from 98% of its true reach) or the members it outranges
+	// that can hit it number packShips or more (they attack it together). Reaches are measured from the
+	// leader for each distinct member def: O(defs) per static candidate, defs gathered O(members).
+	const naval_static::SPolicy& staticPolicy = circuit->GetMilitaryManager()->GetNavalStaticPolicy();
+	std::vector<std::pair<CCircuitDef*, int>> memberDefs;
+	if (staticPolicy.enabled) {
+		for (CCircuitUnit* unit : units) {
+			CCircuitDef* def = unit->GetCircuitDef();
+			if (!IsNavalStandoffDef(def)) continue;
+			auto it = std::find_if(memberDefs.begin(), memberDefs.end(),
+				[def](const std::pair<CCircuitDef*, int>& entry) { return entry.first == def; });
+			if (it == memberDefs.end()) memberDefs.emplace_back(def, 1);
+			else ++it->second;
+		}
+	}
+	// 0: free (not a qualifying static, or a member outranges it), 1: blocked, 2: only as a pack target.
+	auto navalStaticClass = [&](const CEnemyInfo* enemy, float& reachOut) {
+		int outranging = 0, outranged = 0;
+		bool qualifies = false;
+		for (const auto& entry : memberDefs) {
+			float own = 0.f, reach = 0.f;
+			if (!NavalStaticReaches(circuit, entry.first, pos, enemy, staticPolicy.seaOnly, own, reach)) return 0;
+			qualifies = true;
+			reachOut = std::max(reachOut, reach);
+			if (!(own > 0.f)) continue;
+			if (naval_static::Outranges(own, reach, staticPolicy)) outranging += entry.second;
+			else outranged += entry.second;
+		}
+		if (!qualifies || (outranging > 0)) return 0;
+		return naval_static::PackAllowed(outranged, staticPolicy) ? 2 : 1;
+	};
+	auto navalStaticBlocked = [&](const CEnemyInfo* enemy, float& reachOut) {
+		return navalStaticClass(enemy, reachOut) == 1;
+	};
+	// Owner 2026-12-16 (Deeploria replay: 7 Argonauts sent one after another at Sthenos guarding a
+	// legion base, 9:23-10:08): any target inside the reach of a static this task may not attack is
+	// out of bounds too, because reaching it means sailing into that reach. One O(enemy infos x defs)
+	// pass per FindTarget builds the blocking circles; each candidate is O(blockers).
+	// A static only a pack may attack (no member outranges it, packShips or more it outranges) is taken
+	// first: nothing inside its reach is a target until it is gone, so the pack goes for it with one
+	// command (ISquadTask::Attack then lets them close in together) instead of sailing past it.
+	struct SBlocker {
+		ICoreUnit::Id id;
+		AIFloat3 pos;
+		float reach;
+		float radius;
+	};
+	std::vector<SBlocker> blockers;
+	std::vector<SBlocker> packGuards;
+	if (staticPolicy.enabled && !memberDefs.empty()) {
+		for (const auto& kv : circuit->GetEnemyInfos()) {
+			const CEnemyInfo* enemy = kv.second;
+			if ((enemy == nullptr) || (enemy->GetCircuitDef() == nullptr) || enemy->GetCircuitDef()->IsMobile()) continue;
+			float reach = 0.f;
+			const int cls = navalStaticClass(enemy, reach);
+			if (cls == 1) blockers.push_back({enemy->GetId(), enemy->GetPos(), reach, reach + staticPolicy.keepOutMargin});
+			else if (cls == 2) packGuards.push_back({enemy->GetId(), enemy->GetPos(), reach, reach + staticPolicy.keepOutMargin});
+		}
+	}
+	auto protectedBy = [&blockers](const AIFloat3& at) -> const SBlocker* {
+		for (const SBlocker& b : blockers) if (at.SqDistance2D(b.pos) < SQUARE(b.radius)) return &b;
+		return nullptr;
+	};
+	auto behindPackGuard = [&packGuards](ICoreUnit::Id id, const AIFloat3& at) {
+		for (const SBlocker& b : packGuards) if ((b.id != id) && (at.SqDistance2D(b.pos) < SQUARE(b.radius))) return true;
+		return false;
+	};
 	for (unsigned i = 0; i < groups.size(); ++i) {
 		const CEnemyManager::SEnemyGroup& group = groups[i];
 		SSeaCandidate* groupTrace = nullptr;
@@ -518,19 +591,28 @@ void CAttackTask::FindTarget()
 					if (trace != nullptr) trace->reason = "target elevation exceeds weapon reach";
 					continue;
 				}
-				if (!edef->IsMobile()
-					&& RequiresStaticDefencePack(std::max(
+				float staticReach = 0.f;
+				bool staticBlocked = false;
+				if (!edef->IsMobile()) {
+					if (staticPolicy.enabled) {
+						staticBlocked = navalStaticBlocked(enemy, staticReach);
+					} else if (RequiresStaticDefencePack(std::max(
 						edef->GetMaxRange(CCircuitDef::RangeType::LAND),
 						edef->GetMaxRange(CCircuitDef::RangeType::WATER)),
 						static_cast<CMilitaryManager*>(manager)
 							->CountSquadStaticDefenceShips(this))) {
+						staticBlocked = true;
+						staticReach = std::max(
+							edef->GetMaxRange(CCircuitDef::RangeType::LAND),
+							edef->GetMaxRange(CCircuitDef::RangeType::WATER));
+					}
+				}
+				if (staticBlocked) {
 					const float distance=pos.SqDistance2D(ePos);
 					if (distance<blockedStaticDistance) {
 						blockedStatic=true;
 						blockedStaticDistance=distance;
-						blockedStaticRange=std::max(
-							edef->GetMaxRange(CCircuitDef::RangeType::LAND),
-							edef->GetMaxRange(CCircuitDef::RangeType::WATER));
+						blockedStaticRange=staticReach;
 						blockedStaticTarget=ePos;
 					}
 					if (trace != nullptr) trace->reason =
@@ -542,6 +624,22 @@ void CAttackTask::FindTarget()
 					if (trace != nullptr) trace->reason = "unknown deep target; no water weapon";
 					continue;
 				}
+			}
+			if (const SBlocker* guard = protectedBy(ePos)) {
+				const float distance=pos.SqDistance2D(guard->pos);
+				if (distance<blockedStaticDistance) {
+					blockedStatic=true;
+					blockedStaticDistance=distance;
+					blockedStaticRange=guard->reach;
+					blockedStaticTarget=guard->pos;
+				}
+				if (trace != nullptr) trace->reason =
+					"inside the reach of a static that outranges this squad";
+				continue;
+			}
+			if (!packGuards.empty() && behindPackGuard(eId, ePos)) {
+				if (trace != nullptr) trace->reason = "behind a static the pack must take first";
+				continue;
 			}
 
 			const float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale;  // Own to Enemy distance

@@ -31,7 +31,7 @@ namespace ErebosLakes {
 		StartSpot(AIFloat3(2076, 0, 6352), AiRole::SEA,   false), // P4  sea
 		StartSpot(AIFloat3( 738, 0, 7558), AiRole::AIR,   false), // P5  air
 		StartSpot(AIFloat3(2217, 0, 7699), AiRole::FRONT, false), // P6  front
-		StartSpot(AIFloat3( 889, 0, 8970), AiRole::TECH,  false), // P7  front/tech
+		StartSpot(AIFloat3( 889, 0, 8970), AiRole::FRONT, false), // P7  front/tech (FRONT, owner 2026-12-18)
 		StartSpot(AIFloat3(2142, 0, 9469), AiRole::FRONT, false), // P8  front
 		StartSpot(AIFloat3(9554, 0, 5402), AiRole::FRONT, false), // P9  front
 		StartSpot(AIFloat3(8535, 0, 4953), AiRole::FRONT, false), // P10 front
@@ -39,7 +39,7 @@ namespace ErebosLakes {
 		StartSpot(AIFloat3(8128, 0, 3879), AiRole::SEA,   false), // P12 sea
 		StartSpot(AIFloat3(9505, 0, 2700), AiRole::AIR,   false), // P13 air
 		StartSpot(AIFloat3(8045, 0, 2566), AiRole::FRONT, false), // P14 front
-		StartSpot(AIFloat3(9337, 0, 1232), AiRole::TECH,  false), // P15 front/tech
+		StartSpot(AIFloat3(9337, 0, 1232), AiRole::FRONT, false), // P15 front/tech (FRONT, owner 2026-12-18)
 		StartSpot(AIFloat3(8073, 0,  754), AiRole::FRONT, false) // P16 front
 	};
 

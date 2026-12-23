@@ -64,6 +64,33 @@ the operation immediately. An uninterrupted inaccessible interval expires the
 group rather than leaving its units reserved indefinitely. This also uses the
 last legal sighting when the commander disappears from radar and LOS.
 
+### Commander Dive: raider groups dive an early commander (trial, owner 2026-12-18)
+
+Replays of quejour on Moonshine Run and of Vic and Aslan3 on Pawn Retreat showed
+the same failure. Commander Intercept launched with one or two units at the
+rally, while our raider waves of 10 to 20 Blitz, Pawns or Incisors rolled
+elsewhere. The coalition pull only takes standing fighters within 5000 of the
+site (`CoalitionPullRadius`).
+
+Commander Dive is its own battlegroup, named apart from Commander Intercept
+because it answers an earlier attack by a mostly unescorted or lightly escorted
+commander. When the first responder calls an intercept before
+`DiveEarlySeconds` (360) of game time, or on a commander with at most
+`DiveMaxEscort` (4) armed ground escorts, it also calls `dive-<commander>`.
+Every `DivePullSeconds` (5 s), each AI groups its eligible army units by task:
+a native RAID or ATTACK task, or a FrontOpener mass batch still gathering. A
+group whose centre lies within `DiveMapShare` (0.5) of the larger map side
+from the commander joins the dive whole, before or after launch; a gathering
+batch is handed over through `FrontOpener::HandOver`. Any AI with such a group
+opens its share. A dive takes only raider groups: no lane squads, standing
+units, factory production, air-emergency units or bot requests. It musters,
+launches and dives like Commander Intercept, and it keeps its own battlegroup
+(the coalition only shares squads between dives). Log lines:
+`dive-<id> hunt: <kind> group of N at (x,z) d elmos from commander ...: M join`.
+
+Validation: arena `cmdr-hunt-moonshine` (live against trial), the attack kit
+games on Pawn Retreat, which replay the human commanders' orders, and a D-gun
+ring arena (Blitz, Incisor and Alaris rings against a D-gunning commander).
 ## Brush Guard
 
 Two battlegroups defend (owner 2026-12-06): Commander Intercept answers a push

@@ -141,6 +141,7 @@ namespace AirEdgeWatch {
         const string side = UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
         if (u.circuitDef.GetName() != UnitHelpers::GetT1AirScoutForSide(side)) return null;
         if (Owns(u.id)) { EnsureGroup(); return group; }
+        if (AirDropIntercept::WantsFirst(u)) return null;   // owner 2026-12-19: Legion's early drop squad before the edges
         // the opening scout is assigned first (HomeTask); -1: not yet
         const int opening = aiTerrainMgr.GetLayoutInt("air.scout.id", -1);
         if (opening == -1 || u.id == opening || AirScoutSweep::Flying(u.id)) return null;

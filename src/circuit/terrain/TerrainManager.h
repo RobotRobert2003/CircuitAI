@@ -149,6 +149,12 @@ public:
 	bool IsAreaVisible(const springai::AIFloat3& pos, float radius) const;
 	bool PlanNavalBerth(const std::string& key, CCircuitDef* cdef, const springai::AIFloat3& pos,
 	                    int facing, float length, float margin);
+	// Owner 2026-12-15: a berth whose exit lane is sized by the biggest hull the
+	// yard builds (hull half-width + clearance each side, `length` straight),
+	// and, when escape > 0, whose biggest hull can still sail from the lane end
+	// to `escape` elmos from the yard past every structure and reservation.
+	bool PlanNavalBerthLane(const std::string& key, CCircuitDef* cdef, const springai::AIFloat3& pos,
+	                        int facing, float length, float clearance, float escape);
 	bool CanNavalRoute(CCircuitDef* cdef, const springai::AIFloat3& from, const springai::AIFloat3& to);
 	void ReleasePersistentBuilding(int id);
 	int GetReservationState(int id) const; // -1 absent, 0 free, 1 claimed, 2 framed, 3 complete, 4 dead
@@ -309,6 +315,25 @@ public:
 	int NavalYardBlockMask(CCircuitDef* hull, const springai::AIFloat3& centre, float radius,
 		float exitLength, float lane, float rear);
 	bool NavalPath(CCircuitDef* hull, const springai::AIFloat3& from, const springai::AIFloat3& to, bool withReservations) const;
+	// Owner 2026-12-15: can `hull` sail from `mouth` to `radius` elmos from
+	// `centre` (out of the base)? IsNavalEscapeBlocked: terrain lets it out but
+	// structures or reservations do not. One bounded window; planning-time only.
+	bool NavalEscape(CCircuitDef* hull, const springai::AIFloat3& mouth, const springai::AIFloat3& centre,
+		float radius, bool withReservations) const;
+	bool IsNavalEscapeBlocked(CCircuitDef* hull, const springai::AIFloat3& mouth, const springai::AIFloat3& centre,
+		float radius) const;
+	// Owner 2026-12-15 (8 Horses arena): NavalEscape(withReservations) and the
+	// route it found, as cell centres from the mouth out to `radius`.
+	bool NavalEscapeRoute(CCircuitDef* hull, const springai::AIFloat3& mouth, const springai::AIFloat3& centre,
+		float radius, std::vector<springai::AIFloat3>& route) const;
+	// Zones along `route` (squares of half-size `half` every 64 elmos), owned
+	// by zone `exit`: ReleaseZone(exit) releases them too. Returns the count.
+	int ReserveEscapeRoute(int exit, const std::vector<springai::AIFloat3>& route, float half);
+	void ReleaseEscapeRoute(int exit);
+	int HoldNavalEscapeRoute(const std::string& key, float clearance, float escape);
+	// Lets SEA's own escape-checked eco planning see through the route for one
+	// search. Returns the zones released.
+	int ReleaseNavalEscapeRoute(const std::string& key);
 	// D-343: the nearest finished naval factory (own or allied) within radius,
 	// or (-1, 0, -1).
 	springai::AIFloat3 NearestFriendlyNavalYard(const springai::AIFloat3& pos, float radius);
@@ -451,6 +476,14 @@ public:
 	bool IsExitWalkable(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, float length) const;
 	// D-096: the cells a factory's exit lane covers (IsExitClear's rectangle)
 	bool ExitLaneCells(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, float length, float margin, int2& c1, int2& c2) const;
+	// IsExitClear's cell test over any lane rectangle: no standing structure,
+	// resource spot or planned footprint inside.
+	bool IsLaneCellsClear(const int2& c1, const int2& c2) const;
+	bool PlanNavalBerthEx(const std::string& key, CCircuitDef* cdef, const springai::AIFloat3& pos,
+		int facing, float length, float margin, float clearance, float escape);
+	// The local water window NavalPath and NavalEscape flood (D-343).
+	bool NavalWindow(CCircuitDef* hull, int x1, int z1, int x2, int z2, bool withReservations,
+		std::vector<char>& open, int& clearance) const;
 	// D-096: the exit lanes of every planned and standing factory of the layout;
 	// nothing is packed into one
 	std::vector<layout_rank::CellRect> FactoryExitLanes() const;
@@ -460,6 +493,9 @@ public:
 	int PackNearGroupMost(int zone, CCircuitDef* cdef, int nanoGroup, int facing, float reach, float flush, int group, const springai::AIFloat3& seed);
 	// slots of a group (standing or planned) within radius of pos
 	int CountGroupSlotsWithin(int group, const springai::AIFloat3& pos, float radius) const;
+	// slots of a group that reach every slot of two other groups (Owner 2026-12-15)
+	int CountGroupSlotsReachingGroups(int group, int targetA, int targetB, float reach) const;
+	bool IsNavalEscapeClear(CCircuitDef* hull, const springai::AIFloat3& mouth, const springai::AIFloat3& centre, float radius) const;
 	// The dry run of PackNearGroup: would a footprint fit? Nothing is marked.
 	bool CanPackNearGroup(int zone, CCircuitDef* cdef, int nanoGroup, int facing, float maxReach, float minNanoDist);
 	int PackNearBuiltPower(int zone, CCircuitDef* cdef, int nanoGroup, int facing,
@@ -799,10 +835,12 @@ public:
 	// another area (CanMoveToPos). Air / no move type: always OK. Cached, budgeted.
 	enum class GroundReach : int { OK = 0, STEEP, POCKET, CUT, COARSE };
 	static const char* GroundReachName(GroundReach r);
-	GroundReach CheckGroundReach(CCircuitUnit* unit, const springai::AIFloat3& from, const springai::AIFloat3& to);
+	// coarse false (owner 2026-12-16, battle squad reachable_slots): skip the 128-elmo area test, which headless runs
+	// showed failing for whole squads at once (stale unit area), and judge the fine slope map alone.
+	GroundReach CheckGroundReach(CCircuitUnit* unit, const springai::AIFloat3& from, const springai::AIFloat3& to, bool coarse = true);
 	// The goal moved to the nearest cell within radius that passes CheckGroundReach,
 	// preferring the side toward `from`; false (to unchanged) when none is found.
-	bool SnapGroundGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to, float radius);
+	bool SnapGroundGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to, float radius, bool coarse = true);
 	// A goal a unit stalled at (order live, no progress): treated as unreachable for
 	// that move type for 60 s (96-elmo cells).
 	// Cheap guard for any ground MOVE / FIGHT / PATROL goal: only when the goal cell
@@ -821,6 +859,15 @@ public:
 	// island ("" when it is fine). O(1) when the goal is fine.
 	bool SnapIslandGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to,
 			float radius, const char*& why);
+	// Owner 2026-12-16 (headless Rock Jungle / Salt Reef: 5-14% of battlegroup slots had a standable
+	// centre cell but the unit's footprint hung over a cliff edge, so the engine refused the spot and the
+	// unit pressed against the cliff): the whole footprint (unitdef xsize/zsize, every 16-elmo cell it
+	// touches) is on the unit's own ground island (shared island map; steep cells are island 0). Air,
+	// ships, no move type, unknown islands: true. O(footprint cells).
+	bool FootprintClear(CCircuitUnit* unit, const springai::AIFloat3& pos);
+	// The goal moved to the nearest point within radius whose footprint is clear (toward `from` on
+	// ties); false (to unchanged) when it already is clear or none is found. O(radius^2 / 256 x footprint).
+	bool SnapFootprintGoal(CCircuitUnit* unit, const springai::AIFloat3& from, springai::AIFloat3& to, float radius);
 	// 0 = not standable, 65535 = unknown (air, too many islands), else the island id.
 	std::uint16_t GroundIslandAt(const CCircuitDef* cdef, const springai::AIFloat3& pos);
 	// Owner 2026-11-24: one 16-elmo slope-map cell test with the def's own move type (steep,
@@ -843,6 +890,11 @@ private:
 	bool GroundReachBudget();
 	struct SGroundIslands { std::vector<std::uint16_t> label; std::vector<int> size; int builtFrame = -1; };
 	const SGroundIslands* GetGroundIslands(int mobileId);
+	// FootprintClear's parts: the unit's island (own cell or a standable neighbour; 0 = none, 65535 = unknown)
+	// and whether every cell within `half` elmos of pos carries it.
+	std::uint16_t HomeIsland(CCircuitUnit* unit, const SGroundIslands*& gi);
+	bool FootprintOnIsland(const SGroundIslands* gi, std::uint16_t home, float x, float z, float half) const;
+	static float FootprintHalf(const CCircuitDef* cdef);
 	std::unordered_map<int, SGroundIslands> groundIslands;
 	std::vector<int> groundIslandQueue;
 	std::unordered_map<std::uint64_t, std::pair<int, std::int8_t>> groundPocketCache;  // key -> (expire, enclosed)
@@ -910,9 +962,17 @@ public:
 	bool CanBeBuiltAt(CCircuitDef* cdef, const springai::AIFloat3& position, const float range);  // NOTE: returns false if the area was too small to be recorded
 	bool CanBeBuiltAt(CCircuitDef* cdef, const springai::AIFloat3& position);
 	bool CanBeBuiltAtSafe(CCircuitDef* cdef, const springai::AIFloat3& position);
+	bool IsFootprintInElevation(CCircuitDef* cdef, const terrain::SImmobileType* immobileType, const springai::AIFloat3& position) const;  // Geo-footprint
 	bool CanReachAt(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range);
 	bool CanReachAtSafe(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range, const float threat = THREAT_MIN);
 	bool CanReachAtSafe2(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range);
+	// Fine build-spot reach on the 16-elmo slope map (geo vents beside lava): see the .cpp.
+	bool CanReachBuildSpotFineSafe(CCircuitUnit* unit, const springai::AIFloat3& position, const float range, const float threat = THREAT_MIN);
+	// A dry (elevation >= 0) cell within 3D range of position that the unit walks to over dry
+	// cells, nearest the position (then the unit), none within 32 of avoid; invalid (-RgtVector)
+	// when there is none. See the .cpp.
+	springai::AIFloat3 FindDryBuildStand(CCircuitUnit* unit, const springai::AIFloat3& position, const float range,
+			const std::vector<springai::AIFloat3>* avoid = nullptr);
 	bool CanMobileReachAt(terrain::SArea* area, const springai::AIFloat3& destination, const float range);
 	bool CanMobileReachAtSafe(terrain::SArea* area, const springai::AIFloat3& destination, const float range, const float threat = THREAT_MIN);
 

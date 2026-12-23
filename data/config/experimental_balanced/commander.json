@@ -239,6 +239,15 @@
 		"commander_group_sensor_defense_band": 3,
 		// owner 2026-11-02: at least this many LLT/Beamer/Twin Guard/LHT/HLT within the group radius, before sensors and nanos
 		"commander_group_light_floor": 2,
+		// owner 2026-12-16 (All That Glitters, AI 10 built 13 Radar Towers in one patch): at most radar_cap radars
+		// (own or allied, finished, frames or queued) within radar_cap_radius of the commander; one order per
+		// radar_seconds and none while another is unfinished; the 2nd and 3rd go radar_spread to either side,
+		// across the line to the enemy, where the terrain line to the lane probe is clearest. 0 cap: old behaviour.
+		"commander_group_radar_cap": 3,
+		"commander_group_radar_cap_radius": 1000,
+		"commander_group_radar_seconds": 60,
+		"commander_group_radar_spread": 420,
+		"commander_group_radar_emit_height": 50,
 		// owner 2026-12-02: drone_min+ distinct enemy drones hitting our units within drone_radius of the group
 		// in the last drone_seconds: the nearest free seat or the commander (within drone_reach) builds one light
 		// T1 AA of its faction (behaviour drone_aa units: armrl Nettle, corrl Thistle, legrl Bramble) by the drone

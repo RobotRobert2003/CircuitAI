@@ -241,6 +241,7 @@ namespace RoleFront {
         FrontEcoPad::Tick();          // owner 2026-11-30: mini TECH eco pad after the second fusion; native AFUS orders moved onto it
         FrontReclaim::HelpTurrets();  // owner 2026-12-07: construction turrets in reach help reclaim retired T1 eco (front_reclaim.as)
         FrontEdgeAA::Tick();          // owner 2026-12-09: 2 T1 AA turrets at each map edge we are nearest (front_edge_aa.as)
+        LanePorcArty::Tick();         // owner 2026-12-14: enemy porc in our lane -> one T2 artillery squad (lane_porc_arty.as)
         // Delay dynamic quota adjustments until 5 minutes into the game to avoid
         // early-game oscillations while armies and caches are still forming.
         if (ai.frame < FRONT_DYNAMIC_QUOTA_DELAY_FRAMES) {
@@ -552,6 +553,9 @@ namespace RoleFront {
 
         // Owner (2026-10-31): while a T2 bot lab stands, a roll every few minutes for a held heavy or artillery bot squad
         if (!constructorsOnly && UnitHelpers::IsT2BotLab(factoryName) && !EdgeLanes::IsEdgeLab(u) && !Spam::routeByFactory.exists("" + u.id)) {
+            // Owner 2026-12-19: the lab's heavy battlegroup, after its artillery battlegroup or at once
+            IUnitTask@ heavyFollow = FrontArtySquad::HeavyFollow(u, side);
+            if (heavyFollow !is null) return heavyFollow;
             IUnitTask@ botSquad = FrontArtySquad::BotRoll(u, side);
             if (botSquad !is null) return botSquad;
         }
@@ -574,8 +578,20 @@ namespace RoleFront {
             }
         }
 
+        // Owner 2026-12-18: the native "build AA" rule (response.json anti_air) ahead of the T2 mass wave and
+        // the land siege; the wave's queued tanks wait while it holds (settings/shared/lane_flak.as FactoryAA)
+        if (!constructorsOnly && (UnitHelpers::IsT2VehicleLab(factoryName) || UnitHelpers::IsT2BotLab(factoryName))) {
+            IUnitTask@ aa = LaneAir::FactoryAA(u, side, UnitHelpers::IsT2VehicleLab(factoryName));
+            if (aa !is null) return aa;
+        }
+
         // Owner (2026-10-19): a T2 vehicle plant rolls every few minutes for a held Bull/Tiger/Prometheus mass
         if (!constructorsOnly && UnitHelpers::IsT2VehicleLab(factoryName)) {
+            // Owner 2026-12-19: the plant's heavy battlegroup, after its artillery battlegroup or at once
+            if (!EdgeLanes::IsEdgeLab(u) && !Spam::routeByFactory.exists("" + u.id)) {
+                IUnitTask@ heavyFollow = FrontArtySquad::HeavyFollow(u, side);
+                if (heavyFollow !is null) return heavyFollow;
+            }
             IUnitTask@ massT2 = FrontTankMass::Try(u, factoryName, side, true);
             if (massT2 !is null) return massT2;
         }

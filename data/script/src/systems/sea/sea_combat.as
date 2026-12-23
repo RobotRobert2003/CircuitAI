@@ -27,6 +27,46 @@ namespace SeaCombat {
     float surface=0, underwater=0, air=0, shore=0, fleet=0;
     float enemySeenMetal=0;
     int enemySeenSubmarines=0, ownSubmarines=0;
+    // Owner 2026-12-14: an enemy hull seen only on radar, never in sight, has
+    // no UnitDef, so it was missing from every SEA count. A blip on our water
+    // body within InboundBlipRadius of the harbour and closing on it at
+    // InboundBlipMinClosing or more is an urgent home contact worth
+    // UnknownSurfaceContactMetal, which releases the native home-defence wave
+    // toward it. O(B) over the blips of this frame's sea-force snapshot.
+    dictionary inboundLogged;
+    int inboundCount=0;
+    void RecordInboundBlips(const AIFloat3 &in origin,int basin) {
+        inboundCount=0;
+        if (!Global::RoleSettings::Sea::InboundBlips || basin<0) return;
+        const int blips=aiBattle.GetSeaBlipCount();
+        const float radius=Global::RoleSettings::Sea::InboundBlipRadius;
+        for (int i=0;i<blips;++i) {
+            if (aiBattle.GetSeaBlipBody(i)!=basin) continue;
+            const AIFloat3 p=aiBattle.GetSeaBlipPos(i);
+            const float dx=origin.x-p.x, dz=origin.z-p.z, sq=dx*dx+dz*dz;
+            if (sq>radius*radius || sq<1.0f) continue;
+            const float dist=sqrt(sq);
+            const AIFloat3 v=aiBattle.GetSeaBlipVel(i);
+            const float closing=(v.x*dx+v.z*dz)/dist*float(SECOND);   // elmos per second
+            if (!(closing>=Global::RoleSettings::Sea::InboundBlipMinClosing)) continue;
+            const int id=aiBattle.GetSeaBlipId(i);
+            const string key=""+id;
+            EnemyContact@ contact;
+            if (!enemyContacts.exists(key) || !enemyContacts.get(key,@contact) || contact is null) {
+                @contact=EnemyContact();
+                enemyContacts.set(key,@contact);
+            }
+            contact.metal=Global::RoleSettings::Sea::UnknownSurfaceContactMetal;
+            contact.seen=ai.frame; contact.submarine=false; contact.antiSub=false; contact.antiSubRange=0;
+            contact.body=basin; contact.position=p; contact.urgent=true;
+            ++inboundCount;
+            if (!inboundLogged.exists(key)) {
+                inboundLogged.set(key,true);
+                GenericHelpers::LogUtil("[SEA][Inbound] blip id="+id+" body="+basin+" dist="+int(dist)
+                    +" closing="+int(closing)+" x="+int(p.x)+" z="+int(p.z),1);
+            }
+        }
+    }
     class EnemyContact {
         float metal=0;
         int seen=-100000;
@@ -134,6 +174,11 @@ namespace SeaCombat {
     dictionary fleetHealthFallback;
     dictionary waveRearmUnits;
     dictionary legionHoverHold;
+    // Owner 2026-12-14 fleet-strength rule: per water body, the metal of the last enemy fleet
+    // (mobile armed ships/subs + unidentified sonar contacts) seen engaging one of our groups.
+    dictionary lastEnemyFleetMetal;
+    dictionary lastEnemyFleetFrame;
+    dictionary strengthHoldLog;
     bool LightAssaultUnit(int id) { return lightAssaultUnits.exists(""+id); }
     bool T2AAUnit(const CCircuitDef@ d) {
         return d !is null
@@ -384,6 +429,7 @@ namespace SeaCombat {
         packet.waveLoggedRequired=required;
         GenericHelpers::LogUtil("[SEA][PacketWave] holding body="+packet.body
             +" ships="+ships+" required="+required
+            +" alliedAtRally="+AlliedHullsAtRally(packet)
             +" nextGrowth="+Global::RoleSettings::Sea::SquadWaveGrowth,1);
     }
     void CommitPacketWave(FleetPacket@ packet,bool homeDefense=false) {
@@ -466,6 +512,150 @@ namespace SeaCombat {
         FleetPacket@ packet;
         return fleetPackets.get(""+body,@packet) && packet !is null
             && (packet.phase==0 || packet.phase==1);
+    }
+    // Owner 2026-12-16 (Glacial Gap 12-15): the fleet assembles at the furthest-forward water mex
+    // cluster on our half of its water body instead of a fifth of the way down the lane, so it
+    // escorts the mexes the construction ships are taking (SeaExpansion::Escorted counts it there).
+    // Map geometry and starts do not change: computed once per body, O(S x starts) for S spots.
+    dictionary forwardRallyX, forwardRallyZ;
+    bool ForwardMexRally(int body,AIFloat3 &out rally) {
+        rally=AIFloat3(-1,0,-1);
+        if (!Global::RoleSettings::Sea::FleetRallyForwardMex || body<0) return false;
+        const string key=""+body;
+        if (forwardRallyX.exists(key)) {
+            int64 x=-1,z=-1; forwardRallyX.get(key,x); forwardRallyZ.get(key,z);
+            if (x<0 || z<0) return false;
+            rally=AIFloat3(float(x),0,float(z));
+            return true;
+        }
+        array<AIFloat3> allies=Lanes::AllyStarts();
+        array<AIFloat3> enemies=Lanes::EnemyStarts();
+        if (allies.length()==0 || enemies.length()==0) return false; // starts not known yet: retry later
+        forwardRallyX.set(key,int64(-1)); forwardRallyZ.set(key,int64(-1));
+        const float share=Global::RoleSettings::Sea::FleetRallyForwardShare;
+        const float radius=Global::RoleSettings::Sea::ExpansionClusterRadius;
+        array<AIFloat3> spots; array<float> enemySq;
+        const int count=ai.GetMetalSpotCount();
+        for (int i=0;i<count;++i) {
+            const AIFloat3 p=ai.GetMetalSpot(i);
+            if (p.x<0 || aiBattle.WaterBody(p,false)!=body
+                || !SeaExpansion::OnOurHalf(p,allies,enemies,share)) continue;
+            float e=1e30f;
+            for (uint j=0;j<enemies.length();++j) e=AiMin(e,MapHelpers::SqDist(p,enemies[j]));
+            spots.insertLast(p); enemySq.insertLast(e);
+        }
+        // The most forward spot with a neighbour (a cluster); a lone spot only when no cluster exists.
+        int best=-1, lone=-1;
+        for (uint i=0;i<spots.length();++i) {
+            bool neighbour=false;
+            for (uint j=0;j<spots.length() && !neighbour;++j)
+                neighbour=j!=i && MapHelpers::SqDist(spots[i],spots[j])<=radius*radius;
+            if (neighbour && (best<0 || enemySq[i]<enemySq[best])) best=int(i);
+            if (lone<0 || enemySq[i]<enemySq[lone]) lone=int(i);
+        }
+        if (best<0) best=lone;
+        if (best<0) {
+            GenericHelpers::LogUtil("[SEA][Packet] no forward mex cluster body="+body+" (lane rally)",1);
+            return false;
+        }
+        float sx=0,sz=0; int members=0;
+        for (uint i=0;i<spots.length();++i) {
+            if (MapHelpers::SqDist(spots[best],spots[i])>radius*radius) continue;
+            sx+=spots[i].x; sz+=spots[i].z; ++members;
+        }
+        AIFloat3 centre(sx/members,0,sz/members);
+        // Ships need open deep water: step from the centre toward the nearest allied start.
+        AIFloat3 home=allies[0];
+        for (uint i=1;i<allies.length();++i)
+            if (MapHelpers::SqDist(centre,allies[i])<MapHelpers::SqDist(centre,home)) home=allies[i];
+        const float length=sqrt(MapHelpers::SqDist(centre,home));
+        bool found=false;
+        for (int step=0;step<=12 && !found;++step) {
+            const float t=length>1.0f ? AiMin(1.0f,64.0f*step/length) : 0.0f;
+            const AIFloat3 q(centre.x+(home.x-centre.x)*t,0,centre.z+(home.z-centre.z)*t);
+            if (q.x<0 || q.z<0 || q.x>=AiTerrainWidth() || q.z>=AiTerrainHeight()) continue;
+            if (aiBattle.WaterBody(q,false)==body && aiBattle.Height(q)<-8.0f) { centre=q; found=true; }
+        }
+        if (!found) {
+            GenericHelpers::LogUtil("[SEA][Packet] forward mex cluster has no deep water body="+body
+                +" at="+int(spots[best].x)+","+int(spots[best].z)+" (lane rally)",1);
+            return false;
+        }
+        forwardRallyX.set(key,int64(centre.x)); forwardRallyZ.set(key,int64(centre.z));
+        GenericHelpers::LogUtil("[SEA][Packet] forward-mex rally body="+body+" spots="+spots.length()
+            +" cluster="+members+" lead="+int(spots[best].x)+","+int(spots[best].z)
+            +" enemy="+int(sqrt(enemySq[best]))+" rally="+int(centre.x)+","+int(centre.z),1);
+        rally=centre;
+        return true;
+    }
+    // Owner 2026-12-16: E applies only while an allied SEA seat starts on our water body. The
+    // check reads the roster once every 30 s until a partner is found, then stays on.
+    int jointState=0;
+    int jointFrame=-100000;
+    int HomeBody(const AIFloat3 &in start) {
+        // Owner 2026-12-18: home water is the opening target (never a pond no
+        // enemy start shares), so seats that march to one sea pair up there.
+        if (Global::RoleSettings::Sea::OpeningSeaTarget) {
+            const int target=SeaOpeningWater::Body(start);
+            if (target>=0) return target;
+        }
+        int body=aiBattle.WaterBody(start,false);
+        for (int ring=1;ring<=12 && body<0;++ring) {
+            const float r=128.0f*ring;
+            for (int a=0;a<16 && body<0;++a) {
+                const float angle=a*0.3926991f;
+                const AIFloat3 q(start.x+r*cos(angle),0,start.z+r*sin(angle));
+                if (q.x<0 || q.z<0 || q.x>=AiTerrainWidth() || q.z>=AiTerrainHeight()) continue;
+                body=aiBattle.WaterBody(q,false);
+            }
+        }
+        return body;
+    }
+    bool JointSeaActive() {
+        if (!Global::RoleSettings::Sea::JointSeaPacket || Global::AISettings::Role!=AiRole::SEA) return false;
+        if (jointState==1) return true;
+        if (ai.frame-jointFrame<30*SECOND) return false;
+        jointFrame=ai.frame;
+        const int own=HomeBody(Global::Map::StartPos);
+        if (own<0) return false;
+        array<Team::Roster::Entry@>@ all=Team::Roster::All();
+        string partners="";
+        for (uint i=0;all !is null && i<all.length();++i) {
+            Team::Roster::Entry@ e=all[i];
+            if (e is null || e.teamId==ai.teamId || e.role!=AiRole::SEA) continue;
+            if (HomeBody(e.startPos)==own) partners+=(partners.isEmpty() ? "" : ",")+e.teamId;
+        }
+        if (!partners.isEmpty()) {
+            jointState=1;
+            GenericHelpers::LogUtil("[SEA][Joint] allied SEA on body="+own+" teams="+partners
+                +": shared fleet strength and packet muster on",1);
+        }
+        return jointState==1;
+    }
+    // Every allied (ours included) armed ship on the body, from the shared sea snapshot.
+    float AllianceFleetMetal(int body) {
+        float metal=0;
+        const int count=aiBattle.GetSeaForceCount();
+        for (int i=0;i<count;++i) {
+            const int flags=aiBattle.GetSeaForceFlags(i);
+            if ((flags&1)==0 || (flags&8)!=0 || aiBattle.GetSeaForceBody(i)!=body) continue;
+            metal+=aiBattle.GetSeaForceCost(i);
+        }
+        return metal;
+    }
+    // Allied armed ships (not ours) at this packet's rally; they count toward its minimum.
+    int AlliedHullsAtRally(FleetPacket@ packet) {
+        if (packet is null || packet.lightAssault || packet.phase==3 || !JointSeaActive()) return 0;
+        const float radius=Global::RoleSettings::Sea::JointSeaPacketRadius;
+        int hulls=0;
+        const int count=aiBattle.GetSeaForceCount();
+        for (int i=0;i<count;++i) {
+            const int flags=aiBattle.GetSeaForceFlags(i);
+            if ((flags&1)==0 || (flags&8)!=0 || aiBattle.GetSeaForceBody(i)!=packet.body) continue;
+            if (ai.GetTeamUnit(aiBattle.GetSeaForceId(i)) !is null) continue;
+            if (MapHelpers::SqDist(aiBattle.GetSeaForcePos(i),packet.point)<=radius*radius) ++hulls;
+        }
+        return hulls;
     }
     void RefreshPacketRally(FleetPacket@ packet) {
         if (packet is null || packet.phase!=0 || packet.lightAssault || packet.gather is null
@@ -1130,6 +1320,7 @@ namespace SeaCombat {
             if (armed) enemy+=SeaOperations::contactSnapshot[i].cost;
             else if ((flags&16)!=0) enemy+=Global::RoleSettings::Sea::UnknownSubContactMetal;
         }
+        if (enemy>0) RecordEnemyFleet(body,enemy);
         return true;
     }
     float PacketFleetMetal(const array<int> &in ids) {
@@ -1499,7 +1690,7 @@ namespace SeaCombat {
             for (uint i=0;i<units.length();++i)
                 if (PacketCombatReady(units[i])) ids.insertLast(units[i].id);
         }
-        if (!homeDefense && ids.length()<uint(PacketMinimum(packet))) return false;
+        if (!homeDefense && int(ids.length())+AlliedHullsAtRally(packet)<PacketMinimum(packet)) return false;
         if (homeDefense && ids.length()==0) return false;
         if (!homeDefense) {
             int arrived=0;
@@ -1524,6 +1715,7 @@ namespace SeaCombat {
             LogPacketTierTwoHold(packet);
             return false;
         }
+        if (!homeDefense && !FleetStrengthReady(packet)) return false;
         if (!homeDefense && !PacketCapitalCoreReady(packet)) {
             GenericHelpers::LogUtil("[SEA][Packet] holding T2 hulls for "
                 +int(Global::RoleSettings::Sea::T2PacketRequiredCruisers)+" cruisers and "
@@ -1728,6 +1920,7 @@ namespace SeaCombat {
                 LogPacketTierTwoHold(packet);
                 continue;
             }
+            if (!harborDefense && packet.phase==0 && !FleetStrengthReady(packet)) continue;
             if (packet.phase==0) {
                 if (harborDefense) {
                     if (harborReleaseReady
@@ -2018,6 +2211,8 @@ namespace SeaCombat {
         fleetHealthFallback.deleteAll();
         waveRearmUnits.deleteAll();
         legionHoverHold.deleteAll();
+        lastEnemyFleetMetal.deleteAll(); lastEnemyFleetFrame.deleteAll(); strengthHoldLog.deleteAll(); inboundLogged.deleteAll();
+        forwardRallyX.deleteAll(); forwardRallyZ.deleteAll(); jointState=0; jointFrame=-100000;
         for (uint i=0;i<owned.length();++i) {
             CCircuitUnit@ unit=ai.GetTeamUnit(owned[i]);
             if (unit !is null) unit.SetRetreatWaypoint(AIFloat3(0,0,0),-1,-1);
@@ -2171,6 +2366,7 @@ namespace SeaCombat {
             if (MapHelpers::SqDist(origin,SeaOperations::contactSnapshot[i].position)<=radius*radius)
                 nextSub+=Global::RoleSettings::Sea::UnknownSubContactMetal;
         }
+        RecordInboundBlips(origin,basin);
         // One second, O(R) over remembered naval IDs. Expired records are
         // removed, so dead/vanished contacts can affect admission for at most
         // SquadEnemyMemorySeconds instead of forever or only for one frame.

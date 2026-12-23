@@ -10,6 +10,7 @@ namespace TechHeavyDelivery {
         bool removed = false;
         bool giving = false;
         bool landed = false;
+        int announced = -1; // owner 2026-12-18: frame the recipient's lane group was told (HeavyLaneGroup::Announce)
         int flights = 0; // forward flights tried; bounded by HeavyDeliveryFlightAttempts
         int nextFrontPlan = 0;
         int nextFlightAttempt = 0;
@@ -219,6 +220,14 @@ namespace TechHeavyDelivery {
         if (anchor.x >= 0.0f && (!forward || delivery.frontDestination.x >= 0.0f) && TransportMath::Arrived(MapHelpers::SqDist(unit.GetPos(ai.frame), anchor),
             ArrivalRadius(), false)) {
             if (!Invariants::HeavyDeliveryArrival(unit, delivery.recipient, delivery.carrier)) return;
+            // Owner 2026-12-18: the recipient's lane group hears of the gift first, so it takes the
+            // unit before any other FRONT owner sees it; the gift follows on the next update.
+            if (Global::HeavyLaneGroup::Enabled && (delivery.announced < 0 || ai.frame - delivery.announced > 30 * SECOND)) {
+                delivery.announced = ai.frame;
+                HeavyLaneGroup::Announce(unit.id, delivery.recipient);
+                return;
+            }
+            if (ai.frame - delivery.announced < 15) return;   // the message reaches the recipient on its next job run
             delivery.giving = true;
             array<CCircuitUnit@> gift = {unit};
             GenericHelpers::LogUtil("[HeavyDelivery] arrived cargo=" + unit.id + " recipient=" + delivery.recipient

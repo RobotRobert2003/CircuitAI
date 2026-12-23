@@ -97,6 +97,8 @@ public:
     // contacts and ghosts use staticMargin, mobiles keep margin.
     float Danger(const springai::AIFloat3& pos, float margin, float press=0.f, float ghostRange=0.f, float staticMargin=-1.f) const;
     int DangerSign(const springai::AIFloat3& pos, float margin, float press=0.f, float ghostRange=0.f, float staticMargin=-1.f) const;
+    // Owner 2026-12-19 (press_shot): DangerSign without mobile contacts (static and ghost hazards only).
+    int StaticDangerSign(const springai::AIFloat3& pos, float staticMargin, float press=0.f, float ghostRange=0.f) const;
     // Trace only (CIRCUIT_RANGED_TRACE, 2026-11-21 Daedalus idle): which contacts make a march leg
     // unsafe. Linear scan; never called outside trace logging.
     std::string ExplainLeg(const springai::AIFloat3& from, const springai::AIFloat3& to, float margin, float press,

@@ -2500,39 +2500,76 @@ bool CTerrainManager::CanNavalRoute(CCircuitDef* cdef, const AIFloat3& from, con
 bool CTerrainManager::PlanNavalBerth(const std::string& key, CCircuitDef* cdef,
         const AIFloat3& pos, int facing, float length, float margin)
 {
+	return PlanNavalBerthEx(key, cdef, pos, facing, length, margin, -1.f, 0.f);
+}
+
+bool CTerrainManager::PlanNavalBerthLane(const std::string& key, CCircuitDef* cdef,
+        const AIFloat3& pos, int facing, float length, float clearance, float escape)
+{
+	if ((clearance < 0.f) || (clearance > 256.f) || (escape < 0.f) || (escape > 2400.f)) return false;
+	return PlanNavalBerthEx(key, cdef, pos, facing, length, 0.f, clearance, escape);
+}
+
+bool CTerrainManager::PlanNavalBerthEx(const std::string& key, CCircuitDef* cdef,
+        const AIFloat3& pos, int facing, float length, float margin, float clearance, float escape)
+{
 	if (!layoutEnabled || cdef == nullptr || facing < 0 || facing > 3 || length <= 0.f
 	    || length > 2048.f || margin < 0.f || margin > 256.f
 	    || !CanReserveBuilding(cdef, pos, facing)) return false;
 	const AIFloat3 p = Pos2BuildPos(cdef, pos, facing);
 	const float halfDepth = cdef->GetDef()->GetZSize() * SQUARE_SIZE * .5f;
-	const float halfWidth = cdef->GetDef()->GetXSize() * SQUARE_SIZE * .5f + margin;
 	const AIFloat3 forward(facing == 1 ? 1.f : facing == 3 ? -1.f : 0.f, 0.f,
 	                      facing == 0 ? 1.f : facing == 2 ? -1.f : 0.f);
 	bool hasShip = false;
 	float hullHalf = 0.f, draft = 0.f;
+	CCircuitDef* biggest = nullptr;
 	for (const auto id : cdef->GetBuildOptions()) {
 		auto* product = circuit->GetCircuitDef(id);
 		if (product == nullptr || !product->IsMobile() || product->GetDef()->IsAbleToFly()) continue;
 		std::unique_ptr<MoveData> move(product->GetDef()->GetMoveData());
 		if (!move || move->GetSpeedModClass() != MoveDef::Ship) continue;
 		hasShip = true;
-		hullHalf = std::max(hullHalf, float(std::max(move->GetXSize(), move->GetZSize())) * SQUARE_SIZE * .5f);
+		const float half = float(std::max(move->GetXSize(), move->GetZSize())) * SQUARE_SIZE * .5f;
+		if ((biggest == nullptr) || (half > hullHalf)) biggest = product;
+		hullHalf = std::max(hullHalf, half);
 		draft = std::max(draft, move->GetDepth());
 		if (!CanNavalRoute(product, p, p + forward * (halfDepth + length))) return false;
 	}
+	// Legacy berth: the yard's width plus margin. Lane berth (owner 2026-12-15,
+	// narrow sea spawns): the biggest hull this yard builds plus `clearance`
+	// each side, e.g. a flagship's 136-elmo move footprint + 12 = 160 wide.
+	const bool lane = clearance >= 0.f;
+	const float halfWidth = lane ? hullHalf + clearance
+	    : cdef->GetDef()->GetXSize() * SQUARE_SIZE * .5f + margin;
 	if (!hasShip || hullHalf > halfWidth) return false;
 	const auto elevation = [this](float x, float z) {
 		return geom::is_in_map(AIFloat3(x,0.f,z)) ? areaData->GetElevationAt(x,z)
 		    : std::numeric_limits<float>::quiet_NaN();
 	};
-	if (!naval::Corridor(p.x,p.z,facing,halfDepth+length,hullHalf,draft,elevation)
-	    || !IsExitClear(cdef,p,facing,length,margin)) return false;
+	if (!naval::Corridor(p.x,p.z,facing,halfDepth+length,hullHalf,draft,elevation)) return false;
 	int2 low, high;
-	if (!ExitLaneCells(cdef,p,facing,length,margin,low,high) || IsAllyLayoutRectBlocked(low,high)) return false;
+	if (lane) {
+		if (!RectCells(p + forward * (halfDepth + length * .5f), facing, halfWidth, length * .5f, low, high)
+		    || !IsLaneCellsClear(low, high)) return false;
+	} else if (!IsExitClear(cdef,p,facing,length,margin)
+	    || !ExitLaneCells(cdef,p,facing,length,margin,low,high)) return false;
+	if (IsAllyLayoutRectBlocked(low,high)) return false;
 	const int slot = ReservePersistentBuilding(cdef,p,facing);
 	if (slot < 0) return false;
 	const int exit = ReserveZone(p + forward * (halfDepth + length*.5f), facing, halfWidth, length*.5f, true);
 	if (exit <= 0) { ReleasePersistentBuilding(slot); return false; }
+	// The flagship must still leave the base with the yard standing: terrain
+	// lets it out, so the yard's own footprint or an earlier reservation must
+	// not wall the escape. A pocket the hull cannot leave at all is refused.
+	if (lane && (escape > 0.f) && (biggest != nullptr)) {
+		const AIFloat3 mouth = p + forward * (halfDepth + length);
+		if (!NavalEscape(biggest, mouth, p, escape, true)) {
+			ReleaseZone(exit); ReleasePersistentBuilding(slot);
+			return false;
+		}
+	}
+	circuit->LOG("[SEA][EscapeRoute] berth %s planned lane=%i escape=%.0f hull=%s", key.c_str(), int(lane), escape,
+		(biggest != nullptr) ? biggest->GetDef()->GetName() : "-");
 	SetLayoutInt(key+".slot",slot);
 	SetLayoutInt(key+".exit",exit);
 	SetLayoutInt(key+".facing",facing);
@@ -4629,6 +4666,11 @@ void CTerrainManager::ReleaseZone(int id)
 	if (it == zones.end()) {
 		return;
 	}
+	if (GetLayoutInt("native.route." + std::to_string(id) + ".n", 0) > 0) {
+		ReleaseEscapeRoute(id);  // a berth's exit owns its escape route zones
+		it = zones.find(id);
+		if (it == zones.end()) return;
+	}
 	std::vector<int> ids;
 	for (const auto& kv : reservations) {
 		if (kv.second.zone == id) {
@@ -5396,10 +5438,9 @@ bool CTerrainManager::IsNavalPathReservationBlocked(CCircuitDef* hull, const AIF
 	return NavalPath(hull, from, to, false) && !NavalPath(hull, from, to, true);
 }
 
-bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const AIFloat3& to, bool withReservations) const
+bool CTerrainManager::NavalWindow(CCircuitDef* hull, int x1, int z1, int x2, int z2, bool withReservations,
+	std::vector<char>& open, int& clearance) const
 {
-	performance::Scope measured(circuit, performance::POCKET);
-	SSlowCall slow("IsNavalPathClear", circuit);
 	// D-343: SEA reserves turrets and economy anywhere on flat water, so a new
 	// footprint must not cut the flagship off between its yard mouth and the
 	// sea lane (or the rear repair area). CanNavalRoute only compares terrain
@@ -5412,17 +5453,6 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 	if ((mobile == nullptr) || !mobile->canFloat) {
 		return false;
 	}
-	// Ships: their negative draft. Hovers: water only (D-340's rule).
-	const float elevationLimit = std::min(mobile->maxElevation, 0.f);
-	constexpr float CELL = float(base_layout::CELL_ELMOS);
-	const int fromX = int(from.x / CELL), fromZ = int(from.z / CELL);
-	const int toX = int(to.x / CELL), toZ = int(to.z / CELL);
-	const int clearance = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
-	const int snap = clearance + 4;
-	const int pad = 2 * clearance + 24;  // 384+ elmos of water beside the straight line
-	const int x1 = std::max(0, std::min(fromX, toX) - pad), z1 = std::max(0, std::min(fromZ, toZ) - pad);
-	const int x2 = std::min(blockingMap.columns, std::max(fromX, toX) + pad + 1);
-	const int z2 = std::min(blockingMap.rows, std::max(fromZ, toZ) + pad + 1);
 	const int w = x2 - x1, h = z2 - z1;
 	// A planning query spans one harbor (a few thousand elmos). Refuse a
 	// map-sized window rather than spend tens of milliseconds on it.
@@ -5430,7 +5460,11 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 	if ((w <= 0) || (h <= 0) || (w * h > MAX_CELLS)) {
 		return false;
 	}
-	std::vector<char> open(std::size_t(w) * h, 0);
+	// Ships: their negative draft. Hovers: water only (D-340's rule).
+	const float elevationLimit = std::min(mobile->maxElevation, 0.f);
+	constexpr float CELL = float(base_layout::CELL_ELMOS);
+	clearance = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
+	open.assign(std::size_t(w) * h, 0);
 	for (int z = 0; z < h; ++z) {
 		for (int x = 0; x < w; ++x) {
 			const int cx = x1 + x, cz = z1 + z;
@@ -5439,6 +5473,9 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 			open[z * w + x] = (std::isfinite(elevation) && (elevation <= elevationLimit) && !structure) ? 1 : 0;
 		}
 	}
+	if (!withReservations) {
+		return true;
+	}
 	const auto close = [&](int ax1, int az1, int ax2, int az2) {
 		for (int z = std::max(az1, z1); z < std::min(az2, z2); ++z) {
 			for (int x = std::max(ax1, x1); x < std::min(ax2, x2); ++x) {
@@ -5446,9 +5483,6 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 			}
 		}
 	};
-	if (!withReservations) {
-		return layout_rank::HullPathClear(open, w, h, fromX - x1, fromZ - z1, toX - x1, toZ - z1, clearance, snap);
-	}
 	// Own slots, planned or served: each becomes a footprint. O(reservations).
 	for (const auto& kv : reservations) {
 		const SReservation& r = kv.second;
@@ -5463,7 +5497,245 @@ bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const A
 			allied_layout::Reservations::SLOT, {x1, z1, x2, z2},
 			[&](const allied_layout::Rect& r) { close(r.x1, r.z1, r.x2, r.z2); });
 	}
-	return layout_rank::HullPathClear(open, w, h, fromX - x1, fromZ - z1, toX - x1, toZ - z1, clearance, snap);
+	return true;
+}
+
+bool CTerrainManager::NavalPath(CCircuitDef* hull, const AIFloat3& from, const AIFloat3& to, bool withReservations) const
+{
+	performance::Scope measured(circuit, performance::POCKET);
+	SSlowCall slow("IsNavalPathClear", circuit);
+	if ((hull == nullptr) || (hull->GetDef() == nullptr)) {
+		return false;
+	}
+	constexpr float CELL = float(base_layout::CELL_ELMOS);
+	const int fromX = int(from.x / CELL), fromZ = int(from.z / CELL);
+	const int toX = int(to.x / CELL), toZ = int(to.z / CELL);
+	const int hullCells = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
+	const int snap = hullCells + 4;
+	const int pad = 2 * hullCells + 24;  // 384+ elmos of water beside the straight line
+	const int x1 = std::max(0, std::min(fromX, toX) - pad), z1 = std::max(0, std::min(fromZ, toZ) - pad);
+	const int x2 = std::min(blockingMap.columns, std::max(fromX, toX) + pad + 1);
+	const int z2 = std::min(blockingMap.rows, std::max(fromZ, toZ) + pad + 1);
+	std::vector<char> open;
+	int clearance = 0;
+	if (!NavalWindow(hull, x1, z1, x2, z2, withReservations, open, clearance)) {
+		return false;
+	}
+	return layout_rank::HullPathClear(open, x2 - x1, z2 - z1, fromX - x1, fromZ - z1, toX - x1, toZ - z1, clearance, snap);
+}
+
+bool CTerrainManager::NavalEscape(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius,
+	bool withReservations) const
+{
+	// Owner 2026-12-15 (narrow sea spawns): the flagship must be able to sail
+	// from the yard mouth out of its base, past any channel the harbour opens
+	// on, not only 800 elmos straight ahead. One window of (radius + pad) round
+	// the base; O(window cells), at most MAX_CELLS. Planning-time only.
+	performance::Scope measured(circuit, performance::POCKET);
+	SSlowCall slow("NavalEscape", circuit);
+	if ((hull == nullptr) || (hull->GetDef() == nullptr) || (radius <= 0.f)) {
+		return false;
+	}
+	constexpr float CELL = float(base_layout::CELL_ELMOS);
+	const int hullCells = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
+	const int snap = hullCells + 4;
+	const int r = int(radius / CELL);
+	const int pad = 2 * hullCells + 4;
+	const int cx = int(centre.x / CELL), cz = int(centre.z / CELL);
+	const int x1 = std::max(0, cx - r - pad), z1 = std::max(0, cz - r - pad);
+	const int x2 = std::min(blockingMap.columns, cx + r + pad + 1);
+	const int z2 = std::min(blockingMap.rows, cz + r + pad + 1);
+	std::vector<char> open;
+	int clearance = 0;
+	if (!NavalWindow(hull, x1, z1, x2, z2, withReservations, open, clearance)) {
+		return false;
+	}
+	// The map edge is not open sea: a window clipped by it simply has no cell
+	// beyond the radius on that side.
+	return layout_rank::HullEscapeClear(open, x2 - x1, z2 - z1, int(mouth.x / CELL) - x1, int(mouth.z / CELL) - z1,
+		cx - x1, cz - z1, r, clearance, snap);
+}
+
+bool CTerrainManager::NavalEscapeRoute(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius,
+	std::vector<AIFloat3>& route) const
+{
+	// NavalEscape's window and rules; the cells of the shortest escape as
+	// elmo points. O(window cells). Planning-time only.
+	route.clear();
+	if ((hull == nullptr) || (hull->GetDef() == nullptr) || (radius <= 0.f)) {
+		return false;
+	}
+	constexpr float CELL = float(base_layout::CELL_ELMOS);
+	const int hullCells = (std::max(hull->GetDef()->GetXSize(), hull->GetDef()->GetZSize()) + 3) / 4;
+	const int snap = hullCells + 4;
+	const int r = int(radius / CELL);
+	const int pad = 2 * hullCells + 4;
+	const int cx = int(centre.x / CELL), cz = int(centre.z / CELL);
+	const int x1 = std::max(0, cx - r - pad), z1 = std::max(0, cz - r - pad);
+	const int x2 = std::min(blockingMap.columns, cx + r + pad + 1);
+	const int z2 = std::min(blockingMap.rows, cz + r + pad + 1);
+	std::vector<char> open;
+	int clearance = 0;
+	if (!NavalWindow(hull, x1, z1, x2, z2, true, open, clearance)) {
+		return false;
+	}
+	std::vector<int> cells;
+	const int w = x2 - x1;
+	if (!layout_rank::HullEscapeRoute(open, w, z2 - z1, int(mouth.x / CELL) - x1, int(mouth.z / CELL) - z1,
+		cx - x1, cz - z1, r, clearance, snap, cells)) {
+		return false;
+	}
+	route.reserve(cells.size());
+	for (const int i : cells) {
+		route.push_back(AIFloat3((x1 + i % w + .5f) * CELL, 0.f, (z1 + i / w + .5f) * CELL));
+	}
+	return true;
+}
+
+int CTerrainManager::ReserveEscapeRoute(int exit, const std::vector<AIFloat3>& route, float half)
+{
+	// Owner 2026-12-15 (8 Horses arena: our native defence placement built a
+	// Harpoon just past the lane and walled the flagship in at 16:53): hold the
+	// flagship's way out as plain zones, which every placer already avoids
+	// (FindBuildSite's zone test, CanReserveBuilding, the SEA layout). Zones
+	// hold only free cells and skip ground touching allied plans; mex sites
+	// stay buildable (resource sites skip the zone test). At most 64 squares.
+	if ((exit <= 0) || route.empty() || (half <= 0.f)) {
+		return 0;
+	}
+	const std::string key = "native.route." + std::to_string(exit);
+	int count = 0, squares = 0, ally = 0, corridor = 0, other = 0;
+	int refusedCells = 0, blockedCells = 0, zonedCells = 0, structCells = 0;
+	std::map<int, int> owners;  // zone id -> refused cells it holds
+	float walked = 64.f;
+	AIFloat3 last = route.front();
+	for (const AIFloat3& p : route) {
+		walked += std::sqrt(p.SqDistance2D(last));
+		last = p;
+		if ((walked < 64.f) || (count >= 64)) continue;
+		walked = 0.f;
+		++squares;
+		int2 c1, c2;
+		// A factory's own corridor already keeps every placer off its cells.
+		if (RectCells(p, UNIT_FACING_SOUTH, half, half, c1, c2) && FactoryCorridorBlocked(c1, c2)) {
+			++corridor;
+		}
+		const int id = ReserveZone(p, UNIT_FACING_SOUTH, half, half, false);
+		if (id <= 0) {
+			if (RectCells(p, UNIT_FACING_SOUTH, half, half, c1, c2) && IsAllyLayoutRectBlocked(c1, c2)) ++ally;
+			else ++other;
+			if (RectCells(p, UNIT_FACING_SOUTH, half, half, c1, c2)) {
+				const SBlockingMap::SM all = static_cast<SBlockingMap::SM>(SBlockingMap::StructMask::ALL);
+				for (int z = c1.y; z < c2.y; ++z) {
+					for (int x = c1.x; x < c2.x; ++x) {
+						++refusedCells;
+						if (blockingMap.IsBlocked(x, z, all)) ++blockedCells;
+						if (blockingMap.IsStruct(x, z) && !blockingMap.IsReserved(x, z)) ++structCells;
+						const int owner = zoneMap[z * blockingMap.columns + x];
+						if (owner != 0) { ++zonedCells; ++owners[owner]; }
+					}
+				}
+			}
+			continue;
+		}
+		SetLayoutInt(key + "." + std::to_string(count), id);
+		++count;
+	}
+	SetLayoutInt(key + ".n", count);
+	// SEA re-holds the route each second while its eco block search sweeps:
+	// log a route at most once a minute, or when what it holds changes.
+	const int frame = circuit->GetLastFrame();
+	const std::string logKey = "native.routelog." + std::to_string(exit);
+	const int lastHeld = GetLayoutInt(logKey + ".held", -1), lastFrame = GetLayoutInt(logKey + ".frame", -100000);
+	if ((lastHeld == count) && (frame - lastFrame < 60 * FRAMES_PER_SEC)) return count;
+	SetLayoutInt(logKey + ".held", count);
+	SetLayoutInt(logKey + ".frame", frame);
+	std::string who;
+	for (const auto& kv : owners) {
+		if (who.size() > 160) break;
+		const auto z = zones.find(kv.first);
+		who += " " + std::to_string(kv.first) + ":" + std::to_string(kv.second)
+		    + ((z == zones.end()) ? "gone" : z->second.corridor ? "c" : "z")
+		    + ((z == zones.end()) ? std::string() : std::to_string(z->second.c2.x - z->second.c1.x) + "x" + std::to_string(z->second.c2.y - z->second.c1.y));
+	}
+	circuit->LOG("[SEA][EscapeRoute] exit %i: %i cells, %i squares, %i held, %i in a factory corridor, %i allied, %i other refusals"
+		" (refused cells %i: blocked %i, zoned %i, structures %i; zones%s)",
+		exit, int(route.size()), squares, count, corridor, ally, other, refusedCells, blockedCells, zonedCells, structCells, who.c_str());
+	return count;
+}
+
+void CTerrainManager::ReleaseEscapeRoute(int exit)
+{
+	const std::string key = "native.route." + std::to_string(exit);
+	const int n = GetLayoutInt(key + ".n", 0);
+	layoutInts.erase(key + ".n");
+	for (int k = 0; k < n; ++k) {
+		const int route = GetLayoutInt(key + "." + std::to_string(k), 0);
+		layoutInts.erase(key + "." + std::to_string(k));
+		if ((route > 0) && (route != exit)) ReleaseZone(route);
+	}
+}
+
+int CTerrainManager::HoldNavalEscapeRoute(const std::string& key, float clearance, float escape)
+{
+	// Owner 2026-12-15: (re)hold the planned berth `key`'s flagship escape
+	// route from its current state. Called by SEA once its eco block stands or
+	// its yard is ordered, then each minute, so the route bends round what SEA
+	// itself placed and native placers (defences) never cut it. -1 when the
+	// berth has no route now (old route kept). O(window cells + zones).
+	const int slot = GetLayoutInt(key + ".slot", -1), exit = GetLayoutInt(key + ".exit", 0);
+	const int facing = GetLayoutInt(key + ".facing", -1);
+	const auto it = reservations.find(slot);
+	if ((exit <= 0) || (facing < 0) || (facing > 3) || (escape <= 0.f) || (clearance < 0.f)) {
+		return -1;
+	}
+	if ((it == reservations.end()) || (it->second.def == nullptr)) return -2;
+	if (zones.find(exit) == zones.end()) return -3;
+	CCircuitDef* cdef = it->second.def;
+	const AIFloat3 p = it->second.pos;
+	const auto ez = zones.find(exit)->second;
+	CCircuitDef* biggest = nullptr;
+	float hullHalf = 0.f;
+	for (const auto id : cdef->GetBuildOptions()) {
+		auto* product = circuit->GetCircuitDef(id);
+		if (product == nullptr || !product->IsMobile() || product->GetDef()->IsAbleToFly()) continue;
+		std::unique_ptr<MoveData> move(product->GetDef()->GetMoveData());
+		if (!move || move->GetSpeedModClass() != MoveDef::Ship) continue;
+		const float half = float(std::max(move->GetXSize(), move->GetZSize())) * SQUARE_SIZE * .5f;
+		if ((biggest == nullptr) || (half > hullHalf)) { biggest = product; hullHalf = half; }
+	}
+	if (biggest == nullptr) return -4;
+	// The lane end: the exit zone's far edge along the facing.
+	const float cx = (ez.c1.x + ez.c2.x) * .5f * SQUARE_SIZE * 2, cz = (ez.c1.y + ez.c2.y) * .5f * SQUARE_SIZE * 2;
+	const float halfAlong = ((facing & 1) ? (ez.c2.x - ez.c1.x) : (ez.c2.y - ez.c1.y)) * SQUARE_SIZE;
+	const AIFloat3 forward(facing == 1 ? 1.f : facing == 3 ? -1.f : 0.f, 0.f, facing == 0 ? 1.f : facing == 2 ? -1.f : 0.f);
+	const AIFloat3 mouth = AIFloat3(cx, 0.f, cz) + forward * halfAlong;
+	// Our own route zones are open water to the flood (NavalWindow), so the
+	// new route is found with the old one still held; no route keeps the old.
+	std::vector<AIFloat3> route;
+	if (!NavalEscapeRoute(biggest, mouth, p, escape, route)) {
+		circuit->LOG("[SEA][EscapeRoute] berth %s no escape route from (%.0f, %.0f) yard (%.0f, %.0f) exit cells %i,%i-%i,%i open=%i",
+			key.c_str(), mouth.x, mouth.z, p.x, p.z, ez.c1.x, ez.c1.y, ez.c2.x, ez.c2.y,
+			int(NavalEscape(biggest, mouth, p, escape, true)));
+		return -5;
+	}
+	ReleaseEscapeRoute(exit);
+	return ReserveEscapeRoute(exit, route, hullHalf + clearance);
+}
+
+int CTerrainManager::ReleaseNavalEscapeRoute(const std::string& key)
+{
+	const int exit = GetLayoutInt(key + ".exit", 0);
+	if (exit <= 0) return 0;
+	const int n = GetLayoutInt("native.route." + std::to_string(exit) + ".n", 0);
+	ReleaseEscapeRoute(exit);
+	return n;
+}
+
+bool CTerrainManager::IsNavalEscapeBlocked(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius) const
+{
+	// Only an escape that terrain allows can be blamed on reservations (D-343's rule).
+	return NavalEscape(hull, mouth, centre, radius, false) && !NavalEscape(hull, mouth, centre, radius, true);
 }
 
 bool CTerrainManager::IsNavalFactoryDef(CCircuitDef* def) const
@@ -5601,6 +5873,42 @@ int CTerrainManager::NavalYardBlockMask(CCircuitDef* hull, const AIFloat3& centr
 	return mask;
 }
 
+bool CTerrainManager::IsNavalEscapeClear(CCircuitDef* hull, const AIFloat3& mouth, const AIFloat3& centre, float radius) const
+{
+	return NavalEscape(hull, mouth, centre, radius, true);
+}
+
+int CTerrainManager::CountGroupSlotsReachingGroups(int group, int targetA, int targetB, float reach) const
+{
+	// Owner 2026-12-15 (T2 eco blueprints): how many slots of `group` reach
+	// every slot of targetA and targetB (2D centre distance <= reach; the
+	// engine also adds the buildee's radius, which covers a seabed fusion's
+	// depth). O(G*T) for G group slots and T target slots; planning-time only.
+	if ((group == 0) || (reach <= 0.f)) {
+		return 0;
+	}
+	std::vector<AIFloat3> targets;
+	std::vector<AIFloat3> members;
+	for (const auto& kv : reservations) {
+		const SReservation& r = kv.second;
+		if (r.group == group) {
+			members.push_back(r.pos);
+		} else if ((r.group != 0) && ((r.group == targetA) || (r.group == targetB))) {
+			targets.push_back(r.pos);
+		}
+	}
+	const float sq = SQUARE(reach);
+	int n = 0;
+	for (const AIFloat3& m : members) {
+		bool all = true;
+		for (const AIFloat3& t : targets) {
+			if (m.SqDistance2D(t) > sq) { all = false; break; }
+		}
+		n += all ? 1 : 0;
+	}
+	return n;
+}
+
 int CTerrainManager::CountGroupSlotsWithin(int group, const AIFloat3& pos, float radius) const
 {
 	int n = 0;
@@ -5715,6 +6023,16 @@ bool CTerrainManager::IsExitClear(CCircuitDef* cdef, const AIFloat3& pos, int fa
 	if (!ExitLaneCells(cdef, pos, facing, length, margin, c1, c2)) {
 		return false;
 	}
+	if (!IsLaneCellsClear(c1, c2)) {
+		return false;
+	}
+	// Owner 2026-12-08: a gantry's exit must also be walkable ground for its largest units
+	// (Swirly Rock: gantry 9593's lane dropped off the plateau rim); last, the dearest test
+	return IsExitWalkable(cdef, pos, facing, length);
+}
+
+bool CTerrainManager::IsLaneCellsClear(const int2& c1, const int2& c2) const
+{
 	for (int z = c1.y; z < c2.y; ++z) {
 		for (int x = c1.x; x < c2.x; ++x) {
 			// D-092: a layout zone marks every cell RESERVED; that mark alone is open
@@ -5751,9 +6069,7 @@ bool CTerrainManager::IsExitClear(CCircuitDef* cdef, const AIFloat3& pos, int fa
 			return false;
 		}
 	}
-	// Owner 2026-12-08: a gantry's exit must also be walkable ground for its largest units
-	// (Swirly Rock: gantry 9593's lane dropped off the plateau rim); last, the dearest test
-	return IsExitWalkable(cdef, pos, facing, length);
+	return true;
 }
 
 int CTerrainManager::PickMost(int zone, CCircuitDef* cdef, int nanoGroup, int facing, float reach, float flush, const AIFloat3& seed, AIFloat3& outPos) const
@@ -7719,10 +8035,44 @@ bool CTerrainManager::CanBeBuiltAt(CCircuitDef* cdef, const AIFloat3& position)
 		}
 	} else if (immobileType != nullptr) {  // buildings
 		if (immobileType->sector.find(iS) == immobileType->sector.end()) {
-			return false;
+			// Geo-footprint: a vent's 128-elmo sector can dip below the plant's
+			// minimum elevation while the plant's own footprint stands above it
+			// (All That Simmers: lava pools 40-60 elmos from each vent; the AI
+			// listed "0 geos" while players built there). Geothermal defs only;
+			// costs one callback on this refusal path.
+			return cdef->GetDef()->IsNeedGeo() && IsFootprintInElevation(cdef, immobileType, position);
 		}
 	}
 	return true;
+}
+
+// Geo-footprint: the exact footprint (heightmap squares under the def at
+// position) lies within the immobile type's elevation band, the same rule
+// CTerrainData applies to a whole sector. O(footprint squares).
+bool CTerrainManager::IsFootprintInElevation(CCircuitDef* cdef, const terrain::SImmobileType* immobileType,
+		const AIFloat3& position) const
+{
+	const int width = areaData->heightMapXSize;
+	if (width <= 0) {
+		return false;
+	}
+	const int height = static_cast<int>(areaData->heightMap.size()) / width;
+	const int xsize = cdef->GetDef()->GetXSize(), zsize = cdef->GetDef()->GetZSize();
+	const int x1 = int(position.x) / SQUARE_SIZE - xsize / 2, z1 = int(position.z) / SQUARE_SIZE - zsize / 2;
+	const int x2 = x1 + xsize, z2 = z1 + zsize;
+	if ((x1 < 0) || (z1 < 0) || (x2 > width) || (z2 > height)) {
+		return false;
+	}
+	float minElevation = std::numeric_limits<float>::max(), maxElevation = std::numeric_limits<float>::lowest();
+	for (int z = z1; z < z2; ++z) {
+		for (int x = x1; x < x2; ++x) {
+			const float elevation = areaData->heightMap[z * width + x];
+			minElevation = std::min(minElevation, elevation);
+			maxElevation = std::max(maxElevation, elevation);
+		}
+	}
+	return (immobileType->minElevation <= minElevation) && (immobileType->maxElevation >= maxElevation)
+		&& (!terrainData->waterIsHarmful || (minElevation >= 0.f));
 }
 
 bool CTerrainManager::CanBeBuiltAtSafe(CCircuitDef* cdef, const AIFloat3& position)
@@ -8349,6 +8699,170 @@ bool CTerrainManager::FloodReached(const AIFloat3& pos) const
 	return floodMark[z * floodW + x] == floodStamp;
 }
 
+// Played (All That Simmers 12-16): lava pools beside every geo vent leave the
+// vent's 128-elmo sector, and often every sector centre within build range,
+// out of the builder's area, so CanReachAt / CanReachMex refused vents players
+// walk up to. Fine test with the builder's move type on the 16-elmo slope map:
+// flood the standable cells (never below 0 where water is harmful) in a window
+// of range + GEO_REACH_MARGIN round position, seeded from the builder's cell
+// when inside and from every window-edge cell on the builder's area (the area
+// map carries it the rest of the way); true when a flooded cell centre lies
+// within range of position. Cost O(window cells), (2 (range + margin) / 16)^2,
+// about 1,400 for a T1 constructor, with two local buffers; callers run it only
+// for a vent the coarse tests refused, a handful per map.
+bool CTerrainManager::CanReachBuildSpotFineSafe(CCircuitUnit* unit, const AIFloat3& position, const float range, const float threat)
+{
+	constexpr float GEO_REACH_MARGIN = 160.f;
+	if ((unit == nullptr) || !ValidReachDestination(position, range)) return false;
+	if (circuit->GetThreatMap()->GetThreatAt(unit, position) > threat) return false;  // the unit's own layer, as CanReachAtSafe
+	const CCircuitDef* cdef = unit->GetCircuitDef();
+	if (cdef->IsAbleToFly()) return true;
+	SArea* area = unit->GetArea();
+	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
+	const int mapX = terrainData->GetSlopeMapXSize();
+	if ((area == nullptr) || (mt == nullptr) || (mapX <= 0) || terrainData->GetSlopeMap().empty()) return false;
+	const int mapZ = int(terrainData->GetSlopeMap().size()) / mapX;
+	const int r = int(range + GEO_REACH_MARGIN) / GR_CELL + 1;
+	const int cx = int(position.x) / GR_CELL, cz = int(position.z) / GR_CELL;
+	const int x0 = std::max(0, cx - r), z0 = std::max(0, cz - r);
+	const int x1 = std::min(mapX - 1, cx + r), z1 = std::min(mapZ - 1, cz + r);
+	if ((x1 < x0) || (z1 < z0)) return false;
+	const int w = x1 - x0 + 1, h = z1 - z0 + 1;
+	const bool harmful = terrainData->waterIsHarmful;
+	auto centre = [](int x, int z) { return AIFloat3(float(x * GR_CELL + GR_CELL / 2), 0.f, float(z * GR_CELL + GR_CELL / 2)); };
+	auto standable = [&](int x, int z) {
+		if (!GroundCellOk(mt, x, z)) return false;
+		const AIFloat3 c = centre(x, z);
+		return !harmful || (areaData->GetElevationAt(c.x, c.z) >= 0.f);
+	};
+	const float rangeSq = SQUARE(range);
+	std::vector<std::uint8_t> mark(size_t(w) * size_t(h), 0);  // 1 = queued, 2 = refused
+	std::vector<int> queue;
+	queue.reserve(size_t(w) * size_t(h));
+	auto push = [&](int x, int z) {
+		std::uint8_t& m = mark[size_t(z - z0) * size_t(w) + size_t(x - x0)];
+		if (m != 0) return;
+		if (!standable(x, z)) { m = 2; return; }
+		m = 1;
+		queue.push_back((z - z0) * w + (x - x0));
+	};
+	const AIFloat3 from = unit->GetPos(circuit->GetLastFrame());
+	const int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	if ((fx >= x0) && (fx <= x1) && (fz >= z0) && (fz <= z1)) push(fx, fz);
+	for (int x = x0; x <= x1; ++x) {
+		for (int z : {z0, z1}) {
+			if (CanMoveToPos(area, centre(x, z))) push(x, z);
+		}
+	}
+	for (int z = z0 + 1; z < z1; ++z) {
+		for (int x : {x0, x1}) {
+			if (CanMoveToPos(area, centre(x, z))) push(x, z);
+		}
+	}
+	for (size_t q = 0; q < queue.size(); ++q) {
+		const int x = x0 + queue[q] % w, z = z0 + queue[q] / w;
+		if (centre(x, z).SqDistance2D(position) <= rangeSq) return true;
+		if (x > x0) push(x - 1, z);
+		if (x < x1) push(x + 1, z);
+		if (z > z0) push(x, z - 1);
+		if (z < z1) push(x, z + 1);
+	}
+	return false;
+}
+
+// Played (All That Simmers 12-17, team 1): a vent on an island in a lava lake, dry shore
+// 136-150 elmos away, the engine's build range for a geo 130 + 38. The engine walked an
+// Armada construction vehicle into the lava toward the vent; slowed and burning, its order
+// failed three times and the vent stayed a frame. This finds a dry stand inside the real
+// range that the unit reaches without wading, so the builder parks there and builds.
+// Same window and walk as CanReachBuildSpotFineSafe, but any cell below 0 is refused
+// (lava or water: a geo never needs a wet stand). O(w*h) cells, w = h ~ 2 * (range + 160) / 16;
+// called only from a geo task's Execute (start and idle), never per frame.
+// Pass 2 (g10, 12-17): the stand nearest the unit sat at the very edge of the range (152 of
+// 152) and the builders stopped 20-70 elmos short of it, outside the engine's range, where the
+// engine's own walk failed. The range is now 3D (the engine measures 3D; the vent island
+// stands ~10 elmos above the shore), the stand nearest the vent wins in 16-elmo bands (the
+// first 96 elmos count as one band; ties: nearer the unit), and stands within 32 elmos of
+// `avoid` (spots the engine failed to reach) are skipped.
+AIFloat3 CTerrainManager::FindDryBuildStand(CCircuitUnit* unit, const AIFloat3& position, const float range,
+		const std::vector<AIFloat3>* avoid)
+{
+	constexpr float GEO_REACH_MARGIN = 160.f;
+	if ((unit == nullptr) || !ValidReachDestination(position, range)) return -RgtVector;
+	const CCircuitDef* cdef = unit->GetCircuitDef();
+	if (cdef->IsAbleToFly()) return -RgtVector;
+	SArea* area = unit->GetArea();
+	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
+	const int mapX = terrainData->GetSlopeMapXSize();
+	if ((area == nullptr) || (mt == nullptr) || (mapX <= 0) || terrainData->GetSlopeMap().empty()) return -RgtVector;
+	const int mapZ = int(terrainData->GetSlopeMap().size()) / mapX;
+	const int r = int(range + GEO_REACH_MARGIN) / GR_CELL + 1;
+	const int cx = int(position.x) / GR_CELL, cz = int(position.z) / GR_CELL;
+	const int x0 = std::max(0, cx - r), z0 = std::max(0, cz - r);
+	const int x1 = std::min(mapX - 1, cx + r), z1 = std::min(mapZ - 1, cz + r);
+	if ((x1 < x0) || (z1 < z0)) return -RgtVector;
+	const int w = x1 - x0 + 1, h = z1 - z0 + 1;
+	auto centre = [](int x, int z) { return AIFloat3(float(x * GR_CELL + GR_CELL / 2), 0.f, float(z * GR_CELL + GR_CELL / 2)); };
+	auto standable = [&](int x, int z) {
+		if (!GroundCellOk(mt, x, z)) return false;
+		const AIFloat3 c = centre(x, z);
+		return areaData->GetElevationAt(c.x, c.z) >= 0.f;
+	};
+	const float rangeSq = SQUARE(range);
+	std::vector<std::uint8_t> mark(size_t(w) * size_t(h), 0);  // 1 = queued, 2 = refused
+	std::vector<int> queue;
+	queue.reserve(size_t(w) * size_t(h));
+	auto push = [&](int x, int z) {
+		std::uint8_t& m = mark[size_t(z - z0) * size_t(w) + size_t(x - x0)];
+		if (m != 0) return;
+		if (!standable(x, z)) { m = 2; return; }
+		m = 1;
+		queue.push_back((z - z0) * w + (x - x0));
+	};
+	const AIFloat3 from = unit->GetPos(circuit->GetLastFrame());
+	const int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	if ((fx >= x0) && (fx <= x1) && (fz >= z0) && (fz <= z1)) push(fx, fz);
+	for (int x = x0; x <= x1; ++x) {
+		for (int z : {z0, z1}) {
+			if (CanMoveToPos(area, centre(x, z))) push(x, z);
+		}
+	}
+	for (int z = z0 + 1; z < z1; ++z) {
+		for (int x : {x0, x1}) {
+			if (CanMoveToPos(area, centre(x, z))) push(x, z);
+		}
+	}
+	const float siteY = std::max(0.f, areaData->GetElevationAt(position.x, position.z));
+	auto avoided = [&](const AIFloat3& c) {
+		if (avoid == nullptr) return false;
+		for (const AIFloat3& a : *avoid) {
+			if (c.SqDistance2D(a) < SQUARE(32.f)) return true;
+		}
+		return false;
+	};
+	AIFloat3 best = -RgtVector;
+	float bestScore = std::numeric_limits<float>::max();
+	for (size_t q = 0; q < queue.size(); ++q) {
+		const int x = x0 + queue[q] % w, z = z0 + queue[q] / w;
+		const AIFloat3 c = centre(x, z);
+		const float dy = std::max(0.f, areaData->GetElevationAt(c.x, c.z)) - siteY;
+		const float site3Sq = c.SqDistance2D(position) + dy * dy;
+		if ((site3Sq <= rangeSq) && !avoided(c)) {
+			// nearest the vent first (16-elmo bands; all of the first 96 elmos is one band, so a
+			// plain vent keeps a stand on the unit's side and off the plant), then nearest the unit
+			const float band = std::max(6.f, std::floor(std::sqrt(site3Sq) / GR_CELL));
+			const float score = band * 1e7f + c.SqDistance2D(from);
+			if (score < bestScore) { bestScore = score; best = c; }
+		}
+		if (x > x0) push(x - 1, z);
+		if (x < x1) push(x + 1, z);
+		if (z > z0) push(x, z - 1);
+		if (z < z1) push(x, z + 1);
+	}
+	if (geom::is_valid(best)) best.y = areaData->GetElevationAt(best.x, best.z);
+	return best;
+}
+
 bool CTerrainManager::GroundReachBudget()
 {
 	const int frame = circuit->GetLastFrame();
@@ -8394,14 +8908,14 @@ int CTerrainManager::GroundBfs(const SMobileType* mt, int sx, int sz, int x0, in
 	return 0;
 }
 
-CTerrainManager::GroundReach CTerrainManager::CheckGroundReach(CCircuitUnit* unit, const AIFloat3& from, const AIFloat3& to)
+CTerrainManager::GroundReach CTerrainManager::CheckGroundReach(CCircuitUnit* unit, const AIFloat3& from, const AIFloat3& to, bool coarse)
 {
 	if (unit == nullptr) return GroundReach::OK;
 	const CCircuitDef* cdef = unit->GetCircuitDef();
 	if (cdef->IsAbleToFly()) return GroundReach::OK;
 	const SMobileType* mt = GetMobileTypeById(cdef->GetMobileId());
 	if ((mt == nullptr) || terrainData->GetSlopeMap().empty()) return GroundReach::OK;
-	if (!CanMoveToPos(unit->GetArea(), to)) return GroundReach::COARSE;
+	if (coarse && !CanMoveToPos(unit->GetArea(), to)) return GroundReach::COARSE;
 	const int frame = circuit->GetLastFrame();
 	const int mid = cdef->GetMobileId();
 	if (IsGroundGoalBad(unit, to)) return GroundReach::STEEP;
@@ -8476,9 +8990,9 @@ CTerrainManager::GroundReach CTerrainManager::CheckGroundReach(CCircuitUnit* uni
 			? GroundReach::OK : GroundReach::POCKET;
 }
 
-bool CTerrainManager::SnapGroundGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius)
+bool CTerrainManager::SnapGroundGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius, bool coarse)
 {
-	if (CheckGroundReach(unit, from, to) == GroundReach::OK) return false;
+	if (CheckGroundReach(unit, from, to, coarse) == GroundReach::OK) return false;
 	const SMobileType* mt = GetMobileTypeById(unit->GetCircuitDef()->GetMobileId());
 	if (mt == nullptr) return false;
 	const int gx = int(to.x) / GR_CELL, gz = int(to.z) / GR_CELL;
@@ -8502,7 +9016,7 @@ bool CTerrainManager::SnapGroundGoal(CCircuitUnit* unit, const AIFloat3& from, A
 		std::sort(ring.begin(), ring.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 		for (const auto& c : ring) {
 			if (++checks > 16) break;
-			if (CheckGroundReach(unit, from, c.second) == GroundReach::OK) { best = c.second; found = true; break; }
+			if (CheckGroundReach(unit, from, c.second, coarse) == GroundReach::OK) { best = c.second; found = true; break; }
 		}
 	}
 	if (!found) return false;
@@ -8581,6 +9095,89 @@ const CTerrainManager::SGroundIslands* CTerrainManager::GetGroundIslands(int mob
 		gi.size[id] += int(groundIslandQueue.size());
 	}
 	return &gi;
+}
+
+float CTerrainManager::FootprintHalf(const CCircuitDef* cdef)
+{
+	// unitdef footprint in heightmap squares (8 elmo); half of the larger side
+	return 0.5f * float(std::max(cdef->GetDef()->GetXSize(), cdef->GetDef()->GetZSize())) * SQUARE_SIZE;
+}
+
+std::uint16_t CTerrainManager::HomeIsland(CCircuitUnit* unit, const SGroundIslands*& gi)
+{
+	gi = nullptr;
+	if ((unit == nullptr) || unit->GetCircuitDef()->IsAbleToFly()) return 65535;
+	const SMobileType* mt = GetMobileTypeById(unit->GetCircuitDef()->GetMobileId());
+	if ((mt == nullptr) || (!mt->canHover && (mt->maxElevation < 0.f))) return 65535;  // ships: not for them
+	gi = GetGroundIslands(unit->GetCircuitDef()->GetMobileId());
+	if (gi == nullptr) return 65535;
+	const std::vector<std::uint16_t>& lab = gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab.size()) / std::max(1, w);
+	auto at = [&](int x, int z) -> std::uint16_t {
+		return ((x < 0) || (z < 0) || (x >= w) || (z >= h)) ? std::uint16_t(0) : lab[z * w + x];
+	};
+	const AIFloat3& from = unit->GetPos(circuit->GetLastFrame());
+	const int fx = int(from.x) / GR_CELL, fz = int(from.z) / GR_CELL;
+	std::uint16_t home = at(fx, fz);
+	for (int r = 1; (r <= 2) && (home == 0); ++r) {
+		for (int dz = -r; (dz <= r) && (home == 0); ++dz) {
+			for (int dx = -r; (dx <= r) && (home == 0); ++dx) home = at(fx + dx, fz + dz);
+		}
+	}
+	return home;
+}
+
+bool CTerrainManager::FootprintOnIsland(const SGroundIslands* gi, std::uint16_t home, float x, float z, float half) const
+{
+	const std::vector<std::uint16_t>& lab = gi->label;
+	const int w = terrainData->GetSlopeMapXSize(), h = int(lab.size()) / std::max(1, w);
+	const int x0 = int(x - half) / GR_CELL, x1 = int(x + half - 1.f) / GR_CELL;
+	const int z0 = int(z - half) / GR_CELL, z1 = int(z + half - 1.f) / GR_CELL;
+	if ((x0 < 0) || (z0 < 0) || (x1 >= w) || (z1 >= h)) return false;
+	for (int cz = z0; cz <= z1; ++cz) {
+		for (int cx = x0; cx <= x1; ++cx) {
+			if (lab[cz * w + cx] != home) return false;
+		}
+	}
+	return true;
+}
+
+bool CTerrainManager::FootprintClear(CCircuitUnit* unit, const AIFloat3& pos)
+{
+	const SGroundIslands* gi;
+	const std::uint16_t home = HomeIsland(unit, gi);
+	if ((gi == nullptr) || (home == 0) || (home == 65535)) return true;
+	return FootprintOnIsland(gi, home, pos.x, pos.z, FootprintHalf(unit->GetCircuitDef()));
+}
+
+bool CTerrainManager::SnapFootprintGoal(CCircuitUnit* unit, const AIFloat3& from, AIFloat3& to, float radius)
+{
+	const SGroundIslands* gi;
+	const std::uint16_t home = HomeIsland(unit, gi);
+	if ((gi == nullptr) || (home == 0) || (home == 65535)) return false;
+	const float half = FootprintHalf(unit->GetCircuitDef());
+	if (FootprintOnIsland(gi, home, to.x, to.z, half)) return false;
+	// candidates on a 16-elmo lattice through the goal, ring by ring; the first ring with a
+	// clear footprint wins (nearest the goal, toward the unit on ties)
+	const int rmax = std::max(1, int(radius) / GR_CELL);
+	for (int r = 1; r <= rmax; ++r) {
+		float bestScore = std::numeric_limits<float>::max();
+		AIFloat3 best;
+		for (int dz = -r; dz <= r; ++dz) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if ((std::abs(dx) != r) && (std::abs(dz) != r)) continue;
+				const AIFloat3 p(to.x + dx * GR_CELL, to.y, to.z + dz * GR_CELL);
+				if (!geom::is_in_map(p) || !FootprintOnIsland(gi, home, p.x, p.z, half)) continue;
+				const float score = p.SqDistance2D(to) + 0.0625f * p.SqDistance2D(from);
+				if (score < bestScore) { bestScore = score; best = p; }
+			}
+		}
+		if (bestScore < std::numeric_limits<float>::max()) {
+			to = best;
+			return true;
+		}
+	}
+	return false;
 }
 
 std::uint16_t CTerrainManager::GroundIslandAt(const CCircuitDef* cdef, const AIFloat3& pos)

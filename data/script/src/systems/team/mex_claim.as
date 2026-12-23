@@ -360,6 +360,33 @@ namespace MexClaim {
         // radius is still read (merge radius and share are retired, see KI-668).
         aiEconomyMgr.SetMexLaneSettings(Global::RoleSettings::MexClaim::LaneMergeRadius,
             Global::RoleSettings::MexClaim::LaneMergeShare, Global::RoleSettings::MexClaim::LaneBandRadius);
+        SetupSeaLane();
+    }
+
+    // Owner 2026-12-16: every AI sends the map's SEA spots (both sides); C++ picks the
+    // enemy ones, the lanes from each allied SEA seat and the islands on them. Map
+    // spots, not occupants: the lane is the map's harbour-to-harbour route.
+    void SetupSeaLane()
+    {
+        if (!Global::RoleSettings::MexClaim::SeaLaneIslands || !Global::Map::MapResolved) return;
+        if (Global::Map::Config.StartSpots is null) return;
+        array<AIFloat3> sea, air;
+        for (uint i = 0; i < Global::Map::Config.StartSpots.length(); ++i) {
+            const StartSpot@ spot = Global::Map::Config.StartSpots[i];
+            if (spot is null) continue;
+            if (spot.aiRole == AiRole::SEA) sea.insertLast(spot.pos);
+            else if (spot.aiRole == AiRole::AIR) air.insertLast(spot.pos);
+        }
+        aiEconomyMgr.SetMexSeaLaneKeep(air, Global::Map::Config.SeaLaneAirKeep);
+        // An archipelago (Serene Caldera 2026-12-17, owner: "just follow sea mexes on the way"): the
+        // lanes are the routes themselves (slack 0.001: 0.15 and even 0.02 spread the open-water bands ~900 wide), only the
+        // island mexes beside them go to SEA, and the archipelago guard is off.
+        const bool archipelago = Global::Map::Config.SeaLaneArchipelago;
+        const float slack = archipelago ? 0.001f : Global::RoleSettings::MexClaim::SeaLaneSlack;
+        aiEconomyMgr.SetMexSeaLane(sea, Global::RoleSettings::MexClaim::SeaLaneDistance,
+            slack, Global::RoleSettings::MexClaim::HomeRadius,
+            Global::RoleSettings::MexClaim::SeaLaneMaxIsland, archipelago ? 0 : Global::RoleSettings::MexClaim::SeaLaneMaxSpots,
+            false, Global::Map::Config.SeaLaneMirror);
     }
 
     // Roster::Update, every 30 frames: recompute, re-announce on a change,

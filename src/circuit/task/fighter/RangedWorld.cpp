@@ -696,6 +696,20 @@ int CRangedWorld::DangerSign(const AIFloat3& pos,float margin,float press,float 
     }
     return result;
 }
+int CRangedWorld::StaticDangerSign(const AIFloat3& pos,float staticMargin,float press,float ghostRange) const
+{
+    // Owner 2026-12-19 (press_shot): the static half of DangerSign. Same static
+    // index and bound as Safe, so O(static hazards near pos) per call.
+    const float m=std::max(0.f,staticMargin);
+    const auto hit=[&](const Contact& c) {
+        const float hazard=Hz(c,press);
+        return hazard>0.f && c.cost>0.f && pos.SqDistance2D(c.pos)<std::pow(hazard+m,2.f);
+    };
+    if(staticHazards.Any(P(pos),(finiteStaticHazards?largestStaticRange:largestRange)+m,[&](int i) { return hit(contacts[i]); })) return 1;
+    if(ghostRange>0.f && !ghosts.empty() && ghostHazards.Any(P(pos),largestGhostHazard+m,[&](int i) {
+        return ghosts[i].groundRange<=ghostRange && hit(ghosts[i]); })) return 1;
+    return 0;
+}
 bool CRangedWorld::FriendlySplash(int id,const AIFloat3& target,float radius) const
 {
     if(radius<=16.f) return false;

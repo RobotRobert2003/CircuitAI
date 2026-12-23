@@ -59,7 +59,9 @@ namespace FrontWaveEscort {
         w.started = ai.frame;
         w.deadline = ai.frame + AiMax(1, gatherSeconds) * SECOND;
         w.target = u.GetPos(ai.frame);
-        const array<string> names = EscortNames(side);
+        array<string> names = EscortNames(side);
+        // owner 2026-12-18: flak raised to what recent enemy air in our lane asks for (lane_air.as)
+        LaneAir::Raise(names, LaneAir::FlakOf(side, true), LaneAir::LaneFor(w.target), "[FRONT][WaveEscort] wave " + w.id);
         string queued = "";
         IUnitTask@ first = null;
         for (uint i = 0; i < names.length(); ++i) {
@@ -80,6 +82,7 @@ namespace FrontWaveEscort {
             const AIFloat3 rally = BattleSquads::RallyFrom(w.target, Global::RoleSettings::Front::ArtySquadRallyOffset);
             w.native = aiMilitaryMgr.BattleSquadCreate("t2_heavy", "tank wave " + w.id, rally);
             if (w.native >= 0) GenericHelpers::LogUtil("[FRONT][WaveEscort] wave " + w.id + " is battle squad " + w.native, 1);
+            if (w.native >= 0) LaneAir::Register(w.native, true, "[FRONT][WaveEscort] wave " + w.id);   // owner 2026-12-18
         }
         GenericHelpers::LogUtil("[FRONT][WaveEscort] wave " + w.id + ": " + count + " x " + tankDef.GetName()
             + " at factory " + u.id + ", escorts queued: " + (queued == "" ? "none" : queued), 1);

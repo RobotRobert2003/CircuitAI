@@ -120,6 +120,10 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterObjectMethod("CBuilderManager", "void SetDefenceChainNanoCap(int, float)", asMETHOD(CBuilderManager, SetDefenceChainNanoCap), asCALL_THISCALL); ASSERT(r >= 0);  // owner 2026-11-30
 	// D-290: script-owned reclaim protection (TECH: energy storage); empty by default
 	r = engine->RegisterObjectMethod("CBuilderManager", "void SetReclaimProtected(const CCircuitDef@, bool)", asMETHOD(CBuilderManager, SetReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
+	// owner 2026-12-19 (frame finish): a started frame is completed by default; paused builders return
+	r = engine->RegisterObjectMethod("CBuilderManager", "void SetFrameKeep(bool)", asMETHOD(CBuilderManager, SetFrameKeep), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "bool IsFrameKeep() const", asMETHOD(CBuilderManager, IsFrameKeep), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "CCircuitUnit@ TakePausedFrame(CCircuitUnit@)", asMETHOD(CBuilderManager, TakePausedFrame), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "bool IsReclaimProtected(const CCircuitDef@) const", asMETHOD(CBuilderManager, IsReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "void ClearReclaimProtected()", asMETHOD(CBuilderManager, ClearReclaimProtected), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "float GetRecoveryMetal(CCircuitUnit@, float)", asMETHOD(CBuilderManager, GetRecoveryMetal), asCALL_THISCALL); ASSERT(r >= 0);
@@ -127,6 +131,10 @@ CBuilderScript::CBuilderScript(CScriptManager* scr, CBuilderManager* mgr)
 	r = engine->RegisterObjectMethod("CBuilderManager", "bool SetRepairArea(IUnitTask@, const AIFloat3& in, float)", asMETHOD(CBuilderManager, SetRepairArea), asCALL_THISCALL); ASSERT(r >= 0);
 	// owner 2026-12-06: TECH rez bot sweep (map metal, then trees)
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindSweepTask(CCircuitUnit@, const AIFloat3& in, float, float, float, float, float)", asMETHOD(CBuilderManager, FindSweepTask), asCALL_THISCALL); ASSERT(r >= 0);
+	// owner 2026-12-16: the salvage crew behind the defend battlegroups (defend_salvage.as)
+	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindSalvageTask(CCircuitUnit@, const AIFloat3& in, float, float, float, int, int)", asMETHOD(CBuilderManager, FindSalvageTask), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "float SalvageClearance(CCircuitUnit@, const AIFloat3& in, float)", asMETHOD(CBuilderManager, SalvageClearance), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ FindBulkRecoveryTask(CCircuitUnit@, const AIFloat3& in, float, float, float, float, int, int, int, int)", asMETHOD(CBuilderManager, FindBulkRecoveryTask), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "float GetSweepValue(const AIFloat3& in, float, bool)", asMETHOD(CBuilderManager, GetSweepValue), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "int GetSweepPhase() const", asMETHOD(CBuilderManager, GetSweepPhase), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CBuilderManager", "IUnitTask@+ DefaultMakeTask(CCircuitUnit@)", asMETHOD(CBuilderManager, DefaultMakeTask), asCALL_THISCALL); ASSERT(r >= 0);

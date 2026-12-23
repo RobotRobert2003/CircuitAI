@@ -91,6 +91,10 @@ public:
 	virtual void OnUnitMoveFailed(CCircuitUnit* unit) override;
     void SetHoldPosition(bool enabled) { holdPosition = enabled; }
     void SetFormationControl(bool enabled) { formationControl = enabled; }
+    // Owner 2026-12-16 (Salt Reef AI 14 artillery churn): the battle squad is the only mover of its members; the
+    // solo artillery micro (spam retreat, snipe, lock, keep-weapon-range) is off, unidentified radar dots and ghost
+    // porc in reach are still fired on (no moves), and a resume never re-sends the slot (the squad does).
+    void SetSquadGuns(bool enabled) { squadGuns = enabled; }
     void SetFormationRetryFrames(int frames) { formationRetryFrames = std::max(1, frames); }
 	// Opt-in looping engine patrol; ordinary routes retain their traversal.
 	void SetPatrol(bool enabled) { patrol = enabled; dirty = !route.empty(); }
@@ -178,6 +182,7 @@ private:
 	bool resumeAhead = false;
     bool holdPosition = false;
     bool formationControl = false; // movement and targets owned by a defensive formation
+    bool squadGuns = false;        // owner 2026-12-16: SetSquadGuns
     int formationRetryFrames = 30;  // FRAMES_PER_SEC: idle-retry spacing for formation units (move cap: longer)
     bool airControl = false;
     bool seaControl = false;

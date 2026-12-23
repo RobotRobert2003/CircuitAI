@@ -456,7 +456,8 @@ namespace AirEcoLayout {
     int blockPlanFrame = -100000;
     string BlockPrefix() { return aiEconomyMgr.IsMetalMap() ? "air.fieldBlock." : "air.block."; }
     CCircuitDef@ BlockNano() { return ai.GetCircuitDef(UnitHelpers::GetT1NanoNameForSide(Global::AISettings::Side)); }
-    void LeaveBlocks() { blocks.resize(0); blockPositions.deleteAll(); blockNoRoom.deleteAll(); blockRetry = 0; blockPlanFrame = -100000; padRetry = 0; padGivenUp = false; LeaveTransit(); }
+    void LeaveBlocks() { blocks.resize(0); blockPositions.deleteAll(); blockNoRoom.deleteAll(); blockRetry = 0; blockPlanFrame = -100000; padRetry = 0; padGivenUp = false;
+        padOrderTasks.resize(0); padOrderBays.resize(0); padBayFails.deleteAll(); padBaySkip.deleteAll(); LeaveTransit(); }
     void BlockSlots(Block@ b, array<int>& out ids)
     {
         ids.resize(0);
@@ -772,6 +773,75 @@ namespace AirEcoLayout {
                 ? sqrt(MapHelpers::SqDist(b.centre, start)) : 0.0f) + " from start", 1);
         return true;
     }
+    // Owner 2026-12-16 (Rock Jungle, AI 8 Cortex AIR): fusion 3 went to the same bay
+    // (slot 91) four times from 21:16 to 30:23. Twice the order was aborted at once (the
+    // site predicate refused it) and twice it sat unstarted until its 180 s timeout; the
+    // third fusion finished only at ~32:20, 11.5 min after the second, and fusion 4 went
+    // three times to slot 89 for another 4.5 min. A pad reactor order that dies with its
+    // bay still empty counts against that bay; EcoPadBayFailLimit such deaths skip the
+    // bay for EcoPadBaySkipSeconds so the next bay (or the advanced fusion) is ordered.
+    // Native D-108 already kills a bay the engine refuses three times; this covers the
+    // other reasons (reach, threat, no builder). Cost: O(open pad reactor orders) <= a few
+    // per AirBuild tick; dictionaries keyed by bay id, cleared with the blocks.
+    array<IUnitTask@> padOrderTasks;
+    array<int> padOrderBays;
+    dictionary padBayFails;   // bay id -> failed reactor orders in a row
+    dictionary padBaySkip;    // bay id -> frame the bay may be offered again
+    bool PadBaySkipped(int bay)
+    {
+        int64 until = 0;   // int64: an int out-arg reads garbage (pending-all 2215c25c1)
+        return padBaySkip.get("" + bay, until) && int64(ai.frame) < until;
+    }
+    void RecordPadOrder(IUnitTask@ task, int bay)
+    {
+        if (task is null || bay < 0) return;
+        for (uint i = 0; i < padOrderTasks.length(); ++i) if (padOrderTasks[i] is task) return;
+        padOrderTasks.insertLast(task);
+        padOrderBays.insertLast(bay);
+    }
+    void WatchPadOrders()
+    {
+        for (int i = int(padOrderTasks.length()) - 1; i >= 0; --i) {
+            IUnitTask@ t = padOrderTasks[i];
+            const int bay = padOrderBays[i];
+            const string key = "" + bay;
+            if (t !is null && !t.IsDead()) {
+                IBuilderTask@ bt = cast<IBuilderTask>(t);
+                if (bt is null || bt.target is null) continue;  // still unstarted: wait
+                padBayFails.delete(key);                         // framed: the bay serves
+            } else if (aiTerrainMgr.GetReservationUnit(bay) is null && aiTerrainMgr.GetReservationState(bay) == 0) {
+                int64 stored = 0;
+                padBayFails.get(key, stored);
+                const int fails = int(stored) + 1;
+                const int limit = AiMax(1, Global::RoleSettings::Air::EcoPadBayFailLimit);
+                if (fails >= limit) {
+                    padBayFails.delete(key);
+                    padBaySkip.set(key, ai.frame + Global::RoleSettings::Air::EcoPadBaySkipSeconds * SECOND);
+                    GenericHelpers::LogUtil("[AIR][Pad] skip bay " + bay + " at " + int(aiTerrainMgr.GetReservationPos(bay).x) + ","
+                        + int(aiTerrainMgr.GetReservationPos(bay).z) + " for " + Global::RoleSettings::Air::EcoPadBaySkipSeconds
+                        + " s: " + fails + " reactor orders there ended unstarted", 1);
+                } else {
+                    padBayFails.set(key, fails);
+                    GenericHelpers::LogUtil("[AIR][Pad] reactor order on bay " + bay + " ended unstarted (" + fails + "/" + limit + ")", 1);
+                }
+            } else padBayFails.delete(key);
+            padOrderTasks.removeAt(i);
+            padOrderBays.removeAt(i);
+        }
+    }
+    // True when the pad has no fusion bay left to order on (used, skipped or refused):
+    // PadReactor then moves on to the advanced fusion instead of waiting for one.
+    bool PadFusionBaysBlocked()
+    {
+        Block@ b = Pad();
+        if (b is null || b.fusionSlots.length() == 0) return false;
+        for (uint i = 0; i < b.fusionSlots.length(); ++i) {
+            const int id = b.fusionSlots[i];
+            if (id >= 0 && aiTerrainMgr.GetReservationState(id) == 0 && aiTerrainMgr.IsReservationBuildable(id) && !PadBaySkipped(id))
+                return false;
+        }
+        return true;
+    }
     // The pad's free bay for d nearest its turret centre that u can reach; -1 if none.
     // Held bays are never released on failure (they are the pad's own plan).
     int PadSlot(Block@ b, CCircuitDef@ d, CCircuitUnit@ u)
@@ -788,7 +858,8 @@ namespace AirEcoLayout {
             int best = -1, bestIndex = -1;
             float bestSq = 1.0e30f;
             for (uint i = 0; i < ids.length(); ++i) {
-                if (ids[i] < 0 || aiTerrainMgr.GetReservationState(ids[i]) != 0 || !aiTerrainMgr.IsReservationBuildable(ids[i])) continue;
+                if (ids[i] < 0 || aiTerrainMgr.GetReservationState(ids[i]) != 0 || !aiTerrainMgr.IsReservationBuildable(ids[i])
+                    || PadBaySkipped(ids[i])) continue;
                 const float sq = MapHelpers::SqDist(aiTerrainMgr.GetReservationPos(ids[i]), b.centre);
                 if (sq < bestSq) { bestSq = sq; best = ids[i]; bestIndex = int(i); }
             }
@@ -1042,6 +1113,16 @@ namespace AirEcoLayout {
                 if (bay < 0) continue;
                 IUnitTask@ padTask = AirLayout::Pinned(type, priority, d, bay);
                 if (padTask is null) { if (packed) aiTerrainMgr.ReleaseReservation(bay); continue; }
+                // Owner 2026-12-16 (Rock Jungle, AI 8): the pad sits in the home base. The
+                // threat-aware site check refused fusion 3's bay twice (21:16, 27:19), and from
+                // 43:06 to the end every advanced converter order on bays 78/65/87 died within
+                // a few frames with no log while energy sat full (44k of 45k, converters stuck at
+                // 21): native's unlogged safe-reach auto-abort, as on FRONT's pad and TECH's
+                // gantries. Reach is still checked (PadSlot and the native predicate); an order
+                // nobody serves is cancelled by AirBuild::CancelOrphanReactors / its timeout.
+                IBuilderTask@ padBt = cast<IBuilderTask>(padTask);
+                if (padBt !is null) { padBt.siteIgnoreThreat = true; padBt.canAutoAbort = false; }
+                if (AirBuild::IsReactor(d)) RecordPadOrder(padTask, bay);
                 b.work.insertLast(bay);
                 if (IsFusion(d)) fusionFailSince = -1;
                 GenericHelpers::LogUtil("[AIR][Pad] place " + d.GetName() + (packed ? " (spare ground)" : "") + " slot=" + bay + " at "

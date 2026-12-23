@@ -38,7 +38,8 @@ enum class Rule : int {
     RACE_CONTESTED,  // rule 4: a claimant's combat class holds it first
     RACE_AIR,        // rule 4: only aircraft reach it, so the AIR claimant owns it
     OPEN_LAND,       // after the window: nearest start by horizontal distance (D-072)
-    OPEN_CLASS       // after the window: nearest claimant whose class has a stance
+    OPEN_CLASS,      // after the window: nearest claimant whose class has a stance
+    SEA_LANE         // rule 1b (owner 2026-12-16): a sea-lane island, the SEA seat's all game
 };
 inline const char* RuleName(Rule r) {
     switch (r) {
@@ -46,7 +47,8 @@ inline const char* RuleName(Rule r) {
         case Rule::LAND_WALK: return "walk"; case Rule::FORWARD: return "forward";
         case Rule::RACE_SECURED: return "secured"; case Rule::RACE_CONTESTED: return "contested";
         case Rule::RACE_AIR: return "air"; case Rule::OPEN_LAND: return "open-land";
-        case Rule::OPEN_CLASS: return "open-class"; default: return "none";
+        case Rule::OPEN_CLASS: return "open-class"; case Rule::SEA_LANE: return "sea-lane";
+        default: return "none";
     }
 }
 
@@ -66,6 +68,7 @@ struct Entrant {
     float combatSpeed = 0.f;
     int combatReadyFrame = 0;
     bool laneSpots = false;                // may claim lane clusters (FRONT, SUPPORT)
+    bool groundWalker = false;             // the ground class walks (a land constructor), whether or not its field reaches the spot
     int lane = -1;                         // lane this claimant's route belongs to
 };
 struct Inputs {
@@ -80,6 +83,8 @@ struct Inputs {
     bool forward = false;                  // the cluster lies past its lane's midpoint
     bool window = true;                    // the land window (MexOwnershipSeconds) still runs
     bool theatreWindow = true;             // the sea/race window (MexTheatreSeconds) still runs
+    bool dryLand = false;                  // the spot is above the water line
+    int seaLane = -1;                      // owner 2026-12-16: the SEA team whose sea lane passes this island spot, -1 none
     float framesPerSecond = 30.f;
 };
 struct Result {
@@ -127,15 +132,29 @@ inline Result Resolve(const Inputs& in) {
     const auto ground = [](const Entrant& e) { return e.groundDistance; };
     const auto cls = [](const Entrant& e) { return e.classDistance; };
     // 1. Home: the land spots around a commander belong to that seat, SEA included.
-    if (in.window && (out.mask & LAND)) {
-        const int home = nearest(ground, [&](const Entrant& e) {
-            return std::isfinite(e.groundDistance) && e.startDistance2D <= in.homeRadius; });
-        if (home >= 0) { out.rule = Rule::HOME; out.owner = home; return out; }
+    // A dry spot beside a walking start is home even when the terrain areas
+    // leave its patch out (Serene Caldera 2026-12-15: the TECH starts stand on
+    // land too small for an area, so no ground field reached their own three
+    // spots; they resolved air-only and every opening mex went to the AIR ally).
+    const auto homeDistance = [](const Entrant& e) {
+        return std::isfinite(e.groundDistance) ? e.groundDistance : e.startDistance2D; };
+    const auto homeSeat = [&](const Entrant& e) {
+        return e.startDistance2D <= in.homeRadius
+            && (std::isfinite(e.groundDistance) || (e.groundWalker && in.dryLand)); };
+    if (in.window && ((out.mask & LAND) || in.dryLand)) {
+        const int home = nearest(homeDistance, homeSeat);
+        if (home >= 0) { out.mask |= LAND; out.rule = Rule::HOME; out.owner = home; return out; }
     }
+    // 1b. Sea lane (owner 2026-12-16, The Rock Jungle): a dry spot on an island no
+    // walking unit reaches, beside the sea lane between our SEA harbour and the
+    // enemy's, is that SEA seat's for the whole game, both windows included.
+    // Home wins (a SEA start's own islet stays its home); water spots never get here.
+    if (in.seaLane >= 0 && in.dryLand) { out.rule = Rule::SEA_LANE; out.owner = in.seaLane; return out; }
     // 3. Sea: while a live SEA claimant reaches water, its sailing-distance
     // share remains exclusive after the race window too. AIR and HOVER may
     // inherit those spots only after the SEA claim is removed by roster death
     // reconciliation.
+    // Spots are dealt out evenly among the SEA seats (BalanceSea, owner 2026-12-18).
     if (out.mask & NAVAL) {
         const int sea = nearest(cls, [](const Entrant& e) { return e.kind == NAVAL; });
         if (sea >= 0) { out.rule = Rule::SEA; out.owner = sea; return out; }
@@ -177,6 +196,12 @@ inline Result Resolve(const Inputs& in) {
         out.rule = Rule::LAND_WALK;
         out.owner = nearest(ground, [](const Entrant&) { return true; });
         return out;
+    }
+    // After the land window a dry spot beside an unmapped walking start stays
+    // that seat's, as the horizontal start split does for every mapped spot.
+    if (!in.window && in.dryLand) {
+        const int home = nearest(homeDistance, homeSeat);
+        if (home >= 0) { out.mask |= LAND; out.rule = Rule::OPEN_LAND; out.owner = home; return out; }
     }
     // After the theatre window: the nearest claimant whose class stands there.
     if (!in.theatreWindow) {

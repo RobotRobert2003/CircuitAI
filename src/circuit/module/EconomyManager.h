@@ -141,6 +141,17 @@ public:
 		float halfWidth = 384.f, length = 0.f;
 	};
 	void SetMexCorridor(int team, const std::vector<springai::AIFloat3>& points, float halfWidth);
+	// Owner 2026-12-16 (sea-lane islands): the map's SEA start spots, both sides.
+	// A dry spot on an island no walking unit reaches, within laneDistance of
+	// the sea lane between an allied SEA seat's harbour and an enemy SEA spot,
+	// is that seat's all game (rule SEA_LANE); capture gives it there. Empty
+	// spots or laneDistance <= 0 switch it off. maxIsland (elmos squared, 0 = no
+	// cap) leaves bigger islands to the other rules (Erebos Lakes' centre, 4.9M).
+	// More than maxSpots lane islands (0 = no cap) marks an archipelago: off.
+	void SetMexSeaLane(const std::vector<springai::AIFloat3>& seaSpots, float laneDistance, float slack, float homeRadius, float maxIsland, int maxSpots, bool archipelago = false, int mirror = -1);
+	// Owner 2026-12-17 (Serene Caldera): island spots this close to these points (the AIR starts) stay out of the rule.
+	void SetMexSeaLaneKeep(const std::vector<springai::AIFloat3>& points, float radius);
+	int MexSeaLaneSpotCount() const { return mexSeaLaneSpots; }
 	// D-072: a metal spot belongs to the team whose start position is nearest
 	// to it; the script feeds the allies' starts (the roster) and the ally-aware
 	// mex enqueue leaves the others' spots alone.
@@ -651,6 +662,19 @@ private:
 	// D-357: published FRONT corridors by team; resolved per spot in RebuildMexTerritory
 	// (O(spots x corridors x points), a few times per game, never per frame).
 	std::map<int, SMexCorridor> mexCorridors;
+	// Owner 2026-12-16: sea-lane islands (SetMexSeaLane). Enemy sailing fields by
+	// naval class, rebuilt with the territory; per-spot SEA_LANE owner.
+	std::vector<springai::AIFloat3> mexSeaSpots;
+	float mexSeaLaneDistance = 0.f, mexSeaLaneSlack = 0.15f, mexSeaLaneHome = 900.f, mexSeaLaneMaxIsland = 0.f;
+	std::map<int, SMexField> mexSeaEnemyFields;
+	int mexSeaLaneSpots = 0, mexSeaLaneMaxSpots = 0;
+	bool mexSeaLaneArchipelago = false;
+	int mexSeaLaneMirror = -1;  // -1 = auto, 0 = z flip, 1 = x flip, 2 = through the centre
+	std::vector<springai::AIFloat3> mexSeaLaneKeep;
+	float mexSeaLaneKeepRadius = 0.f;  // owner 2026-12-17 Serene Caldera: nearest lane, no distance cap, no guard
+	std::string mexSeaLaneLogged, mexSeaLaneRoutesLogged;
+	std::string mexSeaLaneDiag;
+	void ComputeMexSeaLanes(std::vector<int>& owner);
 	std::vector<SMexEnemy> mexEnemies;
 	std::vector<std::pair<int, float>> mexEnemySeeds;
 	std::uint64_t mexEnemySeedRevision = 0;

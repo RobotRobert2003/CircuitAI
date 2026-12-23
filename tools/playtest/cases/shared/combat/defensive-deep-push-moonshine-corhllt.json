@@ -1,0 +1,461 @@
+{
+  "name": "defensive-deep-push-moonshine-corhllt",
+  "unit": "armstump",
+  "units": [
+    "armstump",
+    "armpw"
+  ],
+  "side": "armada",
+  "role": "FRONT",
+  "description": "Owner 2026-12-18 (Moonshine Run live): human 0's forward base in the P16 edge lane, six corhllt where the replay built Beamers (27-30% from our side), a Nettle, radar, the commander and 12 Centurions (+2 waves) pushing to 15%. Two allied FRONTs (P16, P15) with a vehicle plant and bot lab each, 20k metal. Only the real Commander Intercept may use the factories.",
+  "map": "Moonshine Run v1.0.1",
+  "map_key": "moonshine",
+  "starts": [
+    [
+      9880,
+      899
+    ],
+    [
+      9867,
+      1984
+    ],
+    [
+      1662,
+      855
+    ]
+  ],
+  "camera": [
+    8300,
+    1600,
+    1300
+  ],
+  "photos": [],
+  "enemy_destination": [
+    8900,
+    1000
+  ],
+  "hold_friendly": false,
+  "command_breakdown": true,
+  "batch_spawn": true,
+  "min_spawn_spacing": 38,
+  "groups": [
+    {
+      "unit": "armvp",
+      "team": 0,
+      "count": 1,
+      "position": [
+        9530,
+        1049
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armlab",
+      "team": 0,
+      "count": 1,
+      "position": [
+        10130,
+        1149
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armlab",
+      "team": 1,
+      "count": 1,
+      "position": [
+        9517,
+        1984
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armvp",
+      "team": 1,
+      "count": 1,
+      "position": [
+        10117,
+        1784
+      ],
+      "after_seconds": 10
+    },
+    {
+      "unit": "armstump",
+      "team": 0,
+      "count": 6,
+      "position": [
+        9180,
+        999
+      ],
+      "after_seconds": 10,
+      "spacing": 70,
+      "columns": 3
+    },
+    {
+      "unit": "armpw",
+      "team": 0,
+      "count": 4,
+      "position": [
+        9280,
+        1249
+      ],
+      "after_seconds": 10,
+      "spacing": 60,
+      "columns": 4
+    },
+    {
+      "unit": "armpw",
+      "team": 1,
+      "count": 6,
+      "position": [
+        9167,
+        1684
+      ],
+      "after_seconds": 10,
+      "spacing": 60,
+      "columns": 3
+    },
+    {
+      "unit": "armstump",
+      "team": 1,
+      "count": 4,
+      "position": [
+        9267,
+        1434
+      ],
+      "after_seconds": 10,
+      "spacing": 70,
+      "columns": 4
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 4,
+      "position": [
+        9000,
+        1000
+      ],
+      "after_seconds": 10,
+      "spacing": 140,
+      "columns": 4
+    },
+    {
+      "unit": "armwin",
+      "team": 0,
+      "count": 3,
+      "position": [
+        9200,
+        1150
+      ],
+      "after_seconds": 10,
+      "spacing": 120,
+      "columns": 3
+    },
+    {
+      "unit": "armrad",
+      "team": 0,
+      "count": 1,
+      "position": [
+        9350,
+        1300
+      ],
+      "after_seconds": 12
+    },
+    {
+      "unit": "armpeep",
+      "team": 0,
+      "count": 1,
+      "position": [
+        8600,
+        1000
+      ],
+      "after_seconds": 12
+    },
+    {
+      "unit": "corhllt",
+      "team": 2,
+      "count": 1,
+      "position": [
+        7936,
+        1136
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "corhllt",
+      "team": 2,
+      "count": 1,
+      "position": [
+        7904,
+        1264
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "corhllt",
+      "team": 2,
+      "count": 1,
+      "position": [
+        7968,
+        1008
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "corhllt",
+      "team": 2,
+      "count": 1,
+      "position": [
+        7872,
+        1360
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "corhllt",
+      "team": 2,
+      "count": 1,
+      "position": [
+        7824,
+        1520
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "corhllt",
+      "team": 2,
+      "count": 1,
+      "position": [
+        7712,
+        1600
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "armrl",
+      "team": 2,
+      "count": 1,
+      "position": [
+        7944,
+        696
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "armrad",
+      "team": 2,
+      "count": 1,
+      "position": [
+        7648,
+        1312
+      ],
+      "after_seconds": 18
+    },
+    {
+      "unit": "armcom",
+      "team": 2,
+      "count": 1,
+      "position": [
+        7500,
+        1050
+      ],
+      "after_seconds": 150
+    },
+    {
+      "unit": "armwar",
+      "team": 2,
+      "count": 12,
+      "position": [
+        7700,
+        1050
+      ],
+      "after_seconds": 152,
+      "spacing": 60,
+      "columns": 4
+    },
+    {
+      "unit": "armwar",
+      "team": 2,
+      "count": 4,
+      "position": [
+        7700,
+        1050
+      ],
+      "after_seconds": 330,
+      "spacing": 60,
+      "columns": 4
+    },
+    {
+      "unit": "armwar",
+      "team": 2,
+      "count": 4,
+      "position": [
+        7700,
+        1050
+      ],
+      "after_seconds": 510,
+      "spacing": 60,
+      "columns": 4
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        9030,
+        1200
+      ],
+      "after_seconds": 70,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        8970,
+        1200
+      ],
+      "after_seconds": 130,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        9030,
+        1200
+      ],
+      "after_seconds": 190,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        8970,
+        1200
+      ],
+      "after_seconds": 250,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        9030,
+        1200
+      ],
+      "after_seconds": 310,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        8970,
+        1200
+      ],
+      "after_seconds": 370,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        9030,
+        1200
+      ],
+      "after_seconds": 430,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        8970,
+        1200
+      ],
+      "after_seconds": 490,
+      "spacing": 140,
+      "columns": 2
+    },
+    {
+      "unit": "armmex",
+      "team": 0,
+      "count": 2,
+      "position": [
+        9030,
+        1200
+      ],
+      "after_seconds": 550,
+      "spacing": 140,
+      "columns": 2
+    }
+  ],
+  "completion_after_seconds": 840,
+  "checks": "defensive-deep-push",
+  "commander_all_teams": true,
+  "commander_override_all_teams": true,
+  "commander_observation": true,
+  "height_probe": [],
+  "commander_overrides": {
+    "cloak_posture": 0,
+    "front_cloak_income": 1000000,
+    "fallback_metal": 20000,
+    "health_retreat": 0
+  },
+  "assertions": {
+    "min_kills": 0,
+    "min_shooters": 0,
+    "min_damage": 0,
+    "max_losses": 999
+  },
+  "ally_spots": "1,2",
+  "enemy_team": 2,
+  "hold_teams": [
+    2
+  ],
+  "defensive_hold_free": true,
+  "defensive_hold_teams": [
+    0,
+    1
+  ],
+  "production": true,
+  "production_teams": [
+    0,
+    1
+  ],
+  "start_metal": 20000,
+  "defensive_vehicle_seat": true,
+  "defensive_vehicle_factory": "armvp",
+  "defensive_bot_factory": "armlab",
+  "storage_scenario": "dg-deep-push",
+  "fixture_coordinates": "eastward",
+  "enemy_commander_route": {
+    "approach": [
+      8918,
+      897
+    ],
+    "retreat": [
+      8918,
+      897
+    ],
+    "retreat_seconds": 9999
+  },
+  "defensive_motion_observation": true,
+  "defensive_priority_observation": true
+}

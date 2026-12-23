@@ -229,8 +229,8 @@ namespace SeaFactories {
         const bool firstCapital=RR04FirstCapital(side,d.GetName())
             && d.count+aiFactoryMgr.GetPendingRecruitCount(d)<1
             && fleet>=Global::RoleSettings::Sea::RR04FirstCapitalFleetUnits;
-        // Owner 2026-12-13: in the fleet plan's battleship phase (15 cruisers
-        // plus missile ships) the battleship needs no conventional-fleet
+        // Owner 2026-12-13: in the fleet plan's battleship phase (3 cruisers,
+        // owner 2026-12-14) the battleship needs no conventional-fleet
         // count; one heavy hull at a time still applies below.
         const bool planBattleship=SeaFleetPlan::Battleship(side,d.GetName())
             && SeaFleetPlan::PhaseTwo(side);
@@ -328,7 +328,10 @@ namespace SeaFactories {
         // AA escort block stood.
         if (SeaFleetPlan::Have(t2Destroyer)+SeaFleetPlan::Have(ai.GetCircuitDef(
                 SeaFleetPlan::MissileName(side)))<Global::RoleSettings::Sea::FleetOpeningShips) {
-            @task=SeaFleetPlan::Produce(yard,side);
+            // Owner 2026-12-14: the opening packet stays 3 cruisers and a
+            // missile ship (no battleship) so the anti-nuke ship, jammer,
+            // radar and subs are not held behind a heavy hull.
+            @task=SeaFleetPlan::Produce(yard,side,true);
             if (task !is null) return task;
         }
         @task=RR04Count(yard,UnitHelpers::GetNavalJammerShipNameForSide(side),1);
@@ -472,6 +475,18 @@ namespace SeaFactories {
             CCircuitDef@ opening=ai.GetCircuitDef(UnitHelpers::GetTidalNameForSide(side));
             if (opening !is null && aiEconomyMgr.energy.income>=Global::RoleSettings::Sea::BuildT1ConvertersMinimumEnergyIncome
                 && SeaEconomy::FundGrowth(yard,con,opening)) return Recruit(yard,con,Task::RecruitType::BUILDPOWER,true);
+        }
+        // Owner 2026-12-16: early metal comes from water mexes, so recruit an expansion ship per
+        // few open water spots on our half, one at a time, before the tidal-driven growth below.
+        if (!advanced && pending==0 && SeaExpansion::WantsWorker()) {
+            CCircuitDef@ mex=ai.GetCircuitDef(side=="armada" ? "armmex" : side=="cortex" ? "cormex" : "legmex");
+            if (mex !is null && SeaEconomy::FundGrowth(yard,con,mex)) {
+                IUnitTask@ task=Recruit(yard,con,Task::RecruitType::BUILDPOWER,true);
+                if (task !is null) GenericHelpers::LogUtil("[SEA][Workforce] recruit expansion "+con.GetName()
+                    +" expanders="+SeaExpansion::ExpansionWorkers()+" wanted="+SeaExpansion::WantedWorkers()
+                    +" openSpots="+SeaExpansion::OpenWaterSpots(),1);
+                if (task !is null) return task;
+            }
         }
         const float energyGoal=advanced ? aiEconomyMgr.metal.income*Global::RoleSettings::Sea::EnergyPerMetal : SeaEconomy::HomeEnergyTarget();
         // Every extra worker must have growth work, not just an absent local

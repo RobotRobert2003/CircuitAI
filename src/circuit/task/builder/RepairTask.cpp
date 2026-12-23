@@ -154,7 +154,19 @@ void CBRepairTask::OnUnitIdle(CCircuitUnit* unit)
 	}
 	Unit* u = repTarget->GetUnit();
 	if (u->GetHealth() < u->GetMaxHealth()) {
-		// unit stuck or event order fail
+		// Owner 2026-12-19 (frame finish): on an unfinished frame of ours one idle is not the end:
+		// a step the AI took is re-issued, and the builder retries twice (count cleared by progress)
+		// before it leaves, as in IBuilderTask::OnUnitIdle. Elsewhere: unit stuck or event order fail.
+		CBuilderManager* builderMgr = static_cast<CBuilderManager*>(manager);
+		if (builderMgr->IsFrameKeep() && IsFramed()) {
+			if (ResumeFrameOnIdle(unit)) {
+				return;
+			}
+			if (++buildFails <= 2) {
+				Execute(unit);
+				return;
+			}
+		}
 		RemoveAssignee(unit);
 	} else {
 		// task finished
@@ -189,7 +201,9 @@ bool CBRepairTask::Reevaluate(CCircuitUnit* unit)
 	CCircuitAI* circuit = manager->GetCircuit();
 	CEconomyManager* economyMgr = circuit->GetEconomyManager();
 	// FIXME: Replace const 1000.0f with build time?
-	if ((cost.metal > 1000.f)
+	// Owner 2026-12-19 (frame finish): a falling income slows a frame, it does not end it
+	const bool keepFrame = static_cast<CBuilderManager*>(manager)->IsFrameKeep() && IsFramed();
+	if (!keepFrame && (cost.metal > 1000.f)
 		&& ((economyMgr->GetAvgMetalIncome() < savedIncome.metal * 0.6f)
 			|| (economyMgr->GetAvgEnergyIncome() < savedIncome.energy * 0.6f)))
 	{

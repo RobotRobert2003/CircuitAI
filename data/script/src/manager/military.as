@@ -8,6 +8,7 @@
 #include "../systems/combat/t3_unstick.as"
 #include "../systems/combat/gremlin_eco_fire.as"
 #include "../systems/combat/thug_fire_at_will.as"
+#include "../systems/combat/commander_keepout.as"   // 2026-12-20: army units stay out of an enemy commander's bubble (off by default)
 #include "../systems/team/ferry.as"
 #include "../systems/amphibious/amphibious_ops.as"
 #include "../systems/world/coverage_lanes.as"
@@ -16,10 +17,12 @@
 #include "../systems/combat/battle_squads.as"
 #include "../systems/production/tech_rush_squad.as"
 #include "../systems/production/squad_utility.as"
+#include "../systems/combat/lane_air.as"   // owner 2026-12-18: T2/T3 squad flak from recent enemy air in their lane
 #include "../systems/production/t1_veh_arty_group.as"
 #include "../systems/production/rocket_arty_escort.as"
 #include "../systems/production/fatboy_group.as"
 #include "../systems/combat/lane_reserve.as"
+#include "../systems/combat/heavy_lane_group.as"   // owner 2026-12-18: TECH heavy rush gifts walk down the nearest lane
 #include "../systems/production/t3_shift.as"   // owner 2026-12-06: T2 -> T3 once Brush Guard / lane reserve is stocked
 
 namespace Military {
@@ -220,6 +223,7 @@ namespace Military {
 	void AiTaskRemoved(IUnitTask@ task, bool done)
 	{
 		Spam::OnTaskRemoved(task);
+		HeavyLaneGroup::TaskRemoved(task);
 		HeavyWave::TaskRemoved(task, done);
 		ScoutRaid::TaskRemoved(task);
 		StealthScout::TaskRemoved(task);
@@ -233,6 +237,8 @@ namespace Military {
 
 	void AiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage)
 	{
+        CommanderKeepOut::UnitAdded(unit);   // 2026-12-20: index only, before any group takes the unit
+        if (HeavyLaneGroup::UnitAdded(unit)) return;   // owner 2026-12-18: announced TECH heavy gift, before any other owner
         if (DefensiveGroups::RecruitTask(unit) !is null) return;
         // an artillery group's own radar/jammer recruit stays with that group (owner 2026-12-07)
         if(!FatboyGroup::Wants(unit) && !RocketArtyEscort::Wants(unit) && CommanderGroup::OnAdded(unit)) return;
@@ -265,6 +271,7 @@ namespace Military {
         TechBaseResponse::Removed(unit);
         CommanderGroup::OnRemoved(unit);
         TechHeavyDelivery::Removed(unit);
+        HeavyLaneGroup::UnitRemoved(unit);
         HeavyWave::UnitRemoved(unit);
         T1VehArtyGroup::UnitRemoved(unit);
         RocketArtyEscort::UnitRemoved(unit);
@@ -302,9 +309,11 @@ namespace Military {
         RocketArtyEscort::Load();
         FatboyGroup::Load();
         LaneReserve::Load();   // owner 2026-12-06: a new reserve opens with the next recruit
+        HeavyLaneGroup::Load();
         T3Shift::Load();
         TechRushSquad::Load();
         SquadUtility::Load();
+        LaneAir::Load();
         FrontWaveEscort::Load(); // T2 wave escorts back to ordinary military policy
         FrontArtySquad::Load(); // T2 artillery squads too
         ScoutRaid::Reset(); // raid routes are rebuilt through Military::AiMakeTask

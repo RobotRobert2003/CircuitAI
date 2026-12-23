@@ -27,6 +27,80 @@ namespace AirBuild {
         }
         return false;
     }
+    // Owner 2026-12-16: AirGrowth::ParallelAfus's extra advanced fusion (one reactor at a
+    // time otherwise, INV-108). parallelReactor is true only around its Place call.
+    bool parallelReactor = false;
+    IUnitTask@ parallelReactorTask;
+    // An unframed reactor order of ours (assigned or not). O(P).
+    bool UnframedReactorOrder()
+    {
+        for (uint i = 0; i < projects.length(); ++i) {
+            IBuilderTask@ t = cast<IBuilderTask>(projects[i]);
+            if (t !is null && !t.IsDead() && t.target is null && t.buildDef !is null && IsReactor(t.buildDef)
+                && t.GetBuildType() == int(Task::BuildType::ENERGY)) return true;
+        }
+        return false;
+    }
+    // Owner 2026-12-16 (Rock Jungle AI 8): an unstarted reactor order of ours with no builder.
+    // Native drops a builder that cannot start the frame (OnUnitIdle retries, then
+    // RemoveAssignee) and keeps the order queued until its 180 s timeout; ReactorPending stays
+    // true all that time and holds every other reactor. A builder asking for reactor work
+    // takes such an order up here. O(P) over AIR's owned projects.
+    IUnitTask@ ResumeReactor(CCircuitUnit@ u)
+    {
+        if (u is null || u.circuitDef is null) return null;
+        for (uint i = 0; i < projects.length(); ++i) {
+            IBuilderTask@ t = cast<IBuilderTask>(projects[i]);
+            if (t is null || t.IsDead() || t.target !is null || t.buildDef is null || !IsReactor(t.buildDef)
+                || t.GetBuildType() != int(Task::BuildType::ENERGY) || !u.circuitDef.CanBuild(t.buildDef)) continue;
+            array<CCircuitUnit@>@ workers = t.GetUnits();
+            if (workers !is null && workers.length() > 0) continue;
+            if (!aiTerrainMgr.CanReachAt(u, t.GetBuildPos(), u.circuitDef.GetBuildDistance())) continue;
+            GenericHelpers::LogUtil("[AIR][Pad] " + u.circuitDef.GetName() + " " + u.id + " takes up the unstarted "
+                + t.buildDef.GetName() + " order at " + int(t.GetBuildPos().x) + "," + int(t.GetBuildPos().z), 1);
+            return projects[i];
+        }
+        return null;
+    }
+    // The same orders, cancelled once unframed for EcoPadOrphanReactorSeconds with no builder
+    // (three times that with one):
+    // the slot goes back to the pad (AirEcoLayout counts the failure and skips a bay that
+    // keeps failing). Handles are compared, never kept past IsDead. O(P + O) per tick,
+    // O = orders tracked (<= P).
+    array<IUnitTask@> orphanTasks;
+    array<int> orphanSince;
+    void CancelOrphanReactors()
+    {
+        const int limit = Global::RoleSettings::Air::EcoPadOrphanReactorSeconds;
+        for (int i = int(orphanTasks.length()) - 1; i >= 0; --i) {
+            if (orphanTasks[i] is null || orphanTasks[i].IsDead() || projects.findByRef(orphanTasks[i]) < 0) {
+                orphanTasks.removeAt(i); orphanSince.removeAt(i);
+            }
+        }
+        if (limit <= 0) return;
+        for (uint i = 0; i < projects.length(); ++i) {
+            IBuilderTask@ t = cast<IBuilderTask>(projects[i]);
+            if (t is null || t.IsDead() || t.target !is null || t.buildDef is null || !IsReactor(t.buildDef)
+                || t.GetBuildType() != int(Task::BuildType::ENERGY)) continue;
+            // Played (Rock Jungle headless 12-16, Armada AIR): a T2 constructor took an
+            // unframed fusion order up every 4 s and was dropped again each time (the engine
+            // never framed it there), so "no builder" alone missed it whenever a tick fell
+            // inside the 4 s. The clock runs from the first unframed sighting: cancel at
+            // `limit` s with no builder, or at 3 x `limit` s with one.
+            array<CCircuitUnit@>@ workers = t.GetUnits();
+            const bool held = workers !is null && workers.length() > 0;
+            const int k = orphanTasks.findByRef(projects[i]);
+            if (k < 0) { orphanTasks.insertLast(projects[i]); orphanSince.insertLast(ai.frame); continue; }
+            const int age = ai.frame - orphanSince[k];
+            if (age < (held ? 3 * limit : limit) * SECOND) continue;
+            GenericHelpers::LogUtil("[AIR][Pad] cancel the unstarted " + t.buildDef.GetName() + " order at "
+                + int(t.GetBuildPos().x) + "," + int(t.GetBuildPos().z) + ": unframed for " + (age / SECOND) + " s"
+                + (held ? " with a builder" : ", no builder"), 1);
+            orphanTasks.removeAt(k); orphanSince.removeAt(k);
+            CancelUnstarted(t);
+            return;   // projects changes through Removed; one per tick
+        }
+    }
     bool EconomyAircraft(CCircuitUnit@ u)
     {
         return u !is null && UnitHelpers::IsAirConstructor(u.circuitDef);
@@ -124,6 +198,8 @@ namespace AirBuild {
             }
         }
         ReturnEconomyWorkers();
+        CancelOrphanReactors();
+        AirEcoLayout::WatchPadOrders();
         array<string>@ guards = guardLeases.getKeys();
         for (uint g = 0; g < guards.length(); ++g) {
             IUnitTask@ lease;
@@ -272,6 +348,15 @@ namespace AirBuild {
             && AirWorkforce::incomeE >= Global::RoleSettings::Air::FusionAccessMinEnergy
             && LabBudget(def, worker.circuitDef.GetBuildSpeed());
     }
+    // A race-won spot of ours (no walking claimant reaches it), or (owner 2026-12-16) a
+    // sea-lane island (rule 11) we may build for its SEA seat: capture hands it over.
+    // The Rock Jungle M51/M59 sat empty once SEA owned them: AIR had built them before.
+    bool TheatreSpot(const AIFloat3& in p)
+    {
+        if ((aiEconomyMgr.MexTheatre(p) & 1) != 0) return false;
+        if (aiEconomyMgr.MexSpotOwner(p) == ai.teamId) return true;
+        return aiEconomyMgr.MexSpotRule(p) == 11 && aiEconomyMgr.MexCaptureOwner(p) >= 0;
+    }
     // D-352: the best race-won spot this team owns, by value per second.
     int theatreTraceFrame = -30 * SECOND;  // the rule's decline trace, once per 30 s
     IUnitTask@ TheatreMex(CCircuitUnit@ worker)
@@ -285,7 +370,7 @@ namespace AirBuild {
         for (int i = 0; i < count; ++i) {
             const AIFloat3 p = ai.GetMetalSpot(i);
             if (p.x < 0.0f || MapHelpers::SqDist(p, Global::Map::StartPos) > radius * radius) continue;
-            if (aiEconomyMgr.MexSpotOwner(p) != ai.teamId || (aiEconomyMgr.MexTheatre(p) & 1) != 0) continue;
+            if (!TheatreSpot(p)) continue;
             ++owned;
             const int adm = aiEconomyMgr.MexSpotAdmission(worker, p);
             // One theatre job at a time: a mex task of ours parked on an owned race-won spot.
@@ -310,7 +395,7 @@ namespace AirBuild {
             for (int i = 0; (closed > 0 || parked > 0) && i < count; ++i) {
                 const AIFloat3 p = ai.GetMetalSpot(i);
                 if (p.x < 0.0f || MapHelpers::SqDist(p, Global::Map::StartPos) > radius * radius) continue;
-                if (aiEconomyMgr.MexSpotOwner(p) != ai.teamId || (aiEconomyMgr.MexTheatre(p) & 1) != 0) continue;
+                if (!TheatreSpot(p)) continue;
                 const int adm = aiEconomyMgr.MexSpotAdmission(worker, p);
                 if ((adm & 62) != 62 || (adm & 64) != 0) GenericHelpers::LogUtil("[AIR][TheatreMex]   closed " + int(p.x) + ":" + int(p.z) + " adm=" + adm, 1);
             }
@@ -409,7 +494,7 @@ namespace AirBuild {
         }
         IBuilderTask@ build = cast<IBuilderTask>(t);
         if (build !is null && build.target is null && build.GetBuildType() == int(Task::BuildType::ENERGY)
-            && IsReactor(build.buildDef) && projects.findByRef(t) < 0 && ReactorPending())
+            && IsReactor(build.buildDef) && projects.findByRef(t) < 0 && ReactorPending() && t !is parallelReactorTask)
             Invariants::Violation("INV-108", "AIR", "new reactor order while another owned reactor project is unfinished");
         if (build !is null && build.buildDef !is null && build.target is null
             && build.GetBuildType() == int(Task::BuildType::DEFENCE)

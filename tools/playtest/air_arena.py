@@ -224,6 +224,9 @@ def prepare(args):
            '--extra-widget', str(HERE / 'widgets/air_command_watch.lua')]
     if args.data:
         cmd += ['--data', str(args.data)]
+    if getattr(args, 'headless', False):
+        cmd += ['--headless']
+        case['headless'] = True
     if args.game:
         cmd += ['--game', args.game]
     if case.get('factory_production', False):
@@ -273,7 +276,9 @@ def prepare(args):
         overrides.append('T1 home-air and T2 escort launch gates waived')
     for profile in ('experimental_balanced', 'experimental_hard', 'experimental_terrible'):
         path = staged / profile / 'main.as'
-        checked_replace(path, 'ArtilleryPolicy::Check();', 'ArtilleryPolicy::Check();\n AirArenaProbe::Tick();')
+        # ArtilleryPolicy::Check() left AiUpdate; Commands::DrawTick() runs there every 30 frames now.
+        hook = 'ArtilleryPolicy::Check();' if 'ArtilleryPolicy::Check();' in path.read_text() else 'Commands::DrawTick();'
+        checked_replace(path, hook, hook + '\n AirArenaProbe::Tick();')
         with path.open('a') as out:
             out.write('\n' + (HERE / 'air_arena_probe.as').read_text())
     if args.endless:
@@ -337,6 +342,7 @@ def main():
     p.add_argument('--speed', type=float, default=8)
     p.add_argument('--wall-minutes', type=float, default=20)
     p.add_argument('--endless', action='store_true')
+    p.add_argument('--headless', action='store_true', help='Stage for spring-headless (the widget skips its slow-motion photographs)')
     a = p.parse_args()
     if a.command == 'list':
         for case in storage.definitions('cases'):

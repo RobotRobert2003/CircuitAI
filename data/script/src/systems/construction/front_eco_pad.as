@@ -666,6 +666,24 @@ namespace FrontEcoPad {
         if (!Global::RoleSettings::Front::EcoPadFusionFirst || FinishedFusions() > 0) return null;
         return Drive(u, true);
     }
+    // owner 2026-12-19 (Swirly Rock AI 13): a pad reactor frame that stands with nobody on it (its builder was
+    // thrown off) gets this free T2 constructor back, ahead of the local mex upgrade (builder.as). Standing frames
+    // only: an unstarted order waits for Drive. One pass over the pad's reactor orders (a handful).
+    IUnitTask@ Unstaffed(CCircuitUnit@ u)
+    {
+        if (!Global::RoleSettings::Front::EcoPadDrive || !Active() || u is null || u.circuitDef is null
+            || !Team::IsT2Constructor(u.circuitDef) || !FrontFactoryNanos::Free(u)) return null;
+        Prune(afusTasks, afusSlots);
+        for (uint i = 0; i < afusTasks.length(); ++i) {
+            if (afusTasks[i].GetUnits().length() != 0) continue;
+            IBuilderTask@ b = cast<IBuilderTask>(afusTasks[i]);
+            if (b is null || b.target is null) continue;
+            GenericHelpers::LogUtil("[FRONT][Pad] unstaffed frame: " + u.circuitDef.GetName() + " " + u.id + " rejoins "
+                + (b.buildDef is null ? "?" : b.buildDef.GetName()), 2);
+            return afusTasks[i];
+        }
+        return null;
+    }
     IUnitTask@ Drive(CCircuitUnit@ u, bool fusionOnly = false)
     {
         if (!Global::RoleSettings::Front::EcoPadDrive || !Active() || u is null || u.circuitDef is null

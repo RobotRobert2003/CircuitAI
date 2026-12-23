@@ -35,6 +35,9 @@ one native reclaim each, construction turrets in reach pulled onto it
 from Builder::AiMakeTask (BuildersPerBlocker each). Anything else in the ring
 (a fusion, a factory, T2 porc) is logged and left. Allied SMRTBARbs are asked
 through Team::AllyClear with the same rectangle; human allies are never asked.
+Each ally reclaims its own blockers of the same lists in place (AllyReclaim,
+owner 2026-12-16), with its construction turrets in reach and its builders.
+Every T3 counts, ranged ones included (owner 2026-12-16).
 TECH asks its reclaim gate (TechReclaim::Allowed, D-290) for each one.
 
 When the blockers are gone or ReclaimSeconds pass the unit gets one move of
@@ -146,15 +149,6 @@ namespace T3Unstick {
         h.blockerAt.resize(0);
         h.blockerHalf.resize(0);
         h.blockerUnits.deleteAll();
-    }
-
-    // Owner 2026-11-21: within `radius` of the factory that made it (false when that factory is gone)
-    bool NearProducer(CCircuitUnit@ u, const AIFloat3 &in pos, float radius)
-    {
-        if (u.GetProducerId() < 0) return false;
-        CCircuitUnit@ producer = ai.GetTeamUnit(u.GetProducerId());
-        if (!ai.IsOwnedUnit(producer)) return false;
-        return producer.GetPos(ai.frame).SqDistance2D(pos) <= radius * radius;
     }
 
     bool IsT3(CCircuitUnit@ u)
@@ -435,6 +429,79 @@ namespace T3Unstick {
         return true;
     }
 
+    // Owner 2026-12-16 (Starwatcher: four of AI 10's construction turrets stood idle in reach of its Thistle
+    // penning AI 8's Daedalus): an allied SMRTBARb's T3 request is answered by reclaiming our own listed
+    // blockers in place (Team::AllyClear::HandleMessage), with our construction turrets in reach and our
+    // mobile builders (BuilderTask), instead of giving them away. id -> frame the reclaim is given up.
+    dictionary allyUntil;
+    array<int> allyIds;
+    dictionary allyPull;         // id -> last frame turrets were pulled on
+    array<CCircuitUnit@> allyOrig;   // parallel to allyIds: the blocker as asked, its site and half size,
+    array<AIFloat3> allyAt;          // so a reclaimed one leaves our plans (AddCleared) and is not rebuilt
+    array<float> allyHalf;           // in the stuck ally's way
+
+    // O(blockers) per request, one native reclaim each. Returns the names started.
+    string AllyReclaim(array<CCircuitUnit@>@ blockers, const string &in key)
+    {
+        string started = "";
+        if (blockers is null) return started;
+        for (uint i = 0; i < blockers.length(); ++i) {
+            CCircuitUnit@ b = blockers[i];
+            if (!ai.IsOwnedUnit(b)) continue;
+            const string k = "" + b.id;
+            IUnitTask@ live = null;
+            if (!(reclaimTask.get(k, @live) && Team::AllyClear::LiveReclaim(live, b))) {
+                const int bid = b.id;
+                const string name = b.circuitDef.GetName();
+                IUnitTask@ t = EnqueueReclaim(b, int(Global::T3Unstick::ReclaimSeconds) * SECOND, true);
+                if (t is null || t.IsDead() || !ai.IsOwnedUnit(b)) continue;
+                reclaimTask.set(k, @t);
+                started += " " + name + " " + bid;
+            }
+            blockerUnit.set(k, @b);
+            if (activeBlockers.find(b.id) < 0) activeBlockers.insertLast(b.id);
+            if (allyIds.find(b.id) < 0) {
+                allyIds.insertLast(b.id); allyOrig.insertLast(b);
+                allyAt.insertLast(b.GetPos(ai.frame)); allyHalf.insertLast(HalfSize(b.circuitDef));
+            }
+            allyUntil.set(k, int64(ai.frame + int(Global::T3Unstick::ReclaimSeconds) * SECOND));
+            allyPull.set(k, int64(-100000));
+        }
+        return started;
+    }
+
+    // Every 2 s: turrets in reach join each in-place reclaim (every 10 s), expired or gone ones leave. O(ally blockers).
+    void AllyTick()
+    {
+        for (int i = int(allyIds.length()) - 1; i >= 0; --i) {
+            const string k = "" + allyIds[i];
+            int64 until = 0, pulled = 0;
+            if (!allyUntil.get(k, until)) until = 0;
+            CCircuitUnit@ b = null;
+            const bool alive = blockerUnit.get(k, @b) && ai.IsOwnedUnit(b) && b.id == allyIds[i];
+            if (!alive || ai.frame >= until) {
+                // gone (reclaimed or lost) -> its site leaves our plans, as NoteCleared does for our own rounds
+                if (!ai.IsOwnedUnit(allyOrig[i])) AddCleared(allyAt[i], allyHalf[i], "ally blocker " + allyIds[i]);
+                if (!blockerUsers.exists(k)) {   // not also a blocker of one of our own rounds
+                    const int index = activeBlockers.find(allyIds[i]);
+                    if (index >= 0) activeBlockers.removeAt(uint(index));
+                    IUnitTask@ t = null;
+                    if (alive && reclaimTask.get(k, @t) && Team::AllyClear::LiveReclaim(t, b)) aiBuilderMgr.AbortTask(t);
+                    reclaimTask.delete(k);
+                    blockerUnit.delete(k);
+                }
+                allyUntil.delete(k); allyPull.delete(k);
+                allyIds.removeAt(uint(i)); allyOrig.removeAt(uint(i)); allyAt.removeAt(uint(i)); allyHalf.removeAt(uint(i));
+                continue;
+            }
+            if (!allyPull.get(k, pulled)) pulled = -100000;
+            if (ai.frame - int(pulled) >= 10 * SECOND) {
+                aiBuilderMgr.TurretsOnReclaim(allyIds[i], Global::T3Unstick::TurretMargin, true, false);
+                allyPull.set(k, int64(ai.frame));
+            }
+        }
+    }
+
     // Main::AiUpdate (every 30 frames); self-limited to every 2 s
     void Tick()
     {
@@ -445,6 +512,7 @@ namespace T3Unstick {
             if (abortNow[i] !is null && !abortNow[i].IsDead()) aiBuilderMgr.AbortTask(abortNow[i]);
         if (ai.frame < lastTick + 2 * SECOND) return;
         lastTick = ai.frame;
+        AllyTick();
         const float stuckSq = Global::T3Unstick::StuckRadius * Global::T3Unstick::StuckRadius;
         for (int i = int(hulls.length()) - 1; i >= 0; --i) {
             Hull@ h = hulls[i];
@@ -479,9 +547,16 @@ namespace T3Unstick {
             if (!h.signalled) {
                 const bool fighting = u.task !is null && u.task.GetType() == Task::Type::FIGHTER;
                 if (!fighting) { h.anchorFrame = ai.frame; continue; }
-                // Owner 2026-11-21: a ranged-controller hull stands still on purpose (coverage edge,
-                // firing site); it is stuck only while penned near its own factory.
-                if (u.circuitDef.IsAttrAny(Unit::Attr::RANGED.mask) && !NearProducer(u, pos, 400.0f)) { h.anchorFrame = ai.frame; continue; }
+                // Owner 2026-12-16 (Starwatcher Daedalus 12242): every T3 counts, whatever its attributes. The
+                // 11-21 rule (a ranged hull stuck only within 400 of its own factory) let a Daedalus penned 400
+                // from its gantry drop out after one round.
+                // Owner 2026-12-16 (Proving Grounds retest): a T3 that has fired in the last EngagedSeconds is fighting,
+                // not penned. Scripts cannot read a unit's last shot, so: an enemy seen (LOS, radar or within
+                // EngagedSeconds) inside its weapon reach. A T3 group holding at the front made allies reclaim ~60
+                // of their front porc without this.
+                if (Global::T3Unstick::EngagedSeconds > 0.0f
+                    && aiBattle.KnownEnemyNear(pos, u.circuitDef.GetMaxRange() + Global::T3Unstick::EngagedMargin,
+                                               Global::T3Unstick::EngagedSeconds)) { h.anchorFrame = ai.frame; continue; }
                 if (ai.frame - h.anchorFrame < int(Global::T3Unstick::StuckSeconds) * SECOND) continue;
             }
             StartRound(h, u, pos);

@@ -294,6 +294,17 @@ namespace SeaBuild {
         if (SeaLayout::Active() && SeaLayout::berths.length()==0 && !SeaLayout::hadFactory)
             SeaLayout::Add(UnitHelpers::GetT1ShipyardForSide(side),Global::Map::StartPos);
         Preplan(side,planAir);
+        // Diagnostic (2026-12-15 Erebos: the T2 order died in 5 s and the
+        // berth never came back): each berth's state once a minute. O(berths).
+        if (ai.frame-berthStateLog>=60*SECOND) {
+            berthStateLog=ai.frame;
+            for (uint i=0; i<SeaLayout::berths.length(); ++i) {
+                SeaLayout::Berth@ s=SeaLayout::berths[i];
+                GenericHelpers::LogUtil("[SEA][BerthState] "+s.key+" "+s.name+" slot="+s.slot+" state="+aiTerrainMgr.GetReservationState(s.slot)
+                    +" active="+s.active+" retired="+s.retired+" unit="+s.unit+" old="+s.oldUnit+" at="+int(s.centre.x)+","+int(s.centre.z),1);
+            }
+        }
+        HoldEscapeRoutes();
         for (uint i=0; i<SeaLayout::berths.length(); ++i) {
             SeaLayout::Validate(SeaLayout::berths[i]);
             if (SeaLayout::berths[i].slot<0 && !SeaLayout::berths[i].active && !SeaLayout::berths[i].retired) { SeaLayout::Search(SeaLayout::berths[i]); break; }
@@ -399,6 +410,37 @@ namespace SeaBuild {
         for (uint i=0;i<SeaLayout::berths.length();++i)
             if (!SeaLayout::berths[i].retired && SeaLayout::berths[i].name==name) return SeaLayout::berths[i];
         return null;
+    }
+    int berthStateLog=-100000;
+    // Owner 2026-12-15 (8 Horses arenas: a native Harpoon, then our own tidals
+    // and converters, walled the flagship in at 16:35-16:53; by the time the T2
+    // yard was ordered planned slots had already closed the way out): from the
+    // moment a T2 berth is planned, hold its escape route as zones and re-route
+    // it each minute round what was built, keeping the old route when no new
+    // one is found. Native placers avoid the zones; SEA's eco block search,
+    // itself escape-checked, sees through them (OpenEscapeRoutes). O(T2
+    // berths) per minute, one bounded flood each.
+    int routeNext=0;
+    bool BerthHoldsRoute(SeaLayout::Berth@ b) {
+        return !b.retired && b.slot>=0 && UnitHelpers::IsT2Shipyard(b.name);
+    }
+    void HoldEscapeRoutes(bool force=false) {
+        if (!Global::RoleSettings::Sea::FlagshipLane || (!force && ai.frame<routeNext)) return;
+        if (!force) routeNext=ai.frame+60*SECOND;
+        for (uint i=0; i<SeaLayout::berths.length(); ++i) {
+            SeaLayout::Berth@ b=SeaLayout::berths[i];
+            if (!BerthHoldsRoute(b)) continue;
+            const int held=aiTerrainMgr.HoldNavalEscapeRoute(b.key,Global::RoleSettings::Sea::FlagshipLaneClearance,
+                Global::RoleSettings::Sea::FlagshipEscapeRadius);
+            if (!force) GenericHelpers::LogUtil("[SEA][EscapeRoute] "+b.key+" zones="+held+" active="+b.active,1);
+        }
+    }
+    int OpenEscapeRoutes() {
+        if (!Global::RoleSettings::Sea::FlagshipLane) return 0;
+        int n=0;
+        for (uint i=0; i<SeaLayout::berths.length(); ++i)
+            if (BerthHoldsRoute(SeaLayout::berths[i])) n+=aiTerrainMgr.ReleaseNavalEscapeRoute(SeaLayout::berths[i].key);
+        return n;
     }
     void Preplan(const string &in side,bool planAir) {
         if (!SeaLayout::hadFactory) return;
@@ -511,10 +553,13 @@ namespace SeaBuild {
         const bool retiredTidal=Global::RoleSettings::Sea::ReclaimTidalsForT2
             && d.GetName()==UnitHelpers::GetTidalNameForSide(side);
         const bool tidal=d.GetName()==UnitHelpers::GetTidalNameForSide(side);
+        // Owner 2026-12-16 (Rock Jungle): metal starved with energy floating, every idle T1 ship may
+        // convert, so the starved cap replaces the normal one (headless fix1: cap 1 held the rest idle).
+        const bool starvedConvert=kind==Task::BuildType::CONVERT && SeaEconomy::MetalStarvedEnergyFloat();
         const int parallelLimit=tidal
             ? AiMax(1,Global::RoleSettings::Sea::TidalParallelProjects)
             : kind==Task::BuildType::CONVERT
-                ? AiMax(1,Global::RoleSettings::Sea::ConverterParallelProjects)
+                ? (starvedConvert ? SeaEconomy::StarvedConverterCap() : AiMax(1,Global::RoleSettings::Sea::ConverterParallelProjects))
                 : 2;
         if (SeaEconomy::InFlight(d)>=parallelLimit) return null;
         if (retiredTidal) {
@@ -527,7 +572,9 @@ namespace SeaBuild {
         // Place and are never cancelled merely because spending changed.
         if (kind==Task::BuildType::CONVERT) {
             if (!SeaEconomy::NeedsConverter(d)) return null;
-            if (!SeaEconomy::Fund(d,u.circuitDef.GetBuildSpeed())) { SeaEconomy::ConversionRefused("unfunded"); return null; }
+            // Starved+floating: the converter is paid in energy, which is floating; the metal budget is the
+            // shortage it fixes (headless fix1 refused "unfunded" at metal 0 with energy 1560/1600).
+            if (!starvedConvert && !SeaEconomy::Fund(d,u.circuitDef.GetBuildSpeed())) { SeaEconomy::ConversionRefused("unfunded"); return null; }
         }
         if (SeaEcoLayout::Managed(d)) {
             IUnitTask@ packed=SeaEcoLayout::Place(u,d,kind);
@@ -777,6 +824,44 @@ namespace SeaBuild {
             +int(aiEconomyMgr.energy.income),1);
         return storage;
     }
+    // Owner 2026-12-18: walk to the opening sea before the first tidal order.
+    // Native never assigns a commander a cheap energy order more than its
+    // build distance + 128 away (CBEnergyTask::CanAssignTo), so a far order
+    // would sit unassigned. The Front WalkHome pattern: a held wait task plus
+    // CmdMoveTo, re-issued every 8 s. After OpeningSeaWalkSeconds the target
+    // is dropped and the opening builds where it stands (old behaviour).
+    int openingWalkStart=-1, openingWalkMove=-100000;
+    IUnitTask@ OpeningWalk(CCircuitUnit@ u) {
+        if (!Global::RoleSettings::Sea::OpeningSeaTarget || SeaOpeningWater::gaveUp) return null;
+        int body=-1;
+        const AIFloat3 target=SeaOpeningWater::Target(Global::Map::StartPos,body);
+        if (target.x<0) return null;
+        const AIFloat3 pos=u.GetPos(ai.frame);
+        const float build=u.circuitDef.GetBuildDistance();
+        if (pos.distance2D(target)<=build+Global::RoleSettings::Sea::OpeningSeaArrive) return null;
+        const int here=aiBattle.WaterBody(pos,false);
+        if (aiBattle.Height(pos)<0 && (SeaOpeningWater::Allowed(here)
+            || (here<0 && pos.distance2D(target)<=Global::RoleSettings::Sea::OpeningSeaLocalRadius))) return null;
+        if (!aiTerrainMgr.CanReachAt(u,target,build)) return null;
+        if (openingWalkStart<0) openingWalkStart=ai.frame;
+        if (ai.frame-openingWalkStart>=Global::RoleSettings::Sea::OpeningSeaWalkSeconds*SECOND) {
+            SeaOpeningWater::gaveUp=true;
+            GenericHelpers::LogUtil("[SEA][OpeningWater] walk timed out builder="+u.id+" at="+int(pos.x)+","+int(pos.z)
+                +" target="+int(target.x)+","+int(target.z)+"; build where it stands",1);
+            return null;
+        }
+        IUnitTask@ cur=u.task;
+        if (cur !is null && !cur.IsDead() && cur.GetType()==int(Task::Type::WAIT)) {
+            if (ai.frame-openingWalkMove>=8*SECOND) { u.CmdMoveTo(target); openingWalkMove=ai.frame; }
+            return cur;
+        }
+        IUnitTask@ wait=aiBuilderMgr.Enqueue(TaskB::Wait(20*SECOND));
+        if (wait is null) return null;
+        u.CmdMoveTo(target); openingWalkMove=ai.frame;
+        GenericHelpers::LogUtil("[SEA][OpeningWater] walk builder="+u.id+" body="+body+" to="+int(target.x)+","+int(target.z)
+            +" from="+int(pos.x)+","+int(pos.z)+" left="+int(pos.distance2D(target)),1);
+        return wait;
+    }
     IUnitTask@ CommanderOpening(CCircuitUnit@ u) {
         const int tidals=Global::RoleSettings::Sea::OpeningTidals;
         if (tidals<=0 || aiTerrainMgr.GetLayoutInt("sea.opening.phase",0)>=3) return null;
@@ -921,6 +1006,8 @@ namespace SeaBuild {
             @task=aiBuilderMgr.FindQueuedTask(u,int(Task::BuildType::ENERGY));
             IBuilderTask@ queued=cast<IBuilderTask>(task);
             if (queued is null || queued.buildDef !is tidal) {
+                IUnitTask@ walk=OpeningWalk(u);
+                if (walk !is null) return walk;
                 @task=aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::ENERGY,Task::Priority::NOW,tidal,
                     SeaLayout::OpeningAnchor(u,UnitHelpers::GetT1ShipyardForSide(side)),256.0f,true,180*SECOND));
             }
@@ -1314,7 +1401,12 @@ namespace SeaBuild {
         // Useful conversion gets a dedicated ask before optional support/T2.
         // Preserve productive frames in the caller; no repeated guard orders.
         IUnitTask@ task=null;
-        if (job==2) { @task=ConversionWork(u); if (task !is null) return task; }
+        // Owner 2026-12-16 (Rock Jungle AI 10): with metal starved and energy floating every idle
+        // T1 ship converts, including the energy ship and an expansion ship with no safe mex.
+        if (job==2 || (SeaEconomy::MetalStarvedEnergyFloat() && SeaConstructor::IsT1(u.circuitDef)
+            && (job==1 || (job==0 && SeaExpansion::blocked.exists(""+u.id))))) {
+            @task=ConversionWork(u); if (task !is null) return task;
+        }
         if (job==1 || job==2) {
             if (SeaEconomy::TechSaving()) {
                 @task=TechYard(u); if (task !is null) return task;
@@ -1338,6 +1430,16 @@ namespace SeaBuild {
         if (advanced && !recoveryOnly) {
             IUnitTask@ reclaim=FundT2EconomyWithTidals(u);
             if (reclaim !is null) return reclaim;
+        }
+        // Owner 2026-12-16: before T2, starved metal with floating energy builds no tidal; a
+        // converter only (NeedsConverter admits it, parallel cap kept).
+        if (!advanced && SeaEconomy::MetalStarvedEnergyFloat()) {
+            if (converter.IsAvailable(ai.frame) && u.circuitDef.CanBuild(converter) && SeaEconomy::NeedsConverter(converter)) {
+                IUnitTask@ convert=Place(u,converter.GetName(),Task::BuildType::CONVERT);
+                if (convert !is null) return convert;
+            }
+            // Below the T2 yard's energy minimum tidals still grow (HoldTidals), else nothing.
+            if (SeaEconomy::HoldTidals()) return null;
         }
         const bool energyReady=aiEconomyMgr.energy.storage>0
             && aiEconomyMgr.energy.current>=aiEconomyMgr.energy.storage*Global::RoleSettings::Sea::EnergyStorageLowPercent;
@@ -1394,11 +1496,11 @@ namespace SeaBuild {
         CCircuitDef@ converter=ai.GetCircuitDef(SeaConstructor::IsT2(u.circuitDef)
             ? UnitHelpers::GetAdvNavalEnergyConverterNameForSide(side) : UnitHelpers::GetNavalEnergyConverterNameForSide(side));
         const float draw=aiEconomyMgr.GetEnergyUse(converter);
-        if (converter !is null && u.circuitDef.CanBuild(converter)
-            && SeaMath::ConversionReady(aiEconomyMgr.IsMetalMap(),aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,
+        if (converter !is null && u.circuitDef.CanBuild(converter) && (SeaEconomy::MetalStarvedEnergyFloat()
+            ? SeaEconomy::NeedsConverter(converter) : SeaMath::ConversionReady(aiEconomyMgr.IsMetalMap(),aiEconomyMgr.energy.current,aiEconomyMgr.energy.storage,
                 ai.GetTeamRulesParam("mmLevel",.75f),aiEconomyMgr.energy.income,
                 Global::RoleSettings::Sea::BuildT1ConvertersMinimumEnergyIncome,gap,draw,pending,
-                Global::RoleSettings::Sea::ConverterParallelProjects)) {
+                Global::RoleSettings::Sea::ConverterParallelProjects))) {
             @task=Place(u,converter.GetName(),Task::BuildType::CONVERT);
             if (task !is null) {
                 int after=0; SeaEconomy::ConversionCapacity(after);
@@ -1460,7 +1562,9 @@ namespace SeaBuild {
         if (task !is techOrder) return;
         @techOrder=null;
         techFundingWait=false;
-        GenericHelpers::LogUtil("[SEA][TechSave] order released done="+done,1);
+        IBuilderTask@ b=cast<IBuilderTask>(task);
+        GenericHelpers::LogUtil("[SEA][TechSave] order released done="+done
+            +(b is null ? "" : " at="+int(b.GetBuildPos().x)+","+int(b.GetBuildPos().z)+" frame="+(b.target !is null)+" units="+b.GetUnits().length()),1);
     }
     IUnitTask@ PrepareTech(CCircuitUnit@ u,CCircuitDef@ yard,SeaLayout::Berth@ berth,bool &out ready) {
         ready=false; techFundingWait=false;

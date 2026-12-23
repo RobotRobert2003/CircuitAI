@@ -10,6 +10,13 @@ namespace T1VehArtyGroup {
         int ScreenCount = 5;
         int AACount = 1;
         string ScreenLegion = "leghelios";   // Helios (owner 12-02); "leghades" = Alaris
+        // owner 2026-12-18: once all ScreenCount + AACount recruits have joined, the same plant builds a second
+        // wave for that group - Wave2Tanks medium tanks, Stout/Brute/Decurion (armstump/corraid/leggat), and
+        // Wave2AA more Whistler/Lasher/Lance - which join it wherever it is (launched or not)
+        int Wave2Tanks = 3;
+        int Wave2AA = 1;
+        // recruits owed after launch (a deadline launch's missing screen/AA, the second wave) join for this long
+        int LateSeconds = 300;
         int GatherSeconds = 180;
         int CheckSeconds = 5;
         float RallyOffset = 250.0f;

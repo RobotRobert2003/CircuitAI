@@ -39,10 +39,22 @@
 // 0..2 do the T2 work and the reclaim is queued for native builders; upgrades still come before new clusters.
 // A built T1 gun is flagged by the build task's own target id (fallback: ours within PorcClusterFlagRadius of the
 // site); flagged guns are left out of front_agitator.as's 3-gun reclaim (IsClusterGun).
+// Threat gate (owner 2026-12-18, Front::PorcClusterThreatGate; Moonshine Run AI 14 built and rebuilt an Amputator
+// behind two Cacophonies with the nearest enemy start 7,048 away and no enemy gun known): a gun for a cluster (new,
+// rebuilt after its gun died, or the T2 upgrade) is ordered only while its site faces a threat: at least
+// PorcClusterThreatContacts armed enemy ground units (identified, seen or radar) seen within the last
+// PorcClusterThreatRecentSeconds, or one known enemy static ground gun (seen, radar or ghost), within
+// PorcClusterThreatRangeFraction (owner 12-06 rule: 98%, no margin) of the gun's true (height-aware) reach from the
+// site (aiBattle.EffectiveRange). Each scan remembers the armed contacts near a cluster (id, position, frame seen);
+// a cluster none of them or no known gun is near (flat reach x1.25 + the half disc) is skipped before the site
+// search, and the exact reach test runs on the chosen site. The dedicated seat is recruited only for a threatened
+// cluster. Reclaims of flagged guns are not gated.
 // Every unit / task handle is checked for null (and IsDead) before use. Log [FRONT][PorcCluster].
 // Cost: one owned-unit scan, plus the battle snapshot contacts + ghosts filtered to static ground guns, every
 // PorcClusterScanSeconds while on; clustering O(T^2) over our own T1.5 turrets; site search (~90 points x nearby
-// enemy guns) only when a job starts.
+// enemy guns) only when a job starts. Threat gate: O(C x K) per scan over the ground contacts C and clusters K to
+// refresh the memory M (bounded by the armed contacts near our clusters in the last 60 s), O(M + G) per cluster for
+// the pre-check and once more, with EffectiveRange, on the site a job is about to take.
 namespace FrontPorcClusterCounter {
     const int OrderTimeoutSeconds = 240;
     const int FrameDeadlineSeconds = 150;   // an order with no frame by then is aborted
@@ -56,6 +68,8 @@ namespace FrontPorcClusterCounter {
     const int ReclaimTries = 5;             // a flagged gun still standing after this many reclaim orders is unflagged
     const int ReclaimRetrySeconds = 20;     // a reclaim that ended with the gun standing is queued again after this
     const int GuardLogSeconds = 60;
+    const int ThreatHoldSeconds = 20;       // a site the exact reach test refused: the cluster waits this long
+    const int ThreatLogSeconds = 120;       // one "no threat" line per cluster this often
 
     class Turret {
         AIFloat3 pos;
@@ -76,6 +90,8 @@ namespace FrontPorcClusterCounter {
         bool coveredT2 = false;   // a T2 gun of ours (finished or framed) within PorcClusterCoverRadius
         bool t2Stands = false;    // ... and one of them finished
         int oldGun = -1;          // a finished flagged T1 gun (this rule's) within PorcClusterCoverRadius
+        bool threat = false;      // owner 2026-12-18: recent armed contacts or a known gun near (pre-check)
+        string threatWhy;         // what the pre-check found
     }
     class Gun {
         AIFloat3 pos;
@@ -104,6 +120,13 @@ namespace FrontPorcClusterCounter {
     dictionary served;
     array<AIFloat3> flagSites; // T1 jobs built: the next scan flags our T1 gun nearest each
     array<int> flagSiteUntil;
+    // owner 2026-12-18 threat gate: armed enemy ground contacts seen near a cluster in the last
+    // PorcClusterThreatRecentSeconds (contact id, last position, frame last seen), refreshed each scan
+    array<int> recentId;
+    array<AIFloat3> recentPos;
+    array<int> recentFrame;
+    float nearReach = 0.0f;    // pre-check radius: the cluster guns' longest flat reach x1.25 + the half disc
+    dictionary threatLogs;     // cluster key -> frame of its last "no threat" line
 
     // the job
     int stage = 0;             // 0 none, 1 order open, 4 ended (hand back)
@@ -134,6 +157,7 @@ namespace FrontPorcClusterCounter {
         standing = 0; lastScan = -100000; defsDone = false;
         holds.deleteAll(); waits.deleteAll();
         flagged.deleteAll(); served.deleteAll(); flagSites.resize(0); flagSiteUntil.resize(0);
+        recentId.resize(0); recentPos.resize(0); recentFrame.resize(0); nearReach = 0.0f; threatLogs.deleteAll();
         @rcTask = null; rcOld = -1; rcKey = "";
         stage = 0; jobUnit = -1; jobT2 = false; jobKind = 0; jobOld = -1; jobTarget = -1; @order = null; @prevTask = null; jobKey = "";
         @guard = null; guardLog = -100000;
@@ -151,6 +175,10 @@ namespace FrontPorcClusterCounter {
         AddDefs(Global::RoleSettings::Front::PorcClusterPopups, popupDefs);
         AddDefs(Global::RoleSettings::Front::PorcClusterT1Guns, t1Defs);
         AddDefs(Global::RoleSettings::Front::PorcClusterT2Guns, t2Defs);
+        float flat = 0.0f;
+        for (uint i = 0; i < t1Defs.length(); ++i) flat = AiMax(flat, t1Defs[i].GetMaxRange());
+        for (uint i = 0; i < t2Defs.length(); ++i) flat = AiMax(flat, t2Defs[i].GetMaxRange());
+        nearReach = flat * 1.25f + AiMax(Global::RoleSettings::Front::PorcClusterBack, Global::RoleSettings::Front::PorcClusterSide);
     }
     bool In(const array<CCircuitDef@>@ l, const CCircuitDef@ d) {
         if (d is null) return false;
@@ -307,6 +335,79 @@ namespace FrontPorcClusterCounter {
         for (int i = 0; i < nc; ++i) AddGun(aiBattle.GetGroundContactPos(i), aiBattle.GetGroundContactDefId(i));
         const int ng = aiBattle.GetGhostCount();
         for (int i = 0; i < ng; ++i) AddGun(aiBattle.GetGhostPos(i), aiBattle.GetGhostDefId(i));
+        if (Gate()) { Remember(); for (uint i = 0; i < clusters.length(); ++i) PreCheck(clusters[i]); }
+    }
+
+    // ---- owner 2026-12-18: the threat gate ("Require multiple recent enemy contacts in range or known gun (in true
+    // range of the site) near the cluster to build it")
+    bool Gate() { return Global::RoleSettings::Front::PorcClusterThreatGate; }
+
+    // Scan (clusters found, gunPos filled): remember the armed enemy ground contacts within nearReach of a cluster;
+    // forget those not seen for PorcClusterThreatRecentSeconds
+    void Remember() {
+        const float r2 = nearReach * nearReach;
+        const int nc = aiBattle.GetGroundContactCount();
+        for (int i = 0; i < nc; ++i) {
+            const int id = aiBattle.GetGroundContactId(i);
+            if (id < 0) continue;
+            CCircuitDef@ d = ai.GetCircuitDef(aiBattle.GetGroundContactDefId(i));
+            if (d is null || d.IsAbleToFly() || !d.HasSurfToLand() || d.GetMaxRange() <= 0.0f) continue;   // armed vs ground
+            const AIFloat3 p = aiBattle.GetGroundContactPos(i);
+            bool near = false;
+            for (uint k = 0; k < clusters.length() && !near; ++k) near = MapHelpers::SqDist(p, clusters[k].forward) <= r2;
+            if (!near) continue;
+            int at = recentId.find(id);
+            if (at < 0) { recentId.insertLast(id); recentPos.insertLast(p); recentFrame.insertLast(ai.frame); }
+            else { recentPos[at] = p; recentFrame[at] = ai.frame; }
+        }
+        const int oldest = ai.frame - Global::RoleSettings::Front::PorcClusterThreatRecentSeconds * SECOND;
+        for (int i = int(recentId.length()) - 1; i >= 0; --i)
+            if (recentFrame[i] < oldest) { recentId.removeAt(i); recentPos.removeAt(i); recentFrame.removeAt(i); }
+    }
+
+    // Scan: whether enough recent contacts or a known gun are within nearReach of the cluster's forward turret
+    void PreCheck(Cluster@ c) {
+        if (c is null) return;
+        const float r2 = nearReach * nearReach;
+        int n = 0;
+        for (uint i = 0; i < recentPos.length(); ++i) if (MapHelpers::SqDist(recentPos[i], c.forward) <= r2) ++n;
+        int known = 0;
+        for (uint i = 0; i < gunPos.length(); ++i) if (MapHelpers::SqDist(gunPos[i], c.forward) <= r2) ++known;
+        c.threat = n >= Global::RoleSettings::Front::PorcClusterThreatContacts || known > 0;
+        c.threatWhy = n + " recent armed contacts and " + known + " known guns within " + int(nearReach);
+    }
+
+    // The exact test on the chosen site: `d` there reaches (PorcClusterThreatRangeFraction of its true reach) at
+    // least PorcClusterThreatContacts remembered contacts or one known enemy static ground gun
+    bool Threatened(CCircuitDef@ d, const AIFloat3 &in site, string &out why) {
+        why = "";
+        if (!Gate()) { why = "gate off"; return true; }
+        if (d is null) return false;
+        const float frac = Global::RoleSettings::Front::PorcClusterThreatRangeFraction;
+        for (uint i = 0; i < gunPos.length(); ++i) {
+            const float reach = aiBattle.EffectiveRange(d, site, gunPos[i]) * frac;
+            if (MapHelpers::SqDist(site, gunPos[i]) <= reach * reach) {
+                why = "known enemy gun at " + At(gunPos[i]) + " " + int(Dist(site, gunPos[i])) + " from the site (reach " + int(reach) + ")";
+                return true;
+            }
+        }
+        int n = 0;
+        for (uint i = 0; i < recentPos.length(); ++i) {
+            const float reach = aiBattle.EffectiveRange(d, site, recentPos[i]) * frac;
+            if (MapHelpers::SqDist(site, recentPos[i]) <= reach * reach) ++n;
+        }
+        why = n + " recent armed enemy contacts within " + d.GetName() + "'s reach of the site";
+        return n >= Global::RoleSettings::Front::PorcClusterThreatContacts;
+    }
+
+    // one "no threat" line per cluster every ThreatLogSeconds
+    void NoThreat(Cluster@ c, const string &in what) {
+        int64 last = -1;
+        if (threatLogs.get(c.key, last) && int64(ai.frame) - last < int64(ThreatLogSeconds * SECOND)) return;
+        threatLogs.set(c.key, int64(ai.frame));
+        Log("cluster " + c.key + " [" + c.names + "]: no " + what + " ordered, no threat (" + c.threatWhy + "; need "
+            + Global::RoleSettings::Front::PorcClusterThreatContacts + " contacts seen in " + Global::RoleSettings::Front::PorcClusterThreatRecentSeconds
+            + " s or a known gun in true reach)");
     }
 
     // owner 2026-11-30: our T1 (or T2) cluster guns, finished or framed, from any system, within r of p (this scan),
@@ -649,7 +750,8 @@ namespace FrontPorcClusterCounter {
         if (!On() || !Global::RoleSettings::Front::PorcClusterUpgrade || Global::RoleSettings::Front::PorcClusterSeat < 0) return false;
         if (Economy::GetMinMetalIncomeLast10s() <= Global::RoleSettings::Front::PorcClusterT2MinMetalIncome) return false;
         if (flagged.getSize() > 0) return true;
-        for (uint i = 0; i < clusters.length(); ++i) if (clusters[i] !is null && !clusters[i].covered) return true;
+        for (uint i = 0; i < clusters.length(); ++i)
+            if (clusters[i] !is null && !clusters[i].covered && (!Gate() || clusters[i].threat)) return true;   // owner 12-18
         return false;
     }
 
@@ -742,6 +844,7 @@ namespace FrontPorcClusterCounter {
                 continue;
             }
             if (c.coveredT2 || !t2Gate) continue;
+            if (Gate() && !c.threat) { NoThreat(c, "T2 upgrade gun"); continue; }   // owner 2026-12-18
             // owner 2026-11-30: no upgrade past PorcClusterT2AreaMax T2 guns in the area (the old T1 gun stays)
             if (GunsNear(c.forward, true, Global::RoleSettings::Front::PorcClusterAreaRadius) >= Global::RoleSettings::Front::PorcClusterT2AreaMax) continue;
             bool anyT2 = false;
@@ -756,6 +859,13 @@ namespace FrontPorcClusterCounter {
                 Log("cluster " + c.key + ": no " + d.GetName() + " upgrade site behind " + At(c.forward) + "; held " + HoldSeconds + " s");
                 continue;
             }
+            string threatWhy;
+            if (!Threatened(d, site, threatWhy)) {   // owner 2026-12-18: the exact test on the site
+                holds.set(c.key, ai.frame + ThreatHoldSeconds * SECOND);
+                c.threatWhy = threatWhy + " at " + At(site);
+                NoThreat(c, d.GetName() + " upgrade");
+                continue;
+            }
             {   // owner 2026-11-30/12-01: nearby higher ground, by air when our builders cannot reach it, else the site
                 const AIFloat3 ground = HighGround(d, site, b, c.enemy);
                 if (ground.x == site.x && ground.z == site.z && AirTry(c.key, In(t2Defs, d), AirSite(d, site, b, c.enemy))) continue;
@@ -767,7 +877,8 @@ namespace FrontPorcClusterCounter {
                 Global::RoleSettings::Front::PorcClusterShake, true, OrderTimeoutSeconds * SECOND));
             if (o is null) { holds.set(c.key, ai.frame + HoldSeconds * SECOND); Log("cluster " + c.key + ": " + d.GetName() + " upgrade order refused"); continue; }
             Log("T2 " + b.circuitDef.GetName() + " " + b.id + " orders upgrade " + d.GetName() + " at " + At(site) + " for cluster " + c.key
-                + " [" + c.names + "], replacing flagged T1 gun " + old.circuitDef.GetName() + " " + oid + " at " + At(op) + "; mi +" + int(mi));
+                + " [" + c.names + "], replacing flagged T1 gun " + old.circuitDef.GetName() + " " + oid + " at " + At(op) + "; mi +" + int(mi)
+                + "; threat: " + threatWhy);
             Launch(b, o, true, 1, oid, c.key, site);
             return;
         }
@@ -797,6 +908,7 @@ namespace FrontPorcClusterCounter {
             if (c is null) continue;
             int64 until = -1;   // dictionary ints read through int64 (memory: as-dictionary-int64)
             if (holds.get(c.key, until) && int64(ai.frame) < until) continue;
+            if (Gate() && !c.threat) { NoThreat(c, "gun"); continue; }   // owner 2026-12-18: also gates the rebuild
             // the builder: a T2 seat at the group (income gate), else the group's T1 constructor. A cluster holding a
             // T2 pop-up always gets a T2 gun (owner 2026-11-15): no income gate, no T1 fallback; it waits for a T2
             // seat to reach the group, and is skipped while the group has none
@@ -858,6 +970,13 @@ namespace FrontPorcClusterCounter {
                     + At(c.forward) + " for " + b.circuitDef.GetName() + "; held " + HoldSeconds + " s");
                 continue;
             }
+            string threatWhy;
+            if (!Threatened(d, site, threatWhy)) {   // owner 2026-12-18: the exact test on the site
+                holds.set(c.key, ai.frame + ThreatHoldSeconds * SECOND);
+                c.threatWhy = threatWhy + " at " + At(site);
+                NoThreat(c, d.GetName());
+                continue;
+            }
             {   // owner 2026-11-30/12-01: nearby higher ground, by air when our builders cannot reach it, else the site
                 const AIFloat3 ground = HighGround(d, site, b, c.enemy);
                 if (ground.x == site.x && ground.z == site.z && AirTry(c.key, In(t2Defs, d), AirSite(d, site, b, c.enemy))) continue;
@@ -880,7 +999,7 @@ namespace FrontPorcClusterCounter {
                 + ", " + int(Dist(site, c.forward)) + " behind forward turret " + At(c.forward) + " of our cluster " + c.key
                 + " of " + c.members.length() + " [" + c.names + "] (enemy start " + At(c.enemy) + ", "
                 + int(Dist(c.forward, c.enemy)) + " away); clear of enemy guns " + ((clear > 1e8f) ? "none known" : ("" + int(clear)))
-                + "; mi +" + int(mi) + "; " + standing + " covered, " + open + " open"
+                + "; mi +" + int(mi) + "; " + standing + " covered, " + open + " open; threat: " + threatWhy
                 + (prevTask is null ? "; no previous task" : "; previous task type " + int(prevTask.GetType())));
             CCircuitUnit@ again = ai.GetTeamUnit(bid);
             if (again !is null && OrderLive() && !(again.task is order)) aiBuilderMgr.AssignTask(again, order);

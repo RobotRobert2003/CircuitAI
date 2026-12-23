@@ -3,8 +3,10 @@
 
 #include "terrain/RangedGeometry.h"
 #include "AIFloat3.h"
+#include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -12,6 +14,7 @@ namespace circuit {
 class CAllyTeam;
 class CCircuitAI;
 class CCircuitDef;
+class CEnemyUnit;
 
 // D-462: the part of the ranged combat picture that is identical for every AI
 // of one ally team within a simulation frame, built once and shared by them.
@@ -37,6 +40,11 @@ class CCircuitDef;
 // per loaded cell, or O(N + F) for a full read (N world units walked by the
 // engine, F allies), against O(A*(N+F)) for A AIs before. Retained memory:
 // per-unit observation cache O(MAX_UNITS) per side.
+//
+// Owner 2026-12-20 (follow-up to the artillery enemy grid): a contact rebuild walks the enemy map once instead of
+// three times, fetches the records ahead of use, and keeps its per-type, per-unit and per-cell tables in flat
+// arrays instead of hash maps. Same contacts in the same order and the same side effects; see the note above
+// BuildContacts in the source file and the CIRCUIT_VERIFY_RANGED_FOLD oracle (Legacy) that proves it per build.
 class CRangedObservation final {
 public:
 	struct Contact {
@@ -103,6 +111,7 @@ public:
 	std::map<int,Assault> assaults;
 
 	CRangedObservation(CAllyTeam* allyTeam, CCircuitAI* reader);
+	~CRangedObservation();
 	CRangedObservation(const CRangedObservation&) = delete;
 	CRangedObservation& operator=(const CRangedObservation&) = delete;
 
@@ -147,9 +156,14 @@ public:
 private:
 	void BuildContacts(CCircuitAI* reader, std::vector<Contact>& out, std::vector<int>& outObjectives,
 	                   ranged::SpatialIndex& outEnemies, ranged::SpatialIndex& outStatic,
-	                   ranged::CellStore<float>& outClusters, ContactBounds& outBounds);
-	// Owner 2026-11-02: the ghost porc pass, O(E) once per contact rebuild.
+	                   ranged::CellStore<float>& outClusters, ContactBounds& outBounds, bool scan);
+	// Owner 2026-11-02: the ghost porc pass. Since 2026-12-20 it only finishes the candidates BuildContacts(scan)
+	// noted, O(candidates * jammers), instead of walking every enemy twice more.
 	void BuildGhosts(CCircuitAI* reader);
+	// Called for every enemy of the one walk: notes it as a jammer and/or a ghost candidate.
+	void NoteGhostInputs(int id, CEnemyUnit* enemy);
+	// CIRCUIT_VERIFY_RANGED_FOLD: builds with this implementation and the previous one, compares, times both.
+	void FoldVerify(CCircuitAI* reader);
 	void LoadCell(int x,int z);
 	// Reads (once per frame per unit) whether an allied unit is a ground
 	// friend and, if so, its corrected position. Returns null when it is not.
@@ -173,7 +187,12 @@ private:
 	ranged::SpatialIndex enemies, staticHazards;
 	ranged::CellStore<float> clusterValues;
 	ContactBounds bounds;
+	// Per-type facts by definition id (flat, sized once: references stay valid); the map only holds an id
+	// outside the array, which no game has shown.
+	std::vector<Metadata> metaByDef;
+	std::vector<char> metaKnown;
 	std::unordered_map<int,Metadata> metadata;
+	std::vector<float> jamByDef;  // jammer radius by definition id; below zero: not read yet
 	std::vector<Contact> ghosts;
 	ranged::SpatialIndex ghostHazards;
 	float largestGhostHazard = 0.f;
@@ -190,6 +209,33 @@ private:
 	struct StaticSeen { CCircuitDef* def=nullptr; springai::AIFloat3 pos; int frame=-1; };
 	std::unordered_map<long long,StaticSeen> staticSeen;
 	int stillPruned = 0;
+	// Flat forms of seenDefs (by unit id) and staticSeen (by 64-elmo cell, def null = no entry). The maps above
+	// keep the same keys for an id or a cell outside the arrays. O(1) per read and write without hashing; the
+	// cell array is swept once per ten seconds where the map was pruned (O(cells), about 65,000 on a 16x16 map).
+	std::vector<SeenDef> seenById;
+	std::vector<StaticSeen> staticGrid;
+	int staticColumns = 0, staticRows = 0;
+	const SeenDef* SeenFind(int id) const {
+		if (id >= 0 && size_t(id) < seenById.size()) { const SeenDef& s = seenById[size_t(id)]; return s.def != nullptr ? &s : nullptr; }
+		const auto it = seenDefs.find(id); return it == seenDefs.end() ? nullptr : &it->second;
+	}
+	SeenDef& SeenSlot(int id) { return (id >= 0 && size_t(id) < seenById.size()) ? seenById[size_t(id)] : seenDefs[id]; }
+	bool StaticInGrid(int cx, int cz) const { return cx >= 0 && cz >= 0 && cx < staticColumns && cz < staticRows; }
+	const StaticSeen* StaticFind(int cx, int cz) const {
+		if (StaticInGrid(cx, cz)) { const StaticSeen& s = staticGrid[size_t(cz) * size_t(staticColumns) + size_t(cx)]; return s.def != nullptr ? &s : nullptr; }
+		const auto it = staticSeen.find((long long)cx * 100000 + cz); return it == staticSeen.end() ? nullptr : &it->second;
+	}
+	StaticSeen& StaticSlot(int cx, int cz) {
+		return StaticInGrid(cx, cz) ? staticGrid[size_t(cz) * size_t(staticColumns) + size_t(cx)] : staticSeen[(long long)cx * 100000 + cz];
+	}
+	// Scratch of one contact rebuild (pointers valid only inside it): the enemy map in its own order, the
+	// jammers and the ghost candidates the walk noted.
+	struct WalkItem { int id; CEnemyUnit* enemy; };
+	std::vector<WalkItem> walk, ghostCandidates;
+	std::vector<std::pair<springai::AIFloat3,float>> jammers;
+	// The previous implementation with its own state, only with CIRCUIT_VERIFY_RANGED_FOLD (else null).
+	struct Legacy;
+	std::unique_ptr<Legacy> legacy;
 
 	// Friends: shared per (frame, epoch), cells filled lazily.
 	int friendFrame = -1;
