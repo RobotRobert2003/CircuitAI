@@ -54,12 +54,15 @@ but hover-only units leave by water or shore without a ground-lane claim.
 On a Tactical hover path, the role now publishes its own home-water to the
 opposing SEA seat's water HOVER corridor and advances combat units along that
 route. P1 therefore follows P16 on Supreme Isthmus and P9 follows P8. The route
-is published through the lane widget's Sea layer. It does not attach to the
+is published as its own entry in the lane widget's FRONT layer. When Tactical
+chooses the boat path, that separate hover lane is suppressed and the units use
+the SEA seat's rank and joined SEA route instead. It does not attach to the
 FRONT factory lane merely because the two land bodies are connected; FRONT is
-only a fallback when the Tactical hover route cannot be found. The route is
+only a fallback when the land-path Tactical hover route cannot be found. The route is
 sampled every 32 elmos for HOVER passability; an impassable cliff corridor is
 replaced by the native HOVER path and is never published if that path also
-crosses closed terrain.
+crosses closed terrain or a near-vertical land step greater than 1.5 elmos per
+horizontal elmo. Up to sixteen separated shoreline approaches are considered.
 
 TECH's landlocked harbour does not run a second sea economy. SEA transfers a
 T2 construction sub with one spare T1 construction ship: the T1 ship fills
