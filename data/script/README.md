@@ -122,7 +122,10 @@ Adjacent lanes are not treated as shared hunting ground: they become eligible
 only while the explicit joint-defense lease points at that lane's active
 contact. Native surface tasks receive the next stable 500-elmo waypoint on that
 assigned route, rather than a final endpoint that can create a shortcut across
-a teammate's lane. Urgent home defense and direct interception remain exceptions.
+a teammate's lane. A main fleet that already entered ATTACK stays on that route;
+neighbor joint help may redirect DEFEND/staging, but cannot continuously replace
+an active attacker's own-lane objective. Urgent home defense and direct
+interception remain exceptions.
 SEA keeps its opening floating radar and expansion radar coverage. Once an
 advanced sea constructor is available, it also places one home advanced sonar
 (`armason`, `corason`, or `leganavalsonarstation`) and uses that advanced sonar

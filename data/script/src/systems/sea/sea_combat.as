@@ -1717,10 +1717,11 @@ namespace SeaCombat {
             AIFloat3 jointGoal(-1,0,-1); int jointTeam=-1;
             const bool joint=coordinated
                 && SeaSquads::NativeJointGoal(body,jointGoal,jointTeam);
+            const bool jointFocus=joint && !mainAttack;
             AIFloat3 laneFocus=goal;
-            if (!joint) SeaSquads::LaneAdvanceFocus(body,group.centre,laneFocus);
-            aiMilitaryMgr.SetGatherFocus(unit.task,joint ? jointGoal : laneFocus,
-                joint ? Global::RoleSettings::Sea::TaskForceRadius
+            if (!jointFocus) SeaSquads::LaneAdvanceFocus(body,group.centre,laneFocus);
+            aiMilitaryMgr.SetGatherFocus(unit.task,jointFocus ? jointGoal : laneFocus,
+                jointFocus ? Global::RoleSettings::Sea::TaskForceRadius
                     : Global::RoleSettings::Sea::FleetLaneCorridor);
             bool homeThreat=false;
             const bool harborThreat=HarborThreat(group,body,homeThreat);
@@ -1763,14 +1764,14 @@ namespace SeaCombat {
             const bool mainRearm=mainAttack
                 && (healthFallback || waveRearmUnits.exists(""+unit.id)
                     || (emergencyAttack && !homeThreat));
-            const bool attack=!mainRearm && !unsupportedHover && (joint || harborThreat || (!emergencyRally && (contact ? SeaMath::DefendAttackReady(
+            const bool attack=!mainRearm && !unsupportedHover && (jointFocus || harborThreat || (!emergencyRally && (contact ? SeaMath::DefendAttackReady(
                 own,enemy,Global::RoleSettings::Sea::DefendAttackRatio)
                 : SeaSquads::AssignedGoalForBody(body,goal))));
             AIFloat3 combatHome=SeaRR04Combat::RecoveryHome(unit);
             if ((mainRearm || unsupportedHover) && !homeThreat)
                 combatHome=FleetLaneRally(body,combatCentre,combatHome);
             aiMilitaryMgr.SetNavalCombat(unit.task,combatHome,
-                joint ? Global::RoleSettings::Sea::TaskForceRadius
+                jointFocus ? Global::RoleSettings::Sea::TaskForceRadius
                     : Global::RoleSettings::Sea::FleetLaneCorridor,
                 Global::RoleSettings::Sea::AlliedHarborDefenseRadius,
                 homeThreat || emergencyRally || mainRearm || unsupportedHover);
