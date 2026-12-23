@@ -959,7 +959,7 @@ namespace CoverageLanes {
     }
     int factoryFallbackRevision=-1, factoryFallbackNext=0, factoryFallbackClass=-1;
     bool factoryFallbackPublished=false;
-    AIFloat3 TacticalWaterApproach(const AIFloat3 &in start,int cls) {
+    AIFloat3 TacticalWaterApproach(const AIFloat3 &in start,int cls,int requiredBody=-1) {
         AIFloat3 best(-1,0,-1);
         float bestDistance=1e30f;
         const int spokes=24,rings=64,step=64;
@@ -972,6 +972,7 @@ namespace CoverageLanes {
                 if(point.x<0 || point.z<0 || point.x>=AiTerrainWidth()
                     || point.z>=AiTerrainHeight() || aiBattle.Height(point)>=0
                     || aiBattle.WaterBody(point,false)<0
+                    || (requiredBody>=0 && aiBattle.WaterBody(point,false)!=requiredBody)
                     || !aiBattle.IsPassable(point,cls)) continue;
                 const float d=start.SqDistance2D(point);
                 if(d>=bestDistance) continue;
@@ -986,6 +987,50 @@ namespace CoverageLanes {
         }
         return best;
     }
+    bool TacticalWaterRoute(const AIFloat3 &in from,int cls,
+        array<AIFloat3> &out route) {
+        route.resize(0);
+        AIFloat3 start=Nearby(Global::Map::StartPos,cls);
+        if(start.x<0) return false;
+        const int fromBody=aiBattle.WaterBody(from,false);
+        AIFloat3 water=fromBody>=0 ? from : TacticalWaterApproach(start,cls);
+        const int body=aiBattle.WaterBody(water,false);
+        if (water.x<0 || body<0) return false;
+        const AIFloat3 enemy=Lanes::EnemyStartForRole(AiRole::TACTICAL);
+        AIFloat3 enemyWater=TacticalWaterApproach(
+            Nearby(enemy,cls),cls,body);
+        if (enemyWater.x<0) return false;
+        AIFloat3 axisStart,axisEnd;
+        int rank=0,count=1;
+        if (!Axis(axisStart,axisEnd)) return false;
+        Seat(AiRole::TACTICAL,axisStart,axisEnd,rank,count);
+        const float share=(float(rank)+.5f)/float(AiMax(1,count));
+        array<AIFloat3>@ naval=Route(
+            water,enemyWater,axisStart,axisEnd,cls,share,count);
+        if (naval is null || naval.length()<2) return false;
+        if (fromBody<0) {
+            array<AIFloat3>@ approach=aiBattle.GetTerrainRoute(
+                from,water,cls,1.f,1.f,0.f,1.0e9f);
+            if (approach is null || approach.length()<2) return false;
+            for (uint i=0;i<approach.length();++i) route.insertLast(approach[i]);
+            for (uint i=1;i<naval.length();++i) route.insertLast(naval[i]);
+        } else {
+            for (uint i=0;i<naval.length();++i) route.insertLast(naval[i]);
+        }
+        return route.length()>=2;
+    }
+    bool TacticalWaterGoal(const AIFloat3 &in from,int cls,AIFloat3 &out goal) {
+        goal=AIFloat3(-1,0,-1);
+        array<AIFloat3> route;
+        if (!TacticalWaterRoute(from,cls,route)) return false;
+        int nearest=0; float distance=1e30f;
+        for (uint i=0;i<route.length();++i) {
+            const float candidate=MapHelpers::SqDist(from,route[i]);
+            if (candidate<distance) { distance=candidate; nearest=int(i); }
+        }
+        goal=route[uint(AiMin(int(route.length())-1,nearest+1))];
+        return goal.x>=0;
+    }
     bool TacticalFactoryLane() {
         if(Global::AISettings::Role!=AiRole::TACTICAL || allyLanes.getSize()==0)
             return false;
@@ -997,6 +1042,17 @@ namespace CoverageLanes {
         const AIFloat3 start=Nearby(Global::Map::StartPos,cls);
         const AIFloat3 landStart=Nearby(Global::Map::StartPos,Lanes::LAND);
         if(start.x<0) return true;
+        array<AIFloat3> tacticalWater;
+        if (TacticalWaterRoute(start,cls,tacticalWater)) {
+            aiTerrainMgr.SetFactoryLane(ai.teamId,tacticalWater);
+            factoryFallbackPublished=true;
+            GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] assigned water lane start="
+                +int(start.x)+","+int(start.z)
+                +" end="+int(tacticalWater[tacticalWater.length()-1].x)+","
+                +int(tacticalWater[tacticalWater.length()-1].z)
+                +" points="+tacticalWater.length(),1);
+            return true;
+        }
         AIFloat3 connection(-1,0,-1);
         float connectedDistance=1e30f;
         array<string>@ keys=allyLanes.getKeys();

@@ -875,6 +875,12 @@ namespace UnitHelpers {
         const array<string> names=GetTacticalAmphibiousUnits("");
         return names.find(name)>=0;
     }
+    bool IsTacticalHoverUnit(const string &in name) {
+        if (IsTacticalAmphibiousUnit(name)) return true;
+        const array<string> hovers=GetAllT1HoverCombatUnits();
+        if (hovers.find(name)>=0) return true;
+        return name=="armlun" || name=="corsok" || name=="legehovertank";
+    }
 
     array<string> GetAllT1BotLabs() {
         array<string> ids;

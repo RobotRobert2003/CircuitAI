@@ -99,6 +99,11 @@ namespace Military {
         const AIFloat3 tacticalTarget=tactical
             ? Lanes::EnemyStartForRole(AiRole::TACTICAL)
             : AIFloat3(-1.0f,0.0f,-1.0f);
+        if (tactical && UnitHelpers::IsTacticalHoverUnit(u.circuitDef.GetName())) {
+            AIFloat3 waterGoal(-1,0,-1);
+            if (CoverageLanes::TacticalWaterGoal(pos,Lanes::HOVER,waterGoal))
+                return waterGoal;
+        }
         const int lane=tactical
             ? Lanes::BestLaneTo(
                 UnitHelpers::IsTacticalAmphibiousUnit(u.circuitDef.GetName())

@@ -51,6 +51,11 @@ reservation is held for retry rather than falling through to ordinary
 placement beside an allied AIR blueprint. Floating hover plants do not create
 strategic factory corridors: native still reserves their physical footprint,
 but hover-only units leave by water or shore without a ground-lane claim.
+On a Tactical hover path, the role now publishes its own home-water to
+enemy-water HOVER corridor and advances combat units along that route. It does
+not attach to the FRONT factory lane merely because the two land bodies are
+connected; FRONT is only a fallback when a same-water Tactical route cannot be
+found.
 
 TECH's landlocked harbour does not run a second sea economy. SEA transfers a
 T2 construction sub with one spare T1 construction ship: the T1 ship fills
