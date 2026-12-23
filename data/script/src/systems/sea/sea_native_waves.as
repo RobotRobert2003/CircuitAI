@@ -99,7 +99,7 @@ namespace SeaNativeWaves {
             unit is null ? best : unit.GetPos(ai.frame),candidate,rally,true))
             return rally;
         return aiBattle.WaterBody(candidate,false)==body
-            && SeaSquads::CheckpointSafe(candidate) ? candidate : best;
+            && SeaSquads::CheckpointSafe(body,candidate) ? candidate : best;
     }
     float RouteLength(const array<AIFloat3>& in route) {
         float length=0;

@@ -365,7 +365,7 @@ namespace Main {
         Global::RoleSettings::Sea::ScoutStaticDefenceMargin = 256.0f;
         Global::RoleSettings::Sea::StaticDefenceMinimumShips = 5;
         Global::RoleSettings::Sea::MinimumAttackShips = 3;
-        Global::RoleSettings::Sea::DefendAttackRatio = 1.15f;
+        Global::RoleSettings::Sea::DefendAttackRatio = 1.08f;
         Global::RoleSettings::Sea::DefendVictorySeconds = 5;
         Global::RoleSettings::Sea::StaticDefenceRangeMargin = 128.0f;
         Global::RoleSettings::Sea::FleetFormationColumns = 5;
@@ -453,7 +453,7 @@ namespace Main {
         Global::RoleSettings::Sea::SquadGatherRouteRefreshSeconds = 15;
         Global::RoleSettings::Sea::SquadMinPower = 150.0f;
         Global::RoleSettings::Sea::ScoutOpeningChance = 0.5f;
-        Global::RoleSettings::Sea::ScoutOpeningCount = 5;
+        Global::RoleSettings::Sea::ScoutOpeningCount = 1;
         Global::RoleSettings::Sea::PreferStrongestInRange = true;
         Global::RoleSettings::Sea::SquadAttackScale = 1.0f;
         Global::RoleSettings::Sea::SquadFightWorthShare = 1.05f;
@@ -522,9 +522,9 @@ namespace Main {
         Global::RoleSettings::Sea::FirelineSubmarineDefinitions = {
             "armsub","corsub","legnavysub","armserp","corssub","leganavyheavysub"
         };
-        Global::RoleSettings::Sea::RR04MinimumAA = 2;
+        Global::RoleSettings::Sea::RR04MinimumAA = 1;
         Global::RoleSettings::Sea::RR04MaximumAA = 5;
-        Global::RoleSettings::Sea::FrigatesPerAntiAirShip = 3;
+        Global::RoleSettings::Sea::FrigatesPerAntiAirShip = 2;
         Global::RoleSettings::Sea::T2ConstructionShips = 3;
         Global::RoleSettings::Sea::T1ConstructionShips = 3;
         Global::RoleSettings::Sea::SeaplaneBranchChance = .45f;

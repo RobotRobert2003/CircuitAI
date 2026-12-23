@@ -3,6 +3,8 @@
   "expect": [
     {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
     {"key": "wave-release", "pattern": "\\[SEA\\]\\[LightAssault\\] released ships=5", "scope": "any", "by_minute": 2},
+    {"key": "target-engaged", "pattern": "\\[SeaArena\\].* boat .*unit=armdecade .* target=[0-9]+", "scope": "any", "after_key": "wave-release", "by_minute": 3},
+    {"key": "transit-past-target", "pattern": "\\[SeaArena\\].* boat .*unit=armdecade x=(?:9\\d{3}|1[0-2]\\d{3}).* target=[0-9]+", "scope": "any", "after_key": "target-engaged", "by_minute": 5},
     {"key": "guard-recruit", "pattern": "\\[SEA\\]\\[ExpansionEscort\\] recruit=armdecade deficit=[12]", "scope": "any", "after_key": "wave-release", "by_minute": 3},
     {"key": "first-escort", "pattern": "\\[SEA\\]\\[ExpansionEscort\\] unit=\\d+ def=armdecade worker=\\d+ assigned=1/2", "scope": "any", "after_key": "guard-recruit", "by_minute": 5},
     {"key": "second-escort", "pattern": "\\[SEA\\]\\[ExpansionEscort\\] unit=\\d+ def=armdecade worker=\\d+ assigned=2/2", "scope": "any", "after_key": "guard-recruit", "by_minute": 5}

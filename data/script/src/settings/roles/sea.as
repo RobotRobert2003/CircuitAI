@@ -71,7 +71,7 @@ namespace Sea {
             float SubmarineCompositionRatio = 1.0f;
             float FrigateCompositionRatio = 1.0f;
             float DestroyerCompositionRatio = 1.0f;
-            int FrigatesPerAntiAirShip = 5;
+            int FrigatesPerAntiAirShip = 2;
             // D-301 naval meta review: per-faction {sub, screen, heavy} count
             // ratios, replacing the flat 1:1:1 (the three ratios above stay as
             // the fallback for a profile that empties these arrays).
@@ -79,9 +79,9 @@ namespace Sea {
             // Cortex T1: Riptide:Oppressor ~5:2 (Build Atlas, Supreme 8v8).
             // Legion T1: Argonaut (anti-sub) : Syracusia (no ASW) ~3:1.
             // T2: the cruiser (Paladin/Buccaneer/Thalassa) is the core.
-            array<float> ArmadaTierOneRatios={0.5f,2.0f,1.0f};
-            array<float> CortexTierOneRatios={0.5f,2.5f,1.0f};
-            array<float> LegionTierOneRatios={0.5f,3.0f,1.0f};
+            array<float> ArmadaTierOneRatios={0.5f,4.0f,1.0f};
+            array<float> CortexTierOneRatios={0.5f,4.0f,1.0f};
+            array<float> LegionTierOneRatios={0.5f,4.0f,1.0f};
             int PreT2SurfaceShipsBeforeSubmarine = 6;
             array<float> ArmadaTierTwoRatios={0.5f,0.5f,2.0f};
             array<float> CortexTierTwoRatios={0.5f,0.5f,2.0f};
@@ -160,10 +160,10 @@ namespace Sea {
             array<string> DroneCarrierHulls={"legnavydestro","leganavyantinukecarrier","legfhive","legspcarrier"};
             float DroneCarrierMultiplier = 2.0f;
             float HoverEvadeMargin = 200.0f;
-            // TechYard re-staffs an abandoned first advanced-yard frame. Off:
-            // in 25-minute head-to-head play, finishing T2 every game cost more
-            // fleet than it returned (s28 against s25).
-            bool TechRestaffFrame = false;
+            // A live advanced-yard frame owns the T2 transition even when its
+            // original construction task loses the builder. Leaving it empty
+            // stalls the economy and blocks the other SEA transition lease.
+            bool TechRestaffFrame = true;
             // KI-611: hulls whose only weapons cannot target hovers (BAR
             // NOTHOVER torpedoes: the Legion Argonaut). They never take a
             // hover objective; when enemy hovers hold HoverResponseMetal on
@@ -371,7 +371,7 @@ namespace Sea {
             bool ForwardHarbors = true;
             bool AdaptiveFleet = true; // SEA combat is independent of base-layout migration
             bool RR04Combat = false;
-            int RR04ScoutMusterSize = 3;
+            int RR04ScoutMusterSize = 1;
             int RR04ScoutMusterSeconds = 120;
             bool RR04ScoutAvoidStaticDefences = true;
             float ScoutStaticDefenceMargin = 256.0f;
@@ -403,10 +403,10 @@ namespace Sea {
             int NavalPackJoinEngaged = 2;
             int NavalPackAttackSeconds = 30;
             int MinimumAttackShips = 3;
-            float DefendAttackRatio = 1.15f;
+            float DefendAttackRatio = 1.08f;
             int DefendVictorySeconds = 5;
             float StaticDefenceRangeMargin = 128.0f;
-            int RR04MinimumAA = 2;
+            int RR04MinimumAA = 1;
             int RR04MaximumAA = 5;
             float RR04HeavyAirCost = 2000.0f;
             int RR04AAPerHeavyAir = 3;
@@ -416,7 +416,7 @@ namespace Sea {
             int RR04FirstCapitalFleetUnits = 12;
             int T1CombatStopAtT2Ships = 10; // retain scouts, cons, rez subs and home-defense T1 subs only
             int RR04ExtraNukeCooldownSeconds = 120;
-            int RR04FrigatesPerDestroyer = 2;
+            int RR04FrigatesPerDestroyer = 4;
             int RR04T1AntiSubShips = 3;
             bool NativeSurfaceCombat = false; // RR04-compatible native DEFEND/ATTACK surface squads
             bool NativeSurfaceMetalWaves = false;
@@ -493,15 +493,18 @@ namespace Sea {
             // rally toward its minimum, so the two SEA seats assemble and launch as one group.
             bool JointSeaPacket = false;
             float JointSeaPacketRadius = 900.0f;
+            int FleetRallyHysteresisSeconds = 8;
             int CheckpointRefreshSeconds = 5;
             float CheckpointMinimumProgress = .20f;
             float CheckpointLaneRadius = 1200.0f;
             float CheckpointSpacing = 600.0f;
             float CheckpointThreatRadius = 600.0f;
+            float RallyEnemyClearance = 1000.0f; // DEFEND/muster may skirmish, but never wait beside an enemy
             float LaneMexLaneRadius = 1200.0f;
             float LaneMexArrivalRadius = 384.0f;
             float FleetEnemyBaseHelpRadius = 1000.0f;
             int FleetHelpAdjacentLanes = 1; // own lane plus this many neighboring SEA seats
+            float FleetLaneCorridor = 500.0f; // normal attacks stay this far from the assigned lane centre
             float FleetOwnLaneTargetMultiplier = 1.5f; // own lane wins normal target ties without ignoring urgent neighbor defense
             float FleetOtherOpponentMultiplier = 0.7f; // visible intruder in this lane is discounted, but urgent threats remain usable
             float FleetJointReserveRatio = 1.25f; // donor keeps this much force relative to its own lane enemy
@@ -559,6 +562,9 @@ namespace Sea {
             float SquadRetreatRatio = 0.7f;      // own/enemy metal that enters bounded pressure
             float SquadGatherRadius = 900.0f;    // cohort centre to rally to count as gathered
             float PacketGatherReadyShare = 0.90f; // offensive packet members within SquadGatherRadius before release
+            int PacketStagingMaxSeconds = 20;
+            float PacketStagingMetalShare = 0.80f;
+            int JointMetalWaitSeconds = 10;
             float SquadJoinDistance = 2400.0f;   // a launched cohort may reach an attacking squad within this
             int SquadRegroupSeconds = 16;        // native IsMustRegroup cadence
             int SquadRegroupMaxSeconds = 60;     // native regroup timeout
@@ -643,10 +649,10 @@ namespace Sea {
             bool ScoutAvoidShips = true;
             float ScoutShipMargin = 200.0f;
             float ScoutReplacementSeconds = 120.0f; // D-301: was 90 (still 10-12 built per game)
-            int SmallBoatBase = 2;
+            int SmallBoatBase = 1;
             int SmallBoatMax = 4; // D-301: meta ~1 per 6-10 ships; was 6
             float ScoutOpeningChance = 0.0f;
-            int ScoutOpeningCount = 5;
+            int ScoutOpeningCount = 1;
             int ScoutSteadyTarget = 1;
             float SmallBoatFleetMetal = 1500.0f;
             int SmallBoatAirMax = 8;            // D-301: AA-counter budget when enemy air is the deficit layer

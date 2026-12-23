@@ -142,6 +142,7 @@ public:
 	bool SetGatherPosition(IUnitTask* task, const springai::AIFloat3& pos);
     bool SetGatherFocus(IUnitTask* task, const springai::AIFloat3& focus, float radius);
 	bool SetNavalCombat(IUnitTask* task, const springai::AIFloat3& home, float localRadius, float homeRadius, bool defend);
+	bool SetSquadNavalTransit(IUnitTask* task, bool enabled);
 	bool SetSquadSupportAsCombat(IUnitTask* task, bool enabled);
 	bool IsSquadSupportAsCombat(const IUnitTask* task) const;
 	bool SetSquadCombatRetreat(IUnitTask* task, bool enabled);

@@ -1,0 +1,15 @@
+{
+  "stop_minute": 3,
+  "expect": [
+    {"key": "one-scout", "pattern": "\\[SEA\\]\\[RR04Scout\\] release body=\\d+ ships=1 timeout=0", "scope": "test", "by_minute": 1},
+    {"key": "fleet-packet", "pattern": "\\[SEA\\]\\[Packet\\] released body=\\d+ ships=6", "scope": "test", "after_key": "one-scout", "by_minute": 3},
+    {"key": "main-task", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=6 mixed=1 defs=.*corpt", "scope": "any", "after_key": "fleet-packet", "by_minute": 3}
+  ],
+  "forbid": [
+    {"key": "three-scout", "pattern": "\\[SEA\\]\\[RR04Scout\\] release body=\\d+ ships=3", "scope": "test"},
+    {"key": "aa-only-attack", "pattern": "\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=[12] mixed=0 defs=corpt(?:,corpt)?$", "scope": "any"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

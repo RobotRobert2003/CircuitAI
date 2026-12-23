@@ -50,6 +50,8 @@ public:
 	void SetStaticDefencePolicy(int minimumShips, float rangeMargin);
 	void SetMinimumAttackShips(int minimumShips);
 	void SetNavalFormation(int columns, float laneSpacing, float rowSpacing, float legLength);
+	void SetNavalTransit(bool value) { navalTransit = value; }
+	bool GetNavalTransit() const { return navalTransit; }
 
 	const std::map<float, std::set<CCircuitUnit*>>& GetRangeUnits() const { return rangeUnits; }
 
@@ -57,6 +59,7 @@ public:
 	const springai::AIFloat3& GetLeaderPos(int frame) const;
 	const SNavalCombat& GetNavalCombat() const { return navalCombat; }
 	virtual void SetNavalCombat(const SNavalCombat& value) { navalCombat = value; }
+	virtual bool HoldsNavalDefence() const { return false; }
 	bool TreatSupportAsCombat() const { return supportAsCombat; }
 	void SetSupportAsCombat(bool value) { supportAsCombat = value; }
 	bool GetCombatRetreat() const { return combatRetreat; }
@@ -95,6 +98,7 @@ protected:
 	}
 	void ActivePath(float speed = NO_SPEED_LIMIT);
 	NSMicroPather::HitFunc GetHitTest() const;
+	virtual bool ContinueNavalTransit() { return false; }
 	void Attack(const int frame);
 	void Attack(const int frame, const bool isGround);
 
@@ -138,6 +142,7 @@ protected:
 	// The outranged hulls this call (filled by Attack, reused). True: the wave owns them this call.
 	bool NavalPackWave(int frame, const std::vector<SPackHull>& hulls, CEnemyInfo* threat);
 	int minimumAttackShips = 0;
+	bool navalTransit = false;
 	int navalFormationColumns = 0;
 	float navalFormationLaneSpacing = 0.f;
 	float navalFormationRowSpacing = 0.f;

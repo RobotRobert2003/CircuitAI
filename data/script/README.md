@@ -59,6 +59,16 @@ assists it. The advanced shipyard then builds a flagship package in fixed
 ratios: per flagship, one jammer, one anti-nuke, four AA ships and five
 long-range battle submarines, before ordering the next flagship.
 
+Armada Skater and Cortex Herring are dual-role hulls, but only the first
+completed hull owns the opening scout round. Every later hull is fleet AA and
+is admitted to the same rally, 90% release and attack/defend packet as the
+main fleet instead of entering a separate three-boat scout muster. Production
+keeps one AA escort for each two assault frigates plus one destroyer; the
+single opening scout counts toward that quota.
+The normal surface screen enforces four assault frigates before every
+destroyer, including pending recruits. The destroyer is never selected after a
+single frigate merely because both weighted composition scores are close.
+
 Damaged SEA packet members are not counted as combat value or connected
 muster ships. They leave the active packet on a repair lease, retreat to a
 safe packet rally for mobile repair, and re-enter that packet after casualty
@@ -79,16 +89,34 @@ consolidation leave the released boats on that mission. Casualty recovery counts
 ships assigned to the recovering fleet, not every friendly hull of the same
 type. Once rebuilt, the fleet can resume when compact, after quiet, or after
 holding the rebuild target for `SquadCasualtyQuietSeconds` despite incoming fire.
+An advanced-yard frame is immediately re-staffed if its original construction
+task loses its builder. Completion releases the connected-sea T2 transition
+lease so the next qualified SEA can start rather than remaining on T1 for the
+rest of the match.
 
 SEA fleet packets keep a valid strategic focus when a Supreme-style map has no
 usable dedicated SEA-seat endpoint: a same-water enemy contact comes first,
 then the nearest connected enemy water or beach projection. Quiet fleets can
 release on that fallback focus instead of remaining DEFEND at their harbor.
+DEFEND is a muster state, not a stand-still state. A fleet keeps its rally at
+least 1,000 elmos from a known enemy, re-selects the rearward safe checkpoint
+when a contact appears, fires with eligible in-range hulls while gathering,
+and releases/skirmishes or retreats as the local force comparison changes.
+Normal muster is capped at 20 seconds: a connected core with the five-hull
+floor, required screen composition and 80% of expected healthy metal launches
+without waiting for an extreme straggler. Pending allied metal blocks local
+release for at most 10 seconds. The rear rally remains stable for eight
+seconds after contact is lost; late reinforcements rally to the moving main
+task and append to it instead of recalling that task.
 Observed forward enemy shipyards replace the endpoint only for the laterally
 closest SEA lane: its slot in the complete endpoint table changes, while every
 other SEA seat retains its stable main-base sector. The complete table remains
 the authority for lane assignment so a shipyard-only one-entry list cannot
 collapse every seat onto the new yard.
+Normal SEA attacks stay within 500 elmos of their assigned route centre.
+Adjacent lanes are not treated as shared hunting ground: they become eligible
+only while the explicit joint-defense lease points at that lane's active
+contact. Urgent home defense and direct interception remain exceptions.
 SEA keeps its opening floating radar and expansion radar coverage. Once an
 advanced sea constructor is available, it also places one home advanced sonar
 (`armason`, `corason`, or `leganavalsonarstation`) and uses that advanced sonar

@@ -1,0 +1,24 @@
+{
+  "name": "sea-aa-main-fleet-armada",
+  "description": "After one Skater scout round, later Skaters must join the Armada main fleet rather than form a separate scout/AA task.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "role": "SEA",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-aa-main-fleet-armada.json",
+  "native_task_observer": true,
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "FleetOperations": "false",
+    "RR04ScoutMusterSize": "1",
+    "SquadMinShips": "4"
+  },
+  "groups": [
+    {"unit": "armpt", "team": 0, "count": 1, "position": [3000, 4400]},
+    {"unit": "armpship", "team": 0, "count": 2, "position": [3120, 4400], "columns": 2, "spacing": 120},
+    {"unit": "armroy", "team": 0, "count": 1, "position": [3240, 4400]},
+    {"unit": "armpt", "team": 0, "count": 2, "position": [2880, 4600], "columns": 2, "spacing": 100, "after_seconds": 30}
+  ]
+}

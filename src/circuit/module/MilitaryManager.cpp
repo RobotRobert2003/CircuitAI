@@ -1815,6 +1815,14 @@ bool CMilitaryManager::SetNavalCombat(IUnitTask* task, const AIFloat3& home,
 	return true;
 }
 
+bool CMilitaryManager::SetSquadNavalTransit(IUnitTask* task, bool enabled)
+{
+	auto* squad=dynamic_cast<ISquadTask*>(task);
+	if (squad == nullptr || squad->IsDead() || squad->GetManager()!=this) return false;
+	squad->SetNavalTransit(enabled);
+	return true;
+}
+
 bool CMilitaryManager::ReleaseGather(IUnitTask* task, const std::vector<int>& unitIds)
 {
 	auto* gather = dynamic_cast<CDefendTask*>(task);

@@ -1,0 +1,15 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
+    {"key": "safe-rally", "pattern": "\\[SEA\\]\\[Packet\\] rally update body=\\d+ rally=2[0-9]{3},4[0-9]{3}", "scope": "any", "by_minute": 1},
+    {"key": "contact", "pattern": "\\[SeaContactProbe\\].* flags=0 .* urgent=true", "scope": "any", "by_minute": 1},
+    {"key": "attack", "pattern": "(\\[SEA\\]\\[Packet\\] released body=\\d+ ships=5|\\[SEA\\]\\[NativeSurfaceTask\\] fight=5 units=5)", "scope": "any", "after_key": "safe-rally", "by_minute": 2}
+  ],
+  "forbid": [
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
+    {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

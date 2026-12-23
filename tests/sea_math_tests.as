@@ -118,6 +118,8 @@ void test_squad_wave_requires_two_more_hulls_after_each_launch() {
     Check(SeaMath::SquadWaveMinimum(false,5,0)==5);
 }
 void test_fleet_wave_requirement_never_waits_for_missing_dead_hulls() {
+    Check(SeaMath::FleetWaveMinimum(0,5,2)==5);
+    Check(SeaMath::FleetWaveMinimum(5,5,2)==7);
     Check(SeaMath::FleetWaveRequirement(68,5,2,5)==5);
     Check(SeaMath::FleetWaveRequirement(68,5,2,55)==55);
     Check(SeaMath::FleetWaveRequirement(68,5,2,70)==70);
@@ -608,6 +610,12 @@ void test_fleet_ratio_counts_pending_and_disables_zero_weights() {
     Check(SeaMath::CompositionDeficit(0,0)<SeaMath::CompositionDeficit(100,1));
 }
 void test_aa_quota_earns_one_per_frigate_screen_and_destroyer_pair() {
+    Check(SeaMath::AAProductionTarget(0,0,0,2,4)==0);
+    Check(SeaMath::AAProductionTarget(0,2,0,2,4)==0);
+    Check(SeaMath::AAProductionTarget(0,1,1,2,4)==0);
+    Check(SeaMath::AAProductionTarget(0,2,1,2,4)==1);
+    Check(SeaMath::AAProductionTarget(0,4,1,2,4)==1);
+    Check(SeaMath::AAProductionTarget(0,4,2,2,4)==2);
     Check(SeaMath::AAProductionTarget(3,0,0,3,5)==3);
     Check(SeaMath::AAProductionTarget(3,3,0,3,5)==3);
     Check(SeaMath::AAProductionTarget(3,2,1,3,5)==3);
@@ -615,6 +623,13 @@ void test_aa_quota_earns_one_per_frigate_screen_and_destroyer_pair() {
     Check(SeaMath::AAProductionTarget(3,6,1,3,5)==4);
     Check(SeaMath::AAProductionTarget(3,6,2,3,5)==5);
     Check(SeaMath::AAProductionTarget(3,99,99,3,5)==5);
+    Check(SeaMath::FrigateBeforeDestroyer(0,0,4));
+    Check(SeaMath::FrigateBeforeDestroyer(3,0,4));
+    Check(!SeaMath::FrigateBeforeDestroyer(4,0,4));
+    Check(SeaMath::FrigateBeforeDestroyer(4,1,4));
+    Check(SeaMath::FrigateBeforeDestroyer(7,1,4));
+    Check(!SeaMath::FrigateBeforeDestroyer(8,1,4));
+    Check(!SeaMath::FrigateBeforeDestroyer(-1,0,4));
 }
 void test_seaplane_branch_uses_a_persistable_45_percent_roll() {
     Check(SeaMath::SeaplaneBranch(0,.45f));
@@ -973,6 +988,14 @@ void test_native_surface_wave_release_is_bounded_with_reserve() {
     Check(SeaMath::FleetPacketGatherReady(9,10,.90f));
     Check(!SeaMath::FleetPacketGatherReady(8,10,.90f));
     Check(!SeaMath::FleetPacketGatherReady(0,0,.90f));
+    Check(SeaMath::FleetPacketMetalReady(800,1000,.8f));
+    Check(!SeaMath::FleetPacketMetalReady(799,1000,.8f));
+    Check(!SeaMath::FleetPacketMetalReady(1,0,.8f));
+    Check(SeaMath::FleetLaneTargetAllowed(0,500.0f*500.0f,500.0f,false,0,0));
+    Check(!SeaMath::FleetLaneTargetAllowed(0,501.0f*501.0f,500.0f,false,0,0));
+    Check(!SeaMath::FleetLaneTargetAllowed(1,0,500.0f,false,0,1000.0f));
+    Check(SeaMath::FleetLaneTargetAllowed(1,0,500.0f,true,900.0f*900.0f,1000.0f));
+    Check(!SeaMath::FleetLaneTargetAllowed(1,0,500.0f,true,1001.0f*1001.0f,1000.0f));
 }
 void test_native_surface_wave_stages_30_to_45_seconds() {
     Check(SeaMath::NativeSurfaceStagingHold(2300,2000,180,150,30,45)==30);

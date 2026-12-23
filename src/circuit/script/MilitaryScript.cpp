@@ -367,6 +367,7 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetGatherPosition(IUnitTask@, const AIFloat3& in)", asMETHOD(CMilitaryManager, SetGatherPosition), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetGatherFocus(IUnitTask@, const AIFloat3& in, float)", asMETHOD(CMilitaryManager, SetGatherFocus), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetNavalCombat(IUnitTask@, const AIFloat3& in, float, float, bool)", asMETHOD(CMilitaryManager, SetNavalCombat), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadNavalTransit(IUnitTask@, bool)", asMETHOD(CMilitaryManager, SetSquadNavalTransit), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadSupportAsCombat(IUnitTask@, bool)", asMETHOD(CMilitaryManager, SetSquadSupportAsCombat), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool IsSquadSupportAsCombat(const IUnitTask@) const", asMETHOD(CMilitaryManager, IsSquadSupportAsCombat), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadCombatRetreat(IUnitTask@, bool)", asMETHOD(CMilitaryManager, SetSquadCombatRetreat), asCALL_THISCALL); ASSERT(r >= 0);

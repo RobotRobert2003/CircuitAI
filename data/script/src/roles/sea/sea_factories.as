@@ -394,9 +394,9 @@ namespace SeaFactories {
         const int f=frigate.count+aiFactoryMgr.GetPendingRecruitCount(frigate);
         const int d=destroyer.count+aiFactoryMgr.GetPendingRecruitCount(destroyer);
         const int ratio=AiMax(1,Global::RoleSettings::Sea::RR04FrigatesPerDestroyer);
-        if (f<ratio*d) return Recruit(yard,frigate,Task::RecruitType::FIREPOWER);
-        if (f>=ratio*(d+1)) return Recruit(yard,destroyer,Task::RecruitType::FIREPOWER);
-        return null;
+        if (SeaMath::FrigateBeforeDestroyer(f,d,ratio))
+            return Recruit(yard,frigate,Task::RecruitType::FIREPOWER);
+        return Recruit(yard,destroyer,Task::RecruitType::FIREPOWER);
     }
     IUnitTask@ RR04AdvancedFallback(CCircuitUnit@ yard, const string &in side) {
         array<string> names={SeaCombat::AssaultSubName(side),UnitHelpers::GetNavalT2DestroyerNameForSide(side),

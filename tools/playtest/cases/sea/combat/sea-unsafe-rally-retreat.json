@@ -1,0 +1,25 @@
+{
+  "name": "sea-unsafe-rally-retreat",
+  "description": "A gathering SEA fleet must move its rally rearward when an enemy appears, then resume combat instead of parking in DEFEND.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "contact_observer": true,
+  "enemy_routes": [
+    {"unit": "armdecade", "points": [[3700, 4400], [3700, 4400]]}
+  ],
+  "checks": "sea/combat/sea-unsafe-rally-retreat.json",
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "FleetOperations": "false",
+    "SquadMinShips": "5",
+    "TaskForceRadius": "400",
+    "AlliedHarborDefenseRadius": "600"
+  },
+  "groups": [
+    {"unit": "corroy", "team": 0, "count": 5, "position": [3000, 4400], "columns": 5, "spacing": 100},
+    {"unit": "armdecade", "team": 1, "count": 1, "position": [3700, 4400]}
+  ]
+}

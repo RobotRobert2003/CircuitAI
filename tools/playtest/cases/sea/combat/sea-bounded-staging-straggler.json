@@ -1,0 +1,26 @@
+{
+  "name": "sea-bounded-staging",
+  "description": "After twenty seconds, five connected Cortex combat hulls must release without waiting for one extreme straggler.",
+  "map": "Glacial Gap v1.1",
+  "map_key": "glacial",
+  "profile": "experimental_balanced",
+  "role": "SEA",
+  "starts": [[2300, 4400], [12925, 4000]],
+  "checks": "sea/combat/sea-bounded-staging-straggler.json",
+  "settings": {
+    "NativeSurfaceCombat": "true",
+    "RR04Combat": "true",
+    "FleetOperations": "false",
+    "RR04ScoutMusterSize": "1",
+    "SquadMinShips": "5",
+    "PacketStagingMaxSeconds": "20",
+    "PacketStagingMetalShare": "0.80"
+  },
+  "groups": [
+    {"unit": "corpt", "team": 0, "count": 1, "position": [3000, 4200]},
+    {"unit": "corpt", "team": 0, "count": 2, "position": [3000, 4400], "columns": 2, "spacing": 100},
+    {"unit": "corpship", "team": 0, "count": 2, "position": [3120, 4400], "columns": 2, "spacing": 100},
+    {"unit": "corroy", "team": 0, "count": 1, "position": [3240, 4400]},
+    {"unit": "corpship", "team": 0, "count": 1, "position": [11000, 4600]}
+  ]
+}

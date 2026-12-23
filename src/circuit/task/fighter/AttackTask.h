@@ -40,6 +40,7 @@ private:
     void AdvanceNavalLane();
     bool HoldForStaticDefence();
     bool HoldForAttackPack();
+	bool ContinueNavalTransit() override;
 	void Fallback();
 
 	float minPower;

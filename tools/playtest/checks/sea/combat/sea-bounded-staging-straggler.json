@@ -1,0 +1,12 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key": "one-scout", "pattern": "\\[SEA\\]\\[RR04Scout\\] release body=\\d+ ships=1 timeout=0", "scope": "test", "by_minute": 1},
+    {"key": "bounded-core", "pattern": "\\[SEA\\]\\[Packet\\] released body=\\d+ ships=5", "scope": "test", "after_key": "one-scout", "by_minute": 1}
+  ],
+  "forbid": [
+    {"key": "full-packet", "pattern": "\\[SEA\\]\\[Packet\\] released body=\\d+ ships=6", "scope": "test"},
+    {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
+    {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}
+  ]
+}

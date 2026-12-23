@@ -203,6 +203,7 @@ void ISquadTask::CopyNavalCombatPolicyFrom(const ISquadTask& other)
 	SetNavalCombat(other.navalCombat);
 	supportAsCombat = other.supportAsCombat;
 	combatRetreat = other.combatRetreat;
+	navalTransit = other.navalTransit;
 }
 
 void ISquadTask::SetStaticDefencePolicy(int minimumShips, float rangeMargin)
@@ -955,6 +956,32 @@ void ISquadTask::Attack(const int frame, const bool isGround)
 	CCircuitDef* leaderDef = leader->GetCircuitDef();
 	if (leaderDef->GetStandoff() > 0.f
 			&& (leaderDef->IsFloater() || leaderDef->IsSurfer())) {
+		if (navalTransit) {
+			// Opening light assault keeps its enemy-base MOVE active while
+			// fire-at-will handles ships crossed on the route. Persistent
+			// target intent would replace that MOVE with a standoff orbit.
+			for (CCircuitUnit* unit : units) {
+				if (unit == nullptr || unit->IsDead() || unit->Blocker() != nullptr)
+					continue;
+				unit->CmdSetFireState(CCircuitDef::FireType::OPEN);
+				unit->CmdSetTarget(nullptr);
+			}
+			if (ContinueNavalTransit()) return;
+		}
+		// Defensive standoff is firing permission, not permission to replace
+		// the rally queue with a 90%-range orbit. Existing rally movement
+		// keeps running while SET_TARGET lets every hull fire from it.
+		if (HoldsNavalDefence() && navalCombat.defend
+				&& geom::is_valid(navalCombat.home)) {
+			CEnemyInfo* target = GetTarget();
+			for (CCircuitUnit* unit : units) {
+				if (unit == nullptr || unit->IsDead() || unit->Blocker() != nullptr)
+					continue;
+				unit->CmdSetFireState(CCircuitDef::FireType::OPEN);
+				unit->CmdSetTarget(target);
+			}
+			return;
+		}
 		const bool capture = CapturesSeaDecision();
 		if (capture) {
 			seaDecision.microCandidates.clear();

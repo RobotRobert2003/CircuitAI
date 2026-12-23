@@ -6,7 +6,7 @@ namespace SeaLayout {
     class Berth {
         string key, name;
         int slot = -1, exitZone = 0, facing = 0, unit = -1;
-        int cursor = 0, nextSearch = 0, oldUnit = -1, supportSince = -1;
+        int cursor = 0, nextSearch = 0, oldUnit = -1, supportSince = -1, escapeTerrain = -1;
         int reasonNext = 0;
         bool active = false, exited = false, retired = false, compactSearch = false;
         AIFloat3 centre, anchor;

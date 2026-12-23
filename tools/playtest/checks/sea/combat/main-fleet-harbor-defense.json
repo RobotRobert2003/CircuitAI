@@ -5,9 +5,10 @@
     {"key": "partial-release", "pattern": "\\[SEA\\]\\[MainFleet\\] harbor-defense release ships=3", "scope": "any", "by_minute": 1},
     {"key": "rearm", "pattern": "\\[SEA\\]\\[MainFleet\\] harbor-defense clear unit=\\d+", "scope": "any", "after_key": "partial-release", "by_minute": 1},
     {"key": "rally", "pattern": "\\[SEA\\]\\[MainFleet\\] harbor-defense regroup body=0", "scope": "any", "after_key": "rearm", "by_minute": 1},
-    {"key": "muster", "pattern": "\\[SEA\\]\\[PacketWave\\] committed body=0 ships=5 next=7", "scope": "any", "after_key": "rally", "by_minute": 2}
+    {"key": "muster", "pattern": "(\\[SEA\\]\\[PacketWave\\] committed body=0 ships=5 next=7|\\[SEA\\]\\[Packet\\] released body=0 ships=5)", "scope": "any", "after_key": "rally", "by_minute": 2}
   ],
   "forbid": [
+    {"key": "defensive-orbit", "pattern": "RANGE: .* pauses route at", "scope": "any"},
     {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
     {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
     {"key": "invariant", "pattern": "INVARIANT", "scope": "any"},

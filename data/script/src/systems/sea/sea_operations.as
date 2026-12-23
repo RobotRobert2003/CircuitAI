@@ -127,6 +127,12 @@ namespace SeaOperations {
         if ((name=="armpt" || name=="corpt") && SeaCombat::JointSeaActive()) return false;
         return name=="armpt" || name=="corpt" || name=="coresupp" || name=="legnavyscout";
     }
+    bool PatrolScout(CCircuitUnit@ unit) {
+        if (unit is null) return false;
+        if (SeaCombat::T1ScoutHull(unit.circuitDef))
+            return SeaCombat::ScoutBoat(unit);
+        return PatrolScout(unit.circuitDef);
+    }
     bool NativeSurfaceDef(const CCircuitDef@ d) {
         if (d is null) return false;
         return SeaMath::NativeSurfaceHull(Global::RoleSettings::Sea::NativeSurfaceCombat,

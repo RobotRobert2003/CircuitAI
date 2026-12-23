@@ -352,6 +352,10 @@ namespace SeaMath {
         if (base==maximum || perShip<=0 || frigates<perShip || destroyers<=0) return base;
         return AiMin(maximum,base+AiMin(frigates/perShip,destroyers));
     }
+    bool FrigateBeforeDestroyer(int frigates,int destroyers,int perDestroyer) {
+        if (frigates<0 || destroyers<0 || perDestroyer<=0) return false;
+        return frigates<perDestroyer*(destroyers+1);
+    }
     bool SeaplaneBranch(int roll, float chance) {
         if (roll<0 || roll>=1000 || chance<=0.0f) return false;
         return roll<int(AiMin(1.0f,chance)*1000.0f);
@@ -846,6 +850,20 @@ namespace SeaMath {
     bool FleetPacketGatherReady(int arrivedShips,int assignedShips,float requiredShare) {
         return assignedShips>0
             && arrivedShips>=FleetPacketGatherRequired(assignedShips,requiredShare);
+    }
+    bool FleetPacketMetalReady(float readyMetal,float expectedMetal,float requiredShare) {
+        if(expectedMetal<=0.0f) return false;
+        const float share=AiMax(0.0f,AiMin(1.0f,requiredShare));
+        return readyMetal>=expectedMetal*share;
+    }
+    bool FleetLaneTargetAllowed(int laneDistance,float lateralSquared,float corridor,
+        bool jointHelp,float helpSquared,float helpRadius) {
+        if (laneDistance==0) {
+            const float width=AiMax(0.0f,corridor);
+            return lateralSquared<=width*width;
+        }
+        const float radius=AiMax(0.0f,helpRadius);
+        return laneDistance==1 && jointHelp && helpSquared<=radius*radius;
     }
     int NativeSurfaceStagingHold(float ownMetal,float requiredMetal,
         float ownPower,float requiredPower,int minimumSeconds,int maximumSeconds) {

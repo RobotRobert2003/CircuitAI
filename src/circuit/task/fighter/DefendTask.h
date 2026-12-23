@@ -26,7 +26,8 @@ public:
 	virtual void Start(CCircuitUnit* unit) override;
 	virtual void Update() override;
 
-	void SetPosition(const springai::AIFloat3& pos) { position = pos; }
+	void SetPosition(const springai::AIFloat3& pos);
+	bool HoldsNavalDefence() const override { return true; }
 	void SetMaxPower(float power) { maxPower = power * powerMod; }
 	void SetAttackPermission(bool value) { attackPermissionSet = true; attackPermission = value; }
     void SetAttackFocus(const springai::AIFloat3& pos, float radius);

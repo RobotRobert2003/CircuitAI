@@ -272,6 +272,12 @@ void CAttackTask::Update()
 			HoldForStaticDefence();
 			return;
 		}
+		if (GetNavalTransit() && !navalCombat.defend && geom::is_valid(attackFocus)) {
+			state = State::ROAM;
+			if (capture) seaDecision.activity = "naval transit to assigned coast";
+			FallbackFocusPos();
+			return;
+		}
 
 //	}
 
@@ -774,6 +780,13 @@ bool CAttackTask::HoldForAttackPack()
 	return true;
 }
 
+bool CAttackTask::ContinueNavalTransit()
+{
+	if (navalCombat.defend || !geom::is_valid(attackFocus)) return false;
+	FallbackFocusPos();
+	return true;
+}
+
 void CAttackTask::ApplyTargetPath(const CQueryPathSingle* query)
 {
 	if (IsCasualtyRecoveryActive()) return;
@@ -854,7 +867,8 @@ void CAttackTask::AdvanceNavalLane()
     for (CCircuitUnit* unit : units) {
         if (unit == nullptr || unit->GetTask() != this) continue;
         TRY_UNIT(manager->GetCircuit(), unit,
-            unit->CmdSetTarget(nullptr);
+            unit->CmdSetFireState(CCircuitDef::FireType::OPEN);
+            unit->CmdSetTarget(GetNavalTransit() ? GetTarget() : nullptr);
             unit->CmdMoveTo(waypoint, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY,
                 frame + 12 * FRAMES_PER_SEC);
             unit->CmdWantedSpeed(lowestSpeed);

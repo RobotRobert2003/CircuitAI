@@ -394,7 +394,9 @@ namespace SeaEconomy {
         if (yard is null) return false;
         if (yard.count>aiBuilderMgr.GetUnfinishedCount(yard)) {
             if (techSaveSince>=0) GenericHelpers::LogUtil("[SEA][TechSave] done seconds="+((ai.frame-techSaveSince)/SECOND),1);
-            techSaveSince=-1; techSaveExpired=false; techCommitted=false; return false;
+            techSaveSince=-1; techSaveExpired=false; techCommitted=false;
+            SeaTech::Release();
+            return false;
         }
         // Wanting T2 needs only the income gates: a contested sea must not
         // block the order (head-to-head: Armada never reached T2). Only the

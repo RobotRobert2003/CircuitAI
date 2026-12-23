@@ -163,7 +163,7 @@ namespace SeaRR04Combat {
                 if (!UnitHelpers::IsT2Shipyard(d.GetName())) continue;
             } else {
                 if (!d.IsMobile() || d.IsAbleToFly() || d.GetBuildSpeed()>0 || IsAA(d)
-                    || IsAntiNuke(d) || SeaOperations::PatrolScout(d)
+                    || IsAntiNuke(d) || SeaOperations::PatrolScout(candidate)
                     || !d.IsRoleAny(Unit::Role::RAIDER.mask | Unit::Role::RIOT.mask
                         | Unit::Role::ASSAULT.mask | Unit::Role::SKIRM.mask | Unit::Role::ARTY.mask
                         | Unit::Role::AS.mask | Unit::Role::AH.mask)) continue;
@@ -186,7 +186,7 @@ namespace SeaRR04Combat {
                 if (candidate is null || candidate is u || candidate.GetBuildProgress()<1) continue;
                 const CCircuitDef@ d=candidate.circuitDef;
                 if (!SeaOperations::NativeSurfaceUnit(candidate)
-                    || SeaOperations::PatrolScout(d) || IsAA(d)) continue;
+                    || SeaOperations::PatrolScout(candidate) || IsAA(d)) continue;
                 const AIFloat3 pos=candidate.GetPos(ai.frame);
                 if (aiBattle.Height(pos)>=0 || !aiTerrainMgr.CanReachAt(u,pos,u.circuitDef.GetMaxRange())) continue;
                 const int count=DictIntOr(assigned,""+candidate.id);
@@ -249,13 +249,15 @@ namespace SeaRR04Combat {
         }
         GenericHelpers::LogUtil("[SEA][RR04Scout] release body="+body+" ships="+muster.units.length()
             +" timeout="+(timeout ? 1 : 0),1);
+        SeaCombat::ReleaseScoutBoat(unit);
         muster.units.resize(0);
         return ConfigureScout(aiMilitaryMgr.DefaultMakeTask(unit));
     }
     IUnitTask@ MakeTask(CCircuitUnit@ unit) {
         if (IsAntiNuke(unit.circuitDef)) return GuardTarget(unit,true);
-        if (SeaOperations::PatrolScout(unit.circuitDef)) return Scout(unit);
-        if (SeaOperations::NativeSurfaceUnit(unit) || IsAA(unit.circuitDef)) {
+        if (SeaOperations::PatrolScout(unit)) return Scout(unit);
+        if (SeaOperations::NativeSurfaceUnit(unit) || IsAA(unit.circuitDef)
+            || SeaCombat::FleetT1AAUnit(unit)) {
             IUnitTask@ task=aiMilitaryMgr.Enqueue(
                 TaskF::Defend(Task::FightType::ATTACK,aiMilitaryMgr.quota.attack));
             if (task !is null && aiMilitaryMgr.SetSquadSupportAsCombat(task,true)) {

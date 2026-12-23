@@ -172,8 +172,7 @@ namespace SeaComposition {
                     Global::RoleSettings::Sea::FlagshipFleetMetal,SeaEconomy::HoldingWater(),subSafe)) {
                 GenericHelpers::LogUtil("[SEA][Capital] flagship "+flagship.GetName()+" fleet="+SeaCombat::fleet
                     +" cruisers="+completedCruisers+" battleships="+completedBattleships
-                    +" fusions="+completedFusions
-                    +" antiSub="+int(antiSub)+" enemySub="+int(enemySub),1);
+                    +" fusions="+completedFusions,1);
                 return flagship;
             }
             CCircuitDef@ siege=ai.GetCircuitDef(side=="armada" ? "armmship" : side=="cortex" ? "cormship" : "leganavymissileship");
@@ -214,8 +213,16 @@ namespace SeaComposition {
                 return antiAir;
             return selected;
         }
-        if (antiAir !is null && antiAir.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(antiAir) && !SeaCombat::SmallBoatFull(antiAir)
-            && DictIntOr(localCounts,""+antiAir.id)+aiFactoryMgr.GetPendingRecruitCount(antiAir)<(frigates+perShip-1)/perShip)
+        CCircuitDef@ destroyer=ai.GetCircuitDef(
+            UnitHelpers::GetNavalDestroyerNameForSide(side));
+        const int destroyers=destroyer is null ? 0
+            : destroyer.count+aiFactoryMgr.GetPendingRecruitCount(destroyer);
+        const int aaTarget=SeaMath::AAProductionTarget(
+            0,frigates,destroyers,perShip,Global::RoleSettings::Sea::SmallBoatMax);
+        if (antiAir !is null && antiAir.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(antiAir)
+            && !SeaCombat::SmallBoatFull(antiAir)
+            && DictIntOr(localCounts,""+antiAir.id)
+                +aiFactoryMgr.GetPendingRecruitCount(antiAir)<aaTarget)
             return SeaCombat::NoteSmallBoat(antiAir);
         return selected;
     }
