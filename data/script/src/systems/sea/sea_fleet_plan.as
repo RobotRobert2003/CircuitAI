@@ -42,6 +42,36 @@ namespace SeaFleetPlan {
     int Allowed(CCircuitUnit@ yard,CCircuitDef@ d,int hull) {
         return d !is null && d.IsAvailable(ai.frame) && yard.circuitDef.CanBuild(d) ? 1<<hull : 0;
     }
+    int FlagshipCount(const string &in side) {
+        array<string> names={side=="armada" ? "armepoch"
+            : side=="cortex" ? "corblackhy" : "leganavyflagship"};
+        if (side=="legion") names.insertLast("leganavyartyship");
+        int count=0;
+        for (uint i=0;i<names.length();++i)
+            count+=Have(ai.GetCircuitDef(names[i]));
+        return count;
+    }
+    IUnitTask@ FlagshipSupport(CCircuitUnit@ yard,const string &in side,bool &out needed) {
+        needed=false;
+        const int flagships=FlagshipCount(side);
+        if (flagships<=0) return null;
+        CCircuitDef@ jammer=ai.GetCircuitDef(
+            UnitHelpers::GetNavalJammerShipNameForSide(side));
+        CCircuitDef@ antiNuke=ai.GetCircuitDef(
+            UnitHelpers::GetNavalAntiNukeShipNameForSide(side));
+        CCircuitDef@ aa=ai.GetCircuitDef(
+            UnitHelpers::GetNavalAAShipNameForSide(side));
+        const int step=SeaMath::FlagshipSupportStep(flagships,Have(jammer),Have(antiNuke),Have(aa),
+            Global::RoleSettings::Sea::FlagshipAAEscort,
+            Global::RoleSettings::Sea::RR04MaximumAA);
+        if (step<0) return null;
+        needed=true;
+        CCircuitDef@ support=step==0 ? jammer : (step==1 ? antiNuke : aa);
+        IUnitTask@ task=SeaFactories::Recruit(yard,support,Task::RecruitType::FIREPOWER);
+        if (task !is null) GenericHelpers::LogUtil("[SEA][Capital] flagship support="
+            +support.GetName()+" step="+step+" flagships="+flagships,1);
+        return task;
+    }
     string LongRangeSubName(const string &in side) {
         // armserp Serpent, corssub Kraken, leganavyheavysub Sphyrna
         // (Long-Range Battle Submarine, units.json).
@@ -145,6 +175,9 @@ namespace SeaFleetPlan {
     }
     IUnitTask@ Produce(CCircuitUnit@ yard,const string &in side,bool opening=false) {
         if (yard is null || !UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName())) return null;
+        bool supportNeeded=false;
+        IUnitTask@ support=FlagshipSupport(yard,side,supportNeeded);
+        if (support !is null || supportNeeded) return support;
         IUnitTask@ flagship=Flagship(yard,side);
         if (flagship !is null) return flagship;
         CCircuitDef@ cruiser=ai.GetCircuitDef(CruiserName(side));

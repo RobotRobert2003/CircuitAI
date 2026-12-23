@@ -55,9 +55,11 @@ but hover-only units leave by water or shore without a ground-lane claim.
 TECH's landlocked harbour does not run a second sea economy. SEA transfers a
 T2 construction sub with one spare T1 construction ship: the T1 ship fills
 naval construction-turret reservations, while the T2 sub clears the yard and
-assists it. The advanced shipyard then builds a flagship package in fixed
-ratios: per flagship, one jammer, one anti-nuke, four AA ships and five
-long-range battle submarines, before ordering the next flagship.
+assists it. After each flagship, the advanced shipyard completes one new
+jammer, one additional anti-nuke ship and four T2 AA ships. It then builds one
+weighted phase-two capital round (cruisers, battleships and a missile ship)
+before another flagship is eligible. Long-range battle submarines continue on
+their separate cruiser ratio rather than delaying that package.
 
 Armada Skater and Cortex Herring are dual-role hulls, but only the first
 completed hull owns the opening scout round. Every later hull is fleet AA and
@@ -1048,6 +1050,11 @@ remaining energy income must cover pull by 1.15x, and pending refunds must fit
 metal storage. The closest reachable completed tidal is reclaimed first. Its
 persistent layout slot is released, and the named `sea.tidal.retired` phase
 blocks every later SEA tidal-placement path from replacing it.
+The release also matches a reservation to the completed tidal's exact position,
+so a consumed slot is freed even if the native reservation no longer retains
+its unit handle. As soon as the first naval fusion finishes, every remaining
+empty tidal reservation is released in one pass because SEA will not enqueue
+more tidals after that point.
 The T2 template planner also uses this retirement path for space. When an
 exact candidate rectangle is blocked by completed tidals, only overlapping
 tidals are reclaimed, the candidate is remembered, and the same site is

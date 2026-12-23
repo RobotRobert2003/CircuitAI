@@ -865,6 +865,14 @@ namespace SeaMath {
         const float radius=AiMax(0.0f,helpRadius);
         return laneDistance==1 && jointHelp && helpSquared<=radius*radius;
     }
+    int FlagshipSupportStep(int flagships,int jammers,int antiNukes,int aa,
+        int aaPerFlagship,int maximumAA) {
+        if (flagships<=0) return -1;
+        if (jammers<1+flagships) return 0;
+        if (antiNukes<1+flagships) return 1;
+        const int wanted=AiMin(AiMax(0,maximumAA),AiMax(0,aaPerFlagship)*flagships);
+        return aa<wanted ? 2 : -1;
+    }
     int NativeSurfaceStagingHold(float ownMetal,float requiredMetal,
         float ownPower,float requiredPower,int minimumSeconds,int maximumSeconds) {
         const int minimum=minimumSeconds>0 ? minimumSeconds : 0;

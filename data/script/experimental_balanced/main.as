@@ -523,7 +523,7 @@ namespace Main {
             "armsub","corsub","legnavysub","armserp","corssub","leganavyheavysub"
         };
         Global::RoleSettings::Sea::RR04MinimumAA = 1;
-        Global::RoleSettings::Sea::RR04MaximumAA = 5;
+        Global::RoleSettings::Sea::RR04MaximumAA = 8;
         Global::RoleSettings::Sea::FrigatesPerAntiAirShip = 2;
         Global::RoleSettings::Sea::T2ConstructionShips = 3;
         Global::RoleSettings::Sea::T1ConstructionShips = 3;
@@ -540,7 +540,7 @@ namespace Main {
         Global::RoleSettings::Sea::T1CaretakerTarget = 10;
         Global::RoleSettings::Sea::MaxFlagships = 10;
         Global::RoleSettings::Sea::FlagshipJammerEscort = 1;
-        Global::RoleSettings::Sea::FlagshipAAEscort = 5;
+        Global::RoleSettings::Sea::FlagshipAAEscort = 4;
         Global::RoleSettings::Sea::ReclaimTidalsForT2 = true;
         Global::RoleSettings::Sea::ReclaimT1ConvertersForT2 = true;
         Global::RoleSettings::Sea::ContinuousEconomy = true;

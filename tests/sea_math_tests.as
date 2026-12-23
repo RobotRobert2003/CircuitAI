@@ -1035,6 +1035,14 @@ void test_assigned_sea_sectors_are_same_side_and_stable() {
     Check(SeaMath::AssignedSector(0,0,2)==0);
     Check(SeaMath::AssignedSector(0,2,0)==-1);
 }
+void test_flagship_support_is_completed_before_the_next_capital_round() {
+    Check(SeaMath::FlagshipSupportStep(0,0,0,0,4,8)==-1);
+    Check(SeaMath::FlagshipSupportStep(1,1,1,0,4,8)==0);
+    Check(SeaMath::FlagshipSupportStep(1,2,1,0,4,8)==1);
+    Check(SeaMath::FlagshipSupportStep(1,2,2,3,4,8)==2);
+    Check(SeaMath::FlagshipSupportStep(1,2,2,4,4,8)==-1);
+    Check(SeaMath::FlagshipSupportStep(2,2,2,7,4,8)==0);
+}
 void test_forward_shipyard_belongs_to_only_the_closest_lateral_sea_lane() {
     array<int> teams={11,12,13,14};
     array<float> sides={-3000,-1000,1000,3000};

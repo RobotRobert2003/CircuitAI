@@ -722,8 +722,13 @@ namespace SeaLayout {
         for (uint i=0;i<patches.length();++i) {
             Patch@ p=patches[i];
             for (uint slot=0;slot<p.slots.length();++slot) {
-                if (aiTerrainMgr.GetReservationUnit(p.slots[slot]) !is unit) continue;
-                aiTerrainMgr.ReleasePersistentBuilding(p.slots[slot]);
+                const int reservation=p.slots[slot];
+                const bool sameUnit=aiTerrainMgr.GetReservationUnit(reservation) is unit;
+                const bool sameTidalFootprint=p.name==unit.circuitDef.GetName()
+                    && MapHelpers::SqDist(aiTerrainMgr.GetReservationPos(reservation),
+                        unit.GetPos(ai.frame))<=64.0f*64.0f;
+                if (!sameUnit && !sameTidalFootprint) continue;
+                aiTerrainMgr.ReleasePersistentBuilding(reservation);
                 p.slots.removeAt(slot);
                 if (p.slots.length()==0) {
                     p.active=false;
@@ -734,6 +739,30 @@ namespace SeaLayout {
             }
         }
         return false;
+    }
+    int ReleaseTidalReservationsForT2(const string &in side) {
+        if (aiTerrainMgr.GetLayoutInt("sea.tidal.reservations.released",0)!=0) return 0;
+        CCircuitDef@ fusion=ai.GetCircuitDef(UnitHelpers::GetNavalFusionNameForSide(side));
+        if (fusion is null || fusion.count-aiBuilderMgr.GetUnfinishedCount(fusion)<=0) return 0;
+        const string tidal=UnitHelpers::GetTidalNameForSide(side);
+        int released=0;
+        for (uint i=0;i<patches.length();++i) {
+            Patch@ patch=patches[i];
+            if (patch.name!=tidal) continue;
+            for (uint slot=0;slot<patch.slots.length();++slot) {
+                aiTerrainMgr.ReleasePersistentBuilding(patch.slots[slot]);
+                ++released;
+            }
+            patch.slots.resize(0);
+            patch.active=false;
+            if (patch.zone>0) { aiTerrainMgr.ReleaseZone(patch.zone); patch.zone=0; }
+            SavePatch(i);
+        }
+        aiTerrainMgr.SetLayoutInt("sea.tidal.reservations.released",1);
+        geometryFrame=-1; Invalidate();
+        GenericHelpers::LogUtil("[SEA][TidalReservation] first fusion complete; released="
+            +released,1);
+        return released;
     }
     int RetiringTidalCount(CCircuitDef@ tidal) {
         if (tidal is null) return 0;

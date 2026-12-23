@@ -235,6 +235,7 @@ namespace SeaEconomy {
     bool Busy(int id) { return busy.exists(""+id); }
     void Tick() {
         if (!SeaLayout::Enabled() || ai.frame-frame<SECOND) return;
+        SeaLayout::ReleaseTidalReservationsForT2(Global::AISettings::Side);
         // Two bounded ten-second queues, sampled with the existing SEA census;
         // no per-worker population scan or additional scheduler job.
         if (Global::RoleSettings::Sea::ContinuousEconomy) {

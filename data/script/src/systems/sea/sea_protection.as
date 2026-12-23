@@ -31,7 +31,7 @@ namespace SeaProtection {
     int FlagshipCount() { return int(flagships.length()); }
     int JammerDemand() {
         return flagships.length()>0
-            ? AiMax(1,Global::RoleSettings::Sea::FlagshipJammerEscort*int(flagships.length())) : 1;
+            ? 1+Global::RoleSettings::Sea::FlagshipJammerEscort*int(flagships.length()) : 1;
     }
     int AADemand() {
         return AiMin(Global::RoleSettings::Sea::RR04MaximumAA,
