@@ -494,6 +494,20 @@ namespace CoverageLanes {
             }
         }
     }
+    bool PathPassable(const array<AIFloat3>& in points,int cls) {
+        if (points.length()<2) return false;
+        for (uint i=1;i<points.length();++i) {
+            const AIFloat3 a=points[i-1],b=points[i];
+            const float length=sqrt(MapHelpers::SqDist(a,b));
+            const int steps=AiMax(1,int(length/32.0f)+1);
+            for (int step=0;step<=steps;++step) {
+                const float t=float(step)/float(steps);
+                const AIFloat3 p(a.x+(b.x-a.x)*t,0,a.z+(b.z-a.z)*t);
+                if (!aiBattle.IsPassable(p,cls)) return false;
+            }
+        }
+        return true;
+    }
     array<AIFloat3>@ Route(const AIFloat3& in from,const AIFloat3& in to,const AIFloat3& in a,
             const AIFloat3& in b,int cls,float share,int seats,int matched=-1) {
         lastCorridor=-1;
@@ -1032,7 +1046,11 @@ namespace CoverageLanes {
         const float share=(float(rank)+.5f)/float(AiMax(1,count));
         array<AIFloat3>@ naval=Route(
             water,enemyWater,axisStart,axisEnd,cls,share,count);
-        if (naval is null || naval.length()<2) {
+        if (naval is null || !PathPassable(naval,cls)) {
+            @naval=aiBattle.GetTerrainRoute(
+                water,enemyWater,cls,1.f,1.f,0.f,1.0e9f);
+        }
+        if (naval is null || !PathPassable(naval,cls)) {
             GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] water route failed body="+body
                 +" from="+int(water.x)+","+int(water.z)
                 +" to="+int(enemyWater.x)+","+int(enemyWater.z),1);
@@ -1041,13 +1059,13 @@ namespace CoverageLanes {
         if (fromBody<0) {
             array<AIFloat3>@ approach=aiBattle.GetTerrainRoute(
                 from,water,cls,1.f,1.f,0.f,1.0e9f);
-            if (approach is null || approach.length()<2) return false;
+            if (approach is null || !PathPassable(approach,cls)) return false;
             for (uint i=0;i<approach.length();++i) route.insertLast(approach[i]);
             for (uint i=1;i<naval.length();++i) route.insertLast(naval[i]);
         } else {
             for (uint i=0;i<naval.length();++i) route.insertLast(naval[i]);
         }
-        return route.length()>=2;
+        return PathPassable(route,cls);
     }
     bool TacticalWaterGoal(const AIFloat3 &in from,int cls,AIFloat3 &out goal) {
         goal=AIFloat3(-1,0,-1);
