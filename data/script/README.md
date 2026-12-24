@@ -64,7 +64,9 @@ replaced by the native HOVER path and is never published if that path also
 crosses closed terrain or a near-vertical land step greater than 1.5 elmos per
 horizontal elmo. Up to sixteen separated shoreline approaches are considered,
 and the preferred route passes through a deep open-water waypoint before its
-final shore approach instead of hugging the surrounding cliffs.
+final shore approach instead of hugging the surrounding cliffs. A direct
+two-leg offshore polyline is validated first; the native pathfinder is used
+only if no direct open-water construction clears every sampled segment.
 
 TECH's landlocked harbour does not run a second sea economy. SEA transfers a
 T2 construction sub with one spare T1 construction ship: the T1 ship fills

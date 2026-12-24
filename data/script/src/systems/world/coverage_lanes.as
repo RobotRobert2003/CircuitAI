@@ -1078,6 +1078,26 @@ namespace CoverageLanes {
             }
         }
         for (uint i=0;i<candidates.length();++i) {
+            array<AIFloat3> combined;
+            combined.insertLast(from);
+            combined.insertLast(candidates[i]);
+            combined.insertLast(to);
+            if (!PathPassable(combined,cls)) continue;
+            const int body=aiBattle.WaterBody(candidates[i],false);
+            bool cleared=true;
+            const float terminal=384.0f;
+            for (uint p=0;p<combined.length() && cleared;++p) {
+                const AIFloat3 point=combined[p];
+                if (MapHelpers::SqDist(point,from)<=terminal*terminal
+                    || MapHelpers::SqDist(point,to)<=terminal*terminal) continue;
+                if (!NavalClearance(point,body,256.0f)) cleared=false;
+            }
+            if (!cleared) continue;
+            for (uint p=0;p<combined.length();++p)
+                route.insertLast(combined[p]);
+            return true;
+        }
+        for (uint i=0;i<candidates.length();++i) {
             array<AIFloat3>@ first=aiBattle.GetTerrainRoute(
                 from,candidates[i],cls,1.f,1.f,0.f,1.0e9f);
             array<AIFloat3>@ second=aiBattle.GetTerrainRoute(
