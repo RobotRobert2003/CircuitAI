@@ -508,9 +508,22 @@ namespace CoverageLanes {
                 if (!aiBattle.IsPassable(p,cls)) return false;
                 const float height=aiBattle.Height(p);
                 const bool land=height>=0.0f;
-                if (havePrevious && previousLand && land && abs(height-previousHeight)
+                if (havePrevious && abs(height-previousHeight)
                         >32.0f*1.5f) return false;
                 previousHeight=height; previousLand=land; havePrevious=true;
+            }
+        }
+        return true;
+    }
+    bool MoveDefPathPassable(const array<AIFloat3>& in points,int cls) {
+        if (points.length()<2) return false;
+        for (uint i=1;i<points.length();++i) {
+            const AIFloat3 a=points[i-1],b=points[i];
+            const int steps=AiMax(1,int(sqrt(MapHelpers::SqDist(a,b))/32.0f)+1);
+            for (int step=0;step<=steps;++step) {
+                const float t=float(step)/float(steps);
+                const AIFloat3 p(a.x+(b.x-a.x)*t,0,a.z+(b.z-a.z)*t);
+                if (!aiBattle.IsPassable(p,cls)) return false;
             }
         }
         return true;
@@ -1045,7 +1058,7 @@ namespace CoverageLanes {
                 if (!separated) continue;
                 array<AIFloat3>@ approach=aiBattle.GetTerrainRoute(
                     start,point,cls,1.f,1.f,0.f,1.0e9f);
-                if (approach !is null && PathPassable(approach,cls))
+                if (approach !is null && approach.length()>=2)
                     points.insertLast(point);
             }
         }
@@ -1070,12 +1083,7 @@ namespace CoverageLanes {
             const float score=-aiBattle.Height(point)-abs(offsets[o])*.01f;
             int insert=int(candidates.length());
             while (insert>0 && scores[uint(insert-1)]<score) --insert;
-            if (candidates.length()<3) {
-                candidates.insertAt(insert,point); scores.insertAt(insert,score);
-            } else if (insert<3) {
-                candidates.insertAt(insert,point); scores.insertAt(insert,score);
-                candidates.resize(3); scores.resize(3);
-            }
+            candidates.insertAt(insert,point); scores.insertAt(insert,score);
         }
         for (uint i=0;i<candidates.length();++i) {
             array<AIFloat3> combined;
@@ -1161,13 +1169,13 @@ namespace CoverageLanes {
         if (fromBody<0) {
             array<AIFloat3>@ approach=aiBattle.GetTerrainRoute(
                 from,water,cls,1.f,1.f,0.f,1.0e9f);
-            if (approach is null || !PathPassable(approach,cls)) return false;
+            if (approach is null || approach.length()<2) return false;
             for (uint i=0;i<approach.length();++i) route.insertLast(approach[i]);
             for (uint i=1;i<naval.length();++i) route.insertLast(naval[i]);
         } else {
             for (uint i=0;i<naval.length();++i) route.insertLast(naval[i]);
         }
-        return PathPassable(route,cls);
+        return route.length()>=2;
     }
     bool TacticalWaterGoal(const AIFloat3 &in from,int cls,AIFloat3 &out goal) {
         goal=AIFloat3(-1,0,-1);
