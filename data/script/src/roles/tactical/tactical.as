@@ -496,6 +496,12 @@ namespace RoleTactical {
 	}
 
 	bool Tactical_AiIsSwitchAllowed(const CCircuitDef@ facDef, float armyCost, int factoryCount, float metalCurrent, bool &out assistRequired) {
+		if (facDef !is null
+			&& (UnitHelpers::IsT1BotLab(facDef.GetName())
+				|| UnitHelpers::IsT2BotLab(facDef.GetName()))) {
+			assistRequired=false;
+			return false;
+		}
 		if (SeaLayout::PolicyActive() && SeaEconomy::SupportedFactory(facDef))
 			return RoleSea::Sea_AiIsSwitchAllowed(
 				facDef,armyCost,factoryCount,metalCurrent,assistRequired);
@@ -939,8 +945,20 @@ namespace RoleTactical {
 		const CCircuitDef@ udef = builder.circuitDef;
 		if (udef is null) return null;
 		if (SeaLayout::PolicyActive()
-			&& (SeaConstructor::IsT1(udef) || SeaConstructor::IsT2(udef)))
-			return RoleSea::Sea_BuilderAiMakeTask(builder);
+			&& (SeaConstructor::IsT1(udef) || SeaConstructor::IsT2(udef))) {
+			IUnitTask@ seaTask=RoleSea::Sea_BuilderAiMakeTask(builder);
+			IBuilderTask@ build=cast<IBuilderTask>(seaTask);
+			if (build !is null && build.buildDef !is null
+				&& build.GetBuildType()==int(Task::BuildType::FACTORY)
+				&& (UnitHelpers::IsT1BotLab(build.buildDef.GetName())
+					|| UnitHelpers::IsT2BotLab(build.buildDef.GetName()))) {
+				aiBuilderMgr.AbortTask(seaTask);
+				GenericHelpers::LogUtil("[TACTICAL][Factory] rejected native bot lab "
+					+build.buildDef.GetName()+" for builder="+builder.id,1);
+				return aiBuilderMgr.Enqueue(TaskB::Wait(5*SECOND));
+			}
+			return seaTask;
+		}
 		IUnitTask@ boatYard=Tactical_TryBoatShipyard(builder);
 		if(boatYard !is null) return boatYard;
 		IUnitTask@ boatReclaim=Tactical_TryReclaimBoatT2Plant(builder);

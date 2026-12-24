@@ -61,6 +61,9 @@ namespace SeaFactories {
             T2Finished(side),d.count,aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),d));
     }
     bool FactoryAllowed(const CCircuitDef@ d, bool capacityExpansion=false) {
+        if (Global::AISettings::Role==AiRole::TACTICAL && d !is null
+            && (UnitHelpers::IsT1BotLab(d.GetName())
+                || UnitHelpers::IsT2BotLab(d.GetName()))) return false;
         // Explicit SEA overflow admission only. Ordinary native switching and
         // invasion objectives retain their previous gates. Placement still
         // requires a surveyed forward berth, allied reservations and an exit.
