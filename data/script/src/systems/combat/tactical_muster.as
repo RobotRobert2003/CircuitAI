@@ -4,6 +4,8 @@ namespace TacticalMuster {
         AIFloat3 rally=AIFloat3(-1,0,-1);
         AIFloat3 focus=AIFloat3(-1,0,-1);
         int born=0;
+        bool released=false;
+        int focusFrame=-100000;
         array<string> remaining;
         array<string> pendingNames;
         array<IUnitTask@> pendingTasks;
@@ -30,7 +32,9 @@ namespace TacticalMuster {
             wave.pendingTasks.insertLast(tasks[i]);
             wave.pendingNames.insertLast(i<names.length() ? names[i] : names[0]);
         }
-        AIFloat3 focus=Lanes::EnemyStartForRole(AiRole::TACTICAL);
+        AIFloat3 focus(-1,0,-1);
+        if (!CoverageLanes::TacticalWaterGoal(rally,Lanes::HOVER,focus))
+            focus=Lanes::TacticalEnemyStart();
         wave.focus=focus;
         waves.insertLast(wave);
         GenericHelpers::LogUtil("[TACTICAL][Muster] queued kind="+kind
@@ -90,6 +94,37 @@ namespace TacticalMuster {
         if(!RoleTactical::LandPath()) return;
         for(int i=int(waves.length())-1;i>=0;--i) {
             Wave@ wave=waves[i];
+            if (wave.released) {
+                bool alive=false;
+                array<IUnitTask@> updated;
+                for (uint member=0;member<wave.members.length();++member) {
+                    CCircuitUnit@ unit=ai.GetTeamUnit(wave.members[member]);
+                    if (unit is null) continue;
+                    alive=true;
+                    if (unit.task is null) continue;
+                    bool duplicate=false;
+                    for (uint task=0;task<updated.length();++task)
+                        if (updated[task] is unit.task) { duplicate=true; break; }
+                    if (duplicate) continue;
+                    AIFloat3 focus(-1,0,-1);
+                    if (!CoverageLanes::TacticalWaterGoal(
+                            unit.GetPos(ai.frame),Lanes::HOVER,focus)) continue;
+                    if (aiMilitaryMgr.SetGatherFocus(unit.task,focus,
+                            Global::RoleSettings::Tactical::LaneFocusRadius)) {
+                        updated.insertLast(unit.task);
+                        if (ai.frame-wave.focusFrame>=10*SECOND
+                            || MapHelpers::SqDist(focus,wave.focus)>128.0f*128.0f)
+                            GenericHelpers::LogUtil("[TACTICAL][Muster] lane focus kind="
+                                +wave.kind+" unit="+unit.id
+                                +" from="+int(unit.GetPos(ai.frame).x)+","
+                                +int(unit.GetPos(ai.frame).z)
+                                +" to="+int(focus.x)+","+int(focus.z),2);
+                        wave.focus=focus; wave.focusFrame=ai.frame;
+                    }
+                }
+                if (!alive) waves.removeAt(i);
+                continue;
+            }
             for(int member=int(wave.members.length())-1;member>=0;--member) {
                 CCircuitUnit@ unit=ai.GetTeamUnit(wave.members[member]);
                 if(unit is null) {
@@ -143,7 +178,7 @@ namespace TacticalMuster {
                 GenericHelpers::LogUtil("[TACTICAL][Muster] released kind="
                     +wave.kind+" units="+release.length()
                     +" at="+int(wave.rally.x)+","+int(wave.rally.z),1);
-                waves.removeAt(i);
+                wave.released=true; wave.focusFrame=-100000;
             }
         }
     }

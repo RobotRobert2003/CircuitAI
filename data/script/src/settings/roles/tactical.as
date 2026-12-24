@@ -7,6 +7,7 @@ namespace Tactical {
             bool FactoryLayoutsEnabled = true;
             int FactorySupportRows = 3;
             float MusterRadius = 384.0f;
+            float LaneFocusRadius = 500.0f;
             float BoatPathChance = 0.5f;
             int BoatT1Shipyards = 1;
             int BoatT2Shipyards = 1;

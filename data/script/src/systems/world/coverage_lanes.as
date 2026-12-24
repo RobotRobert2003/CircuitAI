@@ -1083,35 +1083,33 @@ namespace CoverageLanes {
             combined.insertLast(candidates[i]);
             combined.insertLast(to);
             if (!PathPassable(combined,cls)) continue;
-            const int body=aiBattle.WaterBody(candidates[i],false);
             bool cleared=true;
-            const float terminal=384.0f;
-            for (uint p=0;p<combined.length() && cleared;++p) {
-                const AIFloat3 point=combined[p];
-                if (MapHelpers::SqDist(point,from)<=terminal*terminal
-                    || MapHelpers::SqDist(point,to)<=terminal*terminal) continue;
-                if (!NavalClearance(point,body,256.0f)) cleared=false;
+            const float terminal=512.0f;
+            for (uint segment=1;segment<combined.length() && cleared;++segment) {
+                const AIFloat3 a=combined[segment-1],b=combined[segment];
+                const int steps=AiMax(1,int(sqrt(MapHelpers::SqDist(a,b))/32.0f)+1);
+                for (int step=0;step<=steps;++step) {
+                    const float t=float(step)/float(steps);
+                    const AIFloat3 point(a.x+(b.x-a.x)*t,0,a.z+(b.z-a.z)*t);
+                    if (MapHelpers::SqDist(point,from)<=terminal*terminal
+                        || MapHelpers::SqDist(point,to)<=terminal*terminal) continue;
+                    if (aiBattle.Height(point)>=0.0f) {
+                        cleared=false; break;
+                    }
+                }
             }
             if (!cleared) continue;
             for (uint p=0;p<combined.length();++p)
                 route.insertLast(combined[p]);
+            GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] offshore accepted bend="
+                +int(candidates[i].x)+","+int(candidates[i].z)
+                +" from="+int(from.x)+","+int(from.z)
+                +" to="+int(to.x)+","+int(to.z),1);
             return true;
         }
-        for (uint i=0;i<candidates.length();++i) {
-            array<AIFloat3>@ first=aiBattle.GetTerrainRoute(
-                from,candidates[i],cls,1.f,1.f,0.f,1.0e9f);
-            array<AIFloat3>@ second=aiBattle.GetTerrainRoute(
-                candidates[i],to,cls,1.f,1.f,0.f,1.0e9f);
-            if (first is null || second is null || first.length()<2 || second.length()<2)
-                continue;
-            array<AIFloat3> combined;
-            for (uint p=0;p<first.length();++p) combined.insertLast(first[p]);
-            for (uint p=1;p<second.length();++p) combined.insertLast(second[p]);
-            if (!PathPassable(combined,cls)) continue;
-            for (uint p=0;p<combined.length();++p)
-                route.insertLast(combined[p]);
-            return true;
-        }
+        GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] offshore candidates refused="
+            +candidates.length()+" from="+int(from.x)+","+int(from.z)
+            +" to="+int(to.x)+","+int(to.z),1);
         return false;
     }
     bool TacticalWaterRoute(const AIFloat3 &in from,int cls,
@@ -1153,14 +1151,6 @@ namespace CoverageLanes {
                 enemyWater=enemyWaterCandidates[candidate];
                 break;
             }
-            array<AIFloat3>@ test=Route(
-                water,enemyWaterCandidates[candidate],axisStart,axisEnd,cls,share,count);
-            if (test is null || !PathPassable(test,cls)) {
-                @test=aiBattle.GetTerrainRoute(
-                    water,enemyWaterCandidates[candidate],cls,1.f,1.f,0.f,1.0e9f);
-            }
-            if (test is null || !PathPassable(test,cls)) continue;
-            @naval=test; enemyWater=enemyWaterCandidates[candidate]; break;
         }
         if (naval is null || enemyWater.x<0) {
             GenericHelpers::LogUtil("[FactoryCorridor][TACTICAL] water route failed body="+body
