@@ -97,11 +97,10 @@ namespace SeaAssist {
      **************************************************************************/
     void UnlockNaval(CCircuitUnit@ ship, const string &in why)
     {
-        if (!SeaLayout::PolicyActive()) return;
+        if (Global::AISettings::Role!=AiRole::TACTICAL) return;
         if (navalUnlocked) return;
         navalUnlocked = true;
-        SeaLayout::ActivateHybrid();
-        RoleSea::Sea_ActivatePolicy();
+        RoleTactical::ActivateNaval();
         UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT1Shipyards(),
                 Global::SeaAssist::UnlockedT1Shipyards);
         UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT2Shipyards(),
@@ -129,6 +128,8 @@ namespace SeaAssist {
             GenericHelpers::LogUtil("[SeaAssist] TACTICAL: cannot seed a shipyard; '" + yard + "' not loaded", 2);
             return;
         }
+        if (yardDef.count>0 || aiBuilderMgr.GetQueuedBuildCount(int(Task::BuildType::FACTORY),yardDef)>0
+            || !reprDef.CanBuild(yardDef)) return;
         const AIFloat3 at = ship.GetPos(ai.frame);
         IUnitTask@ seeded=SeaLayout::Enabled()
             ? SeaLayout::Factory(ship,yard,-1,at)
@@ -149,7 +150,7 @@ namespace SeaAssist {
         if (!IsEnabled() || navalUnlocked || Global::AISettings::Role != AiRole::TACTICAL
             || !SeaLayout::PolicyActive()) return;
         navalUnlocked=true;
-        RoleSea::Sea_ActivatePolicy();
+        RoleTactical::ActivateNaval();
         UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT1Shipyards(),
             Global::SeaAssist::UnlockedT1Shipyards);
         UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllT2Shipyards(),
@@ -215,7 +216,7 @@ namespace SeaAssist {
         for (uint i = 0; i < all.length(); ++i) {
             Team::Roster::Entry@ e = all[i];
             if (e is null || e.teamId == ai.teamId) continue;
-            if (e.role != AiRole::TACTICAL) continue;
+            if (e.role != AiRole::TACTICAL || e.naval) continue;
             // Lowest team id wins, so two SEA players on one team both pick the
             // same TACTICAL rather than each seeding a different one. Seeding
             // one ally properly beats seeding two halfway.

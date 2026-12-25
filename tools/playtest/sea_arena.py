@@ -215,10 +215,15 @@ def prepare(a):
     if getattr(a,'mode','fast')!='visual': case['follow_shots']=[]
     label=scenario_label(case.get('name',Path(a.case).stem),a.control)
     d=storage.allocate('sea','combat',label,case.get('map_key','glacial'),'supplied',seed=a.seed)
-    starts=d/'starts.as'; starts.write_text(''.join(f'StartSpot(AIFloat3({x},0,{z}), AiRole::SEA, false),\n' for x,z in case.get('starts',[[2300,4400],[4600,4400]])))
+    role=case.get('role','SEA')
+    if role not in ('SEA','TACTICAL'):
+        raise ValueError(f'Unsupported naval arena role: {role}')
+    starts=d/'starts.as'; starts.write_text(''.join(
+        f'StartSpot(AIFloat3({x},0,{z}), AiRole::{role if i==0 else "SEA"}, false),\n'
+        for i,(x,z) in enumerate(case.get('starts',[[2300,4400],[4600,4400]]))))
     call=[sys.executable,str(HERE/'playtest.py')]
     subprocess.run(call+['stage','--dir',str(d),'--dll',str(a.dll),'--data',str(a.data),'--map',case.get('map','Glacial Gap v1.1'),'--map-file',str(starts),
-        *(['--game',a.game] if getattr(a,'game',None) else []),'--engine',getattr(a,'engine','recoil_2026.07.04'),'--role','SEA','--roles','all','--ally-spots',str(case.get('ally_spots','1')),'--side',a.side,
+        *(['--game',a.game] if getattr(a,'game',None) else []),'--engine',getattr(a,'engine','recoil_2026.07.04'),'--role',role,'--roles','all','--ally-spots',str(case.get('ally_spots','1')),'--side',a.side,
         '--speed',str(a.speed),'--minutes',str(a.minutes),'--mode',getattr(a,'mode','fast'),
         '--shots',case.get('shots','0.4@2400@3400:4450,0.7@2400@3400:4450,3@3200@3400:4450,7@4000@3400:4450') if getattr(a,'mode','fast')=='visual' else '',
         '--width','1280','--height','720','--lean-render', *(['--bonus-all',str(a.bonus_all)] if getattr(a,'bonus_all',None) is not None else ['--bonus','0']),'--ai-option','profile='+case.get('profile',a.profile),'--ai-option','random_seed='+str(a.seed),
@@ -259,7 +264,14 @@ def prepare(a):
         # decision; otherwise the just-spawned yard creates an extra builder.
         p=staged/'src/manager/factory.as';s=p.read_text();b=s.index('{',s.index('IUnitTask@ AiMakeTask(CCircuitUnit@ u)'))
         p.write_text(s[:b+1]+'\n if (ai.frame<600) return aiFactoryMgr.Enqueue(TaskS::Wait(false,SECOND)); // fixture setup barrier\n'+s[b+1:])
-    setup=staged/'src/setup.as';s=setup.read_text();s=s.replace('Global::AISettings::Role = derivedRole;','derivedRole=AiRole::SEA;\nGlobal::AISettings::Role = derivedRole;');setup.write_text(s)
+    # The map file sets launch positions, not the AI's compiled map roles.
+    setup=staged/'src/setup.as'
+    s=setup.read_text()
+    marker='Global::AISettings::Role = derivedRole;'
+    if s.count(marker)!=1:
+        raise ValueError('Missing or ambiguous arena role assignment')
+    assignment='ai.teamId==0 ? AiRole::TACTICAL : AiRole::SEA' if role=='TACTICAL' else 'AiRole::SEA'
+    setup.write_text(s.replace(marker,f'derivedRole={assignment};\n'+marker))
     if case.get('native_transit'):
         # Mechanism fixture, not autonomous combat evidence. Both builds get
         # identical routes/formation; only the candidate exposes compaction.
@@ -508,7 +520,7 @@ namespace SeaRetreatProbe {
         'staged_data':{str(p.relative_to(staged.parent)):hashlib.sha256(p.read_bytes()).hexdigest()
             for p in staged.parent.rglob('*') if p.is_file() and p.suffix in ('.as','.json')},
         'observer_sha256':hashlib.sha256((HERE/'widgets/sea_arena.lua').read_bytes()).hexdigest(),
-        'overrides':['SEA role forced','economic builders frozen; recovery active in supported fixtures','factories frozen unless production fixture; setup barrier at frame 600','supplied forces and startup energy','fixed engine RNG seed']
+        'overrides':['SEA role forced' if role=='SEA' else 'Tactical first seat','economic builders frozen; recovery active in supported fixtures','factories frozen unless production fixture; setup barrier at frame 600','supplied forces and startup energy','fixed engine RNG seed']
             +(['enemy transit routes scripted'] if case.get('enemy_routes') else [])
             +(['native target-sector radius fixed for local eligibility regression'] if case.get('native_focus_radius') is not None else [])
             +(['read-only native contact/urgency operand logging'] if case.get('contact_observer') else [])
@@ -543,13 +555,13 @@ def main():
     p.add_argument('--mode',choices=['fast','visual','performance'],default='fast')
     p.add_argument('--headless',action='store_true')
     a=p.parse_args();d,call,checks=prepare(a)
+    case=json.loads((d/'sea-arena.json').read_text())
     try:
         subprocess.run(call+['launch','--dir',str(d),'--engine',a.engine]+(['--headless'] if a.headless else []),check=True,
             env={**os.environ,**({'CIRCUIT_PERF_PHASES':'1'} if a.cost else {})})
-        code=subprocess.run(call+['watch','--dir',str(d),'--role','SEA','--checks',checks,'--minutes',str(a.minutes),'--wall-minutes','15']).returncode
+        code=subprocess.run(call+['watch','--dir',str(d),'--role',case.get('role','SEA'),'--checks',checks,'--minutes',str(a.minutes),'--wall-minutes','15']).returncode
     finally:
         subprocess.run(call+['stop','--dir',str(d)],check=True)
-    case=json.loads((d/'sea-arena.json').read_text())
     acceptance=case.get('acceptance')
     if acceptance or case.get('native_transit') or case.get('progression_audit') or case.get('retreat_observer') or case.get('production_audit') or case.get('handoff_audit') or case.get('pressure_audit') or case.get('fleet_endpoint_audit') or case.get('native_surface_audit'):
         archive=max((d/'runs').glob('*'),key=lambda p:p.name)

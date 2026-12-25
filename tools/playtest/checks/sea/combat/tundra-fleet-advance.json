@@ -1,0 +1,13 @@
+{
+  "stop_minute": 2,
+  "expect": [
+    {"key":"observer","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"fleet","pattern":"\\[SEA\\]\\[NativeSurface\\].*ships=52 attack=(4\\d|5[0-2]) ","scope":"any","by_minute":2},
+    {"key":"advance","pattern":"\\[SeaArena\\].*advanced below_z=7000 count=(4[4-9]|5[0-2])\\b","scope":"any","by_minute":2}
+  ],
+  "forbid": [
+    {"key":"empty-lane","pattern":"\\[CoverageLane\\] team=0 class=5 .* points=0 ","scope":"any"},
+    {"key":"script","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception|INVARIANT","scope":"any"},
+    {"key":"fixture","pattern":"\\[SeaArena\\].*ERROR|Error in.*sea_arena|Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "stop_minute":4,
+  "expect":[
+    {"key":"isolation","pattern":"fixture_removed team=1 unit=armcom count=1","scope":"any","by_minute":1},
+    {"key":"hover","pattern":"spawn id=\\d+ team=0 unit=corsh\\b","scope":"any","by_minute":1},
+    {"key":"amphibious","pattern":"spawn id=\\d+ team=0 unit=corsala\\b","scope":"any","by_minute":1},
+    {"key":"land","pattern":"\\[TACTICAL\\]\\[Path\\] LAND_T3","scope":"test","by_minute":1},
+    {"key":"yard","pattern":"\\[SeaArena\\].*spawn id=\\d+ team=0 unit=corsy","scope":"any","by_minute":1},
+    {"key":"split","pattern":"\\[TACTICAL\\]\\[SeaPolicy\\] naval=150(?:\\.0+)? tactical=20\\b","scope":"test","after_key":"land","by_minute":1},
+    {"key":"constructor","pattern":"\\[SeaArena\\].*produced id=\\d+ team=0 unit=corcs","scope":"any","after_key":"yard","by_minute":2},
+    {"key":"launch","pattern":"\\[SEA\\]\\[NativeSurface\\] owner=native ships=10 attack=(?:[1-9]|10) ","scope":"test","by_minute":2},
+    {"key":"coast","pattern":"boat id=\\d+ unit=corpship x=(?:1\\d{3}|\\d{1,3}) z=[67]\\d{3} .* target=\\d+ ","scope":"any","after_key":"launch","by_minute":4}
+  ],
+  "forbid":[
+    {"key":"second-rush","pattern":"\\[SEA\\]\\[(ScoutOpening|LightAssault)\\]","scope":"test"},
+    {"key":"runtime","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception|Access violation|has crashed|Fatal:|INVARIANT|\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"}
+  ]
+}

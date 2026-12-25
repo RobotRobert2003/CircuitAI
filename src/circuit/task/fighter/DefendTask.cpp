@@ -183,11 +183,12 @@ void CDefendTask::Update()
 		 * quota.attackWait promotes any squad that has waited that long and is
 		 * at least the base attack quota - a wave now beats parity never.
 		 */
-		const float waitSec = militaryMgr->GetAttackWaitSeconds();
+		const bool naval = GetNavalCombat().localRadius > 0.f;
+		const float waitSec = militaryMgr->GetAttackWaitSeconds(naval);
 		const int frame = manager->GetCircuit()->GetLastFrame();
 		const bool waitedOut = !IsGather() && (waitSec > 0.f) && (promote == FightType::ATTACK)
 				&& (frame - createdFrame > int(waitSec * FRAMES_PER_SEC))
-				&& (attackPower >= militaryMgr->GetMinAttackers());
+				&& (attackPower >= militaryMgr->GetMinAttackers(naval));
 		if (waitedOut) {
 			manager->GetCircuit()->LOG("DEFEND: squad of %i waited %.0fs at power %.0f (needed %.0f); attacking anyway",
 					int(units.size()), float(frame - createdFrame) / FRAMES_PER_SEC, attackPower, maxPower);
@@ -246,7 +247,8 @@ void CDefendTask::Update()
 			position = rally;
 			const float contactRange = highestRange * 1.1f;
 			if (hasEnemy && GetTarget() != nullptr
-					&& rally.SqDistance2D(GetTarget()->GetPos()) <= SQUARE(contactRange)) {
+					&& (leader->SurfaceMicro() ? leader->GetPos(frame) : rally)
+						.SqDistance2D(GetTarget()->GetPos()) <= SQUARE(contactRange)) {
 				Attack(frame);
 			} else {
 				const int timeout = frame + FRAMES_PER_SEC * 20;

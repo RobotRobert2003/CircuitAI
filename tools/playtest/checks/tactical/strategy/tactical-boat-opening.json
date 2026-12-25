@@ -1,0 +1,14 @@
+{
+  "stop_minute":8,
+  "expect":[
+    {"key":"boat","pattern":"\\[TACTICAL\\]\\[Path\\] BOAT_T3","scope":"test","by_minute":1},
+    {"key":"split","pattern":"\\[TACTICAL\\]\\[SeaPolicy\\] naval=150(?:\\.0+)? tactical=20\\b","scope":"test","by_minute":1},
+    {"key":"hover","pattern":"\\[TACTICAL\\]\\[Production\\] step=fast-assault","scope":"test","by_minute":5},
+    {"key":"yard","pattern":"\\[TACTICAL\\]\\[BoatPath\\] corsy seeded","scope":"test","by_minute":8},
+    {"key":"workers","pattern":"\\[SEA\\]\\[Worker\\] ship=\\d+ job=\\d+","scope":"test","after_key":"yard","by_minute":8}
+  ],
+  "forbid":[
+    {"key":"second-rush","pattern":"\\[SEA\\]\\[(ScoutOpening|LightAssault)\\]","scope":"test"},
+    {"key":"runtime","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception|Access violation|has crashed|Fatal:|INVARIANT","scope":"any"}
+  ]
+}

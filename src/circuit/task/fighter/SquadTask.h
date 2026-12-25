@@ -63,6 +63,7 @@ public:
 	bool TreatSupportAsCombat() const { return supportAsCombat; }
 	void SetSupportAsCombat(bool value) { supportAsCombat = value; }
 	bool GetCombatRetreat() const { return combatRetreat; }
+	bool WithdrawSurface(const springai::AIFloat3& centre, const springai::AIFloat3& danger);
 	void SetCombatRetreat(bool value) { combatRetreat = value; }
 	const std::shared_ptr<squad_recovery::SState>& GetCasualtyRecovery() const
 	{

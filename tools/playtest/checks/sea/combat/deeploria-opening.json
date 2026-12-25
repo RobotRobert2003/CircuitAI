@@ -1,0 +1,15 @@
+{
+  "stop_minute": 2.5,
+  "expect": [
+    {"key":"observer","pattern":"\\[SeaArena\\].* loaded","scope":"any","by_minute":1},
+    {"key":"independent-defense","pattern":"\\[MainFleet\\] harbor-defense release ships=1\\b","scope":"test","by_minute":1},
+    {"key":"launch","pattern":"\\[SEA\\]\\[LightAssault\\] released ships=5\\b","scope":"test","by_minute":1},
+    {"key":"loss","pattern":"fixture_removed team=0 unit=coresupp count=1","scope":"any","after_key":"launch","by_minute":1},
+    {"key":"skirmish","pattern":"boat id=\\d+ unit=coresupp x=[456]\\d{3} .* target=\\d+ ","scope":"any","after_key":"loss","by_minute":1.6},
+    {"key":"coast","pattern":"boat id=\\d+ unit=coresupp x=(?:1\\d{3}|\\d{1,3}) z=[67]\\d{3} .* target=\\d+ ","scope":"any","after_key":"skirmish","by_minute":2.5}
+  ],
+  "forbid": [
+    {"key":"divert","pattern":"\\[LightAssault\\] (harbor-defense|released ships=[1-4]\\b)","scope":"test"},
+    {"key":"runtime","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception|Access violation|has crashed|Fatal:|INVARIANT|\\[SeaArena\\].*ERROR|Error in.*sea_arena","scope":"any"}
+  ]
+}

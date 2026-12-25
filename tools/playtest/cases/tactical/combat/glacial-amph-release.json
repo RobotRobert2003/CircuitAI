@@ -1,0 +1,20 @@
+{
+  "name":"glacial-amph-release",
+  "role":"TACTICAL",
+  "map":"Glacial Gap v1.1",
+  "map_key":"glacial",
+  "profile":"experimental_balanced",
+  "starts":[[13454,6850],[880,6850]],
+  "checks":"tactical/combat/glacial-amph-release.json",
+  "production":true,
+  "patrol_observer":true,
+  "settings":{"Tactical.BoatPathChance":"0.0f"},
+  "modoptions":{"startmetal":100000,"startmetalstorage":100000},
+  "remove_units":[{"unit":"armcom","team":1,"count":1,"second":16,"include_untracked":true}],
+  "shots":"2@3200@13221:6584,5@4600@8000:4800,7.5@4200@1500:6500",
+  "groups":[
+    {"unit":"coravp","team":0,"land":true,"count":1,"position":[13224,6584]},
+    {"unit":"coracv","team":0,"land":true,"count":3,"position":[13440,6400],"columns":3,"spacing":90},
+    {"unit":"armllt","team":1,"land":true,"count":1,"position":[1488,6480]}
+  ]
+}

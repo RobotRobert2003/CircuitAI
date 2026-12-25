@@ -1,0 +1,13 @@
+{
+  "stop_minute":2,
+  "expect":[
+    {"key":"observer","pattern":"\\[SeaArena\\].*loaded","scope":"any","by_minute":1},
+    {"key":"withdraw","pattern":"\\[SEA\\]\\[Surface\\] withdraw gather own=[1-9]\\d* enemy=[1-9]\\d*","scope":"any","by_minute":0.6},
+    {"key":"escape","pattern":"boat id=\\d+ unit=corroy x=2[0-6]\\d\\d ","scope":"any","after_key":"withdraw","by_minute":0.64},
+    {"key":"reinforced","pattern":"\\[SEA\\]\\[Packet\\] defend-state body=\\d+ own=\\d{4,} enemy=\\d+ winning=1","scope":"any","after_key":"escape","by_minute":2},
+    {"key":"resume","pattern":"\\[SEA\\]\\[Packet\\] released body=\\d+ ships=([5-9]|\\d{2,})","scope":"any","after_key":"reinforced","by_minute":2}
+  ],
+  "forbid":[
+    {"key":"errors","pattern":"ERR\\s+:|SCRIPT CRASH|Lib exception|INVARIANT|\\[SeaArena\\].*ERROR|Access violation|invalid policy","scope":"any"}
+  ]
+}

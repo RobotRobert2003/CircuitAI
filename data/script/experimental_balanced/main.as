@@ -251,6 +251,14 @@ namespace Main {
             Global::RoleSettings::Sea::NavalPackJoinEngaged,
             Global::RoleSettings::Sea::NavalPackAttackSeconds))
             GenericHelpers::LogUtil("[SEA][StaticRule] pack wave rejected",1);
+        if (Global::RoleSettings::Sea::SurfaceSkirmish
+            && !aiMilitaryMgr.SetSurfacePolicy(Global::RoleSettings::Sea::SurfaceRange,
+                Global::RoleSettings::Sea::SurfaceMoveArrival,
+                Global::RoleSettings::Sea::UnseenDamageShare,
+                Global::RoleSettings::Sea::TaskForceRadius,
+                Global::RoleSettings::Sea::UnseenDamageSeconds,
+                Global::RoleSettings::Sea::SquadRegroupSeconds))
+            GenericHelpers::LogUtil("[SEA][Surface] invalid policy",1);
         SeaDebug::supported=true;
 	}
 
@@ -344,6 +352,7 @@ namespace Main {
 	{
         // Advanced/T2 metal storage is not the normal T1 metal-store quota.
         UnitHelpers::BatchApplyUnitCaps(UnitHelpers::GetAllAdvancedMetalStorages(),3);
+        CoverageLanes::previewEnabled = true;
         Global::RoleSettings::Tactical::T3HoversPerSignature = 20;
         Global::RoleSettings::Tactical::T3HoverBatchMinimum = 5;
         Global::RoleSettings::Tactical::T3HoverBatchMaximum = 10;
@@ -453,7 +462,7 @@ namespace Main {
         Global::RoleSettings::Sea::SquadGatherRouteRefreshSeconds = 15;
         Global::RoleSettings::Sea::SquadMinPower = 150.0f;
         Global::RoleSettings::Sea::ScoutOpeningChance = 0.5f;
-        Global::RoleSettings::Sea::ScoutOpeningCount = 1;
+        Global::RoleSettings::Sea::ScoutOpeningCount = 5;
         Global::RoleSettings::Sea::PreferStrongestInRange = true;
         Global::RoleSettings::Sea::SquadAttackScale = 1.0f;
         Global::RoleSettings::Sea::SquadFightWorthShare = 1.05f;
@@ -569,6 +578,7 @@ namespace Main {
         Global::RoleSettings::Sea::T1MetalStarvedEnergyGate = true;
         Global::RoleSettings::Sea::FleetRallyForwardMex = true;      // D
         Global::RoleSettings::Sea::JointSeaPacket = true;            // E
+        Global::RoleSettings::Sea::SurfaceSkirmish = true;
         // Ally clear message protocol (owner, 2026-10-17; src/systems/team/ally_clear.as), used here by T3 unstick
         Global::Team::AllyClearEnabled = true;
         // T3 unstick (owner, 2026-10-20): a T3 that stops moving while ordered out is freed by reclaiming the T1 porc,

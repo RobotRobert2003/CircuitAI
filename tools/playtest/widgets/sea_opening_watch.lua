@@ -7,6 +7,37 @@ local GetUnitDefID = Spring.GetUnitDefID
 local GetUnitPosition = Spring.GetUnitPosition
 local GetTeamUnits = Spring.GetTeamUnits
 local GetUnitHealth = Spring.GetUnitHealth
+local assault = {armdecade=true, coresupp=true, legnavyscout=true}
+local constructors = {armcs=true, corcs=true, legnavyconship=true}
+local commander, completed, assisted, firstCon = nil, 0, 0, false
+local helped, boats = {}, {}
+
+function widget:GameFrame(frame)
+    if frame%30==0 and next(boats) then
+        for id,start in pairs(boats) do
+            local x,_,z=GetUnitPosition(id)
+            if not x then boats[id]=nil
+            elseif (x-start.x)^2+(z-start.z)^2>=2000^2 then
+                Spring.Echo("[SeaOpening] advanced hull="..id.." distance>=2000")
+                boats[id]=nil
+            end
+        end
+    end
+    if firstCon or frame%5~=0 then return end
+    if not commander then
+        for _,id in ipairs(GetTeamUnits(0) or {}) do
+            local def=UnitDefs[GetUnitDefID(id)]
+            if def and def.customParams and def.customParams.iscommander then commander=id; break end
+        end
+    end
+    local target=commander and Spring.GetUnitIsBuilding(commander)
+    local def=target and UnitDefs[GetUnitDefID(target)]
+    if def and assault[def.name] and not helped[target] then
+        helped[target]=true
+        assisted=assisted+1
+        Spring.Echo("[SeaOpening] commander assisting hull="..target.." assisted="..assisted)
+    end
+end
 
 function widget:Initialize()
     Spring.Echo("[SeaOpening] observer loaded")
@@ -14,6 +45,14 @@ end
 
 function widget:UnitFinished(unitID, unitDefID, unitTeam)
     local name = UnitDefs[unitDefID].name
+    if unitTeam==0 and not firstCon and assault[name] then
+        completed=completed+1
+        local x,_,z=GetUnitPosition(unitID)
+        boats[unitID]={x=x,z=z}
+    end
+    if unitTeam==0 and constructors[name] then
+        Spring.Echo("[SeaOpening] constructor finished unit="..name)
+    end
     if name == "armmex" or name == "armtide" or name == "armsy" or name == "armfrad"
         or name == "corsy" or name == "corfrad" or name == "legsy" or name == "legfrad" then
         Spring.Echo("[SeaOpening] finished team=" .. unitTeam .. " unit=" .. name .. " id=" .. unitID)
@@ -22,6 +61,10 @@ end
 
 function widget:UnitCreated(unitID, unitDefID, unitTeam, builderID)
     local createdName = UnitDefs[unitDefID].name
+    if unitTeam==0 and not firstCon and constructors[createdName] then
+        firstCon=true
+        Spring.Echo("[SeaOpening] first constructor started completed="..completed.." assisted="..assisted)
+    end
     if createdName == "armfrad" or createdName == "corfrad" or createdName == "legfrad" then
         local builderDef = builderID and GetUnitDefID(builderID)
         local builderName = builderDef and UnitDefs[builderDef].name or "unknown"

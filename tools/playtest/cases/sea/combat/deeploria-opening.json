@@ -1,0 +1,21 @@
+{
+  "name": "deeploria-opening",
+  "map": "Deeploria Fields v1.5.1",
+  "map_key": "deeploria",
+  "profile": "experimental_balanced",
+  "starts": [[9530,7345],[776,7161]],
+  "checks": "sea/combat/deeploria-opening.json",
+  "patrol_observer": true,
+  "shots": "0.4@2200@9200:7400,1.0@3600@5200:7300,1.6@2600@1200:7100",
+  "settings": {"ScoutOpeningChance":"1.0f"},
+  "groups": [
+    {"unit":"corfrad","team":0,"count":1,"position":[9500,7400]},
+    {"unit":"corroy","team":0,"count":1,"position":[9400,7900]},
+    {"unit":"coresupp","team":0,"count":4,"position":[9300,7400],"columns":2,"spacing":90},
+    {"unit":"armdecade","team":1,"count":1,"position":[8700,7400]},
+    {"unit":"coresupp","team":0,"count":1,"position":[9320,7270],"after_seconds":22},
+    {"unit":"armdecade","team":1,"count":1,"position":[5200,7300],"after_seconds":30},
+    {"unit":"armsy","team":1,"count":1,"position":[950,7200]}
+  ],
+  "remove_units": [{"unit":"coresupp","team":0,"count":1,"second":43}]
+}

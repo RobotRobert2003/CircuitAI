@@ -259,7 +259,8 @@ namespace SeaRR04Combat {
         if (SeaOperations::NativeSurfaceUnit(unit) || IsAA(unit.circuitDef)
             || SeaCombat::FleetT1AAUnit(unit)) {
             IUnitTask@ task=aiMilitaryMgr.Enqueue(
-                TaskF::Defend(Task::FightType::ATTACK,aiMilitaryMgr.quota.attack));
+                TaskF::Defend(Task::FightType::ATTACK,aiMilitaryMgr.quota.navalAttack>=0
+                    ? aiMilitaryMgr.quota.navalAttack : aiMilitaryMgr.quota.attack));
             if (task !is null && aiMilitaryMgr.SetSquadSupportAsCombat(task,true)) {
                 @task=ConfigureCasualtyRecovery(unit,task);
                 if (!aiMilitaryMgr.SetSquadAttackPermission(task,false)) {

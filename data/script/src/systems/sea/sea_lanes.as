@@ -133,7 +133,8 @@ namespace SeaLanes {
         }
     }
     AIFloat3 SharedMouth(CCircuitUnit@ factory,int body) {
-        AIFloat3 best=Mouth(factory); int id=factory is null ? 2147483647 : factory.id;
+        AIFloat3 best=factory is null ? AIFloat3(-1,0,-1) : Mouth(factory);
+        int id=factory is null ? 2147483647 : factory.id;
         for (uint i=0;i<SeaEconomy::productionFactories.length();++i) {
             CCircuitUnit@ other=ai.GetTeamUnit(SeaEconomy::productionFactories[i]);
             if (!NavalFactory(other)) continue;
@@ -230,7 +231,8 @@ namespace SeaLanes {
             int rank=0,count=1;
             CoverageLanes::Seat(AiRole::SEA,axisFrom,axisTo,rank,count);
             const float share=(float(rank)+.5f)/float(count);
-            const string key=""+body+":"+rank+":"+count+":"+int(water.x)+":"+int(water.z)
+            const string key=""+body+":"+rank+":"+count+":"+int(sharedMouth.x)+":"+int(sharedMouth.z)
+                +":"+int(water.x)+":"+int(water.z)
                 +":"+int(axisFrom.x)+":"+int(axisFrom.z)+":"+int(axisTo.x)+":"+int(axisTo.z);
             if(key!=lane.geometryKey) {
                 // Failed static geometry is cached until an input changes too.

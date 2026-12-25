@@ -993,6 +993,135 @@ namespace CoverageLanes {
     }
     int factoryFallbackRevision=-1, factoryFallbackNext=0, factoryFallbackClass=-1;
     bool factoryFallbackPublished=false;
+    bool previewEnabled=false;
+    // Preview records share the widget protocol, never the live route cache.
+    // Kind 4 is shared by hover, T2 and T3; kind 7 is naval. Negative contact
+    // distinguishes complete (-1), partial (-2) and no travel (-3).
+    class Preview {
+        int factory, kind;
+        AIFloat3 origin;
+        string record;
+        bool partial=false;
+    }
+    array<Preview@> previews;
+    AIFloat3 previewTarget(-1,0,-1);
+    uint64 previewRevision=0;
+    string previewPayload;
+
+    void AddPreview(array<Preview@>& inout current,int factory,int kind,const AIFloat3& in origin) {
+        for (uint i=0;i<previews.length();++i) {
+            Preview@ old=previews[i];
+            if (old.factory==factory && old.kind==kind && old.origin.SqDistance2D(origin)<1.f) {
+                current.insertLast(old);
+                return;
+            }
+        }
+        Preview@ entry=Preview();
+        entry.factory=factory;
+        entry.kind=kind;
+        entry.origin=origin;
+        current.insertLast(entry);
+    }
+
+    void RefreshPreviews() {
+        const array<AIFloat3> enemies=Lanes::EnemyStarts();
+        const array<AIFloat3> allies=Lanes::AllyStarts();
+        AIFloat3 target(-1,0,-1);
+        if (enemies.length()>0 && allies.length()>0)
+            target=Lanes::PreviewOpponent(Global::Map::StartPos,Centre(allies),Centre(enemies),enemies);
+        const uint64 revision=aiTerrainMgr.HeightRevision();
+        if (revision==0 || revision!=previewRevision || target.SqDistance2D(previewTarget)>0.f) {
+            previews.resize(0);
+            previewRevision=revision;
+            previewTarget=target;
+        }
+        array<Preview@> current;
+        if (target.x>=0) {
+            int sharedTier=0, sharedId=-1, navalId=-1;
+            AIFloat3 sharedExit=Global::Map::StartPos, navalExit=Global::Map::StartPos;
+            array<string>@ keys=Factory::allFactories.getKeys();
+            for (uint i=0;i<keys.length();++i) {
+                CCircuitUnit@ lab;
+                if (!Factory::allFactories.get(keys[i],@lab) || lab is null || !ai.IsOwnedUnit(lab)
+                    || lab.circuitDef is null || lab.GetBuildProgress()<1.f) continue;
+                const string name=lab.circuitDef.GetName();
+                int tier=0;
+                if (UnitHelpers::IsT1HoverPlant(name) || UnitHelpers::IsFloatingHoverPlant(name)) tier=1;
+                else if (UnitHelpers::IsT2VehicleLab(name)) tier=2;
+                else if (UnitHelpers::IsLandGantry(name)) tier=3;
+                else if (!UnitHelpers::IsT1Shipyard(name) && !UnitHelpers::IsT2Shipyard(name)) continue;
+                // One origin per lane, independent of dictionary iteration order.
+                if (tier==0) {
+                    if (navalId>=0 && lab.id>=navalId) continue;
+                } else if (tier<sharedTier || (tier==sharedTier && lab.id>=sharedId)) continue;
+                const int facing=aiTerrainMgr.GetBuildingFacing(lab);
+                if (facing<0 || facing>3) continue;
+                const float depth=float(lab.circuitDef.GetFootprintZ())*8.f;
+                const AIFloat3 exitPos=LayoutHelpers::Offset(lab.GetPos(ai.frame),facing,0,depth+48.f);
+                if (tier==0) {
+                    navalId=lab.id;
+                    navalExit=exitPos;
+                } else {
+                    sharedTier=tier;
+                    sharedId=lab.id;
+                    sharedExit=exitPos;
+                }
+            }
+            AddPreview(current,sharedId,4,sharedExit);
+            AddPreview(current,navalId,7,navalExit);
+        }
+        previews=current;
+    }
+
+    // Spread new searches across updates. Existing factories keep their
+    // serialized results until their exit, destination or terrain changes.
+    bool previewDirty=false;
+    void PreviewTick() {
+        if (ai.frame>=factoryFallbackNext) {
+            RefreshPreviews();
+            previewDirty=true;
+        }
+        if (!previewDirty) return;
+        string payload;
+        int publishedCount=0;
+        bool solved=false;
+        for (uint i=0;i<previews.length();++i) {
+            Preview@ item=previews[i];
+            if (item.record.length()==0) {
+                if (solved) return;
+                const int cls=item.kind==7 ? Lanes::NAVAL : Lanes::HOVER;
+                const int radius=cls==Lanes::NAVAL ? 32 : 48;
+                const int snap=item.factory>=0 ? 24 : (cls==Lanes::NAVAL ? 4096 : 256);
+                array<AIFloat3>@ path=aiBattle.GetPreviewRoute(item.origin,previewTarget,cls,radius,snap);
+                int status=-3;
+                if (path !is null && path.length()>1) {
+                    const float reach=cls==Lanes::NAVAL ? 768.f : 128.f;
+                    status=path[path.length()-1].SqDistance2D(previewTarget)<=reach*reach ? -1 : -2;
+                } else {
+                    @path=array<AIFloat3>();
+                    path.insertLast(item.origin);
+                    path.insertLast(item.origin);
+                }
+                item.partial=status==-2;
+                item.record=Record(item.factory,item.kind,status,path);
+                solved=true;
+            }
+            // Physical counts include frames, unlike the finished factory registry.
+            // Filter at publication so a cached partial returns if the yard is lost.
+            if (item.kind==7 && item.partial
+                && (item.factory>=0 || UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT1Shipyards())>0
+                    || UnitDefHelpers::SumUnitDefCounts(UnitHelpers::GetAllT2Shipyards())>0)) continue;
+            payload+=";"+item.record;
+            ++publishedCount;
+        }
+        previewDirty=false;
+        if (previewPayload==payload) return;
+        previewPayload=payload;
+        WidgetLink::SetState("frontlanes",WidgetLink::Line("frontlanes","1;"+ai.frame+payload));
+        GenericHelpers::LogUtil("[TACTICAL][Preview] target="+int(previewTarget.x)+","+int(previewTarget.z)
+            +" routes="+publishedCount+" bytes="+payload.length(),1);
+    }
+
     string tacticalLanePublished;
     array<AIFloat3> tacticalLanePoints;
     void PublishTacticalLane(const array<AIFloat3>& in points) {
@@ -1000,6 +1129,7 @@ namespace CoverageLanes {
         tacticalLanePoints.resize(0);
         for (uint i=0;i<points.length();++i)
             tacticalLanePoints.insertLast(points[i]);
+        if (previewEnabled) return;
         string payload="1;"+ai.frame+";0,1,-1";
         array<AIFloat3>@ thin=Thin(points);
         for (uint i=0;i<thin.length();++i)
@@ -1208,7 +1338,7 @@ namespace CoverageLanes {
             if (start.x>=0 && TacticalWaterRoute(start,cls,route))
                 for (uint i=0;i<route.length();++i)
                     tacticalLanePoints.insertLast(route[i]);
-            WidgetLink::SetState("frontlanes",
+            if (!previewEnabled) WidgetLink::SetState("frontlanes",
                 WidgetLink::Line("frontlanes","1;"+ai.frame));
             factoryFallbackPublished=false;
             return true;
@@ -1316,6 +1446,7 @@ namespace CoverageLanes {
     }
     void Tick() {
         Load();
+        if (previewEnabled && Global::AISettings::Role==AiRole::TACTICAL) PreviewTick();
         FactoryFallback();
         if(!enabled || Global::AISettings::Role!=AiRole::FRONT) {
             if(frontPublished)Clear();

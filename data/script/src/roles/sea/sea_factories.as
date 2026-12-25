@@ -127,7 +127,8 @@ namespace SeaFactories {
         return ai.GetCircuitDef(LightAssaultName(Global::AISettings::Side));
     }
     bool LightAssaultSelected() {
-        return ScoutOpeningState()==ScoutOpeningOn;
+        // Tactical already opened with hovers. Do not roll or reserve a second opener.
+        return Global::AISettings::Role==AiRole::SEA && ScoutOpeningState()==ScoutOpeningOn;
     }
     bool LightAssaultHull(const CCircuitDef@ definition) {
         if (definition is null || !LightAssaultSelected()
@@ -135,11 +136,10 @@ namespace SeaFactories {
         return definition.GetName()==LightAssaultName(UnitHelpers::GetSideForUnitName(definition.GetName()));
     }
     bool LightAssaultComplete() {
-        if (!LightAssaultSelected()) return true;
-        CCircuitDef@ definition=LightAssaultDef();
-        const int completed=definition is null ? 0
-            : AiMax(0,definition.count-aiBuilderMgr.GetUnfinishedCount(definition));
-        return completed>=AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount);
+        if (!LightAssaultSelected() || aiTerrainMgr.GetLayoutInt("sea.lightAssault.released",0)!=0) return true;
+        // BuilderManager's unfinished structures do not include factory products.
+        return SeaEconomy::Number(LightAssaultName(Global::AISettings::Side),true)
+            >=AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount);
     }
     int LightAssaultQueued() {
         CCircuitDef@ definition=LightAssaultDef();
@@ -149,11 +149,19 @@ namespace SeaFactories {
     IUnitTask@ LightAssaultOpening(CCircuitUnit@ yard) {
         if (yard is null || !SeaEconomy::Yard(yard.circuitDef)
             || UnitHelpers::IsT2Shipyard(yard.circuitDef.GetName())
-            || !LightAssaultSelected()) return null;
+            || !LightAssaultSelected() || aiTerrainMgr.GetLayoutInt("sea.lightAssault.released",0)!=0) return null;
         const string side=UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName());
         CCircuitDef@ constructor=ai.GetCircuitDef(SeaEconomy::Constructor(side,false));
         if (constructor is null
             || constructor.count+aiFactoryMgr.GetPendingRecruitCount(constructor)>0) return null;
+        // Give the packet its release tick, but a blocked rally must not stop the economy.
+        if (LightAssaultComplete()) {
+            const int ready=aiTerrainMgr.GetLayoutInt("sea.lightAssault.ready",-1);
+            if (ready<0) aiTerrainMgr.SetLayoutInt("sea.lightAssault.ready",ai.frame);
+            else if (ai.frame-ready>=Global::RoleSettings::Sea::PacketStagingMaxSeconds*SECOND)
+                return null;
+            return aiFactoryMgr.Enqueue(TaskS::Wait(false,SECOND));
+        }
         CCircuitDef@ assault=LightAssaultDef();
         const int wanted=AiMax(1,Global::RoleSettings::Sea::ScoutOpeningCount);
         if (assault !is null && LightAssaultQueued()<wanted) {
@@ -165,9 +173,7 @@ namespace SeaFactories {
                 return task;
             }
         }
-        if (!LightAssaultComplete())
-            return aiFactoryMgr.Enqueue(TaskS::Wait(false,3*SECOND));
-        return null;
+        return aiFactoryMgr.Enqueue(TaskS::Wait(false,SECOND));
     }
     bool CombatHull(const CCircuitDef@ d) {
         // Profiles intentionally zero naval threat weights. Combat role masks

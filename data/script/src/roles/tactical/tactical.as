@@ -70,13 +70,8 @@ namespace RoleTactical {
 		aiMilitaryMgr.quota.raid.avg = Global::RoleSettings::Tactical::MilitaryRaidAvgPower; 
 
 		Tactical_ApplyStartLimits();
-		if(BoatPath()) {
-			Global::RoleSettings::Sea::CoordinateTech=false;
-			SeaLayout::ActivateHybrid();
-			aiTerrainMgr.SetLayoutInt("sea.tech.branch",
-				SeaFactories::TechBranchGantry);
-			RoleSea::Sea_ActivatePolicy();
-		}
+		if(BoatPath() || aiTerrainMgr.GetLayoutInt("sea.hybrid.active",0)!=0)
+			ActivateNaval();
 		// Reserve the T2 vehicle cluster before the eco pad and other allied
 		// layout owners populate the start. Later builder tasks consume this
 		// footprint instead of competing for a leftover patch.
@@ -368,7 +363,10 @@ namespace RoleTactical {
 
 		const string facName = facDef.GetName();
 		const string side = UnitHelpers::GetSideForUnitName(facName);
-		if (SeaLayout::PolicyActive() && SeaEconomy::SupportedFactory(facDef))
+		if (!SeaLayout::PolicyActive() && SeaEconomy::Yard(facDef) && u.GetBuildProgress()>=1)
+			Team::SeaAssist::UnlockNaval(null,"operational shipyard");
+		if (SeaLayout::PolicyActive() && SeaEconomy::SupportedFactory(facDef)
+			&& !UnitHelpers::IsFloatingHoverPlant(facName))
 			return RoleSea::Sea_FactoryAiMakeTask(u);
 
 		// First: ensure a baseline of T2 vehicle construction capability.
@@ -502,7 +500,8 @@ namespace RoleTactical {
 			assistRequired=false;
 			return false;
 		}
-		if (SeaLayout::PolicyActive() && SeaEconomy::SupportedFactory(facDef))
+		if (SeaLayout::PolicyActive() && SeaEconomy::SupportedFactory(facDef)
+			&& !UnitHelpers::IsFloatingHoverPlant(facDef.GetName()))
 			return RoleSea::Sea_AiIsSwitchAllowed(
 				facDef,armyCost,factoryCount,metalCurrent,assistRequired);
 		// TACTICAL owns its T2 vehicle-plant transition. Native switching uses a
@@ -547,6 +546,36 @@ namespace RoleTactical {
 			&& (SeaConstructor::IsT1(unit.circuitDef)
 				|| SeaConstructor::IsT2(unit.circuitDef)))
 			RoleSea::Sea_BuilderAiUnitRemoved(unit,usage);
+	}
+
+	bool navalInitialized=false;
+	void ActivateNaval() {
+		if (navalInitialized) return;
+		navalInitialized=true;
+		SeaLayout::ActivateHybrid();
+		if (SeaLayout::Active()) aiBuilderMgr.experimentalBuild=true;
+		RoleSea::Sea_ActivatePolicy();
+		aiMilitaryMgr.quota.navalAttack=Global::RoleSettings::Sea::MilitaryAttackThreshold;
+		aiMilitaryMgr.quota.navalAttackWait=Global::RoleSettings::Sea::MilitaryAttackWaitSeconds;
+		aiMilitaryMgr.quota.navalAttackScale=Global::RoleSettings::Sea::MilitaryAttackScale;
+		GenericHelpers::LogUtil("[TACTICAL][SeaPolicy] naval="+aiMilitaryMgr.quota.navalAttack
+			+" tactical="+aiMilitaryMgr.quota.attack,1);
+	}
+
+	void LeaveNaval() {
+		if (!navalInitialized) return;
+		SeaBuild::Leave();
+		aiMilitaryMgr.quota.navalAttack=-1;
+		Team::SeaAssist::navalUnlocked=false;
+		SeaLayout::hybridActive=false;
+		navalInitialized=false;
+	}
+
+	void Tactical_FactoryAiUnitAdded(CCircuitUnit@ unit, Unit::UseAs usage) {
+		TacticalLayout::FactoryAdded(unit,usage);
+		if (usage==Unit::UseAs::FACTORY && unit !is null && unit.GetBuildProgress()>=1
+			&& SeaEconomy::Yard(unit.circuitDef))
+			Team::SeaAssist::UnlockNaval(null,"operational shipyard");
 	}
 
 	void Tactical_FactoryAiUnitRemoved(CCircuitUnit@ unit, Unit::UseAs usage) {
@@ -671,6 +700,11 @@ namespace RoleTactical {
 				int(Task::BuildType::FACTORY),yard)>0) return null;
 		if(ProjectedT1HoverCombat()<Global::RoleSettings::Tactical::OpeningFastAssaultCount)
 			return null;
+		// A remote berth can be outside the commander's operating perimeter.
+		if (UnitHelpers::IsCommander(builder.circuitDef)) {
+			CCircuitDef@ hover=ai.GetCircuitDef(UnitHelpers::GetT1HoverConstructor(side));
+			if (hover !is null && hover.count>0 && hover.CanBuild(yard)) return null;
+		}
 		IUnitTask@ task=SeaLayout::Factory(builder,yard.GetName(),
 			-1,builder.GetPos(ai.frame));
 		if(task !is null) {
@@ -1137,7 +1171,9 @@ namespace RoleTactical {
 
 	IUnitTask@ Tactical_MilitaryAiMakeTask(CCircuitUnit@ unit) {
 		IUnitTask@ task=null;
-		if (SeaLayout::PolicyActive()) @task=SeaCombat::MilitaryTask(unit);
+		if (SeaLayout::PolicyActive() && unit !is null
+			&& !UnitHelpers::IsTacticalHoverUnit(unit.circuitDef.GetName()))
+			@task=SeaCombat::MilitaryTask(unit);
 		return task !is null ? task : aiMilitaryMgr.DefaultMakeTask(unit);
 	}
 
@@ -1354,7 +1390,7 @@ namespace RoleTactical {
 
 		@cfg.InitHandler = cast<InitDelegate@>(@Tactical_Init);
 		@cfg.LayoutPlanHandler = cast<LayoutPlanDelegate@>(@TacticalLayout::Init);
-		@cfg.FactoryAiUnitAdded = cast<AiUnitAddedDelegate@>(@TacticalLayout::FactoryAdded);
+		@cfg.FactoryAiUnitAdded = cast<AiUnitAddedDelegate@>(@Tactical_FactoryAiUnitAdded);
 		@cfg.FactoryAiUnitRemoved = cast<AiUnitRemovedDelegate@>(@Tactical_FactoryAiUnitRemoved);
 
 		@cfg.AiIsSwitchTimeHandler = cast<AiIsSwitchTimeDelegate@>(@Tactical_AiIsSwitchTime);

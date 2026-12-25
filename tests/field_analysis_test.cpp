@@ -9,6 +9,7 @@
 //       src/circuit/terrain/field/FieldAnalysis.cpp src/circuit/terrain/field/FieldEncode.cpp -o field_analysis_test.exe
 
 #include "circuit/terrain/field/FieldAnalysis.h"
+#include "circuit/terrain/field/PreviewRoute.h"
 #include "circuit/terrain/field/FieldCorridors.h"
 #include "circuit/terrain/field/FieldEncode.h"
 #include "circuit/terrain/field/FieldGrid.h"
@@ -347,6 +348,33 @@ static void TestNoBoxes()
 // field.json "dump_input": true) and print the summary and timings; with a
 // second argument, also write the widget file. The map's real analysis can
 // then be tuned without a game.
+static void CheckPreview(const SInput& in, PreviewPoint start, PreviewPoint target)
+{
+	const PreviewTerrain hover{in.slope,in.height,in.slopeStride,in.heightStride,C_HOVER};
+	const auto route = PreviewRoute(in.mapWidth,in.mapHeight,start,target,48,256,hover);
+	std::cout << "Tactical hover:";
+	for (const auto p : route) std::cout << ' ' << p.x << ',' << p.z;
+	std::cout << std::endl;
+	Require(route.size() > 1 && std::hypot(route.back().x-target.x,route.back().z-target.z) <= 128,
+			"hover reaches opposing seat");
+	bool enteredWater=false;
+	for (std::size_t i=1; i<route.size(); ++i) {
+		const auto a=route[i-1], b=route[i];
+		const int steps=std::max(std::abs(a.x-b.x),std::abs(a.z-b.z))/16;
+		for (int k=0; k<steps; ++k) {
+			const int x=(a.x+(b.x-a.x)*k/steps)/16, z=(a.z+(b.z-a.z)*k/steps)/16;
+			if (!enteredWater && in.height[2*z*in.heightStride+2*x]<0.f) {
+				enteredWater=true;
+				if (start.x==11579)
+					Require(x*16>=10240 && z*16>=7000,"P9 must use the beach south of the cliff");
+			}
+			for (int dz=-3; dz<3; ++dz) for (int dx=-3; dx<3; ++dx)
+				Require(hover(x+dx,z+dz),"hover crosses cliff");
+		}
+	}
+	if (start.x==11579) Require(enteredWater,"P9 crosses the lake");
+}
+
 static int Replay(const char* dumpPath, const char* outPath, bool predict, const char* configPath, const std::vector<SPoint>& laneStarts)
 {
 	std::FILE* f = std::fopen(dumpPath, "rb");
@@ -380,6 +408,13 @@ static int Replay(const char* dumpPath, const char* outPath, bool predict, const
 	for (int i = 0; i < clusters; ++i) { SClusterInput c; c.x = getF(); c.z = getF(); c.income = getF(); in.clusters.push_back(c); }
 	const int nameLen = getI();
 	if (nameLen > 0 && at + nameLen <= raw.size()) in.mapName.assign(raw.data() + at, nameLen);
+	if (in.mapName == "Supreme Isthmus v1.7" || in.mapName == "Supreme Isthmus v2.1") {
+		CheckPreview(in,{11579,5063},{4814,11077});
+		CheckPreview(in,{711,7218},{7492,1220});
+	} else if (in.mapName == "Glacial Gap v1.1") {
+		CheckPreview(in,{880,6850},{13454,6850});
+		CheckPreview(in,{13454,6850},{880,6850});
+	}
 	at += std::max(0, nameLen);
 	if (v2) {
 		in.minWind = getF(); in.maxWind = getF(); in.tidal = getF();

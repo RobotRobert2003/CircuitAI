@@ -26,6 +26,7 @@
 #include "terrain/TerrainData.h"
 #include "terrain/TerrainCorridor.h"
 #include "terrain/LaneRaster.h"
+#include "terrain/field/PreviewRoute.h"
 #include "terrain/FieldService.h"
 #include "terrain/field/FieldCorridors.h"
 #include "util/GameAttribute.h"
@@ -563,6 +564,29 @@ AIFloat3 CBattleAnalysis::GetLanePoint(int i, float share) const
 	AIFloat3 r(pa.x + (pb.x - pa.x) * t, 0.f, pa.z + (pb.z - pa.z) * t);
 	r.y = Height(r);
 	return r;
+}
+
+std::vector<AIFloat3> CBattleAnalysis::GetPreviewRoute(const AIFloat3& from, const AIFloat3& to,
+		int cls, int radius, int snap) const
+{
+	const auto& terrain = circuit->GetGameAttribute()->GetTerrainData();
+	const auto& slopes = terrain.GetSlopeMap();
+	const int sw = terrain.GetSlopeMapXSize();
+	const auto* area = circuit->GetTerrainManager()->GetAreaData();
+	const int width = CTerrainManager::GetTerrainWidth(), depth = CTerrainManager::GetTerrainHeight();
+	const auto inside = [width, depth](const AIFloat3& p) {
+		return p.x >= 0 && p.z >= 0 && p.x < width && p.z < depth;
+	};
+	if (!inside(from) || !inside(to) || sw < width / 16 || !area || area->heightMapXSize < width / 8 ||
+			(cls != L_HOVER && cls != L_LAND && cls != L_NAVAL)) return {};
+	const field::PreviewTerrain passCell{slopes, area->heightMap, sw,
+			static_cast<int>(area->heightMapXSize), field::FieldClassOfLane(cls)};
+	const auto path = field::PreviewRoute(width, depth, {static_cast<int>(from.x), static_cast<int>(from.z)},
+			{static_cast<int>(to.x), static_cast<int>(to.z)}, radius, snap, passCell);
+	std::vector<AIFloat3> result;
+	result.reserve(path.size());
+	for (const auto p : path) result.emplace_back(static_cast<float>(p.x), 0.f, static_cast<float>(p.z));
+	return result;
 }
 
 std::vector<AIFloat3> CBattleAnalysis::GetTerrainRoute(const AIFloat3& from, const AIFloat3& to,

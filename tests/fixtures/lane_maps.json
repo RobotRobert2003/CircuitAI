@@ -76,6 +76,15 @@
       "height_max": 655
     },
     {
+      "key": "supreme-green",
+      "name": "Supreme Isthmus v2.1",
+      "archive": "supreme_isthmus_v2.1.sd7",
+      "member": "maps/supreme_green.smf",
+      "axis": "ew",
+      "height_min": -148,
+      "height_max": 655
+    },
+    {
       "key": "salt-reef",
       "name": "Salt Reef 1.1",
       "archive": "salt_reef_1.1.sd7",

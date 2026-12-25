@@ -55,6 +55,8 @@ CAttackTask::~CAttackTask()
 
 void CAttackTask::SetAttackFocus(const AIFloat3& pos, float radius)
 {
+    if (leader && leader->SurfaceMicro() && geom::is_valid(pos) && attackFocusRadius == radius
+            && attackFocus.SqDistance2D(pos) < 1.f) return;
     attackFocus = geom::is_valid(pos) ? pos : AIFloat3(-1.f, 0.f, -1.f);
     attackFocusRadius = std::isfinite(radius) ? std::max(0.f, radius) : 0.f;
     position = geom::is_valid(attackFocus) ? attackFocus : position;
@@ -162,8 +164,13 @@ void CAttackTask::AssignTo(CCircuitUnit* unit)
 void CAttackTask::RemoveAssignee(CCircuitUnit* unit)
 {
 	ISquadTask::RemoveAssignee(unit);
-	if (((attackPower < minPower) && !IsCasualtyRecoveryActive())
-		|| (leader == nullptr)) {
+	// A committed naval opener must not turn into idle scouts on its first
+	// casualty. Keep the original transit task until its last ship is gone.
+	const bool committedTransit = GetNavalTransit() && !GetCombatRetreat() && !navalCombat.defend;
+	const auto* military = static_cast<CMilitaryManager*>(manager);
+	const float minimum = navalCombat.localRadius > 0.f && military->HasNavalQuota()
+			? military->GetMinAttackers(true) : minPower;
+	if (leader == nullptr || (!committedTransit && attackPower < minimum && !IsCasualtyRecoveryActive())) {
 		manager->AbortTask(this);
 	} else {
 		highestRange = std::max(highestRange, leader->GetCircuitDef()->GetLosRadius());
@@ -859,7 +866,11 @@ void CAttackTask::AdvanceNavalLane()
     if (pPath == nullptr || pPath->posPath.empty() || leader == nullptr) return;
     const int frame = manager->GetCircuit()->GetLastFrame();
     const AIFloat3& start = leader->GetPos(frame);
-    const float minimumLeg = 600.f;
+    // A locked MOVE must carry the fleet through open water, not stop every
+    // few seconds to pack all hulls onto the same short rally waypoint.
+    const float minimumLeg = leader->SurfaceMicro()
+        ? std::max(600.f, manager->GetCircuit()->GetMilitaryManager()->GetSurfacePolicy().radius)
+        : 600.f;
 	const auto& route = pPath->posPath;
 	navalLaneIndex = naval_lane::NextWaypointIndex(route, start, navalLaneIndex, minimumLeg,
 		[](const AIFloat3& a, const AIFloat3& b) { return a.SqDistance2D(b); });

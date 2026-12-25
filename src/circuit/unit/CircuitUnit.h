@@ -14,6 +14,7 @@
 #include "util/Defines.h"
 
 #include <cstddef>
+#include <vector>
 #include <unordered_map>
 
 namespace springai {
@@ -267,6 +268,10 @@ public:
 	// there, never into any static's reach; then the one attack command each hull of the wave gets.
 	void NavalPackGather(CEnemyInfo* threat, float ring, int timeout);
 	void NavalPackAttack(CEnemyInfo* threat, int timeout);
+	bool SurfaceMicro() const;
+	bool SurfaceEscaping() const;
+	bool WithdrawSurface(const springai::AIFloat3& danger, const springai::AIFloat3& home);
+	void SurfaceHit(float damage, const springai::AIFloat3& direction);
 	bool DriveNavalStandoff(CEnemyInfo* fallback, int timeout, SSeaDecision* diagnostic = nullptr,
 		const springai::AIFloat3* formationAnchor = nullptr,
 		float formationAcross = 0.f, float formationBehind = 0.f,
@@ -328,6 +333,11 @@ private:
     // The same goal (within MOVE_FLOOR_RADIUS) is not resent within MOVE_FLOOR_FRAMES while that order is
     // still live or the unit has gone idle (CmdMoveTo).
     int plainMoveFrame=-100000;
+	struct SurfaceHitSample { int frame; float damage; };
+	std::vector<SurfaceHitSample> surfaceHits;
+	int surfaceEscapeUntil = -1, surfaceProgressFrame = -1;
+	springai::AIFloat3 surfaceHead{-1.f, 0.f, -1.f};
+	float surfaceDistance = 0.f;
     springai::AIFloat3 plainMoveGoal{-1.f,0.f,-1.f};
     // Owner 2026-12-02: the 2-waypoint catch-all counts the orders this unit was
     // sent since its last queue replace in the SAME frame: the engine queue is

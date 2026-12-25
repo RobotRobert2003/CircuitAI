@@ -5,7 +5,11 @@ namespace TacticalMuster {
         AIFloat3 focus=AIFloat3(-1,0,-1);
         int born=0;
         bool released=false;
-        int focusFrame=-100000;
+        array<AIFloat3> route;
+        uint next=0;
+        int progressFrame=0;
+        float bestDistance=1e30f;
+        array<IUnitTask@> focused;
         array<string> remaining;
         array<string> pendingNames;
         array<IUnitTask@> pendingTasks;
@@ -14,6 +18,23 @@ namespace TacticalMuster {
         IUnitTask@ gather;
     }
     array<Wave@> waves;
+
+    void Advance(Wave@ wave,const AIFloat3 &in pos) {
+        const float radius=Global::RoleSettings::Tactical::LaneFocusRadius;
+        const uint before=wave.next;
+        while(wave.next+1<wave.route.length()
+            && MapHelpers::SqDist(pos,wave.route[wave.next])<=radius*radius)
+            ++wave.next;
+        if(wave.next>=wave.route.length()) return;
+        wave.focus=wave.route[wave.next];
+        if(before==wave.next) return;
+        wave.focused.resize(0);
+        wave.bestDistance=1e30f;
+        if(wave.released)
+            GenericHelpers::LogUtil("[TACTICAL][Muster] lane focus kind="+wave.kind
+                +" from="+int(pos.x)+","+int(pos.z)
+                +" to="+int(wave.focus.x)+","+int(wave.focus.z),1);
+    }
 
     int FirstRemaining(Wave@ wave,const string &in name) {
         if(wave is null) return -1;
@@ -32,10 +53,23 @@ namespace TacticalMuster {
             wave.pendingTasks.insertLast(tasks[i]);
             wave.pendingNames.insertLast(i<names.length() ? names[i] : names[0]);
         }
-        AIFloat3 focus(-1,0,-1);
-        if (!CoverageLanes::TacticalWaterGoal(rally,Lanes::HOVER,focus))
-            focus=Lanes::TacticalEnemyStart();
-        wave.focus=focus;
+        // Freeze the lane once per wave. Start at the rally's nearest point,
+        // then only move forward, even when the squad splits or takes losses.
+        const AIFloat3 enemy=Lanes::TacticalEnemyStart();
+        const int cls=kind=="amphibious" ? Lanes::AMPH : Lanes::HOVER;
+        const int lane=Lanes::BestLaneTo(cls,enemy);
+        if(lane>=0) {
+            const int steps=AiMax(2,int(aiBattle.GetLaneLength(lane)
+                /AiMax(256.0f,Global::RoleSettings::Tactical::LaneFocusRadius)));
+            for(int i=0;i<=steps;++i)
+                wave.route.insertLast(aiBattle.GetLanePoint(lane,float(i)/float(steps)));
+        } else if(CoverageLanes::tacticalLanePoints.length()>=2)
+            wave.route=CoverageLanes::tacticalLanePoints;
+        for(uint i=1;i<wave.route.length();++i)
+            if(MapHelpers::SqDist(rally,wave.route[i])<MapHelpers::SqDist(rally,wave.route[wave.next]))
+                wave.next=i;
+        if(enemy.x>=0) wave.route.insertLast(enemy);
+        Advance(wave,rally);
         waves.insertLast(wave);
         GenericHelpers::LogUtil("[TACTICAL][Muster] queued kind="+kind
             +" units="+names.length()+" at="+int(rally.x)+","+int(rally.z),1);
@@ -63,6 +97,10 @@ namespace TacticalMuster {
         for(uint i=0;i<waves.length();++i) {
             Wave@ wave=waves[i];
             if(wave.members.find(unit.id)>=0) return wave;
+        }
+        for(uint i=0;i<waves.length();++i) {
+            Wave@ wave=waves[i];
+            if(wave.released) continue;
             const int next=FirstRemaining(wave,name);
             if(next<0) continue;
             wave.remaining.removeAt(next);
@@ -76,6 +114,15 @@ namespace TacticalMuster {
         if(!RoleTactical::LandPath() || unit is null) return null;
         Wave@ wave=Claim(unit);
         if(wave is null) return null;
+        if(wave.released) {
+            for(uint i=0;i<wave.focused.length();++i)
+                if(!wave.focused[i].IsDead()) return wave.focused[i];
+            IUnitTask@ attack=aiMilitaryMgr.Enqueue(TaskF::Common(Task::FightType::ATTACK));
+            if(attack !is null && wave.focus.x>=0 && aiMilitaryMgr.SetGatherFocus(
+                attack,wave.focus,Global::RoleSettings::Tactical::LaneFocusRadius))
+                wave.focused.insertLast(attack);
+            return attack;
+        }
         if(wave.gather is null || wave.gather.IsDead()) {
             @wave.gather=aiMilitaryMgr.EnqueueGather(
                 TaskF::Defend(Task::FightType::ATTACK,1.0e9f),
@@ -84,7 +131,7 @@ namespace TacticalMuster {
             if(wave.focus.x>=0
                 && !aiMilitaryMgr.SetGatherFocus(
                     wave.gather,wave.focus,
-                    Global::RoleSettings::Sea::TaskForceRadius)) {
+                    Global::RoleSettings::Tactical::LaneFocusRadius)) {
                 wave.gather.Abort(); @wave.gather=null; return null;
             }
         }
@@ -95,34 +142,41 @@ namespace TacticalMuster {
         for(int i=int(waves.length())-1;i>=0;--i) {
             Wave@ wave=waves[i];
             if (wave.released) {
-                bool alive=false;
-                array<IUnitTask@> updated;
-                for (uint member=0;member<wave.members.length();++member) {
+                for(int t=int(wave.focused.length())-1;t>=0;--t)
+                    if(wave.focused[t].IsDead()) wave.focused.removeAt(t);
+                for (int member=int(wave.members.length())-1;member>=0;--member) {
                     CCircuitUnit@ unit=ai.GetTeamUnit(wave.members[member]);
-                    if (unit is null) continue;
-                    alive=true;
-                    if (unit.task is null) continue;
-                    bool duplicate=false;
-                    for (uint task=0;task<updated.length();++task)
-                        if (updated[task] is unit.task) { duplicate=true; break; }
-                    if (duplicate) continue;
-                    AIFloat3 focus(-1,0,-1);
-                    if (!CoverageLanes::TacticalWaterGoal(
-                            unit.GetPos(ai.frame),Lanes::HOVER,focus)) continue;
-                    if (aiMilitaryMgr.SetGatherFocus(unit.task,focus,
-                            Global::RoleSettings::Tactical::LaneFocusRadius)) {
-                        updated.insertLast(unit.task);
-                        if (ai.frame-wave.focusFrame>=10*SECOND
-                            || MapHelpers::SqDist(focus,wave.focus)>128.0f*128.0f)
-                            GenericHelpers::LogUtil("[TACTICAL][Muster] lane focus kind="
-                                +wave.kind+" unit="+unit.id
-                                +" from="+int(unit.GetPos(ai.frame).x)+","
-                                +int(unit.GetPos(ai.frame).z)
-                                +" to="+int(focus.x)+","+int(focus.z),2);
-                        wave.focus=focus; wave.focusFrame=ai.frame;
+                    if(unit is null) {
+                        wave.members.removeAt(member);
+                        continue;
                     }
+                    if(unit.task is null || unit.task.IsExternalControlled()
+                        || unit.task.GetType()==int(Task::Type::PLAYER)) continue;
+                    IFighterTask@ fighter=cast<IFighterTask>(unit.task);
+                    if(fighter is null || fighter.GetFightType()!=int(Task::FightType::ATTACK)) continue;
+                    const AIFloat3 pos=unit.GetPos(ai.frame);
+                    Advance(wave,pos);
+                    // A path can finish short of its waypoint. Retry only after
+                    // the whole wave stops closing, never on each combat tick.
+                    const float distance=MapHelpers::SqDist(pos,wave.focus);
+                    if(distance<wave.bestDistance) {
+                        wave.bestDistance=distance;
+                        wave.progressFrame=ai.frame;
+                    } else if(ai.frame-wave.progressFrame>=10*SECOND
+                        && wave.bestDistance>Global::RoleSettings::Tactical::LaneFocusRadius
+                            *Global::RoleSettings::Tactical::LaneFocusRadius) {
+                        wave.focused.resize(0);
+                        wave.progressFrame=ai.frame;
+                        wave.bestDistance=1e30f;
+                    }
+                    // SetGatherFocus clears the current combat target and requests
+                    // a new path, so apply each waypoint only once per attack.
+                    if(wave.focus.x>=0 && wave.focused.findByRef(unit.task)<0
+                        && aiMilitaryMgr.SetGatherFocus(unit.task,wave.focus,
+                            Global::RoleSettings::Tactical::LaneFocusRadius))
+                        wave.focused.insertLast(unit.task);
                 }
-                if (!alive) waves.removeAt(i);
+                if (wave.members.length()==0) waves.removeAt(i);
                 continue;
             }
             for(int member=int(wave.members.length())-1;member>=0;--member) {
@@ -177,8 +231,10 @@ namespace TacticalMuster {
             if(aiMilitaryMgr.ReleaseGather(wave.gather,release)) {
                 GenericHelpers::LogUtil("[TACTICAL][Muster] released kind="
                     +wave.kind+" units="+release.length()
-                    +" at="+int(wave.rally.x)+","+int(wave.rally.z),1);
-                wave.released=true; wave.focusFrame=-100000;
+                    +" at="+int(wave.rally.x)+","+int(wave.rally.z)
+                    +" focus="+int(wave.focus.x)+","+int(wave.focus.z),1);
+                wave.released=true;
+                @wave.gather=null;
             }
         }
     }

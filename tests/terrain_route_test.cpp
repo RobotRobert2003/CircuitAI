@@ -1,4 +1,5 @@
 #include "circuit/terrain/LaneSolver.h"
+#include "circuit/terrain/field/PreviewRoute.h"
 #include "circuit/terrain/TerrainCorridor.h"
 #include "circuit/terrain/TerrainPublication.h"
 #include <iostream>
@@ -171,7 +172,25 @@ static void ScoutCoverage() {
     Check(coverage[5*20+1] && coverage[5*20+2],"escape never mutates shared coverage");
     std::cout<<"scout hard-coverage and soft-escape contracts passed\n";
 }
+static void PreviewClearance() {
+    using namespace circuit::field;
+    const PreviewPoint start{48,48}, goal{240,48};
+    auto cliff = [](int x, int z) { return x != 8 || z >= 8; };
+    const auto route = PreviewRoute(320,224,start,goal,32,24,cliff);
+    Check(route.size() > 2 && route.back().x == goal.x && route.back().z == goal.z,"reach via ramp");
+    for (size_t i=1; i<route.size(); ++i) {
+        const auto a=route[i-1], b=route[i];
+        if (std::min(a.x,b.x) <= 128 && std::max(a.x,b.x) >= 128)
+            Check(std::min(a.z,b.z) >= 160,"retained segments clear cliff at full width");
+    }
+    const auto partial = PreviewRoute(320,208,start,goal,48,24,cliff);
+    Check(!partial.empty() && partial.back().x == 80,"wide gantry unit stages before narrow ramp");
+    const auto corner = PreviewRoute(96,96,{16,16},{80,80},16,24,
+        [](int x,int z) { return x/2==z/2; });
+    Check(corner.size()==1,"diagonal cannot squeeze through closed corners");
+}
 int main() {
+    PreviewClearance();
     Check(SegmentOutsideBox(0,0,10,0,4,2,6,4),"parallel connector clears footprint");
     Check(!SegmentOutsideBox(0,3,10,3,4,2,6,4),"connector cannot cross footprint");
     Check(!SegmentOutsideBox(0,2,10,2,4,2,6,4),"grazing expanded footprint rejected");

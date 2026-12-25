@@ -1703,6 +1703,23 @@ bool CMilitaryManager::SetSquadStaticDefencePolicy(IUnitTask* task,
 	return true;
 }
 
+bool CMilitaryManager::SetSurfacePolicy(float range, float arrival, float damage, float radius,
+		int window, int regroup)
+{
+	if (!(range > 0.f && range <= 1.f && arrival > 0.f && arrival < radius
+			&& damage > 0.f && damage <= 1.f && std::isfinite(radius)
+			&& window > 0 && window <= 60 && regroup > 0 && regroup <= 120)) return false;
+	surfacePolicy = {range, arrival, damage, radius, window * FRAMES_PER_SEC, regroup * FRAMES_PER_SEC};
+	return true;
+}
+
+bool CMilitaryManager::WithdrawSurface(IUnitTask* task, const AIFloat3& danger)
+{
+	auto* squad = dynamic_cast<ISquadTask*>(task);
+	if (!squad || squad->IsDead() || squad->GetManager() != this || !geom::is_in_map(danger)) return false;
+	return squad->WithdrawSurface(danger, danger);
+}
+
 bool CMilitaryManager::SetNavalStaticPolicy(bool enabled, bool seaOnly, float standoff,
 	float keepOutMargin, int packShips, int ghostVolleys, float engageBand)
 {
@@ -2845,16 +2862,19 @@ void CMilitaryManager::UpdateDefenceTasks()
 //		if (groupIdx >= 0) {
 //			dt->SetMaxPower(std::max(minAttackers, enemyGroups[groupIdx].threat));
 //		}
-		if (attackScale <= 0.f) {
+		const bool naval = dt->GetNavalCombat().localRadius > 0.f;
+		const float minimum = GetMinAttackers(naval);
+		const float scale = GetAttackScale(naval);
+		if (scale <= 0.f) {
 			// Legacy: the map-wide second-strongest enemy group, whatever domain it is in.
-			dt->SetMaxPower(std::max(minAttackers, circuit->GetEnemyManager()->GetPreMaxGroupThreat()));
+			dt->SetMaxPower(std::max(minimum, circuit->GetEnemyManager()->GetPreMaxGroupThreat()));
 			continue;
 		}
 		// Reachable rule: the strongest enemy group the squad's leader can path
 		// to. A cruiser squad is measured against what it can fight, not the
 		// enemy's land army; a land squad likewise ignores the enemy navy.
 		const float threat = GetReachableGroupThreat(dt->GetLeader());
-		dt->SetMaxPower(std::max(minAttackers, threat * attackScale));
+		dt->SetMaxPower(std::max(minimum, threat * scale));
 	}
 
 	/*

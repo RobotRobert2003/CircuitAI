@@ -231,7 +231,7 @@ namespace RoleSea {
         SeaCoast::Tick();
         SeaExpansion::Tick();
         SeaInvasion::Tick();
-        if (SeaCombat::Active()) return;
+        if (SeaCombat::Active() || Global::AISettings::Role!=AiRole::SEA) return;
         // Delay dynamic quota adjustments until configured time into the game
         if (ai.frame < (Global::RoleSettings::Sea::DynamicQuotaDelaySeconds * SECOND)) {
             return;

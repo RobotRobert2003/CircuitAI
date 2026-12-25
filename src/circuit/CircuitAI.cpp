@@ -317,6 +317,11 @@ int CCircuitAI::HandleGameEvent(int topic, const void* data)
 			TRACY_TOPIC_UNIT("EVENT_UNIT_DAMAGED", UnitDamaged, evt->unit);
 
 			CCircuitUnit* unit = GetTeamUnit(evt->unit);
+			if (unit && evt->damage > 0.f && !evt->paralyzer && unit->GetCircuitDef()->IsFloater()) {
+				auto* source = GetEnemyInfo(evt->attacker);
+				if ((!source || !source->IsInLOS()) && (evt->attacker < 0 || !GetFriendlyUnit(evt->attacker)))
+					unit->SurfaceHit(evt->damage, AIFloat3(evt->dir_posF3));
+			}
 			ret = (unit != nullptr)
 					? this->UnitDamaged(unit, evt->attacker, evt->weaponDefId, AIFloat3(evt->dir_posF3))
 					: ERROR_UNIT_DAMAGED;

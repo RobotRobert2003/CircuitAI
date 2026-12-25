@@ -339,6 +339,31 @@ namespace Lanes {
         }
         return best;
     }
+    // Reflect across the teams' perpendicular bisector, not the map centre.
+    // The preview must not change the target used by live combat.
+    AIFloat3 PreviewOpponent(const AIFloat3& in start, const AIFloat3& in ours,
+                            const AIFloat3& in theirs, const array<AIFloat3>& in enemies)
+    {
+        const AIFloat3 axis = theirs - ours;
+        const float lengthSq = ours.SqDistance2D(theirs);
+        AIFloat3 reflected = start;
+        if (lengthSq > 1.f) {
+            const AIFloat3 delta = ours + theirs - start * 2.f;
+            reflected = start + axis * ((delta.x * axis.x + delta.z * axis.z) / lengthSq);
+        }
+        AIFloat3 best(-1, 0, -1);
+        float nearest = 1e30f;
+        for (uint i = 0; i < enemies.length(); ++i) {
+            const AIFloat3 p = enemies[i];
+            const float d = reflected.SqDistance2D(p);
+            if (d < nearest || (d == nearest && (p.x < best.x || (p.x == best.x && p.z < best.z)))) {
+                nearest = d;
+                best = p;
+            }
+        }
+        return best;
+    }
+
     AIFloat3 TacticalEnemyStart()
     {
         AIFloat3 target=EnemyStartForRole(AiRole::SEA);

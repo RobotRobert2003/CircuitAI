@@ -402,6 +402,13 @@ function widget:GameFrame(f)
             nearest=math.min(nearest,math.sqrt((a.x-b.x)^2+(a.z-b.z)^2))
         end end
         log("separation n="..#positions.." min="..math.floor(nearest))
+        if cfg.advance_below_z then
+            local advanced=0
+            for _,p in ipairs(positions) do
+                if p.z<cfg.advance_below_z then advanced=advanced+1 end
+            end
+            log("advanced below_z="..cfg.advance_below_z.." count="..advanced)
+        end
         if cfg.formation_observer and f>= (cfg.formation_after_seconds or 0)*30
                 and #positions>=(cfg.formation_minimum_members or 3) then
             local cx,cz=0,0

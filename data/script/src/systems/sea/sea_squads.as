@@ -123,10 +123,22 @@ namespace SeaSquads {
     }
     dictionary helpRequests;
     bool HandleMessage(const string &in msg,int fromTeamId) {
+        if (msg.findFirst("sea-crew|")==0) {
+            Team::Roster::Entry@ sender=Team::Roster::Get(fromTeamId);
+            if(sender !is null && sender.naval && fromTeamId!=ai.teamId && msg.length()<=160)
+                SeaCombat::ReceiveCrew(msg,fromTeamId);
+            return true;
+        }
+        if (msg.findFirst("sea-stage|")==0) {
+            Team::Roster::Entry@ sender=Team::Roster::Get(fromTeamId);
+            if (sender !is null && sender.naval && fromTeamId!=ai.teamId && msg.length()<=160)
+                SeaCombat::ReceiveStage(msg,fromTeamId);
+            return true;
+        }
         if (msg.findFirst("sea-help|")==0) {
             if (msg.length()>192 || fromTeamId==ai.teamId) return true;
             Team::Roster::Entry@ sender=Team::Roster::Get(fromTeamId);
-            if (sender is null || sender.role!=AiRole::SEA) return true;
+            if (sender is null || !sender.naval) return true;
             array<string>@ f=msg.split("|");
             if (f.length()!=7 || f[1]!="1") return true;
             HelpRequest@ help=HelpRequest();
@@ -140,7 +152,7 @@ namespace SeaSquads {
         if (msg.findFirst("sea-wave|")!=0) return false;
         if (msg.length()>256 || fromTeamId==ai.teamId) return true;
         Team::Roster::Entry@ sender=Team::Roster::Get(fromTeamId);
-        if (sender is null || sender.role!=AiRole::SEA) return true;
+        if (sender is null || !sender.naval) return true;
         array<string>@ f=msg.split("|");
         const bool current=f[1]=="6" && f.length()==29;
         if (!current && !(f[1]=="5" && f.length()==19) && !(f[1]=="4" && f.length()==16)) return true;
@@ -331,6 +343,7 @@ namespace SeaSquads {
     }
     bool NativeJointGoal(int body,AIFloat3 &out point,int &out team) {
         point=AIFloat3(-1,0,-1); team=-1;
+        if (Global::RoleSettings::Sea::SurfaceSkirmish) return false;
         Squad@ s;
         if (!squads.get(""+body,@s) || s is null || !s.nativeOwned
             || s.defenseTeam<0 || s.defensePoint.x<0 || s.defensePoint.z<0) return false;
@@ -1281,22 +1294,23 @@ namespace SeaSquads {
         for (uint i=0;i<assigned.length();++i) route.insertLast(assigned[i]);
         return route.length()>1;
     }
-    bool LaneAdvanceFocus(int body,const AIFloat3 &in fleetPoint,AIFloat3 &out focus) {
-        focus=AIFloat3(-1,0,-1);
+    AIFloat3 LaneAdvanceFocus(int body,const AIFloat3 &in fleetPoint,const AIFloat3 &in fallback) {
+        // A split fleet's centre can be on land. Project it onto the same
+        // cached lane as the yards instead of routing from that moving point.
+        const AIFloat3 mouth=SeaLanes::SharedMouth(null,body);
         array<AIFloat3> route;
-        if (!AssignedLaneRoute(body,fleetPoint,route) || route.length()<2) return false;
+        if (!AssignedLaneRoute(body,mouth.x>=0 ? mouth : fleetPoint,route)) return fallback;
         const float length=RouteLength(route);
-        if (length<=0) return false;
+        if (length<=0) return fallback;
         float step=Global::RoleSettings::Sea::FleetLegLength;
         if (step<=0) step=Global::RoleSettings::Sea::FleetLaneCorridor;
         const float target=AiMin(length,RouteProgress(route,fleetPoint)*length+AiMax(64.0f,step));
         float travelled=0;
         for (uint i=1;i<route.length();++i) {
             travelled+=sqrt(MapHelpers::SqDist(route[i-1],route[i]));
-            if (travelled>=target) { focus=route[i]; return focus.x>=0; }
+            if (travelled>=target) return route[i];
         }
-        focus=route[route.length()-1];
-        return focus.x>=0;
+        return route[route.length()-1];
     }
     void ConfigureStages(Squad@ s,const AIFloat3 &in fallback) {
         const AIFloat3 anchor=HarborAnchor(s,fallback);

@@ -290,9 +290,24 @@ bool ISquadTask::ForgetUnit(CCircuitUnit* unit)
 	return removed;
 }
 
+bool ISquadTask::WithdrawSurface(const AIFloat3& centre, const AIFloat3& danger)
+{
+	if (!combatRetreat || navalTransit || navalCombat.localRadius <= 0.f) return false;
+	auto* circuit = manager->GetCircuit();
+	const auto& policy = circuit->GetMilitaryManager()->GetSurfacePolicy();
+	const int frame = circuit->GetLastFrame();
+	bool moved = false;
+	for (auto* hull : units) {
+		if (hull->GetTask() != this || hull->IsDead() || hull->Blocker() != nullptr
+				|| hull->GetPos(frame).SqDistance2D(centre) > SQUARE(policy.radius)) continue;
+		moved |= hull->WithdrawSurface(danger, navalCombat.home);
+	}
+	return moved;
+}
+
 void ISquadTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
-	if (!combatRetreat) return;
+	if (!combatRetreat || unit->SurfaceEscaping()) return;
 	IFighterTask::OnUnitDamaged(unit, attacker);
 }
 
@@ -971,7 +986,7 @@ void ISquadTask::Attack(const int frame, const bool isGround)
 		// Defensive standoff is firing permission, not permission to replace
 		// the rally queue with a 90%-range orbit. Existing rally movement
 		// keeps running while SET_TARGET lets every hull fire from it.
-		if (HoldsNavalDefence() && navalCombat.defend
+		if (!leader->SurfaceMicro() && HoldsNavalDefence() && navalCombat.defend
 				&& geom::is_valid(navalCombat.home)) {
 			CEnemyInfo* target = GetTarget();
 			for (CCircuitUnit* unit : units) {

@@ -1,0 +1,21 @@
+{
+  "name":"tactical-naval-parity",
+  "role":"TACTICAL",
+  "map":"Deeploria Fields v1.5.1",
+  "map_key":"deeploria",
+  "profile":"experimental_balanced",
+  "starts":[[9530,7345],[776,7161]],
+  "checks":"sea/combat/tactical-naval-parity.json",
+  "patrol_observer":true,
+  "production":true,
+  "shots":"0.5@2600@9200:7400,1.5@3200@5100:7300,2.6@2600@1200:7100",
+  "settings":{"Tactical.BoatPathChance":"0.0f","ScoutOpeningChance":"1.0f"},
+  "remove_units":[{"unit":"armcom","team":1,"count":1,"second":12,"include_untracked":true}],
+  "groups":[
+    {"unit":"corsh","team":0,"count":2,"position":[9130,7800],"columns":2,"spacing":90},
+    {"unit":"corsala","team":0,"count":2,"position":[9130,8100],"columns":2,"spacing":90},
+    {"unit":"corsy","team":0,"count":1,"position":[9450,7440],"after_seconds":16},
+    {"unit":"corpship","team":0,"count":10,"position":[9040,7240],"columns":5,"spacing":85,"after_seconds":22},
+    {"unit":"armsy","team":1,"count":1,"position":[950,7200]}
+  ]
+}

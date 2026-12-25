@@ -1,6 +1,6 @@
 {
   "name": "light-assault-harbor-defense",
-  "description": "Three supplied Cortex light-assault ships must leave their five-ship muster for a close harbor raid, then return to the harbor after the raid is gone.",
+  "description": "Three opening ships facing a harbor raid must stay in their own muster until the last two arrive, then attack the enemy coast.",
   "map": "Glacial Gap v1.1",
   "map_key": "glacial",
   "profile": "experimental_balanced",
@@ -14,6 +14,7 @@
   "groups": [
     {"unit": "corfrad", "team": 0, "count": 1, "position": [2300, 4400]},
     {"unit": "coresupp", "team": 0, "count": 3, "position": [2400, 4400], "columns": 3, "spacing": 100},
-    {"unit": "armdecade", "team": 1, "count": 1, "position": [2700, 4400]}
+    {"unit": "armdecade", "team": 1, "count": 1, "position": [3400, 4400]},
+    {"unit": "coresupp", "team": 0, "count": 2, "position": [2400, 4500], "after_seconds": 30}
   ]
 }

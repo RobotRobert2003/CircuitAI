@@ -161,6 +161,13 @@ public:
 	bool SetNavalStaticPolicy(bool enabled, bool seaOnly, float standoff, float keepOutMargin,
 		int packShips, int ghostVolleys, float engageBand);
 	const naval_static::SPolicy& GetNavalStaticPolicy() const { return navalStaticPolicy; }
+	struct SurfacePolicy {
+		float range = 0.f, arrival = 0.f, damage = 0.f, radius = 0.f;
+		int window = 0, regroup = 0;
+	};
+	const SurfacePolicy& GetSurfacePolicy() const { return surfacePolicy; }
+	bool SetSurfacePolicy(float range, float arrival, float damage, float radius, int window, int regroup);
+	bool WithdrawSurface(IUnitTask* task, const springai::AIFloat3& danger);
 	// Owner 2026-12-17: the outranged pack gathers at a ring, then attacks with one command each.
 	bool SetNavalPackWave(float holdBand, float waveBand, int waitSeconds, int joinEngaged, int attackSeconds);
 	bool SetSquadMinimumAttackShips(IUnitTask* task, int minimumShips);
@@ -921,7 +928,8 @@ public:
 	 * than straight at the enemy start. See doc/spam-routes.md.
 	 */
 	springai::AIFloat3 GetCombatFocusPos() const;
-	float GetMinAttackers() const { return minAttackers; }
+	bool HasNavalQuota() const { return navalAttack >= 0.f; }
+	float GetMinAttackers(bool naval = false) const { return naval && HasNavalQuota() ? navalAttack : minAttackers; }
 	int GetT3NoRegroup() const { return t3NoRegroup; }
 	// Owner 2026-11-23: profile allowlist of structures that are porc (empty: every armed static is)
 	// Owner 2026-11-24: one ranking from the existing high-value lists (no hard-coded units):
@@ -931,8 +939,8 @@ public:
 	float HighValueScore(const CCircuitDef* shooter, const CCircuitDef* e, float cost, bool mobile) const;
 	bool IsTopTarget(const CCircuitDef* d) const { return d != nullptr && rangedTopDefs.count(d->GetId()) > 0; }
 	bool IsListedPorc(const CCircuitDef* d) const { return rangedPorcDefs.empty() || (d != nullptr && rangedPorcDefs.count(d->GetId()) > 0); }
-	float GetAttackWaitSeconds() const { return attackWaitSeconds; }
-	float GetAttackScale() const { return attackScale; }
+	float GetAttackWaitSeconds(bool naval = false) const { return naval && navalAttack >= 0.f ? navalAttackWait : attackWaitSeconds; }
+	float GetAttackScale(bool naval = false) const { return naval && navalAttack >= 0.f ? navalAttackScale : attackScale; }
 	/*
 	 * Influence of the strongest enemy group the unit's movement area can
 	 * reach, else the legacy map-wide second-strongest group. The same bar a
@@ -1089,6 +1097,11 @@ private:
 	} raid;
 	unsigned int maxScouts = 0;
 	float minAttackers = 0.f;
+	// Hybrid roles opt in for naval missions only. Never infer ownership
+	// from position: hover and amphibious land squads cross the same water.
+	float navalAttack = -1.f;
+	float navalAttackWait = 0.f;
+	float navalAttackScale = 0.f;
 	int t3NoRegroup = 3;
 	std::set<int> rangedPorcDefs;
 	std::set<int> rangedTopDefs;   // owner 2026-11-24: ranged_defaults.top_targets
@@ -1140,6 +1153,7 @@ private:
 	std::unordered_map<int, std::pair<int, bool>> wreckCache;
 	SArtyCommInfo artyCommInfo;
 	naval_static::SPolicy navalStaticPolicy;  // SetNavalStaticPolicy
+	SurfacePolicy surfacePolicy;
 	SLauncherPrioInfo launcherPrioInfo;
 	std::vector<SSyncOrder> syncOrders;
 	int syncVolleySerial = 0;

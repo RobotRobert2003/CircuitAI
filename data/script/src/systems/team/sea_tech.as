@@ -45,7 +45,7 @@ namespace SeaTech {
     void Tick() {
         if (ai.frame-lastTick<SECOND) return;
         lastTick=ai.frame;
-        if (Global::AISettings::Role!=AiRole::SEA && requestedBody>=0) Release();
+        if (!SeaLayout::PolicyActive() && requestedBody>=0) Release();
         if (ai.teamId!=ai.GetLeadTeamId()) { coordinator=-1; return; }
         if (coordinator!=ai.teamId) {
             coordinator=ai.teamId; reconcileUntil=ai.frame+20*SECOND;

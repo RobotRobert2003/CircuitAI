@@ -1,0 +1,12 @@
+{
+  "stop_minute":8,
+  "expect":[
+    {"key":"release","pattern":"\\[Muster\\] released kind=amphibious units=([5-9]|10) ","scope":"test","by_minute":5},
+    {"key":"advance","pattern":"\\[Muster\\] lane focus kind=amphibious from=[1-9]\\d{0,3},","scope":"test","after_key":"release","by_minute":8},
+    {"key":"arrival","pattern":"boat id=\\d+ unit=(corsala|corparrow) x=(1\\d{3}|\\d{1,3}) z=[67]\\d{3} ","scope":"any","after_key":"advance","by_minute":8},
+    {"key":"engage","pattern":"death id=\\d+ team=1 .*unit=armllt","scope":"any","after_key":"advance","by_minute":8}
+  ],
+  "forbid":[
+    {"key":"runtime","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception|INVARIANT|\\[SeaArena\\].*ERROR|Access violation|has crashed|Fatal:","scope":"any"}
+  ]
+}

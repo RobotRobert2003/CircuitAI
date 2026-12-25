@@ -492,6 +492,12 @@ namespace Sea {
             // counts every allied armed ship on the body, and a packet counts allied armed ships at its
             // rally toward its minimum, so the two SEA seats assemble and launch as one group.
             bool JointSeaPacket = false;
+            bool SurfaceSkirmish = false;
+            float SurfaceRange = 0.90f;
+            float SurfaceMoveArrival = 20.0f;
+            float UnseenDamageShare = 0.15f;
+            int UnseenDamageSeconds = 3;
+            float JointObjectiveRadius = 2200.0f;
             float JointSeaPacketRadius = 900.0f;
             int FleetRallyHysteresisSeconds = 8;
             int CheckpointRefreshSeconds = 5;

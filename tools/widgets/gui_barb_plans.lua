@@ -861,6 +861,12 @@ local lanes = (function()
     local selectedKey, revision = nil, 0
     local byTeam = {}
     local frontByTeam = {}    -- same geometry protocol; independent land/sea publications
+    local previewNames = { [4]="Hover / T2 / T3", [7]="Naval" }
+    local function previewLabel(lane)
+        local name = previewNames[lane.kind]
+        if not name then return end
+        return name .. (lane.contact == -3 and " unavailable" or lane.contact == -2 and " partial" or " preview")
+    end
     local repairByTeam = {}    -- team -> { {ship, x, y, z, retreating} }
     local function receiveRepair(team, payload)
         local list = {}
@@ -927,7 +933,7 @@ local lanes = (function()
                 for _, lane in ipairs(entry.lanes) do
                     if #lane.pts >= 2 then
                         local ally = select(6, Spring.GetTeamInfo(team, false)) or team
-                        all[#all + 1] = { team = team, ally = ally, lane = lane, front = front, key = team * 100000 + (lane.factory or 0), samples = resample(lane.pts) }
+                        all[#all + 1] = { team = team, ally = ally, lane = lane, front = front and lane.kind ~= 7, key = team * 100000 + (lane.factory or 0), samples = resample(lane.pts) }
                     end
                 end
             end
@@ -988,7 +994,9 @@ local lanes = (function()
                     along = along + math.sqrt((p.x - q.x) ^ 2 + (p.z - q.z) ^ 2)
                 end
                 -- [8]: distance along the lane, the dash phase (rebuilt with the strand).
-                pts[#pts + 1] = { p.x, ground(p.x, p.z), p.z, raw[si].nx, raw[si].nz, sum / n, dimFrom ~= nil and p.v >= dimFrom, along }
+                -- Screen-space strand offsets can push a validated shore crossing onto a cliff.
+                local offset = previewNames[l.lane.kind] and 0 or sum / n
+                pts[#pts + 1] = { p.x, ground(p.x, p.z), p.z, raw[si].nx, raw[si].nz, offset, dimFrom ~= nil and p.v >= dimFrom, along }
             end
             -- A stable key for the tab's selection: layer, team, factory, kind.
             local key = (l.front and "f" or "s") .. l.team .. ":" .. (l.lane.factory or 0) .. ":" .. (l.lane.kind or 0)
@@ -1127,7 +1135,7 @@ local lanes = (function()
         for _, st in ipairs(strands) do
             if strandShown(st) and st ~= selected then
             local r, g, b = colour(st.team, 1)
-            gl.BeginEnd(GL.LINES, dashVertices, st, k, period, on, 0, r, g, b, 0.95)
+            gl.BeginEnd(GL.LINES, dashVertices, st, k, period, on, 0, r, g, b, st.lane.contact == -2 and 0.55 or 0.95)
             end
         end
         if selected then
@@ -1205,6 +1213,20 @@ local lanes = (function()
             -- end share its badge. O(lanes).
             local seen = {}
             local function once(key) if seen[key] then return false end seen[key] = true return true end
+            for _, st in ipairs(strands) do
+                local lane = st.lane
+                if previewNames[lane.kind] and strandShown(st) then
+                    local p = st.pts[#st.pts]
+                    local x, y = toScreen(p[1], p[2], p[3])
+                    if x then
+                        local key = "preview:" .. st.team .. ":" .. math.floor(x/80) .. ":" .. math.floor(y/32)
+                        local row = seen[key] or 0
+                        seen[key] = row + 1
+                        if lane.contact < -1 then gl.Color(1, .73, .26, 1) else gl.Color(1, 1, 1, 1) end
+                        gl.Text(previewLabel(lane), x, y + 8 + 14 * row, 12, "co")
+                    end
+                end
+            end
             for team, entry in pairs(showSea and byTeam or {}) do
                 if theatres.ShowsTeam(team) then
                     local r, g, b = colour(team, 1)
@@ -1305,7 +1327,7 @@ local lanes = (function()
                 if strandShown(st) then
                     local pts = st.pts
                     local m = pts[math.max(1, math.floor((#pts + 1) / 2))]
-                    out[#out + 1] = { key = st.key, team = st.team, front = st.front, kind = st.lane.kind or 0,
+                    out[#out + 1] = { key = st.key, team = st.team, front = st.front, kind = st.lane.kind or 0, preview = previewLabel(st.lane),
                         length = pts[#pts] and pts[#pts][8] or 0, mid = m and { m[1], m[3] } or nil }
                 end
             end
@@ -2369,7 +2391,7 @@ function tabUI.buildRows()
 	tabUI.rowsLane, tabUI.rowsTheatre, tabUI.rowsMask = lr, tr, mask
 	local rows = lanes.Strands({})
 	for _, r in ipairs(rows) do
-		r.label = string.format("P%d  %s", r.team, r.front and (r.kind == 3 and "fork link" or "FRONT lane")
+		r.label = string.format("P%d  %s", r.team, r.preview or r.front and (r.kind == 3 and "fork link" or "FRONT lane")
 			or (r.kind == 1 and "sea lane to a landing" or "sea lane"))
 		r.detail = string.format("%.1fk", (r.length or 0) / 1000)
 	end

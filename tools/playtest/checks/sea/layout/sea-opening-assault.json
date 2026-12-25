@@ -1,0 +1,14 @@
+{
+  "stop_minute": 6,
+  "expect": [
+    {"key":"observer","pattern":"\\[SeaOpening\\] observer loaded","scope":"any","by_minute":1},
+    {"key":"launch","pattern":"\\[SEA\\]\\[LightAssault\\] released ships=5\\b","scope":"test","by_minute":5},
+    {"key":"constructor","pattern":"\\[SeaOpening\\] first constructor started completed=5 assisted=5\\b","scope":"any","after_key":"launch","by_minute":5},
+    {"key":"production","pattern":"\\[SeaOpening\\] constructor finished","scope":"any","after_key":"constructor","by_minute":6},
+    {"key":"advance","pattern":"\\[SeaOpening\\] advanced hull=\\d+ distance>=2000","scope":"any","after_key":"launch","by_minute":6},
+    {"key":"resume","pattern":"\\[SeaOpening\\] radar-created team=0 .*builder=(armcom|corcom|legcom)","scope":"any","by_minute":6}
+  ],
+  "forbid": [
+    {"key":"runtime","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception|Access violation|has crashed|Fatal:|INVARIANT|Error in.*sea_opening_watch","scope":"any"}
+  ]
+}

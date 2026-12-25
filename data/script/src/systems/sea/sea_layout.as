@@ -82,7 +82,6 @@ namespace SeaLayout {
     }
     void Init(const string &in side) {
         hybridActive=Global::AISettings::Role==AiRole::TACTICAL
-            && aiTerrainMgr.GetLayoutInt("tactical.path",0)==1
             && aiTerrainMgr.GetLayoutInt("sea.hybrid.active",0)!=0;
         enabled = (Global::RoleSettings::Sea::ExperimentalBuild || Global::RoleSettings::Sea::CompactEconomy)
             && aiTerrainMgr.SetLayoutEnabled(true);

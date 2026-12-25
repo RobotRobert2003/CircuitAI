@@ -1,0 +1,23 @@
+{
+  "name": "tundra-fleet-advance",
+  "description": "A split Cortex fleet must clear the southern turn and advance north without a visible target.",
+  "map": "Tundra Continents v2.3.1",
+  "map_key": "tundra",
+  "profile": "experimental_balanced",
+  "starts": [[1610,10300],[4100,2100]],
+  "checks": "sea/combat/tundra-fleet-advance.json",
+  "patrol_observer": true,
+  "advance_below_z": 7000,
+  "shots": "0.6@4200@2700:9600,1.9@6500@4100:6600",
+  "settings": {"ScoutOpeningChance":"0.0"},
+  "groups": [
+    {"unit":"corsy","team":0,"count":1,"position":[1248,10128]},
+    {"unit":"corpt","team":0,"count":1,"position":[3660,9760]},
+    {"unit":"corpship","team":0,"count":12,"columns":4,"spacing":80,"position":[2580,9740]},
+    {"unit":"corpship","team":0,"count":8,"columns":8,"spacing":80,"position":[2960,9770]},
+    {"unit":"corroy","team":0,"count":8,"columns":4,"spacing":90,"position":[4170,8770]},
+    {"unit":"corpship","team":0,"count":15,"columns":5,"spacing":80,"position":[4210,8490]},
+    {"unit":"corpt","team":0,"count":7,"columns":4,"spacing":80,"position":[1560,9800],"after_seconds":45},
+    {"unit":"corpship","team":0,"count":1,"position":[1900,9800],"after_seconds":45}
+  ]
+}

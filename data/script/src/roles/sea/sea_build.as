@@ -905,9 +905,12 @@ namespace SeaBuild {
         if (aiTerrainMgr.GetLayoutInt("sea.opening.phase",0)==2 && yard !is null
             && (SeaLayout::hadFactory || yard.count>0)) {
             if (yard.count<=aiBuilderMgr.GetUnfinishedCount(yard)) return null;
+            // Stay on the yard across gaps between hulls, even when the busy census is empty.
             if (!SeaFactories::LightAssaultComplete()) {
-                GenericHelpers::LogUtil("[SEA][Opening] commander waits for light assault",2);
-                return Wait();
+                CCircuitUnit@ primary=Factory::primaryT1Shipyard;
+                if (primary is null || Lifecycle::IsRetiring(primary)) return null;
+                return GuardHelpers::AssignWorkerGuard(u,primary,Task::Priority::HIGH,false,
+                    Global::RoleSettings::Sea::CommanderFactoryAssistGuardTimeoutSeconds*SECOND);
             }
             const string name=side=="armada" ? "armfrad" : side=="cortex" ? "corfrad" : "legfrad";
             CCircuitDef@ radar=ai.GetCircuitDef(name);
@@ -1161,7 +1164,7 @@ namespace SeaBuild {
     }
     IUnitTask@ IdleOrAssist(CCircuitUnit@ u) { IUnitTask@ t=WaterAssist(u); return t is null ? Wait() : t; }
     IUnitTask@ EconomyAssist(CCircuitUnit@ u) {
-        if (Global::AISettings::Role!=AiRole::SEA || !Global::RoleSettings::Sea::AssistEconomyProjects || u is null
+        if (!SeaLayout::PolicyActive() || !Global::RoleSettings::Sea::AssistEconomyProjects || u is null
             || !SeaConstructor::IsT1(u.circuitDef) || u.id==SeaEconomy::mexWorker
             || SeaExpansion::Worker(u)) return null;
         if (u.task !is null && (u.task.IsExternalControlled() || u.task.IsEnemyReclaim()

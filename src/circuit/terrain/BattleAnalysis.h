@@ -291,6 +291,8 @@ public:
     int GetAllyAssetCount();
     springai::AIFloat3 GetAllyAssetPos(int index) const;
     float GetAllyAssetCost(int index) const;
+    std::vector<springai::AIFloat3> GetPreviewRoute(const springai::AIFloat3& from,
+        const springai::AIFloat3& to, int cls, int radius, int snap) const;
     std::vector<springai::AIFloat3> GetTerrainRoute(const springai::AIFloat3& from,
         const springai::AIFloat3& to, int cls, float landCost, float waterCost,
         float threatWeight, float maxWaterThreat);
