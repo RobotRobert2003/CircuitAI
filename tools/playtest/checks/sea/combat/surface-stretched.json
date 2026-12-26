@@ -1,0 +1,11 @@
+{
+  "stop_minute":7,
+  "expect":[
+    {"key":"contact","pattern":"\\[SEA\\]\\[Surface\\] withdraw (active|gather) own=[1-9]\\d* enemy=[1-9]\\d*","scope":"test","by_minute":3},
+    {"key":"push","pattern":"boat id=\\d+ unit=corroy x=1[01]\\d{3} ","scope":"any","after_key":"contact","by_minute":7}
+  ],
+  "forbid":[
+    {"key":"empty-withdrawal","pattern":"\\[SEA\\]\\[Surface\\] withdraw (active|gather) own=0 enemy=","scope":"test"},
+    {"key":"errors","pattern":"INVARIANT|: ERR\\s+:|SCRIPT CRASH|Lib exception|\\[SeaArena\\].*ERROR","scope":"any"}
+  ]
+}

@@ -1051,6 +1051,12 @@ namespace SeaCombat {
                 +" points="+packet.rallyRoute.length(),1);
         }
         if (packet.rallyRoute.length()<2) return fallback;
+        // A safe forward muster survives checkpoint churn. Re-evaluate home
+        // fallbacks and route changes so a cleared lane can advance again.
+        const float mouth=Global::RoleSettings::Sea::FleetLaneCorridor;
+        if (Global::RoleSettings::Sea::SurfaceSkirmish && !rebuild && packet.point.x>=0
+            && MapHelpers::SqDist(home,packet.point)>mouth*mouth
+            && SeaSquads::RallySafe(body,packet.point)) return packet.point;
         const float fraction=AiMax(.05f,AiMin(.80f,
             Global::RoleSettings::Sea::FleetRallyLaneFraction));
         AIFloat3 point=SeaSquads::RoutePoint(packet.rallyRoute,fraction);
@@ -1624,6 +1630,8 @@ namespace SeaCombat {
         centre=AIFloat3(-1,0,-1);
         if (group is null || group.ids.length()==0 || body<0) return false;
         const int contacts=SeaOperations::CaptureContacts();
+        const bool surface=Global::RoleSettings::Sea::SurfaceSkirmish;
+        array<AIFloat3> positions;
         int anchor=-1; float nearest=1.0e30f;
         for (int i=0;i<contacts;++i) {
             const int flags=SeaOperations::contactSnapshot[i].flags;
@@ -1634,15 +1642,22 @@ namespace SeaCombat {
                 && (d.HasSurfToLand() || d.HasSubToLand()
                     || d.HasSurfToWater() || d.HasSubToWater());
             if (!armed && (flags&16)==0) continue;
-            for (uint member=0;member<group.ids.length();++member) {
-                CCircuitUnit@ unit=ai.GetTeamUnit(group.ids[member]);
-                if (unit is null) continue;
+            // Snapshot once per decision, not once per enemy. A retreating
+            // hull cannot trigger another withdrawal while excluded from own metal.
+            if (positions.length()==0) {
+                for (uint member=0;member<group.ids.length();++member) {
+                    CCircuitUnit@ unit=ai.GetTeamUnit(group.ids[member]);
+                    if (unit is null || (surface && unit.SurfaceEscaping())) continue;
+                    positions.insertLast(unit.GetPos(ai.frame));
+                }
+                if (positions.length()==0) return false;
+            }
+            for (uint member=0;member<positions.length();++member) {
                 const float distance=MapHelpers::SqDist(
-                    unit.GetPos(ai.frame),SeaOperations::contactSnapshot[i].position);
+                    positions[member],SeaOperations::contactSnapshot[i].position);
                 if (distance<nearest) { nearest=distance; anchor=i; }
             }
         }
-        const bool surface=Global::RoleSettings::Sea::SurfaceSkirmish;
         const float radius=surface ? Global::RoleSettings::Sea::TaskForceRadius
             : Global::RoleSettings::Sea::FleetScreenRadius;
         if (anchor<0 || nearest>radius*radius) return false;
@@ -1941,14 +1956,18 @@ namespace SeaCombat {
             PacketGroupForTask(unit.task,body,group);
             if(mainAttack && Global::RoleSettings::Sea::SurfaceSkirmish) ReportStrike(body);
             float own=0,enemy=0; AIFloat3 combatCentre(-1,0,-1);
-            const bool contact=LocalBattleMetal(group,body,own,enemy,combatCentre);
+            bool contact=LocalBattleMetal(group,body,own,enemy,combatCentre);
             if(Global::RoleSettings::Sea::SurfaceSkirmish && !LightAssaultUnit(unit.id)
                 && contact && enemy>own) {
-                aiMilitaryMgr.SetSquadAttackPermission(unit.task,false);
+                if (!mainAttack) aiMilitaryMgr.SetSquadAttackPermission(unit.task,false);
                 const bool escaping=unit.SurfaceEscaping();
                 if(aiMilitaryMgr.WithdrawSurface(unit.task,combatCentre) && !escaping)
                     GenericHelpers::LogUtil("[SEA][Surface] withdraw active own="+int(own)+" enemy="+int(enemy),1);
-                continue;
+                // Native withdrawal is radius-limited. Keep the rear on the
+                // original lane when only the leading edge made contact.
+                const float radius=Global::RoleSettings::Sea::TaskForceRadius;
+                if (!mainAttack || MapHelpers::SqDist(group.centre,combatCentre)<=radius*radius) continue;
+                contact=false;
             }
             // Losing sight of the attacker must not relaunch a withdrawing task.
             // Use live hull locks, not a second timer or the representative's state.
@@ -2441,14 +2460,17 @@ namespace SeaCombat {
                 // A stretched fleet can outrun its reinforcements. Join its near
                 // edge in one pass, not the moving centroid or every hull pair.
                 AIFloat3 admission=target.centre;
+                const bool chasing=packet.joinStart>=0 && ai.frame-packet.joinStart
+                    >=AiMax(1,Global::RoleSettings::Sea::PacketStagingMaxSeconds)*SECOND;
+                const float join=chasing ? Global::RoleSettings::Sea::FleetLaneCorridor
+                    : Global::RoleSettings::Sea::SquadReleaseCohesionRadius;
                 if (Global::RoleSettings::Sea::SurfaceSkirmish && current.ids.length()>0) {
-                    const float cohesion=Global::RoleSettings::Sea::SquadReleaseCohesionRadius;
                     float nearest=MapHelpers::SqDist(current.centre,target.centre);
                     for (uint member=0;member<targetIds.length();++member) {
                         CCircuitUnit@ candidate=ai.GetTeamUnit(targetIds[member]);
                         if (!PacketCombatReady(candidate)) continue;
                         const AIFloat3 edge=candidate.GetPos(ai.frame);
-                        if (MapHelpers::SqDist(edge,target.centre)>cohesion*cohesion) continue;
+                        if (MapHelpers::SqDist(edge,target.centre)>join*join) continue;
                         const float separation=MapHelpers::SqDist(current.centre,edge);
                         if (separation<nearest) {
                             nearest=separation;
@@ -2467,10 +2489,6 @@ namespace SeaCombat {
                         // A moving formation can keep equally fast replacements
                         // outside its core indefinitely. After a staging window
                         // admit nearby hulls within the fleet's lane corridor.
-                        const bool chasing=packet.joinStart>=0 && ai.frame-packet.joinStart
-                            >=AiMax(1,Global::RoleSettings::Sea::PacketStagingMaxSeconds)*SECOND;
-                        const float join=chasing ? Global::RoleSettings::Sea::FleetLaneCorridor
-                            : Global::RoleSettings::Sea::SquadReleaseCohesionRadius;
                         for(int i=int(packet.ids.length())-1;i>=0;--i) {
                             CCircuitUnit@ hull=ai.GetTeamUnit(packet.ids[i]);
                             if(!PacketCombatReady(hull) || hull.task !is packet.gather

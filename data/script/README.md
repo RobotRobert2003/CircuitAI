@@ -4,6 +4,13 @@ SEA and Tactical apply the surface wave minimum to new launches only. After
 a partial transfer, even a single remaining ship keeps following the fleet
 under the normal proximity and withdrawal rules.
 
+An escaping surface ship cannot initiate another local odds check. When only
+the leading edge is outmatched, nearby ships withdraw while the rear keeps
+its enemy-coast objective. Safe forward rallies persist until the route changes
+or they become unsafe; fallback rallies at the yard can move forward again.
+Overdue reinforcements use the lane corridor for both selecting and joining
+the nearest ready edge of the formation.
+
 See the [canonical document](../../../rjm.bar.docs/projects/circuitai/scripting/README.md) in `rjm.bar.docs/projects/circuitai/`.
 
 ## TACTICAL 50/50 boat and land paths (experimental_balanced)

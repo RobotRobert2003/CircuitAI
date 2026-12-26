@@ -1,0 +1,15 @@
+{
+  "name":"surface-stretched","map":"Glacial Gap v1.1","map_key":"glacial",
+  "starts":[[2300,4400],[12925,4000]],"profile":"experimental_balanced",
+  "checks":"sea/combat/surface-stretched.json",
+  "patrol_observer":true,"contact_observer":true,
+  "remove_units":[{"unit":"armcom","team":1,"count":1,"second":16,"include_untracked":true}],
+  "enemy_routes":[{"unit":"armroy","points":[[5400,4300],[5500,4400]]}],
+  "groups":[
+    {"unit":"armsy","team":1,"count":1,"position":[12400,4200]},
+    {"unit":"corroy","team":0,"count":5,"position":[4000,4200],"columns":3,"spacing":100,"after_seconds":18},
+    {"unit":"corroy","team":0,"count":27,"position":[2600,3900],"columns":7,"spacing":120,"after_seconds":65},
+    {"unit":"armroy","team":1,"count":8,"position":[5400,4200],"columns":4,"spacing":110,"after_seconds":40},
+    {"unit":"armpeep","team":0,"count":2,"position":[5400,4400],"after_seconds":39}
+  ]
+}

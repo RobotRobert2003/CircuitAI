@@ -8,6 +8,7 @@
     {"key":"resume","pattern":"\\[SEA\\]\\[Packet\\] released body=\\d+ ships=([5-9]|\\d{2,})","scope":"any","after_key":"reinforced","by_minute":2}
   ],
   "forbid":[
+    {"key":"empty-withdrawal","pattern":"\\[SEA\\]\\[Surface\\] withdraw (active|gather) own=0 enemy=","scope":"test"},
     {"key":"errors","pattern":"ERR\\s+:|SCRIPT CRASH|Lib exception|INVARIANT|\\[SeaArena\\].*ERROR|Access violation|invalid policy","scope":"any"}
   ]
 }
