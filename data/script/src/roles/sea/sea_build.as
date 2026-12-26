@@ -1535,6 +1535,11 @@ namespace SeaBuild {
         IUnitTask@ task=null;
         // A capped economy project needs its free assistants before another
         // support proposal can claim them. The caller keeps assigned work.
+        if (Global::RoleSettings::Sea::ContinuousEconomy && u.id==SeaEconomy::criticalWorker) {
+            @task=ContinuousGrowth(u,true); if (task !is null) return task;
+            @task=HomeEnergy(u); if (task !is null) return task;
+            @task=TechYard(u); if (task !is null) return task;
+        }
         @task=EconomyAssist(u); if (task !is null) return task;
         @task=ReclaimT1Converters(u); if (task !is null) return task;
         // A standing T1 yard's pre-reserved caretaker pads are production

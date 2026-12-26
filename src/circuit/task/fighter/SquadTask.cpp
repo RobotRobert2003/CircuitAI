@@ -307,7 +307,8 @@ bool ISquadTask::WithdrawSurface(const AIFloat3& centre, const AIFloat3& danger)
 
 void ISquadTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
-	if (!combatRetreat || unit->SurfaceEscaping()) return;
+	if (!combatRetreat) return;
+	if (unit->SurfaceEscaping() && unit->GetHealthPercent() > unit->GetCircuitDef()->GetRetreat()) return;
 	IFighterTask::OnUnitDamaged(unit, attacker);
 }
 

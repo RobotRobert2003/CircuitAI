@@ -1,5 +1,9 @@
 # CircuitAI documentation
 
+SEA and Tactical apply the surface wave minimum to new launches only. After
+a partial transfer, even a single remaining ship keeps following the fleet
+under the normal proximity and withdrawal rules.
+
 See the [canonical document](../../../rjm.bar.docs/projects/circuitai/scripting/README.md) in `rjm.bar.docs/projects/circuitai/`.
 
 ## TACTICAL 50/50 boat and land paths (experimental_balanced)
@@ -54,6 +58,11 @@ a diagonal must be clear. A dim line marked partial ends at the closest
 reachable staging point if the route cannot get within 128 elmos of the
 opponent (768 for naval approaches). Unavailable means no usable start or
 forward progress. The AI retains results by exit, target and terrain revision.
+FRONT first tries its assigned corridor. If that fails, it tries nearby unclaimed
+physical lanes before shared ones, treating vehicle and bot variants as one lane.
+If the ranked enemy start is disconnected, it retries against the enemy-facing
+corridor ends. These searches run only when the assignment key changes.
+
 The widget receives `frontlanes` kinds 4 and 7 with status -1, -2 or -3 respectively
 for complete, partial or unavailable. Deploy the matching DLL, scripts and
 BARb plans widget together.
@@ -131,8 +140,9 @@ outside the main fleet while a replacement packet is mustering.
 ### SEA fleet recovery and opening attacks
 
 In `experimental_balanced`, SEA selects the light assault in 50% of openings.
-The commander guards the first yard through five fast assault ships, then
-resumes the floating radar and normal work. The yard holds constructors until
+The first yard finishes one construction ship, then five fast assault ships
+with commander assistance. The commander resumes radar and normal work.
+The yard holds additional constructors until
 launch (at most 20 seconds after all five finish if gathering stalls). A released
 opening is not rebuilt after losses. With `LightAssaultNoRetreat` enabled,
 harbor raids cannot release a partial group or recall its survivors.
@@ -1241,11 +1251,14 @@ this build lost less by minute 15 but RR04 fielded 3-5x the naval metal.
 
 SEA and Tactical naval packets compare local combat metal within `TaskForceRadius`.
 Equal value permits combat; inferior groups withdraw, including during DEFEND.
-Unseen damage totaling 15% of maximum HP over three seconds triggers a local
+Unseen damage totaling 15% of one ship's maximum HP or 10% of the local
+fleet's maximum HP over three seconds triggers a local
 escape with a regroup lock. The independent opening rush and submarines are
 outside this policy. Standoff hulls aim with SET_TARGET at 90% usable range.
 A valid current-task MOVE stays until within 20 elmos, except for escape,
-invalid destinations or a stationary stall. Promotion invalidates old rally legs.
+invalid destinations, first contact, emergency kiting or a stationary stall.
+Promotion invalidates old rally legs. Connected reinforcements can transfer
+together without waiting for stragglers.
 
 On the same water body, fleets with goals within `JointObjectiveRadius` (2200)
 exchange `sea-stage` readiness at a shared rally. After `JointMeetSeconds`
@@ -1496,9 +1509,13 @@ This supersedes the balanced SEA ownership decision above, not the historical
 verification. Balanced disables scripted fleet operations and native metal
 waves, and sends surface ships and submarines to native tasks. The RR04-style
 policy holds scouts by water body until three are available or 120 seconds
-elapse, assigns AA ships to reachable fleet units and anti-nuke ships to
-reachable completed T2 yards, and uses queue-aware T1 and T2 production
-priorities. The native attack power threshold is 150, scale 1, with no timed
+elapse and assigns AA ships to reachable fleet units. One anti-nuke ship guards
+a completed T2 yard across the team; additional interceptors guard distinct
+reachable flagships. At ten completed T2 combat ships, T1 yards stop surface
+combat production including scouts, but retain constructors, recovery and
+T1 attack subs for both fleet coverage and home defense. Surface production can resume below ten. The team limit of
+50 T1 attack subs includes frames and pending orders, not resurrection subs.
+The native attack power threshold is 150, scale 1, with no timed
 promotion; 150 is power, not a minimum ship count. Other profiles retain their
 existing defaults. The underlying native reachable-enemy gate is not proven
 identical to the installed RR04 binary.
@@ -1984,3 +2001,15 @@ Two unrelated harness failures were left unchanged:
   widget draw output fails its `vertex count` assertion. Capture the expected
   and produced clipped dash vertices in that isolated fixture before changing
   the renderer or mock; preserve the clipping/shorter-refresh checks.
+### Balanced SEA response
+
+The seventh surface-policy argument sets the local unseen damage threshold:
+10% of combined maximum HP over three seconds, alongside the individual 15%
+trigger. Escaping ships prefer a safe reachable submarine screen; critical
+health can still transfer a ship to its repair retreat task.
+
+Allied strikes share a rally and report crews in numbered parts. Only complete
+reports qualify for local support. One available home T1 worker tries recovery,
+energy and shipyard work before discretionary assistance. The selected SEA
+opening builds one constructor before five assault ships; four minutes without
+progress unlock normal production.

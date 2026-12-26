@@ -1,0 +1,13 @@
+{
+  "name":"sea-sub-cap","map":"Glacial Gap v1.1","map_key":"glacial",
+  "starts":[[2300,4400],[12925,4000]],"profile":"experimental_balanced",
+  "checks":"sea/combat/sea-sub-cap.json",
+  "rr04_t1_production_observer":true,"rr04_t1_ratio_fixture":true,"batch_spawn":true,
+  "settings":{"EnableEarlyRezSub":"false","ScoutOpeningChance":"0.0"},
+  "groups":[
+    {"unit":"corsy","team":0,"count":1,"position":[2300,4400]},
+    {"unit":"corcs","team":0,"count":3,"position":[2500,4200],"columns":3,"spacing":120},
+    {"unit":"corcrus","team":0,"count":10,"position":[3700,4200],"columns":5,"spacing":120},
+    {"unit":"corsub","team":0,"count":49,"position":[2900,4080],"columns":7,"spacing":90}
+  ]
+}

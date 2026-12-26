@@ -1,0 +1,11 @@
+{
+  "stop_minute":1,
+  "expect":[
+    {"key":"observer","pattern":"\\[SeaArena\\].*loaded","scope":"any","by_minute":1},
+    {"key":"base","pattern":"\\[SEA\\]\\[RR04Guard\\] unit=\\d+ def=corantiship target=\\d+ targetDef=corasy yard=1","scope":"any","by_minute":1},
+    {"key":"escort","pattern":"\\[SEA\\]\\[RR04Guard\\] unit=\\d+ def=corantiship target=\\d+ targetDef=corblackhy yard=0","scope":"any","by_minute":1}
+  ],
+  "forbid":[
+    {"key":"errors","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception|INVARIANT|\\[SeaArena\\].*ERROR","scope":"any"}
+  ]
+}

@@ -71,6 +71,15 @@ namespace SeaRR04T1Probe {
                 }
             }
             ratioProbed=true;
+            if (!advancedProbe && SeaFleetPlan::Have(ai.GetCircuitDef("corsub"))==49) {
+                CCircuitDef@ submarine=ai.GetCircuitDef("corsub");
+                IUnitTask@ lastSlot=SeaFactories::Recruit(yard,submarine,Task::RecruitType::FIREPOWER);
+                IUnitTask@ excess=SeaFactories::Recruit(yard,submarine,Task::RecruitType::FIREPOWER);
+                if (excess !is null) excess.Abort();
+                if (lastSlot !is null) lastSlot.Abort();
+                AiLog("[SubCapProbe] fiftieth="+(lastSlot !is null ? 1 : 0)
+                    +" excess="+(excess !is null ? 1 : 0)+" reopened="+(SeaFactories::AttackSubsFull() ? 0 : 1));
+            }
             if (advancedProbe) {
                 CCircuitDef@ con=ai.GetCircuitDef(SeaEconomy::Constructor(side,true));
                 CCircuitDef@ swarm=ai.GetCircuitDef(side=="armada" ? "armlship" : side=="cortex" ? "corfship" : "leganavyantiswarm");

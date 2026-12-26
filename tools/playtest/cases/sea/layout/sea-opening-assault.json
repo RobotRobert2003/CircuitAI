@@ -1,0 +1,7 @@
+{
+  "name":"sea-opening-assault","map":"Deeploria Fields v1.5.1","map_key":"deeploria",
+  "starts":[[9530,7345],[776,7161]],"profile":"experimental_balanced",
+  "checks":"sea/layout/sea-opening-assault.json",
+  "settings":{"ScoutOpeningChance":"1.0f","ScoutOpeningCount":"5"},
+  "opening_economy":true,"groups":[]
+}

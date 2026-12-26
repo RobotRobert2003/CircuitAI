@@ -257,7 +257,8 @@ namespace Main {
                 Global::RoleSettings::Sea::UnseenDamageShare,
                 Global::RoleSettings::Sea::TaskForceRadius,
                 Global::RoleSettings::Sea::UnseenDamageSeconds,
-                Global::RoleSettings::Sea::SquadRegroupSeconds))
+                Global::RoleSettings::Sea::SquadRegroupSeconds,
+                Global::RoleSettings::Sea::FleetUnseenDamageShare))
             GenericHelpers::LogUtil("[SEA][Surface] invalid policy",1);
         SeaDebug::supported=true;
 	}
@@ -524,6 +525,7 @@ namespace Main {
         Global::RoleSettings::Sea::SubmarineTargetCommitSeconds = 8;
         Global::RoleSettings::Sea::SubmarineTargetSignalGraceSeconds = 2;
         Global::RoleSettings::Sea::T1SubmarineHomeDefenseMaximum = 15;
+        Global::RoleSettings::Sea::T1AttackSubMaximum = 50;
         Global::RoleSettings::Sea::SubmarineBattleFastShips = 4;
         Global::RoleSettings::Sea::SubmarineBattleJoinRadius = 2400.0f;
         Global::RoleSettings::Sea::SubmarineBattleRearGap = 480.0f;

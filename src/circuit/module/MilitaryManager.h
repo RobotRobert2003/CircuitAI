@@ -162,11 +162,12 @@ public:
 		int packShips, int ghostVolleys, float engageBand);
 	const naval_static::SPolicy& GetNavalStaticPolicy() const { return navalStaticPolicy; }
 	struct SurfacePolicy {
+		float fleetDamage = 0.f;
 		float range = 0.f, arrival = 0.f, damage = 0.f, radius = 0.f;
 		int window = 0, regroup = 0;
 	};
 	const SurfacePolicy& GetSurfacePolicy() const { return surfacePolicy; }
-	bool SetSurfacePolicy(float range, float arrival, float damage, float radius, int window, int regroup);
+	bool SetSurfacePolicy(float range, float arrival, float damage, float radius, int window, int regroup, float fleetDamage);
 	bool WithdrawSurface(IUnitTask* task, const springai::AIFloat3& danger);
 	// Owner 2026-12-17: the outranged pack gathers at a ring, then attacks with one command each.
 	bool SetNavalPackWave(float holdBand, float waveBand, int waitSeconds, int joinEngaged, int attackSeconds);

@@ -1,0 +1,14 @@
+{
+  "name":"tactical-fleet-catchup","role":"TACTICAL","profile":"experimental_balanced",
+  "map":"Glacial Gap v1.1","map_key":"glacial","starts":[[13454,6850],[1430,4000]],
+  "checks":"sea/combat/tactical-fleet-catchup.json","patrol_observer":true,
+  "settings":{"Tactical.BoatPathChance":"0.0f","ScoutOpeningChance":"0.0f"},
+  "groups":[
+    {"unit":"armsy","team":0,"count":1,"position":[13928,5728],"after_seconds":16},
+    {"unit":"armpt","team":0,"count":3,"columns":3,"spacing":100,"position":[13600,4900],"after_seconds":22},
+    {"unit":"armpship","team":0,"count":3,"columns":3,"spacing":110,"position":[13600,5050],"after_seconds":30},
+    {"unit":"armroy","team":0,"count":1,"position":[12900,4300],"after_seconds":55},
+    {"unit":"armpship","team":0,"count":2,"columns":2,"spacing":110,"position":[12900,4450],"after_seconds":60},
+    {"unit":"corsy","team":1,"count":1,"position":[1430,4000]}
+  ]
+}

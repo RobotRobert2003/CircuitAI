@@ -2,6 +2,7 @@
   "name":"submarine-retreat-screen", "starts":[[2300,4400],[8000,4400]],
   "checks":"sea/combat/submarine-retreat-screen", "retreat_observer":true,
   "screen_anchor_fixture":true,
+  "enemy_routes":[{"unit":"armcrus","points":[[3700,4300],[3200,4300]]}],
   "patrol_observer":true, "objective_observer":true,
   "shots":"0.5@3500@3300:4400,1@3500@3300:4400,3@3500@3300:4400",
   "groups":[

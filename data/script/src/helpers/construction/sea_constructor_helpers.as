@@ -187,7 +187,7 @@ namespace SeaConstructor {
             if (converter is null
                 || SeaEconomy::InFlight(converter)>=AiMax(1,Global::RoleSettings::Sea::ConverterParallelProjects)) return null;
             IUnitTask@ t=Global::AISettings::Role==AiRole::TACTICAL && SeaLayout::Enabled()
-                ? SeaLayout::Place(u,converter,Task::BuildType::ENERGY,conLocation)
+                ? SeaLayout::Place(u,converter,Task::BuildType::CONVERT,conLocation)
                 : Builder::EnqueueT1NavalEnergyConverter(unitSide, conLocation, SQUARE_SIZE * 32, SECOND * 30);
             if (t !is null) return t;
         }
@@ -240,7 +240,7 @@ namespace SeaConstructor {
                 || SeaEconomy::InFlight(converter)>=AiMax(1,Global::RoleSettings::Sea::ConverterParallelProjects)) return null;
             const AIFloat3 yard=Factory::GetT2ShipyardPos();
             IUnitTask@ t=Global::AISettings::Role==AiRole::TACTICAL && SeaLayout::Enabled()
-                ? SeaLayout::Place(u,converter,Task::BuildType::ENERGY,yard)
+                ? SeaLayout::Place(u,converter,Task::BuildType::CONVERT,yard)
                 : Builder::EnqueueAdvNavalEnergyConverter(unitSide, yard, SQUARE_SIZE * 32, SECOND * 60);
             if (t !is null) return t;
         }

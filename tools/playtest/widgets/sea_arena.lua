@@ -373,6 +373,10 @@ function widget:GameFrame(f)
                     local commands=Spring.GetUnitCommands(id,12) or {}
                     for _,cmd in ipairs(commands) do if cmd.id==CMD.PATROL then patrol=true end end
                     local health,maximum=Spring.GetUnitHealth(id)
+                    if cfg.retreat_observer and health and u.lastSampleHealth and health<u.lastSampleHealth then
+                        log("health_loss victim="..id.." amount="..(u.lastSampleHealth-health))
+                    end
+                    u.lastSampleHealth=health
                     if cfg.protection_observer then
                         local stockpile,queued=Spring.GetUnitStockpile(id)
                         if stockpile then log("protection id="..id.." unit="..UnitDefs[u.def].name.." stockpile="..stockpile.." queued="..tostring(queued)) end

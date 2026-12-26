@@ -252,7 +252,7 @@ def prepare(a):
     # Constructors are frozen in all combat-only tests. Production is real only
     # in response cases, where actual supplied economy funds new hulls.
     for name,manager,wait in [('builder','aiBuilderMgr','TaskB::Wait(60*SECOND)'),('factory','aiFactoryMgr','TaskS::Wait(false,60*SECOND)')]:
-        if name=='factory' and case.get('production'): continue
+        if case.get('opening_economy') or name=='factory' and case.get('production'): continue
         p=staged/'src/manager'/(name+'.as');s=p.read_text();b=s.index('{',s.index('IUnitTask@ AiMakeTask(CCircuitUnit@ u)'))
         # Recovery submarines must retain their native reclaim/repair task and
         # leave the yard. Freezing them like construction ships can obstruct
@@ -390,14 +390,16 @@ def prepare(a):
             # spawn. Surface ships still choose combat and health retreat.
             path=staged/'src/systems/sea/sea_operations.as'
             source=path.read_text()
-            needle='Cohort@ g=groups[k]; if (g.ids.length()==0) continue;'
+            # Keep the normal decision-pass gate and late recruit transfers:
+            # ships supplied after the first tick must join the held route.
+            needle='            RepairPolicy(g);\n            if (ContinueLeg(g))'
             assert source.count(needle)==1
-            source=source.replace(needle,needle+'''\n
+            source=source.replace(needle,'''
             if (SeaSubmarines::Handles(ai.GetCircuitDef(g.defId))) {
                 if (g.route is null || g.route.IsDead()) Route(g,g.centre+AIFloat3(128,0,0),false,true,true);
                 continue;
             }
-''')
+'''+needle)
             path.write_text(source)
         # Observation only; do not force retreat, alter health or command ships.
         path=staged/'src/systems/sea/sea_retreat.as'
@@ -520,7 +522,9 @@ namespace SeaRetreatProbe {
         'staged_data':{str(p.relative_to(staged.parent)):hashlib.sha256(p.read_bytes()).hexdigest()
             for p in staged.parent.rglob('*') if p.is_file() and p.suffix in ('.as','.json')},
         'observer_sha256':hashlib.sha256((HERE/'widgets/sea_arena.lua').read_bytes()).hexdigest(),
-        'overrides':['SEA role forced' if role=='SEA' else 'Tactical first seat','economic builders frozen; recovery active in supported fixtures','factories frozen unless production fixture; setup barrier at frame 600','supplied forces and startup energy','fixed engine RNG seed']
+        'overrides':['SEA role forced' if role=='SEA' else 'Tactical first seat',
+            'builders and factories active' if case.get('opening_economy') else 'economic builders frozen; recovery active in supported fixtures; factories frozen unless production fixture; setup barrier at frame 600',
+            'supplied forces and startup energy','fixed engine RNG seed']
             +(['enemy transit routes scripted'] if case.get('enemy_routes') else [])
             +(['native target-sector radius fixed for local eligibility regression'] if case.get('native_focus_radius') is not None else [])
             +(['read-only native contact/urgency operand logging'] if case.get('contact_observer') else [])

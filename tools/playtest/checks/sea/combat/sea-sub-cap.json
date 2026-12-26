@@ -1,0 +1,11 @@
+{
+  "stop_minute":1,
+  "expect":[
+    {"key":"observer","pattern":"\\[SeaArena\\].*loaded","scope":"any","by_minute":1},
+    {"key":"queue-cap","pattern":"\\[SubCapProbe\\] fiftieth=1 excess=0 reopened=1","scope":"any","by_minute":1},
+    {"key":"post-t2-sub","pattern":"\\[RR04T1RatioProbe\\] layout=[01] selected=corsub\\b","scope":"any","by_minute":1}
+  ],
+  "forbid":[
+    {"key":"errors","pattern":": ERR\\s+:|SCRIPT CRASH|Lib exception|INVARIANT|\\[SeaArena\\].*ERROR","scope":"any"}
+  ]
+}

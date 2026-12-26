@@ -3,6 +3,7 @@
   "starts":[[2300,4000],[2300,4800],[12000,4400]],"ally_spots":"1,2","enemy_team":2,
   "checks":"sea/combat/surface-pair.json",
   "patrol_observer":true,
+  "remove_units":[{"unit":"corcom","team":2,"count":1,"second":16,"include_untracked":true}],
   "groups":[
     {"unit":"corroy","team":0,"count":5,"position":[3000,4100],"columns":3,"spacing":140},
     {"unit":"corroy","team":1,"count":5,"position":[3000,4600],"columns":3,"spacing":140},

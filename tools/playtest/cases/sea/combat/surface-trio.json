@@ -1,0 +1,13 @@
+{
+  "name":"surface-trio","map":"Glacial Gap v1.1","map_key":"glacial",
+  "starts":[[2300,4000],[2300,4800],[2300,4400],[12000,4400]],"ally_spots":"1,2,3","enemy_team":3,
+  "checks":"sea/combat/surface-trio.json",
+  "patrol_observer":true,
+  "remove_units":[{"unit":"legcom","team":3,"count":1,"second":16,"include_untracked":true}],
+  "groups":[
+    {"unit":"corroy","team":0,"count":5,"position":[3000,3900],"columns":3,"spacing":140},
+    {"unit":"corroy","team":1,"count":5,"position":[3000,4600],"columns":3,"spacing":140},
+    {"unit":"corroy","team":2,"count":5,"position":[3000,4350],"columns":3,"spacing":140},
+    {"unit":"armsy","team":3,"count":1,"position":[11400,4400]}
+  ]
+}

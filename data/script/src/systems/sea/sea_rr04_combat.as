@@ -143,7 +143,15 @@ namespace SeaRR04Combat {
     IUnitTask@ GuardTarget(CCircuitUnit@ u, bool yard) {
         PruneGuards();
         dictionary assigned;
+        bool yardCovered=false;
         for (uint i=0;i<guards.length();++i) {
+            if (yard) {
+                CCircuitUnit@ guardShip=ai.GetTeamUnit(guards[i].unit);
+                if (guardShip is null || !IsAntiNuke(guardShip.circuitDef)) continue;
+                CCircuitUnit@ vip=ai.GetTeamUnit(guards[i].target);
+                if (vip is null) continue;
+                if (UnitHelpers::IsT2Shipyard(vip.circuitDef.GetName())) yardCovered=true;
+            }
             const string key=""+guards[i].target;
             assigned.set(key,DictIntOr(assigned,key)+1);
         }
@@ -160,7 +168,9 @@ namespace SeaRR04Combat {
             if (candidate is null || candidate is u || candidate.GetBuildProgress()<1) continue;
             const CCircuitDef@ d=candidate.circuitDef;
             if (yard) {
-                if (!UnitHelpers::IsT2Shipyard(d.GetName())) continue;
+                if (UnitHelpers::IsT2Shipyard(d.GetName())) {
+                    if (yardCovered) continue;
+                } else if (!SeaProtection::Flagship(d) || assigned.exists(""+candidate.id)) continue;
             } else {
                 if (!d.IsMobile() || d.IsAbleToFly() || d.GetBuildSpeed()>0 || IsAA(d)
                     || IsAntiNuke(d) || SeaOperations::PatrolScout(candidate)
@@ -172,7 +182,8 @@ namespace SeaRR04Combat {
             if (aiBattle.Height(pos)>=0 || !aiTerrainMgr.CanReachAt(u,pos,u.circuitDef.GetMaxRange())) continue;
             const int count=DictIntOr(assigned,""+candidate.id);
             const float distance=MapHelpers::SqDist(here,pos);
-            const int tier=yard || IsDestroyer(d) ? 1 : 0;
+            const int tier=yard ? (UnitHelpers::IsT2Shipyard(d.GetName()) ? 2 : 1)
+                : (IsDestroyer(d) ? 1 : 0);
             if (tier>bestTier || (tier==bestTier
                     && (count<bestCount || (count==bestCount && distance<bestDistance)))) {
                 @best=candidate; bestCount=count; bestDistance=distance; bestTier=tier;
@@ -212,7 +223,7 @@ namespace SeaRR04Combat {
         guards.insertLast(guard);
         GenericHelpers::LogUtil("[SEA][RR04Guard] unit="+u.id
             +" def="+u.circuitDef.GetName()+" target="+best.id
-            +" targetDef="+best.circuitDef.GetName()+" yard="+(yard ? 1 : 0),1);
+            +" targetDef="+best.circuitDef.GetName()+" yard="+(yard && bestTier==2 ? 1 : 0),1);
         return task;
     }
     IUnitTask@ Scout(CCircuitUnit@ unit) {

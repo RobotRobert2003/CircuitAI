@@ -9,8 +9,8 @@ local GetTeamUnits = Spring.GetTeamUnits
 local GetUnitHealth = Spring.GetUnitHealth
 local assault = {armdecade=true, coresupp=true, legnavyscout=true}
 local constructors = {armcs=true, corcs=true, legnavyconship=true}
-local commander, completed, assisted, firstCon = nil, 0, 0, false
-local helped, boats = {}, {}
+local commander, completed, assisted, started, finished = nil, 0, 0, 0, 0
+local helped, boats, resumed = {}, {}, false
 
 function widget:GameFrame(frame)
     if frame%30==0 and next(boats) then
@@ -23,7 +23,7 @@ function widget:GameFrame(frame)
             end
         end
     end
-    if firstCon or frame%5~=0 then return end
+    if frame%5~=0 then return end
     if not commander then
         for _,id in ipairs(GetTeamUnits(0) or {}) do
             local def=UnitDefs[GetUnitDefID(id)]
@@ -32,6 +32,13 @@ function widget:GameFrame(frame)
     end
     local target=commander and Spring.GetUnitIsBuilding(commander)
     local def=target and UnitDefs[GetUnitDefID(target)]
+    if completed>=5 then
+        if def and not assault[def.name] and not helped[target] then
+            helped[target]=true
+            Spring.Echo("[SeaOpening] commander resumed unit="..def.name.." assisting=true")
+        end
+        return
+    end
     if def and assault[def.name] and not helped[target] then
         helped[target]=true
         assisted=assisted+1
@@ -45,12 +52,17 @@ end
 
 function widget:UnitFinished(unitID, unitDefID, unitTeam)
     local name = UnitDefs[unitDefID].name
-    if unitTeam==0 and not firstCon and assault[name] then
+    if unitTeam==0 and completed<5 and assault[name] then
         completed=completed+1
+        if not helped[unitID] then Spring.Echo("[SeaOpening] invalid unassisted hull") end
+        if completed==5 then
+            Spring.Echo("[SeaOpening] wave completed=5 assisted="..assisted.." constructors="..finished)
+        end
         local x,_,z=GetUnitPosition(unitID)
         boats[unitID]={x=x,z=z}
     end
     if unitTeam==0 and constructors[name] then
+        finished=finished+1
         Spring.Echo("[SeaOpening] constructor finished unit="..name)
     end
     if name == "armmex" or name == "armtide" or name == "armsy" or name == "armfrad"
@@ -60,10 +72,24 @@ function widget:UnitFinished(unitID, unitDefID, unitTeam)
 end
 
 function widget:UnitCreated(unitID, unitDefID, unitTeam, builderID)
+    if unitTeam==0 and completed==5 and commander and builderID==commander then
+        Spring.Echo("[SeaOpening] commander resumed unit="..UnitDefs[unitDefID].name)
+    end
     local createdName = UnitDefs[unitDefID].name
-    if unitTeam==0 and not firstCon and constructors[createdName] then
-        firstCon=true
-        Spring.Echo("[SeaOpening] first constructor started completed="..completed.." assisted="..assisted)
+    if unitTeam==0 and completed==5 and not resumed and builderID then
+        local producer=UnitDefs[GetUnitDefID(builderID)]
+        if producer and (producer.name=="armsy" or producer.name=="corsy" or producer.name=="legsy") then
+            resumed=true
+            Spring.Echo("[SeaOpening] yard resumed unit="..createdName)
+        end
+    end
+    if unitTeam==0 and completed<5 then
+        if constructors[createdName] then
+            started=started+1
+            if started>1 then Spring.Echo("[SeaOpening] invalid duplicate constructor") end
+        elseif assault[createdName] and finished~=1 then
+            Spring.Echo("[SeaOpening] invalid hull before constructor")
+        end
     end
     if createdName == "armfrad" or createdName == "corfrad" or createdName == "legfrad" then
         local builderDef = builderID and GetUnitDefID(builderID)

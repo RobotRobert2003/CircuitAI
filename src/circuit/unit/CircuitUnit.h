@@ -336,6 +336,9 @@ private:
 	struct SurfaceHitSample { int frame; float damage; };
 	std::vector<SurfaceHitSample> surfaceHits;
 	int surfaceEscapeUntil = -1, surfaceProgressFrame = -1;
+	int surfaceContactFrame = -100000;
+	bool surfaceKiting = false;
+	void SurfaceMove(const springai::AIFloat3& pos, short options, int timeout, bool transition);
 	springai::AIFloat3 surfaceHead{-1.f, 0.f, -1.f};
 	float surfaceDistance = 0.f;
     springai::AIFloat3 plainMoveGoal{-1.f,0.f,-1.f};

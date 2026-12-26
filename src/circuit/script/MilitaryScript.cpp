@@ -366,7 +366,7 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetGatherPower(IUnitTask@, float)", asMETHOD(CMilitaryManager, SetGatherPower), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetGatherPosition(IUnitTask@, const AIFloat3& in)", asMETHOD(CMilitaryManager, SetGatherPosition), asCALL_THISCALL); ASSERT(r >= 0);
     r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetGatherFocus(IUnitTask@, const AIFloat3& in, float)", asMETHOD(CMilitaryManager, SetGatherFocus), asCALL_THISCALL); ASSERT(r >= 0);
-	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSurfacePolicy(float, float, float, float, int, int)", asMETHOD(CMilitaryManager, SetSurfacePolicy), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSurfacePolicy(float, float, float, float, int, int, float)", asMETHOD(CMilitaryManager, SetSurfacePolicy), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool WithdrawSurface(IUnitTask@, const AIFloat3& in)", asMETHOD(CMilitaryManager, WithdrawSurface), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetNavalCombat(IUnitTask@, const AIFloat3& in, float, float, bool)", asMETHOD(CMilitaryManager, SetNavalCombat), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "bool SetSquadNavalTransit(IUnitTask@, bool)", asMETHOD(CMilitaryManager, SetSquadNavalTransit), asCALL_THISCALL); ASSERT(r >= 0);

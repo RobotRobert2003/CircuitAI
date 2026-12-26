@@ -247,6 +247,7 @@ namespace CoverageLanes {
     // same table from the same roster and field, so no message is needed.
     // With more seats than lanes, or without the table, the rank share applies.
     dictionary seatCorridor;            // team id string -> corridor id of the seat's fixed lane
+    dictionary otherSeatLanes;          // both movement classes of each ally's physical lane
     int seatRevision=-1, assignmentRevision=0;
     string seatRoster;
     bool seatsMatched=false;
@@ -257,6 +258,7 @@ namespace CoverageLanes {
     int ClassOfFactory(const string &in factory) { return UnitHelpers::IsT1VehicleLab(factory)?Lanes::LAND:Lanes::BOT; }
     bool ComputeSeats(const AIFloat3& in a,const AIFloat3& in b) {
         seatCorridor.deleteAll();
+        otherSeatLanes.deleteAll();
         array<Team::Roster::Entry@>@ entries=Seats(AiRole::FRONT);
         array<int> seatTeam,seatCls;array<float> seatLat;array<AIFloat3> seatStart;
         // the roster may hold only the others: this seat is added from its own settings
@@ -382,6 +384,10 @@ namespace CoverageLanes {
             const int id=seatCls[uint(i-1)]==Lanes::LAND?laneLand[uint(j-1)]:laneBot[uint(j-1)];
             if(id<0){seatCorridor.deleteAll();return false;}   // only an unusable lane was left for a seat
             seatCorridor.set(""+seatTeam[uint(i-1)],int64(id));
+            if(seatTeam[uint(i-1)]!=ai.teamId) {
+                if(laneLand[uint(j-1)]>=0)otherSeatLanes.set(""+laneLand[uint(j-1)],true);
+                if(laneBot[uint(j-1)]>=0)otherSeatLanes.set(""+laneBot[uint(j-1)],true);
+            }
         }
         GenericHelpers::LogUtil("[CoverageLane] seats matched: "+m+" seats over "+L+" physical lanes ("+allLat.length()+" corridors)",1);
         return true;
@@ -552,6 +558,34 @@ namespace CoverageLanes {
             for(uint i=0;i<corridors.length();++i)if(corridors[i]==matched)pick=int(i);
             lastCorridor=corridors[uint(pick)];
             array<AIFloat3>@ centre=aiBattle.CorridorCentre(lastCorridor,from,to);
+            // Only on a failed FRONT assignment, cached by frontKey. Try
+            // nearest free lanes before sharing. A ranked enemy start may
+            // be on a different island; never draw a straight leg to it.
+            if((centre is null || centre.length()<2) && (cls==Lanes::LAND || cls==Lanes::BOT)) {
+                const int original=lastCorridor;
+                const int n=int(corridors.length());
+                for(int pass=0;pass<4 && (centre is null || centre.length()<2);++pass) {
+                    for(int step=0;step<2*n-1;++step) {
+                        const int at=pick+(step%2==0 ? step/2 : -(step+1)/2);
+                        if(at<0 || at>=n || (step==0 && pass<2))continue;
+                        const int id=corridors[uint(at)];
+                        const bool taken=seatsMatched && otherSeatLanes.exists(""+id);
+                        if(taken!=(pass%2==1))continue;
+                        AIFloat3 goal=to;
+                        if(pass>=2) {
+                            const AIFloat3 first=aiBattle.CorridorPoint(id,0.f),last=aiBattle.CorridorPoint(id,1.f);
+                            if(first.x<0 || last.x<0)continue;
+                            goal=first.SqDistance2D(b)<last.SqDistance2D(b)?first:last;
+                        }
+                        @centre=aiBattle.CorridorCentre(id,from,goal);
+                        if(centre is null || centre.length()<2)continue;
+                        lastCorridor=id;
+                        GenericHelpers::LogUtil("[CoverageLane] retry team="+ai.teamId+" original="+original
+                            +" selected="+id+" shared="+taken+" corridorEnd="+(pass>=2),1);
+                        break;
+                    }
+                }
+            }
             if(centre !is null && centre.length()>=2) {
                 CheckPassable(centre,cls,lastCorridor);
                 if(cls==Lanes::NAVAL)NavalOffshoreRoute(centre,aiBattle.WaterBody(from,false));
@@ -1524,7 +1558,7 @@ namespace CoverageLanes {
         aiBuilderMgr.SetCommanderCombatOption("front_corridor_class",float(cls));
         PublishWidget();
         Claim(points);
-        GenericHelpers::LogUtil("[CoverageLane] front assigned rank="+rank+" seats="+count+" class="+cls+" points="+points.length()+" corridor="+lastCorridor+(matched>=0?" matched":" by share")+" (revision-stable)",1);
+        GenericHelpers::LogUtil("[CoverageLane] front assigned rank="+rank+" seats="+count+" class="+cls+" points="+points.length()+" corridor="+lastCorridor+(matched<0?" by share":matched==lastCorridor?" matched":" fallback")+" (revision-stable)",1);
         Assist(a,b);
         PublishStrategy();
     }

@@ -123,16 +123,13 @@ namespace SeaSquads {
     }
     dictionary helpRequests;
     bool HandleMessage(const string &in msg,int fromTeamId) {
-        if (msg.findFirst("sea-crew|")==0) {
+        const bool crew=msg.findFirst("sea-crew|")==0;
+        if (crew || msg.findFirst("sea-stage|")==0) {
+            if(msg.length()>160 || fromTeamId==ai.teamId) return true;
             Team::Roster::Entry@ sender=Team::Roster::Get(fromTeamId);
-            if(sender !is null && sender.naval && fromTeamId!=ai.teamId && msg.length()<=160)
-                SeaCombat::ReceiveCrew(msg,fromTeamId);
-            return true;
-        }
-        if (msg.findFirst("sea-stage|")==0) {
-            Team::Roster::Entry@ sender=Team::Roster::Get(fromTeamId);
-            if (sender !is null && sender.naval && fromTeamId!=ai.teamId && msg.length()<=160)
-                SeaCombat::ReceiveStage(msg,fromTeamId);
+            if (sender is null || !sender.naval) return true;
+            if(crew) SeaCombat::ReceiveCrew(msg,fromTeamId);
+            else SeaCombat::ReceiveStage(msg,fromTeamId);
             return true;
         }
         if (msg.findFirst("sea-help|")==0) {

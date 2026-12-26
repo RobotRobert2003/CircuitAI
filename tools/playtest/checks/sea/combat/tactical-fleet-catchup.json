@@ -1,0 +1,10 @@
+{
+  "stop_minute":4,
+  "expect":[
+    {"key":"naval","pattern":"\\[TACTICAL\\]\\[SeaPolicy\\] naval=150.*tactical=20","scope":"test","by_minute":1},
+    {"key":"join","pattern":"\\[SEA\\]\\[Packet\\] regroups active main body=0 packet=5","scope":"test","by_minute":4},
+    {"key":"attack","pattern":"\\[SEA\\]\\[NativeSurface\\] owner=native ships=9 attack=9 defend=0","scope":"test","by_minute":4},
+    {"key":"advance","pattern":"boat id=\\d+ unit=armpship x=[1-9]\\d{3} ","scope":"any","by_minute":4}
+  ],
+  "forbid":[{"key":"errors","pattern":"INVARIANT|: ERR\\s+:|SCRIPT CRASH|Lib exception|\\[SeaArena\\].*ERROR","scope":"any"}]
+}

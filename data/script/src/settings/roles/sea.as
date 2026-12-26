@@ -414,7 +414,8 @@ namespace Sea {
             int RR04SeaWonAssaultSubs = 60;
             int RR04SuperFleetUnits = 20;
             int RR04FirstCapitalFleetUnits = 12;
-            int T1CombatStopAtT2Ships = 10; // retain scouts, cons, rez subs and home-defense T1 subs only
+            int T1CombatStopAtT2Ships = 10;
+            int T1AttackSubMaximum = -1;
             int RR04ExtraNukeCooldownSeconds = 120;
             int RR04FrigatesPerDestroyer = 4;
             int RR04T1AntiSubShips = 3;
@@ -496,6 +497,7 @@ namespace Sea {
             float SurfaceRange = 0.90f;
             float SurfaceMoveArrival = 20.0f;
             float UnseenDamageShare = 0.15f;
+            float FleetUnseenDamageShare = 0.10f;
             int UnseenDamageSeconds = 3;
             float JointObjectiveRadius = 2200.0f;
             float JointSeaPacketRadius = 900.0f;

@@ -1,0 +1,14 @@
+{
+  "stop_minute":2,
+  "expect":[
+    {"key":"observer","pattern":"\\[SeaArena\\].*loaded","scope":"any","by_minute":1},
+    {"key":"leader","pattern":"\\[SEA\\]\\[Surface\\] strike team=0 peer=1 .* leader=0 partners=2","scope":"any","by_minute":1.5},
+    {"key":"second","pattern":"\\[SEA\\]\\[Surface\\] strike team=1 peer=0 .* leader=0 partners=2","scope":"any","by_minute":1.5},
+    {"key":"third","pattern":"\\[SEA\\]\\[Surface\\] strike team=2 peer=0 .* leader=0 partners=2","scope":"any","by_minute":1.5},
+    {"key":"crew1","pattern":"\\[SEA\\]\\[Surface\\] crew team=0 from=1 ships=5 ","scope":"any","by_minute":2},
+    {"key":"crew2","pattern":"\\[SEA\\]\\[Surface\\] crew team=0 from=2 ships=5 ","scope":"any","by_minute":2}
+  ],
+  "forbid":[
+    {"key":"errors","pattern":"ERR\\s+:|SCRIPT CRASH|Lib exception|INVARIANT|\\[SeaArena\\].*ERROR|Access violation|invalid policy","scope":"any"}
+  ]
+}

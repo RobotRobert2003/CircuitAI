@@ -1704,12 +1704,13 @@ bool CMilitaryManager::SetSquadStaticDefencePolicy(IUnitTask* task,
 }
 
 bool CMilitaryManager::SetSurfacePolicy(float range, float arrival, float damage, float radius,
-		int window, int regroup)
+		int window, int regroup, float fleetDamage)
 {
 	if (!(range > 0.f && range <= 1.f && arrival > 0.f && arrival < radius
 			&& damage > 0.f && damage <= 1.f && std::isfinite(radius)
 			&& window > 0 && window <= 60 && regroup > 0 && regroup <= 120)) return false;
-	surfacePolicy = {range, arrival, damage, radius, window * FRAMES_PER_SEC, regroup * FRAMES_PER_SEC};
+	if (!(fleetDamage > 0.f && fleetDamage <= 1.f)) return false;
+	surfacePolicy = {fleetDamage, range, arrival, damage, radius, window * FRAMES_PER_SEC, regroup * FRAMES_PER_SEC};
 	return true;
 }
 

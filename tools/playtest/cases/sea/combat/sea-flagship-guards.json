@@ -1,0 +1,10 @@
+{
+  "name":"sea-flagship-guards","map":"Glacial Gap v1.1","map_key":"glacial",
+  "starts":[[2300,4400],[12925,4000]],"profile":"experimental_balanced",
+  "checks":"sea/combat/sea-flagship-guards.json",
+  "groups":[
+    {"unit":"corasy","team":0,"count":2,"position":[2300,4400],"columns":2,"spacing":600},
+    {"unit":"corblackhy","team":0,"count":1,"position":[3600,4400]},
+    {"unit":"corantiship","team":0,"count":2,"position":[2700,4000],"columns":2,"spacing":250,"after_seconds":20}
+  ]
+}

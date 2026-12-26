@@ -149,7 +149,7 @@ namespace SeaEconomy {
     int capacityFrame=-1, capacityFull=0;
     bool capacityPressure=false;
     float productionBasePower=0;
-    int frame=-1, logFrame=-100000, mexWorker=-1;
+    int frame=-1, logFrame=-100000, mexWorker=-1, criticalWorker=-1;
     float mobilePower=0, pendingPower=0, idlePower=0, committedM=0, committedE=0;
     // Home capacity is tier/job local; expansion/upgrade/production workers
     // are not credited to tidal/fusion work merely because they exist.
@@ -256,6 +256,7 @@ namespace SeaEconomy {
             || BuildPowerMath::Refilling(capacityBanks,storage,.60f,Global::RoleSettings::Sea::CapacityHighMetal);
         capacityPressure=SeaMath::CapacityPressure(aiEconomyMgr.metal.income,TeamEconomy::OwnMetal(TeamEconomy::USAGE),bank,storage,pressure);
         frame=ai.frame; owned.resize(0); counts.deleteAll(); finished.deleteAll(); busy.deleteAll(); support.deleteAll(); mexWorker=-1;
+        criticalWorker=-1;
         powerFrame=-1;
         productionFactories.resize(0); products.deleteAll(); productionBasePower=0;
         for (uint tier=0;tier<2;++tier) { homePower[tier]=0; homeIdle[tier]=0; homePending[tier]=0; }
@@ -309,7 +310,12 @@ namespace SeaEconomy {
                         <=Global::RoleSettings::Sea::GrowthHomeRadius*Global::RoleSettings::Sea::GrowthHomeRadius;
                     const float useful=SeaMath::LocalWorkPower(d.GetBuildSpeed(),SeaExpansion::Worker(u)||remoteJob||productionJob,true,home,protectedTask);
                     homePower[tier]+=useful;
-                    if (u.task is null || kind==int(Task::BuildType::WAIT) || u.task.GetType()==int(Task::Type::WAIT) || u.task.GetType()==int(Task::Type::IDLE)) homeIdle[tier]+=useful;
+                    if (u.task is null || kind==int(Task::BuildType::WAIT) || u.task.GetType()==int(Task::Type::WAIT) || u.task.GetType()==int(Task::Type::IDLE)) {
+                        homeIdle[tier]+=useful;
+                        // One free home worker per census; never steal an assigned project.
+                        if (tier==0 && useful>0 && u.id!=mexWorker && (criticalWorker<0 || u.id<criticalWorker))
+                            criticalWorker=u.id;
+                    }
                     if (u.task is null || u.task.GetType()==int(Task::Type::WAIT) || u.task.GetType()==int(Task::Type::IDLE)) idlePower+=d.GetBuildSpeed();
                 }
             }

@@ -242,7 +242,10 @@ namespace SeaComposition {
         for (int i=int(batches.length())-1;i>=0;--i) {
             Batch@ batch=batches[i];
             CCircuitUnit@ yard=ai.GetTeamUnit(batch.yard);
-            if (yard is null || !SeaCombat::Active() || SeaFactories::Hold(yard)) CancelUnstarted(batch);
+            if (yard is null || !SeaCombat::Active() || SeaFactories::Hold(yard)
+                || (Global::RoleSettings::Sea::RR04Combat && UnitHelpers::IsT1Shipyard(yard.circuitDef.GetName())
+                    && SeaCombat::T1CombatRetired(UnitHelpers::GetSideForUnitName(yard.circuitDef.GetName()))))
+                CancelUnstarted(batch);
             for (int j=int(batch.tasks.length())-1;j>=0;--j)
                 if (batch.tasks[j] is null || batch.tasks[j].IsDead()) batch.tasks.removeAt(j);
             if (batch.tasks.length()==0) batches.removeAt(i);

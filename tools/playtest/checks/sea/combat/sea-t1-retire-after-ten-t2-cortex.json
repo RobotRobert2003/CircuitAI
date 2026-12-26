@@ -2,10 +2,10 @@
   "stop_minute": 2,
   "expect": [
     {"key": "observer", "pattern": "\\[SeaArena\\].* loaded", "scope": "any", "by_minute": 1},
-    {"key": "allowed-support", "pattern": "\\[RR04T1RatioProbe\\] layout=[01] selected=(corpt|correcl)", "scope": "any", "by_minute": 2}
+    {"key": "replacement-constructor", "pattern": "\\[RR04T1RatioProbe\\] layout=[01] selected=corcs\\b", "scope": "any", "by_minute": 2}
   ],
   "forbid": [
-    {"key": "t1-combat", "pattern": "\\[RR04T1RatioProbe\\].*selected=(corroy|corpship|coresupp)", "scope": "any"},
+    {"key": "t1-combat", "pattern": "\\[RR04T1RatioProbe\\].*selected=(corpt|corroy|corpship|coresupp)", "scope": "any"},
     {"key": "script", "pattern": ": ERR\\s+:|SCRIPT CRASH|Lib exception", "scope": "any"},
     {"key": "fixture", "pattern": "\\[SeaArena\\].*ERROR|Error in.*sea_arena", "scope": "any"},
     {"key": "crash", "pattern": "Access violation|has crashed|Fatal:", "scope": "any"}

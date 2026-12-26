@@ -258,6 +258,11 @@ namespace RoleSea {
 
     IUnitTask@ Sea_FactoryAiMakeTask(CCircuitUnit@ u)
     {
+        if (u !is null && Global::RoleSettings::Sea::RR04Combat
+            && UnitHelpers::IsT1Shipyard(u.circuitDef.GetName())) {
+            const string yardSide=UnitHelpers::GetSideForUnitName(u.circuitDef.GetName());
+            if (SeaCombat::T1CombatRetired(yardSide)) return SeaFactories::RetiredYard(u,yardSide);
+        }
         IUnitTask@ invasion=SeaInvasion::Produce(u);
         if (invasion !is null) return invasion;
         if (u !is null && Global::RoleSettings::Sea::SeaplanesAfterT2 && UnitHelpers::IsSeaplanePlatform(u.circuitDef.GetName()))
@@ -443,6 +448,7 @@ namespace RoleSea {
         }
 
         // Fallback to default when nothing triggers
+        if (isT1Shipyard && SeaFactories::AttackSubsFull()) return aiFactoryMgr.Enqueue(TaskS::Wait(false,3*SECOND));
         return aiFactoryMgr.MakeFactoryTask(u,true,Global::RoleSettings::Sea::KeepFactoriesQueued);
     }
 

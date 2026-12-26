@@ -1,0 +1,10 @@
+{
+  "name":"coverage-front-glacial","unit":"corcom","side":"cortex","role":"FRONT",
+  "description":"East shoreline FRONT at spot 11 must retain a land corridor when its ranked enemy is across the sea.",
+  "map":"Glacial Gap v1.1","map_key":"glacial",
+  "starts":[[12640,2500],[13890,2246],[12572,1400],[880,6850],[1800,2550],[1800,1400]],
+  "ally_spots":"1,2,3","enemy_team":3,"coverage_probe":true,"coverage_overlay":true,
+  "checks":"coverage-front-glacial","camera":[8000,2200,14500],"photos":[35],
+  "assertions":{"min_shooters":0,"min_damage":0,"min_kills":0,"max_losses":0},
+  "groups":[{"unit":"corvp","team":0,"count":1,"position":[12400,2350]}]
+}

@@ -1,0 +1,8 @@
+{
+  "stop_minute":1,
+  "expect":[
+    {"key":"shore-retry","pattern":"\\[CoverageLane\\] retry team=0 original=\\d+ selected=\\d+ shared=false","scope":"any","by_minute":1},
+    {"key":"shore-lane","pattern":"\\[CoverageLane\\] front assigned rank=0 seats=3 class=[01] points=[1-9]\\d+ corridor=\\d+","scope":"test","by_minute":1}
+  ],
+  "forbid":[{"key":"errors","pattern":"INVARIANT|: ERR\\s+:|SCRIPT CRASH|Lib exception","scope":"any"}]
+}
