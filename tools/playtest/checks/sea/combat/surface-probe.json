@@ -1,0 +1,12 @@
+{
+  "stop_minute":2,
+  "expect":[
+    {"key":"launch","pattern":"\\[SEA\\]\\[Packet\\] released body=0 ships=5","scope":"test","by_minute":0.65},
+    {"key":"advance","pattern":"boat id=\\d+ unit=corroy x=(?:4[89]\\d{2}|[5-9]\\d{3}) ","scope":"any","after_key":"launch","by_minute":1},
+    {"key":"engage","pattern":"enemy id=\\d+ team=1 unit=armroy .*share=0\\.[0-8]","scope":"any","after_key":"launch","by_minute":1.5}
+  ],
+  "forbid":[
+    {"key":"premature","pattern":"\\[SEA\\]\\[Surface\\] withdraw (active|gather) own=4800 enemy=5280","scope":"test"},
+    {"key":"errors","pattern":"INVARIANT|: ERR\\s+:|SCRIPT CRASH|Lib exception|\\[SeaArena\\].*ERROR","scope":"any"}
+  ]
+}

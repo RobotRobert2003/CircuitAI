@@ -1624,6 +1624,13 @@ namespace SeaCombat {
         }
         return all;
     }
+    bool CanProbe(float own,float enemy) {
+        return own*Global::RoleSettings::Sea::SurfaceProbeRatio>=enemy;
+    }
+    float SurfaceDangerReach(const CCircuitDef@ d) {
+        if (d is null) return Global::RoleSettings::Sea::SurfaceUnknownReach;
+        return AiMax(d.GetMaxRange(1),d.GetMaxRange(2));
+    }
     bool LocalBattleMetal(const PacketGroup@ group,int body,float &out own,float &out enemy,
         AIFloat3 &out centre) {
         own=0; enemy=0;
@@ -1632,6 +1639,7 @@ namespace SeaCombat {
         const int contacts=SeaOperations::CaptureContacts();
         const bool surface=Global::RoleSettings::Sea::SurfaceSkirmish;
         array<AIFloat3> positions;
+        AIFloat3 exposed(-1,0,-1);
         int anchor=-1; float nearest=1.0e30f;
         for (int i=0;i<contacts;++i) {
             const int flags=SeaOperations::contactSnapshot[i].flags;
@@ -1652,20 +1660,28 @@ namespace SeaCombat {
                 }
                 if (positions.length()==0) return false;
             }
+            // Radar coverage is not firing range. Test each contact's reach
+            // before ranking so a short-range picket cannot mask artillery.
+            const float reach=surface ? SurfaceDangerReach(d) : 0;
             for (uint member=0;member<positions.length();++member) {
                 const float distance=MapHelpers::SqDist(
                     positions[member],SeaOperations::contactSnapshot[i].position);
-                if (distance<nearest) { nearest=distance; anchor=i; }
+                if (surface && distance>reach*reach) continue;
+                if (distance<nearest) { nearest=distance; anchor=i; exposed=positions[member]; }
             }
         }
         const float radius=surface ? Global::RoleSettings::Sea::TaskForceRadius
             : Global::RoleSettings::Sea::FleetScreenRadius;
         if (anchor<0 || nearest>radius*radius) return false;
         centre=SeaOperations::contactSnapshot[anchor].position;
+        // Centre support on the threatened hull so its immediate screen
+        // behind it counts even at the outer edge of enemy range.
+        const float support=surface ? AiMin(radius,Global::RoleSettings::Sea::SquadGatherRadius) : radius;
+        const AIFloat3 supportPoint=surface ? exposed : centre;
         for (uint member=0;member<group.ids.length();++member) {
             CCircuitUnit@ unit=ai.GetTeamUnit(group.ids[member]);
             if (PacketCombatReady(unit)
-                && MapHelpers::SqDist(unit.GetPos(ai.frame),centre)<=radius*radius)
+                && MapHelpers::SqDist(unit.GetPos(ai.frame),supportPoint)<=support*support)
                 own+=unit.circuitDef.costM*(surface ? 1.0f : unit.GetHealthPercent());
         }
         Strike@ strike=surface ? Partner(body) : null;
@@ -1673,7 +1689,7 @@ namespace SeaCombat {
             const int flags=SeaOperations::contactSnapshot[i].flags;
             if(surface && (flags&1)!=0 && (flags&(2|8))==0
                 && SeaOperations::contactSnapshot[i].body==body
-                && MapHelpers::SqDist(centre,SeaOperations::contactSnapshot[i].position)<=radius*radius) {
+                && MapHelpers::SqDist(supportPoint,SeaOperations::contactSnapshot[i].position)<=support*support) {
                 const int id=SeaOperations::contactSnapshot[i].id;
                 CCircuitUnit@ hull=ai.GetTeamUnit(id);
                 if(hull !is null) {
@@ -1694,6 +1710,10 @@ namespace SeaCombat {
             const bool armed=d !is null && d.GetBuildSpeed()<=0 && !d.IsAbleToFly()
                 && (d.HasSurfToLand() || d.HasSubToLand()
                     || d.HasSurfToWater() || d.HasSubToWater());
+            if (surface) {
+                const float reach=SurfaceDangerReach(d)+Global::RoleSettings::Sea::SquadReleaseCohesionRadius;
+                if (MapHelpers::SqDist(exposed,SeaOperations::contactSnapshot[i].position)>reach*reach) continue;
+            }
             if (armed) enemy+=SeaOperations::contactSnapshot[i].cost;
             else if ((flags&16)!=0) enemy+=Global::RoleSettings::Sea::UnknownSubContactMetal;
         }
@@ -1958,7 +1978,7 @@ namespace SeaCombat {
             float own=0,enemy=0; AIFloat3 combatCentre(-1,0,-1);
             bool contact=LocalBattleMetal(group,body,own,enemy,combatCentre);
             if(Global::RoleSettings::Sea::SurfaceSkirmish && !LightAssaultUnit(unit.id)
-                && contact && enemy>own) {
+                && contact && !CanProbe(own,enemy)) {
                 if (!mainAttack) aiMilitaryMgr.SetSquadAttackPermission(unit.task,false);
                 const bool escaping=unit.SurfaceEscaping();
                 if(aiMilitaryMgr.WithdrawSurface(unit.task,combatCentre) && !escaping)
@@ -2045,7 +2065,7 @@ namespace SeaCombat {
                 && (healthFallback || waveRearmUnits.exists(""+unit.id)
                     || (!Global::RoleSettings::Sea::SurfaceSkirmish && emergencyAttack && !homeThreat));
             const bool attack=Global::RoleSettings::Sea::SurfaceSkirmish && contact && !emergencyRally
-                ? !mainRearm && !unsupportedHover && own>=enemy : !mainRearm && !unsupportedHover && (jointFocus || harborThreat || (!emergencyRally && (contact ? SeaMath::DefendAttackReady(
+                ? !mainRearm && !unsupportedHover && CanProbe(own,enemy) : !mainRearm && !unsupportedHover && (jointFocus || harborThreat || (!emergencyRally && (contact ? SeaMath::DefendAttackReady(
                 own,enemy,Global::RoleSettings::Sea::DefendAttackRatio)
                 : SeaSquads::AssignedGoalForBody(body,goal))));
             AIFloat3 combatHome=SeaRR04Combat::RecoveryHome(unit);
@@ -2189,7 +2209,7 @@ namespace SeaCombat {
         const float rememberedEnemy=laneEnemy>=0
             ? laneEnemy : SeaNativeWaves::Enemy(packet.body);
         const float releaseEnemy=SeaMath::RememberedEnemyMetal(enemy,rememberedEnemy);
-        const bool winning=Global::RoleSettings::Sea::SurfaceSkirmish ? own>=enemy : joint || stagedCore || SeaMath::DefendAttackReady(
+        const bool winning=Global::RoleSettings::Sea::SurfaceSkirmish ? CanProbe(own,enemy) : joint || stagedCore || SeaMath::DefendAttackReady(
             releaseOwn,releaseEnemy,Global::RoleSettings::Sea::DefendAttackRatio)
             || packet.defendContact && enemy<=0
                 && ai.frame-packet.defendContactFrame
@@ -2207,7 +2227,7 @@ namespace SeaCombat {
             +" lane_enemy="+int(laneEnemy)+" remembered="+int(rememberedEnemy)
             +" ships="+ids.length(),2);
         if (!packet.lightAssault && (Global::RoleSettings::Sea::SurfaceSkirmish
-            ? contact && enemy>own : (!winning && !laneAdvance
+            ? contact && !winning : (!winning && !laneAdvance
             || incomingPending && incoming<=0 && !jointWaitExpired))) {
             GenericHelpers::LogUtil("[SEA][Packet] launch held body="+packet.body
                 +" ships="+ids.length()+" own="+int(releaseOwn)+" enemy="+int(releaseEnemy)
@@ -2368,7 +2388,7 @@ namespace SeaCombat {
                 float own=0, enemy=0;
                 AIFloat3 centre;
                 const bool contact=LocalBattleMetal(current,packet.body,own,enemy,centre);
-                if(contact && enemy>own) {
+                if(contact && !CanProbe(own,enemy)) {
                     if(!packet.solo) CancelStage(packet);
                     const bool escaped=aiMilitaryMgr.WithdrawSurface(packet.gather,centre);
                     if(packet.defendState!=0) {

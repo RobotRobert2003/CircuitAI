@@ -8,6 +8,6 @@
     {"unit":"armpeep","team":0,"count":2,"position":[3750,4400],"after_seconds":17},
     {"unit":"corroy","team":0,"count":3,"position":[3000,4400],"columns":3,"spacing":100,"after_seconds":18},
     {"unit":"armroy","team":1,"count":7,"position":[3650,4400],"columns":3,"spacing":115},
-    {"unit":"corroy","team":0,"count":12,"position":[2550,4400],"columns":4,"spacing":120,"after_seconds":40}
+    {"unit":"corroy","team":0,"count":12,"position":[2900,4200],"columns":4,"spacing":120,"after_seconds":40}
   ]
 }

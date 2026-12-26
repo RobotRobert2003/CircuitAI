@@ -494,6 +494,8 @@ namespace Sea {
             // rally toward its minimum, so the two SEA seats assemble and launch as one group.
             bool JointSeaPacket = false;
             bool SurfaceSkirmish = false;
+            float SurfaceProbeRatio = 1.0f;
+            float SurfaceUnknownReach = 800.0f;
             float SurfaceRange = 0.90f;
             float SurfaceMoveArrival = 20.0f;
             float UnseenDamageShare = 0.15f;

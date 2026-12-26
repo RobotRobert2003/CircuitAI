@@ -4,6 +4,13 @@ SEA and Tactical apply the surface wave minimum to new launches only. After
 a partial transfer, even a single remaining ship keeps following the fleet
 under the normal proximity and withdrawal rules.
 
+In experimental_balanced, spotting a distant fleet does not trigger an odds
+withdrawal. A threat must reach a non-escaping hull (800 elmos for unidentified
+sub contacts). Count enemy support within each weapon's reach plus one cohesion
+radius of that hull, and friendly support within gathering range of the exposed
+hull, capped at the task force radius. Ships can skirmish against up to 125% of their local metal.
+Damage escapes and repair rules remain independent.
+
 An escaping surface ship cannot initiate another local odds check. When only
 the leading edge is outmatched, nearby ships withdraw while the rear keeps
 its enemy-coast objective. Safe forward rallies persist until the route changes

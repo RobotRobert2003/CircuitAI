@@ -581,6 +581,7 @@ namespace Main {
         Global::RoleSettings::Sea::FleetRallyForwardMex = true;      // D
         Global::RoleSettings::Sea::JointSeaPacket = true;            // E
         Global::RoleSettings::Sea::SurfaceSkirmish = true;
+        Global::RoleSettings::Sea::SurfaceProbeRatio = 1.25f;
         // Ally clear message protocol (owner, 2026-10-17; src/systems/team/ally_clear.as), used here by T3 unstick
         Global::Team::AllyClearEnabled = true;
         // T3 unstick (owner, 2026-10-20): a T3 that stops moving while ordered out is freed by reclaiming the T1 porc,
